@@ -1,3 +1,4 @@
+using PPDS.Cli.Infrastructure.Errors;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -409,7 +410,7 @@ public sealed class CsvDataLoader
             RowNumber = bulkError.Index >= 0 && bulkError.Index < entities.Count
                 ? bulkError.Index + 1 // 1-based row number, excluding the header
                 : 0, // Position unknown: LoadError treats 0 as "no row"
-            ErrorCode = bulkError.IsUnconfirmed ? LoadErrorCodes.UnconfirmedWrite : LoadErrorCodes.DataverseError,
+            ErrorCode = bulkError.IsUnconfirmed ? ErrorCodes.Data.WriteUnconfirmed : ErrorCodes.Data.RowRefused,
             IsUnconfirmed = bulkError.IsUnconfirmed,
             Message = bulkError.Message,
             RefusedBatch = bulkError.RefusedBatch

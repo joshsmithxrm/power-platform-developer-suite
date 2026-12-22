@@ -449,7 +449,7 @@ public class DataDeleteCommandE2ETests : CliE2ETestBase
 
         // Should fail with "record not found"
         deleteResult.ExitCode.Should().NotBe(0);
-        (deleteResult.StdOut + deleteResult.StdErr).Should().ContainAny("not found", "No record", "RECORD_NOT_FOUND");
+        (deleteResult.StdOut + deleteResult.StdErr).Should().ContainAny("not found", "No record", "Operation.NotFound");
     }
 
     #endregion

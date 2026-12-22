@@ -101,7 +101,7 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
         {
             var error = await Record.ExceptionAsync(() => operation);
             Assert.NotNull(error);
-            // #1761: a cancelled publish after the committed, confirmed update is PUBLISH_NOT_COMPLETED, not a plain cancellation.
+            // #1761: a cancelled publish after the committed, confirmed update is MetadataAuthoring.PublishNotCompleted, not a plain cancellation.
             var publishCancel = kind == "cancel" && boundary.StartsWith("publish", StringComparison.Ordinal);
             var updateUnanswered = boundary == "update-sdk" && (kind is "cancel" or "timeout");
             var wrappedCancel = publishCancel || updateUnanswered;
@@ -162,7 +162,7 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
 
     /// <summary>
     /// The label read-back after a committed table update: a failed read (checkout or SDK) or labels that were not
-    /// stored are WRITE_NOT_CONFIRMED naming what was written; publication is not attempted; the cause is kept.
+    /// stored are MetadataAuthoring.WriteNotConfirmed naming what was written; publication is not attempted; the cause is kept.
     /// </summary>
     [Theory]
     [InlineData("confirm-checkout", "ordinary")]

@@ -428,7 +428,7 @@ public sealed class DeployReconciliationVerificationTests
 
     private static JsonElement SingleDeployment(JsonElement envelope)
     {
-        Assert.Equal("1.0", envelope.GetProperty("version").GetString());
+        Assert.Equal(JsonOutputWriter.SchemaVersion, envelope.GetProperty("version").GetString());
         var data = envelope.GetProperty("data");
         Assert.Equal(JsonValueKind.Array, data.ValueKind);
         return Assert.Single(data.EnumerateArray());

@@ -80,7 +80,7 @@ public class TruncateCommandOutputTests
 
         Assert.Equal(ExitCodes.Success, preview);
         using var output = JsonDocument.Parse(stdout);
-        Assert.True(output.RootElement.GetProperty("environment").GetProperty("needsConfirmation").GetBoolean());
+        Assert.True(output.RootElement.GetProperty("data").GetProperty("environment").GetProperty("needsConfirmation").GetBoolean());
         Assert.Contains($"add --confirm-env {TestEnvironmentConfirmation.Url}", text);
         Assert.Equal(ExitCodes.ConfirmationRequired, refused);
         Assert.Contains($"--confirm-env {TestEnvironmentConfirmation.Url}", stderr);
@@ -120,12 +120,12 @@ public class TruncateCommandOutputTests
 
         Assert.Equal(ExitCodes.PartialSuccess, exit);
         Assert.False(output.GetProperty("success").GetBoolean());
-        Assert.Equal(failed.Take(100), output.GetProperty("failedIds").EnumerateArray().Select(e => e.GetGuid()));
-        Assert.Equal(53, output.GetProperty("failedIdsOmitted").GetInt32());
-        Assert.Equal(153, output.GetProperty("failedCount").GetInt32());
-        Assert.Equal(153, output.GetProperty("remainingCount").GetInt32());
-        Assert.Equal(1003, output.GetProperty("confirmedCount").GetInt32());
-        Assert.Equal("Completed", output.GetProperty("stopReason").GetString());
+        Assert.Equal(failed.Take(100), output.GetProperty("data").GetProperty("failedIds").EnumerateArray().Select(e => e.GetGuid()));
+        Assert.Equal(53, output.GetProperty("data").GetProperty("failedIdsOmitted").GetInt32());
+        Assert.Equal(153, output.GetProperty("data").GetProperty("failedCount").GetInt32());
+        Assert.Equal(153, output.GetProperty("data").GetProperty("remainingCount").GetInt32());
+        Assert.Equal(1003, output.GetProperty("data").GetProperty("confirmedCount").GetInt32());
+        Assert.Equal("Completed", output.GetProperty("data").GetProperty("stopReason").GetString());
     }
 
     [Fact]
@@ -138,8 +138,8 @@ public class TruncateCommandOutputTests
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.True(output.GetProperty("success").GetBoolean());
-        Assert.Empty(output.GetProperty("failedIds").EnumerateArray());
-        Assert.Equal(0, output.GetProperty("failedIdsOmitted").GetInt32());
+        Assert.Empty(output.GetProperty("data").GetProperty("failedIds").EnumerateArray());
+        Assert.Equal(0, output.GetProperty("data").GetProperty("failedIdsOmitted").GetInt32());
     }
 
     [Fact]
@@ -152,8 +152,8 @@ public class TruncateCommandOutputTests
         });
 
         Assert.Equal(ExitCodes.Failure, exit);
-        Assert.Equal(4, output.GetProperty("deletedCount").GetInt32());
-        Assert.Equal("Interrupted", output.GetProperty("stopReason").GetString());
+        Assert.Equal(4, output.GetProperty("data").GetProperty("deletedCount").GetInt32());
+        Assert.Equal("Interrupted", output.GetProperty("data").GetProperty("stopReason").GetString());
     }
 
     [Theory]
@@ -175,9 +175,9 @@ public class TruncateCommandOutputTests
         {
             using var output = JsonDocument.Parse(stdout);
             var root = output.RootElement;
-            Assert.Equal(1, root.GetProperty("unconfirmedCount").GetInt32());
-            Assert.Equal(id, root.GetProperty("unconfirmedIds")[0].GetGuid());
-            Assert.Equal(0, root.GetProperty("failedCount").GetInt32());
+            Assert.Equal(1, root.GetProperty("data").GetProperty("unconfirmedCount").GetInt32());
+            Assert.Equal(id, root.GetProperty("data").GetProperty("unconfirmedIds")[0].GetGuid());
+            Assert.Equal(0, root.GetProperty("data").GetProperty("failedCount").GetInt32());
         }
         else
         {
@@ -203,7 +203,7 @@ public class TruncateCommandOutputTests
         if (json)
         {
             using var output = JsonDocument.Parse(stdout);
-            Assert.Equal(999, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
+            Assert.Equal(999, output.RootElement.GetProperty("data").GetProperty("notAttemptedCount").GetInt32());
         }
         else
         {

@@ -101,7 +101,7 @@ public sealed partial class MetadataGlobalChoiceLiveTests
         }
     });
 
-    // (c) and (d) through the service: BASE_LANGUAGE_LABEL_ONLY notices, their suppression, and what is written.
+    // (c) and (d) through the service: MetadataAuthoring.BaseLanguageLabelOnly notices, their suppression, and what is written.
     [MetadataLiveSwitchUiLanguageFact]
     public Task FrenchCaller_BaseLanguageLabelOnlyNotices_ThroughTheService() => FrenchSceneAsync(async (scene, french) =>
     {
@@ -579,7 +579,7 @@ public sealed partial class MetadataGlobalChoiceLiveTests
         return (shown?.LanguageCode, shown?.Label);
     }
 
-    /// <summary>The BASE_LANGUAGE_LABEL_ONLY message the spec defines (AC-145).</summary>
+    /// <summary>The MetadataAuthoring.BaseLanguageLabelOnly message the spec defines (AC-145).</summary>
     private static string EnglishOnlyMessage(string noun, int lcid, string shown)
         => $"Only the base-language (LCID {Base}) {noun} is written. The {noun} Dataverse shows you (LCID {lcid}) is not changed and still reads '{shown}'.";
 

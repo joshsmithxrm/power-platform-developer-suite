@@ -1095,11 +1095,11 @@ ppds data export --schema schema.xml --output data.zip --output-format json
 
 ### Command Results
 
-All commands return a consistent JSON envelope:
+Every command that returns a result writes it in the same envelope, on stdout. `data` holds the result:
 
 ```json
 {
-  "version": "1.0",
+  "version": "2.0",
   "success": true,
   "data": { ... },
   "timestamp": "2026-01-03T12:00:00Z"
@@ -1109,7 +1109,7 @@ All commands return a consistent JSON envelope:
 Error response:
 ```json
 {
-  "version": "1.0",
+  "version": "2.0",
   "success": false,
   "error": {
     "code": "Auth.ProfileNotFound",
@@ -1123,7 +1123,7 @@ Error response:
 Partial success (batch operations):
 ```json
 {
-  "version": "1.0",
+  "version": "2.0",
   "success": true,
   "data": { ... },
   "results": [
@@ -1134,13 +1134,17 @@ Partial success (batch operations):
 }
 ```
 
+A failed run can have both `error` and `data`, for example the counts of a `data delete` that lost its connection. A field without a value is left out. `version` goes up only when a field is removed or changes its type. In 2.0 the last commands that wrote their own JSON moved to the envelope: see the [upgrade guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/upgrade-to-2.0#json-output-in-one-format).
+
+A command line that is refused before the command starts (exit code 3) writes only text to stderr. `api request` prints the response of Dataverse as it is, and `environment-variables export` with text output prints the content of a deployment settings file.
+
 ### Progress Output
 
 Progress messages are written to **stderr** (not stdout), enabling piping:
 
 ```bash
 # Progress goes to stderr, JSON data goes to stdout
-ppds data export --schema schema.xml --output data.zip -f json 2>/dev/null | jq '.data'
+ppds data analyze --schema schema.xml -f json 2>/dev/null | jq '.data.tiers'
 ```
 
 Progress format (stderr, one JSON object per line):

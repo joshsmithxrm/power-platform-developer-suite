@@ -1,8 +1,9 @@
 using System.CommandLine;
-using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
@@ -15,12 +16,6 @@ namespace PPDS.Cli.Commands.Data;
 /// </summary>
 public static class TruncateCommand
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
-
     public static Command Create() => Create(null);
 
     /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
@@ -242,7 +237,7 @@ public static class TruncateCommand
                 }
                 else
                 {
-                    WriteError(globalOptions, "CONFIRMATION_REQUIRED",
+                    WriteError(globalOptions, ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode");
                     return ExitCodes.ConfirmationRequired;
                 }
@@ -312,23 +307,16 @@ public static class TruncateCommand
                 Console.Error.WriteLine();
                 Console.Error.WriteLine("Truncate cancelled.");
             }
+            else
+            {
+                WriteError(globalOptions, ErrorCodes.Operation.Cancelled, "Truncate cancelled.");
+            }
             return ExitCodes.Failure;
         }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "truncating entity", debug: globalOptions.Debug);
-            if (globalOptions.IsJsonMode)
-            {
-                Console.WriteLine(JsonSerializer.Serialize(new { success = false, error }, JsonOptions));
-            }
-            else
-            {
-                Console.Error.WriteLine($"Error: {error.Message}");
-                if (globalOptions.Debug && !string.IsNullOrEmpty(error.Details))
-                {
-                    Console.Error.WriteLine(error.Details);
-                }
-            }
+            ServiceFactory.CreateOutputWriter(globalOptions).WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }
     }
@@ -479,29 +467,16 @@ public static class TruncateCommand
         }
     }
 
-    private static void WriteJsonResult(TruncateResult result)
-    {
-        Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
-    }
+    private static void WriteJsonResult(TruncateResult result) =>
+        new JsonOutputWriter().WriteResult(new CommandResult<TruncateResult> { Success = result.Success, Data = result });
 
-    private static void WriteError(GlobalOptionValues globalOptions, string code, string message)
-    {
-        if (globalOptions.IsJsonMode)
-        {
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                success = false,
-                error = new { code, message }
-            }, JsonOptions));
-        }
-        else
-        {
-            Console.Error.WriteLine($"Error: {message}");
-        }
-    }
+    private static void WriteError(GlobalOptionValues globalOptions, string code, string message) =>
+        ServiceFactory.CreateOutputWriter(globalOptions).WriteError(StructuredError.Create(code, message));
 
     private sealed class TruncateResult
     {
+        /// <summary>Written in the envelope, not in its data.</summary>
+        [JsonIgnore]
         public bool Success { get; init; }
         public bool DryRun { get; init; }
         public PreviewedEnvironment? Environment { get; init; }

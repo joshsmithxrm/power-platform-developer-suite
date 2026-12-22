@@ -144,7 +144,7 @@ public static class Program
     /// and the command would run against the saved environment (#2121).
     /// </summary>
     internal static ParseResult Parse(RootCommand rootCommand, IReadOnlyList<string> args)
-        => rootCommand.Parse(args, new ParserConfiguration { EnablePosixBundling = false });
+        => rootCommand.Parse(CommandLineChecks.KeepSecretsAsTyped(args), CommandLineChecks.ParserConfiguration());
 
     /// <summary>
     /// Runs a parsed command line. A value refused by an option value rule (a damaged record id, #1949) ends the run

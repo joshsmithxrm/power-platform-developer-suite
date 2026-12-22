@@ -1,7 +1,6 @@
 using System.CommandLine;
-using System.Text.Json;
-using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Security;
 
@@ -39,7 +38,7 @@ internal static class DataWriteOutcome
     /// </summary>
     /// <returns>12 when Dataverse did not answer for a write, otherwise 2.</returns>
     internal static int WriteBrokenOff(
-        DataverseConnectionException stop, BulkOperationResult done, string action, string written, bool json, bool debug, JsonSerializerOptions jsonOptions)
+        DataverseConnectionException stop, BulkOperationResult done, string action, string written, bool json, bool debug)
     {
         var error = ExceptionMapper.Map(stop, context: $"data {action}", debug: debug);
         var unconfirmed = done.Errors.Count(e => e.IsUnconfirmed);
@@ -47,9 +46,8 @@ internal static class DataWriteOutcome
         if (json)
         {
             var load = action == "load";
-            Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object?>
+            var data = new Dictionary<string, object?>
             {
-                ["success"] = false,
                 ["cancelled"] = done.WasCancelled,
                 [load ? "successCount" : written.ToLowerInvariant() + "Count"] = done.SuccessCount,
                 [load ? "failureCount" : "failedCount"] = failed,
@@ -60,12 +58,12 @@ internal static class DataWriteOutcome
                     RowNumber = load ? e.Index + 1 : (int?)null,
                     e.RecordId,
                     e.IsUnconfirmed,
-                    ErrorCode = !load ? e.ErrorCode.ToString() : e.IsUnconfirmed ? LoadErrorCodes.UnconfirmedWrite : LoadErrorCodes.DataverseError,
+                    ErrorCode = !load ? e.ErrorCode.ToString() : e.IsUnconfirmed ? ErrorCodes.Data.WriteUnconfirmed : ErrorCodes.Data.RowRefused,
                     e.Message,
                     e.RefusedBatch
-                }),
-                ["error"] = error
-            }, jsonOptions));
+                })
+            };
+            new JsonOutputWriter(debugMode: debug).WriteResult(new CommandResult<object> { Data = data, Error = error });
         }
         else
         {

@@ -425,7 +425,7 @@ public class DataUpdateCommandE2ETests : CliE2ETestBase
 
         // Should fail with "record not found"
         updateResult.ExitCode.Should().NotBe(0);
-        (updateResult.StdOut + updateResult.StdErr).Should().ContainAny("not found", "No record", "RECORD_NOT_FOUND");
+        (updateResult.StdOut + updateResult.StdErr).Should().ContainAny("not found", "No record", "Operation.NotFound");
     }
 
     [CliE2EWithCredentials]

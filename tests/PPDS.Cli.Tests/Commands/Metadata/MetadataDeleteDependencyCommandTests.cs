@@ -45,7 +45,7 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
         {
             using var document = JsonDocument.Parse(result.Out);
             Assert.False(document.RootElement.GetProperty("success").GetBoolean());
-            Assert.Equal("DEPENDENCY_CONFLICT", document.RootElement.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal("MetadataAuthoring.DependencyConflict", document.RootElement.GetProperty("error").GetProperty("code").GetString());
             var preview = document.RootElement.GetProperty("data").GetProperty("preview");
             Assert.True(preview.GetProperty("dependenciesChecked").GetBoolean());
             Assert.False(preview.GetProperty("deletionFeasibilityChecked").GetBoolean());

@@ -241,13 +241,13 @@ public class MetadataAuthoringRpcTests
         {
             Success = false,
             Error = "Validation failed",
-            ErrorCode = "INVALID_SCHEMA_NAME",
+            ErrorCode = "MetadataAuthoring.InvalidSchemaName",
             ValidationMessages =
             [
                 new ValidationMessageDto
                 {
                     Field = "SchemaName",
-                    Rule = "INVALID_SCHEMA_NAME",
+                    Rule = "MetadataAuthoring.InvalidSchemaName",
                     Message = "Schema name must start with publisher prefix"
                 }
             ],
@@ -259,7 +259,7 @@ public class MetadataAuthoringRpcTests
         deserialized.Should().NotBeNull();
         deserialized!.Success.Should().BeFalse();
         deserialized.Error.Should().Be("Validation failed");
-        deserialized.ErrorCode.Should().Be("INVALID_SCHEMA_NAME");
+        deserialized.ErrorCode.Should().Be("MetadataAuthoring.InvalidSchemaName");
         deserialized.ValidationMessages.Should().HaveCount(1);
         deserialized.ValidationMessages![0].Field.Should().Be("SchemaName");
     }
@@ -307,7 +307,7 @@ public class MetadataAuthoringRpcTests
         {
             Success = false,
             Error = "Cannot delete due to dependencies",
-            ErrorCode = "DEPENDENCY_CONFLICT",
+            ErrorCode = "MetadataAuthoring.DependencyConflict",
             DependencyCount = 2,
             Dependencies =
             [
@@ -342,14 +342,14 @@ public class MetadataAuthoringRpcTests
         var dto = new ValidationMessageDto
         {
             Field = "SchemaName",
-            Rule = "INVALID_PREFIX",
+            Rule = "MetadataAuthoring.InvalidPrefix",
             Message = "Schema name must start with 'new_'"
         };
 
         var json = JsonSerializer.Serialize(dto, JsonOptions);
 
         json.Should().Contain("\"field\":\"SchemaName\"");
-        json.Should().Contain("\"rule\":\"INVALID_PREFIX\"");
+        json.Should().Contain("\"rule\":\"MetadataAuthoring.InvalidPrefix\"");
         json.Should().Contain("\"message\":");
     }
 

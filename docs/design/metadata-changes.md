@@ -34,7 +34,7 @@ Dataverse can accept a change and not store it. This was seen with labels, when 
 text differs from the base language of the organisation, and with cascade settings on relationships.
 
 So after a write that sends a label, or creates a relationship with cascade settings, PPDS reads the
-result back and compares it. If it differs, or can't be read, the error is `WRITE_NOT_CONFIRMED`. The
+result back and compares it. If it differs, or can't be read, the error is `MetadataAuthoring.WriteNotConfirmed`. The
 message says what was written, what is stored and that nothing was published. The code is in
 [`WriteConfirmation.cs`](../../src/PPDS.Cli/Services/Metadata/Authoring/DataverseMetadataAuthoringService.WriteConfirmation.cs).
 
@@ -61,7 +61,7 @@ four things stand in the way:
 2. **Typed confirmation.** The command line asks for the exact words, such as `DELETE TABLE account`.
    `--force` skips the question, not the dependency check.
 3. **No silent yes.** Without a terminal and without `--force`, the command stops with
-   `CONFIRMATION_REQUIRED`.
+   `Operation.ConfirmationRequired`.
 4. **`--dry-run`** shows what would happen and never writes.
 
 Removing a single option or status reason asks for confirmation too, but has no dependency check.

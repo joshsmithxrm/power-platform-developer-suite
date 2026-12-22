@@ -8,7 +8,9 @@ using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Environment;
+using PPDS.Cli.Services.Profile;
 using PPDS.Dataverse.Pooling;
 
 namespace PPDS.Cli.Commands.Env;
@@ -91,7 +93,7 @@ public static class EnvCommandGroup
             var profile = collection.ActiveProfile;
             if (profile == null)
             {
-                Console.Error.WriteLine("Error: No active profile. Use 'ppds auth create' first.");
+                ServiceFactory.CreateOutputWriter(outputFormat).WriteError(StructuredError.Create(ErrorCodes.Profile.NoActiveProfile, "No active profile. Use 'ppds auth create' first."));
                 return ExitCodes.Failure;
             }
 
@@ -127,7 +129,7 @@ public static class EnvCommandGroup
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Error: {ex.Message}");
+            ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
             return ExitCodes.Failure;
         }
     }
@@ -213,12 +215,7 @@ public static class EnvCommandGroup
             })
         };
 
-        var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-        });
-        Console.WriteLine(jsonOutput);
+        new JsonOutputWriter().WriteSuccess(output);
     }
 
     #endregion
@@ -368,7 +365,7 @@ public static class EnvCommandGroup
             {
                 if (outputFormat == OutputFormat.Json)
                 {
-                    Console.WriteLine("{\"error\": \"No active profile\"}");
+                    ServiceFactory.CreateOutputWriter(outputFormat).WriteError(StructuredError.Create(ErrorCodes.Profile.NoActiveProfile, "No active profile. Use 'ppds auth create' to create one."));
                 }
                 else
                 {
@@ -401,7 +398,7 @@ public static class EnvCommandGroup
                 {
                     if (outputFormat == OutputFormat.Json)
                     {
-                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { error = result.ErrorMessage }));
+                        ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ProfileService.ResolutionFailure(result)));
                     }
                     else
                     {
@@ -423,7 +420,7 @@ public static class EnvCommandGroup
                 {
                     if (outputFormat == OutputFormat.Json)
                     {
-                        Console.WriteLine("{\"error\": \"No environment selected\"}");
+                        ServiceFactory.CreateOutputWriter(outputFormat).WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "No environment selected. Use --environment, or 'ppds env select' to save one.", target: "--environment"));
                     }
                     else
                     {
@@ -481,12 +478,7 @@ public static class EnvCommandGroup
                     environmentName
                 };
 
-                var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-                });
-                Console.WriteLine(jsonOutput);
+                new JsonOutputWriter().WriteSuccess(output);
             }
             else
             {
@@ -515,14 +507,7 @@ public static class EnvCommandGroup
         }
         catch (Exception ex)
         {
-            if (outputFormat == OutputFormat.Json)
-            {
-                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { error = ex.Message }));
-            }
-            else
-            {
-                Console.Error.WriteLine($"Error: {ex.Message}");
-            }
+            ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
             return ExitCodes.Failure;
         }
     }

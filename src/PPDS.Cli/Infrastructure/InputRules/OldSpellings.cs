@@ -159,6 +159,10 @@ internal static class OldSpellings
         (old.Now is null ? $"'{old.Name}' is no longer short for '{old.Was}'" : $"'{old.Name}' is short for '{old.Now}' now, not for '{old.Was}'") +
         $". Use '{old.Was}' (see {GuideUrl})";
 
+    /// <summary>The short options that stood for one of <paramref name="options"/> on the command that was typed.</summary>
+    internal static IEnumerable<string> ShortNamesOf(CommandResult command, IReadOnlySet<string> options) =>
+        ShortOptions.Where(old => options.Contains(old.Was) && old.Commands.Contains(CommandPath(command), StringComparer.Ordinal)).Select(old => old.Name);
+
     /// <summary>The refusal for <paramref name="name"/> on the command that was typed, or null when it is not an old spelling.</summary>
     internal static string? Refusal(CommandResult command, string name)
     {

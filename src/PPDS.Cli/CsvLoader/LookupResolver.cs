@@ -1,3 +1,4 @@
+using PPDS.Cli.Infrastructure.Errors;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.InputRules;
@@ -88,7 +89,7 @@ public sealed class LookupResolver
                 return new EntityReference(config.Entity, guid);
             }
 
-            return Fail(rowNumber, columnName, LoadErrorCodes.LookupNotResolved,
+            return Fail(rowNumber, columnName, ErrorCodes.Data.LookupNotResolved,
                 $"The lookup to '{config.Entity}' takes the record's GUID: {RecordIdText.Rule}; not the empty (all-zero) GUID. " +
                 "To match by another column, set matchBy: 'field' and keyField in the mapping file.");
         }
@@ -103,11 +104,11 @@ public sealed class LookupResolver
                 return ResolveFromCache(value, cache, config, rowNumber, columnName);
             }
 
-            return Fail(rowNumber, columnName, LoadErrorCodes.LookupNotResolved,
+            return Fail(rowNumber, columnName, ErrorCodes.Data.LookupNotResolved,
                 $"The lookup values of {config.Entity}.{config.KeyField} were not loaded.");
         }
 
-        return Fail(rowNumber, columnName, LoadErrorCodes.LookupNotResolved,
+        return Fail(rowNumber, columnName, ErrorCodes.Data.LookupNotResolved,
             "The lookup has no usable configuration: set matchBy to 'guid', or to 'field' with a keyField.");
     }
 
@@ -132,11 +133,11 @@ public sealed class LookupResolver
 
         if (cache.Duplicates.TryGetValue(value, out var duplicateIds))
         {
-            return Fail(rowNumber, columnName, LoadErrorCodes.LookupDuplicate,
+            return Fail(rowNumber, columnName, ErrorCodes.Data.LookupDuplicate,
                 $"{duplicateIds.Count} {config.Entity} records have this {config.KeyField}, so the record is not certain.");
         }
 
-        return Fail(rowNumber, columnName, LoadErrorCodes.LookupNotResolved,
+        return Fail(rowNumber, columnName, ErrorCodes.Data.LookupNotResolved,
             $"No {config.Entity} record has this {config.KeyField}.");
     }
 

@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Text.RegularExpressions;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Tests.TestHelpers;
@@ -139,6 +140,102 @@ public sealed class CommandLineChecksTests
         Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.NotEmpty(error);
         Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("auth create --name x -phunter2", "'-p'")]
+    [InlineData("auth create --name x -phunter2", "Use '--password'")]
+    [InlineData("auth create -cshunter2", "'-cs'")]
+    [InlineData("auth create --name x -cphunter2=1", "'-cp'")]
+    [InlineData("auth create -cs:x -cphunter2=1", "'-cs'")]
+    [InlineData("auth create --password my -hunter2", "'--password'")]
+    [InlineData("auth create --password --my hunter2", "'--password'")]
+    [InlineData("auth create --password my hunter2 --bogus x", "'--bogus'")]
+    [InlineData("auth create --passwordhunter2", "'--password'")]
+    [InlineData("auth create --clientsecrethunter2", "'--clientSecret'")]
+    [InlineData("auth create --password my hunter2", "'--password'")]
+    [InlineData("auth create --password my hunter2 -hunter2", "'--password'")]
+    [InlineData("auth create --password=my hunter2 --name x", "'--password'")]
+    [InlineData("auth create --clientSecret my --bogus hunter2", "'--bogus'")]
+    [InlineData("auth create --password my -- hunter2", "'--password'")]
+    [InlineData("auth create --password my -- --hunter2", "'--password'")]
+    [InlineData("auth create --pasword @hunter2", "'--pasword'")]
+    [InlineData("auth create --pasword @hunter2", "--option=@value")]
+    [InlineData("auth create -p @hunter2", "Use '--password'")]
+    [InlineData("service-endpoints register webhook x --url https://example.test --auth-type WebhookKey --auth-value my hunter2", "'--auth-value'")]
+    [InlineData("service-endpoints register webhook x --url https://example.test --auth-type WebhookKey --auth-valuehunter2", "'--auth-value'")]
+    public void ASecretTypedInTheWrongPlace_IsNotRepeated(string line, string shown)
+    {
+        foreach (var format in new[] { "", " --output-format Json" })
+        {
+            var (exit, error) = Refuse((line.StartsWith("auth", StringComparison.Ordinal) ? line : line.Insert(line.IndexOf(" --", StringComparison.Ordinal), format)).Split(' '));
+
+            Assert.Equal(ExitCodes.InvalidArguments, exit);
+            Assert.Contains(shown, error, StringComparison.Ordinal);
+            Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void ASecretThatStartsWithAnAt_IsTakenAsItIs()
+    {
+        foreach (var option in CommandLineChecks.SecretOptions)
+        {
+            var command = Commands().First(c => c.Command.Options.Any(o => o.Name == option));
+            var target = command.Command.Options.Single(o => o.Name == option);
+
+            var result = Program.Parse(Root.Value, [.. command.Path, option, "@hunter2", "--", option, "@hunter2"]);
+
+            Assert.Equal("@hunter2", Assert.Single(result.GetResult(target)!.Tokens).Value);
+        }
+    }
+
+    [Fact]
+    public void AFileWithOptionsThatIsMissing_IsNotNamed()
+    {
+        var error = Assert.Single(Program.Parse(Root.Value, ["auth", "create", "--password", "my", "@hunter2"]).Errors).Message;
+
+        Assert.Contains("--option=@value", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AFileWithOptions_IsStillRead()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, "--name\nfrom-file\n");
+            var result = Program.Parse(Root.Value, ["auth", "create", "@" + file]);
+
+            Assert.Empty(result.Errors);
+            var name = result.CommandResult.Command.Options.OfType<Option<string>>().Single(option => option.Name == "--name");
+            Assert.Equal("from-file", result.GetValue(name));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void AnOptionForASecretWithOneDash_IsNamed()
+    {
+        var (_, error) = Refuse("auth", "create", "-password", "hunter2");
+
+        Assert.Contains("the closest is '--password'", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EveryOptionForASecret_IsKnown()
+    {
+        var looksSecret = new Regex("password|secret|auth-?value|sas-?key$|secure-?config|token|credential", RegexOptions.IgnoreCase);
+        var names = Options(Program.CreateRootCommand(includeInternal: true)).Select(option => option.Name).ToHashSet(StringComparer.Ordinal);
+
+        Assert.Equal(CommandLineChecks.SecretOptions.Order(), names.Where(name => looksSecret.IsMatch(name)).Order());
+
+        static IEnumerable<Option> Options(Command command) => command.Options.Concat(command.Subcommands.SelectMany(Options));
     }
 
     [Theory]

@@ -52,7 +52,7 @@ public sealed class MetadataOptionInputGrammarCommandTests
         var run = await RunCreate(group, ["--options", raw]);
         Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.ValidationError, run.Exit);
         Assert.Null(run.Request); // the service is never called
-        Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
+        Assert.Equal("Validation.InvalidValue", run.ErrorCode);
     }
 
     [Theory]
@@ -69,7 +69,7 @@ public sealed class MetadataOptionInputGrammarCommandTests
             var run = await RunCreate("attribute", [first, Resolve(firstValue), second, Resolve(secondValue)]);
             Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.ValidationError, run.Exit);
             Assert.Null(run.Request);
-            Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
+            Assert.Equal("Validation.InvalidValue", run.ErrorCode);
             Assert.Contains(first, run.ErrorMessage);
             Assert.Contains(second, run.ErrorMessage);
         }
@@ -107,7 +107,7 @@ public sealed class MetadataOptionInputGrammarCommandTests
         var run = await RunCreate(group, [flag, "new_global", "--options", "A,B"]);
         Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.ValidationError, run.Exit);
         Assert.Null(run.Request);
-        Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
+        Assert.Equal("Validation.InvalidValue", run.ErrorCode);
         Assert.Contains("--options", run.ErrorMessage);
     }
 
@@ -128,7 +128,7 @@ public sealed class MetadataOptionInputGrammarCommandTests
     {
         // attribute create already rejected --choice with local options for every type before #1530, and still does.
         var run = await RunCreate(group, [flag, "new_global", "--options", "A=1"], type: "String");
-        Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
+        Assert.Equal("Validation.InvalidValue", run.ErrorCode);
     }
 
     [Fact]

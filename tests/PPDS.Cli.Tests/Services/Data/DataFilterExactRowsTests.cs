@@ -407,7 +407,7 @@ public class DataFilterExactRowsTests
     public async Task Limit_AtNAndNPlusOne_ReturnsMoreThanTheLimitOnlyWhenMoreMatch(int limit, int expected)
     {
         // Three matching records. With --limit 3 the three come back and the command goes on; with --limit 2 three come
-        // back and the command refuses with LIMIT_EXCEEDED (DeleteCommand / UpdateCommand: Count > limit).
+        // back and the command refuses with Data.LimitExceeded (DeleteCommand / UpdateCommand: Count > limit).
         var fake = Matching(3);
 
         var ids = await Service(fake).QueryIdsByFilterAsync(Entity, "numberofemployees = 0", limit);

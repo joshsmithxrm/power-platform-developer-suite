@@ -128,6 +128,8 @@ A short option such as `-e` used to stand for different options on different com
 
 A command line that still uses the old meaning is refused before it connects, also where the short option now stands for something else.
 
+**There is one exception.** `data schema --entities account -e contact` asked for two tables. Now it asks for one table and names the environment `contact`, which is a complete command line, so it is not refused. Write `--entities account,contact`.
+
 <!-- old-short-options:start -->
 | Short | Write | On | Now |
 |---|---|---|---|
@@ -161,3 +163,68 @@ A command line that still uses the old meaning is refused before it connects, al
 | `-u` | `--user-mapping` | `data copy`, `data import` | refused |
 | `-v` | `--view` | `views add-column`, `views clear-filter`, `views clear-sort`, `views get`, `views remove-column`, `views reorder-columns`, `views set-fetchxml`, `views set-filter`, `views set-sort`, `views update-column` | `--verbose` |
 <!-- old-short-options:end -->
+
+## JSON output in one format
+
+With `--output-format json`, every command writes the same envelope, and `data` holds its result:
+
+```json
+{ "version": "2.0", "success": true, "data": { "deletedCount": 3 }, "timestamp": "2026-12-22T12:00:00Z" }
+```
+
+`version` was `1.0`. It goes up only when a field is removed or changes its type, which only a new major version of the CLI does.
+
+These commands wrote their fields without the envelope. **Read them from `data` now:**
+
+- `data analyze`, `data delete`, `data load`, `data truncate`, `data update` and `data users`
+- `auth list`, `auth who`, `env list` and `env who`
+- `environment-variables export` without `--output`
+
+`success` and `error` stay at the top. For example, `ppds data delete ... -f json | jq .deletedCount` becomes `jq .data.deletedCount`.
+
+Also different on these commands:
+
+- A field without a value is left out. Before, some were `null`.
+- The JSON is on one line.
+- `env who` reports an error as `error.code` and `error.message`. `error` was a text.
+- When `data load` refuses a mapping file, or cannot match all columns, the columns and versions are in `data`, not in `error`. `refused` is gone: `error.code` says why.
+- A run that is cancelled or fails before it starts also writes the envelope. Some wrote nothing to stdout.
+
+### Error codes
+
+Every error code has the form `Category.Name`. These are the ones that changed:
+
+| Before | Now |
+|---|---|
+| `BASE_LANGUAGE_LABEL_ONLY` (a notice) | `MetadataAuthoring.BaseLanguageLabelOnly` |
+| `CANNOT_DELETE_MANAGED` | `MetadataAuthoring.CannotDeleteManaged` |
+| `CONFIRMATION_REQUIRED` | `Operation.ConfirmationRequired` |
+| `DATAVERSE_ERROR` | `Data.RowRefused` |
+| `DEPENDENCY_CONFLICT` | `MetadataAuthoring.DependencyConflict` |
+| `DUPLICATE_OPTION_VALUE` | `MetadataAuthoring.DuplicateOptionValue` |
+| `DUPLICATE_SCHEMA_NAME` | `MetadataAuthoring.DuplicateSchemaName` |
+| `ENTITY_NOT_FOUND` | `MetadataAuthoring.EntityNotFound` |
+| `INVALID_CONSTRAINT` | `Validation.InvalidValue` |
+| `INVALID_INPUT` | `Validation.InvalidArguments` |
+| `INVALID_KEY_ATTRIBUTE` | `MetadataAuthoring.InvalidKeyAttribute` |
+| `INVALID_KEY_ATTRIBUTE_COUNT` | `MetadataAuthoring.InvalidKeyAttributeCount` |
+| `INVALID_PREFIX` | `MetadataAuthoring.InvalidPrefix` |
+| `INVALID_SCHEMA_NAME` | `MetadataAuthoring.InvalidSchemaName` |
+| `KEY_LIMIT_EXCEEDED` | `MetadataAuthoring.KeyLimitExceeded` |
+| `LIMIT_EXCEEDED` | `Data.LimitExceeded` |
+| `LOOKUP_DUPLICATE` | `Data.LookupDuplicate` |
+| `LOOKUP_NOT_RESOLVED` | `Data.LookupNotResolved` |
+| `MAPPING_INCOMPLETE` | `Data.MappingIncomplete` |
+| `MAPPING_VALIDATION_FAILED` | `Data.MappingInvalid` |
+| `MISSING_REQUIRED_FIELD` | `Validation.RequiredField` |
+| `NO_RECORDS` | `Data.NoRecords` |
+| `OPTION_NOT_FOUND` | `MetadataAuthoring.OptionNotFound` |
+| `PUBLISH_NOT_COMPLETED` | `MetadataAuthoring.PublishNotCompleted` |
+| `RECORD_NOT_FOUND` | `Operation.NotFound` |
+| `SCHEMA_VERSION_INCOMPATIBLE` | `Data.MappingVersionNotSupported` |
+| `SDK_OPERATION_FAILED` | `MetadataAuthoring.SdkOperationFailed` |
+| `UNCONFIRMED_WRITE` | `Data.WriteUnconfirmed` |
+| `USE_RELATIONSHIP_FOR_LOOKUP` | `MetadataAuthoring.UseRelationshipForLookup` |
+| `WRITE_NOT_CONFIRMED` | `MetadataAuthoring.WriteNotConfirmed` |
+
+The names in the error report of `data import`, such as `MISSING_USER`, and the codes of its warnings are not error codes. They stay as they are.

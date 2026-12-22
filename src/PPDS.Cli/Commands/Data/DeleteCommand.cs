@@ -1,10 +1,11 @@
 using System.CommandLine;
 using System.Linq;
-using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
@@ -18,12 +19,6 @@ namespace PPDS.Cli.Commands.Data;
 /// </summary>
 public static class DeleteCommand
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
-
     public static Command Create() => Create(null);
 
     /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
@@ -296,7 +291,7 @@ public static class DeleteCommand
                 var resolvedId = await dataQueryService.ResolveByAlternateKeyAsync(entity, key, cancellationToken);
                 if (resolvedId == null)
                 {
-                    WriteError(globalOptions, "RECORD_NOT_FOUND", $"No record found with key: {key}");
+                    WriteError(globalOptions, ErrorCodes.Operation.NotFound, $"No record found with key: {key}");
                     return ExitCodes.NotFoundError;
                 }
                 idsToDelete = [resolvedId.Value];
@@ -308,7 +303,7 @@ public static class DeleteCommand
                 idsToDelete = (await recordIdFileService.ReadIdsAsync(file.FullName, entity, idColumn, cancellationToken)).ToList();
                 if (idsToDelete.Count == 0)
                 {
-                    WriteError(globalOptions, "NO_RECORDS", "No record IDs found in file");
+                    WriteError(globalOptions, ErrorCodes.Data.NoRecords, "No record IDs found in file");
                     return ExitCodes.ValidationError;
                 }
             }
@@ -341,7 +336,7 @@ public static class DeleteCommand
             }
             else
             {
-                WriteError(globalOptions, "INVALID_INPUT", "No input mode specified");
+                WriteError(globalOptions, ErrorCodes.Validation.InvalidArguments, "No input mode specified");
                 return ExitCodes.InvalidArguments;
             }
 
@@ -349,7 +344,7 @@ public static class DeleteCommand
             if (limit.HasValue && idsToDelete.Count > limit.Value)
             {
                 // With --filter, reading stops once the limit is passed, so the count is a lower bound.
-                WriteError(globalOptions, "LIMIT_EXCEEDED", string.IsNullOrEmpty(filter)
+                WriteError(globalOptions, ErrorCodes.Data.LimitExceeded, string.IsNullOrEmpty(filter)
                     ? $"{idsToDelete.Count} records were given, more than --max-affected {limit.Value}. Nothing was deleted."
                     : $"At least {idsToDelete.Count} records match the filter, more than --max-affected {limit.Value}. Nothing was deleted.");
                 return ExitCodes.ValidationError;
@@ -447,7 +442,7 @@ public static class DeleteCommand
                 }
                 else
                 {
-                    WriteError(globalOptions, "CONFIRMATION_REQUIRED",
+                    WriteError(globalOptions, ErrorCodes.Operation.ConfirmationRequired,
                         "Use --reviewed with the review code of a --dry-run, or --force to skip confirmation, in non-interactive mode");
                     return ExitCodes.ConfirmationRequired;
                 }
@@ -535,31 +530,24 @@ public static class DeleteCommand
                 Console.Error.WriteLine();
                 Console.Error.WriteLine("Delete cancelled.");
             }
+            else
+            {
+                WriteError(globalOptions, ErrorCodes.Operation.Cancelled, "Delete cancelled.");
+            }
             return ExitCodes.Failure;
         }
         catch (PPDS.Dataverse.Security.DataverseConnectionException ex) when (ex.PartialResult is { } done)
         {
-            return DataWriteOutcome.WriteBrokenOff(ex, done, "delete", "Deleted", globalOptions.IsJsonMode, globalOptions.Debug, JsonOptions);
+            return DataWriteOutcome.WriteBrokenOff(ex, done, "delete", "Deleted", globalOptions.IsJsonMode, globalOptions.Debug);
         }
         catch (RecordsChangedException ex)
         {
-            return ReviewedChange.WriteRefusal(ex, globalOptions.IsJsonMode, globalOptions.Debug, JsonOptions);
+            return ReviewedChange.WriteRefusal(ex, globalOptions.IsJsonMode, globalOptions.Debug);
         }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "deleting records", debug: globalOptions.Debug);
-            if (globalOptions.IsJsonMode)
-            {
-                Console.WriteLine(JsonSerializer.Serialize(new { success = false, error }, JsonOptions));
-            }
-            else
-            {
-                Console.Error.WriteLine($"Error: {error.Message}");
-                if (globalOptions.Debug && !string.IsNullOrEmpty(error.Details))
-                {
-                    Console.Error.WriteLine(error.Details);
-                }
-            }
+            ServiceFactory.CreateOutputWriter(globalOptions).WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }
     }
@@ -618,29 +606,16 @@ public static class DeleteCommand
         }
     }
 
-    private static void WriteJsonResult(DeleteResult result)
-    {
-        Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
-    }
+    private static void WriteJsonResult(DeleteResult result) =>
+        new JsonOutputWriter().WriteResult(new CommandResult<DeleteResult> { Success = result.Success, Data = result });
 
-    private static void WriteError(GlobalOptionValues globalOptions, string code, string message)
-    {
-        if (globalOptions.IsJsonMode)
-        {
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                success = false,
-                error = new { code, message }
-            }, JsonOptions));
-        }
-        else
-        {
-            Console.Error.WriteLine($"Error: {message}");
-        }
-    }
+    private static void WriteError(GlobalOptionValues globalOptions, string code, string message) =>
+        ServiceFactory.CreateOutputWriter(globalOptions).WriteError(StructuredError.Create(code, message));
 
     private sealed class DeleteResult
     {
+        /// <summary>Written in the envelope, not in its data.</summary>
+        [JsonIgnore]
         public bool Success { get; init; }
         public bool Cancelled { get; init; }
         public bool DryRun { get; init; }

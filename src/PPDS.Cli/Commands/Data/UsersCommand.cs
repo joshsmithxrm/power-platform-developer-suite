@@ -581,16 +581,14 @@ public static class UsersCommand
                     businessUnitId = c.BusinessUnitId,
                     businessUnit = c.BusinessUnitName
                 })
-            }),
-            error = error == null
-                ? null
-                : new { code = error.ErrorCode, message = error.UserMessage }
+            })
         };
 
-        var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions
+        new JsonOutputWriter().WriteResult(new CommandResult<object>
         {
-            WriteIndented = true
+            Success = error is null,
+            Data = output,
+            Error = error is null ? null : StructuredError.Create(error.ErrorCode, error.UserMessage)
         });
-        Console.WriteLine(jsonOutput);
     }
 }

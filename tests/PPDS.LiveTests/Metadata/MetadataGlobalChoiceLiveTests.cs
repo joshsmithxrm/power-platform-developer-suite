@@ -791,7 +791,7 @@ public sealed partial class MetadataGlobalChoiceLiveTests : LiveTestBase
     /// <summary>
     /// Creates an owned object, runs <paramref name="body"/>, then deletes the object. The name is printed before
     /// creation. A create that fails in any way (a client timeout after the server committed, a fault raised after the
-    /// object was created, or the service's WRITE_NOT_CONFIRMED after a committed create) is followed by a best-effort
+    /// object was created, or the service's MetadataAuthoring.WriteNotConfirmed after a committed create) is followed by a best-effort
     /// delete of that exact name. A failed delete fails the test with the leftover name, unless the body already
     /// failed, in which case it is written to the output and the body's failure stands.
     /// </summary>

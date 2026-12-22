@@ -17,7 +17,7 @@ namespace PPDS.Cli.Services.Query.Parsing
         /// <summary>
         /// Error code for programmatic handling of parse failures.
         /// </summary>
-        public const string ErrorCodeValue = "QUERY_PARSE_ERROR";
+        public const string ErrorCodeValue = PPDS.Cli.Infrastructure.Errors.ErrorCodes.Query.ParseError;
 
         /// <summary>
         /// Gets the error code identifying this as a query parse error.

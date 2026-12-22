@@ -1,12 +1,13 @@
 # PPDS error interpretation — exit codes and error codes
 
 Source of truth: PPDS CLI 2.0 (`ExitCodes.cs`, `ErrorCodes.cs` in the
-public repository). Errors are emitted to **stderr** as a structured JSON
-envelope; **stdout carries only data**:
+public repository). With `--output-format Json`, a result and an error
+are the same envelope on **stdout**; progress and logs go to stderr. Without it,
+an error is a text on stderr:
 
 ```json
 {
-  "version": "1.0",
+  "version": "2.0",
   "success": false,
   "error": {
     "code": "Auth.ProfileNotFound",
@@ -23,7 +24,7 @@ envelope; **stdout carries only data**:
 |-----------|---------|------------------------|
 | 0 | Success | Continue. |
 | 1 | Partial success — some records failed (a data command may have stopped at the first one), or a comparison such as `ppds plugins diff` found differences | Inspect the failures or differences in the output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
-| 2 | Failure — operation could not complete | Read the stderr error envelope; act on the `error.code` per the table below. |
+| 2 | Failure — operation could not complete | Read the error envelope; act on the `error.code` per the table below. |
 | 3 | Invalid arguments | Nothing was written. Re-check the flags against the command's `--help` — one was probably hallucinated, mistyped or empty — or an input file was refused; the message says which. |
 | 4 | Connection error | Verify environment URL (`ppds env who`); check network; retry once. |
 | 5 | Authentication failed | Run `ppds auth who`; re-authenticate (`ppds auth create` / `ppds auth select`); for service principals check secret/cert expiry. |
@@ -35,7 +36,7 @@ envelope; **stdout carries only data**:
 | 11 | Confirmation required — the command needs a yes and nobody can answer | Nothing was written. `Environment.ConfirmationRequired` is about the environment (`--confirm-env <url>`), `Operation.ConfirmationRequired` about the change itself (`--force`); a command can need both. Show the user the pending change, and add the option only after they agree. |
 | 12 | Incomplete — the result is unknown: a check could not be completed, or a data write got no answer | Do not read it as success, "no differences" or "safe". Tell the user what the message says is unknown. After a write, check the target environment first, and do not retry before you know whether it happened. |
 
-## Error codes by category (`error.code` on stderr)
+## Error codes by category (`error.code`)
 
 Codes are `Category.Name` strings. The most actionable ones:
 
@@ -89,7 +90,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `View.StaleDraft`, `Forms.StaleDraft`, `ModelDrivenApp.StaleDraft` | Someone else saved it after PPDS read it; nothing was written — look at the new draft, then run the command again. |
 | `View.ManagedComponentNotEditable` | Dataverse refused the edit of a managed view — make it in the source (unmanaged) environment. |
 | `External.DataverseRefused`, `External.MissingPrivilege` | Dataverse refused the request; the message gives its reason or the missing privilege — correct the request, or have an administrator grant the privilege. |
-| `WRITE_NOT_CONFIRMED`, `PUBLISH_NOT_COMPLETED` | A table, column, choice or other metadata change was sent; it could not be confirmed, or it is saved but not published — do what the message says, and do not send the change again before you have looked. |
+| `MetadataAuthoring.WriteNotConfirmed`, `MetadataAuthoring.PublishNotCompleted` | A table, column, choice or other metadata change was sent; it could not be confirmed, or it is saved but not published — do what the message says, and do not send the change again before you have looked. |
 | `Safety.ShakedownActive` | A PPDS safety session has mutations locked — do not work around it. |
 
 Full category list also includes: `Validation.*`, `External.*`,

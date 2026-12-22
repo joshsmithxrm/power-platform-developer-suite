@@ -75,9 +75,9 @@ public sealed class UpdatePreviewCommandTests
 
         exit.Should().Be(ExitCodes.Success);
         using var output = JsonDocument.Parse(stdout);
-        output.RootElement.GetProperty("recordCount").GetInt32().Should().Be(12);
-        output.RootElement.GetProperty("recordIds").GetArrayLength().Should().Be(12);
-        var records = output.RootElement.GetProperty("records");
+        output.RootElement.GetProperty("data").GetProperty("recordCount").GetInt32().Should().Be(12);
+        output.RootElement.GetProperty("data").GetProperty("recordIds").GetArrayLength().Should().Be(12);
+        var records = output.RootElement.GetProperty("data").GetProperty("records");
         records.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal(Enumerable.Range(0, 12).Select(i => $"Account {i}"));
         records[0].GetProperty("name").GetString().Should().Be("Account 0");
         records[0].GetProperty("found").GetBoolean().Should().BeTrue();
@@ -87,7 +87,7 @@ public sealed class UpdatePreviewCommandTests
         change.GetProperty("currentLabel").GetString().Should().Be("Retail");
         change.GetProperty("newValue").GetString().Should().Be("2");
         change.GetProperty("newLabel").GetString().Should().Be("Finance");
-        records[0].GetProperty("changes")[1].GetProperty("newValue").ValueKind.Should().Be(JsonValueKind.Null);
+        records[0].GetProperty("changes")[1].TryGetProperty("newValue", out _).Should().BeFalse();
         records[11].GetProperty("changes")[0].GetProperty("currentValue").GetString().Should().Be("1");
     }
 
@@ -139,7 +139,7 @@ public sealed class UpdatePreviewCommandTests
 
         var (_, stdout, _) = await RunAsync(null, [.. args, "--output-format", "json"]);
         using var output = JsonDocument.Parse(stdout);
-        var changes = output.RootElement.GetProperty("records")[0].GetProperty("changes");
+        var changes = output.RootElement.GetProperty("data").GetProperty("records")[0].GetProperty("changes");
         changes[0].GetProperty("currentValue").GetString().Should().Be("1,9,2");
         changes[0].GetProperty("currentLabel").GetString().Should().Be("Sports, 9, Music");
         changes[0].GetProperty("currentValueUnknown").GetBoolean().Should().BeFalse();

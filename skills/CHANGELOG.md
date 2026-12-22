@@ -18,6 +18,8 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   `ppds import-jobs`, `ppds environment-variables` and
   `ppds connection-references`. CLI 2.0 refuses the old names.
 - Examples use long options where CLI 2.0 changed what the short one means.
+- JSON output is described as CLI 2.0 writes it: one envelope on stdout, also for an
+  error. The skills said that errors go to stderr, which was wrong.
 - The skills describe CLI 2.0: managed imports that keep customizations,
   `import-jobs wait` failing with the import, the two options that replace
   `webresources push --force`, `--confirm-env` for every write, exit

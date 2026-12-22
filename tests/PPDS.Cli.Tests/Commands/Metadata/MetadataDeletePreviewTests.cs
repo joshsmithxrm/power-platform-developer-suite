@@ -119,7 +119,7 @@ public sealed class MetadataDeletePreviewTests
         Assert.Equal(ExitCodes.ValidationError, result.Exit);
         using var document = JsonDocument.Parse(result.Out);
         Assert.False(document.RootElement.GetProperty("success").GetBoolean());
-        Assert.Equal("OPTION_NOT_FOUND", document.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("MetadataAuthoring.OptionNotFound", document.RootElement.GetProperty("error").GetProperty("code").GetString());
         Assert.DoesNotContain("[Dry-Run]", result.Error);
         Assert.Single(fixture.Requests);
         Assert.True(fixture.Requests[0] is RetrieveOptionSetRequest or RetrieveAttributeRequest);
@@ -166,7 +166,7 @@ public sealed class MetadataDeletePreviewTests
         Assert.Equal(ExitCodes.ValidationError, result.Exit);
         using var document = JsonDocument.Parse(result.Out);
         Assert.False(document.RootElement.GetProperty("success").GetBoolean());
-        Assert.Equal("MISSING_REQUIRED_FIELD", document.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("Validation.RequiredField", document.RootElement.GetProperty("error").GetProperty("code").GetString());
         Assert.Empty(fixture.Requests);
         fixture.VerifySchemaReads();
     }
@@ -203,7 +203,7 @@ public sealed class MetadataDeletePreviewTests
         if (Console.IsInputRedirected)
         {
             using var document = JsonDocument.Parse(result.Out);
-            Assert.Equal("CONFIRMATION_REQUIRED", document.RootElement.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal("Operation.ConfirmationRequired", document.RootElement.GetProperty("error").GetProperty("code").GetString());
         }
     }
 

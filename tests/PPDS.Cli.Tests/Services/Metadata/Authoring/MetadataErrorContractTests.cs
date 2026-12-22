@@ -21,7 +21,7 @@ public sealed partial class MetadataLeaseLifetimeTests
 
     /// <summary>
     /// AC-97 amended by AC-146: the colour read-back runs after the committed write, so its cancellation (immediate or
-    /// delayed) is reported as WRITE_NOT_CONFIRMED carrying the exact cancellation exception and token as the cause,
+    /// delayed) is reported as MetadataAuthoring.WriteNotConfirmed carrying the exact cancellation exception and token as the cause,
     /// stops later work and returns every lease.
     /// </summary>
     [Theory, MemberData(nameof(ColorCancellationCases))]
@@ -125,7 +125,7 @@ public sealed partial class MetadataLeaseLifetimeTests
         var actual = await Record.ExceptionAsync(() => operation);
         if (stage == "publish" && kind == "cancel")
         {
-            // #1761: the write is committed, so a cancelled publish is PUBLISH_NOT_COMPLETED, not a plain cancellation.
+            // #1761: the write is committed, so a cancelled publish is MetadataAuthoring.PublishNotCompleted, not a plain cancellation.
             // The cancellation came while acquiring the connection, before the publish request was sent: not published.
             Assert.Same(original, actual!.InnerException);
             Assert.Contains("publication (--publish) was cancelled before the publish request was sent, so it is not published.", actual.Message);

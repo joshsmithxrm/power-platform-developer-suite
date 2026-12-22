@@ -26,7 +26,7 @@ public sealed class MetadataSdkDiagnosticPrivacyProbeTests
         using var cancellation = new CancellationTokenSource();
         var sdk = new SdkProbe("global-color-read", Payload(payloadKind), cancellation.Token);
 
-        // The read-back runs after the committed insert (AC-146): WRITE_NOT_CONFIRMED wrapping the service's coded
+        // The read-back runs after the committed insert (AC-146): MetadataAuthoring.WriteNotConfirmed wrapping the service's coded
         // read failure, whose cause is the raw SDK exception.
         var error = await Assert.ThrowsAsync<PpdsException>(() => InvokeAsync(sdk, cancellation.Token));
 
