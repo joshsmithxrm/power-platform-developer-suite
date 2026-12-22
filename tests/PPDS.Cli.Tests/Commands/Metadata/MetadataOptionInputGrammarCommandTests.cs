@@ -130,6 +130,17 @@ public sealed class MetadataOptionInputGrammarCommandTests
         var run = await RunCreate(group, [flag, "new_global", "--options", "A=1"], type: "String");
         Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
     }
+
+    [Fact]
+    public async Task ABlankGlobalChoice_CountsAsNotGiven()
+    {
+        var run = await RunCreate("attribute", ["--choice", "  ", "--option", "A:1"]);
+
+        Assert.Equal(0, run.Exit);
+        Assert.Null(run.Request!.OptionSetName);
+        Assert.Equal(new[] { "A" }, run.Request.Options!.Select(o => o.Label));
+    }
+
     [Fact]
     public async Task StrayConflictingInputs_OnNonChoiceColumn_BehaveAsBefore()
     {
@@ -166,7 +177,7 @@ public sealed class MetadataOptionInputGrammarCommandTests
     private static async Task<(int Exit, string Stdout)> Invoke(IMetadataAuthoringService service, string[] args)
     {
         Task<ServiceProvider> Provider(CancellationToken _) =>
-            Task.FromResult(new ServiceCollection().AddSingleton(service).BuildServiceProvider());
+            Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service).BuildServiceProvider());
         using var stdout = new StringWriter(); using var stderr = new StringWriter();
         var oldOut = Console.Out; var oldError = Console.Error;
         try

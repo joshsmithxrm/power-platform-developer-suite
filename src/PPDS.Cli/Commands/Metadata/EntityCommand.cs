@@ -359,6 +359,7 @@ public static class EntityCommand
             dryRunOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -412,6 +413,8 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.create", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -545,6 +548,7 @@ public static class EntityCommand
             dryRunOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -604,6 +608,8 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.update", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -711,6 +717,7 @@ public static class EntityCommand
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -757,6 +764,8 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.delete", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -911,6 +920,7 @@ public static class EntityCommand
             publishOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -1022,6 +1032,8 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.add-statusreason", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -1234,6 +1246,7 @@ public static class EntityCommand
             solutionOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -1314,6 +1327,7 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.update-statusreason", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -1416,6 +1430,7 @@ public static class EntityCommand
             forceOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -1488,6 +1503,7 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.remove-statusreason", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 

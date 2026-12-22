@@ -153,7 +153,7 @@ public sealed class MetadataOptionSetNameBeforeVerbTests
 
     private static string[] Split(string commandLine) => commandLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
-    private static IServiceCollection ConnectedServices() => new ServiceCollection()
+    private static IServiceCollection ConnectedServices() => new ServiceCollection().AddEnvironmentConfirmation()
         .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" });
 
     private static (Func<CancellationToken, Task<ServiceProvider>> Provider, Func<int> Calls, Mock<IMetadataAuthoringService> Authoring, Mock<IMetadataQueryService> Query) StrictProvider()

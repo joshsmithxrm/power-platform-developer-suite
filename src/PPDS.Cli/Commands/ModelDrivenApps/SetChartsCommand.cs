@@ -41,7 +41,7 @@ public static class SetChartsCommand
             chartOption,
             ModelDrivenAppCommandGroup.SolutionOption,
             ModelDrivenAppCommandGroup.PublishOption,
-            ModelDrivenAppCommandGroup.ConfirmOption,
+            EnvironmentConfirmation.Option,
             ModelDrivenAppCommandGroup.ProfileOption,
             ModelDrivenAppCommandGroup.EnvironmentOption
         };
@@ -56,11 +56,10 @@ public static class SetChartsCommand
             var charts = parseResult.GetValue(chartOption) ?? [];
             var solution = parseResult.GetValue(ModelDrivenAppCommandGroup.SolutionOption);
             var publish = parseResult.GetValue(ModelDrivenAppCommandGroup.PublishOption);
-            var confirm = parseResult.GetValue(ModelDrivenAppCommandGroup.ConfirmOption);
             var profile = parseResult.GetValue(ModelDrivenAppCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(ModelDrivenAppCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
-            return await ExecuteAsync(app, entity, all, charts, solution, publish, confirm, profile, environment, globalOptions, ct);
+            return await ExecuteAsync(app, entity, all, charts, solution, publish, profile, environment, globalOptions, ct);
         });
 
         return command;
@@ -73,7 +72,6 @@ public static class SetChartsCommand
         string[] chartNames,
         string? solution,
         bool publish,
-        bool confirm,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -98,6 +96,7 @@ public static class SetChartsCommand
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile, environment, globalOptions.Verbose, globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback, ct);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "model-driven-app.set-charts", globalOptions, ct);
 
             var service = serviceProvider.GetRequiredService<IModelDrivenAppService>();
 
@@ -108,7 +107,7 @@ public static class SetChartsCommand
                 Console.Error.WriteLine();
             }
 
-            var options = new ComponentSelectionOptions(all, chartNames, solution, publish, confirm);
+            var options = new ComponentSelectionOptions(all, chartNames, solution, publish);
             await service.SetChartsAsync(appName, entity, options, null, ct);
 
             if (!globalOptions.IsJsonMode)

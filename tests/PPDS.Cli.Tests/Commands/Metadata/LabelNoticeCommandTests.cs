@@ -131,7 +131,7 @@ public sealed class LabelNoticeCommandTests
         service.Setup(s => s.UpdateTableAsync(It.IsAny<UpdateTableRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
         service.Setup(s => s.UpdateColumnAsync(It.IsAny<UpdateColumnRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
 
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(service.Object)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());

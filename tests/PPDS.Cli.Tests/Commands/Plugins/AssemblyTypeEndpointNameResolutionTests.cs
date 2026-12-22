@@ -1,4 +1,5 @@
 using PPDS.Cli.Tests.Plugins;
+using PPDS.Cli.Tests.TestHelpers;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -304,7 +305,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
 
         var exit = await DeployCommand.ExecuteAsync(WriteConfig(new PluginRegistrationConfig { Assemblies = [AssemblyConfig()] }),
             null, null, null, clean: false, dryRun, Json, CancellationToken.None,
-            _ => Task.FromResult(new ServiceCollection()
+            _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                 .AddSingleton<IPluginRegistrationService>(RealRegistration(client))
                 .AddSingleton(customApis.Object).BuildServiceProvider()),
             outputWriter: new JsonOutputWriter(output));
@@ -330,7 +331,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
 
         var exit = await DeployCommand.ExecuteAsync(WriteConfig(new PluginRegistrationConfig { Assemblies = [AssemblyConfig()] }),
             null, null, null, clean: false, dryRun: true, Json, CancellationToken.None,
-            _ => Task.FromResult(new ServiceCollection()
+            _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                 .AddSingleton<IPluginRegistrationService>(RealRegistration(client))
                 .AddSingleton(customApis.Object).BuildServiceProvider()),
             outputWriter: new JsonOutputWriter(output));
@@ -352,7 +353,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
 
         await DeployCommand.ExecuteAsync(WriteConfig(new PluginRegistrationConfig { Assemblies = [AssemblyConfig()] }),
             null, null, null, clean: false, dryRun: false, Json, CancellationToken.None,
-            _ => Task.FromResult(new ServiceCollection()
+            _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                 .AddSingleton<IPluginRegistrationService>(RealRegistration(client))
                 .AddSingleton(customApis.Object).BuildServiceProvider()),
             outputWriter: new JsonOutputWriter(output));
@@ -584,7 +585,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         };
         var client = ClientReturning(Endpoint(First), Type(First, AssemblyV1, "1.0"), step, Message(), MessageFilter());
         var endpoints = new ServiceEndpointService(Pool(client).Object, new InactiveFakeShakedownGuard(), NullLogger<ServiceEndpointService>.Instance);
-        Func<CancellationToken, Task<ServiceProvider>> provider = _ => Task.FromResult(new ServiceCollection()
+        Func<CancellationToken, Task<ServiceProvider>> provider = _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IServiceEndpointService>(endpoints)
             .AddSingleton<IPluginRegistrationService>(RealRegistration(client)).BuildServiceProvider());
         using var output = new StringWriter();
@@ -611,7 +612,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         };
         var client = ClientReturning(Endpoint(First), step, Message(), MessageFilter());
         var endpoints = new ServiceEndpointService(Pool(client).Object, new InactiveFakeShakedownGuard(), NullLogger<ServiceEndpointService>.Instance);
-        Func<CancellationToken, Task<ServiceProvider>> provider = _ => Task.FromResult(new ServiceCollection()
+        Func<CancellationToken, Task<ServiceProvider>> provider = _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IServiceEndpointService>(endpoints)
             .AddSingleton<IPluginRegistrationService>(RealRegistration(client)).BuildServiceProvider());
         using var output = new StringWriter();
@@ -652,7 +653,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
     {
         var client = ClientReturning(endpointExists ? Endpoint(First) : Type(First, AssemblyV1, "1.0.0.0"), Message(), MessageFilter());
         var endpoints = new ServiceEndpointService(Pool(client).Object, new InactiveFakeShakedownGuard(), NullLogger<ServiceEndpointService>.Instance);
-        Func<CancellationToken, Task<ServiceProvider>> provider = _ => Task.FromResult(new ServiceCollection()
+        Func<CancellationToken, Task<ServiceProvider>> provider = _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IServiceEndpointService>(endpoints)
             .AddSingleton<IPluginRegistrationService>(RealRegistration(client)).BuildServiceProvider());
         using var output = new StringWriter();
@@ -779,7 +780,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         var dataProviders = new Mock<IDataProviderService>(allowWrites ? MockBehavior.Loose : MockBehavior.Strict);
         dataProviders.Setup(s => s.GetDataProviderAsync("Contoso provider", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DataProviderInfo { Id = Guid.NewGuid(), Name = "Contoso provider" });
-        Func<CancellationToken, Task<ServiceProvider>> provider = _ => Task.FromResult(new ServiceCollection()
+        Func<CancellationToken, Task<ServiceProvider>> provider = _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IPluginRegistrationService>(registration)
             .AddSingleton<ICustomApiService>(customApis)
             .AddSingleton(dataProviders.Object)
@@ -806,7 +807,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         var token = CancellationToken.None;
         var writer = new JsonOutputWriter(output);
         Func<CancellationToken, Task<ServiceProvider>> provider = _ =>
-            Task.FromResult(new ServiceCollection().AddSingleton(service).BuildServiceProvider());
+            Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service).BuildServiceProvider());
         return command switch
         {
             "service-endpoints get" => EndpointGetCommand.ExecuteAsync(nameOrId, null, null, Json, token, provider, writer),
@@ -856,7 +857,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         => Provider(RealRegistration(client), new Mock<ICustomApiService>(MockBehavior.Strict).Object);
 
     private static Func<CancellationToken, Task<ServiceProvider>> Provider(IPluginRegistrationService registration, ICustomApiService? customApis = null)
-        => _ => Task.FromResult(new ServiceCollection()
+        => _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(registration)
             .AddSingleton(customApis ?? new Mock<ICustomApiService>(MockBehavior.Strict).Object)
             .BuildServiceProvider());

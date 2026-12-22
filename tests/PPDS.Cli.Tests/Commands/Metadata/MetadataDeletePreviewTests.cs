@@ -236,7 +236,7 @@ public sealed class MetadataDeletePreviewTests
                 var family = _noun switch { "entity" => "table", "attribute" => "column", "optionset" => "choice", _ => _noun };
                 _schema = new DependencyFixture(family) { AllowDelete = true };
                 _schema.BindOperationToken(ct);
-                return Task.FromResult(new ServiceCollection().AddSingleton<IMetadataAuthoringService>(_schema.Service)
+                return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton<IMetadataAuthoringService>(_schema.Service)
                     .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" }).BuildServiceProvider());
             }
             Pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(Client.Object);
@@ -254,7 +254,7 @@ public sealed class MetadataDeletePreviewTests
                     };
                     return Task.FromResult(response);
                 });
-            var services = new ServiceCollection();
+            var services = new ServiceCollection().AddEnvironmentConfirmation();
             services.AddSingleton<IMetadataAuthoringService>(new DataverseMetadataAuthoringService(Pool.Object, new SchemaValidator(), new InactiveFakeShakedownGuard(), baseLanguage: new FixedOrganizationBaseLanguage(1033)));
             services.AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "offline-test" }, EnvironmentUrl = "https://example.invalid" });
             return Task.FromResult(services.BuildServiceProvider());

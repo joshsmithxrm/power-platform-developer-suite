@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using Microsoft.Extensions.DependencyInjection;
@@ -40,7 +41,7 @@ public class UnregisterCommandTests
 
         var exit = await UnregisterCommand.ExecuteAsync("type", id.ToString(), cascade: false, null, null,
             new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
-            _ => Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()), new JsonOutputWriter(output));
+            _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()), new JsonOutputWriter(output));
 
         Assert.Equal(expected, exit);
         Assert.Contains($"\"{code}\"", output.ToString());

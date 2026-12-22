@@ -49,7 +49,7 @@ public static class MetadataErrorCodes
 
     /// <summary>
     /// A Dataverse SDK request failed with an unexpected error. This makes no statement about whether a write was
-    /// applied: for a timed-out or cancelled insert the message says the outcome is unknown and how to check it.
+    /// applied: for a write that was sent and not answered the message says the outcome is unknown and how to check it.
     /// </summary>
     public const string SdkOperationFailed = "SDK_OPERATION_FAILED";
 

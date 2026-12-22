@@ -20,6 +20,8 @@ internal static class OldSpellings
         public bool IsOption => Names[0].StartsWith('-');
     }
 
+    private const string ConfirmEnv = "It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment.";
+
     internal static readonly IReadOnlyList<OldSpelling> All =
     [
         new("", ["interactive"], "The terminal UI was removed, and `ppds` alone now prints the help. Use PPDS for VS Code, or `ppds query` in a terminal."),
@@ -27,6 +29,7 @@ internal static class OldSpellings
         new("", ["environmentvariables"], "Use `environment-variables`, which works the same."),
         new("", ["connectionreferences"], "Use `connection-references`, which works the same."),
         new("", ["importjobs"], "Use `import-jobs`, which works the same."),
+        new("api request", ["--confirm"], ConfirmEnv),
         new("custom-apis unregister", ["--force"], "Use `--cascade` to delete its request parameters and response properties as well. `-f` is now short for `--output-format`."),
         new("data-sources unregister", ["--force"], "Use `--cascade` to delete its data providers as well."),
         new("data delete", ["--limit"], "Use `--max-affected`, which works the same: if more records match, nothing is deleted."),
@@ -40,6 +43,14 @@ internal static class OldSpellings
             "Use `metadata optionset`, which has the same subcommands. In `metadata optionset update-option`, `--new-label` is the new label, and `--label` finds the option by its present label."),
         new("metadata attribute create", ["--option-set-name"], "Use `--choice`, which works the same."),
         new("model-driven-app add-copilot", ["--force"], "Use `--ignore-eligibility` to add the Copilot to an app that is reported as unsupported."),
+        new("model-driven-app add-copilot", ["--confirm"], ConfirmEnv),
+        new("model-driven-app add-table", ["--confirm"], ConfirmEnv),
+        new("model-driven-app remove-copilot", ["--confirm"], ConfirmEnv),
+        new("model-driven-app remove-table", ["--confirm"], ConfirmEnv),
+        new("model-driven-app set-charts", ["--confirm"], ConfirmEnv),
+        new("model-driven-app set-forms", ["--confirm"], ConfirmEnv),
+        new("model-driven-app set-sitemap-xml", ["--confirm"], ConfirmEnv),
+        new("model-driven-app set-views", ["--confirm"], ConfirmEnv),
         new("plugins download assembly", ["--force"], "Use `--overwrite` to replace the file. `-f` is now short for `--output-format`."),
         new("plugins download package", ["--force"], "Use `--overwrite` to replace the file. `-f` is now short for `--output-format`."),
         new("plugins extract", ["--force"], "Use `--overwrite` to replace the file instead of merging into it. `-f` is now short for `--output-format`."),

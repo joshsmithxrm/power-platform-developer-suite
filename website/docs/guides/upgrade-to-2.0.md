@@ -19,6 +19,7 @@ A command line that still has one of these is refused before it connects. The me
 | `ppds` | `environmentvariables` | Use `environment-variables`, which works the same. |
 | `ppds` | `connectionreferences` | Use `connection-references`, which works the same. |
 | `ppds` | `importjobs` | Use `import-jobs`, which works the same. |
+| `ppds api request` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
 | `ppds custom-apis unregister` | `--force` | Use `--cascade` to delete its request parameters and response properties as well. `-f` is now short for `--output-format`. |
 | `ppds data-sources unregister` | `--force` | Use `--cascade` to delete its data providers as well. |
 | `ppds data delete` | `--limit` | Use `--max-affected`, which works the same: if more records match, nothing is deleted. |
@@ -30,6 +31,14 @@ A command line that still has one of these is refused before it connects. The me
 | `ppds metadata` | `choice` | Use `metadata optionset`, which has the same subcommands. In `metadata optionset update-option`, `--new-label` is the new label, and `--label` finds the option by its present label. |
 | `ppds metadata attribute create` | `--option-set-name` | Use `--choice`, which works the same. |
 | `ppds model-driven-app add-copilot` | `--force` | Use `--ignore-eligibility` to add the Copilot to an app that is reported as unsupported. |
+| `ppds model-driven-app add-copilot` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app add-table` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app remove-copilot` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app remove-table` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-charts` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-forms` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-sitemap-xml` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-views` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
 | `ppds plugins download assembly` | `--force` | Use `--overwrite` to replace the file. `-f` is now short for `--output-format`. |
 | `ppds plugins download package` | `--force` | Use `--overwrite` to replace the file. `-f` is now short for `--output-format`. |
 | `ppds plugins extract` | `--force` | Use `--overwrite` to replace the file instead of merging into it. `-f` is now short for `--output-format`. |

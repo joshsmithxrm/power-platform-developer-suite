@@ -32,6 +32,7 @@ public static class UnregisterCommand
             uniqueNameOrIdArgument,
             cascadeOption,
             CustomApisCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             CustomApisCommandGroup.EnvironmentOption
         };
 
@@ -70,6 +71,7 @@ public static class UnregisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "custom-apis.unregister", globalOptions, cancellationToken);
 
             var customApiService = serviceProvider.GetRequiredService<ICustomApiService>();
 

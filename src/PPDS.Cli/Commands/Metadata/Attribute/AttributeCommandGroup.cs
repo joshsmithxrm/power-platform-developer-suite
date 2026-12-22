@@ -186,6 +186,7 @@ public static class AttributeCommandGroup
             dryRunOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -255,7 +256,7 @@ public static class AttributeCommandGroup
             return await ExecuteCreateAsync(
                 solution, entity, name, displayName, type, description,
                 requiredLevel, maxLength, minValue, maxValue, precision, format,
-                dateTimeBehavior, choice, options, defaultValue,
+                dateTimeBehavior, hasGlobal ? choice : null, options, defaultValue,
                 trueLabel, falseLabel, maxSizeInKB, dryRun, publish,
                 profileVal, environmentVal, globalOptions, cancellationToken, serviceProviderFactory);
         });
@@ -436,6 +437,8 @@ public static class AttributeCommandGroup
                     profile, environment, globalOptions.Verbose, globalOptions.Debug,
                     ProfileServiceFactory.DefaultDeviceCodeCallback, cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.create", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -585,6 +588,7 @@ public static class AttributeCommandGroup
             dryRunOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -640,6 +644,8 @@ public static class AttributeCommandGroup
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.update", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -754,6 +760,7 @@ public static class AttributeCommandGroup
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -801,6 +808,8 @@ public static class AttributeCommandGroup
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.delete", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -923,7 +932,7 @@ public static class AttributeCommandGroup
         var command = new Command("add-option", "Add an option to a column's local option set")
         {
             solutionOption, entityOption, columnOption, optionOption, publishOption, dryRunOption,
-            MetadataCommandGroup.ProfileOption, MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.ProfileOption, EnvironmentConfirmation.Option, MetadataCommandGroup.EnvironmentOption
         };
         GlobalOptions.AddToCommand(command);
 
@@ -962,6 +971,8 @@ public static class AttributeCommandGroup
                     profile, environment, globalOptions.Verbose, globalOptions.Debug,
                     ProfileServiceFactory.DefaultDeviceCodeCallback, cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+                if (!dryRun)
+                    await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.add-option", globalOptions, cancellationToken);
                 var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
                 if (!globalOptions.IsJsonMode)
@@ -1024,7 +1035,7 @@ public static class AttributeCommandGroup
         var command = new Command("update-option", "Update an option (label/color) on a column's local option set")
         {
             solutionOption, entityOption, columnOption, valueOption, labelOption, newLabelOption, colorOption, publishOption, dryRunOption,
-            MetadataCommandGroup.ProfileOption, MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.ProfileOption, EnvironmentConfirmation.Option, MetadataCommandGroup.EnvironmentOption
         };
         GlobalOptions.AddToCommand(command);
 
@@ -1068,6 +1079,8 @@ public static class AttributeCommandGroup
                     profile, environment, globalOptions.Verbose, globalOptions.Debug,
                     ProfileServiceFactory.DefaultDeviceCodeCallback, cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+                if (!dryRun)
+                    await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.update-option", globalOptions, cancellationToken);
                 var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
                 if (!globalOptions.IsJsonMode)
@@ -1136,7 +1149,7 @@ public static class AttributeCommandGroup
         var command = new Command("remove-option", "Remove an option from a column's local option set")
         {
             solutionOption, entityOption, columnOption, valueOption, labelOption, forceOption, publishOption, dryRunOption,
-            MetadataCommandGroup.ProfileOption, MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.ProfileOption, EnvironmentConfirmation.Option, MetadataCommandGroup.EnvironmentOption
         };
         GlobalOptions.AddToCommand(command);
 
@@ -1197,6 +1210,8 @@ public static class AttributeCommandGroup
                     profile, environment, globalOptions.Verbose, globalOptions.Debug,
                     ProfileServiceFactory.DefaultDeviceCodeCallback, cancellationToken)
                     : await serviceProviderFactory(cancellationToken);
+                if (!dryRun)
+                    await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.remove-option", globalOptions, cancellationToken);
                 var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
                 if (!globalOptions.IsJsonMode)

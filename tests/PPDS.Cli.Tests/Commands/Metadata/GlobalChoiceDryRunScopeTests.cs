@@ -85,7 +85,7 @@ public sealed class GlobalChoiceDryRunScopeTests
                 return new CreateColumnResult { LogicalName = r.SchemaName.ToLowerInvariant(), WasDryRun = true, ValidationMessages = [] };
             });
 
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(service.Object)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());

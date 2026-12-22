@@ -179,7 +179,7 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
             // System.CommandLine supplies its actual linked invocation token.
             // Bind this exact token before any real service/mocked SDK call.
             fixture.BindOperationToken(token);
-            return Task.FromResult(new ServiceCollection().AddSingleton<IMetadataAuthoringService>(fixture.Service)
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton<IMetadataAuthoringService>(fixture.Service)
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
                 .BuildServiceProvider());
         }
