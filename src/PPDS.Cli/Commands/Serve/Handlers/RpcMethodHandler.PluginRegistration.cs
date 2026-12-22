@@ -401,7 +401,8 @@ public partial class RpcMethodHandler
 
             var stepConfig = new PluginStepConfig
             {
-                Name = name ?? $"{message} of {entity}",
+                Name = string.IsNullOrWhiteSpace(name) ? $"{message} of {entity}" : name,
+                NameIsGenerated = string.IsNullOrWhiteSpace(name),
                 Message = message,
                 Entity = entity,
                 Stage = stage,
@@ -427,11 +428,10 @@ public partial class RpcMethodHandler
             {
                 stepId = await registrationService.UpsertStepAsync(typeId, eventHandlerType, stepConfig, messageId, filterId, solutionName, cancellationToken: ct);
             }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            catch (PpdsException ex)
             {
-                // GH #2018: a step name two steps on this event handler share is refused before any
-                // write. Pass the refusal on with its code and candidate ids instead of the redacted
-                // internal error, so the caller can update the one it means by id.
+                // Pass a refusal on with its code and message instead of the redacted internal error, so the
+                // caller learns that a name is ambiguous (GH #2018) or that a generated one is taken (GH #2267).
                 throw MapPpdsToRpcException(ex);
             }
 
@@ -634,16 +634,26 @@ public partial class RpcMethodHandler
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
-            UnregisterResult result = type.ToLowerInvariant() switch
+            UnregisterResult result;
+            try
             {
-                "assembly" => await registrationService.UnregisterAssemblyAsync(entityId, force, ct),
-                "package" => await registrationService.UnregisterPackageAsync(entityId, force, ct),
-                "type" => await registrationService.UnregisterPluginTypeAsync(entityId, force, ct),
-                "step" => await registrationService.UnregisterStepAsync(entityId, force, ct),
-                "image" => await registrationService.UnregisterImageAsync(entityId, ct),
-                _ => throw new RpcException(ErrorCodes.Validation.InvalidArguments,
-                    $"Unknown type '{type}'. Valid values: assembly, package, type, step, image")
-            };
+                result = type.ToLowerInvariant() switch
+                {
+                    "assembly" => await registrationService.UnregisterAssemblyAsync(entityId, force, ct),
+                    "package" => await registrationService.UnregisterPackageAsync(entityId, force, ct),
+                    "type" => await registrationService.UnregisterPluginTypeAsync(entityId, force, ct),
+                    "step" => await registrationService.UnregisterStepAsync(entityId, force, ct),
+                    "image" => await registrationService.UnregisterImageAsync(entityId, ct),
+                    _ => throw new RpcException(ErrorCodes.Validation.InvalidArguments,
+                        $"Unknown type '{type}'. Valid values: assembly, package, type, step, image")
+                };
+            }
+            catch (PpdsException ex)
+            {
+                // A refusal (for example Plugin.HasChildren) keeps its code, so a client can word it
+                // for its own surface; otherwise SafeExecuteAsync reports it as an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new PluginsUnregisterResponse
             {

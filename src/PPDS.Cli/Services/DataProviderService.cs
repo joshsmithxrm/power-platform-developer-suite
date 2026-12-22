@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Plugins.Registration;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Pooling;
 
@@ -64,7 +65,7 @@ public sealed class DataProviderService : IDataProviderService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        return results.Entities.FirstOrDefault() is { } e ? MapToDataSourceInfo(e) : null;
+        return SelectSingle(results, "Data source", nameOrId, e => e.Id.ToString()) is { } e ? MapToDataSourceInfo(e) : null;
     }
 
     #endregion
@@ -129,6 +130,21 @@ public sealed class DataProviderService : IDataProviderService
 
         if (providers.Count > 0)
         {
+            // Providers refer to their data source by name. When another data source has the same name, deleting
+            // "its" providers could delete the other one's (GH #2131).
+            var sameName = BuildDataSourceListQuery();
+            sameName.Criteria.AddCondition(DataSourceNameField, ConditionOperator.Equal, existing.Name);
+            await using var nameClient = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+            var sources = await RetrieveMultipleAsync(sameName, nameClient, cancellationToken);
+            if (sources.MoreRecords || sources.Entities.Any(e => e.Id != id))
+            {
+                throw new PpdsException(
+                    ErrorCodes.DataSource.HasDependents,
+                    $"More than one data source is named '{existing.Name}', and data providers refer to a data source by name, " +
+                    $"so PPDS cannot tell which one the {providers.Count} data provider(s) belong to. Nothing was deleted. " +
+                    "Unregister the data providers you no longer need by ID first.");
+            }
+
             for (var i = 0; i < providers.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -193,8 +209,21 @@ public sealed class DataProviderService : IDataProviderService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        return results.Entities.FirstOrDefault() is { } e ? MapToDataProviderInfo(e) : null;
+        return SelectSingle(results, "Data provider", nameOrId, DescribeProvider) is { } e ? MapToDataProviderInfo(e) : null;
     }
+
+    private static string DescribeProvider(Entity e)
+        => e.GetAttributeValue<string>(EntityDataProvider.Fields.DataSourceLogicalName) is { Length: > 0 } source
+            ? $"{e.Id} (data source {source})"
+            : e.Id.ToString();
+
+    /// <summary>
+    /// Refuses a name several records share instead of returning whichever Dataverse listed first (GH #2131).
+    /// </summary>
+    private static Entity? SelectSingle(EntityCollection results, string kind, string name, Func<Entity, string> describe)
+        => results.Entities.Count > 1 || results.MoreRecords
+            ? throw PluginNameAmbiguity.Create(kind, name, results.Entities.Select(e => (e.Id, describe(e))).ToList(), results.MoreRecords)
+            : results.Entities.FirstOrDefault();
 
     #endregion
 

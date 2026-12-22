@@ -79,7 +79,7 @@ public sealed partial class PluginRegistrationService
             var cause = disposalFailure is null ? dispatchFailure : new AggregateException(dispatchFailure, disposalFailure);
             if (dispatchFailure is FaultException<OrganizationServiceFault> fault)
             {
-                if (fault.Detail.ErrorCode == -2147088254)
+                if (fault.Detail.ErrorCode == PPDS.Cli.Services.ConditionalUpdate.ConcurrencyVersionMismatch)
                     throw new PpdsException(ErrorCodes.Plugin.ImageUpdateConflict,
                         "The image changed after it was read. The conditional update was rejected; review its current values before submitting another update.", cause);
                 if (fault.Detail.ErrorCode is -2147088253 or -2147088243)

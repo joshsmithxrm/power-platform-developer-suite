@@ -690,6 +690,7 @@ window.addEventListener('message', (event: MessageEvent<ConnectionReferencesPane
             break;
         case 'solutionListLoaded':
             solutionFilter.setSolutions(msg.solutions);
+            solutionFilter.setSelectedId(msg.selectedSolutionId);
             break;
         case 'loading':
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading connection references...</div></div>';

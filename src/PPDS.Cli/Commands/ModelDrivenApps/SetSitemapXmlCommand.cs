@@ -19,7 +19,7 @@ public static class SetSitemapXmlCommand
             Description = "[Required] Path to sitemap XML file"
         };
 
-        var command = new Command("set-sitemap-xml", "Replace the sitemap XML for an app (validates against XSD before writing)")
+        var command = new Command("set-sitemap-xml", "Replace the sitemap XML for an app (validates against XSD before writing). Replacing the current document overwrites changes others saved since you exported your copy.")
         {
             ModelDrivenAppCommandGroup.AppOption,
             xmlOption,

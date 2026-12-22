@@ -179,7 +179,7 @@ public partial class RpcMethodHandler
             DateTime? modifiedOn;
             try
             {
-                modifiedOn = await webResourceService.GetModifiedOnAsync(resourceId, ct);
+                modifiedOn = (await webResourceService.GetModifiedOnAsync(resourceId, ct))?.ModifiedOn;
             }
             catch (PpdsException ex)
             {

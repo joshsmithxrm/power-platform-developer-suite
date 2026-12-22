@@ -307,6 +307,10 @@ public static class ServiceRegistration
             sp.GetService<ICachedMetadataProvider>(),
             sp.GetRequiredService<IOrganizationBaseLanguageProvider>()));
 
+        // Values of data update, converted by each column's type from metadata (#1917).
+        services.AddTransient<IDataUpdateValueService>(sp => new DataUpdateValueService(
+            sp.GetRequiredService<IDataverseConnectionPool>()));
+
         services.AddTransient<IRoleService>(sp => new RoleService(
             sp.GetRequiredService<IDataverseConnectionPool>(),
             sp.GetRequiredService<IShakedownGuard>(),
@@ -341,7 +345,8 @@ public static class ServiceRegistration
             sp.GetRequiredService<IMetadataQueryService>(),
             sp.GetRequiredService<ILogger<FormService>>(),
             sp.GetRequiredService<IEnvironmentConfirmationService>(),
-            sp.GetRequiredService<FormMutationCoordinator>()));
+            sp.GetRequiredService<FormMutationCoordinator>(),
+            sp.GetRequiredService<IOrganizationBaseLanguageProvider>()));
 
         // Record selection for data delete --file (#1915) and the data truncate loop (#1922).
         services.AddTransient<IRecordIdFileService>(sp => new RecordIdFileService(

@@ -25,8 +25,8 @@ Windows tool tests, Node 22 compatibility, minimum and stable VS Code, and C# Co
 Windows collects coverage on main and pull requests to main.
 
 It runs nightly on develop, on pushes and pull requests to main, and on pull requests that
-edit the workflow itself. A failed night opens or updates one issue. For release qualification
-outside a pull request, dispatch it on a branch or tag that points at the release commit. Schedules and dispatches
+edit the workflow itself. A failed night opens or updates one issue. Every release needs a passing run
+that was dispatched on a branch or tag at the exact release commit; the publishing workflows check this first. Schedules and dispatches
 work only once the workflow is on `main`.
 
 ## Live Integration hold
