@@ -75,6 +75,40 @@ public sealed class NativeCredentialStorePlaintextTests : IDisposable
     }
 
     [Fact]
+    public async Task Remove_WhenTheKeyringRefuses_DeletesThePlaintextAndSaysThatASecretMayBeLeft()
+    {
+        await Later().StoreAsync(Secret("keyring"));
+        await Create().StoreAsync(Secret("chosen"));
+        _keyring.Locked = true;
+
+        var error = await Assert.ThrowsAsync<AuthenticationException>(() => Later().RemoveAsync(App));
+
+        AssertSaysWhatIsLeft(error);
+    }
+
+    [Fact]
+    public async Task Clear_WhenTheKeyringRefuses_DeletesThePlaintextAndSaysThatASecretMayBeLeft()
+    {
+        await Later().StoreAsync(Secret("keyring", "other-app"));
+        await Create().StoreAsync(Secret("chosen"));
+        _keyring.Locked = true;
+
+        var error = await Assert.ThrowsAsync<AuthenticationException>(() => Later().ClearAsync());
+
+        AssertSaysWhatIsLeft(error);
+    }
+
+    private void AssertSaysWhatIsLeft(AuthenticationException error)
+    {
+        Assert.Equal("Auth.CredentialStoreFailure", error.ErrorCode);
+        Assert.Contains("plain-text file was deleted", error.Message);
+        Assert.Contains("a secret may still be in it", error.Message);
+        Assert.Contains("The keyring is locked", error.Message);
+        Assert.Empty(SecretFiles());
+        Assert.NotEmpty(_keyring.Entries);
+    }
+
+    [Fact]
     public async Task RemoveAndClear_TakeTheSecretFromBothPlaces()
     {
         await Later().StoreAsync(Secret("keyring"));
@@ -134,15 +168,22 @@ public sealed class NativeCredentialStorePlaintextTests : IDisposable
     private string[] SecretFiles()
         => Directory.Exists(_root) ? Directory.GetFiles(_root, "*", SearchOption.AllDirectories) : [];
 
-    /// <summary>A keyring in memory. When <see cref="Missing"/>, every call fails as it does without libsecret.</summary>
+    /// <summary>
+    /// A keyring in memory. When <see cref="Missing"/>, every call fails as it does without libsecret. When
+    /// <see cref="Locked"/>, it is there and refuses.
+    /// </summary>
     private sealed class Keyring : ICredentialStore
     {
         public Dictionary<string, string> Entries { get; } = [];
 
         public bool Missing { get; set; }
 
+        public bool Locked { get; set; }
+
         private Dictionary<string, string> Open()
-            => Missing ? throw new DllNotFoundException("Unable to load shared library 'libsecret-1.so.0'") : Entries;
+            => Missing ? throw new DllNotFoundException("Unable to load shared library 'libsecret-1.so.0'")
+                : Locked ? throw new InteropException("The keyring is locked", 2)
+                : Entries;
 
         public ICredential? Get(string service, string account)
             => Open().TryGetValue(account, out var secret) ? new Entry(account, secret) : null;

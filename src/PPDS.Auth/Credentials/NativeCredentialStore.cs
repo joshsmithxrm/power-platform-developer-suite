@@ -24,6 +24,8 @@ namespace PPDS.Auth.Credentials;
 /// <para>
 /// On Linux, the choice of the plaintext file is made once, when a secret is stored. Every store
 /// finds, removes and clears such a secret, whether or not it was opened with that choice (#2490).
+/// A store opened with it removes only the plaintext copy when there is one, so an earlier secret in
+/// the keyring can still be found. Open the store without the choice to remove both.
 /// </para>
 /// <para>
 /// Credentials are stored as individual entries keyed by applicationId.
@@ -164,9 +166,13 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
         {
             removedSecure = RemoveFrom(_secureStore, key);
         }
-        catch (Exception ex) when (removedPlaintext && IsStoreUnavailable(ex))
+        catch (DllNotFoundException) when (removedPlaintext)
         {
-            LogSkippedSecureStore(ex);
+            // Without libsecret there is no keyring that could hold another copy.
+        }
+        catch (AuthenticationException ex) when (removedPlaintext)
+        {
+            throw KeyringNotChecked(ex);
         }
 
         return Task.FromResult(removedPlaintext || removedSecure);
@@ -180,9 +186,13 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
         {
             Clear(_secureStore);
         }
-        catch (Exception ex) when (clearedPlaintext && IsStoreUnavailable(ex))
+        catch (DllNotFoundException) when (clearedPlaintext)
         {
-            LogSkippedSecureStore(ex);
+            // Without libsecret there is no keyring that could hold other secrets.
+        }
+        catch (AuthenticationException ex) when (clearedPlaintext)
+        {
+            throw KeyringNotChecked(ex);
         }
 
         return Task.CompletedTask;
@@ -235,14 +245,15 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
     }
 
     /// <summary>
-    /// Whether the secure store failed as a whole: it reported an error, or libsecret is not installed.
-    /// A user of the plaintext store has no keyring, so this must not undo a removal that worked.
+    /// The error for a keyring that exists but refuses, such as a locked one, after the plaintext part of a removal
+    /// worked. A secret may be left in it, so this must not pass for a complete removal.
     /// </summary>
-    private static bool IsStoreUnavailable(Exception ex) => ex is AuthenticationException or DllNotFoundException;
-
-    private static void LogSkippedSecureStore(Exception ex)
-        => AuthDebugLog.WriteLine(
-            $"Removed the plaintext credentials. The keyring could not be checked for others: {SensitiveValueRedactor.Redact(ex.Message)}");
+    private static AuthenticationException KeyringNotChecked(AuthenticationException ex)
+        => new(
+            "What was saved in the plain-text file was deleted, but the keyring could not be checked, so a secret may still be in it. "
+                + $"Unlock the keyring and delete the entries named '{ServiceName}' there. {ex.Message}",
+            CredentialStoreFailureErrorCode,
+            ex);
 
     /// <summary>
     /// Gets the list of all applicationIds in the manifest of one store.
