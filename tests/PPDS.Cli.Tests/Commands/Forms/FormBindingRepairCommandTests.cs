@@ -241,6 +241,24 @@ public sealed class FormBindingRepairCommandTests
         Assert.Contains("table", command.Options.Single(o => o.Name == "--publish").Description);
     }
 
+    // #2194: an export without --unpublished lacks pending edits, and set-xml would then discard them.
+    [Fact]
+    [Trait("AC", "AC-74")]
+    public async Task Text_ManualEditAdvice_KeepsUnpublishedEdits()
+    {
+        var raw = ContributorFormFixture.Build("base").Replace("datafieldname=\"name\"", "datafieldname=\"&#78;ame\"");
+
+        var (h, exit, _, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, rawXml: raw), []);
+
+        Assert.True(exit == ExitCodes.Success, stderr);
+        Assert.Contains("spells it with character references", stderr);
+        Assert.Contains("'forms get --unpublished --raw', keep that file and edit a copy", stderr);
+        Assert.Contains("'forms set-xml' replaces the whole draft, so export again from the same environment, table and form just before writing", stderr);
+        Assert.Contains("can still be lost", stderr);
+        Assert.DoesNotContain("forms get --raw", stderr);
+        Assert.Empty(h!.Writes);
+    }
+
     [Fact]
     [Trait("AC", "AC-79")]
     public async Task CaseVariantWarning_FromAddField_PointsToRepairBindings()
