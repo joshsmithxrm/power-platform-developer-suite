@@ -1,5 +1,6 @@
 using System.CommandLine;
 using PPDS.Cli.Commands.Metadata;
+using PPDS.Cli.Commands.Metadata.Attribute;
 using PPDS.Cli.Commands.Metadata.Key;
 using PPDS.Cli.Commands.Metadata.Relationship;
 using Xunit;
