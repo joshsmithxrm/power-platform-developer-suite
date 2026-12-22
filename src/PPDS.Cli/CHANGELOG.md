@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** Removed the terminal UI and the `ppds interactive` command. Running `ppds` now prints help. Use the VS Code extension for visual exploration or `ppds query --help` for command-line queries. Existing profiles and environment settings are preserved.
 - **Breaking: SQL is one read-only SELECT, which Dataverse runs itself.** PPDS no longer translates SQL to FetchXML or computes results, because its own engine returned wrong rows for ordinary statements (#2301). What you select is what you get: no added `...name` columns (select `statecodename` for a label), and no missing or extra rows from PPDS. What is gone:
   - SQL that writes. `INSERT`, `UPDATE`, `DELETE` and every other statement are refused before anything is sent. Use the `ppds data` commands to change records.
+  - SQL with a certificate, managed identity, federated or password profile, or with a client secret from an environment variable. PPDS cannot get a token for the SQL endpoint with these yet (#2363). `ppds query fetch` works with every profile.
   - `WITH` queries, scripts of several statements, and statements over two environments (`[LABEL].table`).
   - `ppds query explain`, and `query sql` options `--tds` (SQL always runs this way), `--show-fetchxml`, `--explain`, `--dry-run`, `--confirm`, `--no-limit`, `--page` and `--paging-cookie`.
   - `-- ppds:` comments such as `USE_TDS` and `MAX_ROWS`. They are ordinary comments now; use `--top`.

@@ -24,6 +24,9 @@ public static class TdsQueryExecutorFactory
         ISecureCredentialStore credentialStore,
         ILogger<TdsQueryExecutor>? logger = null)
     {
+        if (profile.AuthMethod is not (AuthMethod.InteractiveBrowser or AuthMethod.DeviceCode or AuthMethod.ClientSecret))
+            throw Unsupported($"a profile that signs in with {profile.AuthMethod}");
+
         IPowerPlatformTokenProvider tokenProvider;
         if (profile.AuthMethod == AuthMethod.ClientSecret)
         {
@@ -35,7 +38,10 @@ public static class TdsQueryExecutorFactory
 #pragma warning disable PPDS012
             var storedCredential = credentialStore.GetAsync(profile.ApplicationId).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
-            tokenProvider = PowerPlatformTokenProvider.FromProfileWithSecret(profile, storedCredential?.ClientSecret ?? "");
+            if (string.IsNullOrWhiteSpace(storedCredential?.ClientSecret))
+                throw Unsupported("a client secret that is not saved in the profile");
+
+            tokenProvider = PowerPlatformTokenProvider.FromProfileWithSecret(profile, storedCredential.ClientSecret);
         }
         else
         {
@@ -51,4 +57,9 @@ public static class TdsQueryExecutorFactory
 
         return new TdsQueryExecutor(environmentUrl, tdsTokenFunc, logger);
     }
+
+    private static AuthenticationException Unsupported(string what) => new(
+        $"SQL queries cannot use {what} yet. They work with browser sign-in, device code and a saved client secret. " +
+        "FetchXML queries work with every profile.",
+        "Auth.InvalidCredentials");
 }
