@@ -65,6 +65,8 @@ public static class ExceptionMapper
             PPDS.Auth.Profiles.EnvironmentConfigFileException => ExitCodes.InvalidArguments,
             PPDS.Auth.Profiles.ProfilesFileException => ExitCodes.InvalidArguments,
             PPDS.Auth.Profiles.ProfileConflictException => ExitCodes.Failure,
+            PPDS.Migration.Formats.ArchiveValueFormatException => ExitCodes.InvalidArguments,
+            PPDS.Migration.Formats.SchemaAttributeException => ExitCodes.InvalidArguments,
             ArgumentException => ExitCodes.InvalidArguments,
             ConfigurationException => ExitCodes.InvalidArguments,
 
@@ -145,6 +147,13 @@ public static class ExceptionMapper
             // profile meanwhile (#1828); nothing was written in either case
             PPDS.Auth.Profiles.ProfileStoreException profilesEx =>
                 (profilesEx.ErrorCode, null),
+
+            // A data archive value not in its column type's format (#1943)
+            PPDS.Migration.Formats.ArchiveValueFormatException valueEx =>
+                (valueEx.ErrorCode, valueEx.FieldName),
+            // A migration schema holds a per-table or per-field setting PPDS cannot read (#2081)
+            PPDS.Migration.Formats.SchemaAttributeException schemaEx =>
+                (schemaEx.ErrorCode, schemaEx.AttributeName),
 
             // Configuration exceptions
             ConfigurationException configEx =>
