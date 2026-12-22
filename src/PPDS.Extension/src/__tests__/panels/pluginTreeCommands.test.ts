@@ -417,12 +417,45 @@ describe('Update Assembly / Package Binary', () => {
         confirmWith('Upload');
 
         await panel.handleMessage({
-            command: 'registerEntity', entityType: 'assembly', parentId: ASM_ID,
-            fields: { id: ASM_ID, fileName: 'Contoso.Plugins.dll', content: 'TVqQAAMA' },
+            command: 'uploadBinary', entityType: 'assembly', id: ASM_ID, fileName: 'Contoso.Plugins.dll', content: 'TVqQAAMA',
+            target: { environmentUrl: PANEL_ENV, profileName: 'panel-profile' },
         });
 
         expect(daemon.pluginsGet).toHaveBeenCalledWith('assembly', ASM_ID, PANEL_ENV, 'panel-profile');
         expect(lastQuestion()).toContain('Upload "Contoso.Plugins.dll" as the new content of assembly "Contoso.Plugins"?');
+        expect(lastQuestion()).toContain(PANEL_ENV);
+        expect(daemon.pluginsRegisterAssembly).toHaveBeenCalledExactlyOnceWith(
+            { id: ASM_ID }, 'TVqQAAMA', undefined, PANEL_ENV, 'panel-profile');
+    });
+
+    it('sends nothing when the confirmation is dismissed', async () => {
+        const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ assembly: { id: ASM_ID, name: 'Contoso.Plugins' } }) });
+        const panel = openPanel(daemon);
+        confirmWith(undefined);
+
+        await panel.handleMessage({
+            command: 'uploadBinary', entityType: 'assembly', id: ASM_ID, fileName: 'Contoso.Plugins.dll', content: 'TVqQAAMA',
+            target: { environmentUrl: PANEL_ENV, profileName: 'panel-profile' },
+        });
+
+        expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce();
+        expect(daemon.pluginsRegisterAssembly).not.toHaveBeenCalled();
+    });
+
+    it('goes to the environment the form carried and the confirmation named, when the panel moves while it is open', async () => {
+        const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ assembly: { id: ASM_ID, name: 'Contoso.Plugins' } }) });
+        const panel = openPanel(daemon);
+        vi.mocked(vscode.window.showWarningMessage).mockImplementation((() => {
+            panel.environmentUrl = OTHER_ENV;
+            panel.profileName = 'other-profile';
+            return Promise.resolve('Upload');
+        }) as never);
+
+        await panel.handleMessage({
+            command: 'uploadBinary', entityType: 'assembly', id: ASM_ID, fileName: 'Contoso.Plugins.dll', content: 'TVqQAAMA',
+            target: { environmentUrl: PANEL_ENV, profileName: 'panel-profile' },
+        });
+
         expect(lastQuestion()).toContain(PANEL_ENV);
         expect(daemon.pluginsRegisterAssembly).toHaveBeenCalledExactlyOnceWith(
             { id: ASM_ID }, 'TVqQAAMA', undefined, PANEL_ENV, 'panel-profile');
@@ -436,8 +469,8 @@ describe('Update Assembly / Package Binary', () => {
         confirmWith('Upload');
 
         await panel.handleMessage({
-            command: 'registerEntity', entityType: 'assembly', parentId: ASM_ID,
-            fields: { id: ASM_ID, fileName: 'Contoso.Plugins.dll', content: 'TVqQAAMA' },
+            command: 'uploadBinary', entityType: 'assembly', id: ASM_ID, fileName: 'Contoso.Plugins.dll', content: 'TVqQAAMA',
+            target: { environmentUrl: PANEL_ENV, profileName: 'panel-profile' },
         });
 
         expect(daemon.pluginsRegisterAssembly).not.toHaveBeenCalled();
@@ -454,8 +487,8 @@ describe('Update Assembly / Package Binary', () => {
         confirmWith('Upload');
 
         await panel.handleMessage({
-            command: 'registerEntity', entityType: 'package', parentId: ASM_ID,
-            fields: { id: ASM_ID, fileName: 'Contoso.Package.1.0.0.nupkg', content: 'UEsDBA==' },
+            command: 'uploadBinary', entityType: 'package', id: ASM_ID, fileName: 'Contoso.Package.1.0.0.nupkg', content: 'UEsDBA==',
+            target: { environmentUrl: PANEL_ENV, profileName: 'panel-profile' },
         });
 
         expect(daemon.pluginsRegisterPackage).toHaveBeenCalledExactlyOnceWith(
@@ -468,12 +501,12 @@ describe('Update Assembly / Package Binary', () => {
         confirmWith('Upload');
 
         await panel.handleMessage({
-            command: 'registerEntity', entityType: 'assembly', parentId: STEP_ID,
-            fields: { id: STEP_ID, fileName: 'x.dll', content: 'TVqQ' },
+            command: 'uploadBinary', entityType: 'assembly', id: STEP_ID, fileName: 'x.dll', content: 'TVqQ',
+            target: { environmentUrl: PANEL_ENV, profileName: 'panel-profile' },
         });
 
         expect(daemon.pluginsRegisterAssembly).not.toHaveBeenCalled();
         expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
-        expect(posted()).toContainEqual({ command: 'error', message: 'Failed to update assembly: select the assembly in the tree first.' });
+        expect(posted()).toContainEqual({ command: 'error', message: 'Failed to update assembly: it was not found. Refresh the tree and select it again' });
     });
 });

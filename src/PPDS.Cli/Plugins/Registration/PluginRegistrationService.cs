@@ -1168,11 +1168,18 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     {
         _guard.EnsureCanMutate("plugins.assembly.upsert");
 
+        if (assemblyId == Guid.Empty)
+            throw new PpdsException(ErrorCodes.Validation.RequiredField, "The ID of the plugin assembly to update is required.");
+
         // Chosen by ID, never by name: the update reaches the record the caller selected even when
         // other assemblies (for example side-by-side versions) share its name (GH #2142).
-        var existing = await GetAssemblyByIdAsync(assemblyId, cancellationToken)
-            ?? throw new PpdsException(ErrorCodes.Plugin.NotFound,
+        var existing = await GetAssemblyByIdAsync(assemblyId, cancellationToken);
+        if (existing is null || existing.Id != assemblyId)
+            throw new PpdsException(ErrorCodes.Plugin.NotFound,
                 "The selected plugin assembly was not found. Refresh the list and select it again.");
+
+        if (existing.IsManaged)
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue, "Managed plugin assemblies cannot be updated directly.");
 
         if (existing.PackageId.HasValue)
             throw new PpdsException(ErrorCodes.Operation.NotSupported,
@@ -1184,14 +1191,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 $"The file is assembly '{fileAssemblyName}', but the selected record is assembly '{existing.Name}'. " +
                 "Choose the file built from the selected assembly.");
 
-        // The same update the name path sends for an existing assembly, with the record's own name.
+        // Only the binary is sent: the record keeps its own name, isolation mode and source type.
         var entity = new PluginAssembly
         {
             Id = existing.Id,
-            Name = existing.Name,
-            Content = Convert.ToBase64String(content),
-            IsolationMode = pluginassembly_isolationmode.Sandbox,
-            SourceType = pluginassembly_sourcetype.Database
+            Content = Convert.ToBase64String(content)
         };
 
         await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))

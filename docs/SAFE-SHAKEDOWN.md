@@ -4,7 +4,7 @@ A shakedown is an optional, read-only exercise of PPDS against an authorized
 Dataverse test environment. It can expose wrong-target, parity and interaction
 defects. Ordinary offline contributors need no credentials, assistant, hook
 setup or live target. Required maintainer proof remains governed by
-[the test gates](../specs/test-gates.md#proof-before-merge).
+[the test gates](../specs/test-gates.md#live-proof).
 
 ## Phase 0
 
@@ -117,7 +117,7 @@ before relying on any path.
   differences, independent expected results, severity, unresolved failures
   and untested cells with reasons. Keep raw evidence private. Obtain
   maintainer disposition for gaps. No waiver replaces required evidence.
-  Stop affected work and report serious risks under [merge policy](MERGE-POLICY.md#decisions-and-safety).
+  Stop affected work and report serious risks under [merge policy](MERGE-POLICY.md#every-change).
 - On completion, failure or cancellation, stop and verify shutdown of
   only this run's clients and daemons. Check residual state. Disarm last.
   In the still-exclusive root, verify the same file, timestamp and session
@@ -126,7 +126,7 @@ before relying on any path.
   parent process or restore only variables this run set. Verify cleanup
   independently. No write permission follows from disarming.
 - A write test requires separate authority, fixture ownership, independent
-  read-back and cleanup under [P1–P7](../specs/test-gates.md#proof-before-merge).
+  read-back and cleanup under [live proof requirements](../specs/test-gates.md#live-proof).
   Never fold it into a read-only exercise.
 
 ## Architecture

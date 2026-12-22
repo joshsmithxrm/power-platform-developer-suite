@@ -278,12 +278,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             case 'registerEntity':
                 await this.handleRegister(message);
                 break;
+            case 'uploadBinary':
+                await this.handleUpload(message);
+                break;
             case 'updateEntity':
-                if (message.entityType === 'assembly' || message.entityType === 'package') {
-                    await this.handleBinaryUpload(message.entityType, message.id, message.fields);
-                } else {
-                    await this.handleUpdate(message);
-                }
+                await this.handleUpdate(message);
                 break;
             case 'requestEnvironmentList':
                 await this.handleEnvironmentPickerClick(this.daemon, this.panelId, PluginsPanel.instances.length > 1);
@@ -322,6 +321,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     private async loadTree(isRetry = false): Promise<void> {
         const isCurrent = this.beginRequest('tree');
+        const target = this.environmentUrl ? { environmentUrl: this.environmentUrl, profileName: this.profileName } : null;
         try {
             this.postMessage({ command: 'loading' });
 
@@ -334,7 +334,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
             const data = this.buildTreeData(pluginsResult, dataProvidersResult);
 
-            this.postMessage({ command: 'treeLoaded', data });
+            this.postMessage({ command: 'treeLoaded', data, target });
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
@@ -673,62 +673,57 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     }
 
     /**
-     * "Update Assembly Binary" / "Update Package Binary": replaces the content of the selected
-     * assembly or package. The request carries that record's id, so the daemon updates that record
-     * and never another one with the same name. The record is read first only to name it in the
-     * confirmation. The daemon refuses a file of another assembly or package, and an assembly that
-     * belongs to a package.
+     * "Update Assembly Binary" and "Update Package Binary": replaces the binary of the record the user
+     * selected. The id goes to the daemon, so it updates that record and never another one with the same
+     * name, and only to the environment and profile the record was listed from: another environment often
+     * has an assembly with the same id, so an upload is refused once the panel has moved (#2164). The
+     * record is read only to name it in the confirmation.
      */
-    private async handleBinaryUpload(type: 'assembly' | 'package', nodeId: string, fields: Record<string, unknown>): Promise<void> {
-        const target = this.captureWriteTarget();
-        if (!target) return;
-        const id = recordIdOf(nodeId.trim());
-        if (!id) {
-            this.postMessage({ command: 'error', message: `Failed to update ${type}: select the ${type} in the tree first.` });
+    private async handleUpload(message: Extract<PluginsPanelWebviewToHost, { command: 'uploadBinary' }>): Promise<void> {
+        const { entityType, fileName, content, target } = message;
+        if (!target || target.environmentUrl !== this.environmentUrl || target.profileName !== this.profileName) {
+            void vscode.window.showErrorMessage(
+                `The ${entityType} was not updated: the panel has moved to another environment or profile since its tree was loaded. Select the ${entityType} again.`);
             return;
         }
-        const fileName = typeof fields['fileName'] === 'string' && fields['fileName'] ? fields['fileName'] : 'the selected file';
-        const content = String(fields['content'] ?? '');
-        const solutionName = fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined;
 
         try {
-            const found = await this.daemon.pluginsGet(type, id, target.environmentUrl, target.profileName);
-            const name = (type === 'assembly' ? found.assembly : found.package)?.['name'];
+            const record = { id: uploadTargetId(message.id) };
+            const { environmentUrl, profileName } = target;
+            const found = await this.daemon.pluginsGet(entityType, record.id, environmentUrl, profileName);
+            const selected = entityType === 'assembly' ? found.assembly : found.package;
+            const name = selected?.['name'];
             if (typeof name !== 'string' || !name) {
-                this.postMessage({ command: 'error', message: `Failed to update ${type}: select the ${type} in the tree first.` });
-                return;
+                throw new Error('it was not found. Refresh the tree and select it again');
             }
-            if (type === 'assembly' && found.assembly?.['packageId']) {
+            if (entityType === 'assembly' && selected?.['packageId']) {
                 this.postMessage({ command: 'error', message: `Assembly "${name}" belongs to a plug-in package. Select the package and use Update Package Binary instead.` });
                 return;
             }
-            const confirmed = await this.confirmWrite(`Upload "${fileName}" as the new content of ${type} "${name}"?`, 'Upload', target);
+            const confirmed = await this.confirmWrite(
+                `Upload "${fileName}" as the new content of ${entityType} "${name}"?`, 'Upload', { environmentUrl, profileName });
             if (!confirmed) return;
 
             await vscode.window.withProgress(
-                { location: vscode.ProgressLocation.Notification, title: `Updating ${type} ${name}...` },
+                { location: vscode.ProgressLocation.Notification, title: `Updating ${entityType} ${name}...` },
                 async () => {
-                    if (type === 'assembly') {
-                        await this.daemon.pluginsRegisterAssembly({ id }, content, solutionName, confirmed.environmentUrl, confirmed.profileName);
+                    if (entityType === 'assembly') {
+                        await this.daemon.pluginsRegisterAssembly(record, content, undefined, environmentUrl, profileName);
                     } else {
-                        await this.daemon.pluginsRegisterPackage({ id }, content, solutionName, confirmed.environmentUrl, confirmed.profileName);
+                        await this.daemon.pluginsRegisterPackage(record, content, undefined, environmentUrl, profileName);
                     }
                 }
             );
             await this.loadTree();
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to update ${type}: ${msg}` });
+            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
         }
     }
 
     private async handleRegister(message: Extract<PluginsPanelWebviewToHost, { command: 'registerEntity' }>): Promise<void> {
         const { entityType, fields, parentId } = message;
 
-        if (entityType === 'assembly' || entityType === 'package') {
-            await this.handleBinaryUpload(entityType, parentId ?? String(fields['id'] ?? ''), fields);
-            return;
-        }
         if (!isFormEntityType(entityType)) {
             this.postMessage({ command: 'error', message: `Failed to register ${entityType}: Unknown entity type for registration: ${entityType}` });
             return;
@@ -777,10 +772,6 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             ? { nodeId: serviceEndpointNodeId(id), seq: this.nextDetailSeq(), retry: sameEnvironment() }
             : undefined;
 
-        if (entityType === 'assembly' || entityType === 'package') {
-            await this.handleBinaryUpload(entityType, id, fields);
-            return;
-        }
         if (!isFormEntityType(entityType)) {
             this.postMessage({ command: 'error', message: `Failed to update ${entityType}: Unknown entity type for update: ${entityType}` });
             return;
@@ -966,4 +957,13 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 </body>
 </html>`;
     }
+}
+
+/** The record id of the selected tree node an assembly or package upload replaces. */
+function uploadTargetId(nodeId: unknown): string {
+    const id = typeof nodeId === 'string' ? recordIdOf(nodeId.trim()) : '';
+    if (!id) {
+        throw new Error('select the assembly or package to update in the tree first');
+    }
+    return id;
 }

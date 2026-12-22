@@ -28,6 +28,7 @@ public sealed class PluginAssemblyUpdateByIdTests
     private readonly List<Entity> _assemblies = [];
     private readonly List<QueryExpression> _queries = [];
     private readonly List<Entity> _updates = [];
+    private Entity? _otherRecord;
     private readonly PluginRegistrationService _service;
 
     public PluginAssemblyUpdateByIdTests()
@@ -43,6 +44,7 @@ public sealed class PluginAssemblyUpdateByIdTests
                 Assert.Equal(PluginAssembly.EntityLogicalName, expression.EntityName);
                 var id = (Guid)expression.Criteria.Conditions
                     .Single(c => c.AttributeName == PluginAssembly.Fields.PluginAssemblyId).Values[0];
+                if (_otherRecord is not null) return new EntityCollection([_otherRecord]);
                 return new EntityCollection(_assemblies.Where(a => a.Id == id).ToList());
             });
         _client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
@@ -52,10 +54,10 @@ public sealed class PluginAssemblyUpdateByIdTests
             Mock.Of<ILogger<PluginRegistrationService>>());
     }
 
-    private Guid AddAssembly(string name, Guid? packageId = null)
+    private Guid AddAssembly(string name, Guid? packageId = null, bool managed = false)
     {
         var assembly = new PluginAssembly { Id = Guid.NewGuid(), Name = name, Version = "1.0.0.0" };
-        assembly[PluginAssembly.Fields.IsManaged] = false;
+        assembly[PluginAssembly.Fields.IsManaged] = managed;
         assembly[PluginAssembly.Fields.IsHidden] = new BooleanManagedProperty(false);
         if (packageId is Guid owner)
             assembly.PackageId = new EntityReference(PluginPackage.EntityLogicalName, owner);
@@ -68,13 +70,19 @@ public sealed class PluginAssemblyUpdateByIdTests
     {
         AddAssembly(ThisAssemblyName);
         var selected = AddAssembly(ThisAssemblyName);
+        // Registered with isolation None and stored on disk (both 1): the update must not reset either.
+        var record = _assemblies.Single(a => a.Id == selected);
+        record[PluginAssembly.Fields.IsolationMode] = new OptionSetValue(1);
+        record[PluginAssembly.Fields.SourceType] = new OptionSetValue(1);
 
         var result = await _service.UpdateAssemblyContentAsync(selected, ThisAssemblyBytes);
 
         Assert.Equal(selected, result);
         var update = Assert.Single(_updates);
         Assert.Equal(selected, update.Id);
-        Assert.Equal(ThisAssemblyName, update.GetAttributeValue<string>(PluginAssembly.Fields.Name));
+        // The generated Id setter adds the primary key; the binary is the only other value sent.
+        Assert.Equal(new[] { PluginAssembly.Fields.Content, PluginAssembly.Fields.PluginAssemblyId },
+            update.Attributes.Keys.OrderBy(key => key, StringComparer.Ordinal));
         Assert.Equal(Convert.ToBase64String(ThisAssemblyBytes), update.GetAttributeValue<string>(PluginAssembly.Fields.Content));
         // One read, by id only: no name lookup that could match the other record or refuse the shared name.
         var query = Assert.Single(_queries);
@@ -88,6 +96,33 @@ public sealed class PluginAssemblyUpdateByIdTests
 
         var error = await Assert.ThrowsAsync<PpdsException>(() =>
             _service.UpdateAssemblyContentAsync(Guid.NewGuid(), ThisAssemblyBytes));
+
+        Assert.Equal(ErrorCodes.Plugin.NotFound, error.ErrorCode);
+        Assert.Empty(_updates);
+    }
+
+    [Fact]
+    public async Task UpdateAssemblyContentAsync_EmptyId_IsRefusedWithoutARead()
+    {
+        AddAssembly(ThisAssemblyName);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() =>
+            _service.UpdateAssemblyContentAsync(Guid.Empty, ThisAssemblyBytes));
+
+        Assert.Equal(ErrorCodes.Validation.RequiredField, error.ErrorCode);
+        Assert.Empty(_queries);
+        Assert.Empty(_updates);
+    }
+
+    [Fact]
+    public async Task UpdateAssemblyContentAsync_LookupReturnsAnotherRecord_IsRefusedAndWritesNothing()
+    {
+        var selected = AddAssembly(ThisAssemblyName);
+        AddAssembly(ThisAssemblyName);
+        _otherRecord = _assemblies[^1];
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() =>
+            _service.UpdateAssemblyContentAsync(selected, ThisAssemblyBytes));
 
         Assert.Equal(ErrorCodes.Plugin.NotFound, error.ErrorCode);
         Assert.Empty(_updates);
@@ -116,6 +151,19 @@ public sealed class PluginAssemblyUpdateByIdTests
             _service.UpdateAssemblyContentAsync(selected, [1, 2, 3]));
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        Assert.Empty(_updates);
+    }
+
+    [Fact]
+    public async Task UpdateAssemblyContentAsync_ManagedAssembly_IsRefusedAndWritesNothing()
+    {
+        var selected = AddAssembly(ThisAssemblyName, managed: true);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() =>
+            _service.UpdateAssemblyContentAsync(selected, ThisAssemblyBytes));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        Assert.Contains("Managed plugin assemblies", error.Message);
         Assert.Empty(_updates);
     }
 

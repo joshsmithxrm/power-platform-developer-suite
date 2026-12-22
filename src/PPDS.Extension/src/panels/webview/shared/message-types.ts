@@ -507,6 +507,8 @@ export type PluginsPanelWebviewToHost =
     | { command: 'search'; text: string }
     | { command: 'applyFilter'; hideHidden: boolean; hideMicrosoft: boolean }
     | { command: 'registerEntity'; entityType: string; parentId?: string; fields: Record<string, unknown> }
+    /** Replaces the binary of the record `id`; target: the environment and profile the record was listed from. */
+    | { command: 'uploadBinary'; entityType: 'assembly' | 'package'; id: string; fileName: string; content: string; target: PluginDetailTarget | null }
     | { command: 'updateEntity'; entityType: ServiceEndpointEntityType; target: PluginDetailTarget; id: string; fields: Record<string, unknown> }
     | { command: 'updateEntity'; entityType: 'assembly' | 'package' | 'step' | 'image' | 'customApi' | 'customapi' | 'dataprovider'; id: string; fields: Record<string, unknown> }
     // Enable, disable, unregister and download are tree context-menu commands
@@ -519,7 +521,8 @@ export type PluginsPanelWebviewToHost =
 /** Messages the extension host sends to the Plugins Panel webview. */
 export type PluginsPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
-    | { command: 'treeLoaded'; data: PluginTreeData }
+    /** target: the environment and profile the tree was read from, or null when the panel has no environment. */
+    | { command: 'treeLoaded'; data: PluginTreeData; target: PluginDetailTarget | null }
     | { command: 'childrenLoaded'; parentId: string; children: PluginTreeNode[] }
     | { command: 'nodeUpdated'; node: PluginTreeNode }
     | { command: 'nodeRemoved'; nodeId: string }

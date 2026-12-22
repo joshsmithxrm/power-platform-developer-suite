@@ -42,6 +42,8 @@ installErrorHandler((msg) => vscode.postMessage(msg));
 
 // ── State ────────────────────────────────────────────────────────────────────
 let treeData: PluginTreeData | null = null;
+/** The environment and profile treeData was read from. */
+let treeTarget: PluginDetailTarget | null = null;
 let flatNodes: FlatNode[] = [];
 const selection: PluginSelection = { selectedNodeId: null, detailState: EMPTY_DETAIL_STATE };
 let hideHidden = false;
@@ -1157,6 +1159,9 @@ function showImageForm(parentStepId: string, existingImage?: Record<string, unkn
 // ── Assembly / Package binary update form ─────────────────────────────────────
 
 function showBinaryUpdateForm(type: 'assembly' | 'package', id: string): void {
+    // The id belongs to the environment the tree was read from, so the upload may only go there,
+    // whatever the panel moves to while this form is open (#2164).
+    const target = treeTarget;
     const modal = createModal(`Update ${type === 'assembly' ? 'Assembly' : 'Package'} Binary`);
     const c = modal.content;
 
@@ -1189,14 +1194,12 @@ function showBinaryUpdateForm(type: 'assembly' | 'package', id: string): void {
             // dataUrl is "data:<mime>;base64,<content>" — extract the base64 part
             const base64 = dataUrl.split(',')[1] ?? '';
             vscode.postMessage({
-                command: 'registerEntity',
+                command: 'uploadBinary',
                 entityType: type,
-                parentId: id,
-                fields: {
-                    id,
-                    fileName: file.name,
-                    content: base64,
-                },
+                id,
+                fileName: file.name,
+                content: base64,
+                target,
             });
             modal.close();
         };
@@ -1908,8 +1911,9 @@ function buildRegisterDropdown(): void {
 
 // ── Message handlers ──────────────────────────────────────────────────────────
 
-function handleTreeLoaded(data: PluginTreeData): void {
+function handleTreeLoaded(data: PluginTreeData, target: PluginDetailTarget | null): void {
     treeData = data;
+    treeTarget = target;
     // Collapse all nodes on full reload
     expandedIds.clear();
     selection.selectedNodeId = null;
@@ -2087,7 +2091,7 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
 
     switch (msg.command) {
         case 'treeLoaded':
-            handleTreeLoaded(msg.data);
+            handleTreeLoaded(msg.data, msg.target);
             break;
         case 'childrenLoaded':
             handleChildrenLoaded(msg.parentId, msg.children);
@@ -2100,6 +2104,8 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             break;
         case 'endpointWriteFinished':
             selection.detailState = endpointWriteFinished(selection.detailState, msg.nodeId, msg.seq);
+            // No held record: the Update action on screen, if any, belongs to one read before the save.
+            if (selection.selectedNodeId === msg.nodeId && !selection.detailState.detail) clearDetailPanel();
             break;
         case 'endpointEditCancelled': {
             const read = recoverEndpointUpdate(selection, msg.endpoint);

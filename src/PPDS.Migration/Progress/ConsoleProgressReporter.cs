@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
-using PPDS.Migration.Constants;
 
 namespace PPDS.Migration.Progress
 {
@@ -82,9 +80,10 @@ namespace PPDS.Migration.Progress
                         var eta = args.EstimatedRemaining.HasValue ? $" | ETA: {FormatEta(args.EstimatedRemaining.Value)}" : "";
                         var filterInfo = args.FilterApplied ? " (filtered)" : "";
 
-                        // Show success/failure breakdown if there are failures
+                        // The bulk progress count includes writes without a confirmed response.
+                        var failureLabel = args.Phase == MigrationPhase.Importing ? "need review" : "failed";
                         var failureInfo = args.FailureCount > 0
-                            ? $" [{args.SuccessCount} ok, {args.FailureCount} failed]"
+                            ? $" [{args.SuccessCount} ok, {args.FailureCount} {failureLabel}]"
                             : "";
 
                         Console.Error.WriteLine($"{prefix} [{phase}] {args.Entity}{relInfo}{tierInfo}{filterInfo}: {args.Current:N0}/{args.Total:N0}{pct}{rps}{eta}{failureInfo}");
@@ -202,16 +201,23 @@ namespace PPDS.Migration.Progress
             // Only show when failures exist to avoid confusion from deferred field/M2M counts inflating SuccessCount
             // Also shown when tables marked skip had records, so those are not read as imported.
             var skippedCount = result.SkippedRecordCount.GetValueOrDefault();
-            if (result.SourceRecordCount.HasValue && (result.FailureCount > 0 || skippedCount > 0))
+            var unconfirmed = result.Errors.Count(error => error.IsUnconfirmed);
+            if (result.SourceRecordCount.HasValue && (result.FailureCount > 0 || skippedCount > 0 || unconfirmed > 0))
             {
                 // Exclude M2M relationship failures — SourceRecordCount only covers entity records.
                 // Exclude unresolved-lookup failures too: those records were written, without their deferred lookups.
                 var entityFailureCount = result.FailureCount
                     - result.RelationshipsFailed.GetValueOrDefault()
                     - result.UnresolvedLookupFailures.GetValueOrDefault();
-                var importedCount = result.SourceRecordCount.Value - entityFailureCount - skippedCount;
+                var importedCount = result.RecordsImported
+                    ?? (result.SourceRecordCount.Value - entityFailureCount - skippedCount - unconfirmed);
                 var skippedPart = skippedCount > 0 ? $" | Skipped (table marked skip): {skippedCount:N0}" : "";
                 Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0}{skippedPart} | Failed: {entityFailureCount:N0}");
+            }
+
+            if (unconfirmed > 0)
+            {
+                Console.Error.WriteLine($"    {unconfirmed:N0} write(s) unconfirmed. Verify the target before retrying.");
             }
 
             if (result.UnresolvedLookupFailures.GetValueOrDefault() > 0)
@@ -239,7 +245,7 @@ namespace PPDS.Migration.Progress
 
                 // Show per-entity breakdown
                 var byEntity = result.Errors
-                    .Where(e => !string.IsNullOrEmpty(e.EntityLogicalName))
+                    .Where(e => !e.IsUnconfirmed && !string.IsNullOrEmpty(e.EntityLogicalName))
                     .GroupBy(e => e.EntityLogicalName!)
                     .OrderByDescending(g => g.Count())
                     .Take(5)
@@ -276,7 +282,6 @@ namespace PPDS.Migration.Progress
             {
                 // Detect patterns in errors for actionable suggestions
                 var patterns = DetectErrorPatterns(result.Errors);
-                var suggestions = GetActionableSuggestions(patterns);
 
                 Console.Error.WriteLine();
                 Console.ForegroundColor = ConsoleColor.Red;
@@ -290,13 +295,13 @@ namespace PPDS.Migration.Progress
                         Console.Error.WriteLine($"Error Pattern: {topPattern.Value:N0} of {result.Errors.Count:N0} errors share the same cause:");
                         Console.Error.WriteLine($"  {GetPatternDescription(topPattern.Key)}");
 
-                        // For MISSING_PARENT, show which lookup fields are involved
-                        if (topPattern.Key == "MISSING_PARENT")
+                        // Keep available field diagnostics without guessing the relationship type.
+                        if (topPattern.Key is "MISSING_PARENT" or "MISSING_REFERENCE")
                         {
-                            var fieldNames = ExtractDiagnosticFieldNames(result.Errors);
+                            var fieldNames = ExtractDiagnosticFieldNames(result.Errors, topPattern.Key);
                             if (fieldNames.Count > 0)
                             {
-                                Console.Error.WriteLine($"  Lookup fields: {string.Join(", ", fieldNames)}");
+                                Console.Error.WriteLine($"  Candidate lookup fields: {string.Join(", ", fieldNames)}");
                             }
                         }
                     }
@@ -333,18 +338,7 @@ namespace PPDS.Migration.Progress
                 }
                 Console.ResetColor();
 
-                // Show actionable suggestions
-                if (suggestions.Count > 0)
-                {
-                    Console.Error.WriteLine();
-                    Console.ForegroundColor = ConsoleColor.Cyan;
-                    Console.Error.WriteLine("Suggested fixes:");
-                    foreach (var suggestion in suggestions.Take(MaxSuggestionsToDisplay))
-                    {
-                        Console.Error.WriteLine($"  -> {suggestion}");
-                    }
-                    Console.ResetColor();
-                }
+                WriteSuggestions(patterns.Keys, result.Errors);
             }
 
             // Show API call statistics if available
@@ -373,7 +367,7 @@ namespace PPDS.Migration.Progress
 
             foreach (var error in errors)
             {
-                var patternKey = ClassifyError(error.Message);
+                var patternKey = ImportErrorClassifier.Classify(error);
                 if (!string.IsNullOrEmpty(patternKey))
                 {
                     patterns.TryGetValue(patternKey, out var count);
@@ -388,98 +382,74 @@ namespace PPDS.Migration.Progress
         }
 
         /// <summary>
-        /// Classifies an error message into a pattern category.
-        /// </summary>
-        private static string ClassifyError(string message)
-        {
-            if (string.IsNullOrEmpty(message))
-                return string.Empty;
-
-            // systemuser/team does not exist - common cross-environment issue
-            if (message.Contains(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("Does Not Exist", StringComparison.OrdinalIgnoreCase))
-            {
-                return "MISSING_USER";
-            }
-
-            if (message.Contains(EntityNames.Team, StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("Does Not Exist", StringComparison.OrdinalIgnoreCase))
-            {
-                return "MISSING_TEAM";
-            }
-
-            // Record does not exist (lookup reference)
-            if (Regex.IsMatch(message, @"Entity '\w+' With Id = .+ Does Not Exist", RegexOptions.IgnoreCase))
-            {
-                return "MISSING_REFERENCE";
-            }
-
-            // Self-referential parent doesn't exist
-            if (Regex.IsMatch(message, @"\w+ With Ids? = .+ Do(es)? Not Exist", RegexOptions.IgnoreCase))
-            {
-                return "MISSING_PARENT";
-            }
-
-            // Duplicate record
-            if (message.Contains("duplicate", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("already exists", StringComparison.OrdinalIgnoreCase))
-            {
-                return "DUPLICATE_RECORD";
-            }
-
-            // Permission/security
-            if (message.Contains("permission", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("privilege", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("access denied", StringComparison.OrdinalIgnoreCase))
-            {
-                return "PERMISSION_DENIED";
-            }
-
-            // Required field missing
-            if (message.Contains("required", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("field", StringComparison.OrdinalIgnoreCase))
-            {
-                return "REQUIRED_FIELD";
-            }
-
-            return string.Empty;
-        }
-
-        /// <summary>
         /// Gets a human-readable description for an error pattern.
         /// </summary>
         private static string GetPatternDescription(string patternKey) => patternKey switch
         {
-            "MISSING_USER" => "Referenced systemuser (owner/createdby/modifiedby) does not exist in target environment",
+            ImportErrorClassifier.UnconfirmedWrite => "Write outcome unconfirmed. Verify the target before retrying.",
+            "MISSING_USER" => "Referenced systemuser does not exist in target environment",
             "MISSING_TEAM" => "Referenced team does not exist in target environment",
             "MISSING_REFERENCE" => "Referenced record does not exist in target environment",
             "MISSING_PARENT" => "Referenced parent record does not exist in target environment",
+            "MISSING_RECORD" => "Record to update does not exist in target environment",
+            ImportErrorClassifier.UnattributedBatchFault => "The update batch failed. The fault does not identify a cause for this row",
+            "MISSING_RECORD_IN_BATCH" => "The update error names another input record. Verify each outcome separately",
             "DUPLICATE_RECORD" => "Record already exists (duplicate detected)",
-            "PERMISSION_DENIED" => "Insufficient permissions to create/update records",
+            "PERMISSION_DENIED" => "Insufficient permissions for the reported operation",
             "REQUIRED_FIELD" => "Required field is missing or null",
+            "POOL_EXHAUSTION" => "No connection was available from the connection pool",
+            "BULK_NOT_SUPPORTED" => "The table does not support bulk operations",
+            "UNRESOLVED_LOOKUP" => "Deferred lookups could not be resolved; the import stopped after the entity phase",
             _ => "Unknown error pattern"
         };
+
+        private static void WriteSuggestions(IEnumerable<string> patterns, IReadOnlyList<MigrationError> errors)
+        {
+            var suggestions = GetActionableSuggestions(patterns, errors);
+            if (suggestions.Count == 0)
+                return;
+
+            Console.Error.WriteLine();
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.Error.WriteLine("Suggested fixes:");
+            foreach (var suggestion in suggestions.Take(MaxSuggestionsToDisplay))
+            {
+                Console.Error.WriteLine($"  -> {suggestion}");
+            }
+            Console.ResetColor();
+        }
 
         /// <summary>
         /// Gets actionable suggestions based on detected error patterns.
         /// </summary>
-        private static List<string> GetActionableSuggestions(Dictionary<string, int> patterns)
+        private static List<string> GetActionableSuggestions(
+            IEnumerable<string> patterns, IReadOnlyList<MigrationError> errors)
         {
             var suggestions = new List<string>();
 
-            foreach (var pattern in patterns.Keys)
+            foreach (var pattern in patterns)
             {
                 switch (pattern)
                 {
                     case "MISSING_USER":
+                        suggestions.Add("Check the referenced user ID and confirm that the user exists in the target");
+                        suggestions.Add("Review --user-mapping for user references before importing");
+                        break;
+
                     case "MISSING_TEAM":
-                        suggestions.Add("Use --strip-owner-fields to remove ownership references and let Dataverse assign the current user");
-                        suggestions.Add("Or provide a --user-mapping file to remap user references to valid users in the target");
+                        suggestions.Add("Check the referenced team ID and confirm that the team exists in the target");
+                        break;
+
+                    case "MISSING_RECORD":
+                        suggestions.Add("Verify the target ID and the selected Update mode before changing any data");
+                        break;
+
+                    case "MISSING_RECORD_IN_BATCH":
+                        suggestions.Add("Compare the reported ID with the submitted records and verify their state before retrying");
                         break;
 
                     case "MISSING_REFERENCE":
-                        suggestions.Add("Ensure referenced records exist in target environment before importing dependent records");
-                        suggestions.Add("Check that the data file includes all required parent records");
+                        suggestions.Add("Check the referenced ID and table in the target environment");
                         break;
 
                     case "MISSING_PARENT":
@@ -488,13 +458,19 @@ namespace PPDS.Migration.Progress
                         break;
 
                     case "DUPLICATE_RECORD":
-                        suggestions.Add("Use --mode Update to update existing records instead of creating duplicates");
-                        suggestions.Add("Or use --mode Upsert to create-or-update based on record ID");
+                        suggestions.Add("Check record IDs, alternate key values and duplicate detection rules in the target");
                         break;
 
                     case "PERMISSION_DENIED":
-                        suggestions.Add("Verify the service principal has sufficient privileges in the target environment");
-                        suggestions.Add("Check System Administrator or appropriate security role assignment");
+                        var privileges = errors
+                            .Where(e => ImportErrorClassifier.Classify(e) == ImportErrorClassifier.PermissionDenied)
+                            .Select(e => ImportErrorClassifier.NamedPrivilege(e.Message))
+                            .Where(name => !string.IsNullOrEmpty(name))
+                            .Distinct(StringComparer.OrdinalIgnoreCase);
+                        var named = string.Join(", ", privileges);
+                        suggestions.Add(named.Length == 0
+                            ? "Check the effective caller's access for the reported operation in the target environment"
+                            : $"Check the effective caller's privileges in the target environment ({named})");
                         break;
 
                     case "REQUIRED_FIELD":
@@ -511,10 +487,10 @@ namespace PPDS.Migration.Progress
         /// <summary>
         /// Extracts unique field names from error diagnostics.
         /// </summary>
-        private static List<string> ExtractDiagnosticFieldNames(IReadOnlyList<MigrationError> errors)
+        private static List<string> ExtractDiagnosticFieldNames(IReadOnlyList<MigrationError> errors, string pattern)
         {
             return errors
-                .Where(e => e.Diagnostics != null)
+                .Where(e => e.Diagnostics != null && ImportErrorClassifier.Classify(e) == pattern)
                 .SelectMany(e => e.Diagnostics!)
                 .Where(d => !string.IsNullOrEmpty(d.FieldName))
                 .Select(d => d.FieldName)
@@ -534,6 +510,19 @@ namespace PPDS.Migration.Progress
                 Console.Error.WriteLine($"Context: {context}");
             }
             Console.ResetColor();
+            if (exception is ImportFailureException failure)
+            {
+                if (failure.UnconfirmedCount > 0)
+                {
+                    Console.Error.WriteLine($"    {failure.UnconfirmedCount:N0} write(s) unconfirmed. Verify the target before retrying.");
+                }
+                var pattern = ImportErrorClassifier.Classify(failure.Error);
+                if (pattern.Length > 0)
+                {
+                    Console.Error.WriteLine($"Error Pattern: {GetPatternDescription(pattern)}");
+                    WriteSuggestions(new[] { pattern }, new[] { failure.Error });
+                }
+            }
         }
 
         /// <inheritdoc />
