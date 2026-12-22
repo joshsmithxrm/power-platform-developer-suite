@@ -799,7 +799,7 @@ Each value of the types below is written and read in one format per column type,
 | Column type (schema `type`) | Format | Example |
 |---|---|---|
 | `integer`, `int`, `number`, `bigint`; `picklist`, `optionsetvalue`, `optionset`, `state`, `status` | Optional sign and digits. A leading U+2212 minus sign is read as `-` (earlier PPDS versions wrote it under some cultures) | `-42` |
-| `decimal`, `money` | Optional sign and digits with an optional fractional part after `.`. No group separators or exponent. Must fit a .NET decimal exactly. Extra trailing fractional zeros are allowed. | `-1234.5` |
+| `decimal`, `money` | Optional sign and digits with an optional fractional part after `.`. No group separators or exponent. Must fit a .NET decimal exactly. Extra trailing fractional zeros are allowed. `CmtDataReader` returns `money` as `Money`, which Dataverse requires to store the amount. | `-1234.5` |
 | `float`, `double` | As `decimal`, with an optional exponent; finite, and not a non-zero literal that underflows to 0 | `1E-05` |
 | `boolean`, `bool` | `True`, `False` (any case), `1`, `0` | `True` |
 | `datetime` | `yyyy-MM-ddTHH:mm:ss`, up to seven fraction digits, and a zone `Z` or `+hh:mm`/`-hh:mm`; read as that instant in UTC | `2026-01-15T09:30:00.0000000Z` |

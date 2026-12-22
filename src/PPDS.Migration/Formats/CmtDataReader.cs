@@ -383,7 +383,9 @@ namespace PPDS.Migration.Formats
                 "string" or "memo" or "nvarchar" => value,
                 "int" or "integer" or "number" => CmtValueFormat.ParseInt32(value!),
                 "bigint" => CmtValueFormat.ParseInt64(value!),
-                "decimal" or "money" => CmtValueFormat.ParseDecimal(value!),
+                "decimal" => CmtValueFormat.ParseDecimal(value!),
+                // Dataverse accepts a bare decimal for a money column and stores nothing (#2114).
+                "money" => new Money(CmtValueFormat.ParseDecimal(value!)),
                 "float" or "double" => CmtValueFormat.ParseDouble(value!),
                 "bool" or "boolean" => CmtValueFormat.ParseBoolean(value!),
                 "datetime" => CmtValueFormat.ParseDateTime(value!),

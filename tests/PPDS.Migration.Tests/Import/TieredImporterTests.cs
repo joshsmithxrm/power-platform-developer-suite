@@ -2118,4 +2118,59 @@ public class TieredImporterTests
     }
 
     #endregion
+
+    // ---- #2114: money columns ----
+
+    /// <summary>Dataverse accepts a bare decimal for a money column, stores nothing and reports success.</summary>
+    [Theory]
+    [InlineData(ImportMode.Create)]
+    [InlineData(ImportMode.Upsert)]
+    public async Task ImportAsync_MoneyFromAnArchive_IsSentAsMoney(ImportMode mode)
+    {
+        var (withAmounts, withoutAmounts) = (Guid.NewGuid(), Guid.NewGuid());
+        var schema = new EntitySchema
+        {
+            LogicalName = "account",
+            PrimaryIdField = "accountid",
+            Fields = new List<FieldSchema>
+            {
+                new() { LogicalName = "revenue", Type = "money" },
+                new() { LogicalName = "new_rate", Type = "decimal" }
+            }
+        };
+        var exported = CreateMigrationData("account", new()
+        {
+            new Entity("account", withAmounts) { ["revenue"] = new Money(1234.56m), ["new_rate"] = 1.25m },
+            new Entity("account", withoutAmounts) { ["revenue"] = null, ["new_rate"] = null }
+        }, schema);
+        using var archive = new MemoryStream();
+        await new CmtDataWriter().WriteAsync(exported, archive);
+        archive.Position = 0;
+        var data = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive);
+
+        SetupSchemaValidatorNoMismatches();
+        var sent = new List<Entity>();
+        BulkOperationResult Record(IEnumerable<Entity> records)
+        {
+            var batch = records.ToList();
+            sent.AddRange(batch);
+            return new BulkOperationResult { SuccessCount = batch.Count, Errors = Array.Empty<BulkOperationError>() };
+        }
+        _bulkExecutor.Setup(x => x.CreateMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+                It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<Entity> e, BulkOperationOptions _, DataverseClientOptions _, IProgress<ProgressSnapshot> _, CancellationToken _) => Record(e));
+        _bulkExecutor.Setup(x => x.UpsertMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+                It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<Entity> e, BulkOperationOptions _, DataverseClientOptions _, IProgress<ProgressSnapshot> _, CancellationToken _) => Record(e));
+
+        await _sut.ImportAsync(data, CreateSingleTierPlan("account"),
+            new ImportOptions { Mode = mode, RespectDisablePluginsSetting = false });
+
+        var row = Assert.Single(sent, e => e.Id == withAmounts);
+        Assert.Equal(1234.56m, Assert.IsType<Money>(row["revenue"]).Value);
+        Assert.Equal(1.25m, Assert.IsType<decimal>(row["new_rate"]));
+        var empty = Assert.Single(sent, e => e.Id == withoutAmounts);
+        Assert.Null(empty.GetAttributeValue<Money>("revenue"));
+        Assert.Null(empty.GetAttributeValue<object>("new_rate"));
+    }
 }
