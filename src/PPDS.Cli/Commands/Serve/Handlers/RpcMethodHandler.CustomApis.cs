@@ -393,7 +393,17 @@ public partial class RpcMethodHandler
             var api = await customApiService.GetAsync(nameOrId, ct)
                 ?? throw new RpcException(ErrorCodes.CustomApi.NotFound, $"Custom API '{nameOrId}' not found.");
 
-            await customApiService.SetPluginTypeAsync(api.Id, pluginTypeName, assemblyName, ct);
+            try
+            {
+                await customApiService.SetPluginTypeAsync(api.Id, pluginTypeName, assemblyName, ct);
+            }
+            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            {
+                // GH #2018: a plugin type name matching more than one type is refused before the
+                // update. Pass the refusal on with its code and candidate ids, not the redacted
+                // internal error, so the caller can retry with an id or an assembly.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new CustomApisSetPluginResponse { Success = true };
         }, cancellationToken);

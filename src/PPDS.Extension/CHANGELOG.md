@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Updated the PPDS activity bar icon and Marketplace listing with the Duplex identity. The listing links to public setup guides and includes a first notebook query. Release packages resolve listing artwork from their tagged source revision.
+- The default environment confirmation now lists the CLI and MCP server as consumers of the saved default.
 
 - Extension setup leaves Git hook settings alone. The repository pre-commit helper has been removed. Run `npm run ext:lint` to check command metadata and run ESLint. See the “Older installations” section of `CONTRIBUTING.md` if a previous install configured hooks.
 - **Breaking: an environment with no saved type is Production for SQL writes.** The query panel and notebooks resolved an environment whose saved entry had no type (every environment the extension lists or adds, until you choose a type) to Development protection; it is now Production, as an environment with no entry already was. SQL writes there asked for confirmation before and still do; what changes is that every safety check that reads the protection level treats the environment as Production. To keep Development treatment for a development environment, choose its type once in Configure Environment and confirm **Lower protection** (#1829).
@@ -31,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The Solutions panel loads again. The daemon refused every request it sent, with "Unable to find method 'solutions/list/4'" (#2284).
 - On Windows, the extension asks for no console window when it starts its bundled `ppds`, so none can appear.
 - Plugin traces "delete older than N days" deletes only traces created strictly before now (UTC) less N days, compared on the full date and time; before, the daemon compared with `on-or-before`, which Microsoft documents as comparing with a date, so it could also delete traces from later the same day. N must be from 1 to 36500; the daemon refuses anything else with `Validation.InvalidValue` before connecting (#1920).
 - The Plugins panel can register and edit webhooks and Service Bus endpoints. Each edit checks the environment and profile and reloads the saved record (#1860). Dataverse still refuses queue registration (#2270).

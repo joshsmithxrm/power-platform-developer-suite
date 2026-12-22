@@ -305,7 +305,7 @@ namespace PPDS.Migration.Formats
                     break;
 
                 case DateTime dt:
-                    writer.WriteString("value", dt.ToUniversalTime());
+                    writer.WriteString("value", ArchiveDateTime.ToUtc(dt));
                     break;
 
                 case bool b:

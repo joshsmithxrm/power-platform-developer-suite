@@ -93,6 +93,10 @@ public sealed class RecordIdOptionsTests : IDisposable
         ["<name-or-id>", "plugins update step @"],
         ["<name-or-id>", "plugins update image @"],
         ["<name>", "plugins update package @ p.nupkg"],
+        ["<assembly>", "plugins register type @ --typename Contoso.Plugin"],
+        ["<type>", "plugins register step @ --message Create --entity account --stage PostOperation"],
+        ["--assembly", "custom-apis register new_Api --plugin Contoso.Plugin --assembly @"],
+        ["--plugin", "custom-apis set-plugin new_Api --plugin @"],
         ["<step>", "plugins register image @ --name i --type pre"],
         ["<name-or-id>", "service-endpoints get @"],
         ["<name-or-id>", "service-endpoints update @"],
@@ -308,6 +312,10 @@ public sealed class RecordIdOptionsTests : IDisposable
         data.Add("<name-or-id>", "plugins update step", "plugins update step @ --description Sample", true);
         data.Add("<name-or-id>", "plugins update image", "plugins update image @ --name SampleImage", true);
         data.Add("<name>", "plugins update package", "plugins update package @ FILE", true);
+        data.Add("<assembly>", "plugins register type", "plugins register type @ --typename Contoso.Plugin", true);
+        data.Add("<type>", "plugins register step", "plugins register step @ --message Create --entity account --stage PostOperation", true);
+        data.Add("--assembly", "custom-apis register", "custom-apis register new_Api --plugin Contoso.Plugin --assembly @", true);
+        data.Add("--plugin", "custom-apis set-plugin", "custom-apis set-plugin new_Api --plugin @", true);
         data.Add("<step>", "plugins register image", "plugins register image @ --name i --type pre", true);
         data.Add("<name-or-id>", "service-endpoints get", "service-endpoints get @", true);
         data.Add("<name-or-id>", "service-endpoints update", "service-endpoints update @ --description Sample", true);

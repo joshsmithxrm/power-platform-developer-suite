@@ -698,6 +698,81 @@ public class CmtDataReaderValueFormatTests
         });
     }
 
+    // ---- #2281: a field's own type, a blank table name and a trailing line break ----
+
+    [Fact]
+    public async Task FieldWithItsOwnType_IsStillReadInTheSchemaTypesFormat()
+    {
+        static string WithType(string value) =>
+            $@"<record id=""{RecordId1}""><field name=""testfield"" type=""string"" value=""{value}"" /></record>";
+
+        var read = await NewReader().ReadAsync(CreateArchive("decimal", WithType("1.5")));
+        var act = async () => await NewReader().ReadAsync(CreateArchive("decimal", WithType("1,5")));
+
+        read.EntityData["test"].Single()["testfield"].Should().Be(1.5m);
+        (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which.ColumnType.Should().Be("decimal");
+    }
+
+    [Theory]
+    [InlineData("string")]
+    [InlineData("new_unknown")]
+    public async Task FieldWithItsOwnType_DecidesWhenTheSchemaTypeHasNoFixedFormat(string schemaType)
+    {
+        var record = $@"<record id=""{RecordId1}""><field name=""testfield"" type=""integer"" value=""42"" /></record>";
+
+        var read = await NewReader().ReadAsync(CreateArchive(schemaType, record));
+
+        read.EntityData["test"].Single()["testfield"].Should().Be(42);
+    }
+
+    [Theory]
+    [InlineData("integer", @"lookupentity=""account""")]
+    [InlineData("integer", @"type=""lookup""")]
+    [InlineData("entityreference", @"type=""string"" lookupentity=""account""")]
+    public async Task ValueMarkedAsALookup_IsNeverRepeatedInTheError(string schemaType, string marks)
+    {
+        // An id without hyphens is recognized only by the marks on its field.
+        var record = $@"<record id=""{RecordId1}""><field name=""testfield"" {marks} value=""55555555555555555555555555555555"" /></record>";
+
+        var act = async () => await NewReader().ReadAsync(CreateArchive(schemaType, record));
+
+        var error = (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which;
+        error.ColumnType.Should().Be(schemaType);
+        error.Message.Should().NotContain("5555");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("&#10;")]
+    public async Task Lookup_WithABlankTable_RefusesTheArchive(string table)
+    {
+        var record = $@"<record id=""{RecordId1}""><field name=""testfield"" lookupentity=""{table}"" value=""{RecordId2}"" /></record>";
+
+        var act = async () => await NewReader().ReadAsync(CreateArchive("entityreference", record));
+
+        await act.Should().ThrowAsync<ArchiveValueFormatException>();
+    }
+
+    [Theory]
+    [InlineData("record")]
+    [InlineData("guid")]
+    [InlineData("lookup")]
+    public async Task IdWithATrailingLineBreak_RefusesTheArchive(string where)
+    {
+        var id = "66666666-6666-6666-6666-666666666666&#10;";
+        var record = where switch
+        {
+            "record" => $@"<record id=""{id}""><field name=""testfield"" value=""{RecordId2}"" /></record>",
+            "guid" => $@"<record id=""{RecordId1}""><field name=""testfield"" value=""{id}"" /></record>",
+            _ => $@"<record id=""{RecordId1}""><field name=""testfield"" lookupentity=""account"" value=""{id}"" /></record>"
+        };
+
+        var act = async () => await NewReader().ReadAsync(CreateArchive(where == "lookup" ? "lookup" : "guid", record));
+
+        (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which.Message.Should().NotContain("6666");
+    }
+
     // ---------------------------------------------------------------------------------------------
 
     private static FieldSchema Field(string name, string type) => new() { LogicalName = name, DisplayName = name, Type = type };
