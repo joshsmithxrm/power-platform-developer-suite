@@ -123,6 +123,18 @@ public sealed class DeploySkipsNothingTests : IDisposable
         VerifyNoWrites();
     }
 
+    // Dataverse registers a package's types itself, also those the file does not list.
+    [Fact]
+    public async Task RootApi_WithAPackageInTheFile_IsNotRefusedBeforeTheUpload()
+    {
+        var package = new PluginAssemblyConfig { Name = Name, Type = "Nuget" };
+
+        var plans = await DeployCommand.PlanCustomApisAsync(_registration.Object, _customApis.Object,
+            new PluginRegistrationConfig { Assemblies = [package], CustomApis = [Api(ApiHandler)] }, CancellationToken.None);
+
+        Assert.Single(plans);
+    }
+
     // The preview must not refuse a root-level API whose type the same deployment registers first.
     [Fact]
     public async Task RootApi_PreviewAcceptsATypeThisDeploymentRegisters()

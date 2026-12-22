@@ -1135,6 +1135,10 @@ public class DeployCommandTests : IDisposable
                     It.IsAny<CancellationToken>()))
                 .Callback(source.Cancel)
                 .ReturnsAsync([]);
+            registration.Setup(service => service.GetPluginTypeByNameAsync(
+                    "Contoso.SecondPlugins.ApiPlugin",
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PluginTypeInfo { Id = Guid.NewGuid(), TypeName = "Contoso.SecondPlugins.ApiPlugin" });
             var customApis = new Mock<ICustomApiService>();
 
             Assert.Equal(ExitCodes.Failure, await DeployCommand.ExecuteAsync(
@@ -1165,9 +1169,11 @@ public class DeployCommandTests : IDisposable
                 It.IsAny<byte[]>(),
                 It.IsAny<string?>(),
                 It.IsAny<CancellationToken>()), Times.Never);
+            // Only the check before the first write; nothing after the cancellation.
             registration.Verify(service => service.GetPluginTypeByNameAsync(
                 It.IsAny<string>(),
-                It.IsAny<CancellationToken>()), Times.Never);
+                It.IsAny<CancellationToken>()), Times.Once);
+            customApis.Verify(service => service.GetAsync("ppds_CancelledApi", It.IsAny<CancellationToken>()), Times.Once);
             customApis.VerifyNoOtherCalls();
         }
         finally

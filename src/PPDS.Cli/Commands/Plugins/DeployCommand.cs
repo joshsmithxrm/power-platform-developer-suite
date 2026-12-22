@@ -1064,16 +1064,18 @@ public static class DeployCommand
 
     /// <summary>
     /// Plans the file's Custom APIs before the first write. A root-level Custom API needs a plug-in type that is
-    /// registered or in the file; a nested one gets its type from its own assembly later.
+    /// registered or in the file; a nested one gets its type from its own assembly later. Dataverse registers a
+    /// package's types itself, also those the file does not list, so with a package only the later check applies.
     /// </summary>
-    private static async Task<IReadOnlyDictionary<CustomApiConfig, CustomApiDeploymentPlan>> PlanCustomApisAsync(
+    internal static async Task<IReadOnlyDictionary<CustomApiConfig, CustomApiDeploymentPlan>> PlanCustomApisAsync(
         IPluginRegistrationService registrationService, ICustomApiService customApiService,
         PluginRegistrationConfig config, CancellationToken cancellationToken)
     {
         var assemblies = config.Assemblies ?? [];
         var fileTypes = assemblies.SelectMany(a => a.Types.Select(t => t.TypeName).Concat(a.AllTypeNames)).ToHashSet(StringComparer.Ordinal);
+        var hasPackage = assemblies.Any(a => string.Equals(a.Type, "Nuget", StringComparison.OrdinalIgnoreCase));
         foreach (var api in config.CustomApis ?? [])
-            if (!fileTypes.Contains(api.PluginTypeName) &&
+            if (!hasPackage && !fileTypes.Contains(api.PluginTypeName) &&
                 await registrationService.GetPluginTypeByNameAsync(api.PluginTypeName, cancellationToken) is null)
                 throw PluginTypeNotRegistered(api);
         return await CustomApiDeploymentPlanner.PlanAsync(customApiService,
