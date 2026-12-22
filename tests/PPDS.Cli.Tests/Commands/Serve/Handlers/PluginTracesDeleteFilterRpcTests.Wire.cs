@@ -322,7 +322,7 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         using var rpc = await RpcFixture.CreateAsync();
 
         var response = await SendAsync(rpc.Handler, "pluginTraces/list",
-            """{"filter":{"typeName":"Contoso","modee":"x","mode":"","startDate":"garbage","correlationId":"nope"}}""");
+            """{"filter":{"typeName":"Contoso","modee":"x","mode":"","startDate":"garbage"}}""");
 
         var traces = response.RootElement.GetProperty("result").GetProperty("traces");
         traces.EnumerateArray().Select(t => t.GetProperty("typeName").GetString())

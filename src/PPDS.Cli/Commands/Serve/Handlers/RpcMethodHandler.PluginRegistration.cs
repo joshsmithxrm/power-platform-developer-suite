@@ -72,8 +72,7 @@ public partial class RpcMethodHandler
     {
         if (string.IsNullOrWhiteSpace(type))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'type' parameter is required");
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var entityId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var entityId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -194,8 +193,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var stepId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var stepId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -385,9 +383,7 @@ public partial class RpcMethodHandler
     {
         if (!string.IsNullOrWhiteSpace(name))
             throw new RpcException(ErrorCodes.Validation.InvalidArguments, "Pass either the 'name' or the 'id' parameter, not both");
-        if (!Guid.TryParse(id, out var targetId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
-        return targetId;
+        return ReadRecordId(id, nameof(id));
     }
 
     private static byte[] DecodeUploadContent(string? content)
@@ -433,8 +429,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(eventHandlerId) || !Guid.TryParse(eventHandlerId, out var typeId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'eventHandlerId' parameter must be a valid GUID");
+        var typeId = ReadRecordId(eventHandlerId, nameof(eventHandlerId));
         if (string.IsNullOrWhiteSpace(message))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'message' parameter is required");
         if (string.IsNullOrWhiteSpace(entity))
@@ -518,8 +513,7 @@ public partial class RpcMethodHandler
         string? messagePropertyName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(stepId) || !Guid.TryParse(stepId, out var parsedStepId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'stepId' parameter must be a valid GUID");
+        var parsedStepId = ReadRecordId(stepId, nameof(stepId));
         if (string.IsNullOrWhiteSpace(name))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
         if (string.IsNullOrWhiteSpace(imageType))
@@ -586,8 +580,7 @@ public partial class RpcMethodHandler
         string[]? resetFields = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var stepId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var stepId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -645,8 +638,7 @@ public partial class RpcMethodHandler
         string[]? resetFields = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var imageId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var imageId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -694,8 +686,7 @@ public partial class RpcMethodHandler
     {
         if (string.IsNullOrWhiteSpace(type))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'type' parameter is required");
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var entityId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var entityId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -749,8 +740,7 @@ public partial class RpcMethodHandler
     {
         if (string.IsNullOrWhiteSpace(type))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'type' parameter is required");
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var entityId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var entityId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
