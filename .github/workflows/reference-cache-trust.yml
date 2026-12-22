@@ -2,7 +2,7 @@ name: Reference Cache Trust
 
 on:
   pull_request:
-    branches: [main, develop]
+    branches: [main]
     paths:
       - 'src/PPDS.Cli/Plugins/Extraction/**'
       - 'tests/PPDS.Cli.Tests/Plugins/Extraction/**'

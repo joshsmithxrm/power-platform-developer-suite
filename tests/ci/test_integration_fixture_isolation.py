@@ -127,11 +127,11 @@ def test_actual_refusal_bash_fails_and_reports_no_live_tests(workflow, tmp_path)
     ("reference-cache-trust.yml", ("pull_request",)),
     ("marketplace-listing-gate.yml", ("push",)),
 ])
-def test_path_scoped_checks_cover_both_branches(name, events):
+def test_path_scoped_checks_run_on_main(name, events):
     workflow = load_workflow(name)
     triggers = workflow[event_key(workflow)]
     for event in events:
-        assert triggers[event]["branches"] == ["main", "develop"]
+        assert triggers[event]["branches"] == ["main"]
         assert triggers[event]["paths"], "preserve the existing scope for this specialized lane"
     if name == "marketplace-listing-gate.yml":
         assert set(triggers["pull_request"]) == {"paths"}, "listing PRs already run on all bases"
@@ -153,4 +153,4 @@ def test_coverage_token_upload_stays_on_its_original_routes():
     workflow = load_workflow("full-verification.yml")
     step = next(step for step in workflow["jobs"]["dotnet"]["steps"]
                 if step.get("uses", "").startswith("codecov/codecov-action@"))
-    assert step["if"] == "runner.os == 'Windows' && (inputs.ref || github.base_ref || github.ref_name) == 'main'"
+    assert step["if"] == "runner.os == 'Windows' && github.ref_name == 'main'"

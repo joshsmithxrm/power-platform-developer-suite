@@ -9,6 +9,9 @@
 [![Build](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml/badge.svg)](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-486337)](LICENSE)
 
+> [!NOTE]
+> **This branch is PPDS 2.0, which is not released yet.** The Marketplace and NuGet have PPDS 1.x. For the source and guides that match them, use the [Extension-v1.6.2](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Extension-v1.6.2) or [Cli-v1.4.2](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Cli-v1.4.2) tag.
+
 > [!WARNING]
 > **Data-correctness notice: SQL in PPDS 1.x.** SQL run through PPDS can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. This affects PPDS CLI 1.4.2 and earlier, the VS Code extension 1.6.2 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. There is no fixed 1.x version. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions. [Read the full notice](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1678#issuecomment-7927497135).
 

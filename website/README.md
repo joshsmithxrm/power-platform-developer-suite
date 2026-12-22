@@ -1,7 +1,7 @@
 # PPDS documentation site
 
 Edit the [Power Platform Developer Suite documentation](https://joshsmithxrm.github.io/ppds-docs/)
-in [`website/` on the product repository's `develop` branch](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/develop/website).
+in [`website/` in the product repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/website).
 The product's top-level `docs/` directory holds engineering and maintainer guides.
 
 ## Build and verify
@@ -27,11 +27,11 @@ Use the [PPDS brand guide](../docs/BRAND.md) for product names, artwork, color t
   [contributor guide](docs/contributing/index.md) and [style guide](docs/contributing/style-guide.md).
 - Keep blog posts in `blog/`, React pages and styles in `src/` and images in `static/img/`.
 - Document implemented behavior and test examples. Change generated references
-  through the product's [documentation generators](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/develop/scripts/docs-gen).
+  through the product's [documentation generators](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/scripts/docs-gen).
   Refresh the provenance with the reviewed generated files, preserving curated pages.
 - For optional visual checks, see [audit capture](specs/audit-capture.md).
 
-Prepare future site builds and [distribution](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
+Prepare future site builds and [distribution](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/CROSS-REPO.md)
 from this product directory. The standalone `ppds-docs` repository is frozen for retirement.
 Building or merging a product change does not publish the site.
 

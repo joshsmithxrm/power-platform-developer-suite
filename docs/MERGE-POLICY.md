@@ -6,7 +6,7 @@ merging, this page wins.
 
 ## Every change
 
-- Open pull requests against `develop`.
+- Open pull requests against `main`.
 - Whoever writes a change does not review it. It merges when the reviewer has no open findings on the final commit.
   Merge exactly that commit: `gh pr merge <number> --squash --match-head-commit <reviewed-sha>`.
 - A change that affects what PPDS reads from or writes to Dataverse is tested against a real development environment
@@ -16,12 +16,23 @@ merging, this page wins.
 - Wrong data, lost data, an unguarded write or a write to the wrong target is fixed before the change that causes it
   merges. Report security problems [privately](../SECURITY.md).
 - Keep the credit of [outside contributors](CONTRIBUTOR-LIFECYCLE.md).
-- A merge waits for the pull request's own checks, never for a run on `develop`. Look at the latest finished Build and
+- A merge waits for the pull request's own checks, never for a run on `main`. Look at the latest finished Build and
   Test runs there: if either is red, fix that first. A red night is also fixed before other work.
+
+## Issues
+
+- GitHub issues are the only backlog. An issue is work we intend to do: one root cause, about one pull request.
+- Search issues and open pull requests before filing or starting work. Fix small things in the pull request in hand.
+- An audit files one issue that lists its findings. Split out only what will be done, and any wrong-data or
+  wrong-target bug in code we are keeping.
+- The milestone is the release. An issue without one is not planned. There are no epics: the release tracker lists
+  what must be demonstrated and what blocks it.
+- A pull request that replaces another closes it.
+- Reports from outside contributors get a reply when read and when fixed.
 
 ## Who decides
 
-Agents working for the maintainer act as `ppds-agent`, never under the maintainer's account. On `develop` they work
+Agents working for the maintainer act as `ppds-agent`, never under the maintainer's account. They work
 without asking, up to and including the merge. The maintainer decides:
 
 - releases and publishing, repository settings and secrets
