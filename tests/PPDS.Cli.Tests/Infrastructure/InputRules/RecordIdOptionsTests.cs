@@ -283,9 +283,12 @@ public sealed class RecordIdOptionsTests : IDisposable
         data.Add("<name>", "flows url", "flows url @", true);
         data.Add("<role>", "roles assign", "roles assign @ --user u", true);
         data.Add("--user", "roles assign", "roles assign r --user @", true);
+        data.Add("--business-unit", "roles assign", "roles assign r --user u --business-unit @", true);
         data.Add("<role>", "roles remove", "roles remove @ --user u", true);
         data.Add("--user", "roles remove", "roles remove r --user @", true);
+        data.Add("--business-unit", "roles remove", "roles remove r --user u --business-unit @", true);
         data.Add("<role>", "roles show", "roles show @", true);
+        data.Add("--business-unit", "roles show", "roles show r --business-unit @", true);
         data.Add("<user>", "users show", "users show @", true);
         data.Add("<user>", "users roles", "users roles @", true);
         data.Add("<name-or-id>", "plugins get", "plugins get assembly @", true);

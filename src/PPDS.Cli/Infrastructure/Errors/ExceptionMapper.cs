@@ -20,6 +20,13 @@ namespace PPDS.Cli.Infrastructure.Errors;
 public static class ExceptionMapper
 {
     /// <summary>
+    /// The <see cref="PpdsException.Context"/> entry that lists the records a name matched, with their ids, when a
+    /// name does not name one record (<see cref="ErrorCodes.Validation.NameMatchesMultipleRecords"/>). The ids stay
+    /// out of <see cref="PpdsException.UserMessage"/>; <see cref="Map"/> adds this entry to the error's details.
+    /// </summary>
+    public const string MatchesContextKey = "matches";
+
+    /// <summary>
     /// Maps an exception to a StructuredError.
     /// </summary>
     /// <param name="ex">The exception to map.</param>
@@ -28,8 +35,14 @@ public static class ExceptionMapper
     /// <returns>A StructuredError representing the exception.</returns>
     public static StructuredError Map(Exception ex, string? context = null, bool debug = false)
     {
+        ex = FindSavedSignInError(ex);
         var (code, target) = MapExceptionToCode(ex);
         var details = BuildDetails(context, ex, debug);
+        if (ex is PpdsException { Context: { } exceptionContext } &&
+            exceptionContext.TryGetValue(MatchesContextKey, out var matches) && matches is not null)
+        {
+            details = details is null ? $"Matches: {matches}" : $"{details}\nMatches: {matches}";
+        }
 
         var message = ex is PpdsException ppdsEx ? ppdsEx.UserMessage : ex.Message;
         return StructuredError.Create(code, message, details, target, debug);
@@ -42,7 +55,7 @@ public static class ExceptionMapper
     /// <returns>The exit code for this exception type.</returns>
     public static int ToExitCode(Exception ex)
     {
-        return ex switch
+        return FindSavedSignInError(ex) switch
         {
             // Auth errors
             DataverseAuthenticationException => ExitCodes.AuthError,
@@ -111,6 +124,19 @@ public static class ExceptionMapper
     public static (StructuredError Error, int ExitCode) MapWithExitCode(Exception ex, string? context = null, bool debug = false)
     {
         return (Map(ex, context, debug), ToExitCode(ex));
+    }
+
+    private static Exception FindSavedSignInError(Exception exception)
+    {
+        for (var cause = exception; cause != null; cause = cause.InnerException)
+        {
+            if (cause is AuthenticationException { ErrorCode: ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable })
+                return cause;
+            // PPDS.Dataverse can also refuse an SDK OAuth prompt. It does not reference PPDS.Auth.
+            if (cause.Data["PPDS.DoNotRetrySignIn"] as string == ErrorCodes.Auth.InteractiveSignInBlocked)
+                return new AuthenticationException(cause.Message, ErrorCodes.Auth.InteractiveSignInBlocked, cause);
+        }
+        return exception;
     }
 
     private static (string Code, string? Target) MapExceptionToCode(Exception ex)

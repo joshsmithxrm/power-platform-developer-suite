@@ -1,0 +1,40 @@
+---
+title: "Data-correctness notice: SQL in PPDS 1.x"
+description: SQL run through PPDS 1.x can return or change the wrong rows
+sidebar_position: 1
+---
+
+# Data-correctness notice: SQL in PPDS 1.x
+
+**Affected:** PPDS CLI 1.4.2 and earlier, the VS Code extension 1.6.2 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. These are the current releases. There is no fixed 1.x version.
+
+## What is wrong
+
+SQL run through PPDS can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. In some cases the filter is dropped entirely, so the statement applies to every row in the table. PPDS does not report an error when this happens.
+
+A November 2026 audit compared 436 SELECT statements against Dataverse. 129 returned wrong rows, values, order or columns without an error, and 7 crashed.
+
+This applies to `ppds query sql`, `ppds query history execute`, the terminal UI, Data Explorer and notebooks in VS Code, and the `ppds_query_sql` MCP tool, which runs only SELECT.
+
+## Statements known to be affected
+
+- `NOT (...)`, which can select the opposite rows
+- `<>`, `!=`, `NOT IN` and `NOT LIKE`, which also match rows where the column is NULL
+- `NOT IN (subquery)`, which can return every row
+- A WHERE condition on an expression, a variable, or a column of a joined table
+- `UPDATE TOP (n)` and `DELETE TOP (n)`, which ignore the limit and can change every row the WHERE selects
+- `INSERT ... SELECT ... WHERE`, which ignores the WHERE
+- `MERGE`, which reports inserts that were not made
+- The `BYPASS_PLUGINS` and `BYPASS_FLOWS` hints, which are reported as applied but are not applied to writes
+
+The full list is in [#1608](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1608) and [#1610](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1610).
+
+## What to do
+
+1. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions.
+2. If you have run SQL writes against an environment that matters, check its audit history for changes you did not intend.
+3. Do not rely on a SQL result for a decision without checking it another way, such as a FetchXML query.
+
+## The fix
+
+PPDS 2.0 replaces the SQL engine. SQL becomes read-only and is run by Dataverse itself, and SQL writes are refused. PPDS 1.x will not receive a fix.
