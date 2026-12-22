@@ -152,6 +152,44 @@ public class CustomApiServiceTests
     }
 
     [Fact]
+    public async Task ListAsync_GivesEachApiItsOwnParameters_FromEveryPage()
+    {
+        var first = BuildApiEntity(Guid.NewGuid(), "ppds_First", "First");
+        var second = BuildApiEntity(Guid.NewGuid(), "ppds_Second", "Second");
+        Entity Member(string table, Guid api, string name) => new(table, Guid.NewGuid())
+        {
+            ["uniquename"] = name,
+            ["customapiid"] = new EntityReference(CustomAPI.EntityLogicalName, api),
+        };
+        var queries = 0;
+        _mockClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) =>
+            {
+                queries++;
+                var expression = (QueryExpression)query;
+                Assert.Empty(expression.Criteria.Conditions);
+                if (expression.EntityName == CustomAPI.EntityLogicalName) return new EntityCollection([first, second]);
+                if (expression.EntityName == CustomAPIResponseProperty.EntityLogicalName)
+                    return new EntityCollection([Member(expression.EntityName, second.Id, "Result")]);
+                Assert.Contains("customapiid", expression.ColumnSet.Columns);
+                return expression.PageInfo.PageNumber == 1
+                    ? new EntityCollection([Member(expression.EntityName, first.Id, "A")]) { MoreRecords = true, PagingCookie = "next" }
+                    : expression.PageInfo.PagingCookie == "next"
+                        ? new EntityCollection([Member(expression.EntityName, second.Id, "B"), Member(expression.EntityName, first.Id, "C")])
+                        : throw new InvalidOperationException("The page was asked for without its cookie.");
+            });
+
+        var result = await _sut.ListAsync();
+
+        Assert.Equal(["A", "C"], result[0].RequestParameters.Select(p => p.UniqueName));
+        Assert.Empty(result[0].ResponseProperties);
+        Assert.Equal(["B"], result[1].RequestParameters.Select(p => p.UniqueName));
+        Assert.Equal(["Result"], result[1].ResponseProperties.Select(p => p.UniqueName));
+        Assert.Equal(4, queries);
+    }
+
+    [Fact]
     public async Task ListAsync_MapsAllBindingTypes()
     {
         var entities = new EntityCollection();

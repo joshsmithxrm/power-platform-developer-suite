@@ -65,13 +65,21 @@ public sealed class CustomApiService : ICustomApiService
     /// <inheritdoc />
     public async Task<List<CustomApiInfo>> ListAsync(CancellationToken cancellationToken = default)
     {
-        var query = BuildApiListQuery();
+        // Three reads for the whole list, not two more for every API.
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        return results.Entities
-            .Select(e => MapToInfo(e, requestParameters: [], responseProperties: []))
+        var apis = await RetrieveAllPagesAsync(BuildApiListQuery(), client, cancellationToken);
+        var requestParameters = ByApi(await RetrieveAllPagesAsync(BuildRequestParameterQuery(), client, cancellationToken));
+        var responseProperties = ByApi(await RetrieveAllPagesAsync(BuildResponsePropertyQuery(), client, cancellationToken));
+        return apis
+            .Select(e => MapToInfo(e, requestParameters[e.Id].ToList(), responseProperties[e.Id].ToList()))
             .ToList();
     }
+
+    /// <summary>Groups parameters by their API. Request parameters and response properties name it alike.</summary>
+    private static ILookup<Guid, CustomApiParameterInfo> ByApi(IEnumerable<Entity> parameters) =>
+        parameters.ToLookup(
+            e => e.GetAttributeValue<EntityReference>(CustomAPIRequestParameter.Fields.CustomAPIId)?.Id ?? Guid.Empty,
+            MapToParameterInfo);
 
     /// <inheritdoc />
     public async Task<CustomApiInfo?> GetAsync(string uniqueNameOrId, CancellationToken cancellationToken = default)
@@ -593,10 +601,13 @@ public sealed class CustomApiService : ICustomApiService
             Orders = { new OrderExpression(CustomAPI.Fields.UniqueName, OrderType.Ascending) }
         };
 
-    private static QueryExpression BuildRequestParameterQuery(Guid apiId) =>
-        new(CustomAPIRequestParameter.EntityLogicalName)
+    /// <param name="apiId">The API to read, or null for every API's.</param>
+    private static QueryExpression BuildRequestParameterQuery(Guid? apiId = null)
+    {
+        var query = new QueryExpression(CustomAPIRequestParameter.EntityLogicalName)
         {
             ColumnSet = new ColumnSet(
+                CustomAPIRequestParameter.Fields.CustomAPIId,
                 CustomAPIRequestParameter.Fields.UniqueName,
                 CustomAPIRequestParameter.Fields.DisplayName,
                 CustomAPIRequestParameter.Fields.Name,
@@ -605,23 +616,20 @@ public sealed class CustomApiService : ICustomApiService
                 CustomAPIRequestParameter.Fields.LogicalEntityName,
                 CustomAPIRequestParameter.Fields.IsOptional,
                 CustomAPIRequestParameter.Fields.IsManaged),
-            Criteria = new FilterExpression
-            {
-                Conditions =
-                {
-                    new ConditionExpression(
-                        CustomAPIRequestParameter.Fields.CustomAPIId,
-                        ConditionOperator.Equal,
-                        apiId)
-                }
-            },
             Orders = { new OrderExpression(CustomAPIRequestParameter.Fields.UniqueName, OrderType.Ascending) }
         };
+        if (apiId is Guid id)
+            query.Criteria.AddCondition(CustomAPIRequestParameter.Fields.CustomAPIId, ConditionOperator.Equal, id);
+        return query;
+    }
 
-    private static QueryExpression BuildResponsePropertyQuery(Guid apiId) =>
-        new(CustomAPIResponseProperty.EntityLogicalName)
+    /// <param name="apiId">The API to read, or null for every API's.</param>
+    private static QueryExpression BuildResponsePropertyQuery(Guid? apiId = null)
+    {
+        var query = new QueryExpression(CustomAPIResponseProperty.EntityLogicalName)
         {
             ColumnSet = new ColumnSet(
+                CustomAPIResponseProperty.Fields.CustomAPIId,
                 CustomAPIResponseProperty.Fields.UniqueName,
                 CustomAPIResponseProperty.Fields.DisplayName,
                 CustomAPIResponseProperty.Fields.Name,
@@ -629,18 +637,12 @@ public sealed class CustomApiService : ICustomApiService
                 CustomAPIResponseProperty.Fields.Type,
                 CustomAPIResponseProperty.Fields.LogicalEntityName,
                 CustomAPIResponseProperty.Fields.IsManaged),
-            Criteria = new FilterExpression
-            {
-                Conditions =
-                {
-                    new ConditionExpression(
-                        CustomAPIResponseProperty.Fields.CustomAPIId,
-                        ConditionOperator.Equal,
-                        apiId)
-                }
-            },
             Orders = { new OrderExpression(CustomAPIResponseProperty.Fields.UniqueName, OrderType.Ascending) }
         };
+        if (apiId is Guid id)
+            query.Criteria.AddCondition(CustomAPIResponseProperty.Fields.CustomAPIId, ConditionOperator.Equal, id);
+        return query;
+    }
 
     private static Entity BuildApiCreateEntity(CustomApiRegistration registration)
     {
@@ -802,6 +804,23 @@ public sealed class CustomApiService : ICustomApiService
         if (client is IOrganizationServiceAsync2 asyncService)
             return await asyncService.RetrieveMultipleAsync(query, cancellationToken);
         return await Task.Run(() => client.RetrieveMultiple(query), cancellationToken);
+    }
+
+    private static async Task<List<Entity>> RetrieveAllPagesAsync(
+        QueryExpression query,
+        IOrganizationService client,
+        CancellationToken cancellationToken)
+    {
+        var entities = new List<Entity>();
+        query.PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 };
+        while (true)
+        {
+            var page = await RetrieveMultipleAsync(query, client, cancellationToken);
+            entities.AddRange(page.Entities);
+            if (!page.MoreRecords) return entities;
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
     }
 
     private static async Task<Guid> CreateAsync(
