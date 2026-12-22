@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `IMetadataQueryService.GetKeysAsync`, and `GetEntityAsync` with keys but without attributes, return the table's alternate keys. They returned an empty list for every table, because Dataverse sends the keys only together with the columns (#1770).
 - **Breaking:** `TdsQueryExecutor` returns every column of a result (a repeated name gets a number, an unnamed column its position), reads decimals of any size without padding or overflow, sets `MoreRecords` when `maxRows` cut the result, and allows five minutes for a query. Failures are `QueryExecutionException` with `Query.TdsConnectionFailed` or `Query.ExecutionFailed` and the reason Dataverse gave, instead of a `SqlException` (#1799).
 - A failed interactive connection no longer opens additional sign-in prompts. (#2265)
 - **Breaking:** `BulkOperationResult.IsSuccess` is false when records did not run. Standard deletes with stop-on-error count the unexecuted tail in `NotAttemptedCount` instead of `SuccessCount` (#1944). A dispatched write without confirmation remains in `FailureCount` with `IsUnconfirmed` on its error. Check the target before retrying it. `WasCancelled` distinguishes caller cancellation from a request timeout.

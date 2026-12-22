@@ -354,7 +354,7 @@ The files that `data load` loads and `data update --file` updates must be UTF-8,
 |---|---|
 | Whole number, big integer | `-12`: an optional sign and digits |
 | Decimal, floating point, currency | `1234.5`: an optional sign, digits, a point and digits; no thousands separator, comma, exponent or currency symbol; at most 28 significant digits and no more decimal places than the column keeps |
-| Currency whose places come from the record's currency or the organization's pricing precision (many currency columns), or whose metadata does not say | whole amounts only (`10` or `10.00`; `10.50` is refused): those precisions are not read by these commands |
+| Currency whose decimal places come from the organization or from the record's currency (many currency columns) | the same, with at most the organization's pricing precision, or the precision of the currency given for the same record in `transactioncurrencyid`. If no currency is given, the fewest decimal places of any currency in the environment count. Giving `transactioncurrencyid` also sets the record's currency, so for an existing record give the one it already has; with `data update --filter`, all matching records get it. Dataverse would round a value with more, so it is refused |
 | Text | the text exactly as given (`123` is text in a text column); no control characters other than tab and line breaks |
 | Yes/no | `true`/`false`, `yes`/`no`, `y`/`n`, `1`/`0` |
 | Choice, status, status reason | the option's integer value, or a label from the mapping file's `optionsetMap` |
