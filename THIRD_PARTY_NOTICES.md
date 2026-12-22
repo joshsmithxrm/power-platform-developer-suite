@@ -334,7 +334,6 @@ Copyright notices vary per project; consult each project's repository for the sp
 | Newtonsoft.Json | 13.0.1, 13.0.3 | https://www.newtonsoft.com/json |
 | NStack.Core | 1.1.1 | https://github.com/gui-cs/NStack/ |
 | PolyType | 1.0.0 | https://eiriktsarpalis.github.io/PolyType/ |
-| Spectre.Console | 0.54.0 | https://github.com/spectreconsole/spectre.console |
 | StreamJsonRpc | 2.24.84 | https://www.nuget.org/packages/StreamJsonRpc |
 | System.ClientModel | 1.8.0, 1.9.0 | https://github.com/Azure/azure-sdk-for-net/blob/System.ClientModel_1.8.0/sdk/core/System.ClientModel/README.md |
 | System.CodeDom | 9.0.4 | https://dot.net/ |
