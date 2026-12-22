@@ -7,7 +7,7 @@ namespace PPDS.Cli.Infrastructure.Output;
 
 /// <summary>
 /// Provides shared formatting methods for query results.
-/// Used by SQL command and history execute command.
+/// Used by the <c>query sql</c>, <c>query fetch</c> and <c>query history execute</c> commands.
 /// </summary>
 public static class QueryResultFormatter
 {

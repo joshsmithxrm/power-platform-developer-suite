@@ -329,14 +329,6 @@ public class GlobalOptionsOutputFormatTests
         Assert.Equal("name,total", csv.TrimEnd('\r', '\n'));
     }
 
-    [Fact]
-    public void FetchCommand_WriteCsvOutput_EmptyResult_EmitsHeaderNotZeroBytes()
-    {
-        var csv = CaptureStdout(() => FetchCommand.WriteCsvOutput(EmptyResultWithColumns(), partRequested: false));
-
-        Assert.Equal("name,total", csv.TrimEnd('\r', '\n'));
-    }
-
     // ---- A cut CSV looks complete, so it is an error unless the user asked for a part (#1705) ----
 
     [Fact]
@@ -354,7 +346,7 @@ public class GlobalOptionsOutputFormatTests
         foreach (var (write, hint) in new (Action, string)[]
         {
             (() => QueryResultFormatter.WriteCsvOutput(result, partRequested: false, SqlCommand.RowLimitHint), SqlCommand.RowLimitHint),
-            (() => FetchCommand.WriteCsvOutput(result, partRequested: false), QueryResultFormatter.MoreRecordsHint)
+            (() => QueryResultFormatter.WriteCsvOutput(result, partRequested: false), QueryResultFormatter.MoreRecordsHint)
         })
         {
             PpdsException? refusal = null;
@@ -410,8 +402,7 @@ public class GlobalOptionsOutputFormatTests
         foreach (var (write, hint) in new (Action, string)[]
         {
             (() => QueryResultFormatter.WriteCsvOutput(result, partRequested: true), QueryResultFormatter.MoreRecordsHint),
-            (() => QueryResultFormatter.WriteCsvOutput(result, partRequested: true, SqlCommand.RowLimitHint), SqlCommand.RowLimitHint),
-            (() => FetchCommand.WriteCsvOutput(result, partRequested: true), QueryResultFormatter.MoreRecordsHint)
+            (() => QueryResultFormatter.WriteCsvOutput(result, partRequested: true, SqlCommand.RowLimitHint), SqlCommand.RowLimitHint)
         })
         {
             var original = Console.Error;
