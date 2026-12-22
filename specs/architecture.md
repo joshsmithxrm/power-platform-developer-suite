@@ -134,23 +134,19 @@ All business logic lives in Application Services ([`src/PPDS.Cli/Services/`](../
 | Service | Interface | Lifetime | Purpose |
 |---------|-----------|----------|---------|
 | Profile management | `IProfileService` | Transient | Profile CRUD, authentication flows |
-| Environment discovery | `IEnvironmentService` | Transient | Environment discovery, selection |
 | SQL query execution | `ISqlQueryService` | Transient | Query transpilation, execution |
 | Query history | `IQueryHistoryService` | Singleton | Per-environment history persistence |
-| Data export | `IExportService` | Transient | CSV/TSV/JSON export with streaming |
 | Plugin registration | `IPluginRegistrationService` | Transient | Plugin registration, extraction |
 | Connection management | `IConnectionService` | Transient | Power Apps connection API access |
 
 ### Service Pattern
 
 ```csharp
-public interface IExportService
+public interface IWebResourceSyncService
 {
-    Task ExportCsvAsync(
-        DataTable table,
-        Stream stream,
-        ExportOptions? options = null,
-        IOperationProgress? progress = null,  // UI-agnostic progress
+    Task<PullResult> PullAsync(
+        PullOptions options,
+        IOperationProgress? progress,  // UI-agnostic progress
         CancellationToken cancellationToken = default);
 }
 ```
@@ -422,18 +418,6 @@ All persistent user data flows through Application Services:
 ### Test Examples
 
 ```csharp
-[Fact]
-public async Task ExportService_ReportsProgress_WhenProgressProvided()
-{
-    var progress = new TestOperationProgress();
-    var service = new ExportService(NullLogger<ExportService>.Instance);
-
-    await service.ExportCsvAsync(table, stream, progress: progress);
-
-    Assert.True(progress.CompleteCalled);
-    Assert.Contains(progress.Messages, m => m.Contains("Exported"));
-}
-
 [Fact]
 public void PpdsException_PreservesErrorCode()
 {
