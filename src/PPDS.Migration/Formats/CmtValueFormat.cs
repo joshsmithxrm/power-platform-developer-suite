@@ -16,21 +16,21 @@ namespace PPDS.Migration.Formats
     /// </remarks>
     internal static class CmtValueFormat
     {
-        // [0-9], not \d: \d also matches digits of other scripts.
+        // [0-9], not \d: \d also matches digits of other scripts. \z, not $: $ also accepts a trailing line break.
         private static readonly Regex IntegerPattern =
-            new(@"^[+-]?[0-9]+$", RegexOptions.CultureInvariant);
+            new(@"^[+-]?[0-9]+\z", RegexOptions.CultureInvariant);
 
         private static readonly Regex DecimalPattern =
-            new(@"^[+-]?[0-9]+(\.[0-9]+)?$", RegexOptions.CultureInvariant);
+            new(@"^[+-]?[0-9]+(\.[0-9]+)?\z", RegexOptions.CultureInvariant);
 
         private static readonly Regex FloatPattern =
-            new(@"^[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$", RegexOptions.CultureInvariant);
+            new(@"^[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?\z", RegexOptions.CultureInvariant);
 
         private static readonly Regex DateTimePattern =
-            new(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})$", RegexOptions.CultureInvariant);
+            new(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})\z", RegexOptions.CultureInvariant);
 
         private static readonly Regex GuidPattern =
-            new(@"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", RegexOptions.CultureInvariant);
+            new(@"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z", RegexOptions.CultureInvariant);
 
         private static readonly string[] DateTimeFormats =
         {
@@ -177,6 +177,16 @@ namespace PPDS.Migration.Formats
 
             throw new FormatException();
         }
+
+        /// <summary>
+        /// True for a column type whose values have one format in the archive. Text has none, and neither do files,
+        /// party lists and types PPDS does not know.
+        /// </summary>
+        public static bool HasFixedFormat(string? type) => type?.ToLowerInvariant() is
+            "int" or "integer" or "number" or "bigint" or "decimal" or "money" or "float" or "double" or
+            "bool" or "boolean" or "datetime" or "guid" or "uniqueidentifier" or
+            "optionset" or "optionsetvalue" or "picklist" or "state" or "status" or
+            "lookup" or "customer" or "owner" or "entityreference";
 
         /// <summary>The end of the refusal sentence for a column type: what the value should have been.</summary>
         public static string Describe(string type) => type switch
