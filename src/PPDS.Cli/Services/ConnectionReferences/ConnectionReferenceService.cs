@@ -160,7 +160,7 @@ public class ConnectionReferenceService : IConnectionReferenceService
 
             return MapToInfo(entity);
         }
-        catch (Exception ex) when (ex.Message.Contains("does not exist"))
+        catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
         {
             return null;
         }

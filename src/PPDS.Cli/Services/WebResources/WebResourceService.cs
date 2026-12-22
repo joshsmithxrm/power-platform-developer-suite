@@ -341,7 +341,7 @@ public class WebResourceService : IWebResourceService
                 {
                     results = await client.RetrieveMultipleAsync(query, cancellationToken);
                 }
-                catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
+                catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
                 {
                     throw new PpdsException(ErrorCodes.External.ServiceUnavailable,
                         $"Dataverse returned an error, so {what} could not be read.", ex);
@@ -364,7 +364,7 @@ public class WebResourceService : IWebResourceService
                 {
                     response = await client.ExecuteAsync(request, cancellationToken);
                 }
-                catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
+                catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
                 {
                     _logger.LogDebug("Web resource {Id} does not exist", id);
                     return null;

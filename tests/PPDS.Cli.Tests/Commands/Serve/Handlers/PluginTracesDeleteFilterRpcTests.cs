@@ -110,8 +110,6 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         "{}",
         "minimum duration 0",
         "minimum duration -1",
-        "type name %",
-        "message name _",
         "end date in the future",
     };
 
@@ -120,8 +118,6 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         "{}" => new TraceDeleteFilterDto(),
         "minimum duration 0" => new TraceDeleteFilterDto { MinDurationMs = 0 },
         "minimum duration -1" => new TraceDeleteFilterDto { MinDurationMs = -1 },
-        "type name %" => new TraceDeleteFilterDto { TypeName = "%" },
-        "message name _" => new TraceDeleteFilterDto { MessageName = "_" },
         "end date in the future" => new TraceDeleteFilterDto { EndDate = "2099-01-01T00:00:00Z" },
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
     };
@@ -138,6 +134,24 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         ex.StructuredErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
         ex.ErrorData.Should().BeOfType<RpcErrorData>()
             .Which.ValidationErrors.Should().ContainSingle().Which.Field.Should().Be("filter");
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    [Theory]
+    [InlineData("%", null, "filter.typeName")]
+    [InlineData(null, "_", "filter.messageName")]
+    [InlineData("\u0421\u0447\u0435\u0442", null, "filter.typeName")]
+    public async Task Delete_ANameWithoutALetterFromAToZOrADigit_IsRefusedNamingItAsTyped(string? typeName, string? messageName, string field)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var act = () => rpc.Handler.PluginTracesDeleteAsync(
+            filter: new TraceDeleteFilterDto { TypeName = typeName, MessageName = messageName });
+
+        var ex = (await act.Should().ThrowAsync<RpcException>()).Which;
+        ex.StructuredErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        ex.ErrorData.Should().BeOfType<RpcErrorData>()
+            .Which.ValidationErrors.Should().ContainSingle().Which.Field.Should().Be(field);
         rpc.AssertNothingReadOrDeleted();
     }
 

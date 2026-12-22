@@ -949,7 +949,8 @@ public sealed class RoleAssignmentLookupTests
                 .Returns<string, Guid, ColumnSet, CancellationToken>((table, id, _, _) =>
                 {
                     var row = _tables[table].FirstOrDefault(e => e.Id == id)
-                        ?? throw new InvalidOperationException($"{table} With Id = {id} does not exist");
+                        ?? throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, $"Entity '{table}' With Id = {id} Does Not Exist");
                     return Task.FromResult(row);
                 });
             _client.Setup(c => c.AssociateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Relationship>(),

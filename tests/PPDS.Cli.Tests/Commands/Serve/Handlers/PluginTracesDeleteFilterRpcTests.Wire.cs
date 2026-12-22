@@ -126,7 +126,6 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
     [InlineData("""{"filter":{"minDurationMs":null}}""")]
     [InlineData("""{"filter":{"minDurationMs":0}}""")]
     [InlineData("""{"filter":{"minDurationMs":-1}}""")]
-    [InlineData("""{"filter":{"typeName":"%%"}}""")]
     [InlineData("""{"filter":{"startDate":null,"endDate":null,"mode":null,"correlationId":null,"typeName":null}}""")]
     public async Task Wire_AFilterWhoseOnlyValuesAreNullOrDefaults_IsRefusedAsRestrictingNothing(string paramsJson)
     {
@@ -135,6 +134,16 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         var response = await SendAsync(rpc.Handler, "pluginTraces/delete", paramsJson);
 
         AssertRefusedBeforeConnecting(response, rpc, "filter");
+    }
+
+    [Fact]
+    public async Task Wire_ATypeNameOfOnlyWildcards_IsRefusedNamingIt()
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", """{"filter":{"typeName":"%%"}}""");
+
+        AssertRefusedBeforeConnecting(response, rpc, "filter.typeName");
     }
 
     [Fact]
