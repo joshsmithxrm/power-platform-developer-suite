@@ -56,6 +56,7 @@ public static class DeleteCommand
             dryRunOption,
             forceOption,
             PluginTracesCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginTracesCommandGroup.EnvironmentOption
         };
 
@@ -216,6 +217,8 @@ public static class DeleteCommand
         try
         {
             await using var serviceProvider = await connect(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugin-traces.delete", globalOptions, cancellationToken);
 
             var traceService = serviceProvider.GetRequiredService<IPluginTraceService>();
 

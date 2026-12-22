@@ -576,7 +576,7 @@ public class DeployCommandTests : IDisposable
                 new GlobalOptionValues { OutputFormat = OutputFormat.Json },
                 CancellationToken.None,
                 serviceProviderFactory: _ => Task.FromResult(
-                    new ServiceCollection()
+                    new ServiceCollection().AddEnvironmentConfirmation()
                         .AddSingleton<IPluginRegistrationService>(registration.Object)
                         .AddSingleton<ICustomApiService>(customApis.Object)
                         .BuildServiceProvider()),
@@ -1153,7 +1153,7 @@ public class DeployCommandTests : IDisposable
                     new GlobalOptionValues { OutputFormat = OutputFormat.Json },
                     source.Token,
                     serviceProviderFactory: _ => Task.FromResult(
-                        new ServiceCollection()
+                        new ServiceCollection().AddEnvironmentConfirmation()
                             .AddSingleton<IPluginRegistrationService>(registration.Object)
                             .AddSingleton<ICustomApiService>(customApis.Object)
                             .BuildServiceProvider())));

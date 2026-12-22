@@ -81,7 +81,7 @@ public sealed class WriteCommandGuardCoverageTests
         var source = Path.Combine(PathHelpers.RepoRoot(), "src", "PPDS.Cli");
         var guarded = Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
-            .SelectMany(f => Regex.Matches(File.ReadAllText(f), @"\.(?:EnsureCanMutate|EnsureConfirmedAsync)\(\s*""([^""]+)"""))
+            .SelectMany(f => Regex.Matches(File.ReadAllText(f), @"\.(?:EnsureCanMutate\(|EnsureConfirmedAsync\(|EnsureAsync\(\w+,)\s*""([^""]+)"""))
             .Select(m => m.Groups[1].Value)
             .ToHashSet();
 
@@ -89,6 +89,29 @@ public sealed class WriteCommandGuardCoverageTests
 
         Assert.Empty(missing);
     }
+
+    /// <summary>These do not take the option yet (#1704).</summary>
+    private static readonly string[] NotYet =
+        ["data copy", "data delete", "data import", "data load", "data truncate", "data update"];
+
+    /// <summary>
+    /// What the option does is tested in <see cref="PPDS.Cli.Tests.Commands.WritingCommandConfirmationTests"/>.
+    /// </summary>
+    [Fact]
+    public void EveryWriteAndNothingElseTakesConfirmEnv()
+    {
+        var root = Program.CreateRootCommand(includeInternal: false);
+        var writes = Writes().Except(NotYet).Order(StringComparer.Ordinal);
+        var takesIt = Listed().Keys.Where(path => Find(root, path).Options.Any(o => o.Name == "--confirm-env")).Order(StringComparer.Ordinal);
+
+        Assert.Equal(string.Join('\n', writes), string.Join('\n', takesIt));
+    }
+
+    /// <summary>The commands that write to Dataverse, for example <c>roles assign</c>.</summary>
+    internal static IEnumerable<string> Writes() => Listed().Where(c => c.Value is not (Read or Local)).Select(c => c.Key);
+
+    internal static Command Find(Command root, string path)
+        => path.Split(' ').Aggregate(root, (parent, name) => parent.Subcommands.Single(c => c.Name == name));
 
     private static Dictionary<string, string> Listed()
         => Commands.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)

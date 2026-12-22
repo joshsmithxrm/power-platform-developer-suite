@@ -1,4 +1,5 @@
 using PPDS.Cli.Tests.Plugins;
+using PPDS.Cli.Tests.TestHelpers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -369,7 +370,7 @@ public sealed class PluginRoundTripConvergenceTests
                 serviceProviderFactory: _ =>
                 {
                     Connections++;
-                    return Task.FromResult(new ServiceCollection().AddSingleton(_service.Object).BuildServiceProvider());
+                    return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(_service.Object).BuildServiceProvider());
                 },
                 outputWriter: new JsonOutputWriter(output));
             LastCleanOutput = output.ToString();
@@ -405,7 +406,7 @@ public sealed class PluginRoundTripConvergenceTests
                 serviceProviderFactory: _ =>
                 {
                     Connections++;
-                    return Task.FromResult(new ServiceCollection()
+                    return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                         .AddSingleton(_service.Object)
                         .AddSingleton(new Mock<ICustomApiService>(MockBehavior.Strict).Object)
                         .AddSingleton(new ResolvedConnectionInfo

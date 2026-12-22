@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Commands.Metadata;
 using PPDS.Cli.Commands.Metadata.Attribute;
 using PPDS.Cli.Services.Metadata.Authoring;
@@ -128,9 +129,14 @@ public sealed class MetadataCreateOptionAllocationTests(ITestOutputHelper output
         using var f = new Fixture(route) { CancelAt = stage };
         var options = new[] { new OptionDefinition { Label = "Auto" } };
         var before = JsonSerializer.Serialize(options);
-        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => f.Run(options));
-        Assert.Same(f.Cancellation, ex);
-        Assert.Equal(f.Token, ex.CancellationToken);
+        var error = await Record.ExceptionAsync(() => f.Run(options));
+        if (stage == 5) // The create itself: it was sent, so its outcome is unknown (#2047).
+        {
+            Assert.Contains("Dataverse may still finish it, so whether it was created is unknown", Assert.IsType<PpdsException>(error).Message);
+            error = error.InnerException;
+        }
+        Assert.Same(f.Cancellation, error);
+        Assert.Equal(f.Token, f.Cancellation.CancellationToken);
         Assert.Equal(stage, f.Stages.Count);
         Assert.Equal(before, JsonSerializer.Serialize(options));
         f.AssertReturnedAndRouted();

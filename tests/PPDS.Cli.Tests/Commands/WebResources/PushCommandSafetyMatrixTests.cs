@@ -210,7 +210,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
                 connect: _ =>
                 {
                     connects++;
-                    var services = new ServiceCollection()
+                    var services = new ServiceCollection().AddEnvironmentConfirmation()
                         .AddSingleton<IWebResourceSyncService>(_sync)
                         .AddSingleton(new ResolvedConnectionInfo
                         {

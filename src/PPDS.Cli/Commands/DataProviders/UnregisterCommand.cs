@@ -25,6 +25,7 @@ public static class UnregisterCommand
         {
             nameOrIdArgument,
             DataProvidersCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             DataProvidersCommandGroup.EnvironmentOption
         };
 
@@ -61,6 +62,7 @@ public static class UnregisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data-providers.unregister", globalOptions, cancellationToken);
 
             var dataProviderService = serviceProvider.GetRequiredService<IDataProviderService>();
 

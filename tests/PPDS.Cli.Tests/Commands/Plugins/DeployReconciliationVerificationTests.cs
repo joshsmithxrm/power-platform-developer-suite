@@ -547,7 +547,7 @@ public sealed class DeployReconciliationVerificationTests
             serviceProviderFactory: _ =>
             {
                 ProviderCalls++;
-                return Task.FromResult(new ServiceCollection()
+                return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                     .AddSingleton(Service.Object)
                     .AddSingleton(new Mock<ICustomApiService>(MockBehavior.Strict).Object)
                     .AddSingleton(new ResolvedConnectionInfo
