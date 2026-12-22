@@ -64,13 +64,13 @@ public sealed class SolutionsListTool : McpToolBase
         }
         catch (PpdsException ex)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not ArgumentException)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
     }
 }

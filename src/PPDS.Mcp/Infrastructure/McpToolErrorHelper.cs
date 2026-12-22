@@ -1,7 +1,11 @@
+using System.ServiceModel;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Xrm.Sdk;
 using ModelContextProtocol;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Metadata.Authoring;
+using PPDS.Dataverse.Security;
 
 namespace PPDS.Mcp.Infrastructure;
 
@@ -60,6 +64,8 @@ public static class McpToolErrorHelper
         if (ex is MetadataValidationException validation)
             ThrowMetadataValidationError(validation);
 
+        ThrowIfSignInIsNeeded(ex);
+
         // The environments file holds a value PPDS cannot read: the message names the file, entry and field (#1829).
         if (ex is PPDS.Auth.Profiles.EnvironmentConfigFileException file)
         {
@@ -83,6 +89,70 @@ public static class McpToolErrorHelper
 
         var json = JsonSerializer.Serialize(payload, SerializerOptions);
         throw new McpException(json, McpErrorCode.InternalError);
+    }
+
+    /// <summary>The most characters of Dataverse's text that an answer passes on. A plug-in can write any text into it.</summary>
+    private const int MaxReasonLength = 2000;
+
+    /// <summary>
+    /// For a tool that only reads: says why Dataverse refused the read, so an agent can correct its request or choose
+    /// another way (#2357). Dataverse's text is about the query, its tables and columns; known secret keys are redacted
+    /// from it, as the CLI does, and its length is limited. A <see cref="PpdsException"/> keeps its code and message, and
+    /// the reason follows. Every other failure is reported as <see cref="ThrowStructuredError(Exception)"/> does.
+    /// </summary>
+    /// <param name="ex">The originating exception.</param>
+    /// <param name="table">The table the caller named, for a tool that reads one table.</param>
+    /// <exception cref="McpException">Always thrown.</exception>
+    public static void ThrowReadError(Exception ex, string? table = null)
+    {
+        ThrowIfSignInIsNeeded(ex);
+
+        for (var cause = ex; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is not FaultException<OrganizationServiceFault> fault)
+                continue;
+
+            var reason = Reason(fault);
+            if (ex is PpdsException ppds)
+            {
+                if (!ppds.UserMessage.Contains(reason, StringComparison.Ordinal))
+                    ppds = new PpdsException(ppds.ErrorCode, $"{ppds.UserMessage} {reason}", ex) { Context = ppds.Context };
+                ThrowStructuredError(ppds);
+            }
+
+            // Dataverse's error code does not tell a missing table from any other missing record, such as the user.
+            if (table is not null && Regex.IsMatch(fault.Message, $@"\bentity with (a )?name (= )?'?{Regex.Escape(table)}\b", RegexOptions.IgnoreCase))
+            {
+                ThrowStructuredError(new PpdsException(ErrorCodes.Operation.NotFound,
+                    $"Table '{table}' does not exist in this environment. Give its logical name, such as 'account'; " +
+                    "ppds_metadata_entities lists them.", ex));
+            }
+
+            ThrowStructuredError(new PpdsException(ErrorCodes.Query.ExecutionFailed, reason, ex));
+        }
+
+        if (ex is PpdsException own)
+            ThrowStructuredError(own);
+        ThrowStructuredError(ex);
+    }
+
+    private static string Reason(FaultException<OrganizationServiceFault> fault)
+    {
+        if (string.IsNullOrWhiteSpace(fault.Message))
+            return $"Dataverse refused the request and gave no reason (error 0x{fault.Detail?.ErrorCode ?? 0:X8}).";
+
+        var text = ConnectionStringRedactor.RedactExceptionMessage(fault.Message);
+        return "Dataverse refused the request: " + (text.Length > MaxReasonLength ? text[..MaxReasonLength] + " (cut off)" : text);
+    }
+
+    /// <summary>
+    /// The saved sign-in is missing or cannot be read, and no window may open: PPDS's own message says how to sign in.
+    /// </summary>
+    private static void ThrowIfSignInIsNeeded(Exception ex)
+    {
+        var error = ExceptionMapper.Map(ex);
+        if (error.Code is ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable)
+            ThrowStructuredError(new PpdsException(error.Code, error.Message, ex));
     }
 
     /// <summary>
