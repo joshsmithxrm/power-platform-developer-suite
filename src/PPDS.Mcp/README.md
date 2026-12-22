@@ -106,9 +106,8 @@ or `--Allow-Writes`, stops the server at start-up with a message on stderr and e
 | `ppds_forms_publish` | Publish pending customizations for the selected table and verify the selected form. |
 
 Read the unpublished form first, then supply its `draftHash` as
-`expectedDraftHash`. A stale fingerprint fails before writing. Where Dataverse
-supports row-version concurrency it is enforced; otherwise the result reports
-`preflight-only` protection, so avoid simultaneous editors. Managed forms can
+`expectedDraftHash`. A stale fingerprint fails before writing. Where supported, a conditional update also guards against an intervening publish.
+Avoid simultaneous editors because a draft can change after the final check. Managed forms can
 accept an unmanaged-layer edit only when their managed properties allow it.
 
 Protected form writes, like every other write, require `confirmEnvironment` equal to the exact resolved

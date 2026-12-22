@@ -7,9 +7,9 @@ internal static partial class FormXmlEditor
 {
     // Strict reorder replaces bound-cell slots only: row/container attributes, spacers,
     // subgrids and every unbound cell retain their positions and complete nested content.
-    internal static bool ReorderFieldsStrict(XDocument doc, string sectionSelector, IReadOnlyList<string> fields)
+    internal static bool ReorderFieldsStrict(XDocument doc, string sectionSelector, IReadOnlyList<string> fields, int languageCode)
     {
-        var cells = LayoutCells(RequireSection(doc, sectionSelector));
+        var cells = LayoutCells(RequireSection(doc, sectionSelector, languageCode));
         var bound = cells.Where(cell => Binding(cell) is not null).ToList();
         var byName = UniqueBindings(bound);
         if (fields.Count != bound.Count || fields.Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Count
@@ -24,10 +24,10 @@ internal static partial class FormXmlEditor
         return true;
     }
 
-    internal static bool MoveField(XDocument doc, MoveFieldRequest request, string field, string? before)
+    internal static bool MoveField(XDocument doc, MoveFieldRequest request, string field, string? before, int languageCode)
     {
-        var source = RequireSection(doc, request.FromSection);
-        var target = RequireSection(doc, request.ToSection);
+        var source = RequireSection(doc, request.FromSection, languageCode);
+        var target = RequireSection(doc, request.ToSection, languageCode);
         var sourceCells = LayoutCells(source);
         var targetCells = source == target ? sourceCells : LayoutCells(target);
         var sources = sourceCells.Where(cell => IsBinding(cell, field)).ToList();

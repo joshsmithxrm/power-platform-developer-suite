@@ -181,7 +181,7 @@ public class ExtensionRpcContractTests
             _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
             _services = new ServiceCollection().AddSingleton(registration).BuildServiceProvider();
             var pool = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
-            pool.Setup(p => p.GetOrCreateServiceProviderAsync(It.Is<IReadOnlyList<string>>(names => names.Count == 1 && names[0] == profile),
+            pool.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<AuthProfile>(current => current.Name == profile),
                 target, It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_services);
             Handler = new RpcMethodHandler(pool.Object, _auth);
         }

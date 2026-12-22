@@ -107,4 +107,4 @@ public sealed record PushResult(
 public sealed record PushedResource(string Name, string LocalPath);
 
 /// <summary>A resource where the server has changed since the tracked baseline.</summary>
-public sealed record ConflictResource(string Name, DateTime? TrackedModifiedOn, DateTime? ServerModifiedOn);
+public sealed record ConflictResource(string Name, DateTime? TrackedModifiedOn, DateTime? ServerModifiedOn, bool ChangedDuringUpload = false);

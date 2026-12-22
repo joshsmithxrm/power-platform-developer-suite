@@ -47,7 +47,7 @@ public static class SetFetchXmlCommand
 
         var command = new Command("set-fetchxml",
             """
-            Apply a complete FetchXML document to a view, replacing the existing fetchxml.
+            Apply a complete FetchXML document to a view, replacing the existing fetchxml. Replacing the current document overwrites changes others saved since you exported your copy.
 
             Expected format (file must have <fetch> as root element):
               <fetch version="1.0" output-format="xml-platform" mapping="logical" no-lock="false">
