@@ -1,8 +1,16 @@
 using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
+using System.Threading.Tasks;
+using Azure.Identity;
 using FluentAssertions;
+using Moq;
 using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
+using PPDS.Auth.Tests.Infrastructure;
 using Xunit;
 
 namespace PPDS.Auth.Tests.Credentials;
@@ -300,5 +308,112 @@ public class PowerPlatformTokenTests
         };
 
         token.Identity.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task FromProfileAsync_CertificateFile_UsesTheCertificateAndItsStoredPassword()
+    {
+        using var file = new TemporaryPfx("pfx-password");
+        using var provider = await PowerPlatformTokenProvider.FromProfileAsync(
+            CertificateFileProfile(file.Path), StoreWith(new StoredCredential { ApplicationId = "app-id", CertificatePassword = "pfx-password" }));
+
+        provider.ClientCredential.Should().BeOfType<ClientCertificateCredential>();
+    }
+
+    [Fact]
+    public async Task FromProfileAsync_CertificateFile_WrongPassword_FailsWhenATokenIsRequested()
+    {
+        using var file = new TemporaryPfx("pfx-password");
+        using var provider = await PowerPlatformTokenProvider.FromProfileAsync(
+            CertificateFileProfile(file.Path), StoreWith(new StoredCredential { ApplicationId = "app-id", CertificatePassword = "wrong" }));
+
+        var act = () => provider.GetTokenForResourceAsync("https://example.crm.dynamics.com");
+
+        await act.Should().ThrowAsync<AuthenticationException>().WithMessage("Failed to load certificate*");
+    }
+
+    [Fact]
+    public async Task FromProfileAsync_CertificateFile_OpensTheFileOnlyWhenATokenIsRequested()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".pfx");
+
+        using var provider = await PowerPlatformTokenProvider.FromProfileAsync(CertificateFileProfile(missing), StoreWith(null));
+        var act = () => provider.GetTokenForResourceAsync("https://example.crm.dynamics.com");
+
+        await act.Should().ThrowAsync<AuthenticationException>().WithMessage($"Certificate file not found: {missing}");
+    }
+
+    [WindowsFact]
+    public async Task FromProfileAsync_CertificateStore_LooksUpTheProfilesThumbprint()
+    {
+        var profile = new AuthProfile
+        {
+            Name = "test",
+            AuthMethod = AuthMethod.CertificateStore,
+            ApplicationId = "app-id",
+            TenantId = "tenant-id",
+            CertificateThumbprint = "0000000000000000000000000000000000000000"
+        };
+
+        using var provider = await PowerPlatformTokenProvider.FromProfileAsync(profile, StoreWith(null));
+        var act = () => provider.GetTokenForResourceAsync("https://example.crm.dynamics.com");
+
+        await act.Should().ThrowAsync<AuthenticationException>()
+            .WithMessage($"*{profile.CertificateThumbprint}*not found in CurrentUser*My store*");
+    }
+
+    [Fact]
+    public async Task FromProfileAsync_ClientSecret_ReadsTheSecretFromTheStore()
+    {
+        var profile = new AuthProfile
+        {
+            Name = "test", AuthMethod = AuthMethod.ClientSecret, ApplicationId = "app-id", TenantId = "tenant-id"
+        };
+
+        using var provider = await PowerPlatformTokenProvider.FromProfileAsync(
+            profile, StoreWith(new StoredCredential { ApplicationId = "app-id", ClientSecret = "secret" }));
+        var withoutSecret = () => PowerPlatformTokenProvider.FromProfileAsync(profile, StoreWith(null));
+
+        provider.ClientCredential.Should().BeOfType<ClientSecretCredential>();
+        await withoutSecret.Should().ThrowAsync<AuthenticationException>().WithMessage("Client secret not found*");
+    }
+
+    [Fact]
+    public void FromProfile_CertificateFile_PointsToTheOverloadThatReadsThePassword()
+    {
+        var act = () => PowerPlatformTokenProvider.FromProfile(CertificateFileProfile("cert.pfx"));
+
+        act.Should().Throw<AuthenticationException>().WithMessage("*Use FromProfileAsync()*");
+    }
+
+    private static AuthProfile CertificateFileProfile(string path) => new()
+    {
+        Name = "test",
+        AuthMethod = AuthMethod.CertificateFile,
+        ApplicationId = "app-id",
+        TenantId = "tenant-id",
+        CertificatePath = path
+    };
+
+    private static ISecureCredentialStore StoreWith(StoredCredential? credential)
+    {
+        var store = new Mock<ISecureCredentialStore>();
+        store.Setup(s => s.GetAsync("app-id", It.IsAny<CancellationToken>())).ReturnsAsync(credential);
+        return store.Object;
+    }
+
+    private sealed class TemporaryPfx : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid() + ".pfx");
+
+        public TemporaryPfx(string password)
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest("CN=ppds-test", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+            File.WriteAllBytes(Path, certificate.Export(X509ContentType.Pfx, password));
+        }
+
+        public void Dispose() => File.Delete(Path);
     }
 }
