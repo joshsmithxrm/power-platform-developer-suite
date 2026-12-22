@@ -51,6 +51,8 @@ export abstract class WebviewPanelBase<
     private _start: (() => Promise<void>) | undefined;
     private _starting: Promise<void> | undefined;
     private _restarting = false;
+    /** Messages the page sent by itself before the panel started. A start that finds the target passes them on. */
+    private _early: (() => void)[] = [];
 
     // ── Shared environment state ──────────────────────────────────────
     protected environmentUrl: string | undefined;
@@ -164,30 +166,32 @@ export abstract class WebviewPanelBase<
     protected initPanel(panel: vscode.WebviewPanel): void {
         this.panel = panel;
         this.disposables.push(
-            panel.webview.onDidReceiveMessage((msg: TIncoming) => {
-                try {
-                    const result = this.hasTarget || NEEDS_NO_TARGET.has(msg.command)
-                        ? this.handleMessage(msg)
-                        : this.handleWithoutTarget(msg);
-                    if (result instanceof Promise) {
-                        result.catch((err: unknown) => {
-                            const errMsg = err instanceof Error ? err.message : String(err);
-                            // eslint-disable-next-line no-console -- unhandled message handler error
-                            console.error(`[PPDS] Unhandled message error: ${errMsg}`);
-                        });
-                    }
-                } catch (err) {
-                    const errMsg = err instanceof Error ? err.message : String(err);
-                    // eslint-disable-next-line no-console -- unhandled message handler error
-                    console.error(`[PPDS] Unhandled message error: ${errMsg}`);
-                }
-            }),
+            panel.webview.onDidReceiveMessage((msg: TIncoming) => this.receive(msg)),
             panel.onDidDispose(() => this.dispose()),
         );
     }
 
+    private receive(msg: TIncoming): void {
+        try {
+            const result = this.hasTarget || NEEDS_NO_TARGET.has(msg.command)
+                ? this.handleMessage(msg)
+                : this.handleWithoutTarget(msg);
+            if (result instanceof Promise) {
+                result.catch((err: unknown) => {
+                    const errMsg = err instanceof Error ? err.message : String(err);
+                    // eslint-disable-next-line no-console -- unhandled message handler error
+                    console.error(`[PPDS] Unhandled message error: ${errMsg}`);
+                });
+            }
+        } catch (err) {
+            const errMsg = err instanceof Error ? err.message : String(err);
+            // eslint-disable-next-line no-console -- unhandled message handler error
+            console.error(`[PPDS] Unhandled message error: ${errMsg}`);
+        }
+    }
+
     /** Whether the panel knows which profile and environment it acts on. */
-    private get hasTarget(): boolean {
+    protected get hasTarget(): boolean {
         return !!this.profileName && !!this.environmentUrl;
     }
 
@@ -208,11 +212,15 @@ export abstract class WebviewPanelBase<
      * message is dropped: the user has not seen the profile and environment it would act on.
      */
     private async handleWithoutTarget(message: TIncoming): Promise<void> {
+        if (!this._start) {
+            this._early.push(() => this.receive(message));
+            return;
+        }
         if (this._starting && !this._restarting) {
             await this._starting;
             if (this._disposed) return;
             if (this.hasTarget) return this.handleMessage(message);
-        } else if (this._start) {
+        } else {
             this._restarting = true;
             try {
                 await (this._starting ?? this.initialize(this._start));
@@ -347,7 +355,9 @@ export abstract class WebviewPanelBase<
                 envColor: this.environmentColor,
             } as unknown as TOutgoing);
             if (this.hasTarget) {
-                await this.onInitialized();
+                const loading = this.onInitialized();
+                for (const passOn of this._early.splice(0)) passOn();
+                await loading;
             } else {
                 this.postMessage({ command: 'error', message: 'No environment is selected for the active profile. Choose an environment in this panel.' } as unknown as TOutgoing);
             }

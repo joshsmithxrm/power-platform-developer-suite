@@ -1,11 +1,17 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../../daemonClient.js';
+import { ConnectionReferencesPanel } from '../../panels/ConnectionReferencesPanel.js';
 import { EnvironmentVariablesPanel } from '../../panels/EnvironmentVariablesPanel.js';
+import { ImportJobsPanel } from '../../panels/ImportJobsPanel.js';
 import { MetadataBrowserPanel } from '../../panels/MetadataBrowserPanel.js';
 import { PluginTracesPanel } from '../../panels/PluginTracesPanel.js';
 import { QueryPanel } from '../../panels/QueryPanel.js';
+import { SolutionsPanel } from '../../panels/SolutionsPanel.js';
 import { WebResourcesPanel } from '../../panels/WebResourcesPanel.js';
 
 // #2156, #2075: a panel that could not read the profile list knows no profile and no environment. A request
@@ -54,7 +60,7 @@ const daemon = new Proxy({}, {
         if (name === 'onDidReconnect') return (run: () => void) => { reconnect = run; return { dispose: vi.fn() }; };
         return (...args: unknown[]) => {
             requests.push([name, args]);
-            return Promise.resolve({ environments: [], solutions: [], traces: [], variables: [], resources: [], entities: [], globalChoices: [], totalCount: 0 });
+            return Promise.resolve({ environments: [], solutions: [], traces: [], variables: [], resources: [], entities: [], globalChoices: [], jobs: [], references: [], items: [], totalCount: 0 });
         };
     },
 }) as unknown as DaemonClient;
@@ -117,6 +123,72 @@ describe.each([
                 'Nothing was done, because this panel had not read its profile and environment. It now uses Org A with profile "main". Check them, then try again.');
         }
         expect(requests.map(([name]) => name).filter(name => /delete|set(?!s)|publish|create|query/i.test(name))).toEqual([]);
+    });
+});
+
+/** The messages a page sends by itself while it loads, in its order: the calls outside every function in its script. */
+function sentOnLoad(page: string): { command: string }[] {
+    const script = readFileSync(resolve(__dirname, '../../panels/webview', `${page}.ts`), 'utf8');
+    return [...script.matchAll(/^vscode\.postMessage\(\{ command: '(\w+)' \}\);/gm)].map(match => ({ command: match[1] }));
+}
+
+describe.each([
+    ['connection-references-panel', () => ConnectionReferencesPanel.show(uri, daemon), true],
+    ['environment-variables-panel', () => EnvironmentVariablesPanel.show(uri, daemon, context), true],
+    ['import-jobs-panel', () => ImportJobsPanel.show(uri, daemon), false],
+    ['metadata-browser-panel', () => MetadataBrowserPanel.show(uri, daemon), false],
+    ['plugin-traces-panel', () => PluginTracesPanel.show(uri, daemon), false],
+    ['query-panel', () => QueryPanel.show(uri, daemon), false],
+    ['solutions-panel', () => SolutionsPanel.show(uri, daemon), false],
+    ['web-resources-panel', () => WebResourcesPanel.show(uri, daemon, context), true],
+] as [string, () => { dispose(): void } | undefined, boolean][])('%s, with the messages its page sends as it loads', (page, show, asksForSolutions) => {
+    async function open(): Promise<void> {
+        const messages = sentOnLoad(page);
+        expect(messages.at(-1)).toEqual({ command: 'ready' });
+        expect(messages.some(message => message.command === 'requestSolutionList')).toBe(asksForSolutions);
+        opened.push(show()!);
+        for (const message of messages) host.panels[0].receive(message);
+        await flush();
+        await flush();
+    }
+    const solutionRequests = () => requests.filter(([name]) => name === 'solutionsList').map(([, args]) => JSON.stringify(args));
+
+    it('opens for the active profile without a warning, and gets its solution list', async () => {
+        authList.mockResolvedValue(LIST);
+        await open();
+
+        expect(host.warning).not.toHaveBeenCalled();
+        expect(host.panels[0].title).toContain('main \u00B7 Org A');
+        if (asksForSolutions) expect(solutionRequests()).not.toEqual([]);
+        for (const request of solutionRequests()) {
+            expect(request).toContain(ENV);
+            expect(request).toContain(`main#${IDENTITY}`);
+        }
+    });
+
+    it('shows no warning when the profile list cannot be read, and gets its solution list from the next start', async () => {
+        authList.mockRejectedValue(new Error('not reachable'));
+        await open();
+        expect(host.warning).not.toHaveBeenCalled();
+        expect(requests).toEqual([]);
+
+        authList.mockResolvedValue(LIST);
+        await send({ command: 'refresh' });
+        expect(host.warning).not.toHaveBeenCalled();
+        if (asksForSolutions) expect(solutionRequests()).not.toEqual([]);
+    });
+});
+
+describe('Data Explorer without a known profile', () => {
+    it('completes nothing, because the daemon would read the active profile\'s environment', async () => {
+        authList.mockRejectedValue(new Error('not reachable'));
+        opened.push(QueryPanel.show(uri, daemon)!);
+        await send({ command: 'ready' });
+        await send({ command: 'requestCompletions', requestId: 7, sql: 'SELECT ', cursorOffset: 7, language: 'sql' });
+
+        expect(requests).toEqual([]);
+        expect(host.panels[0].webview.postMessage).toHaveBeenCalledWith({ command: 'completionResult', requestId: 7, items: [] });
+        expect(host.warning).not.toHaveBeenCalled();
     });
 });
 

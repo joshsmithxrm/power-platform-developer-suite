@@ -208,6 +208,10 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             }
             case 'requestCompletions': {
                 const requestId = message.requestId;
+                if (!this.hasTarget) { // The daemon would read the tables and columns of the active profile's environment.
+                    this.postMessage({ command: 'completionResult', requestId, items: [] });
+                    break;
+                }
                 try {
                     const result = await this.daemon.queryComplete({
                         sql: message.sql,
