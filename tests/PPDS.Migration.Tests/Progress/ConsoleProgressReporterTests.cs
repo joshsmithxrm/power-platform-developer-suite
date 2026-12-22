@@ -27,6 +27,79 @@ public class ConsoleProgressReporterTests : IDisposable
 
     private string GetOutput() => _capturedStdErr.ToString();
 
+    [Theory]
+    [InlineData("samples while writing")]
+    [InlineData("final list, no known cause")]
+    [InlineData("final list, mixed causes")]
+    [InlineData("stopped import")]
+    public void Ids_AreShortenedWhereverAnImportErrorIsPrinted(string place)
+    {
+        var id = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var reporter = new ConsoleProgressReporter { OperationName = "Import" };
+        MigrationError Rejected(string text) => new()
+        {
+            Phase = MigrationPhase.Importing, EntityLogicalName = "account", RecordId = id, Message = text
+        };
+        var error = Rejected($"Row {id:D} by {other:N} is refused");
+
+        switch (place)
+        {
+            case "samples while writing":
+                reporter.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Importing, Entity = "account", Current = 1, Total = 1, FailureCount = 1, ErrorSamples = [error]
+                });
+                break;
+            case "final list, no known cause":
+                reporter.Complete(new MigrationResult { Success = false, FailureCount = 1, Errors = [error] });
+                break;
+            case "final list, mixed causes":
+                reporter.Complete(new MigrationResult
+                {
+                    Success = false, FailureCount = 2, Errors = [error, Rejected($"contact With Id = {other:D} Does Not Exist")]
+                });
+                break;
+            default:
+                reporter.Error(new ImportFailureException(error), "Import failed");
+                break;
+        }
+
+        var output = GetOutput();
+        output.Should().Contain($"Row {id.ToString("D")[..8]}... by {other.ToString("N")[..8]}... is refused");
+        output.Should().NotContain(id.ToString("D")).And.NotContain(other.ToString("N")).And.NotContain(other.ToString("D"));
+        if (place == "final list, mixed causes")
+            output.Should().Contain($"contact With Id = {other.ToString("D")[..8]}... Does Not Exist").And.NotContain("Error Pattern");
+    }
+
+    [Fact]
+    public void Error_ThatIsNotAnImportFailure_KeepsTheFullId()
+    {
+        var id = Guid.NewGuid();
+        new ConsoleProgressReporter().Error(new InvalidOperationException($"No profile {id:D}"), null);
+        GetOutput().Should().Contain($"No profile {id:D}", "the reader needs the full id to act on it");
+    }
+
+    [Fact]
+    public void Complete_SaysWhichRecordsAreIncompleteAndWhichTablesHadNothing()
+    {
+        var id = Guid.NewGuid();
+        MigrationError Missed(MigrationPhase phase) =>
+            new() { Phase = phase, EntityLogicalName = "account", RecordId = id, Message = "Refused" };
+
+        new ConsoleProgressReporter { OperationName = "Import" }.Complete(new MigrationResult
+        {
+            Success = false, SuccessCount = 1, FailureCount = 2, RecordsIncomplete = 1,
+            EmptyTables = ["contact"], SkippedTables = ["task", "lead"],
+            Errors = [Missed(MigrationPhase.ProcessingFiles), Missed(MigrationPhase.ProcessingStateTransitions)]
+        });
+
+        var output = GetOutput();
+        output.Should().Contain("1 imported record(s) incomplete");
+        output.Should().Contain("account: 1 incomplete").And.NotContain("account: 2");
+        output.Should().Contain("Tables with no records: contact").And.Contain("Tables marked skip: task, lead");
+    }
+
     #region Complete() — Source vs Imported Comparison (#280)
 
     [Fact]
@@ -724,6 +797,18 @@ public class ConsoleProgressReporterTests : IDisposable
         });
 
         GetOutput().Should().Contain("    1 Error(s)").And.Contain("Link refused").And.NotContain("0 Error(s)");
+    }
+
+    [Fact]
+    public void Complete_HandlerFailedForAWholeTable_SaysSoInsteadOfCountingRecords()
+    {
+        new ConsoleProgressReporter { OperationName = "Import" }.Complete(new MigrationResult
+        {
+            Success = false, SuccessCount = 4, FailureCount = 1,
+            Errors = new[] { new MigrationError { Phase = MigrationPhase.ProcessingStateTransitions, EntityLogicalName = "duplicaterule", Message = "Handler failed" } }
+        });
+
+        GetOutput().Should().Contain("  duplicaterule: 1 error(s) for the whole table");
     }
 
     [Fact]

@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
+using PPDS.Migration.Progress;
 
 namespace PPDS.Migration.Import.Handlers
 {
@@ -58,18 +60,38 @@ namespace PPDS.Migration.Import.Handlers
                 if (!context.TryGetWrittenId(entityLogicalName, sourceId, out var confirmedId) || confirmedId != targetId)
                     continue;
                 cancellationToken.ThrowIfCancellationRequested();
+                var started = false;
+                IPooledClient? client = null;
                 try
                 {
-                    await using var client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
                     var request = new OrganizationRequest("PublishDuplicateRule")
                     {
                         ["DuplicateRuleId"] = targetId
                     };
+                    started = true;
+                    context.Publications.Start();
                     await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+                    context.Publications.Settle();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    if (!started)
+                        context.Publications.Start();
+                    context.Publications.Settle();
                     _logger?.LogWarning(ex, "Failed to publish duplicate rule {RuleId}", targetId);
+                    context.HandlerErrors.Enqueue(new MigrationError
+                    {
+                        Phase = MigrationPhase.ProcessingStateTransitions,
+                        EntityLogicalName = entityLogicalName,
+                        RecordId = sourceId,
+                        Message = "Duplicate rule was not published: " + ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
+                    });
+                }
+                finally
+                {
+                    if (client != null)
+                        await ClientRelease.ReleaseAsync(client, _logger).ConfigureAwait(false);
                 }
             }
         }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
@@ -132,6 +133,21 @@ namespace PPDS.Migration.Import
         // unresolved lookup it finds with ContinueOnError, so an interrupted import still reports them. Null
         // outside the importer.
         internal DeferredTally? DeferredOutcomes { get; set; }
+
+        // What each later step has done so far, so an interrupted import can say what it did not do.
+        internal StepTally FileUploads { get; } = new();
+        internal StepTally StateChanges { get; } = new();
+        internal StepTally Links { get; } = new();
+
+        // The same for the table that a post-import handler is working on. The importer starts a new one for each table.
+        internal StepTally Publications { get; set; } = new();
+
+        // The exception the file or relationship phase stopped with, after it recorded the rejection as an error that
+        // names the record. Matched by reference.
+        internal Exception? RejectionStop { get; set; }
+
+        // Failures of a post-import handler that do not stop it. The importer adds them to its errors.
+        internal ConcurrentQueue<MigrationError> HandlerErrors { get; } = new();
 
         /// <summary>
         /// Gets or sets the warning collector shared across the import pipeline.

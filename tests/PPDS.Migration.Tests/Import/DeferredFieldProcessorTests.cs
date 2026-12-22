@@ -376,7 +376,7 @@ public class DeferredFieldProcessorTests
     [InlineData(false, false)]
     [InlineData(true, true)]
     [InlineData(true, false)]
-    public async Task ProcessAsync_RejectionThenReleaseFault_StrictThrowsTheRejection_MarksOnlyAnInterruptedRelease(
+    public async Task ProcessAsync_RejectionThenReleaseFault_StrictThrowsTheRejection_AndListsTheRecord(
         bool continueOnError, bool releaseInterrupted)
     {
         var context = CreateFallbackContext(3, continueOnError, out var tally);
@@ -407,19 +407,16 @@ public class DeferredFieldProcessorTests
         released.Should().Be(executed);
         VerifyAcquired(Times.Exactly(executed));
 
-        // Only a strict rejection whose release was interrupted is marked, and never as a cleanup diagnostic.
-        tally.IsMarkedStop(rejection).Should().Be(!continueOnError && releaseInterrupted);
+        // A strict rejection is marked, and never as a cleanup diagnostic.
+        tally.IsMarkedStop(rejection).Should().Be(!continueOnError);
         tally.IsCleanupStop(rejection).Should().BeFalse();
         tally.IsMarkedStop(releaseFault).Should().BeFalse();
         var snapshot = tally.Snapshot();
         snapshot.SuccessCount.Should().Be(stopped ? 1 : 2);
         snapshot.FailureCount.Should().Be(1);
-        // A strict stop carries the rejection itself. Otherwise the row names the record and the reason.
-        if (continueOnError)
-            snapshot.Errors.Should().ContainSingle(e => e.RecordId == context.Data.EntityData["team"][1].Id)
-                .Which.Message.Should().EndWith("update rejected");
-        else
-            snapshot.Errors.Should().BeEmpty();
+        snapshot.NotAttemptedCount.Should().Be(stopped ? 1 : 0, "the third update was not sent when the phase stopped");
+        snapshot.Errors.Should().ContainSingle(e => e.RecordId == context.Data.EntityData["team"][1].Id)
+            .Which.Message.Should().EndWith("update rejected");
     }
 
     [Theory]
