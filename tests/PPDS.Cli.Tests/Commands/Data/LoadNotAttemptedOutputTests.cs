@@ -165,7 +165,8 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         var (exit, _, stderr) = await RunAsync(fake, 1, json: false, CancellationToken.None, continueOnError ? ["--continue-on-error"] : []);
 
         Assert.Equal(ExitCodes.PartialSuccess, exit);
-        Assert.Equal(continueOnError ? ["r0", "r2", "r3"] : [], fake.WrittenNames.Order());
+        // The fake gives no table type, so the refused batch (r0, r1) fails as a whole and is not sent again one by one.
+        Assert.Equal(continueOnError ? ["r2", "r3"] : [], fake.WrittenNames.Order());
         Assert.Equal(!continueOnError, stderr.Contains("Stopped at the first error. Use --continue-on-error"));
     }
 
