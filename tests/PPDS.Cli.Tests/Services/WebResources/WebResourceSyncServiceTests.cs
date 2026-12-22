@@ -340,6 +340,7 @@ public class WebResourceSyncServiceTests : IDisposable
         result.Conflicts.Should().BeEmpty();
         result.Pushed.Should().ContainSingle();
         _fake.UpdateContentCallCount.Should().Be(1);
+        Assert.Null(_fake.LastExpectedVersion);
     }
 
     /// <summary>#1716: allowing another environment does not skip conflict detection.</summary>
@@ -372,6 +373,44 @@ public class WebResourceSyncServiceTests : IDisposable
         result.Pushed.Should().ContainSingle(p => p.Name == "new_/scripts/app.js");
         _fake.UpdateContentCallCount.Should().Be(0);
         _fake.GetContent("new_/scripts/app.js").Should().Be("v1");
+    }
+
+    [Fact]
+    public async Task MissingVersionReportsAnErrorBeforeUpload()
+    {
+        _fake.AddText("new_/a.js", "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "a.js"), "v2");
+        _fake.RowVersion = null;
+
+        var result = await _service.PushAsync(PushOpts(), null);
+
+        Assert.Contains("no row version", Assert.Single(result.Errors).Error);
+        Assert.Empty(result.Conflicts);
+        Assert.Empty(result.Pushed);
+        Assert.Equal(0, _fake.UpdateContentCallCount);
+    }
+
+    [Fact]
+    public async Task ConcurrentEditDuringUploadRestoresTrackingAndPublishesOnlySuccessfulUpload()
+    {
+        _fake.AddText("new_/a.js", "v1");
+        _fake.AddText("new_/b.js", "v1");
+        await _service.PullAsync(PullOpts(), null);
+        var before = (await WebResourceTrackingFile.ReadAsync(_folder))!;
+        foreach (var file in new[] { "a.js", "b.js" })
+            await File.WriteAllTextAsync(Path.Combine(_folder, "new_", file), "v2");
+        _fake.UpdateFault = name => name == "new_/b.js" ? new PpdsException(ErrorCodes.WebResource.Conflict, "Concurrent edit") : null;
+
+        var result = await _service.PushAsync(PushOpts(publish: true), null);
+
+        Assert.Equal("412", _fake.LastExpectedVersion);
+        Assert.Equal("new_/a.js", Assert.Single(result.Pushed).Name);
+        Assert.Equal("new_/b.js", Assert.Single(result.Conflicts).Name);
+        Assert.Empty(result.Errors);
+        Assert.Equal(_fake.IdOf("new_/a.js"), Assert.Single(Assert.Single(_fake.PublishCalls)));
+        var after = (await WebResourceTrackingFile.ReadAsync(_folder))!;
+        Assert.Equal(before.Resources["new_/b.js"], after.Resources["new_/b.js"]);
     }
 
     /// <summary>AC-WR-47: --publish only publishes successfully uploaded resources.</summary>
@@ -798,6 +837,28 @@ public class WebResourceSyncServiceTests : IDisposable
         third.Errors.Should().BeEmpty();
         _fake.UpdateContentCallCount.Should().Be(2);
         _fake.GetContent(App).Should().Be("v3-local");
+    }
+
+    [Fact]
+    public async Task Push_ConflictAfterConfirmingEarlierUpload_KeepsReconciledBaseline()
+    {
+        var confirmedAt = new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        _fake.SetNextWriteModifiedOn(App, confirmedAt);
+        await PushWithFailedReadBackAsync();
+        var before = await TrackedAppAsync();
+        Assert.NotNull(before.Pending);
+        Assert.Equal(HashOf("v1"), before.Hash);
+
+        await File.WriteAllTextAsync(AppPath, "v3-local");
+        _fake.UpdateFault = _ => new PpdsException(ErrorCodes.WebResource.Conflict, "Concurrent edit");
+        var result = await _service.PushAsync(PushOpts(), null);
+
+        Assert.True(Assert.Single(result.Conflicts).ChangedDuringUpload);
+        Assert.Empty(result.Errors);
+        Assert.Empty(result.Pushed);
+        Assert.Equal(2, _fake.UpdateContentCallCount);
+        var after = await TrackedAppAsync();
+        Assert.Equal(before with { Pending = null, Hash = HashOf("v2-local"), ContentHash = HashOf("v2-local"), ModifiedOn = confirmedAt }, after);
     }
 
     [Fact]
@@ -1232,6 +1293,8 @@ internal sealed class FakeWebResourceService : IWebResourceService
     /// <summary>When it returns an exception for a resource name, the content read of that resource throws it.</summary>
     public Func<string, Exception?>? ContentReadFault;
     /// <summary>When it returns an exception for a resource name, the update throws it before anything is written.</summary>
+    public string? RowVersion { get; set; } = "412";
+    public string? LastExpectedVersion { get; private set; }
     public Func<string, Exception?>? UpdateFault;
     /// <summary>Runs after an update has been applied (another user's write, a local edit during the upload).</summary>
     public Action<string>? AfterUpdate;
@@ -1363,11 +1426,11 @@ internal sealed class FakeWebResourceService : IWebResourceService
         }
     }
 
-    public Task<DateTime?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default)
+    public Task<WebResourceVersion?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref GetModifiedOnCallCount);
-        if (!_idToName.TryGetValue(id, out var name)) return Task.FromResult<DateTime?>(null);
-        return Task.FromResult<DateTime?>(_byName[name].ModifiedOn);
+        if (!_idToName.TryGetValue(id, out var name)) return Task.FromResult<WebResourceVersion?>(null);
+        return Task.FromResult<WebResourceVersion?>(new WebResourceVersion(_byName[name].ModifiedOn, RowVersion));
     }
 
     public Task<WebResourceInfo?> GetByNameAsync(string name, CancellationToken cancellationToken = default)
@@ -1389,8 +1452,9 @@ internal sealed class FakeWebResourceService : IWebResourceService
     public Task UpdateContentAsync(Guid id, byte[] content, CancellationToken cancellationToken = default) =>
         UpdateContentAsync(id, System.Text.Encoding.UTF8.GetString(content), cancellationToken);
 
-    public Task UpdateContentAsync(Guid id, string content, CancellationToken cancellationToken = default)
+    public Task UpdateContentAsync(Guid id, string content, CancellationToken cancellationToken = default, string? expectedRowVersion = null)
     {
+        LastExpectedVersion = expectedRowVersion;
         Interlocked.Increment(ref UpdateContentCallCount);
         if (!_idToName.TryGetValue(id, out var name)) throw new KeyNotFoundException(id.ToString());
         if (UpdateFault?.Invoke(name) is { } fault) throw fault;

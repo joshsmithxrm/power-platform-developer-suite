@@ -242,8 +242,8 @@ public sealed class RpcProfileIdentityTests
         fixture.Pools.Verify(p => p.GetOrCreateCapturedServiceProviderAsync(
             It.Is<AuthProfile>(captured => captured.ObjectId == "principal" && captured.Index == 2),
             "https://explicit.crm.dynamics.com", It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
-        fixture.Pools.Verify(p => p.GetOrCreateServiceProviderAsync(
-            It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
+        fixture.Pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(
+            It.IsAny<PPDS.Auth.Profiles.AuthProfile>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Equal("https://explicit.crm.dynamics.com", await HangBackstop.WaitAsync(historySaved.Task, "the background query-history save"));
     }
 
@@ -255,8 +255,8 @@ public sealed class RpcProfileIdentityTests
         {
             FetchXml = "<fetch><entity name='account'/></fetch>", ProfileName = "first"
         });
-        fixture.Pools.Verify(p => p.GetOrCreateServiceProviderAsync(
-            It.Is<IReadOnlyList<string>>(names => names.Count == 1 && names[0] == "first"),
+        fixture.Pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(
+            It.Is<AuthProfile>(p => p.Name == "first"),
             "https://default.crm.dynamics.com", It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
         fixture.Pools.Verify(p => p.GetOrCreateCapturedServiceProviderAsync(
             It.IsAny<AuthProfile>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -304,7 +304,7 @@ public sealed class RpcProfileIdentityTests
             executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new QueryResult { EntityLogicalName = "account", Columns = Array.Empty<QueryColumn>(), Records = Array.Empty<IReadOnlyDictionary<string, QueryValue>>(), Count = 0 });
             _queryServices = new ServiceCollection().AddSingleton(executor.Object).BuildServiceProvider();
-            Pools.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
+            Pools.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<PPDS.Auth.Profiles.AuthProfile>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(_queryServices);
             Pools.Setup(p => p.GetOrCreateCapturedServiceProviderAsync(It.IsAny<AuthProfile>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(_queryServices);

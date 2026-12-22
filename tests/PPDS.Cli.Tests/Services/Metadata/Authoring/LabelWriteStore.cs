@@ -17,6 +17,7 @@ internal sealed class LabelWriteStore
 {
     private readonly Dictionary<string, Dictionary<string, Label>> _labels = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _colors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, AttributeRequiredLevel> _requiredLevels = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>When set, writes are recorded but not stored (models Dataverse acknowledging a write it ignored).</summary>
     public bool IgnoreWrites { get; set; }
@@ -111,6 +112,8 @@ internal sealed class LabelWriteStore
                 Put(AttributeKey(c.Entity.SchemaName, c.PrimaryAttribute.SchemaName), "display", c.PrimaryAttribute.DisplayName);
                 break;
             case UpdateAttributeRequest u:
+                if (u.Attribute.RequiredLevel is { } level)
+                    _requiredLevels[AttributeKey(u.EntityName, u.Attribute.LogicalName ?? u.Attribute.SchemaName)] = level.Value;
                 Attribute(u.EntityName, u.Attribute.LogicalName ?? u.Attribute.SchemaName, u.Attribute); break;
             case CreateAttributeRequest c:
                 Attribute(c.EntityName, c.Attribute.SchemaName, c.Attribute);
@@ -337,6 +340,8 @@ internal sealed class LabelWriteStore
 
     private void ApplyAttribute(string entity, string attribute, AttributeMetadata a)
     {
+        if (_requiredLevels.TryGetValue(AttributeKey(entity, attribute), out var level))
+            a.RequiredLevel = new AttributeRequiredLevelManagedProperty(level);
         a.DisplayName = Overlay(a.DisplayName, Get(AttributeKey(entity, attribute), "display"));
         a.Description = Overlay(a.Description, Get(AttributeKey(entity, attribute), "description"));
         if (a is EnumAttributeMetadata { OptionSet: { } set })

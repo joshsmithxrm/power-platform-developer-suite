@@ -282,7 +282,7 @@ public partial class RpcMethodHandler
                         var remoteProvider = Task.Run(() => request.ProfileIdentity is not null
                             ? _poolManager.GetOrCreateCapturedServiceProviderAsync(profile, config.Url,
                                 deviceCodeCallback: DaemonDeviceCodeHandler.CreateCallback(_rpc, remoteProfileName), cancellationToken: ct)
-                            : _poolManager.GetOrCreateServiceProviderAsync(new[] { remoteProfileName }, config.Url,
+                            : _poolManager.GetOrCreateCurrentServiceProviderAsync(profile, config.Url,
                                 deviceCodeCallback: DaemonDeviceCodeHandler.CreateCallback(_rpc, remoteProfileName), cancellationToken: ct)).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
                         return remoteProvider.GetRequiredService<IQueryExecutor>();

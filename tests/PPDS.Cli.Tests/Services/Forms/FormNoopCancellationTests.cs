@@ -1,8 +1,10 @@
+using Microsoft.Xrm.Sdk.Query;
 using System.Xml.Linq;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Forms;
@@ -47,9 +49,11 @@ public sealed class FormNoopCancellationTests
         var xml = ContributorFormFixture.Build("base");
         var id = new Guid("12345678-1234-1234-1234-123456789abc");
         var client = new Mock<IPooledClient>(MockBehavior.Strict);
+        client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.ColumnSet.Columns.Contains("versionnumber")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
         client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(request => request is RetrieveUnpublishedMultipleRequest), token))
             .ReturnsAsync(new RetrieveUnpublishedMultipleResponse { Results = new ParameterCollection { ["EntityCollection"] = new EntityCollection([
-                new Entity("systemform", id) { ["formid"] = id, ["name"] = "Fixture", ["type"] = new OptionSetValue(2),
+                new Entity("systemform", id) { RowVersion = "418", ["formid"] = id, ["name"] = "Fixture", ["type"] = new OptionSetValue(2),
                     ["ismanaged"] = false, ["iscustomizable"] = new BooleanManagedProperty(true), ["formxml"] = xml }]) } });
         client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
         var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
@@ -62,11 +66,13 @@ public sealed class FormNoopCancellationTests
         });
         var confirmation = new Mock<IEnvironmentConfirmationService>(MockBehavior.Strict);
         confirmation.Setup(c => c.EnsureConfirmedAsync("forms mutation", null, token)).Returns(Task.CompletedTask);
-        var service = new FormService(pool.Object, metadata.Object, NullLogger<FormService>.Instance, confirmation.Object);
+        var service = new FormService(pool.Object, metadata.Object, NullLogger<FormService>.Instance, confirmation.Object, baseLanguage: new FixedOrganizationBaseLanguage(1036));
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.AddFieldAsync(new("account", "Fixture", "General", ["NAME"]), ct: token));
         Assert.Equal(token, error.CancellationToken);
-        pool.Verify(p => p.GetClientAsync(null, null, token), Times.Once);
-        client.Verify(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), token), Times.Once); client.Verify(c => c.DisposeAsync(), Times.Once);
+        pool.Verify(p => p.GetClientAsync(null, null, token), Times.Exactly(3));
+        client.Verify(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), token), Times.Exactly(2));
+        client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), token), Times.Once);
+        client.Verify(c => c.DisposeAsync(), Times.Exactly(3));
         metadata.Verify(m => m.GetAttributesAsync("account", null, token), Times.Once);
         confirmation.Verify(c => c.EnsureConfirmedAsync("forms mutation", null, token), Times.Once);
         pool.VerifyNoOtherCalls(); client.VerifyNoOtherCalls(); metadata.VerifyNoOtherCalls(); confirmation.VerifyNoOtherCalls();

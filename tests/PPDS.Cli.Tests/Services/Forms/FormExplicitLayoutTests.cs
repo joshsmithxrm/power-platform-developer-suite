@@ -124,7 +124,7 @@ public sealed class FormExplicitLayoutTests
     public async Task Move_PreservesSubgridAndUnrelatedNestedParameters()
     {
         var h = new ContributorFormHarness(CancellationToken.None, transform: doc =>
-            FormXmlEditor.AddSubgrid(doc, new("account", "Fixture", "General", "Contacts", "contact", new Guid("eeeeeeee-0000-0000-0000-000000000001"))));
+            FormXmlEditor.AddSubgrid(doc, new("account", "Fixture", "General", "Contacts", "contact", new Guid("eeeeeeee-0000-0000-0000-000000000001")), 1033));
         FormXmlValidator.Validate(XDocument.Parse(h.Original));
         var original = XDocument.Parse(h.Original).Descendants("control").Single(control => (string?)control.Attribute("id") == "subgrid_contacts").Parent!;
         await h.Service.MoveFieldAsync(new("account", "Fixture", "telephone1", "Other", "General", "name"));

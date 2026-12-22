@@ -77,30 +77,31 @@ public interface IWebResourceService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Gets only the modifiedOn timestamp for conflict detection (lightweight query).
+    /// Reads the modified time and row version together for conflict detection.
     /// </summary>
     /// <param name="id">The web resource ID.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The modified time; null only when the query returns zero rows (the resource does not exist).</returns>
+    /// <returns>The modified time and row version; null only when the query returns zero rows (the resource does not exist).</returns>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
     /// Thrown when the read fails, with the same codes as <see cref="GetContentAsync"/> (#2010). A null reply, a row
     /// for another record or table, and a row without a modified time raise <c>External.ServiceUnavailable</c>, so a
     /// conflict check never takes them for a deleted or changed resource and writes nothing (#2084). A cancellation
     /// the caller requested is not wrapped.
     /// </exception>
-    Task<DateTime?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<WebResourceVersion?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Updates the content of a web resource. Does NOT publish.
     /// </summary>
     /// <param name="id">The web resource ID.</param>
     /// <param name="content">The text content (will be base64 encoded before sending).</param>
+    /// <param name="expectedRowVersion">When supplied, update only if this version still matches.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
     /// Thrown with <c>WebResource.NotFound</c> when the resource does not exist and <c>WebResource.NotEditable</c>
     /// when it is a binary type.
     /// </exception>
-    Task UpdateContentAsync(Guid id, string content, CancellationToken cancellationToken = default);
+    Task UpdateContentAsync(Guid id, string content, CancellationToken cancellationToken = default, string? expectedRowVersion = null);
 
     /// <summary>
     /// Updates the content of a web resource from a raw byte payload. Unlike the text overload,
@@ -229,3 +230,6 @@ public sealed record CreateWebResourceResult(Guid Id, IReadOnlyList<WebResourceW
 
 /// <summary>A structured, non-blocking web-resource diagnostic.</summary>
 public sealed record WebResourceWarning(string Code, string Message);
+
+/// <summary>The modified time and concurrency token returned by the same read.</summary>
+public sealed record WebResourceVersion(DateTime ModifiedOn, string? RowVersion);

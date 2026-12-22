@@ -252,7 +252,7 @@ public partial class PluginReconciliationWriteTests
                 services.AddSingleton(customApis);
             _services = services.BuildServiceProvider();
             _daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
-            _daemon.Setup(p => p.GetOrCreateServiceProviderAsync(It.Is<IReadOnlyList<string>>(names => names.Count == 1 && names[0] == profile),
+            _daemon.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<PPDS.Auth.Profiles.AuthProfile>(p => p.Name == profile),
                 target, It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_services);
             Handler = new RpcMethodHandler(_daemon.Object, _auth);
         }
@@ -268,7 +268,7 @@ public partial class PluginReconciliationWriteTests
                 metadata.Add(new AuthProfile { Name = profile, Environment = new PPDS.Auth.Profiles.EnvironmentInfo { Url = "https://saved-profile-default.invalid" } }, setAsActive: false);
             return new RpcFixture(path, store, registration, target, profile, customApis);
         }
-        public void AssertTargetUsedOnce() => _daemon.Verify(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        public void AssertTargetUsedOnce() => _daemon.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<PPDS.Auth.Profiles.AuthProfile>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
         public void AssertNoProfileSaved() => Assert.False(File.Exists(_path));
         public void Dispose() { AssertNoProfileSaved(); Handler.Dispose(); _services.Dispose(); _auth.Dispose(); }
     }

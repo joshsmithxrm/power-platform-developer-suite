@@ -118,7 +118,7 @@ public sealed class CombinedMetadataWorkflowTests : IDisposable
         {
             Assert.Equal(Table, r.EntityLogicalName);
             Assert.Equal(Key, r.LogicalName);
-            Assert.False(r.RetrieveAsIfPublished);
+            Assert.True(r.RetrieveAsIfPublished);
             return AttributeResponse(key);
         });
         Expect<RetrieveEntityRequest>(r =>

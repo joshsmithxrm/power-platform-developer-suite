@@ -41,7 +41,7 @@ internal static partial class FormXmlEditor
     /// <c>datafieldname</c> parameters, <c>event/@attribute</c> and <c>hiddencontrols/data/@datafieldname</c> are reported.
     /// A document with a DOCTYPE is refused.
     /// </remarks>
-    internal static BindingRepairPlan PlanBindingRepair(string storedXml, IEnumerable<string> tableColumnNames)
+    internal static BindingRepairPlan PlanBindingRepair(string storedXml, IEnumerable<string> tableColumnNames, int languageCode)
     {
         var exact = new HashSet<string>(tableColumnNames, StringComparer.Ordinal);
         var byFolded = exact.GroupBy(c => c, StringComparer.OrdinalIgnoreCase)
@@ -83,7 +83,7 @@ internal static partial class FormXmlEditor
             var attribute = control.Attribute("datafieldname")!;
             var stored = attribute.Value;
             var controlId = (string?)control.Attribute("id");
-            var (location, sectionId) = DescribeLayoutLocation(control);
+            var (location, sectionId) = DescribeLayoutLocation(control, languageCode);
             var (kind, canonical) = Resolve(stored);
 
             if (!string.IsNullOrEmpty((string?)control.Attribute("relationship")) || IsTrue((string?)control.Attribute("isunbound")))
@@ -133,7 +133,7 @@ internal static partial class FormXmlEditor
             if (kind is not (ColumnMatch.CaseVariant or ColumnMatch.Ambiguous)) continue;
             var forControl = (string?)parameter.Ancestors("controlDescription").First().Attribute("forControl");
             var owner = forControl is not null && controlsByUniqueId.TryGetValue(NormalizeGuidText(forControl), out var c) && layoutSet.Contains(c) ? c : null;
-            var (location, sectionId) = owner is null ? (BindingLocations.ControlDescriptions, null) : DescribeLayoutLocation(owner);
+            var (location, sectionId) = owner is null ? (BindingLocations.ControlDescriptions, null) : DescribeLayoutLocation(owner, languageCode);
             unchanged.Add(new((string?)owner?.Attribute("id"), parameter.Value, BindingRepairReasons.CustomControlParameterCaseDiffers,
                 location, sectionId, canonical) { OwnerControlRewritten = owner is not null && repairedElements.Contains(owner) });
         }
@@ -270,7 +270,7 @@ internal static partial class FormXmlEditor
     }
 
     /// <summary>Location of a layout-bound control (see <see cref="LayoutContainer"/>).</summary>
-    private static (string Location, string? SectionId) DescribeLayoutLocation(XElement control)
+    private static (string Location, string? SectionId) DescribeLayoutLocation(XElement control, int languageCode)
     {
         var container = LayoutContainer(control)
             ?? throw new PpdsException(FormErrorCodes.InvalidFormXml, "A control outside the form layout cannot be described.");
@@ -278,11 +278,11 @@ internal static partial class FormXmlEditor
         {
             case "section":
                 var tab = container.Ancestors("tab").First();
-                return ($"{DescribeElement(tab)} / {DescribeElement(container)}", (string?)container.Attribute("id"));
+                return ($"{DescribeElement(tab, languageCode)} / {DescribeElement(container, languageCode)}", (string?)container.Attribute("id"));
             case "tabheader":
-                return ($"{DescribeElement(container.Parent!)} / {BindingLocations.TabHeader}", null);
+                return ($"{DescribeElement(container.Parent!, languageCode)} / {BindingLocations.TabHeader}", null);
             case "tabfooter":
-                return ($"{DescribeElement(container.Parent!)} / {BindingLocations.TabFooter}", null);
+                return ($"{DescribeElement(container.Parent!, languageCode)} / {BindingLocations.TabFooter}", null);
             case "header":
                 return (BindingLocations.Header, null);
             default:
