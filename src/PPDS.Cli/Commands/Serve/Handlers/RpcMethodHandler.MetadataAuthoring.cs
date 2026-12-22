@@ -267,7 +267,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(columnType))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'columnType' parameter is required");
 
-        if (!Enum.TryParse<Authoring.SchemaColumnType>(columnType, ignoreCase: true, out var parsedColumnType))
+        if (!EnumMemberName.TryParse<Authoring.SchemaColumnType>(columnType, out var parsedColumnType))
             throw new RpcException(ErrorCodes.Validation.InvalidValue, $"Invalid column type '{columnType}'");
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
