@@ -706,9 +706,12 @@ public sealed class CsvDataLoader
     /// </summary>
     internal const bool RefuseOneSidedColumns = true;
 
-    private static bool TakesNoValueForUpsert(AttributeMetadata attr, bool refuseOneSided) =>
-        (attr.IsValidForCreate == false && attr.IsValidForUpdate == false)
-        || (refuseOneSided && (attr.IsValidForCreate == false || attr.IsValidForUpdate == false));
+    private static bool TakesNoValueForUpsert(AttributeMetadata attr, bool refuseOneSided)
+    {
+        var notOnCreate = attr.IsValidForCreate == false;
+        var notOnUpdate = attr.IsValidForUpdate == false;
+        return refuseOneSided ? notOnCreate || notOnUpdate : notOnCreate && notOnUpdate;
+    }
 
     private static IEnumerable<(string ColumnName, LookupConfig Config)> GetLookupConfigs(
         Dictionary<string, ColumnMappingEntry> mappings,
