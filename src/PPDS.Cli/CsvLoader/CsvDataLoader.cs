@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Progress;
 

@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
+using PPDS.Dataverse.Metadata;
 
 namespace PPDS.Cli.CsvLoader;
 

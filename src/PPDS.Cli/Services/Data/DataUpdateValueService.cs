@@ -12,6 +12,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
+using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Pooling;
 
 namespace PPDS.Cli.Services.Data;
