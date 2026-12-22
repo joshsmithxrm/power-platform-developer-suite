@@ -38,6 +38,17 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Environment.SetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar, _directory.FullName);
     }
 
+    /// <summary>SQL and API requests get their own token, so the secret of the sign-in variables must reach them too (#2363).</summary>
+    [Fact]
+    public async Task UnattendedVariables_SignInSqlAndApiRequests()
+    {
+        SetAmbient(AppQ, B);
+        await using var provider = await ProfileServiceFactory.CreateFromProfileAsync(null, null);
+
+        Assert.NotNull(provider.GetRequiredService<PPDS.Dataverse.Query.ITdsQueryExecutor>());
+        Assert.NotNull(provider.GetRequiredService<PPDS.Cli.Services.WebApi.IRawWebApiService>());
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `QueryParser` refuses SQL text that was not read to its end, and names the character and its position. The parser takes U+FFFF outside a literal for the end of the text without an error, so a `DELETE` or `UPDATE` lost the conditions after it and acted on more records (#1955).
 - `EXECUTE '<message>'` now fails with "EXECUTE '<message>' is not supported." and `EXECUTE AS USER = '<user>'` with "... is not supported: the user's systemuserid cannot be resolved."; neither error says the feature will come in a future release. Only the wording changed: both still throw `NotSupportedException` at the same point (#1748).
 
 ## [1.0.2] - 2026-10-30
