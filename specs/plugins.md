@@ -153,7 +153,7 @@ embedded set remains the fallback where the runtime directory has no loose assem
 - Re-deployment updates only package content because Dataverse package name and version are immutable after creation.
 - Missing or inconsistent `.nuspec` metadata fails with a structured validation error before a Dataverse write is attempted.
 - PPDS inspects every supported-framework assembly and requires exactly one unambiguous primary plug-in assembly. A plausible primary contains a concrete runtime `IPlugin` implementation or PPDS registration metadata; ambiguous packages fail locally and list the candidate assembly names.
-- A runtime `IPlugin` assembly with no PPDS registration attributes uses its manifest simple name and records its concrete runtime type names in `allTypeNames`; extraction does not invent steps or annotated type registrations. Detection follows resolvable base classes and derived interfaces across assembly boundaries, verifies the complete referenced assembly identity (including `Microsoft.Xrm.Sdk` version 9.0.0.0, neutral culture, and its official public-key token) rather than trusting simple names, and reports unresolved inheritance with `--reference-dir` guidance. All registration metadata (`PluginStep`, `PluginImage`, `CustomApi`, and `CustomApiParameter`) is trusted only from the official strong-named `PPDS.Plugins` assembly. Every runtime or annotated handler must also be a public, concrete, closed class with a public instance constructor having exactly one of the Dataverse-supported signatures: `()`, `(string)`, or `(string, string)`.
+- A runtime `IPlugin` assembly with no PPDS registration attributes uses its manifest simple name and records its concrete runtime type names in `allTypeNames`; extraction does not invent steps or annotated type registrations. Detection follows resolvable base classes and derived interfaces across assembly boundaries, verifies the complete referenced assembly identity (including `Microsoft.Xrm.Sdk` version 9.0.0.0, neutral culture, and its official public-key token) rather than trusting simple names, and reports unresolved inheritance with `--reference-dir` guidance. A base class from the official `Microsoft.Xrm.Sdk` assembly is known not to be a plug-in and is not resolved, because no class in that assembly implements `IPlugin`; an SDK interface is still resolved. A package with an assembly of early-bound classes therefore needs no `--reference-dir`. All registration metadata (`PluginStep`, `PluginImage`, `CustomApi`, and `CustomApiParameter`) is trusted only from the official strong-named `PPDS.Plugins` assembly. Every runtime or annotated handler must also be a public, concrete, closed class with a public instance constructor having exactly one of the Dataverse-supported signatures: `()`, `(string)`, or `(string, string)`.
 - Before authentication, environment resolution, or any Dataverse call, dry-run and real deploy canonicalize and buffer every configured artifact exactly once. Repeated paths, duplicate root package IDs, a stale configured identity, any missing or no-longer-deployable configured plug-in type, stripped per-type plug-in evidence, unresolved added candidate ancestry, or any additional plausible primary abort the whole configuration. The retained bytes drive inspection and upload, so concurrent path replacement cannot create a validate/upload split or partial application of later assemblies and Custom APIs. Cancellation is checked at each assembly and registration boundary so later assemblies, steps, images, and APIs cannot continue after a cancellation signal.
 - Extraction records a package-content SHA-256 and performs metadata, containment, and extraction against one immutable snapshot. Deploy normally proves every configured type and package-wide ambiguity from package-local metadata; the digest may preserve only unresolved external ancestry from an unchanged `--reference-dir` extraction without persisting machine-specific resolver paths. A digest never waives missing/non-deployable types, contradictory or malformed metadata, or invalid official annotations, and any changed package whose external ancestry cannot be reproven fails closed and must be re-extracted.
 - If Dataverse unexpectedly does not expose the validated primary assembly after a successful package upload, deployment returns structured read-only inspection and retry guidance. Any later unregister cleanup is explicitly destructive and separately confirmation-gated; PPDS does not automatically roll back or unregister the package.
@@ -1021,13 +1021,15 @@ including when another assembly has the same name. A root-level API searches eve
 
 `plugins register type` looks for the type by name inside its assembly, and `plugins register step` and the
 daemon's `plugins/registerStep` look for an existing step by name on its plug-in type. A name two existing
-records share there is refused the same way instead of updating the first. `deploy` is unchanged here: it
+records share there is refused the same way instead of updating the first. When no step name was given, the
+generated name leaves out the stage, mode and rank, so an existing step that has it is not updated: the call is
+refused with `Operation.Duplicate` and nothing is written (#2267). `deploy` is unchanged here: it
 already refused a type name its assembly holds twice (`Operation.Duplicate`) and matches steps by identity,
 not by name.
 
 `deploy`, `diff`, `clean`, `register assembly` and `update assembly` select the registered assembly by
 name only: no match creates it (`deploy`, `register assembly`) or reports it missing, one match is the
-assembly updated or compared, and more than one is refused before the upload. The version in the file is
+assembly updated or compared, and more than one is refused before the upload. An update writes only the new content. The version in the file is
 not used to choose between them, so while two versions of one assembly are registered side by side these
 commands always refuse that name; a single version can still be read, downloaded or unregistered by its id
 (`plugins get|download|unregister assembly <id>`). `deploy` reports the refusal for that assembly
@@ -1075,8 +1077,6 @@ RPC endpoints support the Extension panel and other RPC clients. All endpoints u
 
 ## Extension Surface
 
-The existing registration forms use the shared partial-intent and RPC-field adapters. Update-form adapters are covered by helper/DTO contract tests; the current panel has no production step/image edit launcher. AC-86 covers payload semantics, and does not claim a reachable edit journey, rendered DOM validation, or a live RPC round trip.
-
 ### PluginsPanel
 
 The Extension provides a single webview panel (`PluginsPanel extends WebviewPanelBase`) that serves as the shared container for all plugin-related entities. The panel hosts node types from multiple domain specs: plugin assemblies/types/steps/images (this spec), service endpoints/webhooks ([service-endpoints.md](./service-endpoints.md)), custom APIs ([custom-apis.md](./custom-apis.md)), and data providers ([data-providers.md](./data-providers.md)).
@@ -1113,111 +1113,71 @@ The Extension provides a single webview panel (`PluginsPanel extends WebviewPane
 
 ### View Modes
 
-Three view modes, switchable via dropdown:
-
-| Mode | Root Nodes | Hierarchy |
+| Mode | Root nodes | Hierarchy |
 |------|-----------|-----------|
-| **Assembly** (default) | Packages, Standalone Assemblies, Service Endpoints, Webhooks, Custom APIs, Data Sources | Package → Assembly → Type → Step → Image |
-| **Message** | SDK Messages, Custom APIs | Message → Entity → Step → Image |
-| **Entity** | Entities | Entity → Message → Step → Image |
+| **Assembly** (default) | Packages, standalone assemblies, service endpoints and webhooks, custom APIs, data sources | Package → Assembly → Type → Step → Image; Endpoint → Step → Image |
+| **Message** | Messages, then endpoints, custom APIs and data sources | Message → Table → Step → Image |
+| **Entity** | Tables, then endpoints, custom APIs and data sources | Table → Message → Step → Image |
 
-Assembly view is the primary browsing mode. Message and Entity views help find steps by what they respond to.
+The Message and Entity views group every step, including steps on service endpoints, by the message and table in the daemon's answer, never by the step's name. A step without a table is under "Global (no entity)".
 
 ### Tree Behavior
 
-- **Lazy loading**: Children load on first expand. Cached per session; Refresh clears cache.
-- **Virtual scrolling**: Activates above 500 visible nodes. Fixed 30px node height, 10-node overscan.
-- **Node states**: Enabled steps show ✓, disabled show ✗. Managed items show `(managed)` label. Hidden items show `(hidden)` label.
-- **No gatekeeping**: All operations available on all items. No artificial protection for managed components.
+- **Loading**: `plugins/list` returns the whole tree, images and endpoint steps included. Expanding a node reads nothing. Refresh, a save and a new environment read it again; the same environment keeps the tree, the expanded nodes and the selection on screen meanwhile.
+- **Failures**: a failed load replaces the tree with the reason and a Retry button. Every other failure is a message above the tree, which stays as it is.
+- **Virtual scrolling**: only the rows in view are drawn (30 px rows, 10 extra on each side).
+- **Node states**: disabled steps are marked, and managed items show `(managed)`.
+- **Detail**: selecting a node reads its record. Custom API parameters, data sources and data providers show the values from the list.
 
-### Toolbar Actions
+### Toolbar
 
-| Action | Icon | Behavior |
-|--------|------|----------|
-| View mode | Dropdown | Switch Assembly/Message/Entity |
-| Search | 🔍 | Text search across tree, expand matching branches |
-| Expand All | ⊞ | Expand all visible nodes |
-| Collapse All | ⊟ | Collapse all nodes |
-| Refresh | ↻ | Clear cache, reload from Dataverse |
+Refresh, Expand All, Collapse All, search (opens the parents of a match), the three views, Hide Disabled (steps), Hide Microsoft (`Microsoft.*` assemblies except `Microsoft.Crm.ServiceBus`, and `mspp_microsoft*` packages), the environment picker and the Register menu. In a narrow panel the toolbar wraps.
 
-### Filter Bar
+### Actions
 
-| Filter | Default | Behavior |
-|--------|---------|----------|
-| Hide hidden steps | Off | Toggles visibility of `IsHidden=true` steps |
-| Hide Microsoft | Off | Toggles visibility of `Microsoft.*` assemblies (except `Microsoft.Crm.ServiceBus`) |
+| Action | Node types | Where |
+|--------|-----------|-------|
+| Register Step | Type, service endpoint, webhook | Register menu, right-click |
+| Register Image | Step | Register menu, right-click |
+| Update Assembly / Package Binary | Assembly, package | Register menu |
+| Register Webhook, Register Service Endpoint | None needed | Register menu |
+| Update | Step, image, webhook, queue, topic, event hub | Detail pane, right-click |
+| Enable / Disable | Step | Right-click → `plugins/toggleStep` |
+| Unregister | Package, assembly, type, step, image, service endpoint, custom API | Right-click → `plugins/unregister` (`serviceEndpoints/unregister`, `customApis/unregister` for those nodes), never with `force` |
+| Download Binary | Assembly, package | Right-click → `plugins/downloadBinary`, then a save dialog |
 
-### Context Actions
+The panel shows custom APIs, data sources and data providers. They are registered and changed with the CLI. A managed step or image that is not customizable has no Update form.
 
-Available via right-click menu. Availability depends on node type:
+**Where a write goes.** The panel tags the tree, each record it reads and each form with the environment and profile they were read from. A write is refused before anything is sent when the panel is in another environment or profile by then. Every write asks for a confirmation that names the environment and profile, and goes to exactly those, whatever the panel moves to meanwhile. Its outcome is always reported: in the form or the tree, or as a notification naming the environment when a write succeeds after the panel has moved. The page is kept while another editor tab is in front, with any form in it.
 
-| Action | Node Types | Behavior |
-|--------|-----------|----------|
-| Register Assembly | Root | Opens assembly registration form |
-| Register Package | Root | Opens package registration form |
-| Register Step | Type | Opens step registration form pre-bound to type |
-| Register Image | Step | Opens image registration form pre-bound to step |
-| Update | Assembly, Package, Step, Image | Opens update form |
-| Enable / Disable | Step | Confirmation naming the panel's environment and profile → `plugins/toggleStep` RPC |
-| Unregister | Package, Assembly, Type, Step, Image, Service Endpoint, Custom API | Confirmation naming the node, environment and profile → `plugins/unregister` (`serviceEndpoints/unregister`, `customApis/unregister` for those nodes), never with `force` |
-| Download Binary | Assembly, Package | `plugins/downloadBinary` RPC → save dialog |
-| View Traces | Step | Opens Plugin Traces panel filtered to this step |
+The right-click actions are the `ppds.pluginTree*` commands, which the Command Palette hides. The node's `data-vscode-context` carries its panel's id, environment and profile. The command runs in that panel, whichever is active; when the panel has been closed or has moved, nothing is sent. Unregistering an assembly also deletes its plug-in types (the daemon refuses it while they have steps), and the confirmation says so. A has-children refusal is shown in the panel's own words, chosen by its error code.
 
-Enable, Disable, Unregister and Download Binary are the `ppds.pluginTree*` commands of the webview context menu. The node's `data-vscode-context` carries its panel's id, and the command runs in that panel, against that panel's profile and environment, whichever panel is active; if that panel has been closed, nothing is sent. A write's target is captured before its confirmation; Download Binary's before its request. Unregistering an assembly also deletes its plug-in types (the daemon refuses it while they have steps), and the confirmation says so. A has-children refusal is shown in the panel's own words, chosen by its error code. The commands are hidden from the Command Palette.
+### Forms
 
-### Registration Forms
+A form stays open until the service accepts the write. A refusal is shown in it, with everything that was typed still there. An edit form sends only the values that were changed; clearing an optional value sends its name in `resetFields`. When another write ends after an edit form's record was read, that form can only be closed and opened again.
 
-Step registration form fields (modal dialog within webview):
+Step form:
 
-| Field | Type | Required | Populated From |
-|-------|------|----------|---------------|
-| Message | Autocomplete | Yes | `plugins/messages` RPC |
-| Primary Entity | Autocomplete | Conditional | Loaded per message |
-| Secondary Entity | Autocomplete | No | Loaded per message |
-| Step Name | Text | Yes | Auto-generated if empty |
-| Description | Text | No | Auto-generated if empty |
-| Stage | Select | Yes | PreValidation, PreOperation, PostOperation |
-| Mode | Radio | Yes | Synchronous (default), Asynchronous (PostOperation only) |
-| Execution Order | Number | Yes | Default: 1 |
-| Filtering Attributes | Multi-select | No | `plugins/entityAttributes` RPC; disabled if message doesn't support |
-| Deployment | Select | Yes | ServerOnly (default), Offline, Both |
-| User Context | Select | No | CallingUser (default), system users |
-| Unsecure Configuration | Textarea | No | |
-| Secure Configuration | Textarea | No | Write-only; shows "(set)" on update |
-| Async Auto Delete | Checkbox | No | Enabled only when Mode=Async |
-| Can Be Bypassed | Checkbox | No | Default: true |
-| Can Use Read-Only Connection | Checkbox | No | Default: false |
+| Field | On update | Notes |
+|-------|-----------|-------|
+| Message, Table, Secondary Table | Read-only | A blank table registers the step for every table |
+| Step Name | Yes | Blank on registration: the service names the step |
+| Description | Yes | |
+| Stage | Yes | PreValidation (default), PreOperation, PostOperation |
+| Mode | Yes | Asynchronous only with PostOperation. Steps on a queue, topic or event hub are always asynchronous |
+| Execution Order | Yes | Default 1 |
+| Filtering Columns | Yes | Update and UpdateMultiple only |
+| Deployment | Yes | ServerOnly (default), Offline, Both |
+| Unsecure Configuration | Yes | |
+| Secure Configuration | No | Never read back; an update says that one is stored and keeps it |
+| Delete job when it succeeds | Yes | Asynchronous only; changing to synchronous turns it off |
+| Can Be Bypassed, Can Use Read-Only Connection | When the environment returns the value | Defaults: on, off |
 
-Image registration form follows the same pattern with fields for ImageType, Name, EntityAlias, Attributes (multi-select picker), Description, MessagePropertyName.
+Image form: Pre, Post or both, name, entity alias (default: the name), columns (blank for all), description and message property name (default: from the step's message).
 
 ### Message Protocol
 
-```typescript
-type PluginsPanelWebviewToHost =
-    | { command: 'ready' }
-    | { command: 'setViewMode'; mode: 'assembly' | 'message' | 'entity' }
-    | { command: 'expandNode'; nodeId: string; nodeType: string }
-    | { command: 'selectNode'; nodeId: string; nodeType: string }
-    | { command: 'search'; text: string }
-    | { command: 'applyFilter'; hideHidden: boolean; hideMicrosoft: boolean }
-    | { command: 'registerEntity'; entityType: string; parentId?: string; fields: Record<string, unknown> }
-    | { command: 'updateEntity'; entityType: string; id: string; fields: Record<string, unknown> }
-    | { command: 'toggleStep'; id: string; enabled: boolean }
-    | { command: 'unregister'; entityType: string; id: string; force: boolean }
-    | { command: 'downloadBinary'; entityType: string; id: string }
-    | /* standard: requestEnvironmentList, webviewError, copyToClipboard */;
-
-type PluginsPanelHostToWebview =
-    | { command: 'treeLoaded'; data: PluginTreeData }
-    | { command: 'childrenLoaded'; parentId: string; children: PluginTreeNode[] }
-    | { command: 'nodeUpdated'; node: PluginTreeNode }
-    | { command: 'nodeRemoved'; nodeId: string }
-    | { command: 'detailLoaded'; detail: PluginEntityDetail }
-    | { command: 'messagesLoaded'; messages: string[] }
-    | { command: 'entitiesLoaded'; entities: string[] }
-    | { command: 'attributesLoaded'; attributes: AttributeInfo[] }
-    | /* standard: updateEnvironment, loading, error, daemonReconnected */;
-```
+`src/panels/webview/shared/plugin-messages.ts` defines every message. Each write has its own message with its own fields. `pluginWrites.ts` maps each one to the daemon's named parameters in `types.ts`, so a form, message or method that changes alone fails the type check. `tests/fixtures/rpc-contracts/extension-plugin-requests.json` lists every parameter the panel can send; tests on both sides compare it with the client and with the daemon's handlers.
 
 ---
 
@@ -1275,7 +1235,7 @@ Read-only tools for AI-assisted plugin browsing. Mutation operations are intenti
 | AC-83 | Paged comparison inventory reports total/hidden/excluded counts and offers a reversible include-hidden read option; visibility does not authorize new writes or deletes. | `ListReads_AllManagedNonsecretColumns_MapsValuesAndPages`, `HiddenInventory_IsCountedAndReversibleWithoutWrites`, `RealCommand_IncludeHidden_ReversesReadExclusion` | ✅ |
 | AC-84 | Ordinary comparison reports retained-step extra images without independently deleting them. Version 1 cleanup retains its legacy contract; explicit version 2 image pruning is separately scoped below. No assembly/package/solution/Custom API equality is claimed. | `ExtraImages_AreDriftWithoutIndependentDeletion`, `KnownMetadataAndScope_DoNotInventServerEquality` | ✅ |
 | AC-85 | Preview and real deploy consume equivalent normalized intent, skip placeholder reads and remain cancellation-aware; offline request assertions are distinguished from untested native server persistence/convergence. | `DeployUserPreflight_FailureBeforeArtifactUpload_ForPreviewAndReal`, `UserPreflight_ValidatesAllAssembliesWithoutMutation_PropagatesCancellation`, `DryRun_NewSteps_DoesNotReadImagesForPlaceholderIds`, `DryRun_ImageLookupCancellation_StopsPreview` | ✅ |
-| AC-86 | Extension form submissions distinguish intentionally cleared optional fields from untouched placeholders, preserve explicit false and exact configuration text, and map parent/field names to actual registration/update RPC contracts without granting secret deletion or independent image cleanup. | `pluginFormFields.test.ts` (`Plugin form partial intent (AC-86)`; deliberate clears, explicit false, exact DTO/configuration and named RPC mappings) | ✅ |
+| AC-86 | Extension forms send only what was changed, name the optional values that were cleared, keep explicit false and exact configuration text, never send a secure configuration on update, and send only parameters the daemon declares. | `pluginFormFields.test.ts`, `pluginsPanelWrites.test.ts`, `pluginRpcContract.test.ts`, `ExtensionRpcContractTests.Handler_DeclaresEverySentParam_AndEveryRequiredParamIsSent` | ✅ |
 
 The live `Diff_AfterDeploy_ShowsNoDrift` assertion uses this tested wait helper and
 prints last exit/stdout/stderr with elapsed time and attempt count. Its timeout is
@@ -1528,14 +1488,14 @@ Constants: `MinExecutionOrder = 1`, `MaxExecutionOrder = 999999`
 | AC-06 | `ppds plugins enable <step>` sets StateCode=Enabled | ❌ |
 | AC-07 | `ppds plugins disable <step>` sets StateCode=Disabled | ❌ |
 | AC-08 | Secure configuration is set during step registration (CLI `--secure-config`, RPC `secureConfiguration` param) but not returned in queries | ❌ |
-| AC-09 | Extension: PluginsPanel loads tree with packages, assemblies, types, steps, images | ❌ |
-| AC-10 | Extension: Three view modes (Assembly, Message, Entity) switch correctly | ❌ |
-| AC-11 | Extension: Step registration form validates async requires PostOperation | ❌ |
-| AC-12 | Extension: Enable/disable step toggles state immediately | ❌ |
-| AC-13 | Extension: Unregister with cascade shows confirmation, executes delete | ❌ |
+| AC-09 | Extension: PluginsPanel loads tree with packages, assemblies, types, steps, images | ✅ |
+| AC-10 | Extension: Three view modes (Assembly, Message, Entity) group by each step's own message and table | ✅ |
+| AC-11 | Extension: Step form validates async requires PostOperation | ✅ |
+| AC-12 | Extension: Enable/disable step shows the new state once the service accepts it | ✅ |
+| AC-13 | Extension: Unregister asks for confirmation and never cascades | ✅ |
 | AC-14 | Extension: Filtering attributes picker loads from entity metadata | ❌ |
 | AC-15 | Extension: Virtual scrolling handles 1000+ nodes without lag | ❌ |
-| AC-16 | Extension: Search filters tree and expands matching branches | ❌ |
+| AC-16 | Extension: Search filters tree and expands matching branches | ✅ |
 | AC-21 | MCP: `plugins_list` returns full hierarchy | ❌ |
 | AC-22 | MCP: `plugins_get` returns detailed entity info | ❌ |
 | AC-23 | RPC: All browsing and mutation endpoints return correct data | ❌ |
@@ -1655,12 +1615,13 @@ No host identities or account permissions are created or changed by these fixtur
 | AC-44 | A rebuilt package that retains configured types but adds another portable plausible primary fails as ambiguous before dry-run package lookup or real upload | `DeployAssemblyAsync_RebuiltPackageAddsPlausibleAssembly_FailsBeforeLookupOrUpload` | ✅ |
 | AC-45 | Custom APIs nested under an assembly are deployed only when that assembly succeeds, so a failed package preflight cannot bind them to a stale Dataverse plug-in type | `SelectAssemblyCustomApisForDeployment_GatesApisOnAssemblySuccess`, `SelectAssemblyCustomApisForDeployment_FailedPackagePreflightSkipsAssemblyApis` | ✅ |
 | AC-46 | Deploy performs one whole-configuration local preflight before profile/auth/environment resolution or any Dataverse call, rejects repeated canonical paths and duplicate root package IDs, and retains the exact bytes for later deployment so one invalid assembly cannot permit later assembly or root-API mutation | `ExecuteAsync_FirstPreflightFailure_DoesNotCreateProfileOrMutateLaterConfiguration`, `PreflightAssembliesAsync_RejectsDuplicateCanonicalPath`, `PreflightAssembliesAsync_RejectsDuplicatePackageIdAcrossPaths`, `ExecuteAsync_PathReplacedAfterGlobalPreflight_UploadsRetainedSnapshot` | ✅ |
-| AC-47 | Buffered package-wide ambiguity detection follows package-local `TypeReference` and constructed-generic `TypeSpecification` inheritance with cycle protection; full external AssemblyRef identity must match, only the exact strong-named .NET Framework core library is treated as terminal, and unresolved/malformed added candidates (including custom `System.*` dependencies) fail closed during extraction and before dry-run lookup or upload | `DeployAssemblyAsync_RebuiltPackageAddsInheritedPlugin_FailsBeforeServerCalls`, `DeployAssemblyAsync_AddedInheritanceWithWrongTokenDependency_FailsClosedBeforeServerCalls`, `DeployAssemblyAsync_AddedUnresolvedCandidateAncestry_FailsBeforeServerCalls`, `Extract_WrongTokenSameNameInheritanceDependency_DoesNotProvePlugin`, `Extract_MixedPackageWithUnresolvedCandidateAncestry_FailsClosed` | ✅ |
+| AC-47 | Buffered package-wide ambiguity detection follows package-local `TypeReference` and constructed-generic `TypeSpecification` inheritance with cycle protection; full external AssemblyRef identity must match, only .NET Framework libraries identified by the framework's own strong-name key, and a base class from the official `Microsoft.Xrm.Sdk`, are treated as terminal, and unresolved/malformed added candidates (including custom `System.*` dependencies) fail closed during extraction and before dry-run lookup or upload | `DeployAssemblyAsync_RebuiltPackageAddsInheritedPlugin_FailsBeforeServerCalls`, `DeployAssemblyAsync_AddedInheritanceWithWrongTokenDependency_FailsClosedBeforeServerCalls`, `DeployAssemblyAsync_AddedUnresolvedCandidateAncestry_FailsBeforeServerCalls`, `Extract_WrongTokenSameNameInheritanceDependency_DoesNotProvePlugin`, `Extract_MixedPackageWithUnresolvedCandidateAncestry_FailsClosed` | ✅ |
 | AC-48 | `PluginStep`/`CustomApi` primary evidence and subordinate `PluginImage`/`CustomApiParameter` metadata are bound to the official strong-named `PPDS.Plugins` identity (name, neutral culture, public-key token; version unpinned); local, wrong-token, and forwarded lookalikes do not qualify or serialize, and every official annotated handler is validated before deployability filtering as a public, concrete, closed runtime `IPlugin` | `Extract_LookalikeRegistrationAttribute_DoesNotQualifyAssembly`, `Extract_SameNameWrongTokenPpdsAttribute_DoesNotQualifyAssembly`, `Extract_LocalLookalikeSubordinateAttribute_IsNotSerialized`, `Extract_WrongTokenSubordinateAttribute_IsNotSerialized`, `Extract_ForwardedSubordinateAttribute_IsNotSerialized`, `DeployAssemblyAsync_SpoofedRegistrationMetadata_FailsBeforeServerCalls`, `Extract_OfficialRegistrationOnNonPluginHandler_RejectsPackage`, `Extract_MixedValidPluginAndInvalidOfficialHandler_RejectsPackage`, `DeployAssemblyAsync_OfficialRegistrationOnNonPluginHandler_FailsBeforeServerCalls`, `DeployAssemblyAsync_MixedInvalidOfficialHandler_FailsBeforeServerCallsEvenWithMatchingDigest` | ✅ |
 | AC-49 | Extraction validates containment and reads metadata from one immutable package snapshot and records its SHA-256; deploy accepts an unchanged package whose external ancestry was proven with `--reference-dir`, but the digest can waive only unresolved ancestry and never missing/non-deployable types, stripped evidence, invalid annotations, or malformed metadata | `Inspect_BufferedSnapshotDoesNotReopenReplacedPackagePath`, `DeployAssemblyAsync_StrippedPluginEvidence_FailsBeforeServerCalls`, `DeployAssemblyAsync_MixedInvalidOfficialHandler_FailsBeforeServerCallsEvenWithMatchingDigest`, `DeployAssemblyAsync_ConfigExtractedWithReferenceDir_DryRunDoesNotReloadDependencyGraph` | ✅ |
 | AC-50 | Cancellation propagates immediately from local preflight or deployment and cannot be converted into a failed result followed by profile creation, a later assembly/API mutation, or post-step image work | `ExecuteAsync_CancellationDuringPreflight_DoesNotCreateProfileOrContinue`, `ExecuteAsync_CancellationAfterFirstAssembly_DoesNotTouchLaterAssemblyOrApis`, `DeployAssemblyAsync_CancellationDuringUpload_RethrowsAndStopsDeployment`, `DeployAssemblyAsync_CancellationAfterStep_DoesNotInspectOrUpsertImages` | ✅ |
 | AC-51 | Extraction and deploy tie evidence to each configured runtime, step-owner, and Custom API handler TypeDef and verify it remains a public, concrete, closed class, an exact runtime `IPlugin`, and instantiable through a public `()`, `(string)`, or `(string, string)` constructor; removing, renaming, privatizing, abstracting, opening, stripping, or changing one handler to an unsupported constructor fails before profile creation, dry-run lookup, or real upload even when another valid plug-in remains | `Extract_RuntimePluginWithSupportedDataverseConstructor_Succeeds`, `Extract_RuntimePluginWithoutSupportedDataverseConstructor_RejectsPackage`, `DeployAssemblyAsync_RebuiltPackageRemovesConfiguredType_FailsBeforeLookupOrUpload`, `DeployAssemblyAsync_ConfiguredTypeLosesRuntimeDeployability_FailsBeforeServerCalls`, `ExecuteAsync_UnsupportedPluginConstructor_FailsBeforeProfileCreation` | ✅ |
 | AC-60 | Packages targeting only netstandard2.0 or net8.0 fail locally; their diagnostic requires a supported .NET Framework target and strong-name signing for loose assemblies and does not offer repackaging alone as a workaround | `Extract_UnsupportedModernFramework_ExplainsLooseAssemblyRequirements`, `UpsertPackageAsync_UnsupportedModernFramework_ExplainsRequirementsBeforeConnecting` | ✅ |
+| AC-143 | A package that includes an assembly of early-bound classes and no `Microsoft.Xrm.Sdk` extracts without `--reference-dir`, and a rebuild of it passes the local deploy checks; an unresolved SDK interface or a base class from an unknown assembly is still refused (#2290) | `Extract_PackageWithEarlyBoundAssembly_NeedsNoReferenceDir`, `InspectConfiguredAssemblyIdentity_RebuiltPackageWithEarlyBoundAssembly_IsAccepted`, `Extract_UnresolvedSdkInterface_IsNotTreatedAsKnown`, `OfficialSdk_HasNoClassThatImplementsIPlugin`, `Extract_MixedPackageWithUnresolvedCandidateAncestry_FailsClosed` | ✅ |
 
 ### Edge Cases
 
@@ -1740,6 +1701,7 @@ public async Task Deploy_IdempotentOnSecondRun()
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | Extension Surface rewritten for the Plugins panel as built: strict messages, step and image editing, target checks on every write; custom API and data provider forms removed (#2044, #2164, #2274, #2275, #2276) |
 | 2026-12-04 | Assembly, plugin type and (MCP) package names matching more than one record are refused instead of resolved to the first match; assemblies are selected by name only; `register type` and `register step` take an id; AC-142 (#2018) |
 | 2026-11-17 | Incomplete comparison now exits 12 (`ExitCodes.Incomplete`) instead of 2, for `plugins diff` and 2.0 `plugins deploy` verification; 2 is reserved for failures. Updated AC-82, AC-93, AC-138, AC-139 and the `plugins diff` command section |
 | 2026-10-29 | Protected per-user reference-cache storage, OS permission/link validation, untouched legacy storage, and native/cross-user trust-boundary AC-61–65 (#1329) |

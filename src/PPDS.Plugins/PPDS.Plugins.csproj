@@ -9,13 +9,10 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
-    <!-- Strong naming. PublicSign=true lets local and CI builds work with only
-         the public key. Release builds override PublicSign=false and
-         DelaySign=true; a separate isolated job signs the built DLL without
-         running MSBuild with a private key. NEVER commit a private .snk. -->
+    <!-- Strong naming. This key is public on purpose: it names the library and proves nothing about who published it.
+         Never replace it: a new key changes the assembly identity and breaks every consumer (docs/RELEASE.md). -->
     <SignAssembly>true</SignAssembly>
-    <PublicSign>true</PublicSign>
-    <AssemblyOriginatorKeyFile>PPDS.Plugins.PublicKey</AssemblyOriginatorKeyFile>
+    <AssemblyOriginatorKeyFile>PPDS.Plugins.snk</AssemblyOriginatorKeyFile>
 
     <!-- MinVer Configuration -->
     <MinVerTagPrefix>Plugins-v</MinVerTagPrefix>

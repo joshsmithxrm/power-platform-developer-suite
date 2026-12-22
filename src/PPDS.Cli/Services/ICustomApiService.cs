@@ -8,7 +8,7 @@ namespace PPDS.Cli.Services;
 public interface ICustomApiService
 {
     /// <summary>
-    /// Lists all Custom APIs in the environment.
+    /// Lists all Custom APIs in the environment, with their request parameters and response properties.
     /// </summary>
     Task<List<CustomApiInfo>> ListAsync(CancellationToken cancellationToken = default);
 

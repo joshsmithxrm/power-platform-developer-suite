@@ -71,7 +71,7 @@ public partial class RpcMethodHandler : IDisposable
     // Discovery cache for env/list — keyed by profile name so each profile's discovered
     // environments are cached independently. ConcurrentDictionary provides thread-safe
     // reads and writes without explicit locking.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (List<EnvironmentInfo> environments, long expiry)> _envCacheByProfile = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (List<EnvironmentInfo> environments, long expiry, string identity)> _envCacheByProfile = new();
     private static readonly TimeSpan DiscoveryCacheTtl = TimeSpan.FromMinutes(5);
 
     /// <summary>
@@ -399,6 +399,26 @@ public partial class RpcMethodHandler : IDisposable
 
         return new RpcException(ex.ErrorCode, ex.UserMessage, data);
     }
+
+    /// <summary>
+    /// Runs a service call and passes a coded refusal on with its code and message. Without this the caller sees only
+    /// the redacted internal error and cannot tell what to correct.
+    /// </summary>
+    private static async Task<T> PassOnPpdsErrorsAsync<T>(Func<Task<T>> call)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (PpdsException ex)
+        {
+            throw MapPpdsToRpcException(ex);
+        }
+    }
+
+    /// <inheritdoc cref="PassOnPpdsErrorsAsync{T}(Func{Task{T}})"/>
+    private static Task PassOnPpdsErrorsAsync(Func<Task> call)
+        => PassOnPpdsErrorsAsync(async () => { await call(); return true; });
 
     /// <summary>
     /// The user's own environments file holds a value PPDS cannot read. Its message names that file, the entry and the

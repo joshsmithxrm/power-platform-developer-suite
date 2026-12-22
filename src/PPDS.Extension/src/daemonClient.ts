@@ -64,6 +64,16 @@ import type {
     WebResourceDetailDto,
     MetadataAuthoringResult,
     MetadataDeleteResult,
+    PluginImageDetail,
+    PluginStepDetail,
+    PluginsRegisterImageParams,
+    PluginsRegisterStepParams,
+    PluginsUpdateImageParams,
+    PluginsUpdateStepParams,
+    ServiceBusRegisterParams,
+    ServiceEndpointDetail,
+    ServiceEndpointsUpdateParams,
+    WebhookRegisterParams,
 } from './types.js';
 import {
     ALLOW_PATH_FALLBACK_SETTING,
@@ -89,24 +99,27 @@ export type { AuthWhoResponse } from './types.js';
 // keeping them non-exported prevents drift between the RPC handler (C#) and
 // never-imported copies in downstream code. See G3 DTO drift check.
 
-interface PluginsListResponse {
+export interface PluginsListResponse {
     assemblies: PluginAssemblyInfoDto[];
     packages: PluginPackageInfoDto[];
-    serviceEndpoints: ServiceEndpointDto[];
+    serviceEndpoints: PluginServiceEndpointInfoDto[];
     customApis: CustomApiDto[];
     dataSources: DataSourceDto[];
 }
 interface PluginPackageInfoDto { id?: string; name: string; uniqueName?: string; version?: string; assemblies: PluginAssemblyInfoDto[] }
 export interface PluginAssemblyInfoDto { id?: string; name: string; version?: string; publicKeyToken?: string; types: PluginTypeInfoDto[] }
 interface PluginTypeInfoDto { id?: string; typeName: string; steps: PluginStepInfoDto[] }
-interface PluginStepInfoDto { id?: string; name: string; message: string; entity: string; stage: string; mode: string; executionOrder: number; filteringAttributes?: string; isEnabled: boolean; description?: string }
+export interface PluginStepInfoDto { id?: string; name: string; message: string; entity: string; stage: string; mode: string; executionOrder: number; filteringAttributes?: string; isEnabled: boolean; description?: string; images: PluginImageInfoDto[] }
+interface PluginImageInfoDto { id?: string; name: string; entityAlias: string; imageType: string; attributes?: string }
+/** A webhook or service endpoint, with the steps registered on it. */
+interface PluginServiceEndpointInfoDto extends ServiceEndpointDetail { steps: PluginStepInfoDto[] }
 interface PluginsGetResponse {
     type: string;
     assembly?: Record<string, unknown>;
     package?: Record<string, unknown>;
     pluginType?: Record<string, unknown>;
-    step?: Record<string, unknown>;
-    image?: Record<string, unknown>;
+    step?: PluginStepDetail;
+    image?: PluginImageDetail;
 }
 interface PluginsToggleStepResponse { id: string; enabled: boolean }
 interface PluginsRegisterResponse { id: string }
@@ -116,21 +129,7 @@ interface PluginsDownloadResponse { content: string; fileName: string }
 
 // ── Service endpoints response types ─────────────────────────────────────────
 
-interface ServiceEndpointDto {
-    id: string;
-    name: string;
-    description?: string;
-    contractType: string;
-    isWebhook: boolean;
-    url?: string;
-    namespaceAddress?: string;
-    path?: string;
-    authType: string;
-    messageFormat?: string;
-    userClaim?: string;
-    isManaged: boolean;
-}
-interface ServiceEndpointsGetResponse { endpoint: ServiceEndpointDto }
+interface ServiceEndpointsGetResponse { endpoint: ServiceEndpointDetail }
 interface ServiceEndpointsRegisterResponse { id: string }
 
 // ── Custom API response types ─────────────────────────────────────────────────
@@ -165,11 +164,10 @@ interface CustomApiParameterDto {
     isManaged: boolean;
 }
 interface CustomApisGetResponse { api: CustomApiDto }
-interface CustomApisRegisterResponse { id: string }
 
 // ── Data provider response types ──────────────────────────────────────────────
 
-interface DataProvidersListResponse { providers: DataProviderDto[] }
+export interface DataProvidersListResponse { providers: DataProviderDto[] }
 interface DataProviderDto {
     id: string;
     name: string;
@@ -1704,7 +1702,7 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsListResponse>('plugins/list', params);
     }
 
-    async pluginsGet(type: string, id: string, environmentUrl?: string, profileName?: string): Promise<PluginsGetResponse> {
+    async pluginsGet(type: 'assembly' | 'package' | 'type' | 'step' | 'image', id: string, environmentUrl?: string, profileName?: string): Promise<PluginsGetResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { type, id };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
@@ -1742,7 +1740,7 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerPackage', params);
     }
 
-    async pluginsRegisterStep(config: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterStep(config: PluginsRegisterStepParams, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { ...config };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
@@ -1751,7 +1749,7 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerStep', params);
     }
 
-    async pluginsRegisterImage(config: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterImage(config: PluginsRegisterImageParams, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { ...config };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
@@ -1760,7 +1758,7 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerImage', params);
     }
 
-    async pluginsUpdateStep(id: string, updates: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<PluginsUpdateResponse> {
+    async pluginsUpdateStep(id: string, updates: PluginsUpdateStepParams, environmentUrl?: string, profileName?: string): Promise<PluginsUpdateResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { id, ...updates };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
@@ -1769,7 +1767,7 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsUpdateResponse>('plugins/updateStep', params);
     }
 
-    async pluginsUpdateImage(id: string, updates: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<PluginsUpdateResponse> {
+    async pluginsUpdateImage(id: string, updates: PluginsUpdateImageParams, environmentUrl?: string, profileName?: string): Promise<PluginsUpdateResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { id, ...updates };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
@@ -1808,7 +1806,7 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<ServiceEndpointsGetResponse>('serviceEndpoints/get', params);
     }
 
-    async serviceEndpointsRegister(fields: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<ServiceEndpointsRegisterResponse> {
+    async serviceEndpointsRegister(fields: WebhookRegisterParams | ServiceBusRegisterParams, environmentUrl?: string, profileName?: string): Promise<ServiceEndpointsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { ...fields };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
@@ -1817,7 +1815,7 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<ServiceEndpointsRegisterResponse>('serviceEndpoints/register', params);
     }
 
-    async serviceEndpointsUpdate(id: string, fields: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<ServiceEndpointsRegisterResponse> {
+    async serviceEndpointsUpdate(id: string, fields: ServiceEndpointsUpdateParams, environmentUrl?: string, profileName?: string): Promise<ServiceEndpointsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { id, ...fields };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
@@ -1845,24 +1843,6 @@ export class DaemonClient implements vscode.Disposable {
         if (profileName !== undefined) params.profileName = profileName;
         this.log.info(`Calling customApis/get for ${uniqueNameOrId}...`);
         return await this.connection!.sendRequest<CustomApisGetResponse>('customApis/get', params);
-    }
-
-    async customApisRegister(fields: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<CustomApisRegisterResponse> {
-        await this.ensureConnected();
-        const params: Record<string, unknown> = { ...fields };
-        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
-        if (profileName !== undefined) params.profileName = profileName;
-        this.log.info('Calling customApis/register...');
-        return await this.connection!.sendRequest<CustomApisRegisterResponse>('customApis/register', params);
-    }
-
-    async customApisUpdate(id: string, fields: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<{ success: boolean }> {
-        await this.ensureConnected();
-        const params: Record<string, unknown> = { id, ...fields };
-        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
-        if (profileName !== undefined) params.profileName = profileName;
-        this.log.info(`Calling customApis/update for ${id}...`);
-        return await this.connection!.sendRequest<{ success: boolean }>('customApis/update', params);
     }
 
     async customApisUnregister(id: string, force?: boolean, environmentUrl?: string, profileName?: string): Promise<{ success: boolean }> {

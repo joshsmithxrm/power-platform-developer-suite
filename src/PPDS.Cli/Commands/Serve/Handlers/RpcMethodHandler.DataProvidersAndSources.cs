@@ -108,7 +108,7 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IDataProviderService>();
-            var provider = await service.GetDataProviderAsync(nameOrId, ct)
+            var provider = await PassOnPpdsErrorsAsync(() => service.GetDataProviderAsync(nameOrId, ct))
                 ?? throw new RpcException(ErrorCodes.Operation.NotFound, $"Data provider '{nameOrId}' not found");
 
             return new DataProvidersGetResponse
@@ -300,7 +300,7 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IDataProviderService>();
-            var source = await service.GetDataSourceAsync(nameOrId, ct)
+            var source = await PassOnPpdsErrorsAsync(() => service.GetDataSourceAsync(nameOrId, ct))
                 ?? throw new RpcException(ErrorCodes.Operation.NotFound, $"Data source '{nameOrId}' not found");
 
             return new DataSourcesGetResponse
@@ -369,7 +369,7 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IDataProviderService>();
-            await service.UnregisterDataSourceAsync(sourceId, force, ct);
+            await PassOnPpdsErrorsAsync(() => service.UnregisterDataSourceAsync(sourceId, force, ct));
 
             return new DataSourcesUnregisterResponse { Success = true };
         }, cancellationToken);
