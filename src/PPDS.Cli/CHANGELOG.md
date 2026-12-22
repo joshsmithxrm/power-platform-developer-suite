@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A command could open the browser up to three times even with a valid saved sign-in. Commands now reuse that sign-in and report `Auth.TokenCacheUnavailable` for an unreadable cache or `Auth.InteractiveSignInBlocked` when prompting is disabled. (#2265)
 - Plug-in trace deletes by filter refuse a filter that cannot restrict the selection. The daemon also rejects unknown, repeated, blank or invalid filter fields before connecting, and validates targeted record IDs before dispatch. Use a restrictive filter or the explicit CLI delete-all command (#1939, #1823).
 
 ## [1.5.0] - Unreleased
