@@ -33,8 +33,8 @@ Only plug-in trace logs. PPDS cannot bring them back. Business data is not chang
 
 The PPDS CLI and the VS Code extension do not delete traces by the filters above. Their delete by age has the same fault as `olderThanDays`:
 
-- PPDS CLI 1.4.2 and earlier: `ppds plugin-traces delete --older-than`
-- The VS Code extension 1.6.2 and earlier: "Delete older than..." in the Plugin Traces panel
+- PPDS CLI 1.4.3 and earlier: `ppds plugin-traces delete --older-than`
+- The VS Code extension 1.6.3 and earlier: "Delete older than..." in the Plugin Traces panel
 
 With hours or minutes, such as `--older-than 30m`, the CLI can delete every trace from today, including the newest.
 
@@ -44,8 +44,8 @@ Until PPDS 2.0 is released, use whole days and add one. For example, to keep the
 
 The fault behind `errorsOnly` also affects lists. A list of failed traces shows every trace, and a list of successful traces is empty. The status shown for each trace is right. This applies to:
 
-- PPDS CLI 1.4.2 and earlier: `ppds plugin-traces list` with `--errors-only` or `--success-only`
-- The VS Code extension 1.6.2 and earlier: the Exceptions and Success Only filters and the Status condition in the Plugin Traces panel
+- PPDS CLI 1.4.3 and earlier: `ppds plugin-traces list` with `--errors-only` or `--success-only`
+- The VS Code extension 1.6.3 and earlier: the Exceptions and Success Only filters and the Status condition in the Plugin Traces panel
 - PPDS.Mcp 1.2.2 and earlier: `errorsOnly` in `ppds_plugin_traces_list`
 
 ## The fix
