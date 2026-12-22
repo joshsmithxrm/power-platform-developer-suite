@@ -35,13 +35,13 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
         return EnvironmentVariablesPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, context: vscode.ExtensionContext, envUrl?: string, envDisplayName?: string): EnvironmentVariablesPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, context: vscode.ExtensionContext, envUrl?: string, envDisplayName?: string, profileName?: string): EnvironmentVariablesPanel {
         if (EnvironmentVariablesPanel.instances.length >= EnvironmentVariablesPanel.MAX_PANELS) {
             const oldest = EnvironmentVariablesPanel.instances[0];
             oldest.panel?.reveal();
             return oldest;
         }
-        const panel = new EnvironmentVariablesPanel(extensionUri, daemon, context, envUrl, envDisplayName);
+        const panel = new EnvironmentVariablesPanel(extensionUri, daemon, context, envUrl, envDisplayName, profileName);
         return panel;
     }
 
@@ -51,6 +51,7 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
         private readonly context: vscode.ExtensionContext,
         initialEnvUrl?: string,
         initialEnvDisplayName?: string,
+        initialProfileName?: string,
     ) {
         super();
 
@@ -58,6 +59,7 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
             this.environmentUrl = initialEnvUrl;
             this.environmentDisplayName = initialEnvDisplayName ?? initialEnvUrl;
         }
+        this.presetProfile(initialProfileName);
 
         this.panelId = EnvironmentVariablesPanel.nextId++;
         EnvironmentVariablesPanel.instances.push(this);

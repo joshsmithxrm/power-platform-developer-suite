@@ -107,6 +107,58 @@ public class PluginRegistrationServiceTests
 
     #region Core Assembly Tests
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetStepByNameOrId_ReadsTheValuesTheEditFormNeeds(bool stored)
+    {
+        var row = new Entity(SdkMessageProcessingStep.EntityLogicalName, Guid.NewGuid());
+        if (stored)
+        {
+            row[SdkMessageProcessingStep.Fields.CanBeBypassed] = false;
+            row[SdkMessageProcessingStep.Fields.CanUseReadOnlyConnection] = true;
+            row[SdkMessageProcessingStep.Fields.SdkMessageProcessingStepSecureConfigId] =
+                new EntityReference("sdkmessageprocessingstepsecureconfig", Guid.NewGuid());
+        }
+        ReturnOnlyRequestedColumns(row);
+
+        var step = await _sut.GetStepByNameOrIdAsync(row.Id.ToString());
+
+        Assert.NotNull(step);
+        Assert.Equal(stored ? false : null, step.CanBeBypassed);
+        Assert.Equal(stored ? true : null, step.CanUseReadOnlyConnection);
+        Assert.Equal(stored, step.HasSecureConfiguration);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrId_ReadsTheDescription()
+    {
+        var row = new Entity(SdkMessageProcessingStepImage.EntityLogicalName, Guid.NewGuid());
+        row[SdkMessageProcessingStepImage.Fields.Description] = "why";
+        ReturnOnlyRequestedColumns(row);
+
+        var image = await _sut.GetImageByNameOrIdAsync(row.Id.ToString());
+
+        Assert.Equal("why", image?.Description);
+    }
+
+    /// <summary>As Dataverse does: a column that the query does not ask for is not in the row.</summary>
+    private void ReturnOnlyRequestedColumns(Entity row)
+    {
+        _mockPooledClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) =>
+            {
+                var answer = new Entity(row.LogicalName, row.Id);
+                var columns = ((QueryExpression)query).ColumnSet;
+                foreach (var (name, value) in row.Attributes)
+                {
+                    if (columns.AllColumns || columns.Columns.Contains(name)) answer[name] = value;
+                }
+                return new EntityCollection([answer]);
+            });
+    }
+
     [Fact]
     public async Task ListAssembliesAsync_ReturnsEmptyList_WhenNoAssembliesExist()
     {

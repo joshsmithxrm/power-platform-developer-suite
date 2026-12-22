@@ -209,28 +209,46 @@ namespace PPDS.Migration.Formats
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var entityName = entityElement.Attribute("name")?.Value;
-                if (string.IsNullOrEmpty(entityName))
+                if (string.IsNullOrWhiteSpace(entityName))
                 {
-                    continue;
+                    throw new InvalidDataException("An entity in data.xml has no logical name. Re-export the archive.");
                 }
 
-                var entitySchema = schema.GetEntity(entityName);
-                var records = new List<Entity>();
-                var recordPosition = 0;
-
-                foreach (var recordElement in entityElement.Elements("records").Elements("record"))
+                // A missing collection is not proof of a zero-row export. Leave the key absent
+                // so import preflight can distinguish missing tables from deliberate skips.
+                if (entityElement.Element("record") != null)
                 {
-                    recordPosition++;
-                    var record = ParseRecord(recordElement, entityName, entitySchema, recordPosition);
-                    if (record != null)
+                    throw new InvalidDataException(
+                        $"A record for '{entityName}' in data.xml is outside <records>. Re-export the archive.");
+                }
+
+                if (entityElement.Element("records") != null)
+                {
+                    if (entityResult.ContainsKey(entityName))
                     {
-                        records.Add(record);
+                        throw new InvalidDataException(
+                            $"Duplicate data for '{entityName}' in data.xml. Re-export the archive with one entry per table.");
                     }
-                }
 
-                if (records.Count > 0)
-                {
-                    entityResult[entityName] = records;
+                    var entitySchema = schema.GetEntity(entityName);
+                    var records = new List<Entity>();
+                    foreach (var collection in entityElement.Elements("records"))
+                    {
+                        foreach (var node in collection.Nodes())
+                        {
+                            if (node is XElement row && row.Name == "record")
+                            {
+                                records.Add(ParseRecord(row, entityName, entitySchema, records.Count + 1));
+                            }
+                            else if (node is XElement || (node is XText text && !string.IsNullOrWhiteSpace(text.Value)))
+                            {
+                                throw new InvalidDataException(
+                                    $"Unexpected content in <records> for '{entityName}' in data.xml. Re-export the archive.");
+                            }
+                        }
+                    }
+
+                    entityResult.Add(entityName, records);
                     _logger?.LogDebug("Parsed {Count} records for entity {Entity}", records.Count, entityName);
                 }
 
@@ -308,7 +326,7 @@ namespace PPDS.Migration.Formats
             return result;
         }
 
-        private Entity? ParseRecord(XElement recordElement, string entityName, EntitySchema? entitySchema, int recordPosition)
+        private Entity ParseRecord(XElement recordElement, string entityName, EntitySchema? entitySchema, int recordPosition)
         {
             // A record without a readable id refuses the archive (#1943); before, the record was left out silently.
             var idAttribute = recordElement.Attribute("id")?.Value;
@@ -318,6 +336,11 @@ namespace PPDS.Migration.Formats
                 recordId = CmtValueFormat.ParseGuid(idAttribute ?? string.Empty);
             }
             catch (FormatException)
+            {
+                throw CreateIdException(entityName, "id", "the record's id", "record", recordPosition);
+            }
+
+            if (recordId == Guid.Empty)
             {
                 throw CreateIdException(entityName, "id", "the record's id", "record", recordPosition);
             }

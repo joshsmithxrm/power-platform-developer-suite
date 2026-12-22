@@ -177,12 +177,101 @@ public sealed class SchemaAttributeRefusalTests : IDisposable
         Assert.Contains("export again", stderr);
     }
 
-    private string WritePackage(string entityAttributes, string fileName = "package.zip")
+    [Theory]
+    [InlineData("import")]
+    [InlineData("export")]
+    public async Task DuplicateTables_AreRefusedBeforeSignIn(string command)
+    {
+        const string xml = """<entities><entity name="account"/><entity name="Account" importMode="skip"/></entities>""";
+        var schema = Path.Combine(_dir, "schema.xml");
+        var output = Path.Combine(_dir, "output.zip");
+        await File.WriteAllTextAsync(schema, xml);
+        string[] args = command == "import"
+            ? ["data", "import", "--data", WritePackageXml(xml, "data.zip"), "--output-format", "json"]
+            : ["data", "export", "--schema", schema, "--output", output, "--output-format", "json"];
+        var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(args);
+        Assert.Empty(parsed.Errors);
+
+        var (exit, stdout, stderr) = await InvokeCaptured(parsed);
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var message = stdout + stderr;
+        Assert.Contains("Validation.SchemaAttributeInvalid", message);
+        Assert.Contains("Account", message);
+        Assert.Contains(command == "import" ? "data_schema.xml" : "schema.xml", message);
+        Assert.DoesNotContain("Connected", message);
+        Assert.False(File.Exists(output));
+    }
+
+    [Theory]
+    [InlineData("import", "json")]
+    [InlineData("copy", "json")]
+    [InlineData("analyze", "json")]
+    [InlineData("import", "text")]
+    [InlineData("copy", "text")]
+    [InlineData("analyze", "text")]
+    public async Task EffectiveSharedDisable_RefusesWholePlanBeforeConnection(string command, string format)
+    {
+        const string xml = """
+            <entities>
+              <entity name="ordinary" />
+              <entity name="skippedtable" importMode="skip" disableplugins="true" />
+              <entity name="account" disableplugins="true" />
+              <entity name="contact" etc="1" disableplugins="true" />
+            </entities>
+            """;
+        var schema = Path.Combine(_dir, "schema.xml");
+        await File.WriteAllTextAsync(schema, xml);
+        var report = Path.Combine(_dir, "report");
+        string[] args = command switch
+        {
+            "import" => ["--data", WritePackageXml(xml, "package.zip"), "--error-report", report, "--bypass-plugins", "all"],
+            "copy" => ["--schema", schema, "--source-env", "https://source.example.test",
+                "--target-env", "https://target.example.test", "--temp-dir", _dir],
+            _ => ["--schema", schema]
+        };
+        var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true)
+            .Parse(["data", command, .. args, "--output-format", format]);
+        Assert.Empty(parsed.Errors);
+
+        var (exit, stdout, stderr) = await InvokeCaptured(parsed);
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var message = stdout + stderr;
+        Assert.Contains("disableplugins=true", message);
+        Assert.Contains("account", message);
+        Assert.Contains("contact", message);
+        Assert.DoesNotContain("skippedtable", message);
+        Assert.DoesNotContain("Connected", message);
+        Assert.DoesNotContain("Import Tiers", message);
+        if (format == "json") Assert.Contains("Validation.SchemaInvalid", message);
+        Assert.Empty(Directory.GetFiles(_dir, "report*"));
+        Assert.Empty(Directory.GetFiles(_dir, "ppds-copy-*.zip"));
+    }
+
+    [Fact]
+    public async Task Analyze_DisableOnOnlySkippedTable_AllowsPreview()
+    {
+        var schema = WriteSchema("""importMode="skip" disableplugins="true" """);
+        var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true)
+            .Parse(["data", "analyze", "--schema", schema]);
+        Assert.Empty(parsed.Errors);
+
+        var (exit, stdout, _) = await InvokeCaptured(parsed);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Contains("Import Tiers", stdout);
+    }
+
+    private string WritePackage(string entityAttributes, string fileName = "package.zip") =>
+        WritePackageXml(Schema(entityAttributes), fileName);
+
+    private string WritePackageXml(string xml, string fileName)
     {
         var package = Path.Combine(_dir, fileName);
         using var zip = ZipFile.Open(package, ZipArchiveMode.Create);
         using var writer = new StreamWriter(zip.CreateEntry("data_schema.xml").Open());
-        writer.Write(Schema(entityAttributes));
+        writer.Write(xml);
         return package;
     }
 

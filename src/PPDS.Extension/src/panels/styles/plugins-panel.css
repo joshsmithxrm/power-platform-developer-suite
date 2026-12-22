@@ -1,72 +1,44 @@
 @import './shared.css';
 
 /* ── Toolbar ─────────────────────────────────────────────────────── */
-#toolbar {
-    display: flex;
-    flex-direction: row;
-    gap: 6px;
-    align-items: center;
-    position: sticky;
-    top: 0;
-    z-index: 10;
-    background: var(--vscode-editor-background);
+
+/* In a narrow panel the toolbar goes on to more lines instead of being cut off. */
+.toolbar {
+    flex-wrap: wrap;
 }
 
-#toolbar select {
-    background: var(--vscode-input-background);
-    color: var(--vscode-input-foreground);
-    border: 1px solid var(--vscode-input-border, transparent);
-    padding: 2px 4px;
-    font-size: 12px;
-    font-family: var(--vscode-font-family);
-}
-
-/* ── Filter Bar ──────────────────────────────────��──────────────── */
-#filter-bar {
-    display: flex;
-    flex-flow: row wrap;
-    gap: 8px;
-    padding: 6px 12px;
-    border-bottom: 1px solid var(--vscode-panel-border);
-    align-items: center;
+.toolbar vscode-button {
     flex-shrink: 0;
 }
 
-#filter-bar input[type="search"],
-#filter-bar input[type="text"] {
-    background: var(--vscode-input-background);
-    color: var(--vscode-input-foreground);
-    border: 1px solid var(--vscode-input-border, transparent);
-    padding: 3px 8px;
-    font-size: 12px;
-    font-family: var(--vscode-font-family);
-    flex: 1;
-    min-width: 120px;
-}
-
-#filter-bar input[type="search"]:focus,
-#filter-bar input[type="text"]:focus {
-    outline: 1px solid var(--vscode-focusBorder);
-}
-
-#filter-bar input[type="search"]::placeholder,
-#filter-bar input[type="text"]::placeholder {
-    color: var(--vscode-input-placeholderForeground);
-}
-
-#filter-bar label {
+/* ── Failed action ───────────────────────────────────────────────── */
+.action-error {
     display: flex;
-    align-items: center;
-    gap: 4px;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 12px;
+    background: var(--vscode-inputValidation-errorBackground, rgba(255, 0, 0, 0.1));
+    border-bottom: 1px solid var(--vscode-inputValidation-errorBorder, red);
     font-size: 12px;
-    cursor: pointer;
-    white-space: nowrap;
-    color: var(--vscode-foreground);
+    flex-shrink: 0;
 }
 
-#filter-bar input[type="checkbox"] {
-    accent-color: var(--vscode-focusBorder);
+.action-error[hidden] {
+    display: none;
+}
+
+#action-error-text {
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+
+#action-error-dismiss {
+    background: none;
+    border: none;
+    color: inherit;
     cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
 }
 
 /* ── Panel Content Layout ────────────────────────────────────────── */
@@ -85,18 +57,13 @@
     min-height: 0;
 }
 
-/* ── Virtual Scrolling ───────────────────────────────────────────── */
-.tree-spacer {
-    /* empty div used to maintain scroll height for virtual rendering */
-    pointer-events: none;
-}
-
 /* ── Tree Nodes ──────────────────────────────────────────────────── */
 .tree-node {
     display: flex;
     flex-direction: row;
     align-items: center;
     height: 30px;
+    flex-shrink: 0;
     padding: 0 4px;
     cursor: pointer;
     user-select: none;
@@ -191,25 +158,11 @@
     font-weight: bold;
 }
 
-/* ── Loading Spinner (inline, toolbar-style) ─────────────────────── */
-.loading-spinner {
-    display: inline-block;
-    width: 12px;
-    height: 12px;
-    border: 2px solid var(--vscode-descriptionForeground);
-    border-top-color: transparent;
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-    vertical-align: middle;
-    margin-right: 4px;
-}
-
 /* ── Status Indicators ───────────────────────────────────────────── */
-.status-enabled {
-    color: var(--vscode-testing-iconPassed, #4caf50);
-}
-
 .status-disabled {
+    flex-shrink: 0;
+    margin-left: 6px;
+    font-size: 11px;
     color: var(--vscode-testing-iconFailed, #f44336);
 }
 
@@ -268,7 +221,8 @@
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
     width: 100%;
     max-width: 600px;
-    max-height: 80vh;
+    max-height: 90vh;
+    margin: 0 8px;
     display: flex;
     flex-direction: column;
     border-radius: 2px;
@@ -286,10 +240,20 @@
     font-size: 13px;
 }
 
+.modal-header h3 {
+    margin: 0;
+    font-size: 13px;
+}
+
 .modal-content {
     padding: 16px;
     overflow-y: auto;
     flex: 1;
+}
+
+.modal-footer {
+    padding: 0 16px 12px;
+    flex-shrink: 0;
 }
 
 .modal-close {
@@ -309,6 +273,72 @@
 }
 
 /* ── Forms ───────────────────────────────────────────────────────── */
+.form-fields {
+    margin: 0;
+    padding: 0;
+    border: none;
+    min-width: 0;
+}
+
+.form-field[hidden] {
+    display: none;
+}
+
+.form-note {
+    margin: 0 0 12px;
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.form-note[hidden] {
+    display: none;
+}
+
+.form-message {
+    margin: 0;
+    max-height: 120px;
+    overflow-y: auto;
+    font-size: 12px;
+    color: var(--vscode-errorForeground);
+    overflow-wrap: anywhere;
+}
+
+.form-message:not(:empty) {
+    padding-top: 12px;
+}
+
+.form-checkbox-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-bottom: 12px;
+    font-size: 12px;
+}
+
+.form-checkbox-pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.form-checkbox-pair input {
+    margin: 0;
+}
+
+.kv-row {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+
+.form-field input:disabled,
+.form-field select:disabled,
+.form-field textarea:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 .form-field {
     margin-bottom: 12px;
 }
@@ -346,12 +376,6 @@
     color: var(--vscode-input-placeholderForeground);
 }
 
-.form-field input.form-input-readonly,
-.form-field select.form-input-readonly {
-    opacity: 0.6;
-    cursor: not-allowed;
-}
-
 .form-field textarea {
     resize: vertical;
     min-height: 60px;
@@ -368,28 +392,40 @@
     border-top: 1px solid var(--vscode-panel-border);
 }
 
-.form-actions button {
+.detail-actions {
+    justify-content: flex-start;
+    margin: 0 0 8px;
+    padding: 0;
+    border-top: none;
+}
+
+.form-btn {
     background: var(--vscode-button-background);
     color: var(--vscode-button-foreground);
-    border: none;
+    border: 1px solid transparent;
     padding: 5px 14px;
     font-size: 12px;
     font-family: var(--vscode-font-family);
     cursor: pointer;
 }
 
-.form-actions button:hover {
+.form-btn:hover {
     background: var(--vscode-button-hoverBackground);
 }
 
-.form-actions button.secondary {
+.form-btn-secondary {
     background: var(--vscode-button-secondaryBackground, var(--vscode-input-background));
     color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
-    border: 1px solid var(--vscode-input-border, transparent);
+    border-color: var(--vscode-input-border, transparent);
 }
 
-.form-actions button.secondary:hover {
+.form-btn-secondary:hover {
     background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground));
+}
+
+.form-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
 }
 
 /* ── Register Dropdown ───────────────────────────────────────────── */
@@ -442,28 +478,9 @@
     outline-offset: -1px;
 }
 
-/* ── Loading / Error States ──────────────────────────────────────── */
-.panel-loading {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 48px 24px;
-    color: var(--vscode-descriptionForeground);
-    gap: 12px;
-}
-
-.panel-loading .spinner {
-    width: 24px;
-    height: 24px;
-}
-
-.panel-error {
-    padding: 12px;
-    margin: 8px 12px;
-    background: var(--vscode-inputValidation-errorBackground, rgba(255, 0, 0, 0.1));
-    border: 1px solid var(--vscode-inputValidation-errorBorder, red);
-    color: var(--vscode-errorForeground);
-    font-size: 12px;
-    border-radius: 2px;
+.register-dropdown-item:disabled {
+    opacity: 0.5;
+    background: none;
+    color: var(--vscode-disabledForeground, var(--vscode-foreground));
+    cursor: default;
 }
