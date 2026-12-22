@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking: a solution that does not exist is refused.** `connection-references list` and `analyze`, `environment-variables list` and `export`, `deployment-settings generate`, `sync` and `validate`, and `flows list` gave an empty result with exit code 0, and `deployment-settings sync` then removed every entry from the file. They now fail with `Operation.NotFound` and leave the file alone. The same applies to the daemon. All of them accept a solution's unique name or its id; the VS Code panels send the id, which never matched before (#2295).
 - Daemon: `solutions/list` accepts `includeInternal` (default false), which the VS Code Solutions panel sends. It refused the whole request before (#2284).
 - A command could open the browser up to three times even with a valid saved sign-in. Commands now reuse that sign-in and report `Auth.TokenCacheUnavailable` for an unreadable cache or `Auth.InteractiveSignInBlocked` when prompting is disabled. (#2265)
 - Plug-in trace deletes by filter refuse a filter that cannot restrict the selection. The daemon also rejects unknown, repeated, blank or invalid filter fields before connecting, and validates targeted record IDs before dispatch. Use a restrictive filter or the explicit CLI delete-all command (#1939, #1823).
