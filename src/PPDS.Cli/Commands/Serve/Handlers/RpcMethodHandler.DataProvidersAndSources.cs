@@ -128,6 +128,7 @@ public partial class RpcMethodHandler
         string? deletePlugin = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -140,7 +141,7 @@ public partial class RpcMethodHandler
         var updateGuid = ReadOptionalRecordId(updatePlugin, "updatePlugin");
         var deleteGuid = ReadOptionalRecordId(deletePlugin, "deletePlugin");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IDataProviderService>();
             var newId = await service.RegisterDataProviderAsync(
@@ -172,6 +173,7 @@ public partial class RpcMethodHandler
         string? deletePlugin = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var providerId = ReadRecordId(id, nameof(id));
@@ -182,7 +184,7 @@ public partial class RpcMethodHandler
         var updateGuid = ReadOptionalRecordId(updatePlugin, "updatePlugin");
         var deleteGuid = ReadOptionalRecordId(deletePlugin, "deletePlugin");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IDataProviderService>();
             await service.UpdateDataProviderAsync(
@@ -208,11 +210,12 @@ public partial class RpcMethodHandler
         string id,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var providerId = ReadRecordId(id, nameof(id));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IDataProviderService>();
             await service.UnregisterDataProviderAsync(providerId, ct);
@@ -296,12 +299,13 @@ public partial class RpcMethodHandler
         string name,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IDataProviderService>();
             var newId = await service.RegisterDataSourceAsync(
@@ -338,11 +342,12 @@ public partial class RpcMethodHandler
         bool force = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var sourceId = ReadRecordId(id, nameof(id));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IDataProviderService>();
             await PassOnPpdsErrorsAsync(() => service.UnregisterDataSourceAsync(sourceId, force, ct));

@@ -194,6 +194,8 @@ namespace PPDS.Migration.Import
                     "Provide a user mapping file with source-to-target user ID mappings.");
             }
 
+            await ImportPlanGuard.EnsureNoElasticTablesAsync(data.Schema, _connectionPool, cancellationToken: cancellationToken).ConfigureAwait(false);
+
             var stopwatch = Stopwatch.StartNew();
             var idMappings = new IdMappingCollection();
             var entityResults = new ConcurrentBag<EntityImportResult>();
@@ -928,7 +930,8 @@ namespace PPDS.Migration.Import
                                     }
 
                                     // One table is one write: without ContinueOnError its first failure ends it.
-                                    if (!context.Options.ContinueOnError && rowsAfter > 0 &&
+                                    // Nor is a further level prepared once another table has stopped the import.
+                                    if ((!context.Options.ContinueOnError || context.WritesStopped) && rowsAfter > 0 &&
                                         part.FailureCount + part.UnconfirmedCount + part.NotAttemptedCount > 0)
                                     {
                                         result.PlannedWrites += rowsAfter;
@@ -943,7 +946,9 @@ namespace PPDS.Migration.Import
                         catch (Exception ex)
                         {
                             result.Success = false;
-                            var held = !context.Options.ContinueOnError && ex is ImportFailureException;
+                            // Without a sign-in no table can be written, whatever ContinueOnError says.
+                            var signInLost = SingleWrite.IsStop((ex as DataverseConnectionException)?.InnerException ?? ex);
+                            var held = signInLost || (!context.Options.ContinueOnError && ex is ImportFailureException);
                             if (held) context.StopWrites();
                             if (ex is ImportFailureException failure)
                             {
@@ -952,7 +957,12 @@ namespace PPDS.Migration.Import
                                 result.Errors = result.Errors.Where(e => !e.CleanupDiagnostic)
                                     .Append(failure.Error).Concat(result.Errors.Where(e => e.CleanupDiagnostic)).ToArray();
                             }
-                            if (result.RecordCount > 0 || result.Errors.Count > 0 || result.RejectedBeforeWrite.Count > 0)
+                            // The rows left were not sent or were turned away. The others are counted.
+                            else if (signInLost)
+                            {
+                                result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
+                            }
+                            if (result.RecordCount > 0 || result.NotAttemptedCount > 0 || result.Errors.Count > 0 || result.RejectedBeforeWrite.Count > 0)
                             {
                                 result.Duration = entityStopwatch.Elapsed;
                                 PublishResult(result);
@@ -2001,7 +2011,8 @@ namespace PPDS.Migration.Import
                         cancellationToken.ThrowIfCancellationRequested();
                         dispatched = true;
                         result.RecordCount++;
-                        var response = await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+                        var response = await SingleWrite.SendAsync(
+                            client, () => client.ExecuteAsync(request, cancellationToken), cancellationToken).ConfigureAwait(false);
                         Guid newId;
                         if (effectiveMode == ImportMode.Upsert)
                         {
@@ -2033,6 +2044,14 @@ namespace PPDS.Migration.Import
                                 Message = "Write outcome unconfirmed. Verify the target before retrying. The import was cancelled while waiting for the reply."
                             });
                         }
+                        result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
+                        PreserveRowErrors();
+                        throw;
+                    }
+                    // Every later record would fail the same way. A bulk write stops here too.
+                    catch (Exception ex) when (SingleWrite.IsStop(ex) && !WriteTransport.IsUnconfirmed(ex))
+                    {
+                        if (dispatched) result.RecordCount--;
                         result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
                         PreserveRowErrors();
                         throw;

@@ -9,6 +9,7 @@ using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Profile;
+using PPDS.Cli.Tests.TestHelpers;
 using StreamJsonRpc;
 using Xunit;
 using EnvironmentInfo = PPDS.Auth.Profiles.EnvironmentInfo;
@@ -39,6 +40,7 @@ public sealed class DaemonShownProfileTests : IDisposable
         _services = new ServiceCollection()
             .AddSingleton(_store)
             .AddSingleton<IProfileService>(new ProfileService(_store, NullLogger<ProfileService>.Instance, () => _credentials.Object))
+            .AddUnprotectedEnvironments()
             .BuildServiceProvider();
         _daemon = new RpcMethodHandler(_pools.Object, _services);
     }

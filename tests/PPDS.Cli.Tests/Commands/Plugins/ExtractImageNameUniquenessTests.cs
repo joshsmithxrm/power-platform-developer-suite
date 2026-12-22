@@ -9,7 +9,7 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 
 /// <summary>
 /// #1753: <c>plugins extract</c> rejects image names that are equal ignoring case on one step on every
-/// path (first extract, <c>--force</c>, JSON output, <c>--stdout</c>, merge), with the message deploy and diff give, so it
+/// path (first extract, <c>--overwrite</c>, JSON output, <c>--stdout</c>, merge), with the message deploy and diff give, so it
 /// never writes a registration file those commands refuse. Runs the real command against plugin
 /// assemblies compiled at test time; no Dataverse connection is involved.
 /// </summary>
@@ -52,7 +52,7 @@ public sealed class ExtractImageNameUniquenessTests : IDisposable
         var dll = CompileDll(CollidingImages);
         var output = Path.Combine(_scratch, "registrations.json");
         if (path != "first") await File.WriteAllTextAsync(output, ExistingFile);
-        string[] args = path == "force" ? ["--input", dll, "--output", output, "--force"] : ["--input", dll, "--output", output];
+        string[] args = path == "force" ? ["--input", dll, "--output", output, "--overwrite"] : ["--input", dll, "--output", output];
 
         var (exit, stdout, stderr) = await InvokeAsync(args);
 
@@ -112,7 +112,7 @@ public sealed class ExtractImageNameUniquenessTests : IDisposable
         if (path is "force" or "merge") await File.WriteAllTextAsync(output, ExistingFile);
         string[] args = path switch
         {
-            "force" => ["--input", dll, "--output", output, "--force"],
+            "force" => ["--input", dll, "--output", output, "--overwrite"],
             "json" => ["--input", dll, "--output", output, "--output-format", "json"],
             "stdout" => ["--input", dll, "--output", output, "--stdout"],
             _ => ["--input", dll, "--output", output]
@@ -129,7 +129,7 @@ public sealed class ExtractImageNameUniquenessTests : IDisposable
     private static void AssertCollisionMessage(string text)
     {
         Assert.Contains("[PluginImage] attributes", text);
-        Assert.Contains("equal ignoring case", text);
+        Assert.Contains("equal ignoring case, accents and trailing spaces", text);
         Assert.Contains("'PreImage', 'preimage'", text);
     }
 

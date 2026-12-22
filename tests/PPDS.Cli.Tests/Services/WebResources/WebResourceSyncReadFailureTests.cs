@@ -171,7 +171,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
                 break;
         }
 
-        // --force: the pull would overwrite the file if the read succeeded.
+        // --overwrite: the pull would overwrite the file if the read succeeded.
         var result = await _sync.PullAsync(PullOpts(force: true), null);
 
         Assert.Equal(Name, Assert.Single(result.Errors).Name);

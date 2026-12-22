@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using Microsoft.Identity.Client;
 using System.ServiceModel;
 using System.ServiceModel.Security;
 using System.Text;
@@ -65,6 +66,7 @@ public class WriteTransportTests
     {
         Exception[] evidence =
         [
+            new MsalServiceException("request_timeout", "Failed", new HttpRequestException("Failed")), // no token, so nothing was sent
             new EndpointNotFoundException("Failed"), new AuthenticationException(), new MessageSecurityException("Failed"),
             new ServerTooBusyException("Failed"), new FaultException("Rejected"),
             new HttpRequestException(HttpRequestError.SecureConnectionError),

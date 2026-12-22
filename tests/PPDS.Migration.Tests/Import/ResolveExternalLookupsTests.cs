@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Moq;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Client;
@@ -11,6 +12,7 @@ using PPDS.Migration.Import;
 using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Import;
@@ -48,6 +50,7 @@ public class ResolveExternalLookupsTests
     public ResolveExternalLookupsTests()
     {
         _connectionPool.Setup(p => p.Statistics).Returns(new PoolStatistics());
+        _connectionPool.AnswerTableTypes();
 
         var filter = new Mock<IRecordFilter>();
         filter.Setup(f => f.CanHandle("account")).Returns(true);
@@ -225,7 +228,7 @@ public class ResolveExternalLookupsTests
             It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never,
             "no retrieve or query is sent to resolve the lookup");
         _connectionPool.Verify(p => p.GetClient(It.IsAny<DataverseClientOptions?>()), Times.Never);
-        _connectionPool.Verify(p => p.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _connectionPool.Verify(p => p.ExecuteAsync(It.Is<OrganizationRequest>(r => !(r is RetrieveMetadataChangesRequest)), It.IsAny<CancellationToken>()), Times.Never);
 
         var warning = result.Warnings.Should().ContainSingle(w => w.Code == NotSupportedCode,
             "an option that has no effect must say so instead of being ignored silently").Subject;
@@ -301,6 +304,6 @@ public class ResolveExternalLookupsTests
         off.Warnings.Should().NotContain(w => w.Code == NotSupportedCode);
         onMessages.Should().ContainSingle(m => m.Contains(NoEffectMessage));
         offMessages.Should().NotContain(m => m.Contains("--resolve-lookups"));
-        _connectionPool.Verify(p => p.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _connectionPool.Verify(p => p.ExecuteAsync(It.Is<OrganizationRequest>(r => !(r is RetrieveMetadataChangesRequest)), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

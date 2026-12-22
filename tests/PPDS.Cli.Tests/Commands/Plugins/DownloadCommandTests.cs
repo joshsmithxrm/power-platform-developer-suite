@@ -65,10 +65,10 @@ public class DownloadCommandTests
     }
 
     [Fact]
-    public void AssemblySubcommand_HasOptionalForceOption()
+    public void AssemblySubcommand_HasOptionalOverwriteOption()
     {
         var subcommand = _command.Subcommands.First(c => c.Name == "assembly");
-        var option = subcommand.Options.FirstOrDefault(o => o.Name == "--force");
+        var option = subcommand.Options.FirstOrDefault(o => o.Name == "--overwrite");
         Assert.NotNull(option);
         Assert.False(option.Required);
     }
@@ -103,7 +103,7 @@ public class DownloadCommandTests
     public void AssemblySubcommand_Parse_WithForce_Succeeds()
     {
         var subcommand = _command.Subcommands.First(c => c.Name == "assembly");
-        var result = subcommand.Parse("MyPlugin --output ./MyPlugin.dll --force");
+        var result = subcommand.Parse("MyPlugin --output ./MyPlugin.dll --overwrite");
         Assert.Empty(result.Errors);
     }
 
@@ -161,10 +161,10 @@ public class DownloadCommandTests
     }
 
     [Fact]
-    public void PackageSubcommand_HasOptionalForceOption()
+    public void PackageSubcommand_HasOptionalOverwriteOption()
     {
         var subcommand = _command.Subcommands.First(c => c.Name == "package");
-        var option = subcommand.Options.FirstOrDefault(o => o.Name == "--force");
+        var option = subcommand.Options.FirstOrDefault(o => o.Name == "--overwrite");
         Assert.NotNull(option);
         Assert.False(option.Required);
     }
@@ -181,7 +181,7 @@ public class DownloadCommandTests
     public void PackageSubcommand_Parse_WithForce_Succeeds()
     {
         var subcommand = _command.Subcommands.First(c => c.Name == "package");
-        var result = subcommand.Parse("MyPlugin.Plugins --output ./MyPlugin.1.0.0.nupkg --force");
+        var result = subcommand.Parse("MyPlugin.Plugins --output ./MyPlugin.1.0.0.nupkg --overwrite");
         Assert.Empty(result.Errors);
     }
 
@@ -222,27 +222,11 @@ public class DownloadCommandTests
     }
 
     [Fact]
-    public void AssemblySubcommand_ForceOption_HasShortAlias()
-    {
-        var subcommand = _command.Subcommands.First(c => c.Name == "assembly");
-        var option = subcommand.Options.First(o => o.Name == "--force");
-        Assert.Contains("-f", option.Aliases);
-    }
-
-    [Fact]
     public void PackageSubcommand_OutputOption_HasShortAlias()
     {
         var subcommand = _command.Subcommands.First(c => c.Name == "package");
         var option = subcommand.Options.First(o => o.Name == "--output");
         Assert.Contains("-o", option.Aliases);
-    }
-
-    [Fact]
-    public void PackageSubcommand_ForceOption_HasShortAlias()
-    {
-        var subcommand = _command.Subcommands.First(c => c.Name == "package");
-        var option = subcommand.Options.First(o => o.Name == "--force");
-        Assert.Contains("-f", option.Aliases);
     }
 
     #endregion

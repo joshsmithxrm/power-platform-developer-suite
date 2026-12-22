@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { savedTypeOf } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { PLUGIN_REGISTRATION_DOCS_URL } from '../constants/docsUrls.js';
 import { selectorLabel } from '../utils/profileSelector.js';
@@ -172,15 +173,16 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     }
 
     /**
-     * Asks the user to confirm a write in a modal that names the panel's environment and profile.
+     * Asks the user to confirm a write in a modal that names the environment, its saved type and the profile.
      * Returns the target captured before the question, which the write must use, or undefined when
      * the user did not confirm.
      */
     private async confirmWrite(question: string, confirmLabel: string, captured?: WriteTarget): Promise<WriteTarget | undefined> {
         const target = captured ?? this.captureWriteTarget();
         if (!target) return undefined;
+        const savedType = await savedTypeOf(this.daemon, target.environmentUrl);
         const choice = await vscode.window.showWarningMessage(
-            `${question}\n\nEnvironment: ${this.describeTarget(target)}`,
+            `${question}\n\nEnvironment: ${this.describeTarget(target)}, ${savedType}`,
             { modal: true },
             confirmLabel,
         );
@@ -430,7 +432,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `${enabled ? 'Enabling' : 'Disabling'} step...` },
                 async () => {
-                    await this.daemon.pluginsToggleStep(recordIdOf(id), enabled, target.environmentUrl, target.profileName);
+                    await this.daemon.pluginsToggleStep(recordIdOf(id), enabled, target.environmentUrl, target.profileName, target.environmentUrl);
                 }
             );
         } catch (error) {
@@ -460,11 +462,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                 { location: vscode.ProgressLocation.Notification, title: `Unregistering ${label}...` },
                 async () => {
                     if (nodeType === 'serviceEndpoint') {
-                        await this.daemon.serviceEndpointsUnregister(id, false, target.environmentUrl, target.profileName);
+                        await this.daemon.serviceEndpointsUnregister(id, false, target.environmentUrl, target.profileName, target.environmentUrl);
                     } else if (nodeType === 'customApi') {
-                        await this.daemon.customApisUnregister(id, false, target.environmentUrl, target.profileName);
+                        await this.daemon.customApisUnregister(id, false, target.environmentUrl, target.profileName, target.environmentUrl);
                     } else {
-                        await this.daemon.pluginsUnregister(nodeType, id, false, target.environmentUrl, target.profileName);
+                        await this.daemon.pluginsUnregister(nodeType, id, false, target.environmentUrl, target.profileName, target.environmentUrl);
                     }
                 }
             );

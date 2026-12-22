@@ -107,7 +107,7 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
         ["-e"] = ["--entities", "--entity", "--environment"],
         // Other legacy short aliases found by the inventory; each is bound to different long options in
         // different commands (e.g. -f is --output-format on most commands but --file on data load and
-        // deployment-settings sync, and --force on several unregister/download/extract/clear commands).
+        // deployment-settings sync, and --force on query history clear).
         ["-a"] = ["--assembly", "--include-attributes"],
         ["-c"] = ["--color", "--column", "--config", "--correlation-id", "--count"],
         ["-f"] = ["--file", "--force", "--output-format"],
@@ -168,14 +168,8 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     // The 18 same-command clashes that existed before #1536: command|alias|owner|shared option.
     private static readonly string[] ExpectedFormerClashes =
     [
-        "custom-apis unregister|-f|--force|--output-format",
         "deployment-settings sync|-f|--file|--output-format",
-        "plugins download assembly|-f|--force|--output-format",
-        "plugins download package|-f|--force|--output-format",
-        "plugins extract|-f|--force|--output-format",
-        "plugins unregister|-f|--force|--output-format",
         "query history clear|-f|--force|--output-format",
-        "service-endpoints unregister|-f|--force|--output-format",
         "views add-column|-v|--view|--verbose",
         "views clear-filter|-v|--view|--verbose",
         "views clear-sort|-v|--view|--verbose",
@@ -349,7 +343,7 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData("plugins unregister step", "-f")]
+    [InlineData("query history clear", "-f")]
     [InlineData("views get", "-v")]
     public void RenderedHelp_ListsEachShortAliasOnce(string path, string alias)
     {
@@ -369,7 +363,7 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     [Theory]
     [InlineData("deployment-settings sync|-f", "deployment-settings sync -f json", "--file")]
     [InlineData("views get|-v", "views get --entity account -v x", "--view")]
-    [InlineData("plugins unregister|-f", "plugins unregister -f json", "--force")]
+    [InlineData("query history clear|-f", "query history clear -f json", "--force")]
     public void DoubleBoundShortAlias_ParserOutcome_IsCharacterized(string key, string commandLine, string winner)
     {
         var path = key.Split('|')[0]; var alias = key.Split('|')[1];

@@ -32,14 +32,14 @@ public static class ExtractCommand
             Description = "Solution unique name to add components to"
         };
 
-        var forceOption = new Option<bool>("--force", "-f")
+        var overwriteOption = new Option<bool>("--overwrite")
         {
-            Description = "Overwrite existing file without merging"
+            Description = "Replace an existing file instead of merging into it"
         };
 
         var stdoutOption = new Option<bool>("--stdout")
         {
-            Description = "Print the configuration instead of writing the file. It is what would be written, so it is merged with an existing file unless --force is given"
+            Description = "Print the configuration instead of writing the file. It is what would be written, so it is merged with an existing file unless --overwrite is given"
         };
 
         var registrationVersionOption = new Option<string?>("--registration-version")
@@ -68,7 +68,7 @@ public static class ExtractCommand
             inputOption,
             outputOption,
             solutionOption,
-            forceOption,
+            overwriteOption,
             stdoutOption,
             referenceDirOption,
             registrationVersionOption
@@ -82,13 +82,13 @@ public static class ExtractCommand
             var input = parseResult.GetValue(inputOption)!;
             var output = parseResult.GetValue(outputOption);
             var solution = parseResult.GetValue(solutionOption);
-            var force = parseResult.GetValue(forceOption);
+            var overwrite = parseResult.GetValue(overwriteOption);
             var referenceDirs = parseResult.GetValue(referenceDirOption)
                 ?.Select(d => d.FullName)
                 .ToArray();
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteWithVersionAsync(input, output, solution, force, referenceDirs, globalOptions, cancellationToken,
+            return await ExecuteWithVersionAsync(input, output, solution, overwrite, referenceDirs, globalOptions, cancellationToken,
                 parseResult.GetValue(registrationVersionOption), parseResult.GetValue(stdoutOption));
         });
 
@@ -99,14 +99,14 @@ public static class ExtractCommand
         FileInfo input,
         FileInfo? output,
         string? solution,
-        bool force,
+        bool overwrite,
         IReadOnlyList<string>? referenceDirs,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken) =>
-        ExecuteWithVersionAsync(input, output, solution, force, referenceDirs, globalOptions, cancellationToken, null);
+        ExecuteWithVersionAsync(input, output, solution, overwrite, referenceDirs, globalOptions, cancellationToken, null);
 
     private static Task<int> ExecuteWithVersionAsync(
-        FileInfo input, FileInfo? output, string? solution, bool force,
+        FileInfo input, FileInfo? output, string? solution, bool overwrite,
         IReadOnlyList<string>? referenceDirs, GlobalOptionValues globalOptions,
         CancellationToken cancellationToken, string? registrationVersion, bool toStdout = false)
     {
@@ -143,7 +143,7 @@ public static class ExtractCommand
                 return Task.FromResult(ExitCodes.InvalidArguments);
             }
 
-            // Every path (first extract, --force, --stdout, merge) applies the image-name rule deploy and
+            // Every path (first extract, --overwrite, --stdout, merge) applies the image-name rule deploy and
             // diff apply, before anything is written, so extract never produces a file they refuse (#1753).
             PluginImageNames.EnsureUniqueConfigured(assemblyConfig, extracted: true);
 
@@ -179,7 +179,7 @@ public static class ExtractCommand
             List<PluginAssemblyConfig> assemblies = [assemblyConfig];
             var existingFile = new FileInfo(outputPath);
 
-            if (existingFile.Exists && !force)
+            if (existingFile.Exists && !overwrite)
             {
                 Console.Error.WriteLine("Merging with existing configuration...");
 

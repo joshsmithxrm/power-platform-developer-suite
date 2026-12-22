@@ -1,9 +1,12 @@
+using System.ServiceModel;
 using System.Text.Json;
 using System.Security.Cryptography;
+using Microsoft.Xrm.Sdk;
 using Moq;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Commands.Plugins;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
@@ -102,6 +105,27 @@ public sealed class DeployPreviewTests
         Assert.Equal(0, result.ImagesCreated + result.ImagesUpdated);
         fixture.Service.Verify(s => s.ListImagesForStepAsync(fixture.StepId, CancellationToken.None), Times.Once);
         fixture.VerifyReadsOnly();
+    }
+
+    [Theory]
+    [InlineData(false, "Step 'Create account': Dataverse refused the request: Only PostOperation can be asynchronous.")]
+    [InlineData(true, "Step 'Create account': The signed-in user is missing the Dataverse privilege prvReadSdkMessageFilter.")]
+    [Trait("Category", "Unit")]
+    public async Task RefusedByDataverse_SaysWhichStepAndWhy(bool privilege, string expected)
+    {
+        using var fixture = new PreviewFixture(package: false, existingType: true, existingStep: false);
+        var text = privilege
+            ? "Principal user (Id=11111111-2222-3333-4444-555555555555) is missing prvReadSdkMessageFilter privilege"
+            : "Only PostOperation can be asynchronous.";
+        fixture.Service.Setup(s => s.GetSdkMessageIdAsync("Create", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = text }, new FaultReason(text)));
+
+        var result = await fixture.RunAsync();
+
+        Assert.False(result.Success);
+        Assert.StartsWith(expected, result.Error);
+        Assert.Equal(privilege ? ErrorCodes.External.MissingPrivilege : ErrorCodes.External.DataverseRefused, result.ErrorCode);
+        Assert.DoesNotContain("11111111", result.Error);
     }
 
     [Fact]

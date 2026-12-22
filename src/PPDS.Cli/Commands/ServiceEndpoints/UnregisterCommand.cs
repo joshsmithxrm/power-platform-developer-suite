@@ -21,16 +21,16 @@ public static class UnregisterCommand
             Description = "Service endpoint name or GUID"
         });
 
-        var forceOption = new Option<bool>("--force", "-f")
+        var cascadeOption = new Option<bool>("--cascade")
         {
-            Description = "Force cascade delete of dependent step registrations",
+            Description = "Also delete the steps that use it",
             DefaultValueFactory = _ => false
         };
 
         var command = new Command("unregister", "Unregister a service endpoint from Dataverse")
         {
             nameOrIdArgument,
-            forceOption,
+            cascadeOption,
             ServiceEndpointsCommandGroup.ProfileOption,
             EnvironmentConfirmation.Option,
             ServiceEndpointsCommandGroup.EnvironmentOption
@@ -41,12 +41,12 @@ public static class UnregisterCommand
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var nameOrId = parseResult.GetValue(nameOrIdArgument)!;
-            var force = parseResult.GetValue(forceOption);
+            var cascade = parseResult.GetValue(cascadeOption);
             var profile = parseResult.GetValue(ServiceEndpointsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(ServiceEndpointsCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(nameOrId, force, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(nameOrId, cascade, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -54,7 +54,7 @@ public static class UnregisterCommand
 
     internal static async Task<int> ExecuteAsync(
         string nameOrId,
-        bool force,
+        bool cascade,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -119,7 +119,7 @@ public static class UnregisterCommand
                 endpointName = existing.Name;
             }
 
-            await endpointService.UnregisterAsync(endpointId, force, cancellationToken: cancellationToken);
+            await endpointService.UnregisterAsync(endpointId, cascade, cancellationToken: cancellationToken);
 
             var result = new UnregisterResult
             {

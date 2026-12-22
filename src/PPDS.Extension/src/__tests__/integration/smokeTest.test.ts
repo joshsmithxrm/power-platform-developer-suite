@@ -471,7 +471,7 @@ describe('Extension Smoke Tests', () => {
                 const restart = extension.runCommand('ppds.restartDaemon');
                 expect(daemons).toHaveLength(2);
                 daemons[0].proc.emit('error', new Error('early error of the replaced daemon'));
-                daemons[1].answerHello({ protocolVersion: 2, capabilities: [], daemonVersion: '9.9.9-test' });
+                daemons[1].answerHello({ protocolVersion: 3, capabilities: [], daemonVersion: '9.9.9-test' });
                 await restart;
                 await extension.outcome();
                 daemons[0].proc.emit('error', new Error('late error of the replaced daemon'));
@@ -485,7 +485,7 @@ describe('Extension Smoke Tests', () => {
             });
         });
 
-        const HELLO_OK = { protocolVersion: 2, capabilities: [], daemonVersion: '9.9.9-test' };
+        const HELLO_OK = { protocolVersion: 3, capabilities: [], daemonVersion: '9.9.9-test' };
         const restartFailures = [
             {
                 failure: 'a failed handshake',

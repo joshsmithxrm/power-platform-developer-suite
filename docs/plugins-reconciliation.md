@@ -21,7 +21,7 @@ The plugin repair is separate from NuGet trusted-publishing adoption.
 | Extraction | Existing optional overrides/reset lists could remain sticky | V2 fresh defaults are authoritative; v1 retains its deployment overlay | Explicit --registration-version selects migration; absence keeps the existing/new-file contract |
 | Secure input | Non-null including empty is an existing write-only request | Preserve that write path; null/absence preserves; a supplied value is listed as excluded (write-only, never read back) and is not compared | No equality, secret reset/deletion, plaintext/hash output or new secret authority. A supplied value does not make a comparison incomplete, so it does not change `status`, `success` or the exit code, and a successful 2.0 deploy that supplies it succeeds |
 | Verification | SDK acknowledgement could be mistaken for stored convergence | V2 real deployment reads back through the nonsecret comparison; drift/incomplete is non-success | Dry-run is preview-only; failures retain effects, without rollback |
-| Extra registrations | Existing clean deletes orphan steps and their current children | Ordinary deploy leaves extra images and steps as drift. V2 `deploy --clean` and `plugins clean` prune only owned extra images on configured steps (conditions below); they never delete steps, types or assemblies | V1 clean retains its existing orphan-step (and, for `plugins clean`, empty-type) scope. Under v2 an orphaned step stays drift, so real v2 deploy verification exits 1 until it is removed separately with `ppds plugins unregister step <step-id>` (`--force` also deletes its images) |
+| Extra registrations | Existing clean deletes orphan steps and their current children | Ordinary deploy leaves extra images and steps as drift. V2 `deploy --clean` and `plugins clean` prune only owned extra images on configured steps (conditions below); they never delete steps, types or assemblies | V1 clean retains its existing orphan-step (and, for `plugins clean`, empty-type) scope. Under v2 an orphaned step stays drift, so real v2 deploy verification exits 1 until it is removed separately with `ppds plugins unregister step <step-id>` (`--cascade` also deletes its images) |
 | System selector | Documentation advertised a registration shorthand not implemented at R | CallingUser and explicit valid users remain registration choices | Runtime CreateOrganizationService(null) SYSTEM behavior is separate plug-in code |
 | Publisher/version train | Initial candidate also bundled OIDC and replacement library notes | Keep that reviewed source/evidence separate | No trust activation, token exchange, release tags or version publication here |
 
@@ -46,20 +46,18 @@ use one shared image-only planner. What the code enforces:
   the validated local nupkg identity, exact package ID and matching assembly parent.
   Names, filters and solution membership alone do not establish ownership.
 - A stored image is configured when its name equals a configured image name ignoring
-  case, the same rule deploy (update versus create), `plugins diff` and 2.0 deploy
-  verification use. A case-only difference is never a deletion candidate: deploy
-  updates that row and writes the configured name, and diff reports it beforehand as a
-  modified-image `name` change, not as a missing image plus an orphaned one. Only case
-  is covered: if the environment's collation also equates other differences (for
-  example accents or trailing spaces), the write can update a row this rule does not
-  pair, and the plan can list that row for deletion. `deploy --clean` then stops at
-  the pre-delete name recheck without deleting it; standalone `plugins clean` would
-  delete it. This is not established for Dataverse and is a known unpaired case.
-- Configured image names on one step that collide ignoring case are rejected as a file
+  case, accents and trailing spaces, as Dataverse compares names (observed in a live
+  environment, #1666). Deploy (update versus create), `plugins diff` and 2.0 deploy
+  verification use the same rule. Such a difference is never a deletion candidate:
+  deploy updates that row and writes the configured name, and diff reports it beforehand
+  as a modified-image `name` change, not as a missing image plus an orphaned one.
+  Dataverse also equates a few letters that this rule keeps apart, such as a dotless i.
+  Deploy then refuses to write the image instead of overwriting the other one.
+- Configured image names on one step that collide in that way are rejected as a file
   error (exit 3) before connecting, by deploy, diff and 2.0 cleanup (version 1.0
   `plugins clean` never pairs images and does not apply the rule). For a same-named
   pre-image and post-image the message suggests one entry with `imageType: "Both"`.
-- If a configured step's stored images have names that collide ignoring case, cleanup
+- If a configured step's stored images have names that collide in that way, cleanup
   refuses the whole plan before any mutation (exit 3), naming the stored images and
   their IDs and whether one of them is configured; remove the extra one (or, when
   neither is configured, one or both) with `ppds plugins unregister image <image-id>`.
@@ -84,6 +82,6 @@ under version 2.0. Their cascades can reach children added after a client check,
 and parent row-version checks or transaction grouping do not by themselves prove an
 atomic exact-child-set guarantee. Under 2.0 an orphaned step is reported as drift
 (real deploy verification exits 1) until the operator removes it explicitly with
-`ppds plugins unregister step <step-id>` (add `--force` when it still has images).
+`ppds plugins unregister step <step-id>` (add `--cascade` when it still has images).
 Version 1.0 cleanup keeps its legacy orphan-step scope. No live prune validation
 has been performed; the guarantees above are covered by offline tests only.

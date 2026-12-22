@@ -78,7 +78,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 confirmLabel: 'Register',
                 progress: 'Registering step...',
                 send: async ({ environmentUrl, profileName }): Promise<string> =>
-                    (await daemon.pluginsRegisterStep(registerStepParams(handler, step), environmentUrl, profileName)).id,
+                    (await daemon.pluginsRegisterStep(registerStepParams(handler, step), environmentUrl, profileName, environmentUrl)).id,
             };
         }
         case 'updateStep': {
@@ -88,7 +88,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 confirmLabel: 'Update',
                 progress: 'Updating step...',
                 send: async ({ environmentUrl, profileName }): Promise<string> => {
-                    await daemon.pluginsUpdateStep(id, updateStepParams(changes), environmentUrl, profileName);
+                    await daemon.pluginsUpdateStep(id, updateStepParams(changes), environmentUrl, profileName, environmentUrl);
                     return id;
                 },
             };
@@ -100,7 +100,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 confirmLabel: 'Register',
                 progress: 'Registering image...',
                 send: async ({ environmentUrl, profileName }): Promise<string> =>
-                    (await daemon.pluginsRegisterImage(registerImageParams(stepId, image), environmentUrl, profileName)).id,
+                    (await daemon.pluginsRegisterImage(registerImageParams(stepId, image), environmentUrl, profileName, environmentUrl)).id,
             };
         }
         case 'updateImage': {
@@ -110,7 +110,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 confirmLabel: 'Update',
                 progress: 'Updating image...',
                 send: async ({ environmentUrl, profileName }): Promise<string> => {
-                    await daemon.pluginsUpdateImage(id, updateImageParams(changes), environmentUrl, profileName);
+                    await daemon.pluginsUpdateImage(id, updateImageParams(changes), environmentUrl, profileName, environmentUrl);
                     return id;
                 },
             };
@@ -122,7 +122,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 confirmLabel: 'Register',
                 progress: 'Registering assembly...',
                 send: async ({ environmentUrl, profileName }): Promise<string | { nodeId: string; notice: string }> => {
-                    const { id, unclassifiedTypeNames } = await daemon.pluginsRegisterNewAssembly(content, environmentUrl, profileName);
+                    const { id, unclassifiedTypeNames } = await daemon.pluginsRegisterNewAssembly(content, environmentUrl, profileName, environmentUrl);
                     return unclassifiedTypeNames.length === 0 ? id : { nodeId: id, notice: leftOut(fileName, unclassifiedTypeNames) };
                 },
             };
@@ -139,7 +139,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 progress: `Registering package ${registeredName}...`,
                 send: async ({ environmentUrl, profileName }): Promise<string | { nodeId: string; notice: string }> => {
                     const { id, pluginTypeCount, readBackProblem } =
-                        await daemon.pluginsRegisterNewPackage(content, solutionName, registeredName, environmentUrl, profileName);
+                        await daemon.pluginsRegisterNewPackage(content, solutionName, registeredName, environmentUrl, profileName, environmentUrl);
                     if (readBackProblem) {
                         return { nodeId: id, notice: `Package "${registeredName}" was created, but it could not be checked afterwards: ${writeFailure(readBackProblem)}` };
                     }
@@ -159,7 +159,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 confirmLabel: 'Upload',
                 progress: `Updating assembly ${name}...`,
                 send: async ({ environmentUrl, profileName }): Promise<string> =>
-                    (await daemon.pluginsRegisterAssembly({ id }, content, undefined, environmentUrl, profileName)).id,
+                    (await daemon.pluginsRegisterAssembly({ id }, content, undefined, environmentUrl, profileName, environmentUrl)).id,
             };
         }
         case 'updatePackageContent': {
@@ -170,7 +170,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 confirmLabel: 'Upload',
                 progress: `Updating package ${name}...`,
                 send: async ({ environmentUrl, profileName }): Promise<string> =>
-                    (await daemon.pluginsRegisterPackage({ id }, content, undefined, environmentUrl, profileName)).id,
+                    (await daemon.pluginsRegisterPackage({ id }, content, undefined, environmentUrl, profileName, environmentUrl)).id,
             };
         }
         case 'registerServiceEndpoint': {
@@ -181,7 +181,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 confirmLabel: 'Register',
                 progress: `Registering ${label}...`,
                 send: async ({ environmentUrl, profileName }): Promise<string> =>
-                    serviceEndpointNodeId((await daemon.serviceEndpointsRegister(params, environmentUrl, profileName)).id),
+                    serviceEndpointNodeId((await daemon.serviceEndpointsRegister(params, environmentUrl, profileName, environmentUrl)).id),
             };
         }
         case 'updateServiceEndpoint': {
@@ -193,7 +193,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 confirmLabel: 'Update',
                 progress: `Updating ${label}...`,
                 send: async ({ environmentUrl, profileName }): Promise<string> => {
-                    await daemon.serviceEndpointsUpdate(id, params, environmentUrl, profileName);
+                    await daemon.serviceEndpointsUpdate(id, params, environmentUrl, profileName, environmentUrl);
                     return serviceEndpointNodeId(id);
                 },
             };
