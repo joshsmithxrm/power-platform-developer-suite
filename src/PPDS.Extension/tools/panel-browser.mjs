@@ -107,6 +107,34 @@ function copyCli() {
 }
 
 /**
+ * Shows a panel's page in a browser page and carries the messages between it and the panel code.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {object} webview The panel from `createVsCode`'s `state.panels`.
+ */
+export async function showInPage(page, webview) {
+    await page.exposeFunction('__toHost', message => { webview.receive(message); });
+    await page.addInitScript(() => {
+        let saved;
+        window.acquireVsCodeApi = () => ({
+            postMessage: message => window.__toHost(JSON.parse(JSON.stringify(message))),
+            getState: () => saved,
+            setState: value => (saved = value),
+        });
+    });
+    webview.deliver = message => page.evaluate(
+        data => { window.dispatchEvent(new MessageEvent('message', { data, origin: window.origin })); }, JSON.parse(JSON.stringify(message)));
+    await page.route(PAGE, route => route.fulfill({ contentType: 'text/html', body: webview.webview.html }));
+    await page.route(`${FILES_ORIGIN}/**`, route => {
+        const file = path.join(EXTENSION, decodeURIComponent(new URL(route.request().url()).pathname));
+        return existsSync(file)
+            ? route.fulfill({ path: file, headers: { 'access-control-allow-origin': '*' } })
+            : route.fulfill({ status: 404 });
+    });
+    await page.goto(PAGE);
+}
+
+/**
  * Opens a panel against a live environment. Close it in a `finally`.
  *
  * @param {object} options
@@ -160,25 +188,7 @@ export async function openPanel({ panel: name, profile, environmentUrl, environm
         const host = showPanel(name, Panel, daemon, environmentUrl, environmentName);
         const webview = state.panels.at(-1);
         closers.push(() => webview.dispose());
-        await page.exposeFunction('__toHost', message => { webview.receive(message); });
-        await page.addInitScript(() => {
-            let saved;
-            window.acquireVsCodeApi = () => ({
-                postMessage: message => window.__toHost(JSON.parse(JSON.stringify(message))),
-                getState: () => saved,
-                setState: value => (saved = value),
-            });
-        });
-        webview.deliver = message => page.evaluate(
-            data => { window.dispatchEvent(new MessageEvent('message', { data, origin: window.origin })); }, JSON.parse(JSON.stringify(message)));
-        await page.route(PAGE, route => route.fulfill({ contentType: 'text/html', body: webview.webview.html }));
-        await page.route(`${FILES_ORIGIN}/**`, route => {
-            const file = path.join(EXTENSION, decodeURIComponent(new URL(route.request().url()).pathname));
-            return existsSync(file)
-                ? route.fulfill({ path: file, headers: { 'access-control-allow-origin': '*' } })
-                : route.fulfill({ status: 404 });
-        });
-        await page.goto(PAGE);
+        await showInPage(page, webview);
 
         const target = page.locator('#env-picker-name');
         try {

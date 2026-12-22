@@ -173,6 +173,30 @@ public class MetadataAuthoringRpcTests
             .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
     }
 
+    /// <summary>A choice is read by name: a number or a list of names is not one (#1947).</summary>
+    [Theory]
+    [InlineData("1")]
+    [InlineData("+1")]
+    [InlineData("Exception,All")]
+    public async Task ChoiceGivenAsNumberOrList_IsRefusedBeforeConnecting(string value)
+    {
+        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
+        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
+
+        var column = () => handler.MetadataCreateColumnAsync("MySolution", "account", "new_col", "New Column", "Description", value);
+        var level = () => handler.PluginTracesSetTraceLevelAsync(value);
+        var config = new Mock<PPDS.Cli.Services.Environment.IEnvironmentConfigService>(MockBehavior.Strict);
+        var configHandler = new RpcMethodHandler(mockPoolManager.Object,
+            new ServiceCollection().AddSingleton(config.Object).BuildServiceProvider());
+        var color = () => configHandler.EnvConfigSetAsync("https://a.invalid", color: value);
+        var method = () => handler.ProfilesCreateAsync(value);
+
+        (await column.Should().ThrowAsync<RpcException>()).Which.Message.Should().StartWith("Invalid column type");
+        (await level.Should().ThrowAsync<RpcException>()).Which.Message.Should().StartWith("Invalid trace level");
+        (await color.Should().ThrowAsync<RpcException>()).Which.Message.Should().StartWith("Invalid environment color");
+        (await method.Should().ThrowAsync<RpcException>()).Which.Message.Should().StartWith("Invalid auth method");
+    }
+
     [Fact]
     public async Task MetadataCreateColumn_InvalidColumnType_ThrowsRpcException()
     {

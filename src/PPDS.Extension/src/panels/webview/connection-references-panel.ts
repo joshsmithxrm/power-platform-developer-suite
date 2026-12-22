@@ -627,6 +627,18 @@ function renderAnalysis(result: ConnectionReferencesAnalyzeViewDto): void {
     statusText.textContent = 'Analysis complete';
 }
 
+// ── Environment change ──
+/** Drops everything the page holds of the previous environment. */
+function forgetEnvironment(): void {
+    table.forget();
+    searchFilter.forget();
+    expandedRows.clear();
+    rowDetails.clear();
+    currentEnvironmentId = null;
+    closeConnectionPicker();
+    solutionFilter.setSolutions([]);
+}
+
 // ── Message handling ──
 onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
     switch (msg.command) {
@@ -690,6 +702,7 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
             solutionFilter.setSelectedId(msg.selectedSolutionId);
             break;
         case 'loading':
+            if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading connection references...</div></div>';
             statusText.textContent = 'Loading...';
             break;

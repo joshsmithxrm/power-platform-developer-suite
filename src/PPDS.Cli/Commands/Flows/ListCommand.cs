@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
+using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
@@ -60,7 +61,7 @@ public static class ListCommand
             FlowState? state = null;
             if (!string.IsNullOrEmpty(stateStr))
             {
-                if (!Enum.TryParse<FlowState>(stateStr, ignoreCase: true, out var parsedState))
+                if (!EnumMemberName.TryParse<FlowState>(stateStr, out var parsedState))
                 {
                     writer.WriteError(new StructuredError(
                         ErrorCodes.Validation.InvalidValue,

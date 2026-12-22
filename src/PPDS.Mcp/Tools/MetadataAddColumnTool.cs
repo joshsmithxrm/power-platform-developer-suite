@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
+using PPDS.Auth.Profiles;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Cli.Services.Metadata.Authoring;
@@ -70,7 +71,7 @@ public sealed class MetadataAddColumnTool : McpToolBase
                 (nameof(displayName), displayName),
                 (nameof(type), type)).ConfigureAwait(false);
 
-            if (!Enum.TryParse<SchemaColumnType>(type, ignoreCase: true, out var columnType))
+            if (!EnumMemberName.TryParse<SchemaColumnType>(type, out var columnType))
             {
                 throw new ArgumentException(
                     $"Invalid column type '{type}'. Valid types: {string.Join(", ", Enum.GetNames<SchemaColumnType>())}",

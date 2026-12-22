@@ -48,9 +48,9 @@ internal static class OptionValueRules
     }
 
     /// <summary>
-    /// When the command line will not run because of parse errors and a value rule refuses a value given on it:
-    /// writes the refusals, then the other parse errors, to standard error and returns
-    /// <see cref="ExitCodes.InvalidArguments"/>. Otherwise returns null and the command line runs as usual.
+    /// When a value rule or one of the <see cref="CommandLineChecks"/> refuses something on the command line: writes the
+    /// refusals, then the other parse errors, to standard error and returns <see cref="ExitCodes.InvalidArguments"/>.
+    /// Otherwise, and when help, the version or completions were asked for, returns null and the command line runs as usual.
     /// </summary>
     /// <remarks>
     /// The rules are checked here as well as in their validators, because the command-line library does not run an
@@ -58,12 +58,14 @@ internal static class OptionValueRules
     /// </remarks>
     public static int? Refusal(ParseResult parseResult)
     {
-        if (parseResult.Action is not ParseErrorAction)
+        if (parseResult.Action is not ParseErrorAction &&
+            !ReferenceEquals(parseResult.Action, parseResult.CommandResult.Command.Action))
         {
             return null;
         }
 
-        var refusals = new List<string>();
+        var unknown = CommandLineChecks.FindUnknownOptions(parseResult);
+        var refusals = unknown.Problems.Select(problem => Sentence(problem) + NotRun).ToList();
         for (SymbolResult? result = parseResult.CommandResult; result is not null; result = result.Parent)
         {
             if (result is not CommandResult command)
@@ -83,10 +85,13 @@ internal static class OptionValueRules
                 {
                     refusals.AddRange(Messages(child, rule));
                 }
+
+                refusals.AddRange(CommandLineChecks.Problems(parseResult, child)
+                    .Select(problem => Sentence(problem) + NotRun));
             }
         }
 
-        if (refusals.Count == 0)
+        if (refusals.Count == 0 && unknown.Withheld.Count == 0)
         {
             return null;
         }
@@ -96,7 +101,9 @@ internal static class OptionValueRules
             Console.Error.WriteLine($"Error: {message}");
         }
 
-        foreach (var error in parseResult.Errors.Where(e => !refusals.Contains(e.Message)))
+        foreach (var error in parseResult.Errors.Where(e => !refusals.Contains(e.Message) &&
+            !refusals.Contains(Sentence(e.Message) + NotRun) &&
+            !unknown.Withheld.Any(text => e.Message.Contains($"'{text}'", StringComparison.Ordinal))))
         {
             Console.Error.WriteLine($"Error: {error.Message}");
         }
@@ -126,6 +133,10 @@ internal static class OptionValueRules
         return builder.Append('\'').ToString();
     }
 
+    private const string NotRun = " The command action did not run.";
+
+    private static string Sentence(string message) => message.TrimEnd().TrimEnd('.') + ".";
+
     private static void AddErrors(SymbolResult result, Rule rule)
     {
         foreach (var message in Messages(result, rule))
@@ -146,7 +157,7 @@ internal static class OptionValueRules
             var problem = rule.Problem(token.Value);
             if (problem != null)
             {
-                yield return $"{rule.Name}: {problem}. The command action did not run.";
+                yield return $"{rule.Name}: {problem}.{NotRun}";
             }
         }
     }

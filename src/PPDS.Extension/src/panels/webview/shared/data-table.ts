@@ -108,6 +108,18 @@ export class DataTable<T> {
         return this.items;
     }
 
+    /** Drops the rows and the selection and draws nothing: the page shows its own loading state. */
+    forget(): void {
+        this.items = [];
+        this.sortedItems = [];
+        this.selectedId = null;
+        this.selectionManager?.dispose();
+        this.selectionManager = null;
+        this.scrollContainer = null;
+        this.spacer = null;
+        this.tbody = null;
+    }
+
     clearSelection(): void {
         this.selectedId = null;
         this.opts.container
