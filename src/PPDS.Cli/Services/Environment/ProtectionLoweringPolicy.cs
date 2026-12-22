@@ -46,7 +46,7 @@ public sealed record ProtectionChangeAssessment(
             ? $"Saving configuration for '{EnvironmentUrl}'"
             : $"Changing the type of '{EnvironmentUrl}' from {CurrentType?.ToString() ?? "(none)"} to {NewType?.ToString() ?? "(none)"}";
         var lowering = Lowering is null ? "nothing" : Lowering.Describe();
-        var text = $"{change} lowers write protection from {lowering} for forms, views, flows, apps, api request and SQL DML.";
+        var text = $"{change} lowers write protection from {lowering} for every command and extension action that writes to Dataverse.";
         return DiscoveredTypeWarning is null ? text : $"{text} {DiscoveredTypeWarning}";
     }
 }
