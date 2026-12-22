@@ -326,8 +326,9 @@ public sealed class ImportOutputManagerTests : IDisposable
         {
             Schema = new MigrationSchema
             {
-                Entities = new[] { new EntitySchema { LogicalName = "account", DisablePlugins = true, ObjectTypeCode = 1 } }
-            }
+                Entities = new[] { new EntitySchema { LogicalName = "account", DisablePlugins = false, ObjectTypeCode = 1 } }
+            },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { ["account"] = Array.Empty<Entity>() }
         };
         await using var output = new ImportOutputManager(Report);
         if (loggedSetup) output.LogProgress("configured");

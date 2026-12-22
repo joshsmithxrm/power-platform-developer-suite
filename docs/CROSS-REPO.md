@@ -1,10 +1,10 @@
 # Cross-Repo Conventions
 
 Edit the [website](../website/README.md) and [skills](../skills/CONTRIBUTING.md)
-on `develop` here. Include related changes in the same product pull request.
+on `main` here. Include related changes in the same product pull request.
 Keep engineering guides in `docs/`. The old site and marketplace repositories
 are frozen for retirement. Keep changes and release preparation here. Merging
-into `develop` publishes neither package.
+into `main` publishes neither package.
 
 | Repository | Purpose | Consumes from the main repo |
 |------------|---------|-----------------------------|

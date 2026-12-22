@@ -9,10 +9,25 @@ export type WebResourceContentMode =
     | 'local-pending';  // Stored pending save content (for conflict diff)
 
 export interface ParsedWebResourceUri {
+    /**
+     * The document key in the first path segment: an opaque key, never read as an environment id.
+     * Documents opened by the provider use `webResourceDocumentKey` (environment id and profile).
+     */
     environmentId: string;
     webResourceId: string;
     filename: string;
     mode: WebResourceContentMode;
+}
+
+/**
+ * The first path segment of a document opened from a Web Resources panel: the environment id
+ * and the panel's profile selector, so two panels on one environment under different profiles
+ * address different documents (#1727). `~` cannot occur in an environment id, and the profile
+ * part is percent-encoded with `~` escaped, so it can occur only as the separator. An address
+ * without it (from before this format) matches no registration and is refused.
+ */
+export function webResourceDocumentKey(environmentId: string, profileName: string | undefined): string {
+    return `${environmentId}~${encodeURIComponent(profileName ?? '').replace(/~/g, '%7E')}`;
 }
 
 export function createWebResourceUri(

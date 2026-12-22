@@ -17,6 +17,13 @@ public sealed record SqlQueryRequest
     public int? TopOverride { get; init; }
 
     /// <summary>
+    /// True when <see cref="TopOverride"/> is a caller's default rather than a number the user asked for. On the
+    /// Dataverse SQL (TDS) endpoint a default gives way to a limit the statement sets itself (TOP, or OFFSET with
+    /// FETCH); a number the user asked for always applies.
+    /// </summary>
+    public bool TopIsDefault { get; init; }
+
+    /// <summary>
     /// Page number for pagination (1-based).
     /// </summary>
     public int? PageNumber { get; init; }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -97,10 +98,17 @@ namespace PPDS.Migration.Formats
                 : root.Element("entities") ?? throw new InvalidOperationException("Schema XML has no <entities> element");
 
             var entities = new List<EntitySchema>();
+            // Match MigrationSchema.GetEntity so a later "skip" cannot be hidden by the first definition.
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var entityElement in entitiesElement.Elements("entity"))
             {
                 var entity = ParseEntity(entityElement);
+                if (!names.Add(entity.LogicalName))
+                {
+                    throw SchemaAttributeException.DuplicateTable(entity.LogicalName);
+                }
+
                 entities.Add(entity);
             }
 

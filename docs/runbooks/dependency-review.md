@@ -6,15 +6,14 @@ It cannot approve a change. If the proposed group conflicts with the policy, ret
 checks and hold the proposal for maintainer review. Record the discrepancy.
 Keep the policy unchanged during triage.
 
-Routine version updates run weekly on Monday and target `develop` once the configuration
-reaches `main`. Security updates target `main`. NuGet groups packages from the same
+Routine version updates run weekly on Monday. NuGet groups packages from the same
 release family, including the MSAL pair. Test tooling shares minor and patch PRs;
 unrelated majors get individual PRs.
 
 ## Check the release and branch first
 
 Stop routine triage during a release, including while a `release/*` branch
-exists or release tags are being pushed. Stop if `main` or the intended integration branch is red.
+exists or release tags are being pushed. Stop if `main` is red.
 Record the hold. If a merge breaks the branch, restore verified health before taking another change.
 
 Work through one proposal at a time. Keep the input list together with
@@ -82,7 +81,7 @@ A failed check or conflict stops that proposal. Do not retry during triage. Hand
 separately authorized recovery under the merge policy outside triage.
 A new head, including an automatic rebase, needs fresh review and checks. Wait for code scanning,
 resolve every review thread and [check the pull request's alerts](../../.github/CODE_SCANNING.md#codeql-configuration).
-The CodeQL check is neutral on `develop` and does not show them. Use the approved
+The CodeQL check is neutral on pull requests and does not show them. Use the approved
 squash procedure with the reviewed head pinned. Do not enable auto-merge for this procedure.
 
 Record the PR, group, reason, review verdict, reviewed head, checks,

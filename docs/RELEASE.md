@@ -216,8 +216,7 @@ Measure first-pass success, duplicate gate runs per source head, queue time and
 failed-job retry latency from actual workflow records; do not infer improvement
 from a green aggregate badge or from test counts alone.
 
-The pull request to `main` runs Full verification. To run it separately, dispatch it on a branch or tag that points at
-the release commit; this works once `full-verification.yml` is on `main`. Verify the resolved SHA and the native and VSIX results.
+Pull requests do not run Full verification. Dispatch it on a branch or tag that points at the release commit. Verify the resolved SHA and the native and VSIX results.
 A reused artifact keeps its original compiled Git/MinVer identity.
 
 ## Release Scope Analysis

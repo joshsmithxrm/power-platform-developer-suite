@@ -123,6 +123,40 @@ public class RelationshipProcessorTests
 
     #endregion
 
+    [Fact]
+    public async Task MixedTargets_SendOnlyConfirmedLinksAndAccountForEveryMissingEndpoint()
+    {
+        var source = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        var skipped = Guid.NewGuid();
+        var context = CreateContext(new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+        {
+            ["account"] = new[] { new ManyToManyRelationshipData
+            {
+                SourceId = source, SourceEntityName = "account", TargetEntityName = "contact",
+                RelationshipName = "account_contact", TargetIds = new List<Guid> { skipped, target, Guid.NewGuid() }
+            } }
+        });
+        context.IdMappings.AddMapping("account", source, source);
+        context.IdMappings.AddMapping("contact", target, target);
+        context.IdMappings.AddMapping("contact", skipped, skipped);
+        context.WrittenRecords = new WrittenRecordSet();
+        var success = new PPDS.Dataverse.BulkOperations.BulkOperationResult { SuccessCount = 1 };
+        context.WrittenRecords.MarkWritten("account", new[] { new Entity("account", source) }, success);
+        context.WrittenRecords.MarkWritten("contact", new[] { new Entity("contact", target) }, success);
+        _client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is AssociateRequest)))
+            .ReturnsAsync(new OrganizationResponse());
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        result.SuccessCount.Should().Be(1);
+        result.NotAttemptedCount.Should().Be(2);
+        result.FailureCount.Should().Be(0);
+        context.Warnings.GetWarnings().Count(w => w.Code == ImportWarningCodes.ReferencesNotSent).Should().Be(2);
+        var link = Assert.Single(_client.Invocations.SelectMany(i => i.Arguments).OfType<AssociateRequest>());
+        Assert.Single(link.RelatedEntities).Id.Should().Be(target);
+    }
+
     #region ProcessAsync — role entity special case
 
     [Fact]
@@ -158,7 +192,7 @@ public class RelationshipProcessorTests
         var roleEntity = new Entity("role", roleId);
         roleEntity["name"] = "System Administrator";
         var entityCollection = new EntityCollection(new List<Entity> { roleEntity });
-        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()))
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(entityCollection);
 
         // Setup: Associate succeeds
@@ -171,7 +205,7 @@ public class RelationshipProcessorTests
         // Assert
         result.Success.Should().BeTrue();
         result.SuccessCount.Should().Be(1);
-        _client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()), Times.AtLeastOnce);
+        _client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -205,12 +239,9 @@ public class RelationshipProcessorTests
             },
             idMappings: idMappings);
         context.Warnings = warnings;
-
-        // LookupRoleByIdAsync runs a FetchExpression against the role table. Return
-        // an empty collection for role lookups (role not in target) but fall through
-        // for the metadata RetrieveAllEntitiesRequest set up by SetupEmptyMetadataResponse.
-        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()))
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
+
 
         // Act
         await _sut.ProcessAsync(context, CancellationToken.None);

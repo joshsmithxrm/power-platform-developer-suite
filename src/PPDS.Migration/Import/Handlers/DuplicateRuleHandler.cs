@@ -53,8 +53,10 @@ namespace PPDS.Migration.Import.Handlers
             var rules = context.IdMappings.GetMappingsForEntity("duplicaterule");
             if (rules == null || rules.Count == 0) return;
 
-            foreach (var (_, targetId) in rules)
+            foreach (var (sourceId, targetId) in rules)
             {
+                if (!context.TryGetWrittenId(entityLogicalName, sourceId, out var confirmedId) || confirmedId != targetId)
+                    continue;
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {

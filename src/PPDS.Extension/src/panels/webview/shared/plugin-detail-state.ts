@@ -1,117 +1,57 @@
 /**
- * Which detail the Plugins panel's detail pane (and its Update action) holds.
+ * Which record the Plugins panel's detail pane (and its Update action) holds.
  *
- * The host stamps every detail it sends with the tree node it belongs to and a sequence number
- * taken when the read started. The webview keeps a detail only when it is for the node selected now
- * and was read later than the detail it already holds, so a late response (an earlier detail load,
- * or an update's read-back) never replaces a newer selection's detail, and a read that started
- * before a save never replaces the record read back after it.
+ * The host stamps every record it sends with the tree node it belongs to and a sequence number taken
+ * when the read started, and every finished write with one taken when the write ended. The webview
+ * keeps a record only when it is for the node selected now, was read later than the one it already
+ * holds, and was read after the last write ended. So a late response never replaces a newer
+ * selection's record, and a read that started before a save never replaces, or is edited instead of,
+ * the saved record.
  *
  * The webview and the tests both call these functions.
  */
-import { serviceEndpointEditTarget } from './service-endpoint-form.js';
-import type { PluginDetailTarget } from './message-types.js';
+import type { EditableRecord, PluginRecord, RecordRead } from './plugin-messages.js';
+import { serviceEndpointForm } from './service-endpoint-form.js';
 
 export interface PluginDetailState {
-    /** Tree node id the held detail belongs to. */
-    readonly nodeId: string | null;
-    readonly target: PluginDetailTarget | null;
-    readonly detail: Record<string, unknown> | null;
-    /** Sequence number of the held detail's read (0: none). */
-    readonly seq: number;
-    /** Earliest allowed read per edited endpoint; Infinity while the write is in progress. */
-    readonly readFloor?: ReadonlyMap<string, number>;
+    readonly held: RecordRead | null;
+    /** A read that started before this is out of date: a write has ended since. */
+    readonly readFloor: number;
 }
 
-export const EMPTY_DETAIL_STATE: PluginDetailState = { nodeId: null, target: null, detail: null, seq: 0 };
+export const EMPTY_DETAIL_STATE: PluginDetailState = { held: null, readFloor: 0 };
 
-export interface PluginSelection {
-    selectedNodeId: string | null;
-    detailState: PluginDetailState;
-}
-
-export function clearDetailSelection(selection: PluginSelection): void {
-    selection.selectedNodeId = null;
-    selection.detailState = EMPTY_DETAIL_STATE;
-}
-
-/** Disable editing until the endpoint has been read after the write settles. */
-export function endpointEditPosted(state: PluginDetailState, nodeId: string): PluginDetailState {
-    const readFloor = new Map(state.readFloor).set(nodeId, Infinity);
-    return state.nodeId === nodeId
-        ? { ...EMPTY_DETAIL_STATE, seq: state.seq, readFloor }
-        : { ...state, readFloor };
-}
-
-/**
- * The write settled at `seq`. A record of that endpoint read before then is dropped too: a panel reload
- * during the write clears the floor, so an old read can have been accepted since.
- */
-export function endpointWriteFinished(state: PluginDetailState, nodeId: string, seq: number): PluginDetailState {
-    const readFloor = new Map(state.readFloor).set(nodeId, seq);
-    return state.nodeId === nodeId && state.seq < seq
-        ? { ...EMPTY_DETAIL_STATE, seq: state.seq, readFloor }
-        : { ...state, readFloor };
-}
-
-export function recoverEndpointUpdate(selection: PluginSelection, error: { nodeId: string; seq: number; retry: boolean }) {
-    if (!error.retry) return undefined;
-    selection.detailState = endpointWriteFinished(selection.detailState, error.nodeId, error.seq);
-    if (selection.selectedNodeId === error.nodeId) {
-        return { command: 'selectNode', nodeId: error.nodeId, nodeType: 'serviceEndpoint' } as const;
-    }
-    return undefined;
-}
-
-export interface DetailMessage {
-    target: PluginDetailTarget;
-    detail: Record<string, unknown>;
-    nodeId?: string;
-    seq?: number;
-}
-
-/**
- * The state after a detailLoaded message, or undefined when the message must be ignored:
- * it is for a node other than the one selected now, or it was read before the held detail.
- */
+/** The state after a detailLoaded message, or undefined when the message must be ignored. */
 export function receiveDetail(
-    state: PluginDetailState,
-    selectedNodeId: string | null,
-    message: DetailMessage,
+    state: PluginDetailState, selectedNodeId: string | null, read: RecordRead,
 ): PluginDetailState | undefined {
-    if (message.nodeId !== undefined && message.nodeId !== selectedNodeId) return undefined;
-    const nodeId = message.nodeId ?? selectedNodeId;
-    const floor = nodeId === null ? undefined : state.readFloor?.get(nodeId);
-    if (floor !== undefined && (message.seq ?? 0) < floor) return undefined;
-    if (message.seq !== undefined && message.seq <= state.seq) return undefined;
-    const readFloor = new Map(state.readFloor);
-    if (nodeId !== null) readFloor.delete(nodeId);
-    return {
-        nodeId,
-        readFloor,
-        detail: message.detail,
-        target: message.target,
-        seq: message.seq ?? state.seq,
-    };
+    if (read.nodeId !== selectedNodeId || read.seq < state.readFloor) return undefined;
+    if (state.held && read.seq <= state.held.seq) return undefined;
+    return { ...state, held: read };
 }
 
-/** The detail an edit form may open from: only the one held for the node selected now. */
-export function detailForSelection(
-    state: PluginDetailState,
-    selectedNodeId: string | null,
-): Record<string, unknown> | undefined {
-    return state.nodeId !== null && state.nodeId === selectedNodeId && state.detail ? state.detail : undefined;
+/** A write ended at `settledSeq`: a record read before then is dropped, and any still on its way is refused. */
+export function writeSettled(state: PluginDetailState, settledSeq: number): PluginDetailState {
+    const readFloor = Math.max(state.readFloor, settledSeq);
+    return { held: state.held && state.held.seq >= readFloor ? state.held : null, readFloor };
 }
 
-/**
- * What the detail pane's Update action opens when clicked: the edit form for the selected service
- * endpoint, prefilled from the detail held for it now (after a save, the record read back).
- */
-export function serviceEndpointEditSource(
-    state: PluginDetailState,
-    selectedNodeId: string | null,
-): { detail: Record<string, unknown>; readTarget: PluginDetailTarget; target: NonNullable<ReturnType<typeof serviceEndpointEditTarget>> } | undefined {
-    const detail = detailForSelection(state, selectedNodeId);
-    const target = serviceEndpointEditTarget(detail);
-    return detail && target && state.target ? { detail, target, readTarget: state.target } : undefined;
+/** The record as one the panel has an edit form for, or undefined: a locked managed record, or no form. */
+export function editableRecord(record: PluginRecord): EditableRecord | undefined {
+    switch (record.kind) {
+        case 'step':
+        case 'image':
+            return record.detail.isManaged && !record.detail.isCustomizable ? undefined : record;
+        case 'serviceEndpoint':
+            return serviceEndpointForm(record.detail) ? record : undefined;
+        case 'other':
+            return undefined;
+    }
+}
+
+/** What the detail pane's Update action opens when clicked: the record held for the node selected now. */
+export function editSource(state: PluginDetailState, selectedNodeId: string | null): RecordRead<EditableRecord> | undefined {
+    if (!state.held || state.held.nodeId !== selectedNodeId) return undefined;
+    const record = editableRecord(state.held.record);
+    return record && { ...state.held, record };
 }
