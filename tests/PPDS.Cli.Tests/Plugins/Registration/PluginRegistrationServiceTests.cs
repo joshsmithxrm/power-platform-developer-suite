@@ -2747,6 +2747,50 @@ public class PluginRegistrationServiceTests
             Times.Once);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnregisterPackageAsync_WithoutForce_RefusesOnlyWhenAStepIsRegistered(bool hasStep)
+    {
+        var package = new PluginPackage { Id = Guid.NewGuid(), Name = "TestPackage", UniqueName = "TestPackage", Version = "1.0.0" };
+        package[PluginPackage.Fields.IsManaged] = false;
+        var assembly = new PluginAssembly { Id = Guid.NewGuid(), Name = "TestAssembly", Version = "1.0.0.0", IsolationMode = pluginassembly_isolationmode.Sandbox };
+        assembly[PluginAssembly.Fields.IsManaged] = false;
+        assembly[PluginAssembly.Fields.IsHidden] = new BooleanManagedProperty(false);
+        var type = new PluginType { Id = Guid.NewGuid(), TypeName = "Test.Plugin", FriendlyName = "Test.Plugin" };
+        type[PluginType.Fields.IsManaged] = false;
+        var step = new SdkMessageProcessingStep { Id = Guid.NewGuid(), Name = "Test step" };
+        _mockPooledClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) => ((QueryExpression)query).EntityName switch
+            {
+                PluginPackage.EntityLogicalName => new EntityCollection([package]),
+                PluginAssembly.EntityLogicalName => new EntityCollection([assembly]),
+                PluginType.EntityLogicalName => new EntityCollection([type]),
+                SdkMessageProcessingStep.EntityLogicalName when hasStep => new EntityCollection([step]),
+                _ => new EntityCollection()
+            });
+        var deleted = new List<string>();
+        _mockPooledClient
+            .Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, CancellationToken>((entity, _, _) => deleted.Add(entity))
+            .Returns(Task.CompletedTask);
+
+        if (hasStep)
+        {
+            var ex = await Assert.ThrowsAsync<UnregisterException>(() => _sut.UnregisterPackageAsync(package.Id));
+            Assert.Equal(ErrorCodes.Plugin.HasChildren, ex.ErrorCode);
+            Assert.Equal((1, 1, 1), (ex.AssemblyCount, ex.TypeCount, ex.StepCount));
+            Assert.Empty(deleted);
+        }
+        else
+        {
+            var result = await _sut.UnregisterPackageAsync(package.Id);
+            Assert.Equal((1, 1, 1), (result.PackagesDeleted, result.AssembliesDeleted, result.TypesDeleted));
+            Assert.Equal([PluginType.EntityLogicalName, PluginPackage.EntityLogicalName], deleted);
+        }
+    }
+
     [Fact]
     public async Task UnregisterPackageAsync_ThrowsUnregisterException_WhenNotFound()
     {

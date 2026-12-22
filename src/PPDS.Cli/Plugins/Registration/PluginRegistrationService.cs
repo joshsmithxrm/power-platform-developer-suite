@@ -2719,7 +2719,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     }
 
     /// <summary>
-    /// Unregisters a plugin package and optionally all its assemblies, types, steps, and images.
+    /// Unregisters a plugin package with its assemblies and types, and optionally their steps and images.
     /// </summary>
     public async Task<UnregisterResult> UnregisterPackageAsync(Guid packageId, bool force = false, CancellationToken cancellationToken = default)
     {
@@ -2735,14 +2735,31 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         // Get assemblies
         var assemblies = await ListAssembliesForPackageAsync(packageId, cancellationToken);
 
-        if (assemblies.Count > 0 && !force)
+        // A package always brings its assemblies and their types, so only steps, which someone added, stop it.
+        if (!force)
         {
-            throw new UnregisterException(
-                $"Cannot unregister package: {package.Name}. Package has {assemblies.Count} assembly(ies). Use --force to cascade delete all children.",
-                package.Name,
-                "Package",
-                ErrorCodes.Plugin.HasChildren,
-                assemblyCount: assemblies.Count);
+            var typeCount = 0;
+            var stepCount = 0;
+            foreach (var assembly in assemblies)
+            {
+                foreach (var type in await ListTypesForAssemblyAsync(assembly.Id, cancellationToken))
+                {
+                    typeCount++;
+                    stepCount += (await ListStepsForTypeAsync(type.Id, options: null, cancellationToken)).Count;
+                }
+            }
+
+            if (stepCount > 0)
+            {
+                throw new UnregisterException(
+                    $"Cannot unregister package: {package.Name}. Package has {assemblies.Count} assembly(ies) with {typeCount} plugin type(s) and {stepCount} active step(s). Use --force to cascade delete all children.",
+                    package.Name,
+                    "Package",
+                    ErrorCodes.Plugin.HasChildren,
+                    assemblyCount: assemblies.Count,
+                    typeCount: typeCount,
+                    stepCount: stepCount);
+            }
         }
 
         var result = new UnregisterResult

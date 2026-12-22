@@ -53,6 +53,7 @@ const PANEL_ENV = 'https://panel-env.crm.dynamics.com';
 const OTHER_ENV = 'https://other-env.crm.dynamics.com';
 const STEP_ID = '11111111-1111-1111-1111-111111111111';
 const ASM_ID = '22222222-2222-2222-2222-222222222222';
+const PKG_ID = '55555555-5555-5555-5555-555555555555';
 const SE_ID = '33333333-3333-3333-3333-333333333333';
 const API_ID = '44444444-4444-4444-4444-444444444444';
 
@@ -191,6 +192,17 @@ describe('plugin tree context-menu commands', () => {
         expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('step', STEP_ID, false, PANEL_ENV, 'panel-profile');
     });
 
+    it('Unregister on a package says what goes with it, and never cascades to steps', async () => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: PKG_ID, nodeType: 'package', nodeName: 'Contoso' });
+
+        expect(lastQuestion()).toContain('Unregister package "Contoso" with its assemblies and their plug-in types? This cannot be undone.');
+        expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('package', PKG_ID, false, PANEL_ENV, 'panel-profile');
+    });
+
     it('Unregister on an assembly says its plug-in types go with it, never cascades, and removes the node', async () => {
         const daemon = fakeDaemon();
         const panel = openPanel(daemon);
@@ -240,6 +252,7 @@ describe('plugin tree context-menu commands', () => {
 
     it.each([
         ['step', STEP_ID, 'Plugin.HasChildren', 'step "S": it has images. Unregister those images first.'],
+        ['package', PKG_ID, 'Plugin.HasChildren', 'package "S": steps are registered on its plug-in types. Unregister those steps first.'],
         ['assembly', ASM_ID, 'Plugin.HasChildren', 'assembly "S": steps are registered on its plug-in types. Unregister those steps first.'],
         ['serviceEndpoint', `serviceendpoint:${SE_ID}`, 'ServiceEndpoint.HasDependents', 'service endpoint "S": steps are registered on it. Unregister those steps first.'],
         ['customApi', `customapi:${API_ID}`, 'CustomApi.HasDependents', 'custom API "S": it has request parameters or response properties, which the panel does not delete with it.'],
@@ -273,7 +286,6 @@ describe('plugin tree context-menu commands', () => {
         });
     });
 
-    const PKG_ID = '55555555-5555-5555-5555-555555555555';
     const packageOwned = `Cannot unregister assembly: Contoso.Plugins. Assembly is owned by plugin package ${PKG_ID}. `
         + `Unregister the owning package instead: ppds plugins unregister package ${PKG_ID} --force.`;
 

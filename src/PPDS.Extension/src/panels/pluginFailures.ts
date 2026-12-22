@@ -5,7 +5,7 @@ const HAS_CHILDREN_CODES = new Set(['Plugin.HasChildren', 'ServiceEndpoint.HasDe
 
 /** The panel's wording for that refusal, by node type: the daemon's own message tells CLI users to use --force. */
 const HAS_CHILDREN_REASONS: Readonly<Record<string, string>> = {
-    package: 'it still contains plug-in assemblies, which the panel does not delete with it.',
+    package: 'steps are registered on its plug-in types. Unregister those steps first.',
     assembly: 'steps are registered on its plug-in types. Unregister those steps first.',
     type: 'steps are registered on it. Unregister those steps first.',
     step: 'it has images. Unregister those images first.',
