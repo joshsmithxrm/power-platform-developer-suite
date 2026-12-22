@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace PPDS.Migration.Progress
 {
@@ -26,6 +27,13 @@ namespace PPDS.Migration.Progress
         private const int MaxErrorsToDisplay = 10;
         private const int MaxSuggestionsToDisplay = 3;
         private const int OverallProgressIntervalSeconds = 10;
+
+        private static readonly Regex FullId = new(
+            @"(?<![0-9a-fA-F])([0-9a-fA-F]{8})(?:(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{24})(?![0-9a-fA-F])",
+            RegexOptions.CultureInvariant);
+
+        // Console output is copied into tickets. The error report keeps the full ids.
+        private static string ShortenIds(string message) => FullId.Replace(message, "$1...");
 
         private string? _lastEntity;
         private int _lastProgress;
@@ -105,9 +113,8 @@ namespace PPDS.Migration.Progress
                                 var idPrefix = error.RecordId.HasValue
                                     ? $"[{error.RecordId.Value.ToString("D")[..8]}...] "
                                     : "";
-                                var shortMessage = error.Message.Length > 80
-                                    ? error.Message[..77] + "..."
-                                    : error.Message;
+                                var message = ShortenIds(error.Message);
+                                var shortMessage = message.Length > 80 ? message[..77] + "..." : message;
                                 Console.Error.WriteLine($"        {idPrefix}{shortMessage}");
                             }
                             Console.ResetColor();
@@ -205,6 +212,10 @@ namespace PPDS.Migration.Progress
                 Console.Error.WriteLine($"    Links: {result.M2MCount ?? 0:N0} confirmed, {result.RelationshipsFailed ?? 0:N0} failed, {result.RelationshipsSkipped ?? 0:N0} skipped");
             var filtered = result.FilteredRecordCount.GetValueOrDefault();
             if (filtered > 0) Console.Error.WriteLine($"    Filtered rows: {filtered:N0}");
+            if (result.EmptyTables.Count > 0)
+                Console.Error.WriteLine($"    Tables with no records: {string.Join(", ", result.EmptyTables)}");
+            if (result.SkippedTables.Count > 0)
+                Console.Error.WriteLine($"    Tables marked skip: {string.Join(", ", result.SkippedTables)}");
             var skippedCount = result.SkippedRecordCount.GetValueOrDefault();
             var notAttempted = result.NotAttemptedCount.GetValueOrDefault();
             var unconfirmed = result.UnconfirmedCount;
@@ -232,6 +243,11 @@ namespace PPDS.Migration.Progress
             if (unconfirmed > 0)
             {
                 Console.Error.WriteLine($"    {unconfirmed:N0} write(s) unconfirmed. Verify the target before retrying.");
+            }
+
+            if (result.RecordsIncomplete.GetValueOrDefault() > 0)
+            {
+                Console.Error.WriteLine($"    {result.RecordsIncomplete:N0} imported record(s) incomplete: a deferred lookup, file upload, state change or duplicate rule publication failed");
             }
 
             if (result.UnresolvedLookupFailures.GetValueOrDefault() > 0)
@@ -274,12 +290,19 @@ namespace PPDS.Migration.Progress
                     Console.Error.WriteLine("Failures by entity:");
                     foreach (var group in byEntity)
                     {
-                        Console.Error.WriteLine($"  {group.Key}: {group.Count():N0} failed");
+                        var records = FailedRecordCount.Of(group);
+                        var parts = new List<string>();
+                        if (records.Failed > 0) parts.Add($"{records.Failed:N0} failed");
+                        if (records.Incomplete > 0) parts.Add($"{records.Incomplete:N0} incomplete");
+                        if (parts.Count == 0) parts.Add($"{group.Count():N0} error(s) for the whole table");
+                        Console.Error.WriteLine($"  {group.Key}: {string.Join(", ", parts)}");
                         // Show sample RecordIds if available
                         var sampleIds = group
                             .Where(e => e.RecordId.HasValue)
+                            .Select(e => e.RecordId!.Value)
+                            .Distinct()
                             .Take(3)
-                            .Select(e => e.RecordId!.Value.ToString("D")[..8] + "...");
+                            .Select(id => id.ToString("D")[..8] + "...");
                         if (sampleIds.Any())
                         {
                             Console.ForegroundColor = ConsoleColor.DarkGray;
@@ -329,7 +352,7 @@ namespace PPDS.Migration.Progress
                         {
                             var entity = !string.IsNullOrEmpty(error.EntityLogicalName) ? $"{error.EntityLogicalName}: " : "";
                             var index = error.RecordIndex.HasValue ? $"[{error.RecordIndex}] " : "";
-                            Console.Error.WriteLine($"  - {entity}{index}{error.Message}");
+                            Console.Error.WriteLine($"  - {entity}{index}{ShortenIds(error.Message)}");
                         }
 
                         if (result.Errors.Count > MaxErrorsToDisplay)
@@ -345,7 +368,7 @@ namespace PPDS.Migration.Progress
                     {
                         var entity = !string.IsNullOrEmpty(error.EntityLogicalName) ? $"{error.EntityLogicalName}: " : "";
                         var index = error.RecordIndex.HasValue ? $"[{error.RecordIndex}] " : "";
-                        Console.Error.WriteLine($"  - {entity}{index}{error.Message}");
+                        Console.Error.WriteLine($"  - {entity}{index}{ShortenIds(error.Message)}");
                     }
 
                     if (result.Errors.Count > MaxErrorsToDisplay)
@@ -521,7 +544,8 @@ namespace PPDS.Migration.Progress
         {
             Console.ForegroundColor = ConsoleColor.Red;
             Console.Error.WriteLine();
-            Console.Error.WriteLine($"ERROR: {exception.Message}");
+            // An import error quotes Dataverse. Other errors can hold an id that the reader has to use.
+            Console.Error.WriteLine($"ERROR: {(exception is ImportFailureException ? ShortenIds(exception.Message) : exception.Message)}");
             if (!string.IsNullOrEmpty(context))
             {
                 Console.Error.WriteLine($"Context: {context}");

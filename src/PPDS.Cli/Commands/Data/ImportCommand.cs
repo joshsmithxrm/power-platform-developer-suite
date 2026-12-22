@@ -357,8 +357,10 @@ public static class ImportCommand
                 failures += $"Failed entity writes: {entityFailures}. ";
             else if (Result?.EntityResults.Count > 0)
                 failures += "Failed entity writes: 0 among completed entities. ";
+            if (Result is { RecordsIncomplete: > 0 })
+                failures += $"Imported records that missed a later step: {Result.RecordsIncomplete}. ";
             if (Result is { RelationshipsFailed: > 0 })
-                failures += $"Failed association operations: {Result.RelationshipsFailed}. ";
+                failures += $"Association targets reported failed: {Result.RelationshipsFailed}. ";
             if (Result is { UnresolvedLookupFailures: > 0 })
                 failures += $"Records that failed due to unresolved lookups: {Result.UnresolvedLookupFailures}. ";
             if (Result is { UnresolvedLookupsSkipped: > 0 })
@@ -402,14 +404,19 @@ public static class ImportCommand
         }
     }
 
+    // A connection or request that times out can surface as a cancellation that nobody asked for.
+    internal static TimeoutException EndedWithoutAnswer() =>
+        new("A connection or request to Dataverse ended without an answer, usually because it timed out.");
+
     internal static void ReportCancellation(IProgressReporter progress, bool reportsRequested, string cleanup = "",
-        string outcome = "")
+        string outcome = "", bool byUser = true)
     {
-        var context = reportsRequested
-            ? "Import cancelled by user. Reports may be incomplete and writes may have committed. " +
+        var reason = byUser ? "Import cancelled by user. " : "Import stopped, not by the user. ";
+        var context = reason + (reportsRequested
+            ? "Reports may be incomplete and writes may have committed. " +
               "Check the target before retrying with a fresh report name."
-            : "Import cancelled by user. Some writes may have committed. Check the target before retrying.";
-        progress.Error(new OperationCanceledException(), outcome + context + cleanup);
+            : "Some writes may have committed. Check the target before retrying.");
+        progress.Error(byUser ? new OperationCanceledException() : EndedWithoutAnswer(), outcome + context + cleanup);
     }
 
     private static async Task<int> ExecuteAsync(
@@ -605,7 +612,8 @@ public static class ImportCommand
             if (failure is OperationCanceledException)
             {
                 ReportCancellation(progressReporter, errorReport != null, cleanup,
-                    reports.Result == null ? "" : reports.DescribeOutcome(cancelled: true));
+                    reports.Result == null ? "" : reports.DescribeOutcome(cancelled: true),
+                    byUser: cancellationToken.IsCancellationRequested);
             }
             else if (failure is SchemaMismatchException && outputFormat != OutputFormat.Json)
             {

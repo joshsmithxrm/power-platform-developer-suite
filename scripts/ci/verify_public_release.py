@@ -43,7 +43,6 @@ TAG_PACKAGES = {
     "Migration": "PPDS.Migration",
     "Auth": "PPDS.Auth",
     "Cli": "PPDS.Cli",
-    "Query": "PPDS.Query",
     "Mcp": "PPDS.Mcp",
 }
 

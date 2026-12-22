@@ -37,7 +37,8 @@ namespace PPDS.Migration.Progress
         public int SuccessCount { get; set; }
 
         /// <summary>
-        /// Gets or sets the count of failed operations.
+        /// Gets or sets the count of failed operations. One record can have more than one. See
+        /// <see cref="EntityFailureCount"/> and <see cref="RecordsIncomplete"/> for the number of records.
         /// </summary>
         public int FailureCount { get; set; }
 
@@ -70,7 +71,7 @@ namespace PPDS.Migration.Progress
         public int? M2MCount { get; set; }
 
         /// <summary>
-        /// Gets or sets the number of M2M relationship failures.
+        /// Gets or sets the number of M2M links that were refused. One refused request can carry several.
         /// Only populated for import operations; null otherwise.
         /// </summary>
         public int? RelationshipsFailed { get; set; }
@@ -83,6 +84,23 @@ namespace PPDS.Migration.Progress
 
         /// <summary>Rejected entity rows excluding later phases.</summary>
         public int? EntityFailureCount { get; set; }
+
+        /// <summary>
+        /// Records that were written and then missed a deferred lookup, file upload, state or status change or duplicate
+        /// rule publication. Each is counted once, and also in the imported records.
+        /// Only populated for import operations; null otherwise.
+        /// </summary>
+        public int? RecordsIncomplete { get; set; }
+
+        /// <summary>
+        /// Tables that were read from the data file with no records. Only populated for import operations.
+        /// </summary>
+        public IReadOnlyList<string> EmptyTables { get; set; } = Array.Empty<string>();
+
+        /// <summary>
+        /// Tables marked <c>importMode="skip"</c>, with or without records. Only populated for import operations.
+        /// </summary>
+        public IReadOnlyList<string> SkippedTables { get; set; } = Array.Empty<string>();
 
         /// <summary>
         /// Gets or sets the number of records that failed because a deferred lookup could not be resolved.
@@ -215,5 +233,46 @@ namespace PPDS.Migration.Progress
 
         internal bool IsRecordFailure => !IsUnconfirmed && !IsRunDiagnostic &&
             Phase != MigrationPhase.ProcessingRelationships;
+
+        // The record itself was written. A step that runs after all records are written failed for it.
+        internal bool IsLaterStepFailure => IsRecordFailure && Phase is MigrationPhase.ProcessingDeferredFields
+            or MigrationPhase.ProcessingStateTransitions or MigrationPhase.ProcessingFiles;
+    }
+
+    /// <summary>
+    /// Counts the records behind a list of errors. One record can have several errors, and a record that was written
+    /// and then missed a later step is incomplete, not failed.
+    /// </summary>
+    internal sealed class FailedRecordCount
+    {
+        private readonly HashSet<(string Table, Guid Id)> _incomplete = new();
+        private int _incompleteWithoutId;
+
+        /// <summary>Rejected writes. Each error is one source row, even if two rows share an id.</summary>
+        internal int Failed { get; private set; }
+
+        /// <summary>Records that were written and then missed at least one later step.</summary>
+        internal int Incomplete => _incomplete.Count + _incompleteWithoutId;
+
+        internal void Add(MigrationError error)
+        {
+            if (!error.IsRecordFailure)
+                return;
+            if (!error.IsLaterStepFailure)
+                Failed++;
+            else if (error.RecordId is { } id)
+                _incomplete.Add(((error.EntityLogicalName ?? string.Empty).ToLowerInvariant(), id));
+            // A post-import handler that failed for a whole table names no record, so it says nothing about how many.
+            else if (error.Phase != MigrationPhase.ProcessingStateTransitions)
+                _incompleteWithoutId++;
+        }
+
+        internal static FailedRecordCount Of(IEnumerable<MigrationError> errors)
+        {
+            var count = new FailedRecordCount();
+            foreach (var error in errors)
+                count.Add(error);
+            return count;
+        }
     }
 }

@@ -7,7 +7,7 @@ using PPDS.DocsGen.Libs;
 namespace PPDS.DocsGen.Libs.Tests;
 
 // Shared by the normal test project and a fixture-only offline console harness.
-// All thirteen-input tests use synthetic bytes and an injected metadata generator.
+// All ten-input tests use synthetic bytes and an injected metadata generator.
 internal static class LibraryCoverageFixtureChecks
 {
     public static string[] Run(string fixtureAssembly, string workspace)
@@ -56,7 +56,7 @@ internal static class LibraryCoverageFixtureChecks
         Write(inputs);
         var output = Path.Combine(workspace, "complete");
         LibraryCoverageRunner.Run(manifest, output, Fake);
-        Check(calls == 13 && File.Exists(Path.Combine(output, "Query", "Fixture.md")), "all thirteen inputs including Query reflected");
+        Check(calls == 10 && File.Exists(Path.Combine(output, "Plugins", "Fixture.md")), "all ten inputs including Plugins reflected");
         var variantPage = Path.Combine(output, "Auth", "Nested", "Fixture`2.md");
         Check(File.ReadAllText(variantPage).Contains("Framework-specific reference")
             && File.Exists(Path.Combine(output, "by-framework", "net8.0", "Auth", "Nested", "Fixture`2.md"))
@@ -70,7 +70,7 @@ internal static class LibraryCoverageFixtureChecks
             "common, variant, index and per-framework pages preserve the required first-line banner");
         using (var receipt = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "coverage-evidence.json"))))
         {
-            Check(receipt.RootElement.GetProperty("inputs").GetArrayLength() == 13
+            Check(receipt.RootElement.GetProperty("inputs").GetArrayLength() == 10
                 && receipt.RootElement.GetProperty("kind").GetString() == "source-reflection-library-coverage", "receipt records exact coverage without stable-publication claim");
             foreach(var file in receipt.RootElement.GetProperty("files").EnumerateArray())
                 if (Hash(Path.Combine(output, file.GetProperty("path").GetString()!)) != file.GetProperty("sha256").GetString())
@@ -78,11 +78,11 @@ internal static class LibraryCoverageFixtureChecks
             passed.Add("every emitted file hash matches receipt");
         }
         Refused("existing-output", () => LibraryCoverageRunner.Run(manifest, output, Fake), outputMayExist:true);
-        Write(inputs.Take(12));
+        Write(inputs.Take(inputs.Count - 1));
         Refused("missing-input", () => LibraryCoverageRunner.Run(manifest, Path.Combine(workspace, "missing-input"), Fake), expectNoCalls:true);
-        Write(inputs.Take(12).Append(inputs[0]));
+        Write(inputs.Take(inputs.Count - 1).Append(inputs[0]));
         Refused("duplicate-input", () => LibraryCoverageRunner.Run(manifest, Path.Combine(workspace, "duplicate-input"), Fake), expectNoCalls:true);
-        Write(inputs.Select((input, index) => index == 12 ? input with { AssemblySha256 = new string('0', 64) } : input));
+        Write(inputs.Select((input, index) => index == inputs.Count - 1 ? input with { AssemblySha256 = new string('0', 64) } : input));
         Refused("last-input-hash-mismatch", () => LibraryCoverageRunner.Run(manifest, Path.Combine(workspace, "last-input-hash-mismatch"), Fake), expectNoCalls:true);
         Write(inputs.Select((input, index) => index == 0 ? input with { XmlSha256 = new string('0', 64) } : input));
         Refused("xml-hash-mismatch", () => LibraryCoverageRunner.Run(manifest, Path.Combine(workspace, "xml-hash-mismatch"), Fake), expectNoCalls:true);

@@ -232,8 +232,8 @@ merge, publication or communication authority; who may merge is in
 
 ### 4. Version Bumps
 
-**NuGet packages (7): no csproj edits.** PPDS.Auth, PPDS.Cli, PPDS.Dataverse,
-PPDS.Mcp, PPDS.Migration, PPDS.Plugins and PPDS.Query are versioned by MinVer
+**NuGet packages (6): no csproj edits.** PPDS.Auth, PPDS.Cli, PPDS.Dataverse,
+PPDS.Mcp, PPDS.Migration and PPDS.Plugins are versioned by MinVer
 from git tags. Never edit `<Version>` in a csproj; the version is whatever tag
 the maintainer pushes in Step 8.
 
@@ -668,7 +668,7 @@ to the co-release rule in Step 8.
 3. Open a focused CHANGELOG PR, merge it, then rerun the advisory on the final
    commit.
 4. Verify the exact release commit as in Step 8, including its Full verification run. Prepare only the next wave.
-   For example, a stable Query patch can require a Dataverse prerequisite.
+   For example, a stable Migration patch can require a Dataverse prerequisite.
    Prepare its handoff only when that prerequisite is required.
 
    Use the Step 8 single-tag block for `Dataverse-v<X.Y.Z>`.
@@ -677,7 +677,7 @@ to the co-release rule in Step 8.
    under Step 10 and report them. Stop if verification is incomplete.
    Only then recheck Step 8 and hand over the dependent tag.
 
-   Use the Step 8 single-tag block for `Query-v<X.Y.Z>`.
+   Use the Step 8 single-tag block for `Migration-v<X.Y.Z>`.
 
 6. Monitor every workflow for the target. A `Cli-v*` tag also starts
    `release-cli.yml`. Watch both workflows. Verify and report publication

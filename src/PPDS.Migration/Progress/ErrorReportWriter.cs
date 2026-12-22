@@ -60,7 +60,9 @@ namespace PPDS.Migration.Progress
                 errors.Count(e => e.IsUnconfirmed && e.Phase != MigrationPhase.ProcessingDeferredFields));
             var deferredUnconfirmed = Math.Max(result.DeferredUpdatesUnconfirmed,
                 errors.Count(e => e.IsUnconfirmed && e.Phase == MigrationPhase.ProcessingDeferredFields));
-            var failedRows = result.StoppedWriteFailureCount ?? errors.Count(e => e.IsRecordFailure);
+            var failedOperations = result.StoppedWriteFailureCount ?? errors.Count(e => e.IsRecordFailure);
+            var failedRecords = FailedRecordCount.Of(errors);
+            var recordsFailed = result.StoppedWriteFailureCount ?? failedRecords.Failed;
             var notAttempted = result.RecordsNotAttempted + result.DeferredUpdatesNotAttempted;
 
             var report = new ImportErrorReport
@@ -74,9 +76,11 @@ namespace PPDS.Migration.Progress
                     // Preserve aggregate write totals while making each phase independently visible.
                     // A sibling may have started a write when another entity stopped the tier.
                     TotalRecords = Math.Max(result.EntityResults?.Sum(entity => entity.RecordCount) ?? 0,
-                        result.RecordsImported + result.RecordsUpdated + failedRows + recordsUnconfirmed + deferredUnconfirmed),
+                        result.RecordsImported + result.RecordsUpdated + failedOperations + recordsUnconfirmed + deferredUnconfirmed),
                     SuccessCount = result.RecordsImported + result.RecordsUpdated,
-                    FailureCount = failedRows,
+                    FailureCount = recordsFailed + failedRecords.Incomplete,
+                    RecordsFailed = recordsFailed,
+                    RecordsIncomplete = failedRecords.Incomplete > 0 ? failedRecords.Incomplete : null,
                     NotAttemptedCount = notAttempted > 0 ? notAttempted : null,
                     RecordsImported = result.RecordsImported,
                     RecordsUpdated = result.RecordsUpdated,
@@ -103,6 +107,7 @@ namespace PPDS.Migration.Progress
                 var entityResult = result.EntityResults?.FirstOrDefault(
                     r => string.Equals(r.EntityLogicalName, group.Key, StringComparison.OrdinalIgnoreCase));
 
+                var affected = FailedRecordCount.Of(group);
                 var topErrors = group
                     .Select(e => e.Message)
                     .Where(m => !string.IsNullOrEmpty(m))
@@ -116,7 +121,7 @@ namespace PPDS.Migration.Progress
                 {
                     EntityLogicalName = group.Key,
                     TotalRecords = entityResult?.RecordCount ?? group.Count(),
-                    FailureCount = group.Count(error => error.IsRecordFailure),
+                    FailureCount = affected.Failed + affected.Incomplete,
                     TopErrors = topErrors
                 });
             }
@@ -127,6 +132,7 @@ namespace PPDS.Migration.Progress
                 var pattern = ClassifyError(error);
                 report.Errors.Add(new DetailedError
                 {
+                    Phase = error.Phase.ToString(),
                     EntityLogicalName = error.EntityLogicalName ?? string.Empty,
                     RecordId = error.RecordId,
                     RecordIndex = error.RecordIndex,

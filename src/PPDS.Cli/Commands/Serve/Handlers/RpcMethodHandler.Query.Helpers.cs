@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -292,7 +292,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Converts 1-based line/column to a 0-based character offset in the SQL text.
-    /// Mirrors <see cref="PPDS.Query.Intellisense.SqlValidator.CalculateOffset"/>.
+    /// Mirrors <see cref="PPDS.Cli.Services.Query.Intellisense.SqlValidator.CalculateOffset"/>.
     /// </summary>
     private static int CalculateOffset(string sql, int line, int column)
     {

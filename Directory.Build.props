@@ -10,5 +10,7 @@
          .github/dependabot.yml (NuGet ecosystem, weekly). If you're considering
          removing or weakening that file, flip this back to 'all' first. -->
     <NuGetAuditMode>direct</NuGetAuditMode>
+    <!-- FluentAssertions otherwise copies an AI skill file into the repository on every local build. -->
+    <FluentAssertionsSkill>false</FluentAssertionsSkill>
   </PropertyGroup>
 </Project>
