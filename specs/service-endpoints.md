@@ -61,14 +61,14 @@ All service endpoints and webhooks are stored in the same Dataverse entity. The 
 | Contract | Value | Description |
 |----------|-------|-------------|
 | OneWay | 1 | One-way Service Bus contract (legacy) |
-| Queue | 2 | Azure Service Bus Queue |
+| Queue | 6 | Azure Service Bus Queue. Dataverse no longer registers the older value 2; an endpoint that still holds it is also shown as Queue |
 | Rest | 3 | REST endpoint (legacy) |
 | TwoWay | 4 | Two-way Service Bus contract (legacy) |
 | Topic | 5 | Azure Service Bus Topic |
 | EventHub | 7 | Azure Event Hub |
 | Webhook | 8 | HTTP Webhook |
 
-PPDS focuses on Queue (2), Topic (5), EventHub (7), and Webhook (8). Legacy contracts (OneWay, TwoWay, Rest) are displayed read-only.
+PPDS focuses on Queue (6), Topic (5), EventHub (7), and Webhook (8). Legacy contracts (OneWay, TwoWay, Rest) are displayed read-only.
 
 #### Common Fields
 
@@ -89,8 +89,8 @@ PPDS focuses on Queue (2), Topic (5), EventHub (7), and Webhook (8). Legacy cont
 | `SASKeyName` | string | Conditional | Required when AuthType = SASKey |
 | `SASKey` | string | Conditional | Required when AuthType = SASKey (exactly 44 characters) |
 | `SASToken` | string | Conditional | Required when AuthType = SASToken |
-| `MessageFormat` | OptionSet | Yes | .NETBinary (1), XML (2), JSON (3) |
-| `UserClaim` | OptionSet | Yes | None (0) or UserId (1) |
+| `MessageFormat` | OptionSet | Yes | BinaryXML (1, shown as .NET Binary), Json (2), TextXML (3) |
+| `UserClaim` | OptionSet | Yes | None (1) or UserId (2) |
 | `ConnectionMode` | OptionSet | Yes | Normal (1) or Federated (2) — always Normal |
 
 EventHub excludes .NETBinary from MessageFormat options.
@@ -121,6 +121,7 @@ EventHub excludes .NETBinary from MessageFormat options.
 | URL | Well-formed absolute URI (http:// or https://) | "URL must be a valid absolute URI" |
 | AuthValue (HttpHeader/QueryString) | At least one key/value pair in XML settings | "At least one auth key/value pair is required" |
 | Path | Non-empty for Queue, Topic, EventHub | "Path is required" |
+| Contract, AuthType, MessageFormat, UserClaim | A known name in any letter case, or a number Dataverse defines. AuthType must fit the kind of endpoint | `ServiceEndpoint.ValidationFailed` naming the setting and the accepted values; nothing is written |
 | MessageFormat | Not .NETBinary when Contract = EventHub | ".NETBinary format is not supported for Event Hub" |
 
 ### Core Requirements

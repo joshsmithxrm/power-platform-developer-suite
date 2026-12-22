@@ -400,6 +400,26 @@ public partial class RpcMethodHandler : IDisposable
     }
 
     /// <summary>
+    /// Runs a service call and passes a coded refusal on with its code and message. Without this the caller sees only
+    /// the redacted internal error and cannot tell what to correct.
+    /// </summary>
+    private static async Task<T> PassOnPpdsErrorsAsync<T>(Func<Task<T>> call)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (PpdsException ex)
+        {
+            throw MapPpdsToRpcException(ex);
+        }
+    }
+
+    /// <inheritdoc cref="PassOnPpdsErrorsAsync{T}(Func{Task{T}})"/>
+    private static Task PassOnPpdsErrorsAsync(Func<Task> call)
+        => PassOnPpdsErrorsAsync(async () => { await call(); return true; });
+
+    /// <summary>
     /// The user's own environments file holds a value PPDS cannot read. Its message names that file, the entry and the
     /// field and says how to repair it, so it is passed on with its code rather than redacted (#1829).
     /// </summary>
