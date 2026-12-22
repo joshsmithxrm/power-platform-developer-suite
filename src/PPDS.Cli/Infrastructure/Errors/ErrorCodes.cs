@@ -351,6 +351,12 @@ public static class ErrorCodes
 
         /// <summary>External service is unavailable.</summary>
         public const string ServiceUnavailable = "External.ServiceUnavailable";
+
+        /// <summary>Dataverse refused the request. The message gives its reason.</summary>
+        public const string DataverseRefused = "External.DataverseRefused";
+
+        /// <summary>Dataverse refused the request because the user lacks a privilege. A new sign-in does not help.</summary>
+        public const string MissingPrivilege = "External.MissingPrivilege";
     }
 
     /// <summary>

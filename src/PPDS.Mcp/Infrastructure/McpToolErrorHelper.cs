@@ -93,8 +93,8 @@ public static class McpToolErrorHelper
 
     /// <summary>
     /// For a tool that only reads: says why Dataverse refused the read, so an agent can correct its request or choose
-    /// another way (#2357). Dataverse's text is about the query, its tables and columns; known secret keys are redacted
-    /// from it, as the CLI does, and its length is limited. A <see cref="PpdsException"/> keeps its code and message, and
+    /// another way (#2357). <see cref="DataverseRefusal"/> words the reason, as for the
+    /// daemon. A <see cref="PpdsException"/> keeps its code and message, and
     /// the reason follows. Every other failure is reported as <see cref="ThrowStructuredError(Exception)"/> does.
     /// </summary>
     /// <param name="ex">The originating exception.</param>
@@ -109,13 +109,8 @@ public static class McpToolErrorHelper
             if (cause is not FaultException<OrganizationServiceFault> fault)
                 continue;
 
-            var reason = DataverseRefusal.Reason(fault);
             if (ex is PpdsException ppds)
-            {
-                if (!ppds.UserMessage.Contains(reason, StringComparison.Ordinal))
-                    ppds = new PpdsException(ppds.ErrorCode, $"{ppds.UserMessage} {reason}", ex) { Context = ppds.Context };
-                ThrowStructuredError(ppds);
-            }
+                ThrowStructuredError(new PpdsException(ppds.ErrorCode, DataverseRefusal.Message(ppds), ex) { Context = ppds.Context });
 
             // Dataverse's error code does not tell a missing table from any other missing record, such as the user.
             if (table is not null && Regex.IsMatch(fault.Message, $@"\bentity with (a )?name (= )?'?{Regex.Escape(table)}\b", RegexOptions.IgnoreCase))
@@ -125,7 +120,7 @@ public static class McpToolErrorHelper
                     "ppds_metadata_entities lists them.", ex));
             }
 
-            ThrowStructuredError(new PpdsException(ErrorCodes.Query.ExecutionFailed, reason, ex));
+            ThrowStructuredError(new PpdsException(ErrorCodes.Query.ExecutionFailed, DataverseRefusal.Reason(fault), ex));
         }
 
         if (ex is PpdsException own)

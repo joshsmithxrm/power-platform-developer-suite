@@ -250,7 +250,10 @@ public partial class RpcMethodHandler
         }
     }
 
-    /// <summary>Runs a FetchXML query and says why it failed when that is about the query (#2414).</summary>
+    /// <summary>
+    /// Runs a FetchXML query and says why it failed when that is about the query (#2414). A refusal by Dataverse is
+    /// worded in <see cref="SafeExecuteAsync"/>, as for every other request.
+    /// </summary>
     private static async Task<QueryResult> RunFetchXmlAsync(Func<Task<QueryResult>> run)
     {
         try
