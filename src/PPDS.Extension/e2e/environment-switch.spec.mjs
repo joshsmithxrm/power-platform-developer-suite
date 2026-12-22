@@ -241,7 +241,7 @@ test('Plugin Traces sets the trace level where the question said, and says so af
     await setting;
     expect(panel.calls.filter(call => call.method === 'pluginTracesSetTraceLevel').map(call => call.args)).toEqual([['All', A, 'p', A]]);
     expect(panel.state.dialogs.map(dialog => dialog.detail ?? dialog.message)).toEqual([
-        'Environment: Env A\nProfile: p', "Set the trace level to 'All' (environment: Env A)"]);
+        'Environment: Env A (no saved type)\nProfile: p', "Set the trace level to 'All' (environment: Env A)"]);
 });
 
 test('Metadata Browser drops the selected table', async ({ page }) => {
