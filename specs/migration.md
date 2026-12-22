@@ -808,6 +808,8 @@ Each value of the types below is written and read in one format per column type,
 | Record `id`; many-to-many `sourceid` and `targetid` | As for `guid` | |
 | `string`, `memo`, `nvarchar` | The text as written | |
 
+The schema's type decides the format. A `type` on the field itself counts only when the schema has no type from this table for the column, or has a text type. Values marked as lookups are never repeated in an error. White space around an id, a trailing line break included, is refused, and so is a blank `lookupentity`.
+
 Other types are not covered by this table: `file` carries the path of the file in the archive; party-list and multi-select values do not yet round-trip (#2117), and a value of an unknown type is kept as text.
 
 ### Format Interfaces
