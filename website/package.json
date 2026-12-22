@@ -37,7 +37,7 @@
     "@docusaurus/module-type-aliases": "^3.7.0",
     "@docusaurus/tsconfig": "^3.7.0",
     "@docusaurus/types": "^3.7.0",
-    "@playwright/test": "^1.59.1",
+    "@playwright/test": "^1.66.1",
     "pngjs": "^7.0.0",
     "typescript": "~5.6.0",
     "yaml": "^2.9.1"
