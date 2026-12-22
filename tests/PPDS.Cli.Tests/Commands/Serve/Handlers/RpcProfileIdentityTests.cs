@@ -266,7 +266,6 @@ public sealed class RpcProfileIdentityTests
     [InlineData("sql")]
     [InlineData("fetch")]
     [InlineData("complete")]
-    [InlineData("explain")]
     public async Task QueryMethods_RejectMissingCapturedIdentityBeforePoolAccess(string method)
     {
         using var fixture = await Fixture.CreateAsync();
@@ -276,8 +275,7 @@ public sealed class RpcProfileIdentityTests
         {
             "sql" => fixture.Handler.QuerySqlAsync(new QuerySqlRequest { Sql = "SELECT name FROM account", ProfileIdentity = identity }),
             "fetch" => fixture.Handler.QueryFetchAsync(new QueryFetchRequest { FetchXml = "<fetch/>", ProfileIdentity = identity }),
-            "complete" => fixture.Handler.QueryCompleteAsync(new QueryCompleteRequest { Sql = "SELECT ", CursorOffset = 7, ProfileIdentity = identity }),
-            _ => fixture.Handler.QueryExplainAsync(new QueryExplainRequest { Sql = "SELECT name FROM account", ProfileIdentity = identity })
+            _ => fixture.Handler.QueryCompleteAsync(new QueryCompleteRequest { Sql = "SELECT ", CursorOffset = 7, ProfileIdentity = identity })
         };
         var exception = await Assert.ThrowsAsync<RpcException>(() => invoke);
         Assert.Equal(ErrorCodes.Auth.ProfileNotFound, exception.StructuredErrorCode);

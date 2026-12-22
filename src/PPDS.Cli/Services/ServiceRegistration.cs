@@ -75,25 +75,7 @@ public static class ServiceRegistration
         services.AddTransient<IProfileService, ProfileService>();
         services.AddTransient<IEnvironmentService, EnvironmentService>();
 
-        // Query services — factory delegate provides pool capacity for aggregate partitioning
-        services.AddTransient<ISqlQueryService>(sp =>
-        {
-            var queryExecutor = sp.GetRequiredService<IQueryExecutor>();
-            var tdsExecutor = sp.GetService<ITdsQueryExecutor>();
-            var bulkExecutor = sp.GetService<IBulkOperationExecutor>();
-            var metadataExecutor = sp.GetService<IMetadataQueryExecutor>();
-            var metadataProvider = sp.GetService<ICachedMetadataProvider>();
-            var pool = sp.GetRequiredService<IDataverseConnectionPool>();
-            var guard = sp.GetRequiredService<IShakedownGuard>();
-            return new SqlQueryService(
-                queryExecutor,
-                guard,
-                tdsExecutor,
-                bulkExecutor,
-                metadataExecutor,
-                pool.GetTotalRecommendedParallelism(),
-                metadataProvider);
-        });
+        services.AddTransient<ISqlQueryService, SqlQueryService>();
 
         // TDS Endpoint executor — per-environment, uses same auth pattern as IConnectionService
         services.AddTransient<ITdsQueryExecutor>(sp =>

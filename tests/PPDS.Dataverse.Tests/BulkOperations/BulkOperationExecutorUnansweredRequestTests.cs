@@ -128,7 +128,7 @@ public class BulkOperationExecutorUnansweredRequestTests
     }
 
     /// <summary>
-    /// CreateMultiple, UpdateMultiple and UpsertMultiple do not use ContinueOnError: on a standard table a fault fails
+    /// CreateMultiple, UpdateMultiple and UpsertMultiple with ContinueOnError off: on a standard table a fault fails
     /// the whole request (nothing in it is written); on an elastic table the fault names each failed record and the
     /// others were written. Either way every record is answered.
     /// </summary>

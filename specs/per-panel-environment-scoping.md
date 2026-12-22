@@ -369,7 +369,6 @@ export class PpdsStatusBar implements vscode.Disposable {
 | `query/sql` | `profileName?: string` | Authenticate with this profile |
 | `query/fetch` | `profileName?: string` | Authenticate with this profile |
 | `query/export` | `profileName?: string` | Authenticate with this profile |
-| `query/explain` | `profileName?: string` | Authenticate with this profile |
 | `solutions/list` | `profileName?: string` | Authenticate with this profile |
 | `solutions/components` | `profileName?: string` | Authenticate with this profile |
 | `env/list` | `profileName?: string` | Discover environments for this profile |
