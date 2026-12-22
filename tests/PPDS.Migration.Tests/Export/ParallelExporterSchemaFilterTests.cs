@@ -183,9 +183,13 @@ public sealed class ParallelExporterSchemaFilterTests : IDisposable
 
     private static bool Is(Entity row, string column, string value) => (string)row[column] == value;
 
-    private static string SchemaXml(params string[] filters) => "<entities>" + string.Concat(filters.Select(filter =>
-        "<entity name=\"account\" displayname=\"Account\" primaryidfield=\"accountid\" primarynamefield=\"name\">" +
-        $"<fields><field name=\"accountid\" type=\"guid\" primaryKey=\"true\" /></fields>{filter}</entity>")) + "</entities>";
+    /// <summary>One table per filter. The last is account and any before it is contact, because a schema lists a table once.</summary>
+    private static string SchemaXml(params string[] filters) => "<entities>" + string.Concat(filters.Select((filter, i) =>
+    {
+        var table = i == filters.Length - 1 ? "account" : "contact";
+        return $"<entity name=\"{table}\" displayname=\"{table}\" primaryidfield=\"{table}id\" primarynamefield=\"name\">" +
+            $"<fields><field name=\"{table}id\" type=\"guid\" primaryKey=\"true\" /></fields>{filter}</entity>";
+    })) + "</entities>";
 
     private async Task<(ExportResult Result, MigrationData? Written)> ExportAsync(string schemaXml, ExportOptions options)
     {

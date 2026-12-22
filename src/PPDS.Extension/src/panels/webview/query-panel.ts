@@ -592,8 +592,11 @@ moreBtn.addEventListener('click', (e) => {
     showDropdown(moreBtn, [
         { label: 'Load Query\u2026', action: 'loadQuery' },
         { label: 'Open in Notebook', action: 'openInNotebook' },
-        { label: '', action: 'separator' },
-        { label: 'Explain Query', action: 'explain' },
+        // Dataverse runs a TDS query itself, so there is no plan to show.
+        ...(useTds ? [] : [
+            { label: '', action: 'separator' },
+            { label: 'Explain Query', action: 'explain' },
+        ]),
         { label: '', action: 'separator' },
         { label: 'TDS Read Replica', action: 'toggleTds', checked: useTds },
         { label: '', action: 'separator' },
@@ -985,6 +988,11 @@ function resetExecuteBtn(): void {
     executeBtn.style.display = '';
 }
 
+/** Offers Load More only where a next page can be asked for: the Dataverse SQL (TDS) endpoint has none. */
+function showLoadMore(data: QueryResultResponse): void {
+    loadMoreBar.style.display = moreRecords && data.queryMode !== 'tds' ? '' : 'none';
+}
+
 function handleQueryResult(data: QueryResultResponse): void {
     resetExecuteBtn();
     columns = data.columns || [];
@@ -997,7 +1005,7 @@ function handleQueryResult(data: QueryResultResponse): void {
     lastIsAggregate = data.isAggregate || false;
     resultsFilter.setItems(allRows);
     updateStatus(data);
-    loadMoreBar.style.display = moreRecords ? '' : 'none';
+    showLoadMore(data);
     filterBar.classList.add('visible');
 
     if (data.warnings && data.warnings.length > 0) {
@@ -1038,7 +1046,7 @@ function handleAppendResults(data: QueryResultResponse): void {
     moreRecords = data.moreRecords || false;
     resultsFilter.setItems(allRows);
     updateStatus(data);
-    loadMoreBar.style.display = moreRecords ? '' : 'none';
+    showLoadMore(data);
 }
 
 /**

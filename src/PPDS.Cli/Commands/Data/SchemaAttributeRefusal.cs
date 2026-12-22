@@ -2,6 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Migration.Formats;
+using PPDS.Migration.Import;
+using PPDS.Migration.Models;
 
 namespace PPDS.Cli.Commands.Data;
 
@@ -19,21 +21,30 @@ internal static class SchemaAttributeRefusal
     /// Reads the schema file before the command connects, so a setting PPDS cannot read is refused before sign-in and
     /// before any request. Throws <see cref="SchemaAttributeException"/> for such a setting.
     /// </summary>
-    internal static async Task CheckSchemaFileAsync(string schemaPath, CancellationToken cancellationToken)
+    internal static async Task<MigrationSchema> CheckSchemaFileAsync(string schemaPath, CancellationToken cancellationToken)
     {
         await using var provider = ServiceFactory.CreateAnalysisProvider();
-        await provider.GetRequiredService<ICmtSchemaReader>().ReadAsync(schemaPath, cancellationToken);
+        return await provider.GetRequiredService<ICmtSchemaReader>().ReadAsync(schemaPath, cancellationToken);
     }
 
     /// <summary>
     /// Reads only the schema inside a data archive before the command connects (the records are read later by the
     /// importer). Throws <see cref="SchemaAttributeException"/> for a setting PPDS cannot read.
     /// </summary>
-    internal static async Task CheckArchiveAsync(string archivePath, CancellationToken cancellationToken)
+    internal static async Task<MigrationSchema> CheckArchiveAsync(string archivePath, CancellationToken cancellationToken)
     {
         await using var provider = ServiceFactory.CreateAnalysisProvider();
         var reader = new CmtDataReader(provider.GetRequiredService<ICmtSchemaReader>());
-        await reader.ReadSchemaAsync(archivePath, cancellationToken);
+        return await reader.ReadSchemaAsync(archivePath, cancellationToken);
+    }
+
+    /// <summary>Return a consistent refusal from preview, import and copy.</summary>
+    internal static int Report(ImportRefusedException ex, OutputFormat outputFormat)
+    {
+        var writer = ServiceFactory.CreateOutputWriter(outputFormat);
+        writer.WriteError(new StructuredError(ErrorCodes.Validation.SchemaInvalid, ex.Message,
+            Target: ex.Reason == "SharedPluginDisable" ? "disableplugins" : null));
+        return ExitCodes.InvalidArguments;
     }
 
     /// <summary>Writes the coded error to the command's error output and returns the exit code.</summary>

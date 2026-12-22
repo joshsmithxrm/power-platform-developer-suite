@@ -83,7 +83,11 @@ namespace PPDS.Migration.Import
                     cancellationToken.ThrowIfCancellationRequested();
 
                     // Map source record ID to target record ID
-                    if (!context.IdMappings.TryGetNewId(entityName, fileData.RecordId, out var targetRecordId))
+                    if (context.WrittenRecords != null && !context.WrittenRecords.Contains(entityName, fileData.RecordId)
+                        && context.Data.EntityData.TryGetValue(entityName, out var rows)
+                        && rows.Any(row => row.Id == fileData.RecordId))
+                        continue;
+                    if (!context.TryGetWrittenId(entityName, fileData.RecordId, out var targetRecordId))
                     {
                         _logger?.LogWarning(
                             "No ID mapping found for file column upload: {Entity}/{RecordId}/{Field}",
