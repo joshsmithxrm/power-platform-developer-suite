@@ -341,6 +341,224 @@ public class DeferredFieldProcessorTests
 
     #endregion
 
+    #region ProcessAsync — strict individual stops marked for the importer (#2218)
+
+    [Fact]
+    public async Task ProcessAsync_StrictReleaseFailureAfterConfirmedUpdate_StopsWithItAndMarksACleanupStop()
+    {
+        var context = CreateFallbackContext(2, continueOnError: false, out var tally);
+        var releaseFailure = new InvalidOperationException("release failed");
+        var released = 0;
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()))
+            .ReturnsAsync(new OrganizationResponse());
+        _client.Setup(c => c.DisposeAsync())
+            .Returns(() => ++released == 1 ? ValueTask.FromException(releaseFailure) : ValueTask.CompletedTask);
+
+        var thrown = await Record.ExceptionAsync(() => _sut.ProcessAsync(context, CancellationToken.None));
+
+        // The same exception stops the phase before the next update; the confirmed update is kept, nothing rejected.
+        thrown.Should().BeSameAs(releaseFailure);
+        released.Should().Be(1);
+        _client.Verify(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()), Times.Once);
+        VerifyAcquired(Times.Once());
+        tally.IsMarkedStop(releaseFailure).Should().BeTrue();
+        tally.IsCleanupStop(releaseFailure).Should().BeTrue();
+        // Identity, not type or message.
+        tally.IsMarkedStop(new InvalidOperationException("release failed")).Should().BeFalse();
+        var snapshot = tally.Snapshot();
+        snapshot.SuccessCount.Should().Be(1);
+        snapshot.FailureCount.Should().Be(0);
+        snapshot.Errors.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task ProcessAsync_RejectionThenReleaseFault_StrictThrowsTheRejection_MarksOnlyAnInterruptedRelease(
+        bool continueOnError, bool releaseInterrupted)
+    {
+        var context = CreateFallbackContext(3, continueOnError, out var tally);
+        var rejection = new InvalidOperationException("update rejected");
+        Exception releaseFault = releaseInterrupted
+            ? new OperationCanceledException()
+            : new InvalidOperationException("release failed");
+        var (executed, released) = (0, 0);
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()))
+            .Returns(() => ++executed == 2
+                ? Task.FromException<OrganizationResponse>(rejection)
+                : Task.FromResult(new OrganizationResponse()));
+        _client.Setup(c => c.DisposeAsync())
+            .Returns(() => ++released == 2 ? ValueTask.FromException(releaseFault) : ValueTask.CompletedTask);
+
+        var thrown = await Record.ExceptionAsync(() => _sut.ProcessAsync(context, CancellationToken.None));
+
+        var stopped = !continueOnError || releaseInterrupted;
+        if (!continueOnError)
+            thrown.Should().BeSameAs(rejection, "a strict rejection is the primary outcome");
+        else if (releaseInterrupted)
+            thrown.Should().BeSameAs(releaseFault, "with ContinueOnError an interruption still stops the phase");
+        else
+            thrown.Should().BeNull();
+
+        // Stopped exactly once: no further client is acquired, and each acquired client is released once.
+        executed.Should().Be(stopped ? 2 : 3);
+        released.Should().Be(executed);
+        VerifyAcquired(Times.Exactly(executed));
+
+        // Only a strict rejection whose release was interrupted is marked, and never as a cleanup diagnostic.
+        tally.IsMarkedStop(rejection).Should().Be(!continueOnError && releaseInterrupted);
+        tally.IsCleanupStop(rejection).Should().BeFalse();
+        tally.IsMarkedStop(releaseFault).Should().BeFalse();
+        var snapshot = tally.Snapshot();
+        snapshot.SuccessCount.Should().Be(stopped ? 1 : 2);
+        snapshot.FailureCount.Should().Be(1);
+        snapshot.Errors.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task FallbackWithoutAnswer_PreservesSourceIdentityWithoutReplay(bool continueOnError, bool dropped)
+    {
+        Exception lost = dropped
+            ? new System.ServiceModel.CommunicationException("Connection lost", new System.Net.Http.HttpRequestException(
+                "Transport interrupted", new System.Net.Http.HttpIOException(System.Net.Http.HttpRequestError.ResponseEnded)))
+            : new TimeoutException();
+        var context = CreateFallbackContext(3, continueOnError, out var tally);
+        _client.SetupSequence(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()))
+            .ReturnsAsync(new OrganizationResponse())
+            .ThrowsAsync(lost)
+            .ReturnsAsync(new OrganizationResponse());
+        _client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        var phase = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        phase.Success.Should().BeFalse();
+        phase.SuccessCount.Should().Be(continueOnError ? 2 : 1);
+        phase.FailureCount.Should().Be(0);
+        phase.NotAttemptedCount.Should().Be(continueOnError ? 0 : 1);
+        phase.UnconfirmedCount.Should().Be(1);
+        phase.RecordsProcessed.Should().Be(continueOnError ? 3 : 2);
+        var row = Assert.Single(phase.Errors);
+        row.IsUnconfirmed.Should().BeTrue();
+        row.Phase.Should().Be(MigrationPhase.ProcessingDeferredFields);
+        row.RecordId.Should().Be(context.Data.EntityData["team"][1].Id);
+        Assert.Same(row, Assert.Single(tally.Snapshot().Errors));
+        _client.Verify(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()), Times.Exactly(phase.RecordsProcessed));
+        _client.Verify(c => c.DisposeAsync(), Times.Exactly(phase.RecordsProcessed));
+    }
+
+    [Fact]
+    public async Task DeferredRemainder_UnconfirmedIndexFollowsProbeAndExcludesUnsentTail()
+    {
+        var context = CreateFallbackContext(3, false, out var tally, forceFallback: false);
+        _bulkExecutor.SetupSequence(x => x.UpdateMultipleAsync("team",
+                It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
+                It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult { SuccessCount = 1 })
+            .ReturnsAsync(new BulkOperationResult
+            {
+                FailureCount = 1,
+                NotAttemptedCount = 1,
+                Errors = new[] { new BulkOperationError { Index = 0, IsUnconfirmed = true } }
+            });
+
+        var phase = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        phase.Success.Should().BeFalse();
+        phase.SuccessCount.Should().Be(1);
+        phase.FailureCount.Should().Be(0);
+        phase.UnconfirmedCount.Should().Be(1);
+        phase.NotAttemptedCount.Should().Be(1);
+        phase.RecordsProcessed.Should().Be(2);
+        Assert.Single(phase.Errors).RecordId.Should().Be(context.Data.EntityData["team"][1].Id);
+        tally.Snapshot().UnconfirmedCount.Should().Be(1);
+        VerifyAcquired(Times.Never());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeferredRemainder_InterruptedAfterPartialBatch_PreservesProbeAndSettledRows(bool cancelled)
+    {
+        var context = CreateFallbackContext(4, false, out var tally, forceFallback: false);
+        Exception stop = cancelled ? new OperationCanceledException() : new InvalidOperationException("acquire failed");
+        var calls = 0;
+        _bulkExecutor.Setup(x => x.UpdateMultipleAsync("team",
+                It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
+                It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, IEnumerable<Entity> records, BulkOperationOptions? options,
+                DataverseClientOptions? client, IProgress<ProgressSnapshot>? progress, CancellationToken token) =>
+            {
+                if (++calls == 1)
+                    return Task.FromResult(new BulkOperationResult { SuccessCount = 1 });
+
+                Assert.IsAssignableFrom<IProgress<BulkOperationResult>>(progress).Report(new BulkOperationResult
+                {
+                    SuccessCount = 1,
+                    FailureCount = 1,
+                    Errors = new[] { new BulkOperationError { Index = 1, IsUnconfirmed = true } }
+                });
+                return Task.FromException<BulkOperationResult>(stop);
+            });
+
+        var thrown = await Record.ExceptionAsync(() => _sut.ProcessAsync(context, CancellationToken.None));
+
+        thrown.Should().BeSameAs(stop);
+        calls.Should().Be(2);
+        tally.IsCleanupStop(stop).Should().Be(!cancelled);
+        var phase = tally.Snapshot();
+        phase.SuccessCount.Should().Be(2);
+        phase.FailureCount.Should().Be(0);
+        phase.UnconfirmedCount.Should().Be(1);
+        Assert.Single(phase.Errors).RecordId.Should().Be(context.Data.EntityData["team"][2].Id);
+        VerifyAcquired(Times.Never());
+    }
+
+    // Force individual updates unless testing probe/remainder accounting.
+    private ImportContext CreateFallbackContext(int count, bool continueOnError, out DeferredTally tally,
+        bool forceFallback = true)
+    {
+        var idMappings = new IdMappingCollection();
+        var records = new List<Entity>();
+        for (var i = 0; i < count; i++)
+        {
+            var oldId = Guid.NewGuid();
+            var oldRefId = Guid.NewGuid();
+            idMappings.AddMapping("team", oldId, Guid.NewGuid());
+            idMappings.AddMapping("team", oldRefId, Guid.NewGuid());
+            records.Add(new Entity("team", oldId) { ["parentteamid"] = new EntityReference("team", oldRefId) });
+        }
+
+        if (forceFallback) _prober.MarkBulkNotSupported("team");
+        var context = CreateContext(
+            deferredFields: new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["team"] = new List<string> { "parentteamid" }
+            },
+            entityData: new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["team"] = records
+            },
+            idMappings: idMappings,
+            continueOnError: continueOnError);
+        tally = new DeferredTally();
+        context.DeferredOutcomes = tally;
+        return context;
+    }
+
+    private void VerifyAcquired(Times times) =>
+        _pool.Verify(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(),
+            It.IsAny<CancellationToken>()), times);
+
+    #endregion
+
     #region ProcessAsync — empty deferred fields
 
     [Fact]
@@ -393,7 +611,8 @@ public class DeferredFieldProcessorTests
         IReadOnlyDictionary<string, IReadOnlyList<string>>? deferredFields = null,
         IReadOnlyDictionary<string, IReadOnlyList<Entity>>? entityData = null,
         IdMappingCollection? idMappings = null,
-        IProgressReporter? progress = null)
+        IProgressReporter? progress = null,
+        bool continueOnError = true)
     {
         var data = new MigrationData
         {
@@ -405,7 +624,7 @@ public class DeferredFieldProcessorTests
             DeferredFields = deferredFields ?? new Dictionary<string, IReadOnlyList<string>>()
         };
 
-        var options = new ImportOptions { ContinueOnError = true };
+        var options = new ImportOptions { ContinueOnError = continueOnError };
         var fieldMetadata = new FieldMetadataCollection(
             new Dictionary<string, Dictionary<string, FieldValidity>>());
 

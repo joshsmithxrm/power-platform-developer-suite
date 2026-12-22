@@ -320,6 +320,8 @@ public class SchemaAttributeRulesTests
     [InlineData("1", 1)]
     [InlineData("0", 0)]
     [InlineData("10010", 10010)]
+    [InlineData(" 1 ", 1)]
+    [InlineData("\u22121", -1)]
     [InlineData("", null)]
     public async Task ObjectTypeCode_NumberOrEmpty_IsReadAsBefore(string value, int? expected)
     {

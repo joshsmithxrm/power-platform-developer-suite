@@ -3,6 +3,7 @@ using System.Threading;
 using Microsoft.PowerPlatform.Dataverse.Client;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
+using PPDS.Internal;
 
 namespace PPDS.Auth.Pooling;
 
@@ -190,10 +191,12 @@ public sealed class ProfileConnectionSource : IDisposable
 
             // Create ServiceClient with timeout to fail fast if Dataverse is unreachable.
             using var connCts = new CancellationTokenSource(ConnectionTimeout);
+            using var attempt = new ConnectionAttempt(connCts, ConnectionTimeout);
+            var provider = _provider;
             try
             {
                 _seedClient = System.Threading.Tasks.Task.Run(() =>
-                    _provider.CreateServiceClientAsync(_environmentUrl, connCts.Token))
+                    provider.CreateServiceClientAsync(_environmentUrl, connCts.Token))
                     .WaitAsync(connCts.Token)
                     .GetAwaiter()
                     .GetResult();
@@ -208,13 +211,21 @@ public sealed class ProfileConnectionSource : IDisposable
             {
                 _provider?.Dispose();
                 _provider = null;
+                if (attempt.Prompted)
+                {
+                    var timeout = new TimeoutException(attempt.InPrompt
+                        ? "Interactive sign-in timed out after five minutes."
+                        : "The connection timed out after interactive sign-in.");
+                    timeout.Data[InteractiveSignInGuard.NoRetryKey] = true;
+                    throw timeout;
+                }
                 throw new TimeoutException(
                     $"Connection to Dataverse timed out after {ConnectionTimeout.TotalSeconds}s for '{_environmentUrl}'. " +
                     "Check network connectivity and environment URL.");
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
-                // User cancellation (e.g., declined auth dialog) - clean up and propagate
+                if (attempt.Prompted) ex.Data[InteractiveSignInGuard.NoRetryKey] = true;
                 _provider?.Dispose();
                 _provider = null;
                 throw;
@@ -223,6 +234,10 @@ public sealed class ProfileConnectionSource : IDisposable
             {
                 _provider?.Dispose();
                 _provider = null;
+                if (attempt.Prompted && !InteractiveSignInGuard.IsFinalSignInFailure(ex))
+                    ex.Data[InteractiveSignInGuard.NoRetryKey] = true;
+                if (InteractiveSignInGuard.IsFinalSignInFailure(ex))
+                    throw;
                 throw new InvalidOperationException(
                     $"Failed to create connection for profile '{_profile.DisplayIdentifier}': {ex.Message}", ex);
             }

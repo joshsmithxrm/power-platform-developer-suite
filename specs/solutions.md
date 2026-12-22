@@ -365,6 +365,8 @@ The extension host `SolutionsPanel.ts` must pass the three new name fields from 
 
 ### RPC: solutions/list
 
+All parameters are optional: `filter`, `includeManaged` (default false), `includeInternal` (default false; also lists solutions that Dataverse marks as not visible), `environmentUrl` and `profileName`.
+
 ```json
 {
   "solutions": [

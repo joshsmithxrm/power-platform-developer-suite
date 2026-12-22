@@ -14,7 +14,7 @@ Will be the first published 1.2.x version. 1.2.0 was tagged but never published 
 ### Added
 
 - `EnvironmentConfigStore.SaveConfigAsync` overload with a `validate` callback, called with the entry as freshly read from the file and the entry about to be written; if it throws, nothing is written. `EnvironmentConfigStore.UpdateAsync` changes the freshly read collection and writes it when the callback returns true (#1829).
-- The AppContext switch `PPDS.BlockInteractiveSignIn`, for test hosts: when a host turns it on, browser and device-code sign-in are refused before they start (an `InvalidOperationException` where the refusal is raised; environment resolution reports it as a failed result). It is off by default and changes nothing unless set; see "Blocking Interactive Sign-In (Test Hosts)" in the package README (#1757).
+- The AppContext switch `PPDS.BlockInteractiveSignIn`, for test hosts: when a host turns it on, browser and device-code sign-in are refused before they start (environment resolution reports the refusal as a failed result). It is off by default and changes nothing unless set; see "Blocking Interactive Sign-In (Test Hosts)" in the package README (#1757).
 
 ### Changed
 
@@ -24,6 +24,10 @@ Will be the first published 1.2.x version. 1.2.0 was tagged but never published 
 - `EnvironmentConfigStore` reports a file it cannot read with the new `EnvironmentConfigFileException` (a `JsonException`, code `Validation.EnvironmentConfigInvalid`), whose message names the file by its full path, the entry and the field, lists the accepted values and says to correct that field by hand. The new `EnumMemberName.TryParse` reads an enum by member name only, refusing numbers and lists of names (#1829).
 - **Breaking: `EnvironmentResolver.Resolve` matches exactly only.** It returns the environment whose organization ID, full URL (trailing slash ignored), URL host typed without a scheme, unique name, URL name or display name equals the identifier (any case, surrounding spaces ignored). Before, an identifier that was only part of one environment's URL or display name returned that environment (`test` selected `https://contoso-latest.crm.dynamics.com`); now it returns null. An identifier that names more than one environment exactly, including two environments with the same display name (before, the first was returned), throws `AmbiguousMatchException`, whose message lists them by name and URL. The new `EnvironmentResolver.DescribeNoMatch` builds the not-found message, listing the near matches (or the available environments) by name and URL, and `EnvironmentResolutionService` uses it and reports an ambiguous identifier with the new `AuthErrorCodes.EnvironmentAmbiguous`. Signatures are unchanged; the new members are additive. A data-safety fix under docs/VERSIONING.md 3.4: callers that relied on a partial match must pass an exact identifier (#1834).
 - Refreshed MSAL and its cache extensions from 4.90.1 to 4.92.0 (#1513), and System.Text.Json from 10.0.9 to 10.0.14 (#1565). `CloudEndpoints.GetAzureCloudInstance` still returns MSAL's `AzureCloudInstance`, now from MSAL 4.92.0; consumers that pin an older MSAL need to allow 4.92.0. Authentication source and public APIs are unchanged.
+
+### Fixed
+
+- A command could open the browser up to three times even with a valid saved sign-in. Concurrent commands now reuse the sign-in and report an unreadable cache before opening a browser. (#2265)
 
 ## [1.2.0] - 2026-11-01 (tagged, not published)
 
