@@ -49,7 +49,7 @@ public sealed class StoredCredential
 /// Platform storage mechanisms:
 /// - Windows: DPAPI (Data Protection API)
 /// - macOS: Keychain
-/// - Linux: libsecret (with cleartext fallback when libsecret unavailable)
+/// - Linux: libsecret, or a cleartext file when the caller asks for it
 /// </para>
 /// </remarks>
 public interface ISecureCredentialStore
