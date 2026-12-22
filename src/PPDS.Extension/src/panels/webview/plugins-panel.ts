@@ -6,7 +6,7 @@
 // pane (plugins/detail-pane.ts), the forms (plugins/*-form.ts) and the host's messages. The rules, which
 // the tests call directly, are in shared/plugin-*.ts.
 
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { assertNever } from './shared/assert-never.js';
 import { ChoiceLoader, type LoadChoices } from './shared/plugin-choices.js';
@@ -344,10 +344,7 @@ function buildHelpButton(): void {
 
 // ── Host messages ────────────────────────────────────────────────────────────
 
-window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebview>) => {
-    const msg = event.data;
-    // VS Code sends internal messages that lack 'command' — ignore them
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<PluginsPanelHostToWebview>(msg => {
 
     switch (msg.command) {
         case 'updateEnvironment': return updateEnvironment(msg);

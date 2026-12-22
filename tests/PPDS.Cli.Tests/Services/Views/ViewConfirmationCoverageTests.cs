@@ -13,6 +13,7 @@ using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Views;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
 using PPDS.Dataverse.Pooling;
@@ -56,7 +57,7 @@ public sealed class ViewConfirmationCoverageTests
         var config = new Mock<IEnvironmentConfigService>(MockBehavior.Strict);
         config.Setup(c => c.GetConfigAsync(target, It.IsAny<CancellationToken>()))
             .ReturnsAsync(type is null ? null : new EnvironmentConfig { Type = type, Protection = protection });
-        return (new(new EnvironmentConfirmationContext(session, identity, target, readOnly),
+        return (new(new InactiveFakeShakedownGuard(), new EnvironmentConfirmationContext(session, identity, target, readOnly),
             config.Object, store ?? new()), config);
     }
 

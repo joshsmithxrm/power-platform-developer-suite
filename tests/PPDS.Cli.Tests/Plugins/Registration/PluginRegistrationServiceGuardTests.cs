@@ -73,7 +73,7 @@ public class PluginRegistrationServiceGuardTests
             Guid.NewGuid(),
             new PluginImageConfig { Name = "img", ImageType = "PostImage" },
             "Create",
-            CancellationToken.None),
+            cancellationToken: CancellationToken.None),
         "DeleteImageAsync" => svc.DeleteImageAsync(Guid.NewGuid(), CancellationToken.None),
         "DeleteStepAsync" => svc.DeleteStepAsync(Guid.NewGuid(), CancellationToken.None),
         "DeletePluginTypeAsync" => svc.DeletePluginTypeAsync(Guid.NewGuid(), CancellationToken.None),

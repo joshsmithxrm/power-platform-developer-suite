@@ -73,6 +73,12 @@ const DEFAULT_CONTROL: PeerControl = {
     confirmed: { kind: 'immediate' },
 };
 
+/** The one import job the peer lists. Its name holds characters that HTML escapes. */
+export const IMPORT_JOB = {
+    id: '00000000-0000-0000-0000-00000000e2e2', solutionName: 'R&D <Core> "A"', status: 'Succeeded', progress: 100,
+    createdBy: 'E2E', createdOn: '2026-01-02T03:04:05Z', startedOn: null, completedOn: null, duration: null, operationContext: null,
+};
+
 /** StreamJsonRpc's error code for an exception thrown by a server method (LocalRpcException default). */
 const INVOCATION_ERROR = -32000;
 const METHOD_NOT_FOUND = -32601;
@@ -238,6 +244,9 @@ export function runPeer(stateDir: string): void {
                 return;
             case 'query/sql':
                 handleSql(id, params);
+                return;
+            case 'importJobs/list':
+                respond(id, { jobs: [IMPORT_JOB], totalCount: 1 });
                 return;
             default:
                 fail(id, { code: METHOD_NOT_FOUND, message: `E2E peer does not implement ${method}` });

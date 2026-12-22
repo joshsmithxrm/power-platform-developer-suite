@@ -6,7 +6,7 @@ export interface DataTableColumn<T> {
     key: string;
     label: string;
     render: (item: T) => string;
-    /** Raw value used for sorting. When provided, sort uses this instead of stripping HTML from render(). */
+    /** Raw value used for sorting. When provided, sort uses this instead of the text render() shows. */
     sortValue?: (item: T) => string | number;
     className?: string;
     sortable?: boolean;
@@ -42,9 +42,12 @@ interface DataTableOptions<T> {
     rowClassName?: (item: T) => string | null;
 }
 
-/** Strip HTML tags to extract plain text (for tooltips and legacy sort). */
-function stripHtml(html: string): string {
-    return html.replace(/<[^>]*>/g, '');
+/** The text a rendered cell shows, for copying and for sorting columns without `sortValue`. */
+function renderedText(html: string): string {
+    // A template's content is inert: nothing in it loads or runs.
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    return template.content.textContent ?? '';
 }
 
 export class DataTable<T> {
@@ -245,7 +248,7 @@ export class DataTable<T> {
                     if (!item) return '';
                     const c = this.opts.columns[col];
                     if (!c) return '';
-                    return stripHtml(c.render(item));
+                    return renderedText(c.render(item));
                 },
                 getHeaderLabel: (col) => this.opts.columns[col]?.label ?? '',
                 onCopy: this.opts.onCopy,
@@ -331,11 +334,10 @@ export class DataTable<T> {
                 td.dataset['row'] = String(i);
                 td.dataset['col'] = String(ci);
 
-                const rendered = col.render(item);
-                td.innerHTML = rendered;
+                td.innerHTML = col.render(item);
 
                 // Cell tooltip (CC-08): set title to plain text content
-                const plainText = stripHtml(rendered);
+                const plainText = td.textContent;
                 if (plainText) {
                     td.title = plainText;
                 }
@@ -390,6 +392,7 @@ export class DataTable<T> {
 
         const sorted = [...this.items];
         const hasSortValue = typeof col.sortValue === 'function';
+        const text = hasSortValue ? undefined : new Map(sorted.map(item => [item, renderedText(col.render(item))]));
 
         sorted.sort((a, b) => {
             let cmp: number;
@@ -402,11 +405,7 @@ export class DataTable<T> {
                     cmp = String(aVal).localeCompare(String(bVal), undefined, { numeric: true });
                 }
             } else {
-                const aHtml = col.render(a);
-                const bHtml = col.render(b);
-                const aText = stripHtml(aHtml);
-                const bText = stripHtml(bHtml);
-                cmp = aText.localeCompare(bText, undefined, { numeric: true });
+                cmp = text!.get(a)!.localeCompare(text!.get(b)!, undefined, { numeric: true });
             }
             return this.sortDirection === 'asc' ? cmp : -cmp;
         });

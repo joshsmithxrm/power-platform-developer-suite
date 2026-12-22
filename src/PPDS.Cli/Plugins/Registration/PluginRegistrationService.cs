@@ -1724,7 +1724,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
 
         // Resolve the row to write:
-        //  - identity == null                    -> legacy behavior: locate by (EventHandler, Name).
+        //  - identity == null                    -> create only: a step of that name on the handler is refused.
         //  - identity with a non-null step id     -> update exactly that GUID (never a same-named sibling).
         //  - identity with a null step id         -> force-create: skip the lookup entirely.
         var columns = new ColumnSet(
@@ -1764,12 +1764,14 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 if (actual?.Id != handler.Id || actual.LogicalName != handler.LogicalName)
                     throw new PpdsException(ErrorCodes.Validation.InvalidValue,
                         $"Cannot confirm that step '{existing.Id}' belongs to {handler.LogicalName} '{handler.Id}'. Select the intended step by ID.");
-                if (stepConfig.NameIsGenerated)
-                    throw new PpdsException(ErrorCodes.Operation.Duplicate,
-                        $"A step named '{stepConfig.Name}' already exists ({existing.Id}). No name was given, so PPDS cannot tell whether " +
-                        "you mean that step or a new one. Nothing was written. Give a name to add another step, or use " +
-                        "'ppds plugins update step' to change the existing one.");
+                // Registering never changes an existing step (GH #2267).
+                throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                    $"A step named '{stepConfig.Name}' already exists here ({existing.Id}). Nothing was written. " +
+                    "Give another name to add a step, or update the existing one.");
             }
+            // A step is added to its solution after it is created, and registering again is refused: a solution
+            // that cannot take it must stop the registration while there is nothing to clean up.
+            if (!string.IsNullOrEmpty(solutionName)) await RequireUnmanagedSolutionAsync(solutionName, client, cancellationToken);
         }
         else if (identity.ExistingStepId is { } existingStepId)
         {
@@ -1925,12 +1927,14 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     /// <param name="stepId">The step ID.</param>
     /// <param name="imageConfig">The image configuration.</param>
     /// <param name="messageName">The SDK message name (e.g., "Create", "Update", "SetState").</param>
+    /// <param name="createOnly">Refuse a name the step's images already use instead of updating that image.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="PpdsException">Thrown when the message does not support images.</exception>
     public async Task<Guid> UpsertImageAsync(
         Guid stepId,
         PluginImageConfig imageConfig,
         string messageName,
+        bool createOnly = false,
         CancellationToken cancellationToken = default)
     {
         _guard.EnsureCanMutate("plugins.image.upsert");
@@ -1962,6 +1966,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             .ThenBy(e => e.GetAttributeValue<DateTime?>(SdkMessageProcessingStepImage.Fields.CreatedOn) ?? DateTime.MaxValue)
             .ThenBy(e => e.Id)
             .FirstOrDefault();
+        // Registering never changes an existing image (GH #2267).
+        if (createOnly && existing != null)
+            throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                $"An image named '{existing.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Name) ?? imageConfig.Name}' already exists on this step " +
+                $"({existing.Id}). Nothing was written. Give another name to add an image, or update the existing one.");
 
         var entity = new SdkMessageProcessingStepImage
         {
@@ -2927,6 +2936,18 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 ex.Message);
             return 0;
         }
+    }
+
+    private async Task RequireUnmanagedSolutionAsync(string solutionName, IOrganizationService client, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(Solution.EntityLogicalName) { ColumnSet = new ColumnSet(Solution.Fields.IsManaged) };
+        query.Criteria.AddCondition(Solution.Fields.UniqueName, ConditionOperator.Equal, solutionName);
+        var solution = (await RetrieveMultipleAsync(query, client, cancellationToken)).Entities.FirstOrDefault()
+            ?? throw new PpdsException(ErrorCodes.Solution.NotFound,
+                $"Solution '{solutionName}' was not found. Give its unique name, not its display name. Nothing was written.");
+        if (solution.GetAttributeValue<bool?>(Solution.Fields.IsManaged) == true)
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"Solution '{solutionName}' is managed, so a step cannot be added to it. Nothing was written.");
     }
 
     private async Task<Guid> CreateWithSolutionAsync(

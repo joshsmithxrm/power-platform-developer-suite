@@ -306,7 +306,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
                         .ReturnsAsync(new EnvironmentConfig { Url = "https://fixture.example.test", Type = EnvironmentType.Development });
                     return new ServiceCollection()
                         .AddSingleton(config.Object)
-                        .AddSingleton<IEnvironmentConfirmationService>(new EnvironmentConfirmationService(target, config.Object, acknowledgements))
+                        .AddSingleton<IEnvironmentConfirmationService>(new EnvironmentConfirmationService(Mock.Of<IShakedownGuard>(), target, config.Object, acknowledgements))
                         .AddSingleton(_service)
                         .BuildServiceProvider();
                 }
