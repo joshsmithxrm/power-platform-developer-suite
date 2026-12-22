@@ -64,7 +64,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Query.TdsIncompatible` | PPDS refused the SQL because it is not one read-only SELECT; nothing was run. The message names the part — rewrite it, or use `ppds data` to change records. |
 | `Query.TdsConnectionFailed` | The SQL endpoint is off for the environment, or the account lacks the privilege — tell the user what the message says an administrator must do; `ppds query fetch` works without it. |
 | `Query.ExecutionFailed` | Dataverse refused the query — the message carries its reason, such as a column that does not exist, or `WITH`. |
-| `Query.InvalidFetchXml` | The FetchXML is malformed — fix it. MCP only: the CLI's `query fetch` reports malformed FetchXML, and a query Dataverse refuses, as `Operation.Internal`. Read the message and check the FetchXML before you suspect PPDS. |
+| `Query.InvalidFetchXml` | The text is not valid FetchXML — fix it. |
 | `Query.ResultIncomplete` | A CSV would have been cut at the row limit; no rows were written — SQL: raise `--top`. FetchXML: read page by page with `--page`; a `--top` above 5,000 does not help. |
 
 ### Operations and components
