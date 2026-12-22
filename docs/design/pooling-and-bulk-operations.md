@@ -106,7 +106,10 @@ a deadlock, the writes before the failure may be done, so none of them is sent a
 **A sign-in failure is decided by type, status and code, not by text a plug-in can write.**
 [`AuthenticationErrorDetector`](../../src/PPDS.Dataverse/Resilience/AuthenticationErrorDetector.cs)
 looks at the exception type, the HTTP status and Dataverse's sign-in error codes. A token that cannot
-be renewed is one too, whichever library reports it, and it stops the run. A plug-in can put
+be renewed is one too, whichever library reports it, and it stops the run. The exception carries what
+was written until then (`PartialResult`). When the sign-in service could not be reached or is busy, the
+connection failed, not the sign-in. The libraries put that reason at different depths, so the detector
+looks through the inner exceptions, and the first answer of the service decides. A plug-in can put
 any text in an error, such as "The contract has expired". Read as a failed sign-in, that text
 failed every record of the batch.
 

@@ -928,7 +928,8 @@ namespace PPDS.Migration.Import
                                     }
 
                                     // One table is one write: without ContinueOnError its first failure ends it.
-                                    if (!context.Options.ContinueOnError && rowsAfter > 0 &&
+                                    // Nor is a further level prepared once another table has stopped the import.
+                                    if ((!context.Options.ContinueOnError || context.WritesStopped) && rowsAfter > 0 &&
                                         part.FailureCount + part.UnconfirmedCount + part.NotAttemptedCount > 0)
                                     {
                                         result.PlannedWrites += rowsAfter;
@@ -943,7 +944,9 @@ namespace PPDS.Migration.Import
                         catch (Exception ex)
                         {
                             result.Success = false;
-                            var held = !context.Options.ContinueOnError && ex is ImportFailureException;
+                            // Without a sign-in no table can be written, whatever ContinueOnError says.
+                            var signInLost = SingleWrite.IsStop((ex as DataverseConnectionException)?.InnerException ?? ex);
+                            var held = signInLost || (!context.Options.ContinueOnError && ex is ImportFailureException);
                             if (held) context.StopWrites();
                             if (ex is ImportFailureException failure)
                             {
@@ -952,9 +955,8 @@ namespace PPDS.Migration.Import
                                 result.Errors = result.Errors.Where(e => !e.CleanupDiagnostic)
                                     .Append(failure.Error).Concat(result.Errors.Where(e => e.CleanupDiagnostic)).ToArray();
                             }
-                            // Without a sign-in, the rows left were not sent or were turned away. The others are counted.
-                            else if (((ex as DataverseConnectionException)?.InnerException ?? ex) is var cause &&
-                                     SingleWrite.IsStop(cause))
+                            // The rows left were not sent or were turned away. The others are counted.
+                            else if (signInLost)
                             {
                                 result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
                             }

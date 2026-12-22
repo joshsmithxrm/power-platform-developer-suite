@@ -474,6 +474,51 @@ public sealed class StopOnErrorTests
     [InlineData(false, false)]
     [InlineData(true, true)]
     [InlineData(false, true)]
+    public async Task TokenThatCannotBeRenewed_CountsTheRowsOfTheTableWrittenBesideIt(bool continueOnError, bool rowByRow)
+    {
+        // Two contact batches are under way when the queue loses the sign-in. One is answered after that.
+        _fake = new FakeBulkDataverse(4);
+        _batchesAtOnce = 2;
+        _tablesAtOnce = 2;
+        var contactsUnderWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (contactRequests, queueRows) = (0, 0);
+        _fake.OtherRequests = _ => new UpsertResponse { Results = { ["RecordCreated"] = true } };
+        _fake.BeforeAnswer = async (request, _) =>
+        {
+            if (request is UpsertMultipleRequest { Targets.EntityName: "contact" })
+            {
+                if (Interlocked.Increment(ref contactRequests) is 1) return;
+                contactsUnderWay.TrySetResult();
+                await lost.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                await Task.Delay(300);
+                return;
+            }
+            if (rowByRow && request is UpsertMultipleRequest) throw Fault("UpsertMultiple is not enabled on the entity queue");
+            if (Interlocked.Increment(ref queueRows) == 1) return;
+            await contactsUnderWay.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            if (queueRows >= (rowByRow ? 2 : 4)) lost.TrySetResult(); // a batch is tried three times
+            throw new MsalUiRequiredException("invalid_grant", "The refresh token has expired.");
+        };
+
+        var result = await ImportAsync(continueOnError, [["queue", "contact"], ["lead"]],
+            Rows("queue", Enumerable.Range(0, 20).Select(i => $"q{i}").ToArray()),
+            Rows("contact", Enumerable.Range(0, 1001).Select(i => $"c{i}").ToArray()), Rows("lead", "l1"));
+
+        var written = 1 + Sent("contact").Sum();
+        written.Should().BeLessThan(500, "no contact batch is sent after the sign-in is lost");
+        (result.RecordsImported, result.EntityResults.Sum(r => r.FailureCount), result.RecordsUnconfirmed, result.RecordsNotAttempted)
+            .Should().Be((written, 0, 0, 1022 - written));
+        WrittenTables().Should().NotContain("lead");
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("could not be renewed");
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
     public async Task LookupsNotSentBecauseTheSignInWasLost_AreNotAttempted(bool rowByRow, bool serviceDown)
     {
         // Every account waits for the first one. The rows are written, and the sign-in is lost before the first lookup.
