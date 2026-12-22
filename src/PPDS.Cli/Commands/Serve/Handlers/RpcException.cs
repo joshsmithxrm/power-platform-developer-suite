@@ -146,19 +146,3 @@ public class RpcValidationError
     [JsonPropertyName("message")]
     public string Message { get; set; } = "";
 }
-
-/// <summary>
-/// Extended error data for DML safety violations.
-/// Includes flags that the TypeScript client can use for programmatic flow control
-/// (e.g., showing a confirmation dialog or blocking execution outright).
-/// </summary>
-public sealed class DmlSafetyErrorData : RpcErrorData
-{
-    /// <summary>Whether the DML operation is blocked outright (e.g., DELETE without WHERE).</summary>
-    [JsonPropertyName("dmlBlocked")]
-    public bool DmlBlocked { get; init; }
-
-    /// <summary>Whether the DML operation requires user confirmation before execution.</summary>
-    [JsonPropertyName("dmlConfirmationRequired")]
-    public bool DmlConfirmationRequired { get; init; }
-}

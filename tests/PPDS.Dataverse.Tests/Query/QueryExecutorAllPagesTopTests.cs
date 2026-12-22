@@ -146,12 +146,17 @@ public class QueryExecutorAllPagesTopTests
     [InlineData("<fetch aggregate=\"true\"><entity name=\"account\"><attribute name=\"accountid\" alias=\"n\" aggregate=\"count\" /><attribute name=\"name\" alias=\"g\" groupby=\"true\" /></entity></fetch>",
         "Add <order alias=\"g\" /> after <attribute name=\"name\" ... />")]
     [InlineData("<fetch distinct=\"1\"><entity name=\"account\"><all-attributes /></entity></fetch>", "Add <order attribute=\"...\" /> to the FetchXML for each column.")]
+    [InlineData("<fetch distinct=\"true\"><entity name=\"savedquery\"><attribute name=\"returnedtypecode\" /><attribute name=\"name\" /></entity></fetch>",
+        "Add <order attribute=\"name\" /> after <attribute name=\"name\" ... />")]
+    [InlineData("<fetch distinct=\"true\" count=\"100\"><entity name=\"account\"><attribute name=\"name\" /></entity></fetch>",
+        "can differ in. Or remove count=\"100\", if all the rows fit on one page of 5,000.")]
     public async Task TheRefusalNamesTheOrderToAdd(string fetchXml, string expected)
     {
         var ex = await Assert.ThrowsAsync<QueryExecutionException>(
             () => new FakeTable(5_001, cookies: false).CreateExecutor().ExecuteFetchXmlAllPagesAsync(fetchXml));
 
         Assert.Contains(expected, ex.Message);
+        Assert.Equal(fetchXml.Contains(" count="), ex.Message.Contains("remove count"));
     }
 
     [Fact]

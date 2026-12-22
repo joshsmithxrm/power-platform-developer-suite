@@ -5,12 +5,12 @@ import * as path from 'path';
 import type { Frame, Locator, Page } from '@playwright/test';
 import { buildSync } from 'esbuild';
 
-import { writePeerControl } from './dml-confirmation-host.js';
+import { writePeerControl } from './peer-host.js';
 import { expect, test as base } from './fixtures.js';
 
-/** Starts VS Code with the peer in dml-confirmation-host.ts as its `ppds` daemon. */
+/** Starts VS Code with the peer in peer-host.ts as its `ppds` daemon. */
 
-export interface DmlPeer {
+export interface DaemonPeer {
     readonly root: string;
     readonly stateDir: string;
     readonly binDir: string;
@@ -19,8 +19,8 @@ export interface DmlPeer {
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export const test = base.extend<{}, { dmlPeer: DmlPeer }>({
-    dmlPeer: [async ({}, use) => {
+export const test = base.extend<{}, { daemonPeer: DaemonPeer }>({
+    daemonPeer: [async ({}, use) => {
         // DaemonClient prefers a bundled or debug-built ppds over PATH; either would bypass the peer.
         const extensionPath = path.resolve(__dirname, '..');
         const shadowing = ['ppds', 'ppds.exe'].flatMap(name => [
@@ -28,16 +28,16 @@ export const test = base.extend<{}, { dmlPeer: DmlPeer }>({
             path.join(extensionPath, '..', 'PPDS.Cli', 'bin', 'Debug', 'net8.0', name),
         ]).filter(candidate => fs.existsSync(candidate));
         if (shadowing.length > 0) {
-            throw new Error(`A ppds binary would take precedence over the E2E peer: ${shadowing.join(', ')}`);
+            throw new Error(`The extension would start a built ppds instead of the E2E peer. Delete it, then run the tests again: ${shadowing.join(', ')}`);
         }
-        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-e2e-dml-peer-'));
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-e2e-peer-'));
         const stateDir = path.join(root, 'state');
         const binDir = path.join(root, 'bin');
         fs.mkdirSync(stateDir, { recursive: true });
         fs.mkdirSync(binDir, { recursive: true });
         const bundle = path.join(root, 'peer.cjs');
         buildSync({
-            entryPoints: [path.join(__dirname, 'dml-confirmation-host.ts')], outfile: bundle,
+            entryPoints: [path.join(__dirname, 'peer-host.ts')], outfile: bundle,
             bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
         });
         // `ppds serve` resolves to this shim; it runs the peer with the test runner's Node.
@@ -53,12 +53,12 @@ export const test = base.extend<{}, { dmlPeer: DmlPeer }>({
         }
     }, { scope: 'worker' }],
 
-    vscodeLaunchOptions: [async ({ dmlPeer }, use) => {
+    vscodeLaunchOptions: [async ({ daemonPeer }, use) => {
         await use({
             // The peer is reached through the PATH fallback, which is off unless this setting is on.
             settings: { 'window.dialogStyle': 'custom', 'ppds.daemon.allowPathFallback': true },
             env: {
-                PATH: `${dmlPeer.binDir}${path.delimiter}${process.env.PATH ?? ''}`,
+                PATH: `${daemonPeer.binDir}${path.delimiter}${process.env.PATH ?? ''}`,
                 // Launched as if from the CLI so VS Code does not replace PATH with a login-shell PATH.
                 VSCODE_CLI: '1',
             },
@@ -66,7 +66,7 @@ export const test = base.extend<{}, { dmlPeer: DmlPeer }>({
     }, { scope: 'worker' }],
 });
 
-export const quickRows = (page: Page): Locator => page.locator('.quick-input-widget .monaco-list-row');
+const quickRows = (page: Page): Locator => page.locator('.quick-input-widget .monaco-list-row');
 
 export async function runCommand(page: Page, title: string): Promise<void> {
     await page.keyboard.press('Control+Shift+KeyP');

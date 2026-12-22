@@ -533,13 +533,20 @@ public class QueryExecutor : IQueryExecutor
     private static string OrderToAdd(XDocument fetch)
     {
         var isAggregate = IsTrue(fetch.Root?.Attribute("aggregate"));
-        var column = fetch.Descendants("attribute").FirstOrDefault(a => !isAggregate || IsTrue(a.Attribute("groupby")));
+        var columns = fetch.Descendants("attribute").Where(a => !isAggregate || IsTrue(a.Attribute("groupby"))).ToList();
+        // Dataverse refuses an order on a column that holds a table's name, such as returnedtypecode.
+        var column = columns.FirstOrDefault(a => a.Attribute("name")?.Value.EndsWith("typecode", StringComparison.OrdinalIgnoreCase) != true)
+            ?? columns.FirstOrDefault();
         var by = isAggregate ? "alias" : "attribute";
         var name = column?.Attribute(isAggregate ? "alias" : "name")?.Value;
 
-        return name is null
+        var add = name is null
             ? $"Add <order {by}=\"...\" /> to the FetchXML for each column."
             : $"Add <order {by}=\"{name}\" /> after <attribute name=\"{column!.Attribute("name")?.Value}\" ... /> in the FetchXML, and one for each other column that rows with the same '{name}' can differ in.";
+
+        return int.TryParse(fetch.Root?.Attribute("count")?.Value, out var pageSize) && pageSize < 5000
+            ? $"{add} Or remove count=\"{pageSize}\", if all the rows fit on one page of 5,000."
+            : add;
     }
 
     private static bool IsTrue(XAttribute? attribute)
