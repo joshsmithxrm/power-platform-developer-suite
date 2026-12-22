@@ -42,7 +42,7 @@ public class InteractiveSignInGuardTests
     {
         var act = () => InteractiveSignInGuard.ThrowIfBlocked(flow);
 
-        var message = act.Should().Throw<InvalidOperationException>().Which.Message;
+        var message = act.Should().Throw<PPDS.Auth.Credentials.AuthenticationException>().Which.Message;
         message.Should().Contain($"({flow})").And.Contain(InteractiveSignInGuard.SwitchName);
         TakeRecordedAttempts().Should().Equal(message);
     }
@@ -60,7 +60,7 @@ public class InteractiveSignInGuardTests
     {
         var act = () => InteractiveSignInGuard.ThrowIfInteractiveConnectionString(connectionString);
 
-        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("(OAuth connection string)");
+        act.Should().Throw<PPDS.Auth.Credentials.AuthenticationException>().Which.Message.Should().Contain("(OAuth connection string)");
         TakeRecordedAttempts().Should().HaveCount(1);
     }
 
@@ -82,9 +82,65 @@ public class InteractiveSignInGuardTests
         TakeRecordedAttempts().Should().BeEmpty();
     }
 
-    [Fact]
-    public void WithTheSwitchOff_NeitherGuardRefusesAnything()
+    [PPDS.Auth.Tests.Infrastructure.WindowsFact]
+    public async Task UnreadableSavedSignInStopsBeforeInteraction()
     {
+        var previous = Environment.GetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar);
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            Environment.SetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar, directory.FullName);
+            // Invalid DPAPI data in an isolated profile must survive a failed read.
+            byte[] invalid = [1, 2, 3];
+            File.WriteAllBytes(ProfilePaths.TokenCacheFile, invalid);
+            using var provider = new PPDS.Auth.Credentials.DeviceCodeCredentialProvider();
+            var error = await Record.ExceptionAsync(() => provider.CreateServiceClientAsync("https://org.example.test"));
+            var attempts = TakeRecordedAttempts();
+            var failure = Assert.IsType<PPDS.Auth.Credentials.AuthenticationException>(error);
+            Assert.Equal("Auth.TokenCacheUnavailable", failure.ErrorCode);
+            Assert.Contains("ppds auth create", failure.Message);
+            Assert.Empty(attempts);
+            Assert.Equal(invalid, File.ReadAllBytes(ProfilePaths.TokenCacheFile));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar, previous);
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void EnvironmentCanBlockSignInWithoutRuntimeSwitch()
+    {
+        const string name = "PPDS_NO_INTERACTIVE_SIGN_IN";
+        var previous = Environment.GetEnvironmentVariable(name);
+        AppContext.SetSwitch(InteractiveSignInGuard.SwitchName, false);
+        try
+        {
+            Environment.SetEnvironmentVariable(name, "yes");
+            var ex = Record.Exception(() => InteractiveSignInGuard.ThrowIfBlocked("browser"));
+            var attempts = TakeRecordedAttempts();
+            Assert.NotNull(ex);
+            Assert.Contains(name, ex.Message);
+            Assert.Contains("ppds auth create", ex.Message);
+            Assert.Single(attempts);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, previous);
+            AppContext.SetSwitch(InteractiveSignInGuard.SwitchName, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("0")]
+    [InlineData("FALSE")]
+    public void WithTheSwitchOff_NeitherGuardRefusesAnything(string? value)
+    {
+        var previous = Environment.GetEnvironmentVariable("PPDS_NO_INTERACTIVE_SIGN_IN");
+        Environment.SetEnvironmentVariable("PPDS_NO_INTERACTIVE_SIGN_IN", value);
         // What every user gets: the switch is absent from the product's runtime configuration.
         // This collection runs alone, so turning the switch off here affects no other test.
         AppContext.SetSwitch(InteractiveSignInGuard.SwitchName, false);
@@ -112,6 +168,7 @@ public class InteractiveSignInGuardTests
         finally
         {
             AppContext.SetSwitch(InteractiveSignInGuard.SwitchName, true);
+            Environment.SetEnvironmentVariable("PPDS_NO_INTERACTIVE_SIGN_IN", previous);
         }
 
         InteractiveSignInGuard.IsBlocked.Should().BeTrue();

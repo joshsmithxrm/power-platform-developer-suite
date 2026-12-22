@@ -258,6 +258,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
         }
         else
         {
+            MsalClientBuilder.CheckSavedCache(_cacheHelper);
             AuthDebugLog.WriteLine("  No account found for silent auth - skipping to interactive");
         }
 
@@ -334,8 +335,9 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
         if (_msalClient != null)
             return;
 
-        _msalClient = MsalClientBuilder.CreateClient(_cloud, _tenantId, MsalClientBuilder.RedirectUriOption.Localhost);
-        _cacheHelper = await MsalClientBuilder.CreateAndRegisterCacheAsync(_msalClient).ConfigureAwait(false);
+        var client = MsalClientBuilder.CreateClient(_cloud, _tenantId, MsalClientBuilder.RedirectUriOption.Localhost);
+        _cacheHelper = await MsalClientBuilder.CreateAndRegisterCacheAsync(client).ConfigureAwait(false);
+        _msalClient = client;
     }
 
     /// <inheritdoc />

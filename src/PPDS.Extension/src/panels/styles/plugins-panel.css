@@ -346,6 +346,12 @@
     color: var(--vscode-input-placeholderForeground);
 }
 
+.form-field input.form-input-readonly,
+.form-field select.form-input-readonly {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 .form-field textarea {
     resize: vertical;
     min-height: 60px;

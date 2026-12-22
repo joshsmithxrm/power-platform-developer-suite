@@ -203,6 +203,7 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
             }
             else
             {
+                MsalClientBuilder.CheckSavedCache(_cacheHelper);
                 AuthDebugLog.WriteLine("  No account found for silent auth - skipping to interactive");
             }
 
@@ -306,8 +307,9 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
         // Always use "organizations" (multi-tenant) authority for discovery.
         // This ensures tokens cached during profile creation (also using "organizations")
         // can be reused. Tenant-specific authority is only needed for environment connections.
-        _msalClient = MsalClientBuilder.CreateClient(_cloud, tenantId: null, MsalClientBuilder.RedirectUriOption.Default);
-        _cacheHelper = await MsalClientBuilder.CreateAndRegisterCacheAsync(_msalClient, warnOnFailure: false).ConfigureAwait(false);
+        var client = MsalClientBuilder.CreateClient(_cloud, tenantId: null, MsalClientBuilder.RedirectUriOption.Default);
+        _cacheHelper = await MsalClientBuilder.CreateAndRegisterCacheAsync(client, warnOnFailure: false).ConfigureAwait(false);
+        _msalClient = client;
     }
 
     /// <inheritdoc />
