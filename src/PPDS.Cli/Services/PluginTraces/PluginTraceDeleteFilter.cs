@@ -42,11 +42,12 @@ public static class PluginTraceDeleteFilter
     /// </summary>
     /// <param name="filter">The filter of the delete.</param>
     /// <param name="utcNow">The current time in UTC; an end date at or near it restricts nothing.</param>
+    /// <param name="namePrefix">What the caller's input puts before <c>typeName</c>, <c>messageName</c> and <c>primaryEntity</c>.</param>
     /// <exception cref="PpdsValidationException">
     /// <see cref="ErrorCodes.Validation.InvalidValue"/> naming <see cref="FilterField"/> when the filter
-    /// restricts nothing, or naming the date field that is not UTC or the name Dataverse could read as empty.
+    /// restricts nothing, or naming the date field that is not UTC or the name without a letter from A to Z or a digit.
     /// </exception>
-    public static void EnsureRestricts(PluginTraceFilter? filter, DateTime utcNow)
+    public static void EnsureRestricts(PluginTraceFilter? filter, DateTime utcNow, string namePrefix = "")
     {
         if (filter?.CreatedAfter is { Kind: not DateTimeKind.Utc })
         {
@@ -60,25 +61,28 @@ public static class PluginTraceDeleteFilter
                 "The end date of a plug-in trace delete must be a UTC time.");
         }
 
+        // Before the filter as a whole, so that the refusal is about the name.
+        EnsureComparable(namePrefix + "typeName", filter?.TypeName,
+            "Give the whole type text that the trace list shows.");
+        EnsureComparable(namePrefix + "messageName", filter?.MessageName, "Delete these traces by their IDs.");
+        EnsureComparable(namePrefix + "primaryEntity", filter?.PrimaryEntity, "Delete these traces by their IDs.");
+
         if (filter == null || !HasEffectiveCondition(filter, utcNow))
         {
             throw new PpdsValidationException(FilterField,
                 "The filter does not restrict which plug-in traces are deleted, so it would delete every trace. " +
                 "Give at least one filter value that is not empty. Deleting every trace is a separate, explicit operation.");
         }
-
-        EnsureComparable(nameof(PluginTraceFilter.TypeName), filter.TypeName);
-        EnsureComparable(nameof(PluginTraceFilter.MessageName), filter.MessageName);
-        EnsureComparable(nameof(PluginTraceFilter.PrimaryEntity), filter.PrimaryEntity);
     }
 
-    private static void EnsureComparable(string field, string? value)
+    private static void EnsureComparable(string field, string? value, string instead)
     {
         if (!string.IsNullOrWhiteSpace(value) && !TextRestricts(value))
         {
             throw new PpdsValidationException(field,
-                $"The filter's {field} has no letter from A to Z and no digit. Dataverse can ignore every other character, " +
-                "so the delete could take traces without a name. Nothing was deleted. Delete these traces by their IDs.");
+                $"'{field}' needs at least one letter from A to Z or a digit. Dataverse ignores some other characters, " +
+                "and PPDS cannot tell whether it ignores these, so the delete could take traces without a name. " +
+                $"Nothing was deleted. {instead}");
         }
     }
 
@@ -172,7 +176,8 @@ public static class PluginTraceDeleteFilter
     /// <summary>
     /// Whether a text filter value adds a condition: it has an ASCII letter or digit. When Dataverse compares
     /// text it ignores some characters, among them U+FEFF, U+FFFD and all letters of some alphabets, such as
-    /// Ethiopic and Khmer, so a value of only those equals an empty name.
+    /// Ethiopic and Khmer, so a value of only those equals an empty name. It compares others, such as Cyrillic,
+    /// but no list says which, so a value needs a character that is known to count.
     /// </summary>
     /// <param name="value">The text value.</param>
     /// <returns><c>true</c> when the value can restrict which traces match.</returns>

@@ -44,11 +44,6 @@ public class PluginTraceDeleteFilterGuardTests
         "tab message name",
         "whitespace primary entity",
         "every text value blank",
-        "type name of only %",
-        "type name of only _",
-        "type name of only wildcards and spaces",
-        "primary entity of only invisible characters",
-        "message name in letters that Dataverse ignores",
         "an order and nothing else",
         "a minimum duration of 0",
         "a minimum duration below 0",
@@ -65,11 +60,6 @@ public class PluginTraceDeleteFilterGuardTests
         "tab message name" => new PluginTraceFilter { MessageName = "\t" },
         "whitespace primary entity" => new PluginTraceFilter { PrimaryEntity = " " },
         "every text value blank" => new PluginTraceFilter { TypeName = "", MessageName = " ", PrimaryEntity = "\n" },
-        "type name of only %" => new PluginTraceFilter { TypeName = "%" },
-        "type name of only _" => new PluginTraceFilter { TypeName = "_" },
-        "type name of only wildcards and spaces" => new PluginTraceFilter { TypeName = "% _ %" },
-        "primary entity of only invisible characters" => new PluginTraceFilter { PrimaryEntity = "\uFEFF\u2060" },
-        "message name in letters that Dataverse ignores" => new PluginTraceFilter { MessageName = "\u1200\u1780" },
         "an order and nothing else" => new PluginTraceFilter { OrderBy = "createdon asc" },
         "a minimum duration of 0" => new PluginTraceFilter { MinDurationMs = 0 },
         "a minimum duration below 0" => new PluginTraceFilter { MinDurationMs = -1 },
@@ -98,19 +88,18 @@ public class PluginTraceDeleteFilterGuardTests
         table.Remaining.Should().Be(4);
     }
 
+    /// <summary>Wildcards, characters Dataverse ignores (U+FEFF, Ethiopic, Khmer), and letters it compares (Cyrillic).</summary>
     [Theory]
-    [InlineData("TypeName")]
-    [InlineData("MessageName")]
-    [InlineData("PrimaryEntity")]
-    public async Task DeleteByFilterAsync_ANameDataverseReadsAsEmpty_IsRefusedBesideAnotherFilter(string field)
+    [MemberData(nameof(NamesThatMayNotCount))]
+    public async Task DeleteByFilterAsync_ANameWithoutALetterFromAToZOrADigit_IsRefusedNamingItAndTheWayOut(
+        string field, string value, bool besideAnotherFilter)
     {
-        const string ignored = "\uFEFF";
         var filter = new PluginTraceFilter
         {
-            HasException = true,
-            TypeName = field == "TypeName" ? ignored : null,
-            MessageName = field == "MessageName" ? ignored : null,
-            PrimaryEntity = field == "PrimaryEntity" ? ignored : null,
+            HasException = besideAnotherFilter ? true : null,
+            TypeName = field == "typeName" ? value : null,
+            MessageName = field == "messageName" ? value : null,
+            PrimaryEntity = field == "primaryEntity" ? value : null,
         };
         var table = new PluginTraceTableFake(FourTraces());
 
@@ -118,7 +107,32 @@ public class PluginTraceDeleteFilterGuardTests
 
         var ex = (await act.Should().ThrowAsync<PpdsValidationException>()).Which;
         ex.Errors.Should().ContainSingle().Which.Field.Should().Be(field);
+        ex.UserMessage.Should().Contain($"'{field}' needs at least one letter from A to Z or a digit")
+            .And.Contain(field == "typeName" ? "the whole type text that the trace list shows" : "by their IDs");
         table.ClientsTaken.Should().Be(0);
+        table.Remaining.Should().Be(4);
+    }
+
+    public static TheoryData<string, string, bool> NamesThatMayNotCount()
+    {
+        var data = new TheoryData<string, string, bool>();
+        foreach (var field in new[] { "typeName", "messageName", "primaryEntity" })
+            foreach (var value in new[] { "%", "_", "% _ %", "\uFEFF\u2060", "\u1200\u1780", "\u041A\u043E\u043D\u0442.\u0421\u0447\u0435\u0442" })
+                foreach (var beside in new[] { false, true })
+                    data.Add(field, value, beside);
+        return data;
+    }
+
+    [Theory]
+    [InlineData("\u041A\u043E\u043D\u0442.\u0421\u0447\u0435\u0442, \u041A\u043E\u043D\u0442, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null")]
+    [InlineData("\u041A\u043E\u043D\u0442.\u0421\u0447\u0435\u04422")]
+    public async Task DeleteByFilterAsync_ANameWithOneSuchCharacter_IsAccepted(string typeName)
+    {
+        var table = new PluginTraceTableFake([.. FourTraces(), new(typeName, Now.AddHours(-3))]);
+
+        var deleted = await table.CreateService(new TestClock(Now)).DeleteByFilterAsync(new PluginTraceFilter { TypeName = typeName });
+
+        deleted.Should().Be(1);
         table.Remaining.Should().Be(4);
     }
 
