@@ -35,9 +35,7 @@ public sealed class WebResourcesPublishToolTests
     public async Task ExecuteAsync_NullIds_ThrowsArgumentException()
     {
         // Arrange
-        var mockPoolManager = new Mock<IMcpConnectionPoolManager>();
         var context = new McpToolContext(
-            mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions { ReadOnly = false });
@@ -55,9 +53,7 @@ public sealed class WebResourcesPublishToolTests
     public async Task ExecuteAsync_EmptyIds_ThrowsArgumentException()
     {
         // Arrange
-        var mockPoolManager = new Mock<IMcpConnectionPoolManager>();
         var context = new McpToolContext(
-            mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions { ReadOnly = false });

@@ -41,7 +41,7 @@ function setupPanel(context = target): { panel: any; daemon: any } {
         querySql: vi.fn().mockResolvedValue(queryResult), queryFetch: vi.fn().mockResolvedValue(queryResult),
         queryComplete: vi.fn().mockResolvedValue({ items: [] }),
     };
-    const panel = QueryPanel.show('test:' as unknown as vscode.Uri, daemon as unknown as DaemonClient, 'SELECT name FROM account', context.environmentUrl, context.environmentName, context);
+    const panel = QueryPanel.show('test:' as unknown as vscode.Uri, daemon as unknown as DaemonClient, 'SELECT name FROM account', context.environmentUrl, context.environmentName, context)!;
     panels.push(panel);
     return { panel, daemon };
 }
@@ -116,7 +116,8 @@ describe('Notebook to Data Explorer target transfer', () => {
         QueryPanel.show('test:' as unknown as vscode.Uri, daemon, 'new query', context.environmentUrl, context.environmentName, context);
         expect(host.panels).toHaveLength(10);
         expect(first.webview.postMessage).not.toHaveBeenCalled();
-        expect(host.warning).toHaveBeenCalledWith(expect.stringContaining('different environment or profile'));
+        expect(host.panels.some(p => p.reveal.mock.calls.length > 0)).toBe(false);
+        expect(host.warning).toHaveBeenCalledWith(expect.stringContaining('10 Data Explorer panels are open'));
     });
 
     it('never invalidates the global active profile to recover a captured notebook profile', async () => {

@@ -61,7 +61,6 @@ builder.Services.AddMcpServer(options =>
 
 // Register MCP infrastructure.
 builder.Services.AddSingleton(sessionOptions);
-builder.Services.AddSingleton<IMcpConnectionPoolManager, McpConnectionPoolManager>();
 builder.Services.AddSingleton<McpToolContext>();
 
 // Register Dataverse infrastructure (pool-adjacent: IMetadataQueryService, IQueryExecutor,

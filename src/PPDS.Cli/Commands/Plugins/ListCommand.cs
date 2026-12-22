@@ -84,20 +84,24 @@ public static class ListCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAsync(
+    internal static async Task<int> ExecuteAsync(
         string? profile,
         string? environment,
         string? assemblyFilter,
         string? packageFilter,
         PluginListOptions listOptions,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -116,27 +120,7 @@ public static class ListCommand
 
             var output = new ListOutput();
 
-            // Get assemblies (unless package filter is specified, which means we only want packages)
-            if (string.IsNullOrEmpty(packageFilter))
-            {
-                var assemblies = await registrationService.ListAssembliesAsync(assemblyFilter, listOptions);
-
-                foreach (var assembly in assemblies)
-                {
-                    var assemblyOutput = new AssemblyOutput
-                    {
-                        Name = assembly.Name,
-                        Version = assembly.Version,
-                        PublicKeyToken = assembly.PublicKeyToken,
-                        Types = []
-                    };
-
-                    var types = await registrationService.ListTypesForAssemblyAsync(assembly.Id);
-                    await PopulateTypesAsync(registrationService, types, assemblyOutput.Types, listOptions);
-
-                    output.Assemblies.Add(assemblyOutput);
-                }
-            }
+            var packagedAssemblyIds = new HashSet<Guid>();
 
             // Get packages (unless assembly filter is specified, which means we only want assemblies)
             if (string.IsNullOrEmpty(assemblyFilter))
@@ -156,6 +140,7 @@ public static class ListCommand
                     var assemblies = await registrationService.ListAssembliesForPackageAsync(package.Id);
                     foreach (var assembly in assemblies)
                     {
+                        packagedAssemblyIds.Add(assembly.Id);
                         var assemblyOutput = new AssemblyOutput
                         {
                             Name = assembly.Name,
@@ -171,6 +156,29 @@ public static class ListCommand
                     }
 
                     output.Packages.Add(packageOutput);
+                }
+            }
+
+            // Get assemblies (unless package filter is specified, which means we only want packages)
+            if (string.IsNullOrEmpty(packageFilter))
+            {
+                var assemblies = await registrationService.ListAssembliesAsync(assemblyFilter, listOptions);
+
+                // An assembly shown under its package is not listed and counted again (GH #2360).
+                foreach (var assembly in assemblies.Where(assembly => !packagedAssemblyIds.Contains(assembly.Id)))
+                {
+                    var assemblyOutput = new AssemblyOutput
+                    {
+                        Name = assembly.Name,
+                        Version = assembly.Version,
+                        PublicKeyToken = assembly.PublicKeyToken,
+                        Types = []
+                    };
+
+                    var types = await registrationService.ListTypesForAssemblyAsync(assembly.Id);
+                    await PopulateTypesAsync(registrationService, types, assemblyOutput.Types, listOptions);
+
+                    output.Assemblies.Add(assemblyOutput);
                 }
             }
 

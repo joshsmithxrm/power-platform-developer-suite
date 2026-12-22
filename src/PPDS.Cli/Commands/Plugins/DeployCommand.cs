@@ -215,17 +215,15 @@ public static class DeployCommand
             if (allCustomApis.Count > 0)
             {
                 // Dataverse registers a package's types itself; only a single assembly's types are registered here.
-                var assemblySolutions = new Dictionary<Guid, string?>();
-                foreach (var (assembly, result) in (config.Assemblies ?? []).Zip(results))
-                    if (result.TargetIdentity is { PackageId: null } identity)
-                        assemblySolutions[identity.AssemblyId] = solutionOverride ?? assembly.Solution;
+                var singleAssemblyIds = results.Select(result => result.TargetIdentity)
+                    .Where(identity => identity is { PackageId: null }).Select(identity => identity!.AssemblyId).ToHashSet();
                 await DeployCustomApisAsync(
                     registrationService,
                     customApiService,
                     allCustomApis,
                     customApiPlans,
                     results,
-                    assemblySolutions,
+                    singleAssemblyIds,
                     DeployedTypeNames(config.Assemblies ?? [], results),
                     dryRun,
                     globalOptions,
@@ -701,7 +699,7 @@ public static class DeployCommand
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     typeId = await calls.RunAsync("plugintype", "upsert", "type", null,
-                        () => service.UpsertPluginTypeAsync(assemblyId, typeConfig.TypeName, solution, cancellationToken), cancellationToken);
+                        () => service.UpsertPluginTypeAsync(assemblyId, typeConfig.TypeName, cancellationToken), cancellationToken);
                     if (!globalOptions.IsJsonMode)
                         Console.Error.WriteLine($"  Type registered: {typeConfig.TypeName}");
                 }
@@ -1095,7 +1093,7 @@ public static class DeployCommand
         List<(CustomApiConfig Api, Guid? AssemblyId)> customApis,
         IReadOnlyDictionary<CustomApiConfig, CustomApiDeploymentPlan> plans,
         IReadOnlyList<DeploymentResult> results,
-        IReadOnlyDictionary<Guid, string?> assemblySolutions,
+        IReadOnlySet<Guid> singleAssemblyIds,
         IReadOnlySet<string> deployedTypeNames,
         bool dryRun,
         GlobalOptionValues globalOptions,
@@ -1118,8 +1116,7 @@ public static class DeployCommand
 
             // A type that only handles a Custom API has no step, so nothing above registered it. When this
             // deployment uploaded its assembly, the type is registered here; otherwise it must exist already.
-            string? assemblySolution = null;
-            var canRegisterType = assemblyId is Guid owner && assemblySolutions.TryGetValue(owner, out assemblySolution);
+            var canRegisterType = assemblyId is Guid owner && singleAssemblyIds.Contains(owner);
             if (pluginType is null && !canRegisterType && !(dryRun && deployedTypeNames.Contains(apiConfig.PluginTypeName)))
                 throw PluginTypeNotRegistered(apiConfig);
 
@@ -1144,7 +1141,7 @@ public static class DeployCommand
             }
 
             var pluginTypeId = pluginType?.Id ?? await registrationService.UpsertPluginTypeAsync(
-                assemblyId!.Value, apiConfig.PluginTypeName, assemblySolution, cancellationToken);
+                assemblyId!.Value, apiConfig.PluginTypeName, cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();
             if (plan.Existing is not { } existing)
