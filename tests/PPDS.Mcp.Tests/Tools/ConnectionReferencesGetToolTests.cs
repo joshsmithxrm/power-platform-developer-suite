@@ -81,7 +81,6 @@ public sealed class ConnectionReferencesGetToolTests
     private static McpToolContext CreateContext()
     {
         return new McpToolContext(
-            new Mock<IMcpConnectionPoolManager>().Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions());

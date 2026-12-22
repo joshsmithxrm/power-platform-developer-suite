@@ -237,7 +237,6 @@ public sealed class MetadataAddOptionValueLeaseContractTests
         private readonly string _directory;
         private readonly ProfileStore _store;
         private readonly McpToolContext _context;
-        private readonly Mock<IMcpConnectionPoolManager> _pools = new(MockBehavior.Strict);
         private readonly Mock<ISecureCredentialStore> _credentials = new(MockBehavior.Strict);
         private readonly Mock<IMetadataAuthoringService> _service = new(MockBehavior.Strict);
         private int _providerCount;
@@ -260,7 +259,7 @@ public sealed class MetadataAddOptionValueLeaseContractTests
                     Token = token;
                     return invoke(request, token);
                 });
-            _context = new McpToolContext(_pools.Object, _store, _credentials.Object, new McpSessionOptions { ReadOnly = false })
+            _context = new McpToolContext(_store, _credentials.Object, new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (connection, _, _, _) =>
                 {
@@ -308,7 +307,6 @@ public sealed class MetadataAddOptionValueLeaseContractTests
             Assert.Equal(1, _serviceCount);
             _service.Verify(s => s.AddOptionValueAsync(It.IsAny<AddOptionValueRequest>(), It.IsAny<CancellationToken>()), Times.Once);
             _service.VerifyNoOtherCalls();
-            _pools.VerifyNoOtherCalls();
             _credentials.VerifyNoOtherCalls();
         }
 

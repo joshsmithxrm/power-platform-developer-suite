@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** `ppds_connection_references_list` and `ppds_environment_variables_list` refuse a solution that does not exist with `Operation.NotFound`, instead of returning an empty list. `solutionId` accepts a unique name or an id (#2295).
 
+### Removed
+
+- An unused connection pool cache (`McpConnectionPoolManager`). No tool used it, so tool behaviour does not change.
+
 ## [1.3.0] - Unreleased
 
 ### Added

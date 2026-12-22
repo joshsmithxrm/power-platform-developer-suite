@@ -104,7 +104,6 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         Assert.EndsWith("Writes are refused unless the server is started with --allow-writes.", message);
         // The refusal still comes before any scope or connection is created: nothing reaches Dataverse.
         Assert.Equal(0, fixture.ScopesCreated);
-        Assert.Empty(fixture.PoolCalls);
     }
 
     public static TheoryData<string, string> WriteToolsByStartUp()
@@ -148,7 +147,6 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         // pool is registered in that scope but not opened, so no sign-in, network call or Dataverse request happens
         // before the refusal; no query executor is registered here either.
         Assert.Equal(1, fixture.ScopesCreated);
-        Assert.Empty(fixture.PoolCalls);
     }
 
     [Fact]
@@ -563,20 +561,17 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         private readonly string _directory;
         private readonly ProfileStore _store;
         private readonly McpToolContext _context;
-        private readonly Mock<IMcpConnectionPoolManager> _pools = new(MockBehavior.Strict);
         private bool _disposed;
         private int _scopesCreated;
 
         public McpToolContext Context => _context;
         public int ScopesCreated => _scopesCreated;
-        public IReadOnlyCollection<IInvocation> PoolCalls => _pools.Invocations;
-
         private ToolFixture(McpSessionOptions options, Action<IServiceCollection> configure)
         {
             _directory = Path.Combine(_tempRoot, "ppds-readonly-notfound-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_directory);
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
-            _context = new McpToolContext(_pools.Object, _store,
+            _context = new McpToolContext(_store,
                 new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, options)
             {
                 ServiceProviderFactory = (_, _, _, _) =>

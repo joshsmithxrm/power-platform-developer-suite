@@ -18,17 +18,15 @@ using PPDS.Dataverse.Resilience;
 namespace PPDS.Mcp.Infrastructure;
 
 /// <summary>
-/// Shared context for all MCP tools providing access to connection pools and services.
+/// Shared context for all MCP tools: the session's profile, target and services.
 /// </summary>
 /// <remarks>
 /// This class encapsulates the common operations needed by MCP tools:
 /// - Loading and validating the active profile
-/// - Getting or creating connection pools
 /// - Creating service providers with full DI for service access
 /// </remarks>
 public sealed partial class McpToolContext : IDisposable
 {
-    private readonly IMcpConnectionPoolManager _poolManager;
     private readonly ProfileStore _profileStore;
     private readonly ISecureCredentialStore _credentialStore;
     private readonly ILoggerFactory _loggerFactory;
@@ -48,19 +46,16 @@ public sealed partial class McpToolContext : IDisposable
     /// <summary>
     /// Initializes a new instance of the <see cref="McpToolContext"/> class.
     /// </summary>
-    /// <param name="poolManager">The connection pool manager.</param>
     /// <param name="profileStore">The profile store for loading/saving auth profiles.</param>
     /// <param name="credentialStore">The secure credential store.</param>
     /// <param name="sessionOptions">Session configuration options.</param>
     /// <param name="loggerFactory">Optional logger factory.</param>
     public McpToolContext(
-        IMcpConnectionPoolManager poolManager,
         ProfileStore profileStore,
         ISecureCredentialStore credentialStore,
         McpSessionOptions sessionOptions,
         ILoggerFactory? loggerFactory = null)
     {
-        _poolManager = poolManager ?? throw new ArgumentNullException(nameof(poolManager));
         _profileStore = profileStore ?? throw new ArgumentNullException(nameof(profileStore));
         _credentialStore = credentialStore ?? throw new ArgumentNullException(nameof(credentialStore));
         ArgumentNullException.ThrowIfNull(sessionOptions);
@@ -187,7 +182,7 @@ public sealed partial class McpToolContext : IDisposable
             _currentEnvironment!.Url = target;
         }
         finally { _lockGate.Release(); }
-        // Retain old pools until server shutdown: in-flight calls still own their target.
+        // Calls already running keep the target they captured.
     }
 
     private async Task<(AuthProfile Profile, string Url)> CaptureTargetAsync(CancellationToken cancellationToken)
@@ -211,31 +206,6 @@ public sealed partial class McpToolContext : IDisposable
     }
 
     /// <summary>
-    /// Gets the profile collection.
-    /// </summary>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The profile collection.</returns>
-    public async Task<ProfileCollection> GetProfileCollectionAsync(CancellationToken cancellationToken = default)
-    {
-        var store = _profileStore;
-        return await store.LoadAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Gets or creates a connection pool for the active profile's environment.
-    /// </summary>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A connection pool for the active profile's environment.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// Thrown if no profile is active or no environment is selected.
-    /// </exception>
-    public async Task<IDataverseConnectionPool> GetPoolAsync(CancellationToken cancellationToken = default)
-    {
-        var (profile, environmentUrl) = await CaptureTargetAsync(cancellationToken).ConfigureAwait(false);
-        return await _poolManager.GetOrCreateCapturedPoolAsync(profile, environmentUrl, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>
     /// Creates a service provider with full DI for the active profile.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -244,9 +214,7 @@ public sealed partial class McpToolContext : IDisposable
     /// Thrown if no profile is active or no environment is selected.
     /// </exception>
     /// <remarks>
-    /// The returned service provider should be disposed after use.
-    /// For most operations, prefer <see cref="GetPoolAsync"/> which uses cached pools.
-    /// Use this method when you need access to services like IMetadataQueryService or ISqlQueryService.
+    /// Each call builds its own provider and connection pool. Dispose it after use.
     /// </remarks>
     public async Task<ServiceProvider> CreateServiceProviderAsync(CancellationToken cancellationToken = default)
     {
@@ -285,26 +253,6 @@ public sealed partial class McpToolContext : IDisposable
             }
             throw;
         }
-    }
-
-    /// <summary>
-    /// Saves the profile collection after modifications (e.g., environment selection).
-    /// </summary>
-    /// <param name="collection">The modified profile collection.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    public async Task SaveProfileCollectionAsync(ProfileCollection collection, CancellationToken cancellationToken = default)
-    {
-        var store = _profileStore;
-        await store.SaveAsync(collection, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Invalidates the cached pool for the current environment after environment change.
-    /// </summary>
-    /// <param name="environmentUrl">The environment URL that was changed.</param>
-    public void InvalidateEnvironment(string environmentUrl)
-    {
-        _poolManager.InvalidateEnvironment(environmentUrl);
     }
 
     /// <summary>

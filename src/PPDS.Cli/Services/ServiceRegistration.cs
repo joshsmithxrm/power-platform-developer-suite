@@ -12,7 +12,6 @@ using PPDS.Cli.Services.Data;
 using PPDS.Cli.Services.DeploymentSettings;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.EnvironmentVariables;
-using PPDS.Cli.Services.Export;
 using PPDS.Cli.Services.Flows;
 using PPDS.Cli.Services.History;
 using PPDS.Cli.Services.ImportJobs;
@@ -73,7 +72,6 @@ public static class ServiceRegistration
 
         // Profile management services
         services.AddTransient<IProfileService, ProfileService>();
-        services.AddTransient<IEnvironmentService, EnvironmentService>();
 
         // Query services — factory delegate provides pool capacity for aggregate partitioning
         services.AddTransient<ISqlQueryService>(sp =>
@@ -107,9 +105,6 @@ public static class ServiceRegistration
         });
 
         services.AddSingleton<IQueryHistoryService, QueryHistoryService>();
-
-        // Export services
-        services.AddTransient<IExportService, ExportService>();
 
         // Schema comparison — pure, stateless service (no Dataverse dependencies).
         services.AddSingleton<ISchemaComparisonService, SchemaComparisonService>();

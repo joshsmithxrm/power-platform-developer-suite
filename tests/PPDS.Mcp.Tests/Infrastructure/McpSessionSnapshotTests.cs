@@ -6,6 +6,7 @@ using PPDS.Dataverse.Pooling;
 using PPDS.Mcp.Infrastructure;
 using PPDS.Mcp.Tools;
 using Microsoft.Extensions.DependencyInjection;
+using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Services.Environment;
 using Xunit;
 
@@ -53,9 +54,10 @@ public sealed class McpSessionSnapshotTests
         var first = await context.GetActiveProfileAsync();
         first.Username = "mutated@invalid.test";
         (await context.GetActiveProfileAsync()).Username.Should().Be("original@invalid.test");
-        await context.GetPoolAsync();
-        fixture.Pools.Verify(p => p.GetOrCreateCapturedPoolAsync(
-            It.Is<AuthProfile>(p => p.Username == "original@invalid.test"), "https://initial.example.test", It.IsAny<CancellationToken>()), Times.Once);
+        await using var provider = await context.CreateServiceProviderAsync();
+        var connection = provider.GetRequiredService<ResolvedConnectionInfo>();
+        connection.Profile.Username.Should().Be("original@invalid.test");
+        connection.EnvironmentUrl.Should().Be("https://initial.example.test");
     }
 
     [Fact]
@@ -65,9 +67,8 @@ public sealed class McpSessionSnapshotTests
         using var context = fixture.Context();
         await context.InitializeAsync();
         await fixture.SaveAsync();
-        var act = () => context.GetPoolAsync();
+        var act = () => context.CreateServiceProviderAsync();
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*startup*restart*");
-        fixture.Pools.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -80,32 +81,26 @@ public sealed class McpSessionSnapshotTests
 
         await context.InitializeAsync(); // does not throw: the server still starts
 
-        var act = () => context.GetPoolAsync();
+        var act = () => context.CreateServiceProviderAsync();
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message
             .Should().Contain(Path.GetFullPath(fixture.Store.FilePath)).And.Contain("has not changed or deleted it");
-        fixture.Pools.VerifyNoOtherCalls();
         (await File.ReadAllTextAsync(fixture.Store.FilePath)).Should().Be(broken);
     }
 
     [Fact]
-    public async Task InFlightPoolRequest_UsesCapturedTargetWhileLaterRequestUsesSwitch_WithoutGlobalMutation()
+    public async Task ProviderInUse_KeepsItsTargetWhileALaterOneUsesTheSwitch_WithoutGlobalMutation()
     {
         using var fixture = new Fixture();
         await fixture.SaveAsync();
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource<IDataverseConnectionPool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        fixture.Pools.Setup(p => p.GetOrCreateCapturedPoolAsync(It.IsAny<AuthProfile>(), "https://initial.example.test", It.IsAny<CancellationToken>()))
-            .Returns(() => { entered.SetResult(); return release.Task; });
         using var context = fixture.Context(new() { AllowedEnvironments = ["https://next.example.test"] });
         await context.InitializeAsync();
-        var first = context.GetPoolAsync();
-        await entered.Task;
+        await using var first = await context.CreateServiceProviderAsync();
         await context.SwitchEnvironmentAsync(new() { Url = "https://next.example.test" });
-        await context.GetPoolAsync();
-        release.SetResult(Mock.Of<IDataverseConnectionPool>());
-        await first;
-        fixture.Pools.Verify(p => p.GetOrCreateCapturedPoolAsync(It.IsAny<AuthProfile>(), "https://next.example.test", It.IsAny<CancellationToken>()), Times.Once);
-        fixture.Pools.Verify(p => p.InvalidateEnvironment(It.IsAny<string>()), Times.Never);
+        await using var second = await context.CreateServiceProviderAsync();
+
+        first.GetRequiredService<ResolvedConnectionInfo>().EnvironmentUrl.Should().Be("https://initial.example.test");
+        first.GetRequiredService<IEnvironmentConfirmationService>().Context.EnvironmentUrl.Should().Be("https://initial.example.test");
+        second.GetRequiredService<ResolvedConnectionInfo>().EnvironmentUrl.Should().Be("https://next.example.test");
         (await fixture.Store.LoadAsync()).ActiveProfile!.Environment!.Url.Should().Be("https://initial.example.test");
     }
 
@@ -129,16 +124,14 @@ public sealed class McpSessionSnapshotTests
         public ProfileStore Store { get; }
         public AuthProfile Profile { get; } = new() { Index = 1, Name = "fixture", Username = "original@invalid.test", Environment = new() { Url = "https://initial.example.test" } };
         public ProfileCollection Collection { get; }
-        public Mock<IMcpConnectionPoolManager> Pools { get; } = new();
         public Fixture()
         {
             Directory.CreateDirectory(_directory);
             Store = new(Path.Combine(_directory, "profiles.json"));
             Collection = new() { Profiles = [Profile], ActiveProfileIndex = 1 };
-            Pools.Setup(p => p.GetOrCreateCapturedPoolAsync(It.IsAny<AuthProfile>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(Mock.Of<IDataverseConnectionPool>());
         }
         public Task SaveAsync() => Store.SaveAsync(Collection);
-        public McpToolContext Context(McpSessionOptions? options = null) => new(Pools.Object, Store, Mock.Of<ISecureCredentialStore>(), options ?? new());
+        public McpToolContext Context(McpSessionOptions? options = null) => new(Store, Mock.Of<ISecureCredentialStore>(), options ?? new());
         public void Dispose()
         {
             Store.Dispose();
