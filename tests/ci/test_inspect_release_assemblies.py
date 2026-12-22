@@ -1,7 +1,7 @@
 """Real-process tests of the release assembly inspector (scripts/ci/inspect_release_assemblies.ps1).
 
 They need Windows PowerShell 7 and the Windows SDK's sn.exe. They skip elsewhere. On a runner that
-sets PPDS_REQUIRE_WINDOWS_TOOLS=1 (the windows job in workflow-tests.yml) a missing tool is a
+sets PPDS_REQUIRE_WINDOWS_TOOLS=1 (the windows job in full-verification.yml) a missing tool is a
 failure instead, so the tests cannot quietly stop running.
 
 Nothing here signs anything: the assembly under test is built delay-signed from the public key only.
