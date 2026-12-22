@@ -18,6 +18,6 @@ command -v timeout >/dev/null
 version=$(timeout 30s /native/ppds --version)
 printf 'PPDS_NATIVE_VERSION=%s\n' "$version" >&2
 # SDK/BCL sidecars are deliberately absent from this isolated input directory.
-timeout 60s /native/ppds plugins extract --input "$root/inputs/SingleFilePlugin.dll" --output-format json --quiet
+timeout 60s /native/ppds plugins extract --input "$root/inputs/SingleFilePlugin.dll" --stdout --output-format json --quiet
 test ! -f "$root/config/profiles.json"
 # Nothing in host storage is removed; Docker owns this container's tmpfs lifetime.

@@ -176,34 +176,41 @@ public static class DeleteCommand
         TimeSpan? olderThanAge = null;
         if (!string.IsNullOrEmpty(olderThan))
         {
-            string? problem = null;
+            StructuredError? error = null;
             try
             {
                 olderThanAge = PluginTraceAge.Parse(olderThan);
             }
             catch (PpdsException ex)
             {
-                problem = ex.UserMessage;
+                error = new StructuredError(ErrorCodes.Validation.InvalidValue, ex.UserMessage, null, "older-than");
             }
 
-            problem ??= PluginTraceOlderThanDeletion.ConfirmationProblem(force, dryRun, globalOptions.IsJsonMode, redirected);
-            if (problem != null)
+            if (error is null && PluginTraceOlderThanDeletion.ConfirmationProblem(force, dryRun, redirected) is { } problem)
             {
-                var error = new StructuredError(
-                    ErrorCodes.Validation.InvalidValue,
-                    problem,
-                    null,
-                    "older-than");
+                error = new StructuredError(ErrorCodes.Operation.ConfirmationRequired, problem, null, "older-than");
+            }
+
+            if (error != null)
+            {
                 if (globalOptions.IsJsonMode)
                 {
                     writer.WriteError(error);
                 }
                 else
                 {
-                    Console.Error.WriteLine($"Error: {problem}");
+                    Console.Error.WriteLine($"Error: {error.Message}");
                 }
-                return ExitCodes.InvalidArguments;
+                return error.Code == ErrorCodes.Operation.ConfirmationRequired ? ExitCodes.ConfirmationRequired : ExitCodes.InvalidArguments;
             }
+        }
+
+        if (!string.IsNullOrEmpty(ids) && !force && !dryRun && redirected && ParseIds(ids) is { Count: > 1 } toConfirm)
+        {
+            writer.WriteError(new StructuredError(ErrorCodes.Operation.ConfirmationRequired,
+                $"Deleting {toConfirm.Count} traces asks to confirm, which is not possible with redirected input. " +
+                "Add --force to delete without asking, or --dry-run to see the count.", null, "ids"));
+            return ExitCodes.ConfirmationRequired;
         }
 
         try
@@ -246,7 +253,7 @@ public static class DeleteCommand
                     return ExitCodes.InvalidArguments;
                 }
 
-                return await DeleteByIdsAsync(traceService, traceIds, dryRun, force, globalOptions, writer, cancellationToken);
+                return await DeleteByIdsAsync(traceService, traceIds, dryRun, force, readLine ?? Console.ReadLine, globalOptions, writer, cancellationToken);
             }
 
             // Handle older-than deletion
@@ -321,6 +328,7 @@ public static class DeleteCommand
         List<Guid> traceIds,
         bool dryRun,
         bool force,
+        Func<string?> readLine,
         GlobalOptionValues globalOptions,
         IOutputWriter writer,
         CancellationToken cancellationToken)
@@ -338,12 +346,11 @@ public static class DeleteCommand
             return ExitCodes.Success;
         }
 
-        // Confirm if not forced and more than 1
-        if (!force && traceIds.Count > 1 && !globalOptions.IsJsonMode)
+        // Confirm if not forced and more than 1, whatever the output format
+        if (!force && traceIds.Count > 1)
         {
             Console.Error.Write($"Delete {traceIds.Count} traces? [y/N] ");
-            var response = Console.ReadLine()?.Trim().ToLowerInvariant();
-            if (response != "y" && response != "yes")
+            if (!IsYes(readLine()))
             {
                 Console.Error.WriteLine("Cancelled.");
                 return ExitCodes.Failure;
@@ -411,7 +418,7 @@ public static class DeleteCommand
         var result = await PluginTraceOlderThanDeletion.RunAsync(
             traceService,
             clock,
-            new OlderThanDeletionRequest(duration, dryRun, force, globalOptions.IsJsonMode, inputRedirected),
+            new OlderThanDeletionRequest(duration, dryRun, force, inputRedirected),
             Confirm,
             Deleting,
             progress,

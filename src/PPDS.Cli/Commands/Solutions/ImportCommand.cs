@@ -110,8 +110,7 @@ public static class ImportCommand
                 Console.Error.WriteLine();
             }
 
-            await EnvironmentConfirmation.EnsureAsync(
-                serviceProvider, "solutions.import", confirmedEnvironment, mayAsk: !globalOptions.IsJsonMode, cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "solutions.import", confirmedEnvironment, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
             {

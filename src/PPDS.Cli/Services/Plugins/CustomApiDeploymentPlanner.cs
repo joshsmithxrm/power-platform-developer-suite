@@ -34,14 +34,30 @@ internal static class CustomApiDeploymentPlanner
     private static readonly string[] ParameterTypes = ["Boolean", "DateTime", "Decimal", .. EntityParameterTypes,
         "Float", "Integer", "Money", "Picklist", "String", "StringArray", "Guid"];
 
+    /// <summary>A Custom API that a file has more than once, with the assembly of each entry; null is the root of the file.</summary>
+    internal sealed record RepeatedCustomApi(string UniqueName, IReadOnlyList<string?> Assemblies)
+    {
+        /// <summary>"Custom API 'x' is in the file 2 times: at the root and under Contoso.Plugins."</summary>
+        public string Describe() =>
+            $"Custom API '{UniqueName}' is in the file {Assemblies.Count} times: {string.Join(" and ", Assemblies.Select(Place))}.";
+
+        public static string Place(string? assembly) => assembly is null ? "at the root" : $"under {assembly}";
+    }
+
+    /// <summary>The Custom APIs that the file has more than once, which a deployment refuses.</summary>
+    internal static IReadOnlyList<RepeatedCustomApi> FindRepeated(PluginRegistrationConfig config)
+        => [.. (config.CustomApis ?? []).Select(api => (api.UniqueName, Assembly: (string?)null))
+            .Concat((config.Assemblies ?? []).SelectMany(a => (a.CustomApis ?? []).Select(api => (api.UniqueName, Assembly: (string?)a.Name))))
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.UniqueName))
+            .GroupBy(entry => entry.UniqueName, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1)
+            .Select(group => new RepeatedCustomApi(group.Key, [.. group.Select(entry => entry.Assembly)]))];
+
     /// <summary>Plans every Custom API, or refuses the file and names every value that stops it.</summary>
     internal static async Task<IReadOnlyDictionary<CustomApiConfig, CustomApiDeploymentPlan>> PlanAsync(
         ICustomApiService service, IReadOnlyList<CustomApiConfig> customApis, CancellationToken cancellationToken)
     {
         var problems = new List<string>();
-        foreach (var name in Repeated(customApis.Select(api => api.UniqueName)))
-            problems.Add($"Custom API '{name}' is in the file more than once.");
-
         var plans = new Dictionary<CustomApiConfig, CustomApiDeploymentPlan>(ReferenceEqualityComparer.Instance);
         foreach (var api in customApis)
         {

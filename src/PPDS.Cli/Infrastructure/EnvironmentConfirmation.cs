@@ -25,16 +25,16 @@ internal static class EnvironmentConfirmation
 
     /// <summary>
     /// Returns once the target may be written to, for the rest of this command. Call it before the first write, and before
-    /// work that is wasted when the answer is no.
+    /// work that is wasted when the answer is no. The output format makes no difference (#1707): the question is on
+    /// standard error.
     /// </summary>
     /// <param name="services">The services of the connection that will write.</param>
     /// <param name="operation">The operation as errors name it, for example <c>solutions.import</c>.</param>
     /// <param name="confirmed">The value of the option, or null.</param>
-    /// <param name="mayAsk">False when the output is for a program, such as JSON.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="PpdsException">The environment is protected and was not confirmed, or another one was.</exception>
     public static async Task EnsureAsync(
-        IServiceProvider services, string operation, string? confirmed, bool mayAsk, CancellationToken cancellationToken)
+        IServiceProvider services, string operation, string? confirmed, CancellationToken cancellationToken)
     {
         var confirmation = services.GetRequiredService<IEnvironmentConfirmationService>();
         try
@@ -42,7 +42,7 @@ internal static class EnvironmentConfirmation
             await confirmation.EnsureConfirmedAsync(operation, confirmed, cancellationToken);
             return;
         }
-        catch (PpdsException ex) when (ex.ErrorCode == EnvironmentConfirmationErrorCodes.Required && mayAsk && !IsInputRedirected())
+        catch (PpdsException ex) when (ex.ErrorCode == EnvironmentConfirmationErrorCodes.Required && !IsInputRedirected())
         {
             // Asked below.
         }

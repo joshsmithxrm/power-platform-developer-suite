@@ -97,35 +97,38 @@ public sealed class ImportConfirmationTests : IDisposable
 
     [Theory]
     [InlineData(Url, ExitCodes.Success)]
+    [InlineData(Url, ExitCodes.Success, "--output-format", "json")]
+    [InlineData("", ExitCodes.ConfirmationRequired, "--output-format", "json")]
     [InlineData("  " + Url + "/ ", ExitCodes.Success)]
     [InlineData("", ExitCodes.ConfirmationRequired)]
     [InlineData(null, ExitCodes.ConfirmationRequired)]
     [InlineData(Other, ExitCodes.ConfirmationRequired)]
     [InlineData("y", ExitCodes.InvalidArguments)]
-    public async Task APerson_IsAskedForTheAddress(string? answer, int exitCode)
+    public async Task APerson_IsAskedForTheAddress(string? answer, int exitCode, params string[] options)
     {
         Answer(answer);
 
-        Assert.Equal(exitCode, await RunAsync(EnvironmentType.Production, []));
+        Assert.Equal(exitCode, await RunAsync(EnvironmentType.Production, options));
 
         Assert.Equal(exitCode == ExitCodes.Success ? 1 : 0, _sent);
         Assert.Contains($"WARNING: This writes to {Url} (type: Production, protection: Production).", _error.ToString());
         Assert.Contains(Prompt, _error.ToString());
+        Assert.DoesNotContain(Prompt, _out.ToString());
+        if (options.Length > 0) JsonDocument.Parse(_out.ToString()).Dispose();
     }
 
     [Theory]
     [InlineData(EnvironmentType.Development)]
     [InlineData(EnvironmentType.Production, "--confirm-env", Url)]
     [InlineData(EnvironmentType.Production, "--confirm-env", Other)]
-    [InlineData(EnvironmentType.Production, "--output-format", "json")]
-    public async Task APerson_IsNotAsked_WhenItIsNotNeededOrTheyAnsweredOrAProgramReads(EnvironmentType type, params string[] options)
+    public async Task APerson_IsNotAsked_WhenItIsNotNeededOrTheyAnsweredAlready(EnvironmentType type, params string[] options)
     {
         Answer(Url);
 
         await RunAsync(type, options);
 
         Assert.DoesNotContain(Prompt, _error.ToString());
-        Assert.Equal(options.Contains(Other) || options.Contains("json") ? 0 : 1, _sent);
+        Assert.Equal(options.Contains(Other) ? 0 : 1, _sent);
     }
 
     private static void Answer(string? line)

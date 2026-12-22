@@ -120,7 +120,9 @@ public class SolutionImportFailureTests
     {
         var client = Client(() => throw new InvalidOperationException("Sent"), () => null);
 
-        var error = await Service(client).Invoking(s => s.ImportAsync([0], cancellationToken: new CancellationToken(true)))
+        // Cancelled while the connection is taken, after the environment check.
+        using var cancellation = new CancellationTokenSource();
+        var error = await Service(client, onConnect: cancellation.Cancel).Invoking(s => s.ImportAsync([0], cancellationToken: cancellation.Token))
             .Should().ThrowAsync<OperationCanceledException>();
 
         error.Which.Message.Should().NotContain("import-jobs");
@@ -156,10 +158,11 @@ public class SolutionImportFailureTests
         return client;
     }
 
-    private static SolutionService Service(Mock<IPooledClient> client)
+    private static SolutionService Service(Mock<IPooledClient> client, Action? onConnect = null)
     {
         var pool = new Mock<IDataverseConnectionPool>();
         pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback(() => onConnect?.Invoke())
             .ReturnsAsync(client.Object);
         return new SolutionService(pool.Object, new InactiveFakeShakedownGuard(), NullLogger<SolutionService>.Instance,
             Mock.Of<IMetadataQueryService>(), Mock.Of<IComponentNameResolver>(), Mock.Of<ICachedMetadataProvider>(),
