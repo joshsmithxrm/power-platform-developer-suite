@@ -167,7 +167,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 - one complete `<fetch>` query on that table, as CMT writes it. Its filters are used. Its columns and order are ignored, because the schema names the columns;
 - `<condition>` elements directly, with an optional `type` on the schema's own element.
 
-Filters can be nested with `type` `and` (the default) or `or`. A condition has `attribute`, `operator` and at most one of `value`, `valueof` or child `<value>` elements. PPDS passes the operator on, and Dataverse decides whether it is valid for the column; if it is not, the table fails and no archive is written. Anything else is refused with a message that names the table: an empty filter or group, text or malformed XML, a query on another table, `<link-entity>`, and `<fetch>` settings that limit the result, such as `top` or `page`. Leave out the `<filter>` element to export every record.
+Filters can be nested with `type` `and` (the default) or `or`. A condition has `attribute`, `operator` and at most one of `value`, `valueof` or child `<value>` elements. PPDS passes the operator on, and Dataverse decides whether it is valid for the column; if it is not, the table fails and no archive is written. Anything else is refused with a message that names the table: a second `<filter>` element on the table, an empty filter or group, text or malformed XML, a query on another table, `<link-entity>`, and `<fetch>` settings that limit the result, such as `top` or `page`. Leave out the `<filter>` element to export every record.
 
 **Import Flow:**
 

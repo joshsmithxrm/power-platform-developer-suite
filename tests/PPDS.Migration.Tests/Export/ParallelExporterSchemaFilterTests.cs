@@ -167,6 +167,18 @@ public sealed class ParallelExporterSchemaFilterTests : IDisposable
         }
     }
 
+    // Only the first one was used, so the export held records that the second excludes.
+    [Fact]
+    public async Task SecondFilterOnATable_IsRefusedBeforeAnyQuery()
+    {
+        var schema = SchemaXml($"<filter><filter>{Region}</filter></filter><filter><filter>{Active}</filter></filter>");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => ExportAsync(schema, new ExportOptions()));
+
+        Assert.Equal("Table 'account' has more than one <filter> element in the schema. Put all its conditions in one.", ex.Message);
+        Assert.Equal(0, _poolAccesses);
+    }
+
     private static string Encode(string xml) => new XText(xml).ToString();
 
     private static bool Is(Entity row, string column, string value) => (string)row[column] == value;

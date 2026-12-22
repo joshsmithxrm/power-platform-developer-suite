@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Breaking: `data export` and `data copy` apply a schema `<filter>` exactly or stop before reading any record.** A complete `<fetch>` query in the filter, as CMT writes it, now works. An empty filter, which exported the whole table with a warning, is an error, and so is one that is malformed, on another table or joins tables with `<link-entity>`. To export every record, leave out the `<filter>` element (#47).
+- **Breaking: `data export` and `data copy` apply a schema `<filter>` exactly or stop before reading any record.** A complete `<fetch>` query in the filter, as CMT writes it, now works. An empty filter, which exported the whole table with a warning, is an error, and so is one that is malformed, on another table, the second on its table (it was ignored) or joins tables with `<link-entity>`. To export every record, leave out the `<filter>` element (#47).
 - Plug-in trace deletes by filter refuse a filter that cannot restrict the selection. The daemon also rejects unknown, repeated, blank or invalid filter fields before connecting, and validates targeted record IDs before dispatch. Use a restrictive filter or the explicit CLI delete-all command (#1939, #1823).
 
 ## [1.5.0] - Unreleased
