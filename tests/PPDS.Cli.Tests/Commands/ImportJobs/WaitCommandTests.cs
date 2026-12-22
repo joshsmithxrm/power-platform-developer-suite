@@ -32,7 +32,7 @@ public class WaitCommandTests
     [InlineData(true)]
     public async Task FailedJob_ExitsWithFailureAndGivesTheReason(bool json)
     {
-        var data = Record("failure", "Some dependencies are missing", "0x80048060");
+        var data = Record("failure", "Some dependencies are missing", "-2147188685");
 
         // At 100 percent too: progress does not say how the import ended.
         var (exitCode, stdout, stderr) = await WaitAsync(data, json, progress: 100);
@@ -50,7 +50,7 @@ public class WaitCommandTests
         }
 
         text.Should().Contain("solution 'Contoso' did not succeed")
-            .And.Contain("Some dependencies are missing. (0x80048060)")
+            .And.Contain("Some dependencies are missing. (0x80048033)")
             .And.Contain($"ppds import-jobs data {_jobId}");
         (stdout + stderr).Should().NotContain("completed");
     }
@@ -102,6 +102,20 @@ public class WaitCommandTests
 
         outcome.Succeeded.Should().BeFalse();
         outcome.Reason.Should().Be("Problem 1. (0x1) Problem 2. (0x2) Problem 3. (0x3) 2 more.");
+    }
+
+    // The outcome of a real job, whose own message does not say that a file is missing from the package.
+    [Fact]
+    public void Reason_GivesTheJobsMessageOnce_ThenWhatFailed()
+    {
+        const string general = "Cannot add a Root Component agt_b.js of type 61 because it is not in the target system.";
+
+        var outcome = ImportJobOutcome.Read(Record("failure", general, "-2147188705",
+            $"<result result=\"failure\" errorcode=\"0\" errortext=\"{general}\" />" +
+            "<result result=\"failure\" errorcode=\"0x8004F11A\" errortext=\"The web resource file was not found.\" />" +
+            $"<result result=\"failure\" errorcode=\"0x8004801F\" errortext=\"{general}\" />"));
+
+        outcome.Reason.Should().Be($"{general} (0x8004801F) The web resource file was not found. (0x8004F11A)");
     }
 
     // The root element of a real job's data has these attributes.

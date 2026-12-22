@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Xml;
 using System.Xml.Linq;
@@ -60,34 +60,26 @@ public sealed record ImportJobOutcome(bool Succeeded, bool HasWarnings, string? 
 
     private static string ReadReason(XElement root, string? stated)
     {
-        var status = (string?)root.Attribute("status");
-        if (!string.IsNullOrWhiteSpace(status))
-        {
-            return WithCode(status, (string?)root.Attribute("errorcode"));
-        }
-
-        var failures = root.Descendants("result")
+        // The job's own message can be general, such as a component that is "not in the target system", while the
+        // failure of a component says why. Both are given, the job's first.
+        var reasons = root.Descendants("result")
             .Where(r => string.Equals((string?)r.Attribute("result"), "failure", StringComparison.OrdinalIgnoreCase))
             .Select(r => (Text: (string?)r.Attribute("errortext"), Code: (string?)r.Attribute("errorcode")))
+            .Prepend((Text: (string?)root.Attribute("status"), Code: (string?)root.Attribute("errorcode")))
             .Where(r => !string.IsNullOrWhiteSpace(r.Text))
+            .DistinctBy(r => r.Text!.Trim(), StringComparer.Ordinal)
             .Select(r => WithCode(r.Text!, r.Code))
-            .Distinct(StringComparer.Ordinal)
             .ToList();
 
-        if (failures.Count > 0)
+        if (reasons.Count == 0)
         {
-            IEnumerable<string> shown = failures.Take(MaxReasons);
-            if (failures.Count > MaxReasons)
-            {
-                shown = shown.Append($"{failures.Count - MaxReasons} more.");
-            }
-
-            return string.Join(" ", shown);
+            return string.IsNullOrWhiteSpace(stated)
+                ? "The job's result does not say whether it succeeded."
+                : $"The job's result is '{stated}', without a reason.";
         }
 
-        return string.IsNullOrWhiteSpace(stated)
-            ? "The job's result does not say whether it succeeded."
-            : $"The job's result is '{stated}', without a reason.";
+        var text = string.Join(" ", reasons.Take(MaxReasons));
+        return reasons.Count > MaxReasons ? $"{text} {reasons.Count - MaxReasons} more." : text;
     }
 
     private static string WithCode(string text, string? code)
@@ -98,6 +90,14 @@ public sealed record ImportJobOutcome(bool Succeeded, bool HasWarnings, string? 
             text += ".";
         }
 
-        return string.IsNullOrWhiteSpace(code) || code == "0" ? text : $"{text} ({code})";
+        if (string.IsNullOrWhiteSpace(code) || code == "0")
+        {
+            return text;
+        }
+
+        // The job's code is a signed number, a component's is written as 0x8004801F.
+        return int.TryParse(code, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)
+            ? $"{text} (0x{number:X8})"
+            : $"{text} ({code})";
     }
 }
