@@ -290,11 +290,13 @@ ppds custom-apis add-parameter myorg_ApproveInvoice ApprovalId \
 | `--display-name` | No | Display name (defaults to parameter name) |
 | `--description` | No | Parameter description |
 
-**`ppds custom-apis remove-parameter <api-name> <param-name>`**
+**`ppds custom-apis remove-parameter <api-name> <param-name> [--direction input|output]`**
 
 ```bash
 ppds custom-apis remove-parameter myorg_ApproveInvoice ApproverNote
 ```
+
+An input and an output can share a name. `remove-parameter` and `update-parameter` then refuse to choose and ask for `--direction`.
 
 **`ppds custom-apis set-plugin <unique-name-or-id> --plugin <type-name> --assembly <assembly-name>`**
 

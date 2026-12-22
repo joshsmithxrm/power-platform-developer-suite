@@ -26,10 +26,13 @@ public static class RemoveParameterCommand
             Description = "Parameter unique name to remove"
         };
 
+        var directionOption = CustomApiParameterSelector.CreateDirectionOption();
+
         var command = new Command("remove-parameter", "Remove a request parameter or response property from a Custom API")
         {
             apiNameArgument,
             paramNameArgument,
+            directionOption,
             CustomApisCommandGroup.ProfileOption,
             CustomApisCommandGroup.EnvironmentOption
         };
@@ -40,11 +43,12 @@ public static class RemoveParameterCommand
         {
             var apiName = parseResult.GetValue(apiNameArgument)!;
             var paramName = parseResult.GetValue(paramNameArgument)!;
+            var direction = parseResult.GetValue(directionOption);
             var profile = parseResult.GetValue(CustomApisCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(CustomApisCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(apiName, paramName, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(apiName, paramName, direction, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -53,6 +57,7 @@ public static class RemoveParameterCommand
     private static async Task<int> ExecuteAsync(
         string apiName,
         string paramName,
+        string? direction,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -90,10 +95,7 @@ public static class RemoveParameterCommand
                 return ExitCodes.NotFoundError;
             }
 
-            // Look up in request parameters then response properties
-            var allParams = api.RequestParameters.Concat(api.ResponseProperties).ToList();
-            var param = allParams.FirstOrDefault(p =>
-                string.Equals(p.UniqueName, paramName, StringComparison.OrdinalIgnoreCase));
+            var param = CustomApiParameterSelector.Find(api, paramName, direction);
 
             if (param == null)
             {
