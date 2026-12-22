@@ -25,12 +25,12 @@ change and its documentation in one pull request.
 <span id="discovery" className="anchor" />
 
 Edit the site under `website/` in the
-[Power Platform Developer Suite repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/develop).
+[Power Platform Developer Suite repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main).
 You can work there without a sibling checkout or a `PPDS_DOCS_PATH` setting.
 
 <span id="cloning" className="anchor" />
 
-Follow the [clone instructions](./index.md#clone-the-repository) to start from `develop`
+Follow the [clone instructions](./index.md#clone-the-repository) to start from `main`
 and [build the site](./index.md#build) locally.
 
 ## Submit one pull request {#3-cross-repo-pr-convention}
@@ -38,7 +38,7 @@ and [build the site](./index.md#build) locally.
 <span id="5-future-cross-repo-pr-skill-post-v1" className="anchor" />
 
 Include documentation for a behavior change in the same pull request as the code.
-Target `develop`. The standard [pull request process](./index.md#pull-request-process)
+Target `main`. The standard [pull request process](./index.md#pull-request-process)
 covers both changes.
 
 <span id="pr-body-template-minimal" className="anchor" />
@@ -51,6 +51,6 @@ describes features people can install.
 
 <span id="out-of-scope-decided-not-done" className="anchor" />
 
-Start in the product repository. Maintainers prepare [site releases](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
+Start in the product repository. Maintainers prepare [site releases](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/CROSS-REPO.md)
 from `website/`. The standalone `ppds-docs` repository is frozen for retirement.
 The [published site](https://joshsmithxrm.github.io/ppds-docs/) keeps its current address.

@@ -1,12 +1,8 @@
 version: 2
-# target-branch applies to version updates only; security updates still target the
-# default branch (main). Dependabot reads this file from the default branch, so
-# changes take effect once they reach main.
 updates:
   # NuGet dependencies
   - package-ecosystem: "nuget"
     directory: "/"
-    target-branch: "develop"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -44,7 +40,6 @@ updates:
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
-    target-branch: "develop"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -64,7 +59,6 @@ updates:
   # VS Code Extension (npm)
   - package-ecosystem: "npm"
     directory: "/src/PPDS.Extension"
-    target-branch: "develop"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -85,7 +79,6 @@ updates:
   # Website (npm)
   - package-ecosystem: "npm"
     directory: "/website"
-    target-branch: "develop"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -99,7 +92,6 @@ updates:
   # Hosted signing artifact helper (npm)
   - package-ecosystem: "npm"
     directory: "/scripts/ci/hosted-signing-artifacts"
-    target-branch: "develop"
     schedule:
       interval: "weekly"
       day: "monday"

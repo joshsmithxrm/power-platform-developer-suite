@@ -1,4 +1,4 @@
-"""Dependabot version updates must target the integration branch."""
+"""Dependabot version updates must target the default branch."""
 from pathlib import Path
 
 import pytest
@@ -18,7 +18,7 @@ DEPENDABOT_CONFIG = REPO_ROOT / ".github" / "dependabot.yml"
         ("npm", "/scripts/ci/hosted-signing-artifacts"),
     ],
 )
-def test_version_updates_target_develop(ecosystem, directory):
+def test_version_updates_target_the_default_branch(ecosystem, directory):
     config = yaml.safe_load(DEPENDABOT_CONFIG.read_text(encoding="utf-8"))
     targets = [
         update.get("target-branch")
@@ -27,7 +27,7 @@ def test_version_updates_target_develop(ecosystem, directory):
         and update.get("directory") == directory
     ]
 
-    assert targets == ["develop"]
+    assert targets == [None]
 
     if ecosystem == "npm":
         package = REPO_ROOT / directory.lstrip("/")
