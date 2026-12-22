@@ -1,4 +1,6 @@
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Query.Parsing;
 using PPDS.Dataverse.Sql.Intellisense;
 
 namespace PPDS.Cli.Services.Query.Intellisense;
@@ -22,20 +24,29 @@ public static class SqlValidator
 
         try
         {
-            using var reader = new StringReader(sql);
-            new TSql170Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
-
-            return errors.Select(error =>
-            {
-                var offset = CalculateOffset(sql, error.Line, error.Column);
-                var length = Math.Max(1, Math.Min(10, sql.Length - offset));
-                return new SqlDiagnostic(offset, length, SqlDiagnosticSeverity.Error, error.Message);
-            }).ToList();
+            return SqlTextThread.Run(sql, "The SQL text", ErrorCodes.Query.ValidationFailed, () => FindParseErrors(sql));
+        }
+        catch (PpdsException ex)
+        {
+            return [new SqlDiagnostic(0, sql.Length, SqlDiagnosticSeverity.Error, ex.UserMessage)];
         }
         catch (Exception ex)
         {
             return [new SqlDiagnostic(0, sql.Length, SqlDiagnosticSeverity.Error, $"Unexpected error: {ex.Message}")];
         }
+    }
+
+    private static List<SqlDiagnostic> FindParseErrors(string sql)
+    {
+        using var reader = new StringReader(sql);
+        new TSql170Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
+
+        return errors.Select(error =>
+        {
+            var offset = CalculateOffset(sql, error.Line, error.Column);
+            var length = Math.Max(1, Math.Min(10, sql.Length - offset));
+            return new SqlDiagnostic(offset, length, SqlDiagnosticSeverity.Error, error.Message);
+        }).ToList();
     }
 
     /// <summary>

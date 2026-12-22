@@ -39,7 +39,7 @@ def publish_run_strings() -> list[str]:
     import error that masks every test in the file.
     """
     workflow = _load_workflow()
-    steps = workflow["jobs"]["publish"]["steps"]
+    steps = workflow["jobs"]["package"]["steps"]
     publish_steps = [s for s in steps if "name" in s and "Package extension" in s["name"]]
     assert len(publish_steps) == 2, (
         f"Expected 2 packaging steps (pre-release + stable); found {len(publish_steps)}"
@@ -82,7 +82,7 @@ def test_resolve_tag_step_exists_with_tag_guard() -> None:
     github.ref is not a refs/tags/Extension-v* ref.
     """
     workflow = _load_workflow()
-    steps = workflow["jobs"]["publish"]["steps"]
+    steps = workflow["jobs"]["package"]["steps"]
     resolve_steps = [s for s in steps if s.get("id") == "resolve-tag"]
     assert len(resolve_steps) == 1, (
         f"Expected exactly one step with id 'resolve-tag'; found {len(resolve_steps)}"
@@ -102,7 +102,7 @@ def test_resolve_tag_step_exists_with_tag_guard() -> None:
 def test_matrix_targets_exact_set() -> None:
     """AC-25: matrix targets equal exactly the four platform-specific values."""
     workflow = _load_workflow()
-    matrix = workflow["jobs"]["publish"]["strategy"]["matrix"]
+    matrix = workflow["jobs"]["package"]["strategy"]["matrix"]
     include = matrix.get("include", [])
     targets = {entry["target"] for entry in include}
     expected = {"win32-x64", "linux-x64", "darwin-x64", "darwin-arm64"}
@@ -110,6 +110,7 @@ def test_matrix_targets_exact_set() -> None:
         f"Matrix targets {targets} != expected {expected}. "
         "Generic targets are forbidden (breaks self-contained-install claim)."
     )
+    assert set(workflow["jobs"]["publish"]["strategy"]["matrix"]["target"]) == expected
 
 
 # ---------------------------------------------------------------------------

@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The daemon's `query/fetch` takes `top` as the number of rows per page, and reports `moreRecords` and a paging cookie when there are more. Before, a cut result looked complete. With `top`, and in `query/export`, FetchXML with its own `page` or `paging-cookie` is refused: the pages are counted from 1, so rows came twice or were missing.
+- Very long or deeply nested SQL no longer ends the process, and with it the daemon behind the VS Code extension. This covers `--filter` of `data schema`, `data update` and `data delete`, and SQL completion and validation in the editors. Text over 200,000 characters, or with more than 5,000 parentheses open at one place, is refused with an error (#1952).
 - `solutions export` checks `--output` before it connects. A path outside the current folder, or in a folder that does not exist, was refused only after the whole export had run. The exit codes are unchanged.
 - `api request` and the `model-driven-app` commands say when a write is refused only because the environment has no saved type. The message named the environment as Production and did not say why.
 - `data update` shows what it would change before you confirm, and with `--dry-run`. For up to 10 records (the first 5 when there are more) it lists each column's current and new value, next to the total number of records. The `--dry-run` JSON has them in `sample`. If the current values cannot be read, nothing is updated. With `--force` no values are read. (#2367)

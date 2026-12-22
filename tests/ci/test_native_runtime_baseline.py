@@ -51,14 +51,14 @@ def contract(sources):
     assert "'-f', CLI_TARGET_FRAMEWORK" in bundler
     assert "'obj', 'Release', CLI_TARGET_FRAMEWORK, rid" in bundler
     assert "net8.0" not in bundler
-    for job in [native, smoke, vsix, extension["jobs"]["publish"]]:
+    for job in [native, smoke, vsix, extension["jobs"]["package"]]:
         setup = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/setup-dotnet@")]
         assert len(setup) == 1
         versions = setup[0]["with"]["dotnet-version"].splitlines()
         assert [v.strip() for v in versions if v.strip().startswith("10.")] == ["10.0.116"]
     target_map = {"win32-x64": "win-x64", "linux-x64": "linux-x64", "darwin-x64": "osx-x64", "darwin-arm64": "osx-arm64"}
     assert {r["target"]: r["rid"] for r in vsix["strategy"]["matrix"]["include"]} == target_map
-    assert {r["target"]: r["rid"] for r in extension["jobs"]["publish"]["strategy"]["matrix"]["include"]} == target_map
+    assert {r["target"]: r["rid"] for r in extension["jobs"]["package"]["strategy"]["matrix"]["include"]} == target_map
     assert {r["rid"]: r["os"] for r in vsix["strategy"]["matrix"]["include"]} == {
         "win-x64": "windows-latest", "linux-x64": "ubuntu-latest", "osx-x64": "macos-15-intel", "osx-arm64": "macos-15"}
     assert vsix["permissions"] == {"contents": "read"}
@@ -102,7 +102,7 @@ def test_stale_or_unsafe_runtime_input_fails(path, old, new):
     (PATHS[0], "build"),
     (PATHS[1], "single-file-extraction"),
     (PATHS[1], "vsix-artifacts"),
-    (PATHS[2], "publish"),
+    (PATHS[2], "package"),
 ])
 @pytest.mark.parametrize("sdk_version", ["10.0.115", "10.0.404"])
 def test_each_distribution_job_rejects_stale_or_different_band_sdk(path, job_name, sdk_version):

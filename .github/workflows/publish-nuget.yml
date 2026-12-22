@@ -165,6 +165,7 @@ jobs:
        startsWith(github.ref, 'refs/tags/Cli-v') ||
        startsWith(github.ref, 'refs/tags/Mcp-v'))
     runs-on: windows-latest
+    environment: release
     permissions:
       contents: read
       actions: read
@@ -213,9 +214,9 @@ jobs:
     - name: Validate trusted publishing identity
       shell: bash
       env:
-        NUGET_PUBLISH_USER: JoshSmithMSFT
+        NUGET_PUBLISH_USER: joshsmithxrm
       run: |
-        # This must be the individual policy creator, not its package owner.
+        # This must be the account that created the policy. Here it owns the packages too.
         if [[ -z "${NUGET_PUBLISH_USER:-}" || ! "$NUGET_PUBLISH_USER" =~ ^[A-Za-z0-9_.-]+$ ]]; then
           echo "::error::The publishing identity must be the confirmed individual NuGet policy creator."
           exit 1
@@ -225,7 +226,7 @@ jobs:
       id: nuget-login
       uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
       with:
-        user: JoshSmithMSFT
+        user: joshsmithxrm
 
     - name: Push packages to NuGet
       working-directory: ${{ runner.temp }}

@@ -83,16 +83,25 @@ public static class DataFilter
                 "To delete every record of a table, use 'data truncate'.");
         }
 
+        return SqlTextThread.Run(filter, "The filter", ErrorCodes.Validation.FilterNotSupported, () => TranslateCore(entityName, filter), HowToSplit);
+    }
+
+    /// <summary>What to do with a filter that is too long, too deep or holds too many values.</summary>
+    internal const string HowToSplit =
+        "Split the work into several commands, or select the ids with 'query sql' and pass them with --file.";
+
+    private static AdmittedDataFilter TranslateCore(string entityName, string filter)
+    {
         var condition = Parse(filter);
         var values = 0;
         Admit(condition, ref values);
         if (values > MaxValuesInFilter)
         {
             throw Refuse(condition, $"a filter with more than {MaxValuesInFilter.ToString(CultureInfo.InvariantCulture)} values",
-                "Split the work into several commands, or select the ids with 'query sql' and pass them with --file.");
+                HowToSplit);
         }
 
-        return new AdmittedDataFilter(entityName, condition, ConditionCounter.Count(condition));
+        return new AdmittedDataFilter(entityName, filter, condition, ConditionCounter.Count(condition));
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -231,7 +240,7 @@ public static class DataFilter
         if (inPredicate.Values.Count > MaxInListValues)
         {
             throw Refuse(inPredicate, $"an IN list of more than {MaxInListValues.ToString(CultureInfo.InvariantCulture)} values",
-                "Split the work into several commands, or select the ids with 'query sql' and pass them with --file.");
+                HowToSplit);
         }
 
         foreach (var value in inPredicate.Values)
@@ -654,9 +663,12 @@ internal sealed class ColumnBinder
 /// <summary>A filter admitted by <see cref="DataFilter.Translate"/>, not yet bound to the table's columns.</summary>
 public sealed class AdmittedDataFilter
 {
-    internal AdmittedDataFilter(string entityName, BooleanExpression condition, int conditionCount)
+    private readonly string _text;
+
+    internal AdmittedDataFilter(string entityName, string text, BooleanExpression condition, int conditionCount)
     {
         EntityName = entityName;
+        _text = text;
         Condition = condition;
         ConditionCount = conditionCount;
     }
@@ -691,11 +703,14 @@ public sealed class AdmittedDataFilter
                 "checked against their column types. Nothing was read or changed.");
         }
 
-        var element = DataFilter.Emit(Condition, new ColumnBinder(columns));
-        if (element.Name.LocalName == "condition")
-            element = new XElement("filter", new XAttribute("type", "and"), element);
-        var count = DataFilter.VerifyEveryConditionEmitted(Condition, element);
-        return new BoundDataFilter(EntityName, primaryId.ToLowerInvariant(), element, count);
+        return SqlTextThread.Run(_text, "The filter", ErrorCodes.Validation.FilterNotSupported, () =>
+        {
+            var element = DataFilter.Emit(Condition, new ColumnBinder(columns));
+            if (element.Name.LocalName == "condition")
+                element = new XElement("filter", new XAttribute("type", "and"), element);
+            var count = DataFilter.VerifyEveryConditionEmitted(Condition, element);
+            return new BoundDataFilter(EntityName, primaryId.ToLowerInvariant(), element, count);
+        });
     }
 }
 
@@ -712,16 +727,16 @@ public sealed record BoundDataFilter(string EntityName, string PrimaryIdAttribut
     /// <returns>The FetchXML text.</returns>
     public string ToFetchXml(int page, string? pagingCookie)
     {
-        var fetch = new XElement("fetch",
+        // An XElement would copy the filter, and the copy calls itself once per level of nesting (#1952). This writes it as it is.
+        var fetch = new XStreamingElement("fetch",
             new XAttribute("page", page.ToString(CultureInfo.InvariantCulture)),
             new XAttribute("count", DataFilter.PageSize.ToString(CultureInfo.InvariantCulture)),
-            new XElement("entity",
+            string.IsNullOrEmpty(pagingCookie) ? null : new XAttribute("paging-cookie", pagingCookie),
+            new XStreamingElement("entity",
                 new XAttribute("name", EntityName),
                 new XElement("attribute", new XAttribute("name", PrimaryIdAttribute)),
                 new XElement("order", new XAttribute("attribute", PrimaryIdAttribute)),
-                new XElement(Filter)));
-        if (!string.IsNullOrEmpty(pagingCookie))
-            fetch.Add(new XAttribute("paging-cookie", pagingCookie));
+                Filter));
         return fetch.ToString(SaveOptions.DisableFormatting);
     }
 }
