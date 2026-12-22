@@ -206,7 +206,7 @@ public class PluginRegistrationServiceTests
         _createResult = expectedId;
 
         // Act
-        var result = await _sut.UpsertAssemblyAsync("TestAssembly", new byte[] { 1, 2, 3 });
+        var result = await _sut.UpsertAssemblyAsync("TestAssembly", PluginPackageTestFixture.CreateAssembly("TestAssembly"));
 
         // Assert
         Assert.Equal(expectedId, result);
@@ -230,7 +230,7 @@ public class PluginRegistrationServiceTests
         _retrieveMultipleResult = entities;
 
         // Act
-        var result = await _sut.UpsertAssemblyAsync("TestAssembly", new byte[] { 1, 2, 3 });
+        var result = await _sut.UpsertAssemblyAsync("TestAssembly", PluginPackageTestFixture.CreateAssembly("TestAssembly"));
 
         // Assert
         Assert.Equal(existingId, result);
