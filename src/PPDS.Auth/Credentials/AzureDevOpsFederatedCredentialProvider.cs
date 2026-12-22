@@ -122,10 +122,17 @@ public sealed class AzureDevOpsFederatedCredentialProvider : ICredentialProvider
         catch (AuthenticationFailedException ex)
         {
             throw new AuthenticationException(
-                $"Azure DevOps federated authentication failed. Ensure SYSTEM_ACCESSTOKEN is available and the service connection is configured: {SensitiveValueRedactor.Redact(ex.Message)}", ex);
+                $"Azure DevOps federated authentication failed. Ensure SYSTEM_ACCESSTOKEN is available and the service connection is configured: {SignInFailure.Describe(ex)}", ex);
         }
 
         return _cachedToken.Value.Token;
+    }
+
+    /// <summary>The credential, for callers that need a token for another resource. Fails outside a pipeline.</summary>
+    internal TokenCredential GetCredential()
+    {
+        EnsureCredentialInitialized();
+        return _credential!;
     }
 
     private void EnsureCredentialInitialized()
@@ -134,24 +141,32 @@ public sealed class AzureDevOpsFederatedCredentialProvider : ICredentialProvider
             return;
 
         // Azure DevOps sets these environment variables
-        var oidcToken = Environment.GetEnvironmentVariable("SYSTEM_OIDCREQUESTURI");
+        var requestUri = Environment.GetEnvironmentVariable("SYSTEM_OIDCREQUESTURI");
         var accessToken = Environment.GetEnvironmentVariable("SYSTEM_ACCESSTOKEN");
 
-        if (string.IsNullOrEmpty(oidcToken) && string.IsNullOrEmpty(accessToken))
+        if (string.IsNullOrEmpty(requestUri) || string.IsNullOrEmpty(accessToken))
         {
             throw new AuthenticationException(
                 "Azure DevOps pipeline environment not detected. " +
                 "Ensure the pipeline has access to SYSTEM_ACCESSTOKEN and uses a workload identity federation service connection.");
         }
 
+        var serviceConnectionId = Environment.GetEnvironmentVariable("AZURESUBSCRIPTION_SERVICE_CONNECTION_ID");
+        if (string.IsNullOrWhiteSpace(serviceConnectionId))
+        {
+            throw new AuthenticationException(
+                "AZURESUBSCRIPTION_SERVICE_CONNECTION_ID is not set. " +
+                "Set it to the ID of the pipeline's workload identity federation service connection.");
+        }
+
         var authorityHost = CloudEndpoints.GetAuthorityHost(_cloud);
 
-        // Use AzurePipelinesCredential for Azure DevOps workload identity federation
+        // AzurePipelinesCredential reads SYSTEM_OIDCREQUESTURI itself, and signs its request with the access token.
         _credential = new AzurePipelinesCredential(
             _tenantId,
             _applicationId,
-            Environment.GetEnvironmentVariable("AZURESUBSCRIPTION_SERVICE_CONNECTION_ID") ?? "",
-            Environment.GetEnvironmentVariable("SYSTEM_OIDCREQUESTURI") ?? "",
+            serviceConnectionId,
+            accessToken,
             new AzurePipelinesCredentialOptions { AuthorityHost = authorityHost });
     }
 

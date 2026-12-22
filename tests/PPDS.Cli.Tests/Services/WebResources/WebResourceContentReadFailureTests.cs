@@ -76,7 +76,7 @@ public sealed class WebResourceContentReadFailureTests
         { "HTTP 403", ErrorCodes.Auth.InsufficientPermissions },
         { "missing privilege (PrivilegeDenied fault)", ErrorCodes.Auth.InsufficientPermissions },
         { "missing privilege (pooled client)", ErrorCodes.Auth.InsufficientPermissions },
-        { "missing privilege (raw fault)", ErrorCodes.Auth.InsufficientPermissions },
+        { "sign-in expired (raw fault)", ErrorCodes.Auth.Expired },
         { "sign-in expired (pooled client)", ErrorCodes.Auth.Expired },
         { "sign-in expired (token not sent)", ErrorCodes.Auth.Expired },
         { "connection: HTTP request failed", ErrorCodes.Connection.Failed },
@@ -223,11 +223,11 @@ public sealed class WebResourceContentReadFailureTests
             null, System.Net.HttpStatusCode.TooManyRequests),
         "HTTP 401" => new HttpRequestException("Request failed.", null, System.Net.HttpStatusCode.Unauthorized),
         "HTTP 403" => new HttpRequestException("Access denied", null, System.Net.HttpStatusCode.Forbidden),
-        // Dataverse's PrivilegeDenied (0x80040220); the shared authentication detector does not list it.
+        // PrivilegeDenied (0x80040220) is about this table, so the shared authentication detector does not list it.
         "missing privilege (PrivilegeDenied fault)" => Fault(unchecked((int)0x80040220),
             "Principal user (Id=00000000-0000-0000-0000-000000000000, type=8) is missing prvReadWebResource privilege"),
         "missing privilege (pooled client)" => new DataverseAuthenticationException("You do not have permission.", requiresReauthentication: false),
-        "missing privilege (raw fault)" => Fault(-2147180286, "Principal user is missing prvReadWebResource privilege"),
+        "sign-in expired (raw fault)" => Fault(unchecked((int)0x80041D52), "ExpiredOAuthToken"),
         "sign-in expired (pooled client)" => new DataverseAuthenticationException("Your session has expired.", requiresReauthentication: true),
         "sign-in expired (token not sent)" => new MessageSecurityException("The HTTP request is unauthorized with client authentication scheme 'Anonymous'."),
         "connection: HTTP request failed" => new HttpRequestException("No such host is known."),
@@ -291,7 +291,7 @@ public sealed class WebResourceContentReadFailureTests
         Assert.True(expired.RequiresReauthentication);
 
         _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(Make("missing privilege (raw fault)"));
+            .ThrowsAsync(Make("missing privilege (PrivilegeDenied fault)"));
         var denied = await Assert.ThrowsAsync<PpdsAuthException>(() => CreateService().GetContentAsync(Id));
         Assert.False(denied.RequiresReauthentication);
     }

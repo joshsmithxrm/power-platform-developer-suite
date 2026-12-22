@@ -2,17 +2,15 @@ using System.Globalization;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Query.Parsing;
-using PPDS.Query.Planning;
 
 namespace PPDS.Cli.Services.Query;
 
 /// <summary>
-/// Admits SQL text to the native route: exactly one SELECT, which Dataverse then runs.
+/// Admits SQL text: exactly one SELECT, which Dataverse then runs.
 /// </summary>
 /// <remarks>
 /// Nothing is translated or evaluated here; the only text ever added is a row limit. The text is parsed to refuse
-/// what is not one read-only statement
-/// before it is sent; whether Dataverse supports the rest of the statement is Dataverse's answer to give.
+/// what is not one read-only statement before it is sent; whether Dataverse supports the rest of the statement is Dataverse's answer to give.
 /// </remarks>
 internal sealed class NativeSqlStatement
 {
@@ -36,8 +34,8 @@ internal sealed class NativeSqlStatement
         LimitsItsRows = HasRowLimit(select.QueryExpression);
     }
 
-    /// <summary>The parsed text, for reading query hints.</summary>
-    internal TSqlFragment Fragment { get; }
+    /// <summary>The parsed text.</summary>
+    private TSqlFragment Fragment { get; }
 
     /// <summary>
     /// True when the statement itself says how many rows it returns (TOP, or OFFSET with FETCH), so a caller's
@@ -93,7 +91,8 @@ internal sealed class NativeSqlStatement
     }
 
     /// <summary>
-    /// The text with a row limit that Dataverse applies itself, or null when the statement already limits its rows.
+    /// The text with a row limit that Dataverse applies itself, or null when the text needs no change
+    /// for that: it already asks for no more rows, or it limits them in a way that is not a plain number.
     /// </summary>
     /// <remarks>
     /// Stopping a query part-way is not an alternative: Dataverse was seen to refuse new SQL connections for about
@@ -103,12 +102,17 @@ internal sealed class NativeSqlStatement
     internal string? WithServerRowLimit(int rows)
     {
         var query = _select.QueryExpression;
-        if (rows < 0 || LimitsItsRows || query.ForClause != null)
+        if (rows < 0 || query.ForClause != null)
         {
             return null;
         }
 
         var limit = rows.ToString(CultureInfo.InvariantCulture);
+
+        if (LimitsItsRows)
+        {
+            return LowerOwnLimit(query, rows);
+        }
 
         if (query.OffsetClause != null)
         {
@@ -125,6 +129,44 @@ internal sealed class NativeSqlStatement
         return query.OrderByClause != null
             ? InsertAfter(query.OrderByClause.LastTokenIndex, $" OFFSET 0 ROWS FETCH NEXT {limit} ROWS ONLY")
             : InsertAfter(query.LastTokenIndex, $" ORDER BY 1 OFFSET 0 ROWS FETCH NEXT {limit} ROWS ONLY");
+    }
+
+    /// <summary>
+    /// Lowers the number in the statement's own TOP or FETCH, so that Dataverse does not go on sending rows nobody reads.
+    /// The rows kept are the first of the same result, because TOP and FETCH apply after the same ORDER BY.
+    /// </summary>
+    private string? LowerOwnLimit(QueryExpression query, int rows)
+    {
+        while (query is QueryParenthesisExpression { OffsetClause: null } parenthesis)
+        {
+            if (parenthesis.OrderByClause != null)
+            {
+                // The order outside the parentheses applies to every row the inner limit lets through.
+                return null;
+            }
+
+            query = parenthesis.QueryExpression;
+        }
+
+        var own = query.OffsetClause?.FetchExpression
+            ?? (query is QuerySpecification { TopRowFilter: { Percent: false, WithTies: false } top } ? top.Expression : null);
+        while (own is ParenthesisExpression inner)
+        {
+            own = inner.Expression;
+        }
+
+        // A number that does not fit an int is a numeric literal.
+        if (own is not (IntegerLiteral or NumericLiteral)
+            || own is not Literal number
+            || !number.Value.All(char.IsAsciiDigit)
+            || (long.TryParse(number.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var asked) && asked <= rows))
+        {
+            return null;
+        }
+
+        var token = Fragment.ScriptTokenStream[number.FirstTokenIndex];
+        return _sql.Remove(token.Offset, token.Text.Length)
+            .Insert(token.Offset, rows.ToString(CultureInfo.InvariantCulture));
     }
 
     /// <summary>Finds the token TOP follows: SELECT, or its DISTINCT or ALL.</summary>
@@ -202,41 +244,6 @@ internal sealed class NativeSqlStatement
 
     private static PpdsException Refuse(string message) => new(ErrorCodes.Query.TdsIncompatible, message);
 
-    /// <summary>
-    /// Whether the text asks for this route with a <c>-- ppds:USE_TDS</c> comment. Only comments count, not the same
-    /// words in a string. The text is split into tokens but not parsed, on the same bounded thread.
-    /// </summary>
-    internal static async Task<bool> HasHintAsync(string sql)
-    {
-        if (!sql.Contains("USE_TDS", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        CheckLength(sql);
-
-        var tokens = await OnParserThreadAsync(() =>
-        {
-            using var reader = new StringReader(sql);
-            return new TSql160Parser(initialQuotedIdentifiers: true).GetTokenStream(reader, out _);
-        }).ConfigureAwait(false);
-
-        return QueryHintParser.Parse(new TSqlScript { ScriptTokenStream = tokens }).UseTdsEndpoint == true;
-    }
-
-    /// <summary>
-    /// Refuses a request for something this route does not have, such as a plan, when the caller or the text asks for
-    /// this route.
-    /// </summary>
-    internal static async Task RefuseIfAskedForAsync(bool useTds, string sql, string what)
-    {
-        if (useTds || await HasHintAsync(sql).ConfigureAwait(false))
-        {
-            throw Refuse($"{what} is not available for SQL that Dataverse runs itself (--tds, the TDS toggle or a " +
-                "'ppds:USE_TDS' comment): PPDS makes no plan and no FetchXML for it. Nothing was run.");
-        }
-    }
-
     private static void CheckLength(string sql)
     {
         if (sql.Length > MaxLength)
@@ -247,25 +254,15 @@ internal sealed class NativeSqlStatement
 
     private static Task<TSqlFragment> ParseAsync(string sql) => OnParserThreadAsync(() =>
     {
-        TSqlFragment fragment;
         try
         {
-            fragment = new QueryParser().Parse(sql);
+            // The whole text is sent, so it matters that QueryParser refuses text the parser did not read to its end.
+            return new QueryParser().Parse(sql);
         }
         catch (QueryParseException ex)
         {
             throw new PpdsException(ErrorCodes.Query.ParseError, ex.Message, ex);
         }
-
-        // The parser takes some characters (U+FFFF) for the end of the text and reports no error, while the whole
-        // text would be sent. What was not read was not checked, so it is refused.
-        var read = fragment.ScriptTokenStream.Sum(token => token.Text?.Length ?? 0);
-        if (read != sql.Length)
-        {
-            throw Refuse($"The SQL text holds a character that cannot be read, at position {read + 1:N0}. Nothing was run.");
-        }
-
-        return fragment;
     });
 
     private static Task<T> OnParserThreadAsync<T>(Func<T> read)

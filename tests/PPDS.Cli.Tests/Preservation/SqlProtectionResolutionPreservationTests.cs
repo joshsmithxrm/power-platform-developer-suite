@@ -17,17 +17,6 @@ public class SqlProtectionResolutionPreservationTests
 {
     private static readonly string Src = Path.Combine(PathHelpers.RepoRoot(), "src");
 
-    [Theory]
-    [InlineData("PPDS.Cli/Commands/Query/SqlCommand.cs", "ResolveForSqlDml(envConfig)")]
-    [InlineData("PPDS.Cli/Commands/Serve/Handlers/RpcMethodHandler.Query.cs", "ResolveForSqlDml(envConfig)")]
-    [InlineData("PPDS.Cli/Services/Query/SqlQueryService.cs", "ResolveForCrossEnvironmentTarget(targetConfig)")]
-    public void EachSqlSite_ResolvesThroughTheSharedRule(string file, string call)
-    {
-        var text = File.ReadAllText(Path.Combine(Src, file));
-
-        Assert.Contains("WriteProtectionResolver." + call, text);
-    }
-
     [Fact]
     public void EveryEnvironmentProtectionLevelAssignment_UsesTheResolver()
     {

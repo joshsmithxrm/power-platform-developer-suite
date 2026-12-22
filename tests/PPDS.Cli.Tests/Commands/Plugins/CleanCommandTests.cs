@@ -1,9 +1,13 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Commands.Plugins;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Tests.TestHelpers;
@@ -214,6 +218,71 @@ public class CleanCommandTests : IDisposable
         Assert.Equal(preId, orphan.StepId);
         Assert.DoesNotContain(result.OrphanedSteps, o => o.StepId == postId);
         mock.Verify(s => s.DeleteStepAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // GH #2396: a type with a hidden step looked empty, so the dry run promised a deletion that Dataverse refuses.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_KeepsATypeWithAHiddenStep(bool dryRun)
+    {
+        var (exit, json, service) = await CleanOneTypeAsync(dryRun, new PluginStepInfo { Id = Guid.NewGuid(), Name = "CustomApi implementation", IsHidden = true });
+
+        Assert.Equal(ExitCodes.Success, exit);
+        var result = json.GetProperty("data")[0];
+        Assert.Empty(result.GetProperty("orphanedTypes").EnumerateArray());
+        Assert.Contains("CustomApi implementation", Assert.Single(result.GetProperty("warnings").EnumerateArray()).GetString());
+        service.Verify(s => s.DeletePluginTypeAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        service.Verify(s => s.DeleteStepAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // GH #2396: it exited 0, and the JSON did not mention the failure.
+    [Fact]
+    public async Task ExecuteAsync_ReportsATypeItCouldNotDelete()
+    {
+        var (exit, json, _) = await CleanOneTypeAsync(dryRun: false, step: null, new PpdsException(ErrorCodes.Operation.Dependency, "It is in use."));
+
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.False(json.GetProperty("success").GetBoolean());
+        Assert.Equal(ErrorCodes.Operation.PartialFailure, json.GetProperty("error").GetProperty("code").GetString());
+        var result = json.GetProperty("data")[0];
+        Assert.Equal(0, result.GetProperty("typesDeleted").GetInt32());
+        Assert.Equal(1, result.GetProperty("typesNotDeleted").GetInt32());
+        Assert.Contains("It is in use.", Assert.Single(result.GetProperty("warnings").EnumerateArray()).GetString());
+    }
+
+    private static async Task<(int Exit, JsonElement Json, Mock<IPluginRegistrationService> Service)> CleanOneTypeAsync(
+        bool dryRun, PluginStepInfo? step, Exception? deleteFailure = null)
+    {
+        var typeId = Guid.NewGuid();
+        var service = new Mock<IPluginRegistrationService>();
+        service.Setup(s => s.GetAssemblyByNameAsync("MyPlugin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginAssemblyInfo { Id = Guid.NewGuid(), Name = "MyPlugin" });
+        service.Setup(s => s.ListTypesForAssemblyAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new() { Id = typeId, TypeName = "MyPlugin.Orphan" }]);
+        // The service leaves hidden steps out unless they are asked for.
+        service.Setup(s => s.ListStepsForTypeAsync(typeId, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid _, PluginListOptions? options, CancellationToken _) =>
+                step is not null && (!step.IsHidden || options?.IncludeHidden == true) ? [step] : []);
+        if (deleteFailure is not null)
+            service.Setup(s => s.DeletePluginTypeAsync(typeId, It.IsAny<CancellationToken>())).ThrowsAsync(deleteFailure);
+
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, """{"version":"1.0","assemblies":[{"name":"MyPlugin","type":"Assembly","path":"MyPlugin.dll","types":[]}]}""");
+            using var output = new StringWriter();
+            var exit = await CleanCommand.ExecuteAsync(new FileInfo(file), null, null, dryRun,
+                new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
+                _ => Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()),
+                outputWriter: new JsonOutputWriter(output));
+            using var document = JsonDocument.Parse(output.ToString());
+            return (exit, document.RootElement.Clone(), service);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     // A type that only handles a Custom API has no visible step. Without allTypeNames it must still be kept.

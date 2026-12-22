@@ -2,6 +2,7 @@
 import type { RegisterAction } from '../shared/plugin-nodes.js';
 
 const ITEMS: readonly { action: RegisterAction; label: string; hint: string }[] = [
+    { action: 'assembly', label: 'Register Assembly\u2026', hint: 'Choose an environment first' },
     { action: 'step', label: 'Register Step\u2026', hint: 'Select a plug-in type, webhook or service endpoint first' },
     { action: 'image', label: 'Register Image\u2026', hint: 'Select a step first' },
     { action: 'assemblyContent', label: 'Update Assembly Binary\u2026', hint: 'Select an assembly first' },

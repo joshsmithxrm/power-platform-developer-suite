@@ -46,7 +46,7 @@ const mockConnection = {
 
 // The start-up handshake (daemon/hello) is answered here with a compatible daemon, so the
 // per-test mocks on mockConnection.sendRequest see only the calls the tests make.
-const HELLO_OK = { protocolVersion: 1, capabilities: [], daemonVersion: '2.0.0-test' };
+const HELLO_OK = { protocolVersion: 2, capabilities: [], daemonVersion: '2.0.0-test' };
 const wireConnection = {
     ...mockConnection,
     sendRequest: (method: unknown, ...rest: unknown[]): unknown =>
@@ -608,23 +608,6 @@ describe('DaemonClient', () => {
 
             expect(mockConnection.sendRequest).toHaveBeenCalledWith(expect.objectContaining({ method: 'query/export' }), params);
             expect(result.rowCount).toBe(0);
-        });
-    });
-
-    describe('queryExplain', () => {
-        it('should call query/explain with sql', async () => {
-            const mockResult = {
-                plan: '<fetch><entity name="account"><attribute name="name" /></entity></fetch>',
-                format: 'fetchxml',
-            };
-            mockConnection.sendRequest.mockResolvedValueOnce(mockResult);
-
-            const result = await client.queryExplain({ sql: 'SELECT name FROM account' });
-
-            expect(mockConnection.sendRequest).toHaveBeenCalledWith(expect.objectContaining({ method: 'query/explain' }), {
-                sql: 'SELECT name FROM account',
-            });
-            expect(result.format).toBe('fetchxml');
         });
     });
 

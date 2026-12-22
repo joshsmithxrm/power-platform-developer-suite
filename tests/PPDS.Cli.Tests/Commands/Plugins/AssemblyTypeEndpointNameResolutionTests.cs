@@ -218,10 +218,11 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
             .ReturnsAsync(AssemblyV1);
         registration.Setup(s => s.ListTypesForAssemblyAsync(AssemblyV1, It.IsAny<CancellationToken>()))
             .ReturnsAsync([new PluginTypeInfo { Id = First, TypeName = TypeName }]);
-        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, null, It.IsAny<CancellationToken>()))
+        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<CancellationToken>()))
             .ReturnsAsync(First);
         registration.Setup(s => s.ListStepsForTypeAsync(First, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
+        registration.Setup(s => s.DeletePluginTypeAsync(First, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         var customApis = new Mock<ICustomApiService>(MockBehavior.Strict);
         customApis.Setup(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.PluginTypeId == First), It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Guid.NewGuid());
@@ -241,7 +242,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
         registration.Setup(s => s.GetAssemblyByIdAsync(AssemblyV2, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PluginAssemblyInfo { Id = AssemblyV2, Name = AssemblyName, Version = "2.0.0.0" });
-        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV2, TypeName, null, It.IsAny<CancellationToken>()))
+        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV2, TypeName, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Second);
         using var output = new StringWriter();
 
@@ -373,10 +374,10 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         registration.Setup(s => s.UpsertAssemblyAsync(AssemblyName, It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(AssemblyV1);
         registration.Setup(s => s.ListTypesForAssemblyAsync(AssemblyV1, It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, "Contoso.Unrelated", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, "Contoso.Unrelated", It.IsAny<CancellationToken>()))
             .ReturnsAsync(First);
         // GH #1517: a type the assembly does not have yet is registered there, not skipped.
-        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<CancellationToken>()))
             .ReturnsAsync(First);
         var rows = new List<Entity> { Type(Second, AssemblyV2, "2.0") };
         if (ownerHasType) rows.Add(Type(First, AssemblyV1, "1.0"));
@@ -421,7 +422,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         registration.Verify(s => s.GetPluginTypeByNameAsync("Contoso.Root.Plugin", It.IsAny<CancellationToken>()), Times.Exactly(2));
         customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.UniqueName == "contoso_Nested" && r.PluginTypeId == First),
             It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
-        registration.Verify(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+        registration.Verify(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<CancellationToken>()),
             ownerHasType ? Times.Never() : Times.Once());
         customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.UniqueName == "contoso_Root" && r.PluginTypeId == Second),
             It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -758,7 +759,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
             "download assembly" => DownloadCommand.ExecuteAssemblyAsync(nameOrId, Path.Combine(_directory, "out.dll"), false, null, null, Json, token, provider, writer),
             "update assembly" => UpdateCommand.ExecuteAssemblyUpdateAsync(nameOrId, AssemblyFile(), null, null, null, Json, token, provider, writer),
             "register assembly" => RegisterCommand.ExecuteAssemblyAsync(AssemblyFile(), null, null, null, Json, token, provider, writer),
-            "register type" => RegisterCommand.ExecuteTypeAsync(nameOrId, TypeName, null, null, null, Json, token, provider, writer),
+            "register type" => RegisterCommand.ExecuteTypeAsync(nameOrId, TypeName, null, null, Json, token, provider, writer),
             "custom-apis register" => CustomApiRegisterCommand.ExecuteAsync("contoso_Api", TypeName, nameOrId, null, null, null, null,
                 false, false, null, null, null, null, Json, token, provider, writer),
             "plugins clean" => CleanCommand.ExecuteAsync(WriteConfig(new PluginRegistrationConfig { Assemblies = [AssemblyConfig()] }),

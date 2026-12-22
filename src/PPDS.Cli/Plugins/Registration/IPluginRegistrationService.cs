@@ -339,6 +339,16 @@ public interface IPluginRegistrationService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Registers a plugin assembly for the first time (classic DLL assemblies only), with a plugin type for
+    /// each plug-in class in the file. All of it is created, or nothing. It never changes an existing
+    /// assembly: a name that is taken is refused with <c>Operation.Duplicate</c>.
+    /// </summary>
+    /// <param name="content">The assembly DLL content. The assembly's name is read from it.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The new assembly's ID, and the classes left out because it is not known whether they are plug-ins.</returns>
+    Task<NewAssemblyRegistration> RegisterNewAssemblyAsync(byte[] content, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Replaces the content of one existing plugin package chosen by an explicit selector (its ID,
     /// unique name or an unambiguous name). It never creates a package, and the selected package's
     /// stored artifact must have the same root .nuspec ID as the new file.
@@ -422,16 +432,15 @@ public interface IPluginRegistrationService
             "This registration service does not support verification of an acknowledged package upload."));
 
     /// <summary>
-    /// Creates or updates a plugin type.
+    /// Returns the plugin type of that name in the assembly, creating it when it is missing. A plugin type is
+    /// not a solution component of its own; it belongs to the solutions of its assembly (GH #2351).
     /// </summary>
     /// <param name="assemblyId">The assembly ID.</param>
     /// <param name="typeName">The type name.</param>
-    /// <param name="solutionName">Optional solution name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task<Guid> UpsertPluginTypeAsync(
         Guid assemblyId,
         string typeName,
-        string? solutionName = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -628,6 +637,14 @@ public interface IPluginRegistrationService
     #endregion
 
     #region Solution Operations
+
+    /// <summary>
+    /// Refuses a solution that does not exist or is managed, so that nothing is written before the failure.
+    /// </summary>
+    /// <param name="solutionName">The solution unique name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PpdsException">The solution was not found, or it is managed.</exception>
+    Task RequireUnmanagedSolutionAsync(string solutionName, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Adds a component to a solution.

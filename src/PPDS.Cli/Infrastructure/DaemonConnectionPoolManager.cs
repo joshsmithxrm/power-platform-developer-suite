@@ -568,22 +568,11 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
             services.AddTransient<IConnectionService>(sp =>
             {
                 var logger = sp.GetRequiredService<ILogger<ConnectionService>>();
-                IPowerPlatformTokenProvider tokenProvider;
-                if (profile.AuthMethod == AuthMethod.ClientSecret &&
-                    !string.IsNullOrEmpty(profile.ApplicationId))
-                {
-                    // DI factory delegates are synchronous; GetAsync is safe here because
-                    // credential store uses file I/O, not network calls.
+                // DI factory delegates are synchronous; this reads the local credential store, not the network.
 #pragma warning disable PPDS012 // Sync-over-async: DI factory cannot be async
-                    var storedCredential = credentialStore.GetAsync(profile.ApplicationId).GetAwaiter().GetResult();
+                var tokenProvider =
+                    PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
-                    tokenProvider = PowerPlatformTokenProvider.FromProfileWithSecret(
-                        profile, storedCredential?.ClientSecret ?? "");
-                }
-                else
-                {
-                    tokenProvider = PowerPlatformTokenProvider.FromProfile(profile);
-                }
                 return new ConnectionService(tokenProvider, profile.Cloud, environmentId, logger);
             });
         }
