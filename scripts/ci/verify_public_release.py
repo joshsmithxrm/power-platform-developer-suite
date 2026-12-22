@@ -24,7 +24,12 @@ from typing import Any, Callable, Mapping, NoReturn, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
+from xml.sax.saxutils import quoteattr
 import zipfile
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.ci.verify_nuget_handoff import RELEASES
 
 
 POLL_INTERVAL_SECONDS = 120
@@ -37,13 +42,14 @@ MARKETPLACE_PUBLISHER = "JoshSmithXRM"
 MARKETPLACE_EXTENSION = "power-platform-developer-suite"
 NUGET_SOURCE = "https://api.nuget.org/v3/index.json"
 
-TAG_PACKAGES = {
-    "Plugins": "PPDS.Plugins",
-    "Dataverse": "PPDS.Dataverse",
-    "Migration": "PPDS.Migration",
-    "Auth": "PPDS.Auth",
-    "Cli": "PPDS.Cli",
-    "Mcp": "PPDS.Mcp",
+# The shared release tag is ``v2.0.0``. Every other release tag is ``Name-v2.0.0``.
+SHARED = ""
+
+# A type from each library, so the check compiles against the package instead of only restoring it.
+LIBRARY_TYPES = {
+    "PPDS.Dataverse": "PPDS.Dataverse.Pooling.IDataverseConnectionPool",
+    "PPDS.Migration": "PPDS.Migration.Export.IExporter",
+    "PPDS.Plugins": "PPDS.Plugins.CustomApiAttribute",
 }
 
 TOOL_COMMANDS = {
@@ -110,24 +116,24 @@ def release_version(version: str) -> str:
 
 
 def parse_release_tag(tag: str, expected_prefix: str | None = None) -> tuple[str, str]:
-    """Parse and validate a PPDS ``Prefix-vSemVer`` release tag."""
+    """Parse and validate a ``vSemVer`` or ``Name-vSemVer`` release tag. The name of the first is ``SHARED``."""
 
-    match = re.fullmatch(r"([A-Za-z][A-Za-z0-9]*)-v(.+)", tag)
+    match = re.fullmatch(r"(?:([A-Za-z][A-Za-z0-9]*)-)?v(.+)", tag)
     if not match:
         raise VerificationError(f"Invalid PPDS release tag: {tag!r}")
-    prefix, version = match.groups()
+    prefix, version = match[1] or SHARED, match[2]
     if expected_prefix is not None and prefix != expected_prefix:
         raise VerificationError(
-            f"Expected a {expected_prefix}-v* tag, received {tag!r}"
+            f"Expected a {f'{expected_prefix}-v*' if expected_prefix else 'v*'} tag, received {tag!r}"
         )
     release_version(version)
     return prefix, version
 
 
-def package_from_tag(tag: str) -> tuple[str, str]:
+def packages_from_tag(tag: str) -> tuple[tuple[str, ...], str]:
     prefix, version = parse_release_tag(tag)
     try:
-        return TAG_PACKAGES[prefix], version
+        return RELEASES[f"{prefix}-v" if prefix else "v"], version
     except KeyError as error:
         raise VerificationError(f"Unsupported NuGet release tag prefix: {prefix!r}") from error
 
@@ -291,19 +297,31 @@ def _verify_installed_tool(
         )
 
 
-def verify_nuget_once(
-    package: str,
-    version: str,
-    *,
-    fetch: HttpFetch = default_http_fetch,
-    runner: CommandRunner = default_command_runner,
-) -> dict[str, Any]:
-    """Verify one NuGet package through the public feed and an isolated install."""
+def package_contents(raw: bytes) -> dict[str, str]:
+    """Hash every file in a NuGet package except the signature that nuget.org adds to it."""
 
-    if package not in TAG_PACKAGES.values():
-        raise VerificationError(f"Unsupported NuGet package: {package}")
-    release_version(version)
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            return {
+                entry.filename: hashlib.sha256(archive.read(entry)).hexdigest()
+                for entry in archive.infolist()
+                if entry.filename != ".signature.p7s"
+            }
+    except zipfile.BadZipFile as error:
+        raise VerificationError("The NuGet package is not a readable archive") from error
 
+
+def verify_published_contents(package: str, version: str, built: Path, *, fetch: HttpFetch) -> None:
+    """Prove that the public package is the one this release built."""
+
+    name = f"{package.casefold()}/{version.casefold()}/{package.casefold()}.{version.casefold()}.nupkg"
+    url = f"https://api.nuget.org/v3-flatcontainer/{quote(name)}"
+    public = package_contents(fetch(url, "GET", {"Accept": "application/octet-stream"}, None))
+    if public != package_contents((built / f"{package}.{version}.nupkg").read_bytes()):
+        raise VerificationError(f"Public {package} {version} is not the package this release built")
+
+
+def require_listed(package: str, version: str, *, fetch: HttpFetch) -> None:
     index_url = (
         "https://api.nuget.org/v3-flatcontainer/"
         f"{quote(package.casefold())}/index.json"
@@ -315,18 +333,56 @@ def verify_nuget_once(
     if not any(isinstance(item, str) and versions_match(item, version) for item in listed_versions):
         raise ArtifactPending(f"NuGet does not list {package} {version} yet")
 
+
+def nuget_config(feed: Path | None) -> str:
+    """Use nuget.org only, or take PPDS packages from a folder and nothing else from it."""
+
+    sources = f"<add key=\"nuget.org\" value=\"{NUGET_SOURCE}\" />"
+    mapping = ""
+    if feed is not None:
+        sources += f"<add key=\"rehearsal\" value={quoteattr(str(feed.resolve()))} />"
+        mapping = (
+            "<packageSourceMapping><clear />"
+            "<packageSource key=\"rehearsal\"><package pattern=\"PPDS.*\" /></packageSource>"
+            "<packageSource key=\"nuget.org\"><package pattern=\"*\" /></packageSource>"
+            "</packageSourceMapping>"
+        )
+    return (
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        f"<configuration><packageSources><clear />{sources}</packageSources>{mapping}</configuration>\n"
+    )
+
+
+def verify_nuget_once(
+    package: str,
+    version: str,
+    *,
+    built: Path | None = None,
+    feed: Path | None = None,
+    fetch: HttpFetch = default_http_fetch,
+    runner: CommandRunner = default_command_runner,
+) -> dict[str, Any]:
+    """Install or compile against one package in isolation.
+
+    The package comes from nuget.org, and then ``built`` is the folder with the packages this release built. In a
+    rehearsal it comes from the folder ``feed`` instead, because nothing has been published.
+    """
+
+    if package not in {name for packages in RELEASES.values() for name in packages}:
+        raise VerificationError(f"Unsupported NuGet package: {package}")
+    release_version(version)
+
+    if feed is None:
+        require_listed(package, version, fetch=fetch)
+        if built is not None:
+            verify_published_contents(package, version, built, fetch=fetch)
+
     with tempfile.TemporaryDirectory(prefix="ppds-public-nuget-") as temp_name:
         temp = Path(temp_name)
         packages = temp / "packages"
         cli_home = temp / "dotnet-home"
         config = temp / "NuGet.Config"
-        config.write_text(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
-            "<configuration><packageSources><clear />"
-            f"<add key=\"nuget.org\" value=\"{NUGET_SOURCE}\" />"
-            "</packageSources></configuration>\n",
-            encoding="utf-8",
-        )
+        config.write_text(nuget_config(feed), encoding="utf-8")
         env = {
             **os.environ,
             "DOTNET_CLI_HOME": str(cli_home),
@@ -356,7 +412,7 @@ def verify_nuget_once(
                 install,
                 cwd=temp,
                 env=env,
-                action=f"Clean nuget.org install of {package} {version}",
+                action=f"Clean install of {package} {version}",
             )
             command_name = TOOL_COMMANDS[package]
             executable = tool_dir / (
@@ -381,6 +437,10 @@ def verify_nuget_once(
                 "</ItemGroup></Project>\n",
                 encoding="utf-8",
             )
+            (temp / "Verify.cs").write_text(
+                f"class Verify {{ static System.Type Found = typeof({LIBRARY_TYPES[package]}); }}\n",
+                encoding="utf-8",
+            )
             restore = [
                 "dotnet",
                 "restore",
@@ -396,34 +456,42 @@ def verify_nuget_once(
                 restore,
                 cwd=temp,
                 env=env,
-                action=f"Clean nuget.org restore of {package} {version}",
+                action=f"Clean restore of {package} {version}",
             )
+            compiled = runner(["dotnet", "build", str(project), "--no-restore"], temp, env)
+            if compiled.returncode != 0:
+                detail = (compiled.stdout or compiled.stderr or "no command output").strip()
+                raise VerificationError(f"A project that uses {package} {version} does not compile: {detail[-1000:]}")
 
-    return {"channel": "nuget.org", "package": package, "version": version}
+    return {"channel": "nuget.org" if feed is None else "rehearsal", "package": package, "version": version}
 
 
 def verify_nuget(
     tag: str,
-    package: str,
     *,
+    built: Path | None = None,
+    feed: Path | None = None,
     fetch: HttpFetch = default_http_fetch,
     runner: CommandRunner = default_command_runner,
     attempts: int = MAX_POLL_ATTEMPTS,
     interval_seconds: int = POLL_INTERVAL_SECONDS,
     sleep: Callable[[float], None] = time.sleep,
-) -> dict[str, Any]:
-    expected_package, version = package_from_tag(tag)
-    if package != expected_package:
-        raise VerificationError(
-            f"Tag {tag!r} maps to {expected_package}, not workflow package {package}"
+) -> list[dict[str, Any]]:
+    """Check every package the tag publishes."""
+
+    packages, version = packages_from_tag(tag)
+    return [
+        poll_until_available(
+            lambda package=package: verify_nuget_once(
+                package, version, built=built, feed=feed, fetch=fetch, runner=runner
+            ),
+            f"NuGet package {package} {version}",
+            attempts=1 if feed is not None else attempts,
+            interval_seconds=interval_seconds,
+            sleep=sleep,
         )
-    return poll_until_available(
-        lambda: verify_nuget_once(package, version, fetch=fetch, runner=runner),
-        f"NuGet package {package} {version}",
-        attempts=attempts,
-        interval_seconds=interval_seconds,
-        sleep=sleep,
-    )
+        for package in packages
+    ]
 
 
 def parse_checksums(contents: str) -> dict[str, str]:
@@ -455,7 +523,7 @@ def verify_github_release_once(
     fetch: HttpFetch = default_http_fetch,
     runner: CommandRunner = default_command_runner,
 ) -> dict[str, Any]:
-    _, version = parse_release_tag(tag, "Cli")
+    _, version = parse_release_tag(tag, SHARED)
     api_url = f"https://api.github.com/repos/{REPOSITORY}/releases/tags/{quote(tag)}"
     release = fetch_json(fetch, api_url)
     if not isinstance(release, dict) or release.get("draft") is not False:
@@ -740,7 +808,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     nuget = subparsers.add_parser("nuget")
     nuget.add_argument("--tag", required=True)
-    nuget.add_argument("--package", required=True, choices=sorted(TAG_PACKAGES.values()))
+    source = nuget.add_mutually_exclusive_group(required=True)
+    source.add_argument("--built", type=Path, help="folder with the packages this release built and uploaded")
+    source.add_argument("--feed", type=Path, help="rehearsal: install from this folder instead of nuget.org")
 
     github = subparsers.add_parser("github")
     github.add_argument("--tag", required=True)
@@ -768,7 +838,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.channel == "nuget":
             result = verify_nuget(
                 args.tag,
-                args.package,
+                built=args.built,
+                feed=args.feed,
                 attempts=args.attempts,
                 interval_seconds=args.interval_seconds,
             )

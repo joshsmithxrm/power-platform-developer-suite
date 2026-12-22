@@ -17,10 +17,11 @@ import zipfile
 REPO = "joshsmithxrm/power-platform-developer-suite"
 REPO_ID = 1116020474
 PRODUCER = "build-package"
-JOB_NAME = "Build and validate NuGet package"
+JOB_NAME = "Build and validate NuGet packages"
 MANIFEST = "nuget-handoff.json"
-PACKAGES = {"Plugins": "PPDS.Plugins", "Dataverse": "PPDS.Dataverse", "Migration": "PPDS.Migration",
-            "Auth": "PPDS.Auth", "Cli": "PPDS.Cli", "Mcp": "PPDS.Mcp"}
+# What each release tag publishes, in upload order: a package comes after the packages it depends on.
+RELEASES = {"v": ("PPDS.Dataverse", "PPDS.Migration", "PPDS.Cli", "PPDS.Mcp"),
+            "Plugins-v": ("PPDS.Plugins",)}
 MAX_PACKAGE = 512 * 1024 * 1024
 
 class Error(Exception):
@@ -70,14 +71,15 @@ def decode(raw):
     return json.loads(raw, object_pairs_hook=unique)
 
 def identity(tag, source, run_id, attempt):
-    match = re.fullmatch(r"(Plugins|Dataverse|Migration|Auth|Cli|Mcp)-v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)", tag)
-    require(match and re.fullmatch(r"[0-9a-f]{40}", source), "Canonical component tag/source required")
+    """Return the packages a release tag publishes and their one version."""
+    match = re.fullmatch(r"(v|Plugins-v)((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)", tag)
+    require(match and re.fullmatch(r"[0-9a-f]{40}", source), "Canonical release tag/source required")
     require(re.fullmatch(r"[1-9][0-9]*", str(run_id)) and re.fullmatch(r"[1-9][0-9]*", str(attempt)), "Run/attempt required")
-    return PACKAGES[match[1]], match[2]
+    return RELEASES[match[1]], match[2]
 
 def package_rows(directory, tag, source):
-    package, version = identity(tag, source, "1", "1")
-    expected = {f"{package}.{version}.nupkg", f"{package}.{version}.snupkg"}
+    packages, version = identity(tag, source, "1", "1")
+    expected = {f"{package}.{version}.{kind}": package for package in packages for kind in ("nupkg", "snupkg")}
     rows = []
     for path in sorted(directory.iterdir()):
         if path.name == MANIFEST:
@@ -112,10 +114,11 @@ def package_rows(directory, tag, source):
                 values = [n for n in root.iter() if n.tag.rsplit("}", 1)[-1] == name]
                 require(len(values) == 1, "Unambiguous nuspec identity required")
                 return values[0]
-            require(one("id").text == package and one("version").text == version
+            require(one("id").text == expected[path.name] and one("version").text == version
                     and one("repository").get("commit") == source, "Package tag/source identity mismatch")
         rows.append({"name": path.name, "bytes": len(raw), "sha256": sha(raw)})
-    require(len(rows) in {1, 2} and any(r["name"].endswith(".nupkg") for r in rows), "One package and optional symbols required")
+    missing = {f"{package}.{version}.nupkg" for package in packages} - {row["name"] for row in rows}
+    require(not missing, "Every package of the release is required")
     return rows
 
 def create(directory, tag, source, run_id, attempt):
@@ -183,8 +186,17 @@ def timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def verify(directory, tag, source, run_id, attempt, artifact_id, artifact_digest, manifest_sha, *, fetch=fetch_json):
-    package, version = identity(tag, source, run_id, attempt)
+def verify(directory, tag, source, run_id, attempt, artifact_id, artifact_digest, manifest_sha, *,
+           current_attempt=None, fetch=fetch_json):
+    """Check the packages before upload.
+
+    ``attempt`` is the run attempt that built them. A later ``current_attempt`` is a re-run after an upload that
+    stopped halfway, so versions this release already published may exist. The upload skips those, and the last job
+    of the release compares every public package with the built one.
+    """
+    packages, version = identity(tag, source, run_id, attempt)
+    current_attempt = str(current_attempt or attempt)
+    require(re.fullmatch(r"[1-9][0-9]*", current_attempt) and int(current_attempt) >= int(attempt), "Run/attempt required")
     require(re.fullmatch(r"[1-9][0-9]*", str(artifact_id)) and digest(artifact_digest) and digest(manifest_sha), "Exact artifact/hash binding required")
     raw = regular_bytes(directory / MANIFEST, 2 * 1024 * 1024)
     require(sha(raw) == manifest_sha, "Handoff manifest hash mismatch")
@@ -209,13 +221,17 @@ def verify(directory, tag, source, run_id, attempt, artifact_id, artifact_digest
         require(obj.get("type") == "tag", "Release tag must peel to commit")
         obj = fetch(base + "/git/tags/" + obj["sha"]).get("object", {})
     require(obj.get("type") == "commit" and obj.get("sha") == source, "Release tag moved from event source")
-    registry = fetch("https://api.nuget.org/v3-flatcontainer/" + package.casefold() + "/index.json")
-    versions = registry.get("versions")
-    require(isinstance(versions, list) and versions, "Incomplete NuGet version inventory")
-    require(nuget_inventory_key(version) not in {nuget_inventory_key(v) for v in versions}, "NuGet version already occupied")
+    public = []
+    for package in packages:
+        registry = fetch("https://api.nuget.org/v3-flatcontainer/" + package.casefold() + "/index.json")
+        versions = registry.get("versions")
+        require(isinstance(versions, list) and versions, "Incomplete NuGet version inventory")
+        if nuget_inventory_key(version) in {nuget_inventory_key(v) for v in versions}:
+            public.append(package)
+    require(not public or int(current_attempt) > int(attempt), "NuGet version already occupied")
     return {"schema": 1, "source": source, "tag": tag, "run_id": str(run_id), "run_attempt": str(attempt),
             "producer_job_id": job["id"], "artifact_id": int(artifact_id), "artifact_service_digest": artifact_digest,
-            "manifest_sha256": manifest_sha, "packages": data["files"], "vacant": True,
+            "manifest_sha256": manifest_sha, "packages": data["files"], "already_public": public,
             "package_code_assembly_MSBuild_or_OIDC_executed": False}
 
 def main(argv=None):
@@ -223,24 +239,25 @@ def main(argv=None):
     parser.add_argument("command", choices=["create", "verify"])
     for name in ["directory", "tag", "source", "run-id", "attempt"]:
         parser.add_argument("--" + name, required=True, type=Path if name == "directory" else str)
-    for name in ["artifact-id", "artifact-digest", "manifest-sha", "output"]:
+    for name in ["artifact-id", "artifact-digest", "manifest-sha", "current-attempt", "output"]:
         parser.add_argument("--" + name)
     args = parser.parse_args(argv)
     try:
         if args.command == "create":
             digest_value = create(args.directory, args.tag, args.source, args.run_id, args.attempt)
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
-                stream.write("manifest-sha256=" + digest_value + "\n")
+                stream.write("manifest-sha256=" + digest_value + "\nattempt=" + args.attempt + "\n")
         else:
             result = verify(args.directory, args.tag, args.source, args.run_id, args.attempt,
-                            args.artifact_id, args.artifact_digest, args.manifest_sha)
+                            args.artifact_id, args.artifact_digest, args.manifest_sha,
+                            current_attempt=args.current_attempt)
             require(args.output, "Fresh verification receipt required")
             with Path(args.output).open("x", encoding="utf-8") as stream:
                 json.dump(result, stream, indent=2)
                 stream.write("\n")
-            package, _ = identity(args.tag, args.source, args.run_id, args.attempt)
+            packages, version = identity(args.tag, args.source, args.run_id, args.attempt)
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
-                stream.write("package=" + package + "\ntag=" + args.tag + "\n")
+                stream.write("packages=" + " ".join(packages) + "\nversion=" + version + "\ntag=" + args.tag + "\n")
         return 0
     except Exception:
         print("STOP before NuGet login: package handoff validation failed.", file=__import__("sys").stderr)

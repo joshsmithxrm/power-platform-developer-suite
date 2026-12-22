@@ -12,12 +12,12 @@ from tests.ci.test_nuget_oidc_build_isolation import assert_upload_only, assert_
 
 ROOT=Path(__file__).resolve().parents[2]
 SOURCE='b'*40
-TAG='Auth-v1.2.1'
+TAG='Plugins-v1.2.1'
 ARTIFACT_DIGEST='a'*64
 
-def package(path, *, package_id='PPDS.Auth', version='1.2.1', source=SOURCE, member='lib/net8.0/PPDS.Auth.dll'):
+def package(path, *, package_id='PPDS.Plugins', version='1.2.1', source=SOURCE, member='lib/net8.0/PPDS.Plugins.dll'):
     with zipfile.ZipFile(path,'w') as z:
-        z.writestr('PPDS.Auth.nuspec',f'<package><metadata><id>{package_id}</id><version>{version}</version><repository commit="{source}"/></metadata></package>')
+        z.writestr('PPDS.Plugins.nuspec',f'<package><metadata><id>{package_id}</id><version>{version}</version><repository commit="{source}"/></metadata></package>')
         entry=zipfile.ZipInfo(member)
         # Windows ZipInfo normalizes string backslashes. Override both names so the negative archive really contains them.
         entry.filename=entry.orig_filename=member
@@ -25,7 +25,7 @@ def package(path, *, package_id='PPDS.Auth', version='1.2.1', source=SOURCE, mem
 
 @pytest.fixture
 def fixture(tmp_path):
-    package(tmp_path/'PPDS.Auth.1.2.1.nupkg')
+    package(tmp_path/'PPDS.Plugins.1.2.1.nupkg')
     manifest=h.create(tmp_path,TAG,SOURCE,'17','1')
     artifact={'id':71,'name':f'nuget-package-17-1-{SOURCE}','digest':'sha256:'+ARTIFACT_DIGEST,'expired':False,'size_in_bytes':100,
         'workflow_run':{'id':17,'head_sha':SOURCE,'repository_id':h.REPO_ID,'head_repository_id':h.REPO_ID},'created_at':'2026-11-09T01:01:00Z'}
@@ -38,7 +38,7 @@ def fixture(tmp_path):
         if '/jobs?' in url:return responses['jobs']
         if '/git/ref/' in url:return responses['ref']
         if '/git/tags/' in url:return responses['annotated']
-        assert url=='https://api.nuget.org/v3-flatcontainer/ppds.auth/index.json'
+        assert url=='https://api.nuget.org/v3-flatcontainer/ppds.plugins/index.json'
         return responses['registry']
     def verify():return h.verify(tmp_path,TAG,SOURCE,'17','1','71',ARTIFACT_DIGEST,manifest,fetch=fetch)
     return tmp_path,responses,calls,verify
@@ -47,7 +47,7 @@ def test_verified_package_binds_source_run_physical_job_and_hash_without_executi
     directory,_,calls,verify=fixture
     result=verify()
     assert result['source']==SOURCE and result['producer_job_id']==91 and result['artifact_id']==71
-    assert result['packages']==[{'name':'PPDS.Auth.1.2.1.nupkg','bytes':(directory/'PPDS.Auth.1.2.1.nupkg').stat().st_size,'sha256':hashlib.sha256((directory/'PPDS.Auth.1.2.1.nupkg').read_bytes()).hexdigest()}]
+    assert result['packages']==[{'name':'PPDS.Plugins.1.2.1.nupkg','bytes':(directory/'PPDS.Plugins.1.2.1.nupkg').stat().st_size,'sha256':hashlib.sha256((directory/'PPDS.Plugins.1.2.1.nupkg').read_bytes()).hexdigest()}]
     assert result['package_code_assembly_MSBuild_or_OIDC_executed'] is False and len(calls)==4
 
 @pytest.mark.parametrize(('area','key','value'),[
@@ -116,7 +116,7 @@ def test_changed_package_and_extra_script_refuse_before_metadata_reads(fixture):
 
 @pytest.mark.parametrize('kwargs',[{'package_id':'Foreign'},{'version':'1.2.0'},{'source':'c'*40},{'member':'../escape.dll'},{'member':'C:/escape.dll'},{'member':'lib\\escape.dll'}])
 def test_package_identity_and_archive_traversal_are_rejected(tmp_path,kwargs):
-    package(tmp_path/'PPDS.Auth.1.2.1.nupkg',**kwargs)
+    package(tmp_path/'PPDS.Plugins.1.2.1.nupkg',**kwargs)
     with pytest.raises(h.Error):h.create(tmp_path,TAG,SOURCE,'17','1')
 
 def test_same_hash_manifest_cannot_be_clobbered(fixture):
@@ -125,19 +125,69 @@ def test_same_hash_manifest_cannot_be_clobbered(fixture):
     with pytest.raises(FileExistsError):h.create(directory,TAG,SOURCE,'17','1')
     assert (directory/h.MANIFEST).read_bytes()==original
 
-@pytest.mark.parametrize('tag',[p+'-v1.2.1' for p in h.PACKAGES])
-def test_all_seven_canonical_routes_preserved(tag):
-    assert h.identity(tag,SOURCE,'17','1')==(h.PACKAGES[tag.split('-v')[0]],'1.2.1')
+def test_the_shared_tag_publishes_four_packages_and_plugins_has_its_own():
+    assert h.identity('v2.0.0',SOURCE,'17','1')==(('PPDS.Dataverse','PPDS.Migration','PPDS.Cli','PPDS.Mcp'),'2.0.0')
+    assert h.identity('v2.0.0-rc.1',SOURCE,'17','1')[1]=='2.0.0-rc.1'
+    assert h.identity('Plugins-v3.1.1',SOURCE,'17','1')==(('PPDS.Plugins',),'3.1.1')
 
 
-@pytest.mark.parametrize('tag',['Query-v1.2.1','Unknown-v1.2.1'])
-def test_a_tag_of_no_published_package_is_refused(tag):
-    with pytest.raises(h.Error,match='Canonical component tag'):h.identity(tag,SOURCE,'17','1')
+@pytest.mark.parametrize('tag',['Query-v1.2.1','Auth-v2.0.0','Cli-v2.0.0','Mcp-v2.0.0','Dataverse-v2.0.0','Migration-v2.0.0','V2.0.0','v2','v2.0.0+build','vPlugins-v1.0.0'])
+def test_a_tag_that_publishes_nothing_is_refused(tag):
+    with pytest.raises(h.Error,match='Canonical release tag'):h.identity(tag,SOURCE,'17','1')
 
-@pytest.mark.parametrize('component',list(h.PACKAGES))
-def test_every_package_uses_the_same_build_package_handoff(tmp_path,component):
-    package_id=h.PACKAGES[component]
-    tag=component+'-v1.2.1'
+SHARED='v2.0.0'
+
+def shared_packages(directory,skip=()):
+    for name in h.RELEASES['v']:
+        if name not in skip:
+            package(directory/f'{name}.2.0.0.nupkg',package_id=name,version='2.0.0',member=f'lib/net8.0/{name}.dll')
+
+@pytest.fixture
+def shared(tmp_path):
+    shared_packages(tmp_path)
+    manifest=h.create(tmp_path,SHARED,SOURCE,'17','1')
+    public={name:['1.0.0'] for name in h.RELEASES['v']}
+    artifact={'id':71,'name':f'nuget-package-17-1-{SOURCE}','digest':'sha256:'+ARTIFACT_DIGEST,'expired':False,'size_in_bytes':100,
+        'workflow_run':{'id':17,'head_sha':SOURCE,'repository_id':h.REPO_ID,'head_repository_id':h.REPO_ID},'created_at':'2026-11-09T01:01:00Z'}
+    job={'id':91,'name':h.JOB_NAME,'head_sha':SOURCE,'run_id':17,'run_attempt':1,'status':'completed','conclusion':'success','started_at':'2026-11-09T01:00:00Z','completed_at':'2026-11-09T01:02:00Z'}
+    def fetch(url):
+        if '/actions/artifacts/' in url:return artifact
+        if '/jobs?' in url:
+            assert '/attempts/1/' in url,'the job that built the packages ran in the first attempt'
+            return {'total_count':1,'jobs':[job]}
+        if '/git/ref/' in url:return {'ref':'refs/tags/'+SHARED,'object':{'type':'commit','sha':SOURCE}}
+        return {'versions':public[next(name for name in public if f'/{name.casefold()}/' in url)]}
+    def verify(current):return h.verify(tmp_path,SHARED,SOURCE,'17','1','71',ARTIFACT_DIGEST,manifest,current_attempt=current,fetch=fetch)
+    return public,verify
+
+@pytest.mark.parametrize('missing',h.RELEASES['v'])
+def test_a_release_with_a_package_missing_is_refused(tmp_path,missing):
+    shared_packages(tmp_path,skip=[missing])
+    with pytest.raises(h.Error,match='Every package'):h.create(tmp_path,SHARED,SOURCE,'17','1')
+
+def test_a_package_under_another_packages_file_name_is_refused(tmp_path):
+    shared_packages(tmp_path,skip=['PPDS.Mcp'])
+    package(tmp_path/'PPDS.Mcp.2.0.0.nupkg',package_id='PPDS.Cli',version='2.0.0')
+    with pytest.raises(h.Error,match='identity mismatch'):h.create(tmp_path,SHARED,SOURCE,'17','1')
+
+@pytest.mark.parametrize('taken',h.RELEASES['v'])
+def test_one_taken_version_stops_the_first_upload_of_all_four(shared,taken):
+    public,verify=shared
+    assert verify('1')['already_public']==[]
+    public[taken].append('2.0.0')
+    with pytest.raises(h.Error,match='occupied'):verify('1')
+
+def test_a_rerun_accepts_what_the_first_attempt_published(shared):
+    public,verify=shared
+    for name in h.RELEASES['v'][:3]:public[name].append('2.0.0')
+    assert verify('2')['already_public']==['PPDS.Dataverse','PPDS.Migration','PPDS.Cli']
+
+@pytest.mark.parametrize('current',['0','x','-1'])
+def test_an_impossible_attempt_is_refused(shared,current):
+    with pytest.raises(h.Error,match='attempt'):shared[1](current)
+
+@pytest.mark.parametrize('tag,package_id',[('Plugins-v1.2.1','PPDS.Plugins')])
+def test_the_manifest_has_only_the_agreed_fields(tmp_path,tag,package_id):
     package(tmp_path/(package_id+'.1.2.1.nupkg'),package_id=package_id,
             member='lib/net8.0/'+package_id+'.dll')
     manifest_sha=h.create(tmp_path,tag,SOURCE,'17','1')
@@ -228,5 +278,5 @@ def test_current_migration_registry_is_parsed_without_invented_four_part(fixture
 @pytest.mark.parametrize('value',['1.3.0.0','01.3.0'])
 def test_proposed_release_tags_are_still_three_part_canonical(value):
     from scripts.ci import verify_release_inputs as build
-    with pytest.raises(h.Error):h.identity('Migration-v'+value,SOURCE,'17','1')
+    with pytest.raises(h.Error):h.identity('v'+value,SOURCE,'17','1')
     with pytest.raises(build.Error):build.strict_version(value)

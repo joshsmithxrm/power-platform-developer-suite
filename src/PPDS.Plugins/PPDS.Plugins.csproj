@@ -14,9 +14,8 @@
     <SignAssembly>true</SignAssembly>
     <AssemblyOriginatorKeyFile>PPDS.Plugins.snk</AssemblyOriginatorKeyFile>
 
-    <!-- MinVer Configuration -->
+    <!-- Its own version line, because its major is part of the strong-named assembly's identity. -->
     <MinVerTagPrefix>Plugins-v</MinVerTagPrefix>
-    <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
 
     <!-- NuGet Package Metadata -->
     <PackageId>PPDS.Plugins</PackageId>

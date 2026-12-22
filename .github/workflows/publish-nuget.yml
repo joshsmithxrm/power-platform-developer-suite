@@ -3,12 +3,8 @@ name: Publish to NuGet
 on:
   push:
     tags:
+      - 'v*'  # PPDS.Dataverse, PPDS.Migration, PPDS.Cli and PPDS.Mcp, with one version
       - 'Plugins-v*'
-      - 'Dataverse-v*'
-      - 'Migration-v*'
-      - 'Auth-v*'
-      - 'Cli-v*'
-      - 'Mcp-v*'
 
 permissions:
   contents: read
@@ -26,29 +22,23 @@ jobs:
       with:
         ref: ${{ github.sha }}
         persist-credentials: false
-    - name: Require a passing Full verification run on this commit
+    - name: Require a commit on main with a passing Full verification run
       env:
         GH_TOKEN: ${{ github.token }}
       run: python scripts/ci/require_full_verification.py
 
   build-package:
-    name: Build and validate NuGet package
+    name: Build and validate NuGet packages
     needs: require-full-verification
     if: >-
       github.repository == 'joshsmithxrm/power-platform-developer-suite' &&
       github.event_name == 'push' && github.ref_type == 'tag' &&
-      (startsWith(github.ref, 'refs/tags/Plugins-v') ||
-       startsWith(github.ref, 'refs/tags/Dataverse-v') ||
-       startsWith(github.ref, 'refs/tags/Migration-v') ||
-       startsWith(github.ref, 'refs/tags/Auth-v') ||
-       startsWith(github.ref, 'refs/tags/Cli-v') ||
-       startsWith(github.ref, 'refs/tags/Mcp-v'))
+      (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/Plugins-v'))
     runs-on: windows-latest
     permissions:
       contents: read
     outputs:
-      tag: ${{ steps.package.outputs.tag }}
-      package: ${{ steps.package.outputs.package }}
+      attempt: ${{ steps.handoff.outputs.attempt }}
       artifact-id: ${{ steps.package-artifact.outputs.artifact-id }}
       artifact-digest: ${{ steps.package-artifact.outputs.artifact-digest }}
       manifest-sha256: ${{ steps.handoff.outputs.manifest-sha256 }}
@@ -68,66 +58,14 @@ jobs:
           9.0.321
           10.0.115
 
-    - name: Determine package to publish
-      id: package
-      shell: bash
-      run: |
-        TAG=${GITHUB_REF#refs/tags/}
-        echo "tag=$TAG" >> $GITHUB_OUTPUT
-
-        if [[ $TAG == Plugins-v* ]]; then
-          echo "package=PPDS.Plugins" >> $GITHUB_OUTPUT
-          echo "projects=src/PPDS.Plugins/PPDS.Plugins.csproj" >> $GITHUB_OUTPUT
-        elif [[ $TAG == Dataverse-v* ]]; then
-          echo "package=PPDS.Dataverse" >> $GITHUB_OUTPUT
-          echo "projects=src/PPDS.Dataverse/PPDS.Dataverse.csproj" >> $GITHUB_OUTPUT
-        elif [[ $TAG == Migration-v* ]]; then
-          echo "package=PPDS.Migration" >> $GITHUB_OUTPUT
-          echo "projects=src/PPDS.Migration/PPDS.Migration.csproj" >> $GITHUB_OUTPUT
-        elif [[ $TAG == Auth-v* ]]; then
-          echo "package=PPDS.Auth" >> $GITHUB_OUTPUT
-          echo "projects=src/PPDS.Auth/PPDS.Auth.csproj" >> $GITHUB_OUTPUT
-        elif [[ $TAG == Cli-v* ]]; then
-          echo "package=PPDS.Cli" >> $GITHUB_OUTPUT
-          echo "projects=src/PPDS.Cli/PPDS.Cli.csproj" >> $GITHUB_OUTPUT
-        elif [[ $TAG == Mcp-v* ]]; then
-          echo "package=PPDS.Mcp" >> $GITHUB_OUTPUT
-          echo "projects=src/PPDS.Mcp/PPDS.Mcp.csproj" >> $GITHUB_OUTPUT
-        else
-          echo "Unknown tag format: $TAG"
-          exit 1
-        fi
-
-    - name: Show version info
-      shell: bash
-      run: |
-        echo "Tag: ${{ steps.package.outputs.tag }}"
-        echo "Package: ${{ steps.package.outputs.package }}"
-        echo "Projects: ${{ steps.package.outputs.projects }}"
-
-    - name: Restore dependencies
-      run: dotnet restore
-
-    - name: Build
-      run: dotnet build --configuration Release --no-restore
-
-    - name: Pack specific projects
-      shell: bash
-      run: |
-        mkdir -p ./nupkgs
-        for project in ${{ steps.package.outputs.projects }}; do
-          echo "Packing $project"
-          dotnet pack "$project" --configuration Release --no-build --output ./nupkgs
-        done
-
     - name: Setup Python for release input guard
       uses: actions/setup-python@v7
       with:
         python-version: '3.11'
 
-    - name: Validate packages and public version vacancy before upload
+    - name: Build the packages, then check them and that every version is free
       shell: bash
-      run: python scripts/ci/verify_release_inputs.py nuget --tag "$GITHUB_REF_NAME" --directory ./nupkgs
+      run: bash scripts/ci/pack_release.sh "$GITHUB_REF_NAME" ./nupkgs
 
     - name: List packages
       shell: bash
@@ -151,19 +89,14 @@ jobs:
           nupkgs/*.snupkg
           nupkgs/nuget-handoff.json
         if-no-files-found: error
-        retention-days: 1
+        retention-days: 30  # As long as GitHub allows the failed upload to be re-run
 
   publish:
     needs: build-package
     if: >-
       github.repository == 'joshsmithxrm/power-platform-developer-suite' &&
       github.event_name == 'push' && github.ref_type == 'tag' &&
-      (startsWith(github.ref, 'refs/tags/Plugins-v') ||
-       startsWith(github.ref, 'refs/tags/Dataverse-v') ||
-       startsWith(github.ref, 'refs/tags/Migration-v') ||
-       startsWith(github.ref, 'refs/tags/Auth-v') ||
-       startsWith(github.ref, 'refs/tags/Cli-v') ||
-       startsWith(github.ref, 'refs/tags/Mcp-v'))
+      (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/Plugins-v'))
     runs-on: windows-latest
     environment: release
     permissions:
@@ -172,7 +105,7 @@ jobs:
       id-token: write
     outputs:
       tag: ${{ steps.verify-handoff.outputs.tag }}
-      package: ${{ steps.verify-handoff.outputs.package }}
+      artifact-id: ${{ needs.build-package.outputs.artifact-id }}
     steps:
     - name: Checkout only the source-pinned data verifier
       uses: actions/checkout@v6
@@ -201,13 +134,14 @@ jobs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        BUILD_ATTEMPT: ${{ needs.build-package.outputs.attempt }}
         HANDOFF_ARTIFACT_ID: ${{ needs.build-package.outputs.artifact-id }}
         HANDOFF_ARTIFACT_DIGEST: ${{ needs.build-package.outputs.artifact-digest }}
         HANDOFF_MANIFEST_SHA256: ${{ needs.build-package.outputs.manifest-sha256 }}
       run: >-
         python -I scripts/ci/verify_nuget_handoff.py verify --directory "$RUNNER_TEMP/nuget-publish"
         --tag "$GITHUB_REF_NAME" --source "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
-        --attempt "$GITHUB_RUN_ATTEMPT" --artifact-id "$HANDOFF_ARTIFACT_ID"
+        --attempt "$BUILD_ATTEMPT" --current-attempt "$GITHUB_RUN_ATTEMPT" --artifact-id "$HANDOFF_ARTIFACT_ID"
         --artifact-digest "$HANDOFF_ARTIFACT_DIGEST" --manifest-sha "$HANDOFF_MANIFEST_SHA256"
         --output "$RUNNER_TEMP/verified-nuget-handoff.json"
 
@@ -228,15 +162,19 @@ jobs:
       with:
         user: joshsmithxrm
 
+    # In dependency order, and the first failure stops the rest. A re-run of the failed jobs uploads the same files:
+    # --skip-duplicate passes over what is already public, and the last job compares every public package with them.
     - name: Push packages to NuGet
       working-directory: ${{ runner.temp }}
       shell: bash
       env:
         NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        PACKAGES: ${{ steps.verify-handoff.outputs.packages }}
+        VERSION: ${{ steps.verify-handoff.outputs.version }}
       run: |
-        for package in "$RUNNER_TEMP"/nuget-publish/*.nupkg; do
-          echo "Pushing $package"
-          dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --no-symbols
+        for package in $PACKAGES; do
+          echo "Pushing $package $VERSION"
+          dotnet nuget push "$RUNNER_TEMP/nuget-publish/$package.$VERSION.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --no-symbols --skip-duplicate
         done
 
     - name: Push symbols to NuGet
@@ -248,12 +186,12 @@ jobs:
         shopt -s nullglob
         for package in "$RUNNER_TEMP"/nuget-publish/*.snupkg; do
           echo "Pushing $package"
-          dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+          dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
         done
       continue-on-error: true
 
   verify-public-artifact:
-    name: Verify public NuGet artifact
+    name: Verify public NuGet packages
     needs: publish
     runs-on: windows-latest
     permissions:
@@ -275,10 +213,17 @@ jobs:
       with:
         python-version: '3.11'
 
-    - name: Verify package from public NuGet
+    - name: Download the packages this run built
+      uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ needs.publish.outputs.artifact-id }}
+        path: ${{ runner.temp }}/nuget-built
+        merge-multiple: true
+
+    - name: Verify every package from public NuGet
       shell: bash
       run: >-
         python scripts/ci/verify_public_release.py
         nuget
         --tag "${{ needs.publish.outputs.tag }}"
-        --package "${{ needs.publish.outputs.package }}"
+        --built "$RUNNER_TEMP/nuget-built"

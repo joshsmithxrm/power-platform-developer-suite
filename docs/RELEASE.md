@@ -1,124 +1,91 @@
 # PPDS Release Operations
 
-Tool-neutral reference for the release model and policy: tags, channels and
-package lineage, the closeout ledger, release scope analysis, CLI/Extension
-co-release reconciliation, publisher input checks, public artifact verification,
-signing and credentials, the strong-name key, and the distributed native
-runtime. Automation may advise what should be released. The maintainer creates
-and pushes every tag and makes every publication; neither automation nor an agent
-session does ([VERSIONING.md](VERSIONING.md#9-decisions-in-documents), rule 9.2).
+How PPDS releases work: tags and versions, the publishing workflows and what they check, the credentials, the
+strong-name key and the distributed native runtime. The maintainer creates and pushes every tag and makes every
+publication ([VERSIONING.md](VERSIONING.md#9-decisions-in-documents), rule 9.2).
 
-The step-by-step release procedure (CHANGELOGs, version bumps, the tag commands
-the maintainer runs, CI monitoring, verification, patches, stabilization
-branches, recovery) is in
-[docs/runbooks/release.md](runbooks/release.md). The docs-site release is in
-[docs/runbooks/docs-release.md](runbooks/docs-release.md), and the policy for
-when to release is [specs/release-cycle.md](../specs/release-cycle.md).
+The steps of a release are in [docs/runbooks/release.md](runbooks/release.md). The docs-site preview is in
+[docs/runbooks/docs-release.md](runbooks/docs-release.md).
 
-## Release model: tags, channels and lineage
+## Tags and versions
 
-PPDS publishes from git tags. The tag *prefix* selects the package and the
-workflow; there is no single `v`-prefix-for-everything scheme.
+| Tag | Publishes | Workflow |
+|---|---|---|
+| `v2.0.0` | PPDS.Dataverse, PPDS.Migration, PPDS.Cli and PPDS.Mcp on nuget.org, all with this version; the CLI for five platforms on a GitHub release | `publish-nuget.yml` and `release-cli.yml` |
+| `Extension-v2.0.0` | PPDS for VS Code on the Marketplace, for four platforms, with the CLI of the `v*` tag on the same commit | `extension-publish.yml` |
+| `Plugins-v3.1.1` | PPDS.Plugins on nuget.org | `publish-nuget.yml` |
 
-| Tag | Versions | Workflow | Output |
-|---|---|---|---|
-| `Auth-v*`, `Dataverse-v*`, `Migration-v*`, `Mcp-v*`, `Plugins-v*` | That NuGet package, via MinVer | `publish-nuget.yml` | nuget.org package |
-| `Cli-v*` | PPDS.Cli, via MinVer | `publish-nuget.yml` and `release-cli.yml` | NuGet tool package; five native binaries (win-x64, win-arm64, osx-x64, osx-arm64, linux-x64) plus `checksums.sha256` on a workflow-owned GitHub release |
-| `Extension-v*` | Nothing; the version is in `src/PPDS.Extension/package.json` | `extension-publish.yml` (tag push or manual dispatch with a matching channel) | VS Code Marketplace, four targets (win32-x64, linux-x64, darwin-x64, darwin-arm64) |
-| `v<X.Y.Z>` (unified, on hold) | Nothing | None for docs preview | Manual review only |
-
-- **Per-package tags are the source of truth for versions.** The six NuGet
-  packages version from their own `<MinVerTagPrefix>` (`Auth-v`, `Cli-v`,
-  `Dataverse-v`, `Mcp-v`, `Migration-v`, `Plugins-v`), so no csproj
-  carries a `<Version>`.
-- **The unified tag is on hold.** It does not version any package. Older refs may
-  still write to the frozen repository. Follow the [manual preview and separate
-  baseline review](runbooks/docs-release.md) until product publication is approved.
-- `post-merge-release-check.yml` runs on `Cli-v*` and `Extension-v*` tags
-  for [co-release reconciliation](#cli-extension-co-release-reconciliation).
-
-Channels:
-
-- **Stable**: a plain SemVer version on each prefix (`Auth-v1.1.0`).
-- **Prerelease**: a SemVer prerelease suffix such as `-beta.N` or `-rc.N`
-  (`Mcp-v1.0.0-beta.2`). The CLI workflow marks a hyphenated version as a GitHub
-  prerelease.
-- **Extension channel** is chosen by the **odd/even minor** rule, not a suffix:
-  an odd minor (0.7, 1.1) publishes to the Marketplace pre-release channel and an
-  even minor (0.6, 1.2) to stable. `extension-publish.yml` infers it from the tag
-  version. A manual dispatch must select the same channel, even for a dry run.
-  The rule applies to the extension
-  only ([VERSIONING.md](VERSIONING.md#1-packages-and-versions), rule 1.5).
-
-Lineage:
-
-- **Each package keeps its own version lineage.** A coordinated release includes
-  every surface, but their major/minor numbers need not match. What counts as a
-  breaking change, and which release may make one, is in
-  [VERSIONING.md](VERSIONING.md).
-- **PPDS.Plugins has its own lineage.** It was first released as `1.0.0` in
-  December 2025, ahead of the other packages, and is now on `3.x`. Never regress
-  its major to reconcile it with the others.
-- **A strong-name key change is a SemVer breaking change** for the re-signed
-  package ([Strong-Name Keys](#strong-name-keys)); bump its major.
+- MinVer reads the version of the NuGet packages from the tag, so no project file carries one. The extension's version is
+  in `src/PPDS.Extension/package.json` and must match its tag.
+- A suffix such as `-rc.1` makes a NuGet package and the GitHub release a pre-release. The extension has no suffix: an odd
+  minor version (1.9.0) goes to the Marketplace's pre-release channel and an even one (2.0.0) to stable.
+- PPDS.Auth has no package of its own since 2.0. It is a part of the CLI and the MCP server.
+- 1.x releases used one tag per package, such as `Cli-v1.4.2`, and no such tag publishes from `main` any more.
+- To find out what shipped, trust the tag and not a branch.
 
 ## Publishing pipeline
 
-NuGet restore, build and pack run in `build-package` without secrets or OIDC
-permission, followed by full release-input validation. All six packages take
-this one route: PPDS.Plugins is signed during the build with its committed
-[strong-name key](#strong-name-keys), and the validation compares the packaged
-assembly's whole public key and forces `sn.exe -vf`. A fresh `publish` job
-downloads only the validated package artifact. Before login, an isolated
-standard-library verifier checks the immutable event source, successful producer
-job/attempt, artifact service identity/digest, raw manifest/package hashes,
-package identity, current tag target and public version vacancy. It never loads
-assemblies or invokes MSBuild. Only then may the pinned login and NuGet pushes run.
-An individual publisher-job rerun cannot reuse an earlier attempt's build artifact;
-this intentionally fails closed rather than mixing attempts.
+Every release workflow first runs `scripts/ci/require_full_verification.py`. It stops unless the tagged commit is on
+`main` and Full verification passed on exactly that commit, in a run that was started by hand. Only a dry run of the
+extension skips it. The jobs that upload use the GitHub environment `release`, which accepts release tags only. A tag
+that the environment does not accept fails before anything is uploaded.
 
-A valid strong-name signature shows which library an assembly is. It does not prove who built it.
+**NuGet.** The `build-package` job has no credentials. It runs `scripts/ci/pack_release.sh`, which builds every package of
+the tag and then checks, with `scripts/ci/verify_release_inputs.py`:
+
+- each package's name, version, source commit and dependencies on other PPDS packages;
+- the version and source commit of every PPDS assembly in it. PPDS.Plugins has its own version, so inside a tool only its
+  commit is checked;
+- the strong name of PPDS.Plugins, with its whole public key;
+- that no package of the release has this version on nuget.org yet.
+
+The `publish` job gets only the finished packages. It checks that they are the ones this run built and that the versions
+are still free, and only then signs in. It uploads PPDS.Dataverse, PPDS.Migration, PPDS.Cli and PPDS.Mcp in that order and
+stops at the first failure. **If it stops halfway, re-run the failed jobs.** The packages are kept for 30 days, so the
+re-run uploads the same files and passes over those that are already public.
+
+The last job takes every package from nuget.org like a user would. It compares its contents with the package that was
+built, runs the tools, and compiles a small project against the libraries.
+
+**CLI binaries.** `release-cli.yml` owns the GitHub release: nobody creates it by hand. It drafts the release with the
+notes from the changelog, uploads the five binaries and `checksums.sha256`, and publishes it when they are complete. A
+re-run continues its own draft and replaces nothing. Afterwards it downloads and checks the public files.
+
+**Extension.** `extension-publish.yml` checks the manifest, the channel, each VSIX and the CLI inside it, and publishes
+exactly those files. Afterwards it downloads and checks all four from the Marketplace. A stable extension never bundles a
+pre-release CLI.
+
+**Rehearsal.** Full verification contains the job `release-rehearsal`. It builds, checks and installs the packages of an
+imaginary `v999.0.0` and `Plugins-v999.0.0` with the same scripts, on every release commit and every night. It has no
+permission to publish. What it cannot rehearse is signing in to nuget.org and the uploads.
+
+The checks on public files look every two minutes, at most 30 times. If one fails, stop and investigate. Automation never
+unpublishes, deletes, deprecates or replaces a public artifact.
 
 ## NuGet trusted publishing
 
-Since #1564 (merged 2026-11-09) `publish-nuget.yml` on `main` uses pinned
-official NuGet/login and a temporary key for both package and symbol uploads.
-It has not yet run in a real publish; see the runbook's
-[first-publish note](runbooks/release.md#first-nuget-publish-through-trusted-publishing). The login user is **joshsmithxrm**, the
-nuget.org account that owns all six packages. The step-local nonsecret
-`NUGET_PUBLISH_USER` guard uses that same identity; no repository variable is needed.
-NuGet's token service searches policies by their creator, so the login user must be the
-**individual policy creator**. Missing or malformed
-identity fails before login. There is no stored-key fallback.
+`publish-nuget.yml` signs in with pinned official NuGet/login and receives a temporary key. There is no stored key and no
+fallback to one. The login user is **joshsmithxrm**, the nuget.org account that owns the five packages. The step that
+checks `NUGET_PUBLISH_USER` uses the same name. NuGet's token service searches policies by their creator, so the login user
+must be the **individual policy creator**.
 
 A policy [covers only the packages its owner owns](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing).
 Create it while signed in as joshsmithxrm, and choose joshsmithxrm as its owner. Use repository owner `joshsmithxrm`,
-repository `power-platform-developer-suite`, workflow `publish-nuget.yml` and environment `release`.
-If nuget.org offers a package list, limit it to PPDS.Auth, PPDS.Cli, PPDS.Dataverse,
-PPDS.Mcp, PPDS.Migration and PPDS.Plugins, new versions only.
-The first policy, `PPDS-GitHub-Actions`, was created under the account JoshSmithMSFT, which was seen in December 2026
-to own no packages, so it could not have published any of them. A policy that nuget.org shows as active is not proof
-that it can publish: the token exchange and the upload stay unverified until the first real publish.
+repository `power-platform-developer-suite`, workflow `publish-nuget.yml` and environment `release`. If nuget.org offers a
+package list, limit it to PPDS.Cli, PPDS.Dataverse, PPDS.Mcp, PPDS.Migration and PPDS.Plugins, new versions only. The
+first policy, `PPDS-GitHub-Actions`, was created under the account JoshSmithMSFT, which was seen in December 2026 to own no
+packages, so it could not have published any of them.
 
-The publishing job uses the GitHub environment `release`, which accepts release tags only. nuget.org checks
-the repository, the workflow file name and, when the policy names one, the environment. It does not check the branch, so
-the policy must name `release`. Only the upload-only `publish` job requests `id-token: write`; public
-verification remains read-only. The permission is available to every step in
-that job, so it remains upload-only: no restore/build/pack or signing runs there.
-The artifact-integrity handoff checks the producer and its output before login.
-The reviewed tag, workflow, verifier, runner and build inputs remain trusted.
+nuget.org checks the repository, the workflow file name and, when the policy names one, the environment. It does not check
+the branch, so the policy must name `release`. Only the `publish` job may request the token (`id-token: write`), and
+nothing is restored, built, packed or signed there.
 
-Keep source/dependency/signing/vacancy/public-artifact gates and sequential
-publication verification. New source must contain this workflow; retrying an old
-immutable tag still executes its historical secret-based publisher. The offline
-checks do not exercise the token exchange or package/symbol uploads; the first
-real publish is run by the maintainer, as every publication is, after the maintainer's final publication approval.
-Changes to trust/identity settings are reviewed separately. Do not remove old secrets,
-create trust settings or invoke login as part of local validation.
+A policy that nuget.org shows as active is not proof that it can publish. The token exchange and the upload stay
+unverified until the first real publish, which the maintainer makes after the final publication approval.
 
-Primary references: [NuGet trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing),
+References: [NuGet trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing),
 [individual creator binding](https://github.com/NuGet/NuGetGallery/blob/main/src/NuGetGallery.Services/Authentication/Federated/FederatedCredentialService.cs#L396),
-and [official login action](https://github.com/NuGet/login).
+[official login action](https://github.com/NuGet/login).
 
 ## Signing and credentials
 
@@ -134,272 +101,6 @@ and [official login action](https://github.com/NuGet/login).
 
 Secrets live only in the repository's Actions secrets. Never place them, or a
 temporary NuGet key, in commits, comments or chat.
-
-## Pre-upload release-input checks
-
-Each publishing workflow starts with `scripts/ci/require_full_verification.py`. It stops the release unless Full
-verification passed on exactly the tagged commit, in a run that was started by hand
-([runbook Step 8](runbooks/release.md#8-post-merge-prepare-the-tag-commands)). Only an extension dry run skips it.
-
-`release-cli.yml` owns the CLI GitHub release, its assets and its publication. It
-extracts the exact version's curated CLI CHANGELOG section and records the source
-commit and workflow run in the draft body. A retry can resume only that same
-run's owned draft with unchanged notes and verified existing asset hashes; it
-uploads only missing assets and never replaces them. A published version, a
-foreign draft, an unknown digest or mismatched content stops for reconciliation.
-
-Before uploading, `scripts/ci/verify_release_inputs.py` checks NuGet IDs,
-versions, same-commit internal dependency versions and assembly source identity;
-Plugins also requires the repository public-key identity and forced cryptographic
-strong-name verification. Native CLI builds verify version and source identity.
-The Extension validates its manifest and lock file, channel, VSIX identity and
-bundled CLI, then publishes that exact VSIX with `--packagePath`. Unexpected
-occupied public versions fail closed. These gates complement the public
-verification after upload; they do not authorize publication or prove that
-credentials are valid.
-
-## Release closeout ledger
-
-Keep one current JSON ledger under the integration owner's control. Use
-[`release-ledger.example.json`](release-ledger.example.json) as the record shape;
-private approval messages and local evidence paths belong in the private release
-workspace, not in a public example. Freeze the candidate commit/tree and included
-scope before final qualification. Preserve earlier receipts rather than editing
-them to make a newer status look consistent.
-
-```bash
-python scripts/ci/release_ledger.py validate /path/to/release-ledger.json
-python scripts/ci/release_ledger.py status /path/to/release-ledger.json
-python scripts/ci/release_ledger.py reuse /path/to/evidence.json /path/to/target-binding.json
-```
-
-`validate` checks declared consistency. A valid ledger can contain blocked,
-unstarted, stale or unknown gates; exit zero is not release readiness. `status`
-generates the dated report from that same record. `reuse` compares one evidence
-record with the proposed source/input, toolchain, definition, platform and claim
-bindings. Exit 0 means the declared scoped evidence matches, 1 means it needs
-refreshing, and 2 means the input is invalid. The tool does not fetch sources,
-authenticate approvals, hash the actual inputs or prove that the declared input
-set is complete. The integration owner must verify those against the receipts.
-An unchanged relevant-input digest can preserve a product result across an
-ancestry change; exact-head merge checks remain separate.
-
-Each gate names its source, owner and next action and distinguishes a user hold,
-repository policy, technical blocker or recommendation. Keep the original
-approval's scope and source reference; a summary cannot broaden it. Any new gate
-must name the concrete failure, affected deliverable and smallest sufficient
-remedy. Classify new work as safe-delivery blocking, promised acceptance,
-separable maintenance or future enhancement before adding it to frozen scope.
-Mark `required_for_release` explicitly; optional work and denied out-of-scope
-actions must not silently become additional release prerequisites.
-For a companion repository, set that gate's optional `candidate` to its exact
-repository, commit and tree. Its evidence and review must match that target;
-core receipts cannot be relabeled as companion evidence.
-
-Parallel workers own bounded preparation lanes. One integration owner adopts
-their work, verifies source identity and updates the ledger. Independent reviews
-record their claims, source/tree, assumptions, findings, open prerequisites and
-nonclaims. A delta-only review cannot clear an older unresolved prerequisite.
-Offline plugin evidence does not establish persisted behavior; a synthetic
-signing model does not establish a production signer.
-
-During iteration, run focused checks for changed inputs. At integration, run the
-applicable regression checks; qualify the full applicable native matrix on the
-frozen candidate. Reuse unchanged receipts only for their original claims and
-record what invalidated evidence before repeating an expensive run. Retry only
-eligible failed jobs, keeping source, run, attempt and artifact identity together.
-Measure first-pass success, duplicate gate runs per source head, queue time and
-failed-job retry latency from actual workflow records; do not infer improvement
-from a green aggregate badge or from test counts alone.
-
-Pull requests do not run Full verification. Dispatch it on a branch or tag that points at the release commit. Verify the resolved SHA and the native and VSIX results.
-A reused artifact keeps its original compiled Git/MinVer identity.
-
-## Release Scope Analysis
-
-Before CHANGELOGs are prepared or versions chosen, `scripts/ci/release_plan.py`
-generates an explained, read-only scope advisory for an exact commit range
-([runbook Step 2](runbooks/release.md#2-generate-and-review-the-release-scope-advisory)).
-`--release-kind` is `patch`, `minor` or `major` and `--channel` is `stable` or
-`prerelease`. The command does not create or push tags, publish packages, or
-dispatch a workflow.
-
-The advisory deliberately separates five concepts:
-
-1. **Direct product changes** — publishable runtime/package inputs that changed.
-   Deterministic documentation, specification, test, fixture, CHANGELOG, and
-   comment-only changes in modeled MSBuild XML are excluded unless a file is
-   declared as a packed package input in a project. Packed README/icon assets
-   are product inputs for every package that includes them. C# and arbitrary
-   XML remain product changes because comment-looking text can be a raw string
-   or mixed-content value. Uncertain product-source changes are included
-   conservatively. Dot-directories such as `.github/` remain intact during path
-   normalization and are explained as automation/tooling changes. Repository-wide
-   .NET build inputs (`global.json`, `NuGet.config`, `.editorconfig`, and shared
-   MSBuild props/targets) apply to every .NET package. NuGet package IDs are
-   matched case-insensitively. A central package version
-   change is scoped to its consumers only when no simultaneous central-management
-   setting changed; mixed or unclassified central changes apply to every .NET
-   package.
-2. **Internal build changes** — non-publishable projects that changed, such as
-   analyzers. These nodes are never release targets themselves, but their
-   publishable consumers are.
-3. **Downstream deliverables** — publishable projects that consume a directly
-   changed project or internal build node. Project dependencies, including
-   build/analyzer references with `ReferenceOutputAssembly="false"`, are
-   discovered from MSBuild `ProjectReference` XML; the Extension-to-CLI bundle
-   relationship is declared in `scripts/ci/release_surfaces.json`.
-4. **Same-commit delivery tag prerequisites** — unchanged bundled deliverables
-   whose publisher resolves content from an exact tag on the release commit.
-   In particular, an Extension-only release requires a `Cli-v*` tag on that
-   commit or `extension-publish.yml` stops before bundling.
-5. **Same-commit MinVer tag prerequisites** — unchanged library dependencies
-   that need a stable tag on the release commit. For example, a stable Query or
-   Migration plan includes Dataverse as a prerequisite. Without that tag,
-   MinVer derives an `alpha` version and NuGet rejects the stable package's
-   prerelease dependency.
-
-The latest-tag section uses strict SemVer 2.0 ordering with ASCII digits only.
-Stable versions outrank
-prereleases of the same version, numeric identifiers compare numerically
-(`beta.10` after `beta.2`), build metadata does not affect precedence, and
-malformed tags are surfaced as diagnostics instead of silently winning a git
-refname sort.
-
-A patch plans only its direct and downstream targets plus any delivery or MinVer
-tag prerequisites. A coordinated minor or major intentionally plans all release
-surfaces, even when some have no user-facing change. How to act on the advisory
-is in the [release runbook](runbooks/release.md).
-
-### Breaking changes refuse a non-major plan
-
-A breaking pull request carries the `breaking-change` label. The Changelog
-Check fails when the label and the description's breaking statement disagree
-(see [contributor instructions](../CONTRIBUTING.md#process)).
-
-The label reaches the release plan as a file. `--breaking-prs-file` takes the
-JSON that `gh pr list --state merged --label breaking-change --json
-number,title,mergeCommit` prints.
-- Short and upper-case commit ids are resolved.
-- An item without a merge commit, or one this repository does not have, is an
-  error (exit 2).
-- A pull request counts when its merge commit is in `--base..--head`, or a
-  commit in that range carries its `(cherry picked from commit …)` line from
-  `git cherry-pick -x`.
-- Every other listed pull request is reported under "Breaking Pull Requests
-  Outside the Range", never dropped.
-- Each counted pull request is mapped to the surfaces its diff changes, or to
-  its `files` list.
-
-The plan lists the refusals under "Refused" and exits 1 when:
-- a `patch` or `minor` plan releases a surface such a pull request changed;
-- a `major` plan releases such a surface at a planned version that is not a
-  new major over the surface's latest stable tag, or with no planned version.
-  The planned version is the package CHANGELOG's `## [X.Y.Z] - Unreleased`
-  section, so a package planned as a patch inside a major release is still
-  refused;
-- a breaking pull request maps to no surface, in a non-major plan;
-- the plan releases something and no breaking data was given.
-  `--breaking-checked-elsewhere "<how>"` records that it was checked another
-  way instead.
-
-Workflow-owned release labels are declared in
-`scripts/ci/release_labels.json`. Release workflows reconcile the labels
-from that manifest before use and stop with an explicit setup error if GitHub
-does not permit the create/update operation.
-
-### Tags, not release branches, record what shipped
-
-When working out what shipped as version X, trust the release tag, not a
-`release/X` branch. The branch tip may sit on a separate lineage from the tagged
-commit. Check with `git merge-base --is-ancestor <release-tag> <branch>` before
-assuming a branch contains a release.
-
-<a id="cli-extension-co-release-reconciliation"></a>
-
-## CLI/Extension Co-release Reconciliation
-
-**Rule: a release train that ships a `Cli-v*` tag also ships an `Extension-v*`
-bundled-CLI refresh on the same commit.** The Extension bundles the CLI at publish
-time (`extension-publish.yml` runs `npm run bundle:cli`), so Marketplace users get
-new CLI behavior only when a new `Extension-v*` tag is cut. Prepare the refresh even
-when the Extension's own source is unchanged: bump the Extension patch version
-to force a fresh VSIX (a minor bump would change the odd/even channel).
-
-This is the default that `Cli-v1.3.0` and `Mcp-v1.1.0` missed on 2026-07-14: no
-Extension release rode along, so Marketplace users kept running older bundled CLI
-behavior, including a bug 1.3.0 fixed. The reconciliation below is a backstop;
-treat its issue as a missed default, not the intended path.
-
-**Opting out.** If the refresh is deliberately skipped (for example the CLI
-change cannot affect bundled behavior, or the Extension is mid pre-release
-cycle), comment the reason on the workflow's `release:extension-corelease`
-issue for that CLI tag and close it. The closed, labeled issue is the durable
-opt-out record: reconciliation reads open and closed records, never reopens a
-closed one, and does not create another alert for the same CLI tag. A note only
-in the release PR is not an opt-out record, because the workflow does not read
-it.
-
-**How the backstop decides.** The VS Code Extension bundles the CLI selected from
-an exact `Cli-v*` tag on the Extension release commit. The automated guard
-(`post-merge-release-check.yml`, job `extension-corelease-detection`, running
-`scripts/ci/check_extension_corelease.py`) therefore treats the relationship as
-satisfied only when a strict-SemVer `Extension-v*` tag and the highest stable
-strict-SemVer `Cli-v*` tag point to the same commit. It does not compare tag
-timestamps or the two independent version numbers.
-
-Both CLI and Extension tag pushes trigger one serialized reconciliation. If the
-CLI arrives first, the workflow may create an advisory issue containing a
-stable marker keyed to that CLI tag. When the co-located Extension tag arrives,
-the workflow comments on and closes the matching open issue. If the Extension
-arrives first, the later CLI event observes both refs and remains silent. A
-higher stable CLI release closes older open alerts as superseded and creates at
-most one new alert for the current CLI when its co-located Extension tag is
-still missing. The replacement is created before the old alert closes, so a
-partial GitHub failure cannot remove the only actionable warning. Closed
-workflow records are not reopened.
-
-Alerts created before CLI-keyed markers were introduced are migrated from the
-workflow's exact legacy `Latest stable Cli tag` table field. The workflow-owned
-label is still mandatory, so unrelated issues containing similar prose do not
-participate in reconciliation.
-
-The comparison uses peeled commits, so annotated and lightweight tags behave
-the same way. CLI prereleases do not require a Marketplace refresh; malformed
-CLI or Extension release tags are reported as diagnostics and cannot outrank a
-valid tag. This automation only manages advisory issues. It never creates a tag,
-publishes an artifact, or invokes a release workflow.
-
-## Automated Public Artifact Verification
-
-Every publish workflow finishes by validating the artifact through the same
-public channel an end user receives it from. The checks use no publishing
-credentials and do not modify release state:
-
-- NuGet publishes are polled through nuget.org, then restored or installed in
-  a clean temporary directory whose only package source is nuget.org. A
-  `PPDS.Cli` or `PPDS.Mcp` tool release is also executed with `--version`.
-- CLI GitHub Releases must expose all five platform binaries plus
-  `checksums.sha256`. Every downloaded binary is hashed, and the public Linux
-  binary is executed to confirm its version.
-- Extension publishes are verified only after all four Marketplace matrix
-  jobs complete. The verifier downloads the public `win32-x64`, `linux-x64`,
-  `darwin-x64`, and `darwin-arm64` VSIX packages and checks extension identity,
-  package version, runtime target, and bundled CLI version.
-
-Availability checks run at two-minute intervals for at most 30 attempts. A
-timeout, missing target, checksum mismatch, or version mismatch fails the
-publish workflow. Treat that failure as a release incident: stop and escalate
-for investigation. Automation must never unpublish, delete, deprecate, replace,
-or otherwise attempt to roll back an artifact that has reached a public feed.
-
-The shared implementation is `scripts/ci/verify_public_release.py`; its tests
-inject HTTP and process adapters, so CI policy tests never contact production
-distribution channels.
-
-Downloaded tools and binaries execute only in fresh follow-on jobs with
-read-only repository permissions. Checkout credentials are not persisted, and
-publishing secrets are confined to the preceding publish jobs.
 
 ## Strong-Name Keys
 

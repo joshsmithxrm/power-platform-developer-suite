@@ -9,10 +9,6 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
-    <!-- MinVer Configuration -->
-    <MinVerTagPrefix>Dataverse-v</MinVerTagPrefix>
-    <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
-
     <!-- NuGet Package Metadata -->
     <PackageId>PPDS.Dataverse</PackageId>
     <Authors>Josh Smith</Authors>
