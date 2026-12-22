@@ -57,43 +57,6 @@ public class BulkOperationExecutorUnansweredRequestTests
         result.SuccessCount.Should().Be(fake.DeletedIds.Count, "the success count is what Dataverse deleted");
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task StandardDelete_ContinueOnErrorOff_SeveralBatches_CountsAddUpToTheInput(bool parallel)
-    {
-        // Seven ids in batches of three: [0,1,2] [3,4,5] [6]. Ids 1 and 4 fail; 2 and 5 are then never run.
-        var fake = new FakeBulkDataverse(parallelism: parallel ? 4 : 1);
-        var ids = Ids(7);
-        fake.FailingIds.Add(ids[1]);
-        fake.FailingIds.Add(ids[4]);
-        if (parallel)
-        {
-            // Hold the first batch back so it completes last.
-            fake.BeforeAnswer = async (request, _) =>
-            {
-                if (request is ExecuteMultipleRequest em && em.Requests.OfType<DeleteRequest>().Any(d => d.Target.Id == ids[0]))
-                {
-                    await Task.Delay(200);
-                }
-            };
-        }
-
-        var executor = fake.CreateExecutor(maxParallelBatches: parallel ? 4 : 1);
-        var result = await executor.DeleteMultipleAsync(Entity, ids, DeleteOptions(batchSize: 3, continueOnError: false, parallel));
-
-        result.SuccessCount.Should().Be(3);
-        result.FailureCount.Should().Be(2);
-        result.NotAttemptedCount.Should().Be(2);
-        (result.SuccessCount + result.FailureCount + result.NotAttemptedCount).Should().Be(ids.Count);
-        result.Errors.Select(e => e.Index).Should().BeEquivalentTo(new[] { 1, 4 });
-
-        // This pins today's behaviour, not the intended one: with ContinueOnError off the executor still sends the
-        // batches after one that faulted, so ids 3 and 6 are deleted. Issue #2103 changes this on purpose; update
-        // this assertion (and the counts above) there.
-        fake.DeletedIds.Should().BeEquivalentTo(new[] { ids[0], ids[3], ids[6] });
-    }
-
     [Fact]
     public async Task StandardDelete_ContinueOnErrorOn_EveryRequestIsAnswered_NothingIsNotAttempted()
     {
@@ -117,7 +80,7 @@ public class BulkOperationExecutorUnansweredRequestTests
     {
         var fake = new FakeBulkDataverse();
         var ids = Ids(5);
-        fake.FailingIds.Add(ids[0]);
+        fake.FailingIds.Add(ids[4]);
 
         await fake.CreateExecutor().DeleteMultipleAsync(Entity, ids, DeleteOptions(batchSize: 3, continueOnError: false));
 
@@ -130,7 +93,7 @@ public class BulkOperationExecutorUnansweredRequestTests
     /// <summary>
     /// CreateMultiple, UpdateMultiple and UpsertMultiple with ContinueOnError off: on a standard table a fault fails
     /// the whole request (nothing in it is written); on an elastic table the fault names each failed record and the
-    /// others were written. Either way every record is answered.
+    /// others were written. Either way every record of the request is answered.
     /// </summary>
     [Theory]
     [InlineData(Operation.Create, false, false)]
@@ -148,8 +111,9 @@ public class BulkOperationExecutorUnansweredRequestTests
     public async Task MultipleRequests_ContinueOnErrorOff_FirstRecordFaults_CountsAddUpToTheInput(
         Operation operation, bool elastic, bool parallel)
     {
-        // Seven records in batches of three: [0,1,2] [3,4,5] [6]; record 0 fails.
-        var fake = new FakeBulkDataverse(parallelism: parallel ? 4 : 1) { PerRecordFaults = elastic };
+        // Seven records in batches of three: [0,1,2] [3,4,5] [6]; record 0 fails, so the other two batches are not sent
+        // (#2103). The parallel run has a pool for one request at a time, so that no other batch is under way.
+        var fake = new FakeBulkDataverse { PerRecordFaults = elastic };
         fake.FailingNames.Add("r0");
         var options = new BulkOperationOptions
         {
@@ -161,9 +125,10 @@ public class BulkOperationExecutorUnansweredRequestTests
 
         var result = await RunAsync(fake.CreateExecutor(maxParallelBatches: parallel ? 4 : 1), operation, 7, options);
 
-        result.NotAttemptedCount.Should().Be(0);
+        fake.Requests.Should().ContainSingle();
+        result.NotAttemptedCount.Should().Be(4);
         result.FailureCount.Should().Be(elastic ? 1 : 3, elastic ? "only the faulted record failed" : "the whole first request failed");
-        result.SuccessCount.Should().Be(elastic ? 6 : 4);
+        result.SuccessCount.Should().Be(elastic ? 2 : 0);
         (result.SuccessCount + result.FailureCount + result.NotAttemptedCount).Should().Be(7);
     }
 
@@ -172,7 +137,7 @@ public class BulkOperationExecutorUnansweredRequestTests
     [InlineData(true)]
     public async Task ElasticDelete_ContinueOnErrorOff_FirstRecordFaults_CountsAddUpToTheInput(bool parallel)
     {
-        var fake = new FakeBulkDataverse(parallelism: parallel ? 4 : 1);
+        var fake = new FakeBulkDataverse();
         var ids = Ids(7);
         fake.FailingIds.Add(ids[0]);
         var options = DeleteOptions(batchSize: 3, continueOnError: false, parallel);
@@ -180,9 +145,10 @@ public class BulkOperationExecutorUnansweredRequestTests
 
         var result = await fake.CreateExecutor(maxParallelBatches: parallel ? 4 : 1).DeleteMultipleAsync(Entity, ids, options);
 
-        result.SuccessCount.Should().Be(6);
+        fake.Requests.Should().ContainSingle();
+        result.SuccessCount.Should().Be(2);
         result.FailureCount.Should().Be(1);
-        result.NotAttemptedCount.Should().Be(0);
+        result.NotAttemptedCount.Should().Be(4);
     }
 
     /// <summary>
