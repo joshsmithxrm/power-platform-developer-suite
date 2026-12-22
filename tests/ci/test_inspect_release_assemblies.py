@@ -4,7 +4,7 @@ They need Windows PowerShell 7 and the Windows SDK's sn.exe. They skip elsewhere
 sets PPDS_REQUIRE_WINDOWS_TOOLS=1 (the windows job in full-verification.yml) a missing tool is a
 failure instead, so the tests cannot quietly stop running.
 
-Nothing here signs anything: the assembly under test is built delay-signed from the public key only.
+Nothing here signs anything: the assembly under test is built delay-signed, which leaves its signature empty.
 """
 import importlib.util
 import os
@@ -66,7 +66,7 @@ def system_dll():
 
 @pytest.fixture(scope='module')
 def plugins_dir(pwsh, tmp_path_factory):
-    """PPDS.Plugins built delay-signed from the repository public key (no private key, nothing signed)."""
+    """PPDS.Plugins built delay-signed, so it has the public key but no signature."""
     need(shutil.which('dotnet'), 'the dotnet SDK')
     work = tmp_path_factory.mktemp('plugins')
     try:

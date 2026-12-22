@@ -10,6 +10,7 @@ using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services;
 using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.DeploymentSettings;
 using PPDS.Cli.Services.EnvironmentVariables;
@@ -165,7 +166,13 @@ public sealed class SolutionFilterRpcTests : IDisposable
         var pools = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
         pools.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<AuthProfile>(profile => profile.Name == "offline"), Url,
             It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(services);
-        using var handler = new RpcMethodHandler(pools.Object, auth);
+        using var handler = new RpcMethodHandler(pools.Object, auth)
+        {
+            // No environment id is known here, so the lists come without connection status and nothing signs in.
+            ConnectionTargetResolver = new ConnectionTargetResolver(
+                (_, _) => Task.FromResult<IReadOnlyList<DiscoveredEnvironmentId>>([]),
+                (_, _, _, _) => throw new InvalidOperationException("No connection service in this test."))
+        };
 
         var (clientStream, serverStream) = FullDuplexStream.CreatePair();
         using var server = new JsonRpc(new HeaderDelimitedMessageHandler(serverStream, serverStream, new SystemTextJsonFormatter()));

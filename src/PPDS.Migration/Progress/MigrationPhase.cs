@@ -27,6 +27,9 @@ namespace PPDS.Migration.Progress
         Complete,
 
         /// <summary>Operation encountered an error.</summary>
-        Error
+        Error,
+
+        /// <summary>Final progress notification before reporting the settled outcome.</summary>
+        Finalizing
     }
 }

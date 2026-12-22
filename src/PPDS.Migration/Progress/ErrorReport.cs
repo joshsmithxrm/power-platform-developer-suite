@@ -152,6 +152,9 @@ namespace PPDS.Migration.Progress
         /// <summary>Confirmed associations, excluded from record totals.</summary>
         public int? RelationshipsProcessed { get; set; }
 
+        /// <summary>All withheld links, including expected skips.</summary>
+        public int? RelationshipsSkipped { get; set; }
+
         /// <summary>Rejected associations, excluded from record totals.</summary>
         public int? RelationshipsFailed { get; set; }
 

@@ -28,9 +28,16 @@ import {
     createWebResourceUri,
     getLanguageId,
     isBinaryType,
+    webResourceDocumentKey,
     type ParsedWebResourceUri,
     type WebResourceContentMode,
 } from './webResourceUri.js';
+
+/** Where a document's calls go: the panel's environment URL and profile. */
+interface EnvironmentTarget {
+    url: string;
+    profileName?: string;
+}
 
 /**
  * Last verified server state for an editable document: the server's modifiedOn
@@ -71,7 +78,7 @@ const MAX_READ_ATTEMPTS = 3;
 /**
  * VS Code FileSystemProvider for Dataverse web resources.
  *
- * URI scheme: ppds-webresource:///{environmentId}/{webResourceId}/{filename}?mode=...
+ * URI scheme: ppds-webresource:///{documentKey}/{webResourceId}/{filename}?mode=...
  *
  * Content modes:
  * - unpublished (default) — latest saved content, editable
@@ -107,11 +114,11 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     private readonly _onDidSaveWebResource = new vscode.EventEmitter<{ environmentId: string; webResourceId: string }>();
     readonly onDidSaveWebResource = this._onDidSaveWebResource.event;
 
-    // State maps (keyed by "envId:resourceId")
+    // State maps (keyed by "documentKey:resourceId")
     private readonly serverState = new Map<string, ServerState>();
     private readonly pendingWrites = new Map<string, PendingWrite>();
     private readonly pendingFetches = new Map<string, Promise<EditableContent>>();
-    /** Keyed by "mode:envId:resourceId" so a published prefetch is never served as the draft. */
+    /** Keyed by "mode:documentKey:resourceId" so a published prefetch is never served as the draft. */
     private readonly preFetchedContent = new Map<string, PrefetchedContent>();
     private readonly pendingSaveContent = new Map<string, Uint8Array>();
     /** Incremented at the start of every save; reads that span a save are discarded. */
@@ -121,8 +128,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     /** Reads delivered to a dirty document, awaiting that document turning clean. */
     private readonly baselineCandidates = new RevertCandidates();
 
-    // Environment URL mapping (envId -> environmentUrl for RPC calls)
-    private readonly environmentUrls = new Map<string, string>();
+    private readonly environments = new Map<string, EnvironmentTarget>();
 
     private readonly encoder = new TextEncoder();
     private readonly decoder = new TextDecoder();
@@ -150,16 +156,17 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         this.pendingSaveContent.clear();
         this.generations.clear();
         this.saveLocks.clear();
+        this.environments.clear();
     }
 
     // ── Public API ────────────────────────────────────────────────────────
 
     /**
-     * Maps an environmentId to its URL for RPC calls.
+     * Maps a document key to the opening panel's URL and profile.
      * Called by WebResourcesPanel when the panel opens or the environment changes.
      */
-    registerEnvironment(environmentId: string, environmentUrl: string): void {
-        this.environmentUrls.set(environmentId, environmentUrl);
+    registerEnvironment(environmentId: string, environmentUrl: string, profileName?: string): void {
+        this.environments.set(webResourceDocumentKey(environmentId, profileName), { url: environmentUrl, profileName });
     }
 
     // ── FileSystemProvider interface ──────────────────────────────────────
@@ -201,15 +208,15 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         }
 
         // Never fall back to the daemon's default environment.
-        const envUrl = this.requireEnvironmentUrl(parsed);
+        const target = this.targetFor(parsed);
 
         switch (mode) {
             case 'unpublished':
-                return this.readUnpublished(uri, parsed, key, envUrl);
+                return this.readUnpublished(uri, parsed, key, target);
             case 'published':
-                return this.readPublished(uri, parsed, key, envUrl);
+                return this.readPublished(uri, parsed, key, target);
             case 'server-current':
-                return this.readServerCurrent(uri, parsed, envUrl);
+                return this.readServerCurrent(uri, parsed, target);
         }
     }
 
@@ -222,10 +229,10 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         }
 
         // Never fall back to the daemon's default environment.
-        const envUrl = this.requireEnvironmentUrl(parsed);
+        const target = this.targetFor(parsed);
         const key = this.keyOf(parsed);
 
-        await this.withSaveLock(key, () => this.save(uri, parsed, key, envUrl, content));
+        await this.withSaveLock(key, () => this.save(uri, parsed, key, target, content));
     }
 
     createDirectory(): void {
@@ -258,9 +265,11 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         webResourceId: string,
         name: string,
         webResourceType: number,
+        profileName?: string,
     ): Promise<void> {
         // Register the environment mapping
-        this.registerEnvironment(environmentId, environmentUrl);
+        this.registerEnvironment(environmentId, environmentUrl, profileName);
+        const documentKey = webResourceDocumentKey(environmentId, profileName);
 
         if (isBinaryType(webResourceType)) {
             vscode.window.showInformationMessage(
@@ -269,14 +278,14 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
             return;
         }
 
-        const key = `${environmentId}:${webResourceId}`;
+        const key = `${documentKey}:${webResourceId}`;
         const generation = this.generationOf(key);
-        const draftUri = createWebResourceUri(environmentId, webResourceId, name, 'unpublished');
+        const draftUri = createWebResourceUri(documentKey, webResourceId, name, 'unpublished');
 
         // Fetch published + unpublished in parallel
         const [publishedResult, unpublishedResult] = await Promise.all([
-            this.daemon.webResourcesGet(webResourceId, true, environmentUrl),
-            this.daemon.webResourcesGet(webResourceId, false, environmentUrl),
+            this.daemon.webResourcesGet(webResourceId, true, environmentUrl, profileName),
+            this.daemon.webResourcesGet(webResourceId, false, environmentUrl, profileName),
         ]);
 
         // The draft must exist and be editable; a missing published version is fine.
@@ -316,7 +325,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
             });
         }
 
-        const uri = createWebResourceUri(environmentId, webResourceId, name, mode);
+        const uri = createWebResourceUri(documentKey, webResourceId, name, mode);
         const doc = await vscode.workspace.openTextDocument(uri);
         await vscode.window.showTextDocument(doc, { preview: false });
 
@@ -333,7 +342,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         uri: vscode.Uri,
         parsed: ParsedWebResourceUri,
         key: string,
-        envUrl: string,
+        target: EnvironmentTarget,
     ): Promise<Uint8Array> {
         for (let attempt = 0; attempt < MAX_READ_ATTEMPTS; attempt++) {
             // A read must not interleave with a save of the same resource.
@@ -348,7 +357,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
                 return delivered.content;
             }
 
-            const fetched = await this.fetchEditable(uri, parsed, key, envUrl, generation);
+            const fetched = await this.fetchEditable(uri, parsed, key, target, generation);
             if (this.generationOf(key) !== generation) {
                 // A save started while this read was in flight; its bytes may be older
                 // than the save. Read again rather than roll back the baseline.
@@ -368,7 +377,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         uri: vscode.Uri,
         parsed: ParsedWebResourceUri,
         key: string,
-        envUrl: string,
+        target: EnvironmentTarget,
         generation: number,
     ): Promise<EditableContent> {
         const pendingKey = `unpublished:${key}#${generation}`;
@@ -379,7 +388,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
 
         const fetchPromise = (async (): Promise<EditableContent> => {
             try {
-                return await this.getEditable(uri, parsed, envUrl);
+                return await this.getEditable(uri, parsed, target);
             } finally {
                 this.pendingFetches.delete(pendingKey);
             }
@@ -393,23 +402,23 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         uri: vscode.Uri,
         parsed: ParsedWebResourceUri,
         key: string,
-        envUrl: string,
+        target: EnvironmentTarget,
     ): Promise<Uint8Array> {
         const preFetched = this.takePrefetch('published', key, this.generationOf(key));
         if (preFetched) {
             return preFetched.content;
         }
-        const result = await this.daemon.webResourcesGet(parsed.webResourceId, true, envUrl);
+        const result = await this.daemon.webResourcesGet(parsed.webResourceId, true, target.url, target.profileName);
         return this.encoder.encode(requireText(result, uri, parsed.filename));
     }
 
     private async readServerCurrent(
         uri: vscode.Uri,
         parsed: ParsedWebResourceUri,
-        envUrl: string,
+        target: EnvironmentTarget,
     ): Promise<Uint8Array> {
         // Fresh fetch — no caching, bypasses everything, never touches the baseline
-        const result = await this.daemon.webResourcesGet(parsed.webResourceId, false, envUrl);
+        const result = await this.daemon.webResourcesGet(parsed.webResourceId, false, target.url, target.profileName);
         return this.encoder.encode(requireText(result, uri, parsed.filename));
     }
 
@@ -459,7 +468,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         uri: vscode.Uri,
         parsed: ParsedWebResourceUri,
         key: string,
-        envUrl: string,
+        target: EnvironmentTarget,
         content: Uint8Array,
     ): Promise<void> {
         // Any read, prefetch or baseline candidate from before this point is now stale.
@@ -477,7 +486,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         const textContent = this.decoder.decode(content);
 
         // 1. Reconcile an earlier write that was not verified.
-        const reconciliation = await this.reconcilePendingWrite(uri, parsed, key, envUrl);
+        const reconciliation = await this.reconcilePendingWrite(uri, parsed, key, target);
 
         const baseline = this.serverState.get(key);
         if (!baseline) {
@@ -490,7 +499,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         }
 
         // 3. Conflict detection; throws on cancel or when the save must not write.
-        const resolution = await this.resolveConflicts(parsed, key, envUrl, content, baseline, reconciliation === 'diverged');
+        const resolution = await this.resolveConflicts(parsed, key, target, content, baseline, reconciliation === 'diverged');
         if (resolution === 'use-server') {
             // Always throws: the local text was not written, so the save must not succeed.
             await reloadServerVersion({
@@ -498,14 +507,14 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
                 filename: parsed.filename,
                 content,
                 saving,
-                fetchServer: () => this.getEditable(uri, parsed, envUrl),
+                fetchServer: () => this.getEditable(uri, parsed, target),
                 isCurrent: () => this.generationOf(key) === generation,
                 adopt: server => this.setBaseline(key, server),
             });
         }
 
         // 4. Update, mark pending, verify.
-        await this.updateAndVerify(uri, parsed, key, envUrl, content, textContent);
+        await this.updateAndVerify(uri, parsed, key, target, content, textContent);
     }
 
     /**
@@ -518,14 +527,14 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         uri: vscode.Uri,
         parsed: ParsedWebResourceUri,
         key: string,
-        envUrl: string,
+        target: EnvironmentTarget,
     ): Promise<Reconciliation> {
         const pending = this.pendingWrites.get(key);
         if (!pending) return 'none';
 
         let server: EditableContent;
         try {
-            server = await this.getEditable(uri, parsed, envUrl);
+            server = await this.getEditable(uri, parsed, target);
         } catch (error) {
             throw pendingCheckFailedError(parsed.filename, error);
         }
@@ -554,13 +563,13 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     private async resolveConflicts(
         parsed: ParsedWebResourceUri,
         key: string,
-        envUrl: string,
+        target: EnvironmentTarget,
         content: Uint8Array,
         baseline: ServerState,
         forced: boolean,
     ): Promise<'write' | 'use-server'> {
         if (!forced) {
-            const { modifiedOn } = await this.daemon.webResourcesGetModifiedOn(parsed.webResourceId, envUrl);
+            const { modifiedOn } = await this.daemon.webResourcesGetModifiedOn(parsed.webResourceId, target.url, target.profileName);
             if (!modifiedOn) {
                 throw unknownModifiedOnError(parsed.filename);
             }
@@ -588,13 +597,13 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         uri: vscode.Uri,
         parsed: ParsedWebResourceUri,
         key: string,
-        envUrl: string,
+        target: EnvironmentTarget,
         content: Uint8Array,
         textContent: string,
     ): Promise<void> {
         let result: unknown;
         try {
-            result = await this.daemon.webResourcesUpdate(parsed.webResourceId, textContent, envUrl);
+            result = await this.daemon.webResourcesUpdate(parsed.webResourceId, textContent, target.url, target.profileName);
         } catch (error) {
             // The request may have reached the server before it failed.
             throw this.unconfirmedWrite(key, content, parsed.filename, error);
@@ -611,7 +620,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         // The write is confirmed. Until verified, it must be reconciled before any further write.
         this.pendingWrites.set(key, { content, confirmed: true });
 
-        const outcome = await this.verifyWrite(uri, parsed, key, envUrl, content);
+        const outcome = await this.verifyWrite(uri, parsed, key, target, content);
 
         // Fire events
         this._onDidChangeFile.fire([{ type: vscode.FileChangeType.Changed, uri }]);
@@ -621,7 +630,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         });
 
         // Detached: its outcome must never turn a confirmed save into a failed one.
-        void announceSave(this.daemon, parsed, envUrl, outcome);
+        void announceSave(this.daemon, parsed, target.url, outcome, target.profileName);
     }
 
     /**
@@ -637,12 +646,12 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         uri: vscode.Uri,
         parsed: ParsedWebResourceUri,
         key: string,
-        envUrl: string,
+        target: EnvironmentTarget,
         content: Uint8Array,
     ): Promise<VerificationOutcome> {
         let server: EditableContent;
         try {
-            server = await this.getEditable(uri, parsed, envUrl);
+            server = await this.getEditable(uri, parsed, target);
         } catch {
             return 'unverified';
         }
@@ -659,8 +668,8 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
 
     // ── Helpers ──────────────────────────────────────────────────────────
 
-    private async getEditable(uri: vscode.Uri, parsed: ParsedWebResourceUri, envUrl: string): Promise<EditableContent> {
-        const result = await this.daemon.webResourcesGet(parsed.webResourceId, false, envUrl);
+    private async getEditable(uri: vscode.Uri, parsed: ParsedWebResourceUri, target: EnvironmentTarget): Promise<EditableContent> {
+        const result = await this.daemon.webResourcesGet(parsed.webResourceId, false, target.url, target.profileName);
         return requireEditable(result, uri, parsed.filename);
     }
 
@@ -672,14 +681,14 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         return `${mode}:${key}`;
     }
 
-    private requireEnvironmentUrl(parsed: ParsedWebResourceUri): string {
-        const envUrl = this.environmentUrls.get(parsed.environmentId);
-        if (!envUrl) {
+    private targetFor(parsed: ParsedWebResourceUri): EnvironmentTarget {
+        const target = this.environments.get(parsed.environmentId);
+        if (!target?.url) {
             throw vscode.FileSystemError.Unavailable(
                 `The environment of "${parsed.filename}" is not connected. Open the PPDS Web Resources panel for that environment, then try again.`,
             );
         }
-        return envUrl;
+        return target;
     }
 
     /** Removes the prefetch for this mode and returns it only if still valid. */
