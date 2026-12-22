@@ -38,10 +38,7 @@ public sealed class WebResourcesGetTool : McpToolBase
     {
         try
         {
-            if (!Guid.TryParse(id, out var resourceId))
-            {
-                throw new ArgumentException($"Invalid web resource ID: '{id}'. Must be a valid GUID.");
-            }
+            var resourceId = ReadRecordId(id, nameof(id));
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(id), id)).ConfigureAwait(false);
             var service = serviceProvider.GetRequiredService<IWebResourceService>();

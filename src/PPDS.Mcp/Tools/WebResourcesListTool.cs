@@ -46,15 +46,7 @@ public sealed class WebResourcesListTool : McpToolBase
         {
             maxRows = Math.Clamp(maxRows, 1, 500);
 
-            Guid? parsedSolutionId = null;
-            if (solutionId != null)
-            {
-                if (!Guid.TryParse(solutionId, out var parsed))
-                {
-                    throw new ArgumentException($"Invalid solution ID: '{solutionId}'. Must be a valid GUID.");
-                }
-                parsedSolutionId = parsed;
-            }
+            Guid? parsedSolutionId = solutionId is null ? null : ReadRecordId(solutionId, nameof(solutionId));
 
             // Decode offset from cursor token (base-10 integer, base64-encoded).
             int offset = 0;

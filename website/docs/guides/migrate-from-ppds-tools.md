@@ -5,10 +5,10 @@ description: Replace PowerShell cmdlets with ppds commands and migrate plugin re
 
 # Move from PPDS.Tools to the CLI
 
-The PPDS.Tools PowerShell module is retired. Published versions stay installable from the PowerShell Gallery and receive no more updates. Install its replacement with `dotnet tool install --global PPDS.Cli`. CLI 1.4.2 is the published stable version. CLI 2.0 is unreleased.
+The PPDS.Tools PowerShell module is retired. Published versions stay installable from the PowerShell Gallery and receive no more updates. Install its replacement with `dotnet tool install --global PPDS.Cli`. CLI 1.4.3 is the published stable version. CLI 2.0 is unreleased.
 
 :::caution[Re-extract 1.1.0 registrations before using the CLI]
-PPDS.Tools 1.1.0 writes steps under each assembly's `plugins` property. The CLI reads `types`. CLI 2.0 refuses the old file with exit code 3 before connecting. CLI 1.4.2 accepts it, sees no configured steps, and can delete **every existing step of each listed assembly** with `plugins clean` or `plugins deploy --clean`.
+PPDS.Tools 1.1.0 writes steps under each assembly's `plugins` property. The CLI reads `types`. CLI 2.0 refuses the old file with exit code 3 before connecting. CLI 1.4.2 and 1.4.3 accept it, see no configured steps, and can delete **every existing step of each listed assembly** with `plugins clean` or `plugins deploy --clean`.
 
 Save a copy of the old file. Extract reads step attributes only from projects built with PPDS.Plugins 3.0.0 or later, so upgrade the package and rebuild first. Run `ppds plugins extract --input <dll-or-nupkg> --output registrations.json --force`. Check that each assembly has the expected types and steps under `types`, then reapply hand-edited settings before diff, deploy, or clean. The 1.2.0-alpha module already writes `types`.
 

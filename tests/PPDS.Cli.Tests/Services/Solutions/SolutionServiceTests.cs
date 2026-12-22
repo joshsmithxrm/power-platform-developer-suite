@@ -256,7 +256,8 @@ public class SolutionServiceTests
             new NullLogger<SolutionService>(),
             new Mock<IMetadataQueryService>().Object,
             new Mock<IComponentNameResolver>().Object,
-            new Mock<ICachedMetadataProvider>().Object);
+            new Mock<ICachedMetadataProvider>().Object,
+            TestHelpers.TestEnvironmentConfirmation.Create());
     }
 
     private static Mock<IDataverseConnectionPool> CreateFaultingPool(Exception fault)

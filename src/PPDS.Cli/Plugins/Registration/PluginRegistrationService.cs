@@ -3032,6 +3032,10 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             cancellationToken.ThrowIfCancellationRequested();
             selector = PluginRegistrationNormalizer.NormalizeRunAsUser(selector);
             if (selector == null) return null;
+            // The plug-in runs with this user's rights, so an id that .NET would read as another user's is refused (#1949).
+            if (RecordIdText.IsDamagedId(selector))
+                throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                    $"runAsUser resembles a user id but is not exactly one: {RecordIdText.Rule}.");
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
             var resolved = await ResolveUserIdAsync(selector, client, cancellationToken);
             return resolved ?? throw new PpdsException(ErrorCodes.Plugin.UserNotFound,
@@ -3304,7 +3308,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             TopCount = 2
         };
 
-        if (Guid.TryParse(username, out var userId))
+        if (RecordIdText.TryParse(username, out var userId))
             query.Criteria.AddCondition(SystemUser.Fields.SystemUserId, ConditionOperator.Equal, userId);
         else
         {

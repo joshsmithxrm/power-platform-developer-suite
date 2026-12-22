@@ -1,3 +1,4 @@
+using System.Xml;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -8,8 +9,9 @@ using PPDS.Migration.Models;
 namespace PPDS.Cli.Commands.Data;
 
 /// <summary>
-/// Reports a migration schema that holds a per-table or per-field setting PPDS cannot read exactly (#2081): one coded
-/// error (<see cref="ErrorCodes.Validation.SchemaAttributeInvalid"/>) and the invalid-arguments exit code.
+/// Checks a migration schema before a command connects, and reports what stopped a command before it wrote anything. A
+/// per-table or per-field setting PPDS cannot read exactly (#2081) is
+/// <see cref="ErrorCodes.Validation.SchemaAttributeInvalid"/>, with the invalid-arguments exit code.
 /// </summary>
 internal static class SchemaAttributeRefusal
 {
@@ -38,21 +40,33 @@ internal static class SchemaAttributeRefusal
         return await reader.ReadSchemaAsync(archivePath, cancellationToken);
     }
 
-    /// <summary>Return a consistent refusal from preview, import and copy.</summary>
-    internal static int Report(ImportRefusedException ex, OutputFormat outputFormat)
+    /// <summary>
+    /// Reports an error that stopped a command before it wrote anything (#2118): one error with its code, also in text,
+    /// and the exit code that belongs to it. An archive or a mapping file that cannot be read is invalid input.
+    /// </summary>
+    /// <param name="ex">What stopped the command.</param>
+    /// <param name="outputFormat">The output format.</param>
+    /// <param name="debug">Whether to add the stack trace.</param>
+    /// <param name="note">What else the user should know, for example that nothing was written.</param>
+    internal static int Report(Exception ex, OutputFormat outputFormat, bool debug = false, string? note = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(outputFormat);
-        writer.WriteError(new StructuredError(ErrorCodes.Validation.SchemaInvalid, ex.Message,
-            Target: ex.Reason == "SharedPluginDisable" ? "disableplugins" : null));
-        return ExitCodes.InvalidArguments;
-    }
+        var coded = ex switch
+        {
+            SchemaAttributeException schemaAttribute => ToPpdsException(schemaAttribute),
+            InvalidDataException or XmlException => new PpdsException(ErrorCodes.Validation.SchemaInvalid, ex.Message, ex),
+            _ => ex
+        };
+        var mapped = ExceptionMapper.Map(coded);
+        var details = debug ? string.Join(Environment.NewLine, new[] { note, ex.StackTrace }.OfType<string>()) : note;
+        var error = StructuredError.Create(mapped.Code, mapped.Message, details, mapped.Target, debug);
 
-    /// <summary>Writes the coded error to the command's error output and returns the exit code.</summary>
-    internal static int Report(SchemaAttributeException ex, OutputFormat outputFormat, bool debug)
-    {
-        var coded = ToPpdsException(ex);
-        var writer = ServiceFactory.CreateOutputWriter(outputFormat, debug);
-        writer.WriteError(ExceptionMapper.Map(coded, debug: debug));
+        ServiceFactory.CreateOutputWriter(outputFormat, debug).WriteError(error);
+        if (outputFormat != OutputFormat.Json && !debug)
+        {
+            // The text writer names the code only with --debug.
+            Console.Error.WriteLine($"  Code: {error.Code}");
+        }
+
         return ExceptionMapper.ToExitCode(coded);
     }
 }

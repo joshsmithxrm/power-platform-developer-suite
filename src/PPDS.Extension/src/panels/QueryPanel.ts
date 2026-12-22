@@ -312,6 +312,9 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                     this.environmentUrl = env.url;
                     this.environmentDisplayName = env.displayName;
                     this.environmentType = env.type;
+                    this.environmentColor = null;
+                    // Queries go to the new target from here on, so it is named before the daemon answers (#2123).
+                    this.showQueryTarget();
                     // An answer for the previous target must not land on the new one (#1662), and
                     // Load More and Export must not replay the previous result on it (#2025).
                     if (!QueryPanel.sameTarget(before, this.captureTarget())) {
@@ -335,8 +338,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                     if (!this.environmentType && config?.resolvedType) {
                         this.environmentType = config.resolvedType;
                     }
-                    this.postMessage({ command: 'updateEnvironment', name: env.displayName, url: env.url, profileName: selectorLabel(this.profileName), envType: this.environmentType, envColor: this.environmentColor });
-                    this.updatePanelTitle(this.panelId, QueryPanel.instances.length > 1);
+                    this.showQueryTarget();
                 }
                 break;
             }
@@ -415,6 +417,11 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             await this.loadInitialColor(this.environmentUrl, current);
             if (!current()) return;
         }
+        this.showQueryTarget();
+    }
+
+    /** Names the panel's profile and environment in its title and toolbar. */
+    private showQueryTarget(): void {
         this.postMessage({ command: 'updateEnvironment', name: this.environmentDisplayName ?? 'No environment', url: this.environmentUrl ?? null, profileName: selectorLabel(this.profileName), envType: this.environmentType, envColor: this.environmentColor });
         this.updatePanelTitle(this.panelId, QueryPanel.instances.length > 1);
     }

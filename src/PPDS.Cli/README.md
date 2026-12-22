@@ -176,7 +176,27 @@ ppds env who
 ppds env config https://myorg.crm.dynamics.com --label "Contoso Dev" --color Green
 ```
 
-The saved type decides whether writes to the environment need a confirmation (`--confirm-env`): Production, and an environment with no saved type, are protected. A `--type` change that lowers that protection, for example Production to Development, is itself protected: an interactive run asks you to type the environment URL, and a non-interactive run needs `--confirm-lower-protection <url>`; without it nothing is saved and the command exits 11, as it does for every refusal of such a change (a wrong or mistyped address, or a cancel at the prompt). The MCP server never lowers protection, and the VS Code extension asks in a modal. The acknowledgement stops a refused script or agent from lowering protection blindly; it does not stop a local process that deliberately passes it, on the CLI or over the daemon. The check before the prompt and the save are separate reads of `environments.json`; the save checks the entry it replaces, under a lock every PPDS process on the same machine takes (it does not hold on a network share that does not enforce it, across machines that sync the folder, or with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING` set), so when another process changed the environment in between the stricter result wins.
+The saved type decides whether writes to the environment need a confirmation: Production, and an environment with no saved type, are protected.
+
+#### Confirming a protected environment
+
+Form, view and flow state changes and `solutions import` write to a protected environment only when you confirm its address with `--confirm-env <url>`. (`api request` and `model-driven-app` have an older option without an address, `--confirm`.) Without it nothing is written and the command exits 11. At a terminal, `solutions import` asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+
+A build machine normally has no saved types, so a pipeline needs the option for every environment:
+
+```bash
+ppds solutions import ./out/MySolution.zip --environment "$PPDS_ENVIRONMENT_URL" --confirm-env "$PPDS_ENVIRONMENT_URL"
+```
+
+For an environment that is not Production, the job can save the type once instead. Later steps that use the same configuration folder then need no confirmation:
+
+```bash
+ppds env config "$PPDS_ENVIRONMENT_URL" --type Test --confirm-lower-protection "$PPDS_ENVIRONMENT_URL"
+```
+
+#### Lowering an environment's protection
+
+A `--type` change that lowers that protection, for example Production to Development, is itself protected: an interactive run asks you to type the environment URL, and a non-interactive run needs `--confirm-lower-protection <url>`; without it nothing is saved and the command exits 11, as it does for every refusal of such a change (a wrong or mistyped address, or a cancel at the prompt). The MCP server never lowers protection, and the VS Code extension asks in a modal. The acknowledgement stops a refused script or agent from lowering protection blindly; it does not stop a local process that deliberately passes it, on the CLI or over the daemon. The check before the prompt and the save are separate reads of `environments.json`; the save checks the entry it replaces, under a lock every PPDS process on the same machine takes (it does not hold on a network share that does not enforce it, across machines that sync the folder, or with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING` set), so when another process changed the environment in between the stricter result wins.
 
 ### `ppds data`
 
@@ -220,7 +240,7 @@ ppds data import --data data.zip --mode Upsert
 
 Import and copy refuse the whole data, before anything is written, if the target would round a decimal, floating point or currency value in it. The message names the table, column and record. For a currency column whose places come from the record's currency (`transactioncurrencyid`), the fewest decimal places of any currency count if that currency is missing from the data or from the target, if the import sets it only after the amount, or if `--skip-unresolved-lookups` may leave it out. The message says which, and what to do.
 
-If import or copy returns exit code 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
+The data commands that write (`load`, `update`, `delete`, `truncate`, `import` and `copy`) stop at the first error unless you add `--continue-on-error`. They exit 0 when every record was written, 1 when records failed, 12 when Dataverse did not answer for a write, and 2 when the run was cancelled or something other than a record stopped it. An archive or schema that is refused before the first write exits 3. After a 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 
 Options:
 - `--data`, `-d` (required) - Path to data.zip
@@ -235,7 +255,7 @@ Options:
 - `--bypass-flows` - Bypass Power Automate flows
 - `--error-report` - Use a new report base for each run, such as `reports/run-001`. The CLI removes a final extension and adds `.errors.jsonl`, `.progress.log` and `.summary.json`. For example, `run.001` and `run.002` both select `run`. Keep reports separate from input data and mappings. Existing outputs are refused after validation. A stream write failure stops the run and prevents a new summary. If the final progress line fails, a summary may already exist. When the command reports incomplete output, check the target before retrying with a fresh report name. A partial error file may omit failed rows. In the summary, `recordsFailed` counts records that were not written, and `recordsIncomplete` counts records that were written but missed a lookup, file, state change or rule publication.
 - The command waits for the report writer and service provider to finish their cleanup attempts before it sends the final import progress event. The summary file describes the import and can exist before cleanup finishes. Cleanup can fail after writes succeed. On cancellation during import, the CLI reports available counts. When restoration reports a failure, the CLI warns that plugin steps may still be disabled, in a progress event before the final event when the import completes. When a file upload failed and a later step fails, the final error says so without file details. Check their state before retrying even if no warning appears. Check the reported counts and the target before retrying, even if the command exits with an error. In JSON mode the command lists report destinations in an initial progress event on stderr. These paths do not guarantee that files were written. Progress events are JSON objects. The CLI header and diagnostic logs can also appear on stderr as plain text.
-- `--continue-on-error` - Continue on individual record failures. Without it, the import sends no further batch of any table after a rejected or unconfirmed row, and starts no further table. Requests already sent finish, so a table that was being written at the same time can be written in part. The import counts the rows it did not send and names the tables it did not write. Tables that were written completely still get their deferred lookups, files, state changes and links, unless the import reports that it skipped them
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, the import sends no further batch of any table after a rejected or unconfirmed row, and starts no further table. Requests already sent finish, so a table that was being written at the same time can be written in part. The import counts the rows it did not send and names the tables it did not write. Tables that were written completely still get their deferred lookups, files, state changes and links, unless the import reports that it skipped them
 - `--output-format`, `-f` - Output format (Text or Json)
 - `--verbose`, `-v` - Verbose logging
 - `--debug` - Diagnostic logging
@@ -355,7 +375,7 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written and no further batch is sent; batches already sent finish
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). When Dataverse refuses a record, the others of its batch are then sent again one at a time, so only the refused record fails. Without it, nothing of that batch is written and no further batch is sent; batches already sent finish
 - `--force` - Skip unmatched columns (when auto-mapping is incomplete)
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
@@ -432,7 +452,7 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written and no further batch is sent; batches already sent finish
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). When Dataverse refuses a record, the others of its batch are then sent again one at a time, so only the refused record fails. Without it, nothing of that batch is written and no further batch is sent; batches already sent finish
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
@@ -479,7 +499,7 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures (default: true). With `false`, a batch stops at its first failure and no further batch is sent; batches already sent finish, and the records left are listed as not attempted
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, a batch stops at its first failure and no further batch is sent; batches already sent finish, and the records left are listed as not attempted
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
@@ -515,7 +535,7 @@ Options:
 - `--batch-size` - Records per delete batch (default: 1000, max: 1000)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, a batch stops at its first failure and no further records are read; batches already sent finish
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
@@ -669,7 +689,7 @@ Manage Power Platform solutions.
 | `ppds solutions list` | List solutions (supports `--include-managed`, `--filter`) |
 | `ppds solutions get <name>` | Get solution details by unique name |
 | `ppds solutions export <name>` | Export solution as ZIP file (supports `--managed`) |
-| `ppds solutions import <file>` | Import solution ZIP file. A managed solution keeps unmanaged customizations in the target unless you add `--overwrite`; an unmanaged solution always replaces them. `--publish-workflows` asks for classic workflows to be activated; cloud flows do not depend on it |
+| `ppds solutions import <file>` | Import solution ZIP file. A managed solution keeps unmanaged customizations in the target unless you add `--overwrite`; an unmanaged solution always replaces them. `--publish-workflows` asks for classic workflows to be activated; cloud flows do not depend on it. A [protected environment](#confirming-a-protected-environment) needs `--confirm-env <url>` |
 | `ppds solutions components <name>` | List solution components (supports `--type`) |
 | `ppds solutions publish` | Publish all customizations |
 | `ppds solutions url <name>` | Get Maker portal URL for a solution |
@@ -1031,18 +1051,18 @@ Short options cannot be joined: write `-f json`, not `-fjson`.
 | Code | Name | Description |
 |------|------|-------------|
 | 0 | Success | Operation completed successfully |
-| 1 | PartialSuccess | Some items failed but operation completed |
+| 1 | PartialSuccess | Some items failed. A data command that stopped at the first error also exits 1 |
 | 2 | Failure | Operation failed |
 | 3 | InvalidArguments | Invalid command-line arguments |
 | 4 | ConnectionError | Failed to connect to Dataverse |
 | 5 | AuthError | Authentication failed |
 | 6 | NotFoundError | Resource not found (profile, environment, file) |
 | 7 | MappingRequired | Auto-mapping incomplete; use `--generate-mapping` or `--force` |
-| 8 | ValidationError | Validation error (incomplete mapping file, schema mismatch) |
+| 8 | ValidationError | Validation error (for example, an incomplete mapping file) |
 | 9 | Forbidden | Action not allowed (for example, deleting a managed component) |
 | 10 | PreconditionFailed | Operation blocked by current state (for example blocking dependencies) |
-| 11 | ConfirmationRequired | Interactive confirmation needed but stdin is redirected; use `--force` |
-| 12 | Incomplete | The check could not be completed; the result is unknown (neither match nor drift). Used by `plugins diff` (0 match, 1 drift, 12 incomplete), version 2.0 `plugins deploy` post-deploy verification, and schema-delete dependency checks, both for `--dry-run` and for a real delete that is refused (blocked is 10) |
+| 11 | ConfirmationRequired | A confirmation is missing or names another environment, and nothing was changed. The error names the option to use: `--confirm-env <url>` for a protected environment, `--force` for a question that nobody can answer because stdin is redirected |
+| 12 | Incomplete | The check could not be completed; the result is unknown (neither match nor drift). Used by `plugins diff` (0 match, 1 drift, 12 incomplete), version 2.0 `plugins deploy` post-deploy verification, and schema-delete dependency checks, both for `--dry-run` and for a real delete that is refused (blocked is 10). The data commands that write use it when Dataverse did not answer for a write: check the target before retrying |
 
 ---
 

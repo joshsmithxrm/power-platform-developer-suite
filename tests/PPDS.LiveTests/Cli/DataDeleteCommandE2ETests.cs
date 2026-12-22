@@ -429,8 +429,7 @@ public class DataDeleteCommandE2ETests : CliE2ETestBase
             "--profile", _profileName!);
 
         // Should handle the error (record not found during delete)
-        // With --continue-on-error (default true), it may still return 0
-        // but should show the error in output
+        // The error must show in the output, whatever the exit code
         (deleteResult.StdOut + deleteResult.StdErr).Should().ContainAny("Failed", "0", "not found", "Error", "does not exist");
     }
 

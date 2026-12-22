@@ -35,10 +35,7 @@ public sealed class PluginTracesGetTool : McpToolBase
     {
         try
         {
-            if (!Guid.TryParse(traceId, out var id))
-            {
-                throw new ArgumentException($"Invalid trace ID format: '{traceId}'. Expected a GUID.", nameof(traceId));
-            }
+            var id = ReadRecordId(traceId, nameof(traceId));
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(traceId), traceId)).ConfigureAwait(false);
             var traceService = serviceProvider.GetRequiredService<IPluginTraceService>();

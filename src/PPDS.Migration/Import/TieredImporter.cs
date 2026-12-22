@@ -1932,6 +1932,7 @@ namespace PPDS.Migration.Import
                 Operation = mode.ToString(),
                 Message = error.Message,
                 Diagnostics = diagnostics,
+                RefusedBatch = error.RefusedBatch,
                 Pattern = mode switch
                 {
                     _ when error.IsUnconfirmed => ImportErrorClassifier.UnconfirmedWrite,
@@ -2267,6 +2268,11 @@ namespace PPDS.Migration.Import
             };
         }
 
+        /// <summary>The key column of a table. For activities, such as a task, it is not named after the table (#2447).</summary>
+        private static string PrimaryKeyOf(MigrationSchema schema, string table) =>
+            schema.Entities.FirstOrDefault(e => e.LogicalName.Equals(table, StringComparison.OrdinalIgnoreCase))?.PrimaryIdField
+                is { Length: > 0 } key ? key : $"{table}id";
+
         private Entity PrepareRecordForImport(
             Entity source,
             Entity record,
@@ -2284,8 +2290,7 @@ namespace PPDS.Migration.Import
             // Entity.Id is ignored during creation; must add as attribute for deterministic IDs
             if (record.Id != Guid.Empty)
             {
-                var primaryKeyName = $"{record.LogicalName}id";
-                prepared[primaryKeyName] = record.Id;
+                prepared[PrimaryKeyOf(context.Data.Schema, record.LogicalName)] = record.Id;
             }
 
             foreach (var attr in record.Attributes)

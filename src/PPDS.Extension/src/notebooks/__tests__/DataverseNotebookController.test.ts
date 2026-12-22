@@ -169,6 +169,14 @@ describe('DataverseNotebookController environment isolation', () => {
         controller.dispose();
     });
 
+    it.each([['', '[1]'], ['  ', '[1]'], [null, '[1]'], ['7', '[1]'], ['Dev', 'Dev']])('calls a profile named "%s" %s in a request', async (name, sent) => {
+        const { daemon, controller, run } = setup();
+        daemon.authWho.mockResolvedValue({ ...who(), name });
+        await run(notebook('a', A));
+        expect(daemon.querySql).toHaveBeenCalledWith(expect.objectContaining({ profileName: sent, profileIdentity: 'identity-profile-one' }), expect.anything());
+        controller.dispose();
+    });
+
     it('executes SQL and FetchXML concurrently against their notebook targets', async () => {
         const { daemon, controller, run } = setup();
         const a = notebook('a', A);

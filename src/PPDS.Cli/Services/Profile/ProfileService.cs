@@ -269,6 +269,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
         // Validate request
         var authMethod = DetermineAuthMethod(request);
         ValidateCreateRequest(request, authMethod);
+        var cloud = ParseCloud(request.Cloud);
 
         // Check if name is in use
         var collection = await _store.LoadAsync(cancellationToken);
@@ -279,12 +280,6 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             {
                 throw new PpdsValidationException("name", $"Profile name '{request.Name}' is already in use.");
             }
-        }
-
-        // Parse cloud environment
-        if (!Enum.TryParse<CloudEnvironment>(request.Cloud, ignoreCase: true, out var cloud))
-        {
-            cloud = CloudEnvironment.Public;
         }
 
         // Check for environment variable bypass (PPDS_SPN_SECRET or PPDS_TEST_CLIENT_SECRET)
@@ -298,7 +293,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             // Build profile
             var profile = new AuthProfile
             {
-                Name = request.Name,
+                Name = string.IsNullOrWhiteSpace(request.Name) ? null : request.Name,
                 AuthMethod = authMethod,
                 Cloud = cloud,
                 TenantId = request.TenantId,
@@ -545,6 +540,13 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             ? AuthMethod.InteractiveBrowser
             : AuthMethod.DeviceCode;
     }
+
+    /// <summary>The cloud with this name. A number or an unknown name is refused: the public cloud could be the wrong one (#1947).</summary>
+    private static CloudEnvironment ParseCloud(string cloud)
+        => Enum.GetNames<CloudEnvironment>().Contains(cloud, StringComparer.OrdinalIgnoreCase)
+            ? Enum.Parse<CloudEnvironment>(cloud, ignoreCase: true)
+            : throw new PpdsValidationException("cloud",
+                $"Unknown cloud '{cloud}'. Valid values: {string.Join(", ", Enum.GetNames<CloudEnvironment>())}.");
 
     private static void ValidateCreateRequest(ProfileCreateRequest request, AuthMethod authMethod)
     {

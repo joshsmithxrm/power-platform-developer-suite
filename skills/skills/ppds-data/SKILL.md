@@ -15,7 +15,7 @@ update/delete/truncate): [references/cli-data.md](references/cli-data.md).
 **Surface routing**: bulk data movement is **CLI-only** (long-running,
 progress-reporting operations). MCP offers read-side analysis only:
 `ppds_data_analyze` (record counts, samples), `ppds_data_schema` (entity
-schema). For ad-hoc row DML prefer SQL via ppds-query.
+schema). SQL is read-only: it finds records, and the commands here change them.
 
 ## The migration loop
 
@@ -46,8 +46,11 @@ Import facts worth knowing (all real flags, see reference):
   and `--bypass-flows` — for clean reference-data loads; leave off otherwise.
 - `--resolve-lookups` + `--skip-unresolved-lookups`, `--skip-missing-columns`,
   `--strip-owner-fields`, `--impersonate-owners` (needs `--user-mapping`).
-- `--continue-on-error` + `--error-report <path>` stream per-record failures
-  to `.errors.jsonl` — exit code 1 means partial success; report "X of Y".
+- The commands that write stop at the first error; `--continue-on-error` goes
+  on with the other records. `--error-report <path>` streams per-record
+  failures to `.errors.jsonl`. Exit code 1 means records failed; report
+  "X of Y". Exit code 12 means a write got no answer: check the target before
+  retrying.
 - Export format: `--format Cmt` (default, CMT-compatible) or `Json`.
 - Throughput: multiple app-user profiles multiply API quota. `import` and
   `export` take `-p app1,app2,app3`; `copy` takes `--target-profile app1,app2`
@@ -76,10 +79,9 @@ ppds data delete --entity task --filter "statecode = 1" --dry-run
 ppds data truncate --entity new_stagingrow --dry-run
 ```
 
-For a criteria-based bulk field change, `ppds data update --filter --set` is
-the direct route — don't reach for `ppds query sql "UPDATE ..."` unless you
-specifically want the SQL/FetchXML DML path (see ppds-query). `truncate` is
-the command behind "wipe this table" asks — never run it without naming the
+For a criteria-based bulk field change, use `ppds data update --filter --set`.
+`ppds query sql "UPDATE ..."` is refused. `truncate` is the command behind
+"wipe this table" asks — never run it without naming the
 entity, the record count (`ppds query sql "SELECT COUNT(*) FROM <entity>"`),
 and the environment to the user, then getting explicit confirmation.
 
@@ -117,14 +119,14 @@ limit cut the result, the file is incomplete: raise it and start over.
 | `ppds data export --entity account` | exports are schema-driven: `--schema schema.xml` (generate with `ppds data schema`) |
 | `ppds data import ./data.zip` (positional) | `ppds data import --data ./data.zip` |
 | `--dry-run` on `data import` | does not exist — validate with `data analyze` and import into a sandbox first |
-| `DELETE FROM x` without WHERE via ppds-query for "clear the table" | `ppds data truncate` (purpose-built) — and confirm with the human |
+| `ppds query sql "DELETE FROM x"` for "clear the table" | `ppds data truncate` (purpose-built) — and confirm with the human |
 | CMT (`DataMigrationUtility`) flag names | PPDS flags differ — check [references/cli-data.md](references/cli-data.md) |
 
 ## Skill boundaries
 
 | Need | Use instead |
 |------|-------------|
-| Ad-hoc queries, row-level DML, counts | ppds-query |
+| Ad-hoc queries, counts | ppds-query |
 | What columns/lookups an entity has | ppds-metadata |
 | Moving customizations (not data) | ppds-solutions-alm |
 | Auth, environment selection, error codes | ppds-core |

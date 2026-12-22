@@ -316,6 +316,26 @@ export abstract class WebviewPanelBase<
         this.panel.title = ctx ? `${ctx} \u2014 ${this.panelLabel}${suffix}` : `${this.panelLabel}${suffix}`;
     }
 
+    /** Names the panel's profile and environment in its title and toolbar. */
+    private showTarget(panelId: number, multipleInstances: boolean): void {
+        this.updatePanelTitle(panelId, multipleInstances);
+        this.postMessage({
+            command: 'updateEnvironment',
+            name: this.environmentDisplayName ?? 'No environment',
+            profileName: selectorLabel(this.profileName),
+            envType: this.environmentType,
+            envColor: this.environmentColor,
+        } as unknown as TOutgoing);
+    }
+
+    /**
+     * Shows the loading state for a new environment. The page also drops what it holds of the previous one, such as
+     * its rows, selection and open details, so that no button can act here on something chosen there.
+     */
+    protected showLoading(): void {
+        this.postMessage({ command: 'loading', environmentChanged: true } as unknown as TOutgoing);
+    }
+
     /**
      * Standard initialization flow: auth → env resolution → config → title → data load.
      * Called from subclass `handleMessage` when receiving the 'ready' message.
@@ -346,14 +366,7 @@ export abstract class WebviewPanelBase<
                     this.environmentColor = null;
                 }
             }
-            this.updatePanelTitle(panelId, multipleInstances);
-            this.postMessage({
-                command: 'updateEnvironment',
-                name: this.environmentDisplayName ?? 'No environment',
-                profileName: selectorLabel(this.profileName),
-                envType: this.environmentType,
-                envColor: this.environmentColor,
-            } as unknown as TOutgoing);
+            this.showTarget(panelId, multipleInstances);
             if (this.hasTarget) {
                 // First, so that the panel's own requests are the latest ones.
                 for (const passOn of this._early.splice(0)) passOn();
@@ -415,7 +428,7 @@ export abstract class WebviewPanelBase<
     }
 
     /**
-     * Standard environment picker flow: pick → update state → config → title → data reload.
+     * Standard environment picker flow: pick → update state → title and toolbar → config → toolbar → data reload.
      * Called from subclass `handleMessage` when receiving 'requestEnvironmentList'.
      */
     protected async handleEnvironmentPickerClick(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
@@ -432,6 +445,13 @@ export abstract class WebviewPanelBase<
         this.environmentUrl = result.url;
         this.environmentDisplayName = result.displayName;
         this.environmentType = result.type;
+        // From here on every action goes to the new target, so the panel names it before it waits for the
+        // daemon (#2123). What belongs to the previous one goes: its rows, colour and id. With its id, a
+        // Maker link or a web resource document would mix the two environments.
+        this.environmentColor = null;
+        this.environmentId = null;
+        this.showTarget(panelId, multipleInstances);
+        this.showLoading();
         const environmentId = await this.resolveEnvironmentId(daemon);
         if (!pickCurrent()) return;
         this.environmentId = environmentId;
@@ -446,14 +466,7 @@ export abstract class WebviewPanelBase<
         if (!this.environmentType && config?.resolvedType) {
             this.environmentType = config.resolvedType;
         }
-        this.updatePanelTitle(panelId, multipleInstances);
-        this.postMessage({
-            command: 'updateEnvironment',
-            name: result.displayName,
-            profileName: selectorLabel(this.profileName),
-            envType: this.environmentType,
-            envColor: this.environmentColor,
-        } as unknown as TOutgoing);
+        this.showTarget(panelId, multipleInstances);
         await this.onEnvironmentChanged();
     }
 

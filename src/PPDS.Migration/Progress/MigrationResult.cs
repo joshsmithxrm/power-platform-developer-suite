@@ -207,6 +207,13 @@ namespace PPDS.Migration.Progress
         public IReadOnlyList<BatchFailureDiagnostic>? Diagnostics { get; set; }
 
         /// <summary>
+        /// Gets or sets the batch that Dataverse refused as a whole with this one error; null when the error is about this
+        /// record alone.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public RefusedBatch? RefusedBatch { get; set; }
+
+        /// <summary>
         /// The error pattern the importer assigned to this error. When set, error reports use it instead
         /// of classifying the message text.
         /// </summary>

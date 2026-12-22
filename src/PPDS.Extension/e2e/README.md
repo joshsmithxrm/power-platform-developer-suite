@@ -35,6 +35,13 @@ the panel shows the environment the extension sends it. It then posts a message 
 window's own page, which has another origin, and checks that the panel ignores it. One more test checks a table
 cell's tooltip. VS Code in the browser and remote windows are not covered.
 
+## Page tests
+
+`environment-switch.spec.mjs` runs the real panels and their real pages in a browser with no window, without VS Code
+and with a daemon that is part of the test. It checks that a page keeps nothing of the previous environment after a
+switch. It uses the browser that is already installed, Edge on Windows and Chrome elsewhere, and also runs on Windows:
+`npm run test:e2e -- environment-switch`.
+
 ## Native notebook host tests
 
 Run `npm run test:notebook-host` for the current stable VS Code host. Set

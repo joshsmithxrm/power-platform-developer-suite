@@ -302,7 +302,7 @@ public class ViewsCommandGroupTests
             }
             else
             {
-                Assert.Equal(ExitCodes.Failure, exit);
+                Assert.Equal(mode is "missing" or "mismatch" ? ExitCodes.ConfirmationRequired : ExitCodes.Failure, exit);
                 Assert.False(json.RootElement.GetProperty("success").GetBoolean());
                 var expectedCode = mode switch
                 {

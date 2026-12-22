@@ -49,12 +49,12 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
     }
 
     [Fact]
-    public async Task Delete_ContinueOnErrorOff_FaultInTheMiddle_Json_AccountsForEveryRecord()
+    public async Task Delete_ByDefault_FaultInTheMiddle_Json_AccountsForEveryRecord()
     {
         var ids = Ids(5);
         _fake.FailingIds.Add(ids[2]);
 
-        var (exit, stdout, _) = await RunDeleteAsync(ids, json: true, "--batch-size", "5", "--continue-on-error", "false");
+        var (exit, stdout, _) = await RunDeleteAsync(ids, json: true, "--batch-size", "5");
 
         Assert.Equal(ExitCodes.PartialSuccess, exit);
         using var output = JsonDocument.Parse(stdout);
@@ -69,12 +69,12 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
     }
 
     [Fact]
-    public async Task Delete_ContinueOnErrorOff_FirstDeleteFaults_Text_PrintsTheNotAttemptedLine()
+    public async Task Delete_ByDefault_FirstDeleteFaults_Text_PrintsTheNotAttemptedLine()
     {
         var ids = Ids(5);
         _fake.FailingIds.Add(ids[0]);
 
-        var (exit, _, stderr) = await RunDeleteAsync(ids, json: false, "--batch-size", "5", "--continue-on-error", "false");
+        var (exit, _, stderr) = await RunDeleteAsync(ids, json: false, "--batch-size", "5");
 
         Assert.Equal(ExitCodes.PartialSuccess, exit);
         Assert.Contains("Deleted: 0", stderr);
@@ -180,7 +180,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             return Task.CompletedTask;
         };
 
-        var (exit, stdout, stderr) = await RunDeleteAsync(ids, json, cts.Token, "--batch-size", "5", "--continue-on-error", "false");
+        var (exit, stdout, stderr) = await RunDeleteAsync(ids, json, cts.Token, "--batch-size", "5");
 
         Assert.True(cts.IsCancellationRequested);
         Assert.Equal(ExitCodes.PartialSuccess, exit);
@@ -212,14 +212,14 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         var (jsonExit, stdout, _) = await RunUpdateAsync(json: true, CancellationToken.None, "--batch-size", "2");
         var (textExit, _, stderr) = await RunUpdateAsync(json: false, CancellationToken.None, "--batch-size", "2");
 
-        Assert.Equal(ExitCodes.PartialSuccess, jsonExit);
+        Assert.Equal(ExitCodes.Incomplete, jsonExit);
         using var output = JsonDocument.Parse(stdout);
         Assert.Equal(2, output.RootElement.GetProperty("updatedCount").GetInt32());
         Assert.Equal(0, output.RootElement.GetProperty("failedCount").GetInt32());
         Assert.Equal(0, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
         Assert.Equal(2, output.RootElement.GetProperty("unconfirmedCount").GetInt32());
         Assert.True(output.RootElement.GetProperty("errors")[0].GetProperty("isUnconfirmed").GetBoolean());
-        Assert.Equal(ExitCodes.PartialSuccess, textExit);
+        Assert.Equal(ExitCodes.Incomplete, textExit);
         Assert.Contains("Unconfirmed: 2 (verify the target before retrying)", stderr);
     }
 
@@ -256,6 +256,43 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.Equal(2, root.GetProperty("updatedCount").GetInt32());
         Assert.Equal(0, root.GetProperty("notAttemptedCount").GetInt32());
         Assert.Equal(2, root.GetProperty("unconfirmedCount").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_StopsAtTheFirstError_UnlessToldToContinue(bool continueOnError)
+    {
+        var ids = Ids(4);
+        _fake.FailingIds.Add(ids[1]);
+        string[] options = continueOnError ? ["--batch-size", "2", "--continue-on-error"] : ["--batch-size", "2"];
+
+        var (exit, _, stderr) = await RunDeleteAsync(ids, json: false, options);
+
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.Equal(continueOnError ? [ids[0], ids[2], ids[3]] : [ids[0]], _fake.DeletedIds.ToList());
+        Assert.Equal(!continueOnError, stderr.Contains("Not attempted: 2"));
+        Assert.Equal(!continueOnError, stderr.Contains("Stopped at the first error. Use --continue-on-error"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Update_StopsAtTheFirstError_UnlessToldToContinue(bool continueOnError)
+    {
+        SetUpFilter(Ids(4));
+        _fake.FailingNames.Add("x"); // Every record gets this name, so the first batch fails
+        string[] options = continueOnError ? ["--batch-size", "2", "--continue-on-error"] : ["--batch-size", "2"];
+
+        var (exit, stdout, stderr) = await RunUpdateAsync(json: true, CancellationToken.None, options);
+        var (_, _, text) = await RunUpdateAsync(json: false, CancellationToken.None, options);
+
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        using var output = JsonDocument.Parse(stdout);
+        Assert.Equal(continueOnError ? 4 : 2, output.RootElement.GetProperty("failedCount").GetInt32());
+        Assert.Equal(continueOnError ? 0 : 2, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
+        Assert.DoesNotContain("Stopped at", stderr);
+        Assert.Equal(!continueOnError, text.Contains("Stopped at the first error. Use --continue-on-error"));
     }
 
     private void CancelOnAttempt(int attempt, CancellationTokenSource cts) =>
