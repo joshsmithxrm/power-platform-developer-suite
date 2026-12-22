@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { ResponseError } from 'vscode-jsonrpc/node';
+import { ErrorCodes, ResponseError } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
 
@@ -104,4 +104,17 @@ export async function sendWrite<T>(
         if (!asked) throw error;
         return await isConfirmed(target, asked, question, button, everyTime) ? await send(asked.url) : 'cancelled';
     }
+}
+
+/**
+ * What went wrong with a write. When the daemon ends or is restarted before it answers, nobody knows whether the
+ * change was made: the text says that, because trying again could make it twice. `describe` words any other error.
+ */
+export function describeWriteError(
+    error: unknown,
+    describe: (error: unknown) => string = e => e instanceof Error ? e.message : String(e),
+): string {
+    return error instanceof ResponseError && error.code === ErrorCodes.PendingResponseRejected
+        ? 'the PPDS daemon ended before it answered, so the change may have been made. Check it before you try again.'
+        : describe(error);
 }

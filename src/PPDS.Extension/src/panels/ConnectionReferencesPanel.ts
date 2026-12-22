@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { CancellationTokenSource } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { sendWrite } from '../utils/confirmedWrite.js';
+import { describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
 import type { SyncStatisticsDto } from '../types.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
@@ -464,7 +464,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                 },
             });
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (!sameEnvironment()) {
                 void showErrorWithReport(`Failed to bind a connection to ${logicalName} in ${environment}: ${msg}`);
                 return;
