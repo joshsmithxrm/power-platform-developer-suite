@@ -74,10 +74,14 @@ The tests for these rules are `daemonHandshake.test.ts` and `daemonTransportClos
 
 ## A confirmation is not a security boundary
 
-A write to a protected environment, and a change that lowers an environment's protection, need a
-confirmation that names the environment. This stops a script or an agent that was refused from
-lowering protection blindly: the refusal never prints a ready-made command, piped or empty input
-does not count, and the MCP server refuses the change even when confirmed. It does not stop a local
+Some writes to a protected environment need a confirmation: forms, views, flow activation,
+`api request`, model-driven apps and the MCP tools that write. The `data` commands and several
+others do not check this yet
+([#1704](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1704)). A change that
+lowers an environment's protection always needs a confirmation that names the environment. This
+stops a script or an agent from lowering protection blindly: that refusal never prints a ready-made
+command, piped or empty input does not count, and the MCP server refuses the change even when
+confirmed. It does not stop a local
 process that sends the confirmation on purpose, over the daemon's stdio or on the command line. Such
 a process already runs as the user and could edit `environments.json` itself. A confirmation is a
 deliberate act that shows in a script or log. It is not authentication.

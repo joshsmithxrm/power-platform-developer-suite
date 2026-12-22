@@ -108,7 +108,8 @@ looks at the exception type, the HTTP status and Dataverse's sign-in error codes
 any text in an error, such as "The contract has expired". Read as a failed sign-in, that text
 failed every record of the batch.
 
-A message is read in two places only, where the type or code already says where it came from. The
+When a request fails, a message is read in two places only, where the type or code already says
+where it came from. The
 detector reads the HTTP client's own message when its exception carries no status. The executor
 tells a deadlock from a new table that is not ready by the text of Dataverse's SQL error
 (`0x80044150`).
