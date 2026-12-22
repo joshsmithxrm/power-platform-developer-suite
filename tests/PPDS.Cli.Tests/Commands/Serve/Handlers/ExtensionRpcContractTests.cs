@@ -8,11 +8,17 @@ using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
+using PPDS.Cli.Services;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Tests.Shared;
 using StreamJsonRpc;
 using Xunit;
+using PluginAssemblyInfo = PPDS.Cli.Plugins.Registration.PluginAssemblyInfo;
+using PluginImageInfo = PPDS.Cli.Plugins.Registration.PluginImageInfo;
+using PluginStepInfo = PPDS.Cli.Plugins.Registration.PluginStepInfo;
 
 namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
 
@@ -28,18 +34,19 @@ public class ExtensionRpcContractTests
     private static readonly string FixturePath = Path.Combine(
         PathHelpers.RepoRoot(), "tests", "fixtures", "rpc-contracts", "extension-plugin-requests.json");
 
-    public static TheoryData<string> Methods()
+    public static TheoryData<string, int> Requests()
     {
-        var data = new TheoryData<string>();
-        foreach (var request in ReadRequests()) data.Add(request.Method);
+        var data = new TheoryData<string, int>();
+        var requests = ReadRequests();
+        for (var i = 0; i < requests.Count; i++) data.Add(requests[i].Method, i);
         return data;
     }
 
     [Theory]
-    [MemberData(nameof(Methods))]
-    public void Handler_DeclaresEverySentParam_AndEveryRequiredParamIsSent(string method)
+    [MemberData(nameof(Requests))]
+    public void Handler_DeclaresEverySentParam_AndEveryRequiredParamIsSent(string method, int index)
     {
-        var request = ReadRequests().Single(r => r.Method == method);
+        var request = ReadRequests()[index];
         var handler = typeof(RpcMethodHandler)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance)
             .Single(m => m.GetCustomAttribute<JsonRpcMethodAttribute>()?.Name == method);
@@ -56,7 +63,10 @@ public class ExtensionRpcContractTests
         foreach (var (name, value) in request.Params)
         {
             var type = Nullable.GetUnderlyingType(declared[name].ParameterType) ?? declared[name].ParameterType;
-            var expected = type == typeof(bool) ? new[] { JsonValueKind.True, JsonValueKind.False } : new[] { JsonValueKind.String };
+            var expected = type == typeof(bool) ? new[] { JsonValueKind.True, JsonValueKind.False }
+                : type == typeof(int) ? [JsonValueKind.Number]
+                : type.IsArray ? [JsonValueKind.Array]
+                : new[] { JsonValueKind.String };
             Assert.True(expected.Contains(value.ValueKind), $"{method}.{name} is sent as {value.ValueKind}, the handler takes {type.Name}");
         }
     }
@@ -98,6 +108,122 @@ public class ExtensionRpcContractTests
         using var json = JsonDocument.Parse(response);
         Assert.True(json.RootElement.TryGetProperty("error", out var error), Encoding.UTF8.GetString(response));
         Assert.Equal("Plugin.HasChildren", error.GetProperty("data").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task PluginsList_ReturnsTheStepsAndImagesOfServiceEndpointsAndPluginTypes()
+    {
+        var endpointId = Guid.NewGuid();
+        var typeId = Guid.NewGuid();
+        var endpointStep = new PluginStepInfo { Id = Guid.NewGuid(), Name = "Contoso: queue", Message = "Create", PrimaryEntity = "account", IsEnabled = true };
+        var typeStep = new PluginStepInfo { Id = Guid.NewGuid(), Name = "Contoso: type", Message = "Update", PrimaryEntity = "contact" };
+        var image = new PluginImageInfo { Id = Guid.NewGuid(), Name = "post", EntityAlias = "post", ImageType = "PostImage" };
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+        registration.Setup(s => s.ListAssembliesAsync(null, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PluginAssemblyInfo { Id = Guid.NewGuid(), Name = "Contoso" }]);
+        registration.Setup(s => s.ListTypesForAssemblyAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PluginTypeInfo { Id = typeId, TypeName = "Contoso.Plugin" }]);
+        registration.Setup(s => s.ListPackagesAsync(null, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        registration.Setup(s => s.ListStepsForTypeAsync(endpointId, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>())).ReturnsAsync([endpointStep]);
+        registration.Setup(s => s.ListStepsForTypeAsync(typeId, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>())).ReturnsAsync([typeStep]);
+        registration.Setup(s => s.ListImagesForStepAsync(endpointStep.Id, It.IsAny<CancellationToken>())).ReturnsAsync([image]);
+        registration.Setup(s => s.ListImagesForStepAsync(typeStep.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var endpoints = new Mock<IServiceEndpointService>(MockBehavior.Strict);
+        endpoints.Setup(s => s.ListAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ServiceEndpointInfo { Id = endpointId, Name = "orders", ContractType = "Queue", AuthType = "SASKey" }]);
+        using var fixture = await RpcFixture.CreateAsync(registration.Object, Target, Profile, endpoints.Object);
+
+        var response = await InvokeWireAsync(fixture.Handler, "plugins/list", OnTarget());
+
+        using var json = JsonDocument.Parse(response);
+        Assert.False(json.RootElement.TryGetProperty("error", out _), Encoding.UTF8.GetString(response));
+        var result = json.RootElement.GetProperty("result");
+        var endpoint = Assert.Single(result.GetProperty("serviceEndpoints").EnumerateArray());
+        Assert.Equal("Queue", endpoint.GetProperty("contractType").GetString());
+        var step = Assert.Single(endpoint.GetProperty("steps").EnumerateArray());
+        Assert.Equal(endpointStep.Id.ToString(), step.GetProperty("id").GetString());
+        Assert.Equal("account", step.GetProperty("entity").GetString());
+        Assert.Equal(image.Id.ToString(), Assert.Single(step.GetProperty("images").EnumerateArray()).GetProperty("id").GetString());
+        var type = result.GetProperty("assemblies")[0].GetProperty("types")[0];
+        Assert.Equal(typeStep.Id.ToString(), Assert.Single(type.GetProperty("steps").EnumerateArray()).GetProperty("id").GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(null)]
+    public async Task GetStep_ReturnsTheValuesTheEditFormNeeds_AndLeavesOutWhatTheEnvironmentDoesNotReturn(bool? value)
+    {
+        var step = new PluginStepInfo
+        {
+            Id = Guid.NewGuid(), Name = "S", CanBeBypassed = value, CanUseReadOnlyConnection = value, HasSecureConfiguration = true,
+        };
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+        registration.Setup(s => s.GetStepByNameOrIdAsync(step.Id.ToString(), It.IsAny<CancellationToken>())).ReturnsAsync(step);
+        using var fixture = await RpcFixture.CreateAsync(registration.Object, Target, Profile);
+
+        var response = await InvokeWireAsync(fixture.Handler, "plugins/get", OnTarget(("type", "step"), ("id", step.Id.ToString())));
+
+        using var json = JsonDocument.Parse(response);
+        var dto = json.RootElement.GetProperty("result").GetProperty("step");
+        Assert.True(dto.GetProperty("hasSecureConfiguration").GetBoolean());
+        foreach (var name in new[] { "canBeBypassed", "canUseReadOnlyConnection" })
+        {
+            Assert.Equal(value is not null, dto.TryGetProperty(name, out var sent));
+            if (value is not null) Assert.True(sent.GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task GetImage_ReturnsItsDescription()
+    {
+        var image = new PluginImageInfo { Id = Guid.NewGuid(), Name = "I", ImageType = "PreImage", Description = "why" };
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+        registration.Setup(s => s.GetImageByNameOrIdAsync(image.Id.ToString(), It.IsAny<CancellationToken>())).ReturnsAsync(image);
+        using var fixture = await RpcFixture.CreateAsync(registration.Object, Target, Profile);
+
+        var response = await InvokeWireAsync(fixture.Handler, "plugins/get", OnTarget(("type", "image"), ("id", image.Id.ToString())));
+
+        using var json = JsonDocument.Parse(response);
+        Assert.Equal("why", json.RootElement.GetProperty("result").GetProperty("image").GetProperty("description").GetString());
+    }
+
+    [Theory]
+    [InlineData("plugins/registerImage")]
+    [InlineData("plugins/updateStep")]
+    [InlineData("serviceEndpoints/register")]
+    [InlineData("serviceEndpoints/update")]
+    public async Task ARefusedFormWrite_KeepsItsCodeAndMessageOverTheWire(string method)
+    {
+        // The form shows this message and keeps what was typed; before, it arrived as Operation.Internal.
+        var refusal = new PpdsException("Contoso.Refused", "The value is not allowed.");
+        var registration = new Mock<IPluginRegistrationService>();
+        registration.Setup(s => s.UpsertImageAsync(It.IsAny<Guid>(), It.IsAny<PluginImageConfig>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(refusal);
+        registration.Setup(s => s.UpdateStepAsync(It.IsAny<Guid>(), It.IsAny<StepUpdateRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        var endpoints = new Mock<IServiceEndpointService>();
+        endpoints.Setup(s => s.RegisterWebhookAsync(It.IsAny<WebhookRegistration>(), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        endpoints.Setup(s => s.UpdateAsync(It.IsAny<Guid>(), It.IsAny<ServiceEndpointUpdateRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        var request = ReadRequests().First(r => r.Method == method);
+        using var fixture = await RpcFixture.CreateAsync(registration.Object, Target, Profile, endpoints.Object);
+
+        var response = await InvokeWireAsync(fixture.Handler, method, request.Params);
+
+        using var json = JsonDocument.Parse(response);
+        Assert.True(json.RootElement.TryGetProperty("error", out var error), Encoding.UTF8.GetString(response));
+        Assert.Equal("Contoso.Refused", error.GetProperty("data").GetProperty("code").GetString());
+        Assert.Equal("The value is not allowed.", error.GetProperty("message").GetString());
+    }
+
+    private const string Target = "https://contract.crm.dynamics.com";
+    private const string Profile = "contract";
+
+    /// <summary>Named parameters for a request to the fixture's environment and profile.</summary>
+    private static Dictionary<string, object> OnTarget(params (string Name, object Value)[] parameters)
+    {
+        var all = parameters.ToDictionary(p => p.Name, p => p.Value, StringComparer.Ordinal);
+        all["environmentUrl"] = Target;
+        all["profileName"] = Profile;
+        return all;
     }
 
     [Fact]
@@ -175,24 +301,33 @@ public class ExtensionRpcContractTests
         private readonly ServiceProvider _services;
         public RpcMethodHandler Handler { get; }
 
-        private RpcFixture(string path, ProfileStore store, IPluginRegistrationService registration, string target, string profile)
+        private RpcFixture(string path, ProfileStore store, IPluginRegistrationService registration, string target, string profile,
+            IServiceEndpointService? endpoints)
         {
             _path = path;
             _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
-            _services = new ServiceCollection().AddSingleton(registration).BuildServiceProvider();
+            var customApis = new Mock<ICustomApiService>();
+            customApis.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+            var dataProviders = new Mock<IDataProviderService>();
+            dataProviders.Setup(s => s.ListDataSourcesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+            _services = new ServiceCollection().AddSingleton(registration)
+                .AddSingleton(endpoints ?? Mock.Of<IServiceEndpointService>(MockBehavior.Strict))
+                .AddSingleton(customApis.Object).AddSingleton(dataProviders.Object)
+                .BuildServiceProvider();
             var pool = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
             pool.Setup(p => p.GetOrCreateServiceProviderAsync(It.Is<IReadOnlyList<string>>(names => names.Count == 1 && names[0] == profile),
                 target, It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_services);
             Handler = new RpcMethodHandler(pool.Object, _auth);
         }
 
-        public static async Task<RpcFixture> CreateAsync(IPluginRegistrationService registration, string target, string profile)
+        public static async Task<RpcFixture> CreateAsync(IPluginRegistrationService registration, string target, string profile,
+            IServiceEndpointService? endpoints = null)
         {
             var path = Path.Combine(Path.GetTempPath(), "ppds-rpc-contract-" + Guid.NewGuid().ToString("N") + ".json");
             var store = new ProfileStore(path);
             var profiles = await store.LoadAsync(); // The file is absent; this only initialises the cached collection.
             profiles.Add(new AuthProfile { Name = profile, Environment = new PPDS.Auth.Profiles.EnvironmentInfo { Url = target } }, setAsActive: true);
-            return new RpcFixture(path, store, registration, target, profile);
+            return new RpcFixture(path, store, registration, target, profile, endpoints);
         }
 
         public void Dispose()
