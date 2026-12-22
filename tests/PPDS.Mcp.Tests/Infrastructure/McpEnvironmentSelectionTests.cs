@@ -290,18 +290,54 @@ public sealed class McpEnvironmentSelectionTests
 
         error.ErrorCode.Should().Be("Connection.DiscoveryFailed");
         error.UserMessage.Should().Contain(reason).And.Contain("Give ppds_env_select the full URL").And.NotContain("SENTINEL");
+        fixture.Log.Messages.Should().ContainSingle().Which.Should().Contain("SENTINEL server text");
+    }
+
+    [Theory]
+    [InlineData("Auth.InteractiveSignInBlocked")]
+    [InlineData("Auth.TokenCacheUnavailable")]
+    [InlineData("Auth.WrongAccount")]
+    public async Task SignInThatWasRefused_KeepsItsCodeAndMessage(string refusal)
+    {
+        using var fixture = new Fixture { DirectFailure = "Run 'ppds auth create' to sign in again.", DirectFailureCode = refusal };
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync(Next));
+
+        code.Should().Be(refusal);
+        message.Should().Be("Run 'ppds auth create' to sign in again.");
+        fixture.Log.Messages.Should().BeEmpty();
+        (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
+    }
+
+    [Theory]
+    [InlineData(AuthMethod.InteractiveBrowser, true)]
+    [InlineData(AuthMethod.CertificateStore, false)]
+    public async Task UnknownName_SuggestsTheListOnlyToAProfileThatCanList(AuthMethod method, bool suggested)
+    {
+        using var fixture = new Fixture();
+        fixture.Profile.AuthMethod = method;
+        fixture.Discovered = [new() { FriendlyName = "Next QA", UniqueName = "next-qa", ApiUrl = Next }];
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync("zzz"));
+
+        code.Should().Be("Connection.EnvironmentNotFound");
+        message.Contains("ppds_env_list", StringComparison.Ordinal).Should().Be(suggested);
+        message.Should().Contain($"Next QA ({Next})");
     }
 
     [Fact]
     public async Task ConnectionThatFailed_SaysSo_WithoutTheServersText()
     {
-        using var fixture = new Fixture { DirectFailure = "SENTINEL server text" };
+        using var fixture = new Fixture { DirectFailure = "SENTINEL server text; ClientSecret=hidden-value;" };
         using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
 
         var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync(Next));
 
         code.Should().Be("Connection.Failed");
         message.Should().Contain($"Could not connect to '{Next}'").And.Contain("has access").And.NotContain("SENTINEL");
+        fixture.Log.Messages.Should().ContainSingle().Which.Should().Contain("SENTINEL server text").And.NotContain("hidden-value");
         (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
     }
 
@@ -319,6 +355,8 @@ public sealed class McpEnvironmentSelectionTests
         public string? ObservedUrl { get; private set; }
         public string? ReturnedUrl { get; set; }
         public string? DirectFailure { get; init; }
+        public string? DirectFailureCode { get; init; }
+        public RecordingLoggerFactory Log { get; } = new();
         public Action? DuringDirectResolution { get; set; }
         public Action? DuringDiscovery { get; set; }
 
@@ -332,7 +370,7 @@ public sealed class McpEnvironmentSelectionTests
         public async Task<McpToolContext> CreateAsync(McpSessionOptions? options = null)
         {
             await Store.SaveAsync(Collection);
-            var context = new McpToolContext(Store, Credentials.Object, options ?? new())
+            var context = new McpToolContext(Store, Credentials.Object, options ?? new(), Log)
             {
                 DirectEnvironmentResolver = (profile, url, _) =>
                 {
@@ -341,7 +379,7 @@ public sealed class McpEnvironmentSelectionTests
                     ObservedUrl = url;
                     DuringDirectResolution?.Invoke();
                     if (DirectFailure is not null)
-                        return Task.FromResult(EnvironmentResolutionResult.Failed(DirectFailure));
+                        return Task.FromResult(EnvironmentResolutionResult.Failed(DirectFailure, DirectFailureCode));
                     return Task.FromResult(EnvironmentResolutionResult.Succeeded(new ProfileEnvironment { Url = ReturnedUrl ?? url }, ResolutionMethod.DirectConnection));
                 },
                 EnvironmentDiscovery = (_, _) =>
