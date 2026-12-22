@@ -104,10 +104,10 @@ public partial class DataverseMetadataAuthoringService
     }
 
     /// <summary>
-    /// Confirms a changed required level and any requested labels with one as-if-published read before publication.
+    /// Confirms the required level the column must have and any requested labels with one as-if-published read before publication.
     /// </summary>
     private async Task<bool> ConfirmColumnUpdateAsync(UpdateColumnRequest request, int lcid, CancellationToken ct,
-        AttributeRequiredLevel? changedLevel = null)
+        AttributeRequiredLevel? expectedLevel = null)
     {
         LabelExpectation<AttributeMetadata>[] labels =
         [
@@ -115,19 +115,19 @@ public partial class DataverseMetadataAuthoringService
             new("description", request.Description, a => a.Description)
         ];
         var sent = labels.Where(label => label.Expected != null).ToArray();
-        if (sent.Length == 0 && changedLevel == null)
+        if (sent.Length == 0 && expectedLevel == null)
             return false;
 
         var parts = sent.Select(label => label.Noun);
-        if (changedLevel.HasValue)
+        if (expectedLevel.HasValue)
             parts = parts.Append("required level");
         var written = ColumnUpdatedText(request);
         var notPublished = request.Publish ? " Publication (--publish) was not attempted." : "";
         var stored = await ReadCommittedWriteAsync("column", written, string.Join(" and ", parts), notPublished,
             confirmation => ReadColumnForConfirmationAsync(request.EntityLogicalName, request.ColumnLogicalName, confirmation), ct).ConfigureAwait(false);
-        if (changedLevel.HasValue && stored.RequiredLevel?.Value != changedLevel)
+        if (expectedLevel.HasValue && stored.RequiredLevel?.Value != expectedLevel)
             throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
-                $"The requested required level for column '{request.ColumnLogicalName}' on '{request.EntityLogicalName}' was {changedLevel}. " +
+                $"The {(request.RequiredLevel != null ? "requested" : "previous")} required level for column '{request.ColumnLogicalName}' on '{request.EntityLogicalName}' was {expectedLevel}. " +
                 $"Dataverse has {stored.RequiredLevel?.Value.ToString() ?? "no reported required level"}. Any other supplied settings were sent. Nothing was published.");
         if (sent.Length > 0)
             VerifyStoredLabels("column", written, notPublished, lcid, stored, sent);
