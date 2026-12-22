@@ -172,7 +172,8 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
         }
         catch (AuthenticationException ex) when (removedPlaintext)
         {
-            throw KeyringNotChecked(ex);
+            throw KeyringNotChecked(ex,
+                $"delete only the entry for the account '{key}'. The entries of your other profiles have the same name, '{ServiceName}'.");
         }
 
         return Task.FromResult(removedPlaintext || removedSecure);
@@ -192,7 +193,7 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
         }
         catch (AuthenticationException ex) when (clearedPlaintext)
         {
-            throw KeyringNotChecked(ex);
+            throw KeyringNotChecked(ex, $"delete every entry named '{ServiceName}'.");
         }
 
         return Task.CompletedTask;
@@ -248,10 +249,14 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
     /// The error for a keyring that exists but refuses, such as a locked one, after the plaintext part of a removal
     /// worked. A secret may be left in it, so this must not pass for a complete removal.
     /// </summary>
-    private static AuthenticationException KeyringNotChecked(AuthenticationException ex)
+    /// <param name="ex">What the keyring answered.</param>
+    /// <param name="whatToDelete">What to delete by hand, as the rest of a sentence. It must not cover the secrets of
+    /// profiles that stay.</param>
+    private static AuthenticationException KeyringNotChecked(AuthenticationException ex, string whatToDelete)
         => new(
             "What was saved in the plain-text file was deleted, but the keyring could not be checked, so a secret may still be in it. "
-                + $"Unlock the keyring and delete the entries named '{ServiceName}' there. {ex.Message}",
+                + "If you never saved a secret in the keyring on this computer, there is nothing left to do. "
+                + $"Otherwise, unlock the keyring and {whatToDelete} {ex.Message}",
             CredentialStoreFailureErrorCode,
             ex);
 

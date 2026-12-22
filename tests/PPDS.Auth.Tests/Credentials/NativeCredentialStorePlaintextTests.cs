@@ -84,6 +84,7 @@ public sealed class NativeCredentialStorePlaintextTests : IDisposable
         var error = await Assert.ThrowsAsync<AuthenticationException>(() => Later().RemoveAsync(App));
 
         AssertSaysWhatIsLeft(error);
+        Assert.Contains($"delete only the entry for the account '{App}'", error.Message);
     }
 
     [Fact]
@@ -96,6 +97,7 @@ public sealed class NativeCredentialStorePlaintextTests : IDisposable
         var error = await Assert.ThrowsAsync<AuthenticationException>(() => Later().ClearAsync());
 
         AssertSaysWhatIsLeft(error);
+        Assert.Contains("delete every entry named 'https://ppds.credentials'", error.Message);
     }
 
     private void AssertSaysWhatIsLeft(AuthenticationException error)
@@ -103,6 +105,7 @@ public sealed class NativeCredentialStorePlaintextTests : IDisposable
         Assert.Equal("Auth.CredentialStoreFailure", error.ErrorCode);
         Assert.Contains("plain-text file was deleted", error.Message);
         Assert.Contains("a secret may still be in it", error.Message);
+        Assert.Contains("If you never saved a secret in the keyring on this computer, there is nothing left to do.", error.Message);
         Assert.Contains("The keyring is locked", error.Message);
         Assert.Empty(SecretFiles());
         Assert.NotEmpty(_keyring.Entries);
