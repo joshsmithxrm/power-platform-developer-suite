@@ -422,16 +422,15 @@ public interface IPluginRegistrationService
             "This registration service does not support verification of an acknowledged package upload."));
 
     /// <summary>
-    /// Creates or updates a plugin type.
+    /// Returns the plugin type of that name in the assembly, creating it when it is missing. A plugin type is
+    /// not a solution component of its own; it belongs to the solutions of its assembly (GH #2351).
     /// </summary>
     /// <param name="assemblyId">The assembly ID.</param>
     /// <param name="typeName">The type name.</param>
-    /// <param name="solutionName">Optional solution name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task<Guid> UpsertPluginTypeAsync(
         Guid assemblyId,
         string typeName,
-        string? solutionName = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>

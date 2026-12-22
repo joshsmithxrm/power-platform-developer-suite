@@ -60,7 +60,7 @@ public class PluginRegistrationServiceGuardTests
     {
         "UpsertAssemblyAsync" => svc.UpsertAssemblyAsync("asm", new byte[] { 0x00 }, null, CancellationToken.None),
         "UpsertPackageAsync" => svc.UpsertPackageAsync("pkg", new byte[] { 0x00 }, null, CancellationToken.None),
-        "UpsertPluginTypeAsync" => svc.UpsertPluginTypeAsync(Guid.NewGuid(), "TypeName", null, CancellationToken.None),
+        "UpsertPluginTypeAsync" => svc.UpsertPluginTypeAsync(Guid.NewGuid(), "TypeName", CancellationToken.None),
         "UpsertStepAsync" => svc.UpsertStepAsync(
             Guid.NewGuid(),
             "pluginType",

@@ -553,115 +553,17 @@ public class PluginRegistrationServiceTests
         Assert.Equal(messageId, result);
     }
 
-    #region GetComponentTypeAsync Exception Handling Tests
-
-    // Note: GetComponentTypeAsync is only called for entities NOT in WellKnownComponentTypes.
-    // pluginassembly (91) and sdkmessageprocessingstep (92) have well-known types.
-    // plugintype does NOT have a well-known type, so UpsertPluginTypeAsync exercises GetComponentTypeAsync.
-
+    // GH #2351: Dataverse has no solution component for a plug-in type. Adding it failed after the type was created.
     [Fact]
-    public async Task UpsertPluginTypeAsync_LogsDebugAndSucceeds_WhenGetComponentTypeThrowsFaultException()
+    public async Task UpsertPluginTypeAsync_CreatesTheTypeAndNothingElse()
     {
-        // Arrange - Create plugintype succeeds, but RetrieveEntityRequest for metadata throws FaultException
-        var assemblyId = Guid.NewGuid();
-        var expectedId = Guid.NewGuid();
-
-        // No existing plugin type
         _retrieveMultipleResult = new EntityCollection();
+        _createResult = Guid.NewGuid();
 
-        // Create succeeds
-        _createResult = expectedId;
+        Assert.Equal(_createResult, await _sut.UpsertPluginTypeAsync(Guid.NewGuid(), "MyPlugin.Plugin"));
 
-        // RetrieveEntityRequest throws FaultException (entity metadata not found)
-        _mockPooledClient
-            .Setup(s => s.ExecuteAsync(It.Is<OrganizationRequest>(r => r.RequestName == "RetrieveEntity"), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new FaultException("Entity does not exist"));
-
-        // Act - Should succeed despite the FaultException (graceful degradation)
-        var result = await _sut.UpsertPluginTypeAsync(assemblyId, "MyPlugin.Plugin", "TestSolution");
-
-        // Assert
-        Assert.Equal(expectedId, result);
-        // Verify Debug log was called (exception was caught and logged)
-        _mockLogger.Verify(
-            x => x.Log(
-                LogLevel.Debug,
-                It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Could not retrieve component type")),
-                It.IsAny<Exception>(),
-                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
-            Times.Once);
+        Assert.Empty(_executedRequests);
     }
-
-    [Fact]
-    public async Task UpsertPluginTypeAsync_LogsDebugAndSucceeds_WhenGetComponentTypeThrowsOrganizationServiceFault()
-    {
-        // Arrange - Create plugintype succeeds, but RetrieveEntityRequest throws FaultException<OrganizationServiceFault>
-        var assemblyId = Guid.NewGuid();
-        var expectedId = Guid.NewGuid();
-
-        // No existing plugin type
-        _retrieveMultipleResult = new EntityCollection();
-
-        // Create succeeds
-        _createResult = expectedId;
-
-        // RetrieveEntityRequest throws FaultException<OrganizationServiceFault>
-        var fault = new OrganizationServiceFault { Message = "Entity not found", ErrorCode = -2147220969 };
-        _mockPooledClient
-            .Setup(s => s.ExecuteAsync(It.Is<OrganizationRequest>(r => r.RequestName == "RetrieveEntity"), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new FaultException<OrganizationServiceFault>(fault, new FaultReason("Entity not found")));
-
-        // Act - Should succeed despite the FaultException (graceful degradation)
-        var result = await _sut.UpsertPluginTypeAsync(assemblyId, "MyPlugin.Plugin", "TestSolution");
-
-        // Assert
-        Assert.Equal(expectedId, result);
-        // Verify Debug log was called with error code info
-        _mockLogger.Verify(
-            x => x.Log(
-                LogLevel.Debug,
-                It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Could not retrieve component type")),
-                It.IsAny<Exception>(),
-                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
-            Times.Once);
-    }
-
-    [Fact]
-    public async Task UpsertPluginTypeAsync_SkipsSolutionAddition_WhenComponentTypeReturnsZero()
-    {
-        // Arrange - Create plugintype succeeds, metadata lookup fails (returns 0), so no solution addition
-        var assemblyId = Guid.NewGuid();
-        var expectedId = Guid.NewGuid();
-        var addSolutionComponentCalled = false;
-
-        // No existing plugin type
-        _retrieveMultipleResult = new EntityCollection();
-
-        // Create succeeds
-        _createResult = expectedId;
-
-        // RetrieveEntityRequest throws (so GetComponentTypeAsync returns 0)
-        _mockPooledClient
-            .Setup(s => s.ExecuteAsync(It.Is<OrganizationRequest>(r => r.RequestName == "RetrieveEntity"), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new FaultException("Entity does not exist"));
-
-        // Track if AddSolutionComponent is called
-        _mockPooledClient
-            .Setup(s => s.ExecuteAsync(It.Is<OrganizationRequest>(r => r.RequestName == "AddSolutionComponent"), It.IsAny<CancellationToken>()))
-            .Callback<OrganizationRequest, CancellationToken>((_, _) => addSolutionComponentCalled = true)
-            .ReturnsAsync(new OrganizationResponse());
-
-        // Act
-        var result = await _sut.UpsertPluginTypeAsync(assemblyId, "MyPlugin.Plugin", "TestSolution");
-
-        // Assert - Plugin type was created, solution addition was skipped
-        Assert.Equal(expectedId, result);
-        Assert.False(addSolutionComponentCalled, "AddSolutionComponent should not be called when componentType is 0");
-    }
-
-    #endregion
 
     #region ListAssembliesAsync Filtering Tests
 
@@ -3919,7 +3821,7 @@ public class PluginRegistrationServiceTests
         });
 
         var ex = await Assert.ThrowsAsync<PpdsException>(() =>
-            _sut.UpsertPluginTypeAsync(Guid.NewGuid(), "MyPlugin.Plugin", "TestSolution"));
+            _sut.UpsertPluginTypeAsync(Guid.NewGuid(), "MyPlugin.Plugin"));
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
         Assert.Contains(first.ToString(), ex.UserMessage);
