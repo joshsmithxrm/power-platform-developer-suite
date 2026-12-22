@@ -1231,6 +1231,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         _guard.EnsureCanMutate("plugins.assembly.upsert");
         // Refuses a name shared by several assemblies (Validation.InvalidValue) before any write.
         var existing = await GetAssemblyByNameAsync(name, cancellationToken);
+        if (!string.IsNullOrEmpty(solutionName)) await RequireUnmanagedSolutionAsync(solutionName, cancellationToken);
 
         if (existing != null)
         {
@@ -1292,6 +1293,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 $"Assembly '{existing.Name}' belongs to a plugin package and cannot be updated on its own. Update the package instead.");
 
         EnsureFileIsAssembly(content, existing.Name);
+
+        if (!string.IsNullOrEmpty(solutionName)) await RequireUnmanagedSolutionAsync(solutionName, cancellationToken);
 
         // Only the binary is sent: the record keeps its own name, isolation mode and source type.
         var entity = new PluginAssembly
@@ -2884,6 +2887,13 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
     #region Private Helpers
 
+    /// <inheritdoc />
+    public async Task RequireUnmanagedSolutionAsync(string solutionName, CancellationToken cancellationToken = default)
+    {
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        await RequireUnmanagedSolutionAsync(solutionName, client, cancellationToken);
+    }
+
     private async Task RequireUnmanagedSolutionAsync(string solutionName, IOrganizationService client, CancellationToken cancellationToken)
     {
         var query = new QueryExpression(Solution.EntityLogicalName) { ColumnSet = new ColumnSet(Solution.Fields.IsManaged) };
@@ -2893,7 +2903,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 $"Solution '{solutionName}' was not found. Give its unique name, not its display name. Nothing was written.");
         if (solution.GetAttributeValue<bool?>(Solution.Fields.IsManaged) == true)
             throw new PpdsException(ErrorCodes.Validation.InvalidValue,
-                $"Solution '{solutionName}' is managed, so a step cannot be added to it. Nothing was written.");
+                $"Solution '{solutionName}' is managed, so nothing can be added to it. Nothing was written.");
     }
 
     private async Task<Guid> CreateStepAsync(

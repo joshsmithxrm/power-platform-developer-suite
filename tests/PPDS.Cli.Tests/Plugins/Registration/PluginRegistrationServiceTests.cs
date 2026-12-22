@@ -214,6 +214,20 @@ public class PluginRegistrationServiceTests
         _mockPooledClient.Verify(s => s.CreateAsync(It.Is<Entity>(e => e.LogicalName == PluginAssembly.EntityLogicalName), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // GH #2362: the assembly was created first, and only adding it to the solution failed.
+    [Fact]
+    public async Task UpsertAssemblyAsync_WritesNothing_WhenTheSolutionDoesNotExist()
+    {
+        _retrieveMultipleResult = new EntityCollection();
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _sut.UpsertAssemblyAsync(
+            "TestAssembly", PluginPackageTestFixture.CreateAssembly("TestAssembly"), "missing"));
+
+        Assert.Equal(ErrorCodes.Solution.NotFound, error.ErrorCode);
+        Assert.Contains("'missing'", error.Message);
+        _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task UpsertAssemblyAsync_UpdatesExisting_WhenAssemblyExists()
     {
