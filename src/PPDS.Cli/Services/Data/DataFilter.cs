@@ -83,6 +83,11 @@ public static class DataFilter
                 "To delete every record of a table, use 'data truncate'.");
         }
 
+        return SqlTextThread.Run(filter, "The filter", ErrorCodes.Validation.FilterNotSupported, () => TranslateCore(entityName, filter));
+    }
+
+    private static AdmittedDataFilter TranslateCore(string entityName, string filter)
+    {
         var condition = Parse(filter);
         var values = 0;
         Admit(condition, ref values);
@@ -92,7 +97,7 @@ public static class DataFilter
                 "Split the work into several commands, or select the ids with 'query sql' and pass them with --file.");
         }
 
-        return new AdmittedDataFilter(entityName, condition, ConditionCounter.Count(condition));
+        return new AdmittedDataFilter(entityName, filter, condition, ConditionCounter.Count(condition));
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -654,9 +659,12 @@ internal sealed class ColumnBinder
 /// <summary>A filter admitted by <see cref="DataFilter.Translate"/>, not yet bound to the table's columns.</summary>
 public sealed class AdmittedDataFilter
 {
-    internal AdmittedDataFilter(string entityName, BooleanExpression condition, int conditionCount)
+    private readonly string _text;
+
+    internal AdmittedDataFilter(string entityName, string text, BooleanExpression condition, int conditionCount)
     {
         EntityName = entityName;
+        _text = text;
         Condition = condition;
         ConditionCount = conditionCount;
     }
@@ -691,11 +699,14 @@ public sealed class AdmittedDataFilter
                 "checked against their column types. Nothing was read or changed.");
         }
 
-        var element = DataFilter.Emit(Condition, new ColumnBinder(columns));
-        if (element.Name.LocalName == "condition")
-            element = new XElement("filter", new XAttribute("type", "and"), element);
-        var count = DataFilter.VerifyEveryConditionEmitted(Condition, element);
-        return new BoundDataFilter(EntityName, primaryId.ToLowerInvariant(), element, count);
+        return SqlTextThread.Run(_text, "The filter", ErrorCodes.Validation.FilterNotSupported, () =>
+        {
+            var element = DataFilter.Emit(Condition, new ColumnBinder(columns));
+            if (element.Name.LocalName == "condition")
+                element = new XElement("filter", new XAttribute("type", "and"), element);
+            var count = DataFilter.VerifyEveryConditionEmitted(Condition, element);
+            return new BoundDataFilter(EntityName, primaryId.ToLowerInvariant(), element, count);
+        });
     }
 }
 

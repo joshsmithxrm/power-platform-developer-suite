@@ -68,6 +68,12 @@ public static class FilterTranspiler
                 $"The filter for '{entityName}' is empty. Give a condition, or leave out --filter for this table to export all its records.");
         }
 
+        return SqlTextThread.Run(expression, $"The filter for '{entityName}'", ErrorCodes.Validation.InvalidValue,
+            () => TranspileCore(entityName, expression));
+    }
+
+    private static string TranspileCore(string entityName, string expression)
+    {
         var condition = Parse(entityName, expression);
         var translated = new Translator(entityName).Translate(condition, negate: false);
 
@@ -648,8 +654,13 @@ public static class FilterTranspiler
         /// <summary>Builds a filter of <paramref name="type"/>, merging child filters of the same type.</summary>
         private static XElement Group(string type, params XElement[] parts)
         {
-            var filter = new XElement("filter", new XAttribute("type", type));
-            foreach (var part in parts)
+            // A chain of ANDs or ORs has all its earlier conditions in the first part: they stay where they are, so a
+            // long chain is not copied once per condition.
+            var first = parts[0];
+            var filter = first.Name == "filter" && (string?)first.Attribute("type") == type
+                ? first
+                : new XElement("filter", new XAttribute("type", type), first);
+            foreach (var part in parts.Skip(1))
             {
                 if (part.Name == "filter" && (string?)part.Attribute("type") == type)
                     filter.Add(part.Elements());

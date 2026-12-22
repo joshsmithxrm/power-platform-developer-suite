@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Query.Parsing;
 using PPDS.Dataverse.Sql.Intellisense;
 
 namespace PPDS.Cli.Services.Query.Intellisense;
@@ -63,6 +65,16 @@ public static class SqlCursorContext
         // Clamp cursor offset
         cursorOffset = Math.Min(cursorOffset, sql.Length);
 
+        if (SqlTextThread.WhyNotRead(sql) != null)
+        {
+            return new SqlCursorContextResult { Kind = SqlCompletionContextKind.None };
+        }
+
+        return SqlTextThread.Run(sql, "The SQL text", ErrorCodes.Query.CompletionFailed, () => AnalyzeCore(sql, cursorOffset));
+    }
+
+    private static SqlCursorContextResult AnalyzeCore(string sql, int cursorOffset)
+    {
         // Try AST-based analysis first
         try
         {

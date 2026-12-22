@@ -14,15 +14,6 @@ namespace PPDS.Cli.Services.Query;
 /// </remarks>
 internal sealed class NativeSqlStatement
 {
-    /// <summary>
-    /// The longest text that is parsed. The parser calls itself once per level of nesting, and a stack overflow ends
-    /// the process, so the text is bounded and parsed on a thread whose stack fits it: at most 2,640 bytes of stack
-    /// for one token, the worst case measured for #1952, and at least one character for a token.
-    /// </summary>
-    internal const int MaxLength = 200_000;
-
-    private const int ParserStackBytes = 640 * 1024 * 1024;
-
     private readonly string _sql;
     private readonly SelectStatement _select;
 
@@ -50,11 +41,12 @@ internal sealed class NativeSqlStatement
     /// The text does not parse (<see cref="ErrorCodes.Query.ParseError"/>), or is not one SELECT
     /// (<see cref="ErrorCodes.Query.TdsIncompatible"/>).
     /// </exception>
-    internal static async Task<NativeSqlStatement> ReadAsync(string sql)
-    {
-        CheckLength(sql);
+    internal static NativeSqlStatement Read(string sql)
+        => SqlTextThread.Run(sql, "The SQL text", ErrorCodes.Query.TdsIncompatible, () => ReadCore(sql));
 
-        var fragment = await ParseAsync(sql).ConfigureAwait(false);
+    private static NativeSqlStatement ReadCore(string sql)
+    {
+        var fragment = Parse(sql);
 
         var statements = fragment is TSqlScript script
             ? script.Batches.SelectMany(batch => batch.Statements).ToList()
@@ -244,15 +236,7 @@ internal sealed class NativeSqlStatement
 
     private static PpdsException Refuse(string message) => new(ErrorCodes.Query.TdsIncompatible, message);
 
-    private static void CheckLength(string sql)
-    {
-        if (sql.Length > MaxLength)
-        {
-            throw Refuse($"The SQL text is too long ({sql.Length:N0} characters; the limit is {MaxLength:N0}).");
-        }
-    }
-
-    private static Task<TSqlFragment> ParseAsync(string sql) => OnParserThreadAsync(() =>
+    private static TSqlFragment Parse(string sql)
     {
         try
         {
@@ -263,31 +247,5 @@ internal sealed class NativeSqlStatement
         {
             throw new PpdsException(ErrorCodes.Query.ParseError, ex.Message, ex);
         }
-    });
-
-    private static Task<T> OnParserThreadAsync<T>(Func<T> read)
-    {
-        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        var thread = new Thread(
-            () =>
-            {
-                try
-                {
-                    completion.SetResult(read());
-                }
-                catch (Exception ex)
-                {
-                    completion.SetException(ex);
-                }
-            },
-            ParserStackBytes)
-        {
-            IsBackground = true,
-            Name = "PPDS SQL parser"
-        };
-        thread.Start();
-
-        return completion.Task;
     }
 }
