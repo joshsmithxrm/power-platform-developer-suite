@@ -111,7 +111,7 @@ public partial class DataverseMetadataAuthoringService
     /// <summary>
     /// Reads the cascade settings Dataverse stored for a created relationship. It can store another value than the one
     /// sent: Merge is always Cascade when rows of the referenced table can be merged (#1942). A setting the caller gave
-    /// that was not stored is <c>WRITE_NOT_CONFIRMED</c>.
+    /// that was not stored is <c>MetadataAuthoring.WriteNotConfirmed</c>.
     /// </summary>
     private async Task<Dictionary<string, CascadeBehavior>> ConfirmCascadeAsync(
         string schemaName, IReadOnlyDictionary<string, CascadeBehavior> given, CancellationToken ct)
@@ -148,10 +148,10 @@ public partial class DataverseMetadataAuthoringService
     /// <summary>
     /// Confirms an option write (global option, local option, status reason or state value) with one as-if-published
     /// read: the base-language label and description when sent, and the colour when sent. Sends nothing when none was sent.
-    /// Every failure from here on is <c>WRITE_NOT_CONFIRMED</c> naming what was committed and, when publication was
+    /// Every failure from here on is <c>MetadataAuthoring.WriteNotConfirmed</c> naming what was committed and, when publication was
     /// requested, that it was not attempted; the original failure is the inner exception. A value Dataverse accepted but did
     /// not store can therefore never be reported as applied (#1234), and a caller can tell "written but not confirmed" from
-    /// <c>SDK_OPERATION_FAILED</c> (the request itself failed). When the read failed because the sign-in expired,
+    /// <c>MetadataAuthoring.SdkOperationFailed</c> (the request itself failed). When the read failed because the sign-in expired,
     /// <c>Context["requiresReauthentication"]</c> is true. The colour rides on the write as the message's <c>Color</c>
     /// parameter (see <see cref="WithColor"/>; docs/design/metadata-changes.md, "Check what was stored").
     /// </summary>
@@ -216,7 +216,7 @@ public partial class DataverseMetadataAuthoringService
         OperationCanceledException => "the read was cancelled",
         // #1759: a PpdsNotFoundException here (the choice vanished between the write and the read-back) is quoted as
         // "Global choice 'x' not found". That is accurate, and the prefix already says the write was sent but not
-        // confirmed (WRITE_NOT_CONFIRMED, exit 2), which is the right classification for a committed write.
+        // confirmed (MetadataAuthoring.WriteNotConfirmed, exit 2), which is the right classification for a committed write.
         PpdsException or MetadataValidationException => ex.Message.TrimEnd('.'),
         _ => "the read failed"
     };

@@ -116,10 +116,10 @@ public class UsersCommandAmbiguityTests
         Assert.Equal(ExitCodes.PartialSuccess, exit);
         generator.Verify(g => g.WriteAsync(result, "/out/users.xml", It.IsAny<CancellationToken>()), Times.Once);
         var root = JsonDocument.Parse(stdout).RootElement;
-        Assert.Equal(1, root.GetProperty("matchedCount").GetInt32());
-        Assert.Equal(1, root.GetProperty("unmappedCount").GetInt32());
-        Assert.Equal(1, root.GetProperty("ambiguousCount").GetInt32());
-        var ambiguous = Assert.Single(root.GetProperty("ambiguousUsers").EnumerateArray());
+        Assert.Equal(1, root.GetProperty("data").GetProperty("matchedCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("data").GetProperty("unmappedCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("data").GetProperty("ambiguousCount").GetInt32());
+        var ambiguous = Assert.Single(root.GetProperty("data").GetProperty("ambiguousUsers").EnumerateArray());
         Assert.Equal(Source.SystemUserId, ambiguous.GetProperty("id").GetGuid());
         Assert.Equal("DomainName", ambiguous.GetProperty("matchedBy").GetString());
         var candidates = ambiguous.GetProperty("candidates").EnumerateArray().ToList();
@@ -156,8 +156,8 @@ public class UsersCommandAmbiguityTests
         Assert.DoesNotContain("Ambiguous", stderr);
         Assert.Equal(ExitCodes.Success, jsonExit);
         var root = JsonDocument.Parse(jsonOut).RootElement;
-        Assert.Equal(0, root.GetProperty("ambiguousCount").GetInt32());
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("error").ValueKind);
+        Assert.Equal(0, root.GetProperty("data").GetProperty("ambiguousCount").GetInt32());
+        Assert.False(root.TryGetProperty("error", out _));
     }
 
     [Fact]

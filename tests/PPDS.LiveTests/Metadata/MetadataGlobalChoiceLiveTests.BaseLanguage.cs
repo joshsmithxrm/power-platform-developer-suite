@@ -276,7 +276,7 @@ public sealed partial class MetadataGlobalChoiceLiveTests
         // Authoring service: every path whose target is the choice reports PpdsNotFoundException (#1759, AC-133/AC-134)
         // with the original fault kept as the cause, so a caller can still read its code. The delete preview and the exact-name
         // service delete read the choice by name, so they report it too, and nothing is deleted.
-        // `column create` / `attribute create` with an unknown choice are not covered: they report OPTION_NOT_FOUND, exit 8 (AC-79).
+        // `column create` / `attribute create` with an unknown choice are not covered: they report MetadataAuthoring.OptionNotFound, exit 8 (AC-79).
         foreach (var (operation, call) in new (string, Func<Task>)[]
         {
             ("optionset update", () => service.UpdateGlobalChoiceAsync(new UpdateGlobalChoiceRequest { SolutionUniqueName = Solution, Name = missing, DisplayName = "Never" })),

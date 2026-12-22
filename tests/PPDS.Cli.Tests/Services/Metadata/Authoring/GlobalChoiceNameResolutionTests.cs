@@ -407,7 +407,7 @@ public sealed class GlobalChoiceNameResolutionTests
         }
         else
         {
-            // #1759: the exact name is absent (the server looks names up case-sensitively): not found, not SDK_OPERATION_FAILED.
+            // #1759: the exact name is absent (the server looks names up case-sensitively): not found, not MetadataAuthoring.SdkOperationFailed.
             Assert.Equal(ErrorCodes.Operation.NotFound, Assert.IsType<PpdsNotFoundException>(ex).ErrorCode);
             Assert.DoesNotContain(f.Requests, r => r is DeleteOptionSetRequest);
         }

@@ -158,7 +158,7 @@ public class AnalyzeCommandDeferredFieldsTests : IDisposable
     private static List<string> ReadJsonDeferred(string stdout)
     {
         using var doc = JsonDocument.Parse(stdout);
-        var deferred = doc.RootElement.GetProperty("deferredFields");
+        var deferred = doc.RootElement.GetProperty("data").GetProperty("deferredFields");
         return Sorted(deferred.EnumerateObject()
             .SelectMany(p => p.Value.EnumerateArray().Select(f => $"{p.Name}.{f.GetString()}")));
     }

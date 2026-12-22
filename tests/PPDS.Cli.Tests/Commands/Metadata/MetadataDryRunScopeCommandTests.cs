@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Metadata;
 using PPDS.Cli.Infrastructure;
@@ -164,7 +165,7 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
             if (json)
             {
                 using var doc = JsonDocument.Parse(stdout.ToString()); var root = doc.RootElement;
-                Assert.True(root.GetProperty("success").GetBoolean()); Assert.Equal("1.0", root.GetProperty("version").GetString());
+                Assert.True(root.GetProperty("success").GetBoolean()); Assert.Equal(JsonOutputWriter.SchemaVersion, root.GetProperty("version").GetString());
                 var data = root.GetProperty("data"); Assert.Equal(JsonValueKind.Object, data.ValueKind);
                 var preview = root.TryGetProperty("metadata", out var meta) ? meta.GetProperty("preview") : data.GetProperty("preview");
                 Assert.Equal(scope, preview.GetProperty("validationScope").GetString());

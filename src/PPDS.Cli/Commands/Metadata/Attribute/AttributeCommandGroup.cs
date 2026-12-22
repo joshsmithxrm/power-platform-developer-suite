@@ -233,7 +233,7 @@ public static class AttributeCommandGroup
             if (hasGlobal && hasLocal)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--choice attaches an existing global option set and cannot be combined with --option/--options/--options-file (which define a local option set)."));
                 return ExitCodes.ValidationError;
             }
@@ -249,7 +249,7 @@ public static class AttributeCommandGroup
             }
             catch (Exception ex)
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", ex.Message));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, ex.Message));
                 return ExitCodes.ValidationError;
             }
 
@@ -851,7 +851,7 @@ public static class AttributeCommandGroup
                 else
                 {
                     writer.WriteError(StructuredError.Create(
-                        "CONFIRMATION_REQUIRED",
+                        ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }
@@ -951,16 +951,16 @@ public static class AttributeCommandGroup
 
             string label; int? value; string? color;
             try { (label, value, color) = ParseOptionSpecNullable(spec); }
-            catch (Exception ex) { writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", ex.Message)); return ExitCodes.ValidationError; }
+            catch (Exception ex) { writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, ex.Message)); return ExitCodes.ValidationError; }
 
             if (string.IsNullOrWhiteSpace(label))
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", "--option requires a non-empty label."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--option requires a non-empty label."));
                 return ExitCodes.ValidationError;
             }
             if (!value.HasValue && string.IsNullOrWhiteSpace(solution))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Provide an explicit value (Label:Value) or --solution to derive the option value."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Provide an explicit value (Label:Value) or --solution to derive the option value."));
                 return ExitCodes.ValidationError;
             }
 
@@ -1057,18 +1057,18 @@ public static class AttributeCommandGroup
 
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Exactly one of --value or --label is required to identify the option."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
                 return ExitCodes.ValidationError;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", "--value and --label are mutually exclusive."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
                 return ExitCodes.ValidationError;
             }
 
             if (newLabel == null && string.IsNullOrEmpty(color))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Nothing to update: provide --new-label or --color."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Nothing to update: provide --new-label or --color."));
                 return ExitCodes.ValidationError;
             }
 
@@ -1170,12 +1170,12 @@ public static class AttributeCommandGroup
 
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Exactly one of --value or --label is required to identify the option."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
                 return ExitCodes.ValidationError;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", "--value and --label are mutually exclusive."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
                 return ExitCodes.ValidationError;
             }
 
@@ -1198,7 +1198,7 @@ public static class AttributeCommandGroup
                 }
                 else
                 {
-                    writer.WriteError(StructuredError.Create("CONFIRMATION_REQUIRED", "Use --force to skip confirmation in non-interactive mode"));
+                    writer.WriteError(StructuredError.Create(ErrorCodes.Operation.ConfirmationRequired, "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }
             }

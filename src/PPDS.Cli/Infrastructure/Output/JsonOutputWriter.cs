@@ -16,10 +16,11 @@ namespace PPDS.Cli.Infrastructure.Output;
 public sealed class JsonOutputWriter : IOutputWriter
 {
     /// <summary>
-    /// Current JSON output schema version.
-    /// Increment when making breaking changes to output format.
+    /// The version of the JSON output of all commands. It goes up when a field is removed or changes its type, which only a
+    /// major release of the CLI does, and not when a field is added (docs/VERSIONING.md, rule 3.9). 2.0 brought the
+    /// commands that wrote JSON without the envelope into it (#1711).
     /// </summary>
-    public const string SchemaVersion = "1.0";
+    public const string SchemaVersion = "2.0";
 
     private readonly TextWriter _writer;
     private readonly JsonSerializerOptions _jsonOptions;
@@ -67,7 +68,7 @@ public sealed class JsonOutputWriter : IOutputWriter
     public void WriteSuccess<T>(T data)
         => WriteSuccess(data, metadata: null);
 
-    // Additive command metadata preserves the existing version-1 data contract.
+    // Additive command metadata preserves the existing data contract.
     internal void WriteSuccess<T>(T data, object? metadata)
         => WriteData(data, metadata, success: true);
 

@@ -6,58 +6,58 @@ namespace PPDS.Dataverse.Metadata.Authoring;
 public static class MetadataErrorCodes
 {
     /// <summary>Schema name is invalid (must start with letter, alphanumeric + underscore only).</summary>
-    public const string InvalidSchemaName = "INVALID_SCHEMA_NAME";
+    public const string InvalidSchemaName = "MetadataAuthoring.InvalidSchemaName";
 
     /// <summary>Schema name does not start with the expected publisher prefix.</summary>
-    public const string InvalidPrefix = "INVALID_PREFIX";
+    public const string InvalidPrefix = "MetadataAuthoring.InvalidPrefix";
 
     /// <summary>A required field is missing or empty.</summary>
-    public const string MissingRequiredField = "MISSING_REQUIRED_FIELD";
+    public const string MissingRequiredField = "Validation.RequiredField";
 
     /// <summary>A numeric or length constraint is invalid (e.g., MaxLength &lt; 1).</summary>
-    public const string InvalidConstraint = "INVALID_CONSTRAINT";
+    public const string InvalidConstraint = "Validation.InvalidValue";
 
     /// <summary>Key attribute count is outside the allowed range (1-16).</summary>
-    public const string InvalidKeyAttributeCount = "INVALID_KEY_ATTRIBUTE_COUNT";
+    public const string InvalidKeyAttributeCount = "MetadataAuthoring.InvalidKeyAttributeCount";
 
     /// <summary>Duplicate option values detected within a single option set.</summary>
-    public const string DuplicateOptionValue = "DUPLICATE_OPTION_VALUE";
+    public const string DuplicateOptionValue = "MetadataAuthoring.DuplicateOptionValue";
 
     /// <summary>The referenced entity was not found.</summary>
-    public const string EntityNotFound = "ENTITY_NOT_FOUND";
+    public const string EntityNotFound = "MetadataAuthoring.EntityNotFound";
 
     /// <summary>Lookup columns must be created via a relationship, not directly.</summary>
-    public const string UseRelationshipForLookup = "USE_RELATIONSHIP_FOR_LOOKUP";
+    public const string UseRelationshipForLookup = "MetadataAuthoring.UseRelationshipForLookup";
 
     /// <summary>The maximum number of alternate keys per entity has been reached.</summary>
-    public const string KeyLimitExceeded = "KEY_LIMIT_EXCEEDED";
+    public const string KeyLimitExceeded = "MetadataAuthoring.KeyLimitExceeded";
 
     /// <summary>One or more key attributes are invalid for alternate key use.</summary>
-    public const string InvalidKeyAttribute = "INVALID_KEY_ATTRIBUTE";
+    public const string InvalidKeyAttribute = "MetadataAuthoring.InvalidKeyAttribute";
 
     /// <summary>A component with the same schema name already exists.</summary>
-    public const string DuplicateSchemaName = "DUPLICATE_SCHEMA_NAME";
+    public const string DuplicateSchemaName = "MetadataAuthoring.DuplicateSchemaName";
 
     /// <summary>Cannot delete a managed component.</summary>
-    public const string CannotDeleteManaged = "CANNOT_DELETE_MANAGED";
+    public const string CannotDeleteManaged = "MetadataAuthoring.CannotDeleteManaged";
 
     /// <summary>Deletion is blocked by existing dependencies.</summary>
-    public const string DependencyConflict = "DEPENDENCY_CONFLICT";
+    public const string DependencyConflict = "MetadataAuthoring.DependencyConflict";
 
     /// <summary>The targeted status reason or local option was not found by value or label.</summary>
-    public const string OptionNotFound = "OPTION_NOT_FOUND";
+    public const string OptionNotFound = "MetadataAuthoring.OptionNotFound";
 
     /// <summary>
     /// A Dataverse SDK request failed with an unexpected error. This makes no statement about whether a write was
     /// applied: for a write that was sent and not answered the message says the outcome is unknown and how to check it.
     /// </summary>
-    public const string SdkOperationFailed = "SDK_OPERATION_FAILED";
+    public const string SdkOperationFailed = "MetadataAuthoring.SdkOperationFailed";
 
     /// <summary>
     /// The write request returned success, but a follow-up confirmation (for example the stored option colour) failed
     /// or disagreed. The message states what was written and that publication was not attempted when it was requested.
     /// </summary>
-    public const string WriteNotConfirmed = "WRITE_NOT_CONFIRMED";
+    public const string WriteNotConfirmed = "MetadataAuthoring.WriteNotConfirmed";
 
     /// <summary>
     /// The write was committed (and its labels confirmed, when labels were sent), but the publication requested with it
@@ -65,5 +65,5 @@ public static class MetadataErrorCodes
     /// when the cancellation came first. The message states what was written, which of the two applies, and the publish
     /// command that completes it.
     /// </summary>
-    public const string PublishNotCompleted = "PUBLISH_NOT_COMPLETED";
+    public const string PublishNotCompleted = "MetadataAuthoring.PublishNotCompleted";
 }

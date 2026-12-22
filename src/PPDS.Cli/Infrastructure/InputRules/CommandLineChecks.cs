@@ -25,6 +25,15 @@ internal static partial class CommandLineChecks
         "--environment", "--source-env", "--target-env", "--profile", "--source-profile", "--target-profile"
     };
 
+    /// <summary>
+    /// The options whose value is a secret. Text that may be such a value is not repeated in a message: what stands directly
+    /// behind the option without a space, and what is left over behind its value (a password with a space, without quotes).
+    /// </summary>
+    internal static readonly IReadOnlySet<string> SecretOptions = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "--password", "--clientSecret", "--certificatePassword", "--auth-value", "--sas-key", "--secure-config"
+    };
+
     // One or more dashes (also the typographic ones a word processor puts in their place), then a name without spaces,
     // then the end or a value after '=' or ':'. "-- a comment" and "- text" are not options.
     [GeneratedRegex(@"\A(?<name>[-\u2010-\u2015\u2212]+[^\s=:\-\u2010-\u2015\u2212][^\s=:]*)(?:[=:].*)?\z", RegexOptions.Singleline)]
@@ -112,6 +121,11 @@ internal static partial class CommandLineChecks
 
         var leftOver = parseResult.UnmatchedTokens.ToHashSet(StringComparer.Ordinal);
         var own = OwnOptions(command).SelectMany(option => option.Aliases.Append(option.Name)).ToHashSet(StringComparer.Ordinal);
+        var secret = OwnOptions(command).Where(option => SecretOptions.Contains(option.Name)).SelectMany(option => option.Aliases.Append(option.Name))
+            .Concat(OldSpellings.ShortNamesOf(command, SecretOptions)).ToHashSet(StringComparer.Ordinal);
+        // The secret option that was typed last, and what was left over behind it.
+        string? lastSecret = null;
+        var behindSecret = new HashSet<string>(StringComparer.Ordinal);
         var problems = new List<string>();
         var before = new HashSet<string>(StringComparer.Ordinal);
         var after = new HashSet<string>(StringComparer.Ordinal);
@@ -123,6 +137,27 @@ internal static partial class CommandLineChecks
         {
             var mayBeValue = awaitingValue;
             awaitingValue = false;
+            if (token.Type == TokenType.Option)
+            {
+                lastSecret = secret.Contains(token.Value) ? token.Value : null;
+            }
+            else if (token.Type == TokenType.Argument && token.Value.StartsWith("--", StringComparison.Ordinal) && OptionName(token.Value) is not null &&
+                leftOver.Contains(token.Value))
+            {
+                // More likely a misspelled option than a part of the secret, so it is named below. What follows it is not.
+                lastSecret = null;
+            }
+            else if (lastSecret is not null && token.Type == TokenType.Argument && !literals.Contains(token) && leftOver.Contains(token.Value))
+            {
+                if (behindSecret.Count == 0)
+                {
+                    problems.Add($"The text behind the value of '{lastSecret}' is not an option of this command. It is not shown, because it may be part of a secret. Put quotes around a value with spaces");
+                }
+
+                behindSecret.Add(token.Value);
+                continue;
+            }
+
             // Never the text after '=': it may be a secret typed after a misspelled option.
             if (OptionName(token.Value) is { } name)
             {
@@ -140,7 +175,12 @@ internal static partial class CommandLineChecks
                     // option is then reported on the next run, which is better than showing a secret.
                     awaitingValue = token.Value.Length <= name.Length + 1;
                     // A secret can start with a dash, so what follows an unknown option is not named.
-                    if (!unknownCommand && !mayBeValue)
+                    if (!unknownCommand && !mayBeValue && Joined(secret, token.Value) is { } option)
+                    {
+                        problems.Add($"The text directly behind '{option}' is not shown, because it may be a secret. Put a space or '=' between an option and its value");
+                        if (OldSpellings.Refusal(command, option) is { } moved) problems.Add(moved);
+                    }
+                    else if (!unknownCommand && !mayBeValue)
                     {
                         problems.Add(OldSpellings.Refusal(command, name) ??
                             $"{OptionValueRules.Quote(name)} is not an option of this command" + Closest(name, OwnOptions(command)) +
@@ -163,8 +203,14 @@ internal static partial class CommandLineChecks
         }
 
         after.IntersectWith(leftOver);
-        return new UnknownOptions(problems, found ? after : new HashSet<string>(), IsOldCommand: false);
+        behindSecret.UnionWith(found ? after : []);
+        return new UnknownOptions(problems, behindSecret, IsOldCommand: false);
     }
+
+    /// <summary>The secret option that <paramref name="text"/> starts with when its value follows without a space.</summary>
+    private static string? Joined(IEnumerable<string> secret, string text) =>
+        secret.Where(name => text.Length > name.Length && text[name.Length] is not ('=' or ':') && text.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            .MaxBy(name => name.Length);
 
     /// <summary>The options the command takes, also those it inherits.</summary>
     private static IEnumerable<Option> OwnOptions(CommandResult command)

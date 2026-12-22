@@ -300,7 +300,7 @@ public static class ErrorCodes
     }
 
     /// <summary>
-    /// Data migration errors (<c>ppds data</c> export, import and copy).
+    /// Errors of the <c>ppds data</c> commands.
     /// </summary>
     public static class Data
     {
@@ -309,6 +309,33 @@ public static class ErrorCodes
         /// written. No output file was written, and a file already at the output path was left unchanged.
         /// </summary>
         public const string ExportFailed = "Data.ExportFailed";
+
+        /// <summary>The input file holds no records.</summary>
+        public const string NoRecords = "Data.NoRecords";
+
+        /// <summary>More records are affected than the limit the user gave allows. Nothing was written.</summary>
+        public const string LimitExceeded = "Data.LimitExceeded";
+
+        /// <summary>Columns of a CSV file could not be matched to columns of the table.</summary>
+        public const string MappingIncomplete = "Data.MappingIncomplete";
+
+        /// <summary>The mapping file does not say what to do with every column of the CSV file.</summary>
+        public const string MappingInvalid = "Data.MappingInvalid";
+
+        /// <summary>The mapping file has a format version this CLI cannot read.</summary>
+        public const string MappingVersionNotSupported = "Data.MappingVersionNotSupported";
+
+        /// <summary>A lookup value of a row matches no record.</summary>
+        public const string LookupNotResolved = "Data.LookupNotResolved";
+
+        /// <summary>A lookup value of a row matches several records.</summary>
+        public const string LookupDuplicate = "Data.LookupDuplicate";
+
+        /// <summary>Dataverse did not answer for the write of a row. Check the target before writing it again.</summary>
+        public const string WriteUnconfirmed = "Data.WriteUnconfirmed";
+
+        /// <summary>Dataverse refused a row.</summary>
+        public const string RowRefused = "Data.RowRefused";
     }
 
     /// <summary>
@@ -588,6 +615,62 @@ public static class ErrorCodes
 
         /// <summary>A --label selector matched more than one option; the target is ambiguous and must be disambiguated with --value.</summary>
         public const string AmbiguousOptionLabel = "MetadataAuthoring.AmbiguousOptionLabel";
+
+        /// <summary>Schema name is invalid (must start with letter, alphanumeric + underscore only).</summary>
+        public const string InvalidSchemaName = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidSchemaName;
+
+        /// <summary>Schema name does not start with the expected publisher prefix.</summary>
+        public const string InvalidPrefix = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidPrefix;
+
+        /// <summary>Key attribute count is outside the allowed range (1-16).</summary>
+        public const string InvalidKeyAttributeCount = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidKeyAttributeCount;
+
+        /// <summary>Duplicate option values detected within a single option set.</summary>
+        public const string DuplicateOptionValue = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DuplicateOptionValue;
+
+        /// <summary>The referenced entity was not found.</summary>
+        public const string EntityNotFound = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.EntityNotFound;
+
+        /// <summary>Lookup columns must be created via a relationship, not directly.</summary>
+        public const string UseRelationshipForLookup = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.UseRelationshipForLookup;
+
+        /// <summary>The maximum number of alternate keys per entity has been reached.</summary>
+        public const string KeyLimitExceeded = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.KeyLimitExceeded;
+
+        /// <summary>One or more key attributes are invalid for alternate key use.</summary>
+        public const string InvalidKeyAttribute = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidKeyAttribute;
+
+        /// <summary>A component with the same schema name already exists.</summary>
+        public const string DuplicateSchemaName = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DuplicateSchemaName;
+
+        /// <summary>Cannot delete a managed component.</summary>
+        public const string CannotDeleteManaged = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.CannotDeleteManaged;
+
+        /// <summary>Deletion is blocked by existing dependencies.</summary>
+        public const string DependencyConflict = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DependencyConflict;
+
+        /// <summary>The targeted status reason or local option was not found by value or label.</summary>
+        public const string OptionNotFound = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.OptionNotFound;
+
+        /// <summary>
+        /// A Dataverse SDK request failed with an unexpected error. This makes no statement about whether a write was
+        /// applied: for a write that was sent and not answered the message says the outcome is unknown and how to check it.
+        /// </summary>
+        public const string SdkOperationFailed = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.SdkOperationFailed;
+
+        /// <summary>
+        /// The write request returned success, but a follow-up confirmation (for example the stored option colour) failed
+        /// or disagreed. The message states what was written and that publication was not attempted when it was requested.
+        /// </summary>
+        public const string WriteNotConfirmed = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.WriteNotConfirmed;
+
+        /// <summary>
+        /// The write was committed (and its labels confirmed, when labels were sent), but the publication requested with it
+        /// was cancelled: whether it was published is unknown when the publish request had been sent, and it is not published
+        /// when the cancellation came first. The message states what was written, which of the two applies, and the publish
+        /// command that completes it.
+        /// </summary>
+        public const string PublishNotCompleted = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.PublishNotCompleted;
     }
 
     /// <summary>

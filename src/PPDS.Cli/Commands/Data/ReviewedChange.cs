@@ -1,9 +1,9 @@
 using System.CommandLine;
 using System.Globalization;
-using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Data;
 using PPDS.Cli.Services.Environment;
 
@@ -74,17 +74,16 @@ internal static class ReviewedChange
     }
 
     /// <summary>Reports the refusal with every record that differs, and returns the exit code.</summary>
-    internal static int WriteRefusal(RecordsChangedException ex, bool json, bool debug, JsonSerializerOptions options)
+    internal static int WriteRefusal(RecordsChangedException ex, bool json, bool debug)
     {
         var error = ExceptionMapper.Map(ex, debug: debug);
         if (json)
         {
-            Console.WriteLine(JsonSerializer.Serialize(new
+            new JsonOutputWriter(debugMode: debug).WriteResult(new CommandResult<object>
             {
-                success = false,
-                error,
-                changedRecords = ex.Records.Select(r => new { recordId = r.Id, r.Name, r.Found })
-            }, options));
+                Data = new { changedRecords = ex.Records.Select(r => new { recordId = r.Id, r.Name, r.Found }) },
+                Error = error
+            });
             return ExceptionMapper.ToExitCode(ex);
         }
 

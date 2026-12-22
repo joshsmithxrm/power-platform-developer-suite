@@ -120,9 +120,13 @@ public static class ExportCommand
                     writer.WriteSuccess(output);
                 }
             }
+            else if (globalOptions.IsJsonMode)
+            {
+                writer.WriteSuccess(deploymentSettings);
+            }
             else
             {
-                // Output to stdout
+                // The content of a deployment settings file, to redirect into one
                 Console.WriteLine(json);
             }
 

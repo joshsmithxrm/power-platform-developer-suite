@@ -50,10 +50,12 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         _shakedown = new ActiveFakeShakedownGuard();
         var fake = Fake(1);
 
-        var (exit, stdout, stderr) = await RunAsync(fake, 1, json: true, CancellationToken.None);
+        var (exit, stdout, _) = await RunAsync(fake, 1, json: true, CancellationToken.None);
 
         Assert.NotEqual(ExitCodes.Success, exit);
-        Assert.Contains("'data.load' refused: shakedown session is active", stdout + stderr);
+        using var output = JsonDocument.Parse(stdout);
+        Assert.False(output.RootElement.GetProperty("success").GetBoolean());
+        Assert.Contains("'data.load' refused: shakedown session is active", output.RootElement.GetProperty("error").GetProperty("message").GetString());
         Assert.Empty(fake.DescribeWriteRequests());
     }
 
@@ -72,7 +74,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         if (json)
         {
             using var output = JsonDocument.Parse(previewOut);
-            Assert.True(output.RootElement.GetProperty("environment").GetProperty("needsConfirmation").GetBoolean());
+            Assert.True(output.RootElement.GetProperty("data").GetProperty("environment").GetProperty("needsConfirmation").GetBoolean());
         }
         else
         {
@@ -103,20 +105,20 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         using var output = JsonDocument.Parse(stdout);
         var root = output.RootElement;
         Assert.False(root.GetProperty("success").GetBoolean());
-        Assert.False(root.GetProperty("cancelled").GetBoolean());
-        Assert.Equal(2, root.GetProperty("successCount").GetInt32());
-        Assert.Equal(0, root.GetProperty("failureCount").GetInt32());
-        Assert.Equal(2, root.GetProperty("unconfirmedCount").GetInt32());
-        Assert.Equal(0, root.GetProperty("notAttemptedCount").GetInt32());
-        Assert.Equal(4, root.GetProperty("successCount").GetInt32() + root.GetProperty("failureCount").GetInt32()
-            + root.GetProperty("notAttemptedCount").GetInt32() + root.GetProperty("unconfirmedCount").GetInt32());
-        var errors = root.GetProperty("errors");
+        Assert.False(root.GetProperty("data").GetProperty("cancelled").GetBoolean());
+        Assert.Equal(2, root.GetProperty("data").GetProperty("successCount").GetInt32());
+        Assert.Equal(0, root.GetProperty("data").GetProperty("failureCount").GetInt32());
+        Assert.Equal(2, root.GetProperty("data").GetProperty("unconfirmedCount").GetInt32());
+        Assert.Equal(0, root.GetProperty("data").GetProperty("notAttemptedCount").GetInt32());
+        Assert.Equal(4, root.GetProperty("data").GetProperty("successCount").GetInt32() + root.GetProperty("data").GetProperty("failureCount").GetInt32()
+            + root.GetProperty("data").GetProperty("notAttemptedCount").GetInt32() + root.GetProperty("data").GetProperty("unconfirmedCount").GetInt32());
+        var errors = root.GetProperty("data").GetProperty("errors");
         Assert.Equal(2, errors.GetArrayLength());
         Assert.Equal(3, errors[0].GetProperty("rowNumber").GetInt32());
         Assert.All(errors.EnumerateArray(), e =>
         {
             Assert.True(e.GetProperty("isUnconfirmed").GetBoolean());
-            Assert.Equal("UNCONFIRMED_WRITE", e.GetProperty("errorCode").GetString());
+            Assert.Equal(ErrorCodes.Data.WriteUnconfirmed, e.GetProperty("errorCode").GetString());
         });
     }
 
@@ -146,7 +148,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         Assert.Equal(ExitCodes.Success, exit);
         using var output = JsonDocument.Parse(stdout);
         Assert.True(output.RootElement.GetProperty("success").GetBoolean());
-        Assert.Equal(0, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
+        Assert.Equal(0, output.RootElement.GetProperty("data").GetProperty("notAttemptedCount").GetInt32());
     }
 
     [Theory]
@@ -176,9 +178,9 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
             using var output = JsonDocument.Parse(stdout);
             var root = output.RootElement;
             Assert.False(root.GetProperty("success").GetBoolean());
-            Assert.True(root.GetProperty("cancelled").GetBoolean());
-            Assert.Equal(2, root.GetProperty("successCount").GetInt32());
-            Assert.Equal(2, root.GetProperty("unconfirmedCount").GetInt32());
+            Assert.True(root.GetProperty("data").GetProperty("cancelled").GetBoolean());
+            Assert.Equal(2, root.GetProperty("data").GetProperty("successCount").GetInt32());
+            Assert.Equal(2, root.GetProperty("data").GetProperty("unconfirmedCount").GetInt32());
         }
         else
         {
@@ -206,9 +208,9 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         {
             using var output = JsonDocument.Parse(stdout);
             var root = output.RootElement;
-            Assert.True(root.GetProperty("cancelled").GetBoolean());
+            Assert.True(root.GetProperty("data").GetProperty("cancelled").GetBoolean());
             Assert.Equal([2, 0, 4, 4], new[] { "successCount", "failureCount", "unconfirmedCount", "notAttemptedCount" }
-                .Select(name => root.GetProperty(name).GetInt32()));
+                .Select(name => root.GetProperty("data").GetProperty(name).GetInt32()));
         }
         else
         {
@@ -254,7 +256,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         Assert.Equal(standardTable, stderr.Contains("Nothing in such a batch was written."));
         Assert.Equal(!standardTable, stderr.Contains("A part of such a batch may have been written"));
         using var output = JsonDocument.Parse(stdout);
-        var errors = output.RootElement.GetProperty("errors").EnumerateArray().ToList();
+        var errors = output.RootElement.GetProperty("data").GetProperty("errors").EnumerateArray().ToList();
         Assert.Equal([3, 4], errors.Select(e => e.GetProperty("rowNumber").GetInt32()));
         Assert.All(errors, e =>
         {
@@ -274,9 +276,9 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         var (_, stdout, _) = await RunAsync(fake, 1, json: true, CancellationToken.None, "--continue-on-error");
 
         using var output = JsonDocument.Parse(stdout);
-        var error = Assert.Single(output.RootElement.GetProperty("errors").EnumerateArray());
+        var error = Assert.Single(output.RootElement.GetProperty("data").GetProperty("errors").EnumerateArray());
         Assert.Equal(3, error.GetProperty("rowNumber").GetInt32());
-        Assert.Equal(JsonValueKind.Null, error.GetProperty("refusedBatch").ValueKind);
+        Assert.False(error.TryGetProperty("refusedBatch", out _));
     }
 
     [Fact]
@@ -313,10 +315,10 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
             using var output = JsonDocument.Parse(stdout);
             var root = output.RootElement;
             Assert.False(root.GetProperty("success").GetBoolean());
-            Assert.Equal(2, root.GetProperty("successCount").GetInt32());
-            Assert.Equal(0, root.GetProperty("failureCount").GetInt32());
-            Assert.Equal(0, root.GetProperty("unconfirmedCount").GetInt32());
-            Assert.Equal(2, root.GetProperty("notAttemptedCount").GetInt32());
+            Assert.Equal(2, root.GetProperty("data").GetProperty("successCount").GetInt32());
+            Assert.Equal(0, root.GetProperty("data").GetProperty("failureCount").GetInt32());
+            Assert.Equal(0, root.GetProperty("data").GetProperty("unconfirmedCount").GetInt32());
+            Assert.Equal(2, root.GetProperty("data").GetProperty("notAttemptedCount").GetInt32());
             Assert.Contains("could not be renewed", root.GetProperty("error").GetProperty("message").GetString());
         }
         else

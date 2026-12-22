@@ -251,12 +251,12 @@ public class SqlCommandTests
     {
         var ex = new QueryParseException("Unexpected token 'INVALID'");
         var error = StructuredError.Create(
-            "SQL_PARSE_ERROR",
+            "Query.ParseError",
             ex.Message,
             target: null,
             debug: false);
 
-        Assert.Equal("SQL_PARSE_ERROR", error.Code);
+        Assert.Equal("Query.ParseError", error.Code);
         Assert.Contains("Unexpected token", error.Message);
     }
 

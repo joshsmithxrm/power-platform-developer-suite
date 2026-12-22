@@ -807,7 +807,7 @@ public static class EntityCommand
                 else
                 {
                     writer.WriteError(StructuredError.Create(
-                        "CONFIRMATION_REQUIRED",
+                        ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }
@@ -951,7 +951,7 @@ public static class EntityCommand
             if (!hasState && !hasStateCode)
             {
                 writer.WriteError(StructuredError.Create(
-                    "MISSING_REQUIRED_FIELD",
+                    ErrorCodes.Validation.RequiredField,
                     "Exactly one of --state or --state-code is required."));
                 return ExitCodes.ValidationError;
             }
@@ -959,7 +959,7 @@ public static class EntityCommand
             if (hasState && hasStateCode)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--state and --state-code are mutually exclusive; provide exactly one."));
                 return ExitCodes.ValidationError;
             }
@@ -968,7 +968,7 @@ public static class EntityCommand
             if (hasStateCode && stateCode!.Value != 0 && stateCode.Value != 1)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--state-code must be 0 (Active) or 1 (Inactive)."));
                 return ExitCodes.ValidationError;
             }
@@ -980,7 +980,7 @@ public static class EntityCommand
             if (!hasValue && !hasSolution)
             {
                 writer.WriteError(StructuredError.Create(
-                    "MISSING_REQUIRED_FIELD",
+                    ErrorCodes.Validation.RequiredField,
                     "Exactly one of --value or --solution is required to determine the option value."));
                 return ExitCodes.ValidationError;
             }
@@ -988,7 +988,7 @@ public static class EntityCommand
             if (hasValue && hasSolution)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--value and --solution are mutually exclusive; provide exactly one."));
                 return ExitCodes.ValidationError;
             }
@@ -1275,7 +1275,7 @@ public static class EntityCommand
             if (!hasValue && !hasLabel)
             {
                 writer.WriteError(StructuredError.Create(
-                    "MISSING_REQUIRED_FIELD",
+                    ErrorCodes.Validation.RequiredField,
                     "Exactly one of --value or --label is required to identify the status reason to update."));
                 return ExitCodes.ValidationError;
             }
@@ -1283,14 +1283,14 @@ public static class EntityCommand
             if (hasValue && hasLabel)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--value and --label are mutually exclusive; provide exactly one to identify the target."));
                 return ExitCodes.ValidationError;
             }
 
             if (newLabel == null && string.IsNullOrEmpty(color))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Nothing to update: provide --new-label or --color."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Nothing to update: provide --new-label or --color."));
                 return ExitCodes.ValidationError;
             }
 
@@ -1458,7 +1458,7 @@ public static class EntityCommand
             if (!hasValue && !hasLabel)
             {
                 writer.WriteError(StructuredError.Create(
-                    "MISSING_REQUIRED_FIELD",
+                    ErrorCodes.Validation.RequiredField,
                     "Exactly one of --value or --label is required to identify the status reason to remove."));
                 return ExitCodes.ValidationError;
             }
@@ -1466,7 +1466,7 @@ public static class EntityCommand
             if (hasValue && hasLabel)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--value and --label are mutually exclusive; provide exactly one to identify the target."));
                 return ExitCodes.ValidationError;
             }
@@ -1538,7 +1538,7 @@ public static class EntityCommand
                 else
                 {
                     writer.WriteError(StructuredError.Create(
-                        "CONFIRMATION_REQUIRED",
+                        ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }

@@ -672,7 +672,7 @@ public static class AuthCommandGroup
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Error: {ex.Message}");
+            ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
             return ExitCodes.Failure;
         }
     }
@@ -760,12 +760,7 @@ public static class AuthCommandGroup
             })
         };
 
-        var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-        });
-        Console.WriteLine(jsonOutput);
+        new JsonOutputWriter().WriteSuccess(output);
     }
 
     #endregion
@@ -1247,7 +1242,7 @@ public static class AuthCommandGroup
             {
                 if (outputFormat == OutputFormat.Json)
                 {
-                    Console.WriteLine("{\"active\": null}");
+                    new JsonOutputWriter().WriteSuccess(new { });
                 }
                 else
                 {
@@ -1316,12 +1311,7 @@ public static class AuthCommandGroup
                     }
                 };
 
-                var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-                });
-                Console.WriteLine(jsonOutput);
+                new JsonOutputWriter().WriteSuccess(output);
             }
             else
             {
@@ -1438,7 +1428,7 @@ public static class AuthCommandGroup
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Error: {ex.Message}");
+            ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
             return ExitCodes.Failure;
         }
     }

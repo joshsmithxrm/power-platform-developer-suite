@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Metadata;
 using PPDS.Cli.Infrastructure;
@@ -83,7 +84,7 @@ public sealed class MetadataCreatePreviewCompositionTests(ITestOutputHelper outp
                 if (json)
                 {
                     using var doc = JsonDocument.Parse(stdout.ToString()); var root = doc.RootElement;
-                    Assert.True(root.GetProperty("success").GetBoolean()); Assert.Equal("1.0", root.GetProperty("version").GetString());
+                    Assert.True(root.GetProperty("success").GetBoolean()); Assert.Equal(JsonOutputWriter.SchemaVersion, root.GetProperty("version").GetString());
                     var data = root.GetProperty("data"); Assert.True(data.GetProperty("wasDryRun").GetBoolean());
                     var preview = root.GetProperty("metadata").GetProperty("preview");
                     Assert.Equal("input-and-publisher", preview.GetProperty("validationScope").GetString());

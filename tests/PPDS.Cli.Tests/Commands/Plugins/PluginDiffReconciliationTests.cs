@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Text.Json;
 using Moq;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Commands.Plugins;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
@@ -902,7 +903,7 @@ public sealed class PluginDiffReconciliationTests
         Assert.DoesNotContain("SECRET-SUPPLIED", output);
         using var document = JsonDocument.Parse(output);
         var data = document.RootElement.GetProperty("data");
-        Assert.Equal("1.0", document.RootElement.GetProperty("version").GetString());
+        Assert.Equal(JsonOutputWriter.SchemaVersion, document.RootElement.GetProperty("version").GetString());
         Assert.Equal(JsonValueKind.Array, data.ValueKind);
         Assert.Equal("OfflineFixture", data[0].GetProperty("assemblyName").GetString());
         var metadata = document.RootElement.GetProperty("metadata");

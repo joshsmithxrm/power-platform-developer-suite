@@ -312,8 +312,8 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// A label write that was committed but not confirmed (WRITE_NOT_CONFIRMED) or whose requested publication did not
-    /// complete (PUBLISH_NOT_COMPLETED). Its service-authored message says what was written and how to check, and
+    /// A label write that was committed but not confirmed (MetadataAuthoring.WriteNotConfirmed) or whose requested publication did not
+    /// complete (MetadataAuthoring.PublishNotCompleted). Its service-authored message says what was written and how to check, and
     /// reaches the client with its own code (#1761), as every PpdsException does.
     /// </summary>
     private static bool IsCommittedLabelWriteOutcome(PpdsException ex)

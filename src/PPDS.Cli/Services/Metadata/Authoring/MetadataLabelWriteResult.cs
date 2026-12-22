@@ -12,7 +12,7 @@ namespace PPDS.Cli.Services.Metadata.Authoring;
 public sealed class MetadataLabelWriteResult
 {
     /// <summary>Rule identifier of the notice that only the base-language label was changed.</summary>
-    public const string BaseLanguageLabelOnlyRule = "BASE_LANGUAGE_LABEL_ONLY";
+    public const string BaseLanguageLabelOnlyRule = "MetadataAuthoring.BaseLanguageLabelOnly";
 
     /// <summary>An outcome with no notices.</summary>
     public static MetadataLabelWriteResult None { get; } = new();

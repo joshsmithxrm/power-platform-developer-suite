@@ -21,7 +21,7 @@ namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 /// Every label the authoring service writes is written in the organisation's base language (here 1036, as in the
 /// French-base organisation observed live, where 1033 labels were silently ignored, written over the base label or rejected), and
 /// every label write is confirmed by an as-if-published read-back: a label Dataverse did not store, or a read-back that
-/// fails, is WRITE_NOT_CONFIRMED and publication is not attempted (docs/design/metadata-changes.md,
+/// fails, is MetadataAuthoring.WriteNotConfirmed and publication is not attempted (docs/design/metadata-changes.md,
 /// "Check what was stored").
 /// </summary>
 [Trait("Category", "Unit")]
@@ -226,7 +226,7 @@ public sealed class BaseLanguageLabelWriteTests
     public async Task ACancellationBetweenTheWriteAndTheReadBack_SaysTheConfirmationDidNotRun(string path)
     {
         // #1761 case 2: the write was acknowledged and the caller cancelled before the read-back started. The outcome is
-        // WRITE_NOT_CONFIRMED (written, not confirmed); the wording says no confirmation read was sent.
+        // MetadataAuthoring.WriteNotConfirmed (written, not confirmed); the wording says no confirmation read was sent.
         var world = new World(French) { CancelAfterWrite = true, Publish = Publishing.Contains(path) };
         var error = await Assert.ThrowsAsync<PpdsException>(() => world.RunAsync(path));
         Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, error.ErrorCode);
@@ -296,7 +296,7 @@ public sealed class BaseLanguageLabelWriteTests
     public async Task ACreatedGlobalChoiceWithNoReturnedId_IsReadBackUnderItsStoredName()
     {
         // #1761 case 3: if the create returned no id, the read-back by name resolves the stored (lower-case) name the
-        // same way the other global choice reads do, instead of reporting a false WRITE_NOT_CONFIRMED.
+        // same way the other global choice reads do, instead of reporting a false MetadataAuthoring.WriteNotConfirmed.
         var world = new World(French) { StoresChoiceNamesInLowerCase = true, CreateReturnsNoChoiceId = true };
         var result = await world.Service.CreateGlobalChoiceAsync(new CreateGlobalChoiceRequest
         {
@@ -490,7 +490,7 @@ public sealed class BaseLanguageLabelWriteTests
         var result = await world.RunNoticeAsync(path, "Nouveau");
         var notice = Assert.Single(result.ValidationMessages);
         Assert.Equal(MetadataLabelWriteResult.BaseLanguageLabelOnlyRule, notice.Rule);
-        Assert.Equal("BASE_LANGUAGE_LABEL_ONLY", notice.Rule);
+        Assert.Equal("MetadataAuthoring.BaseLanguageLabelOnly", notice.Rule);
         Assert.Equal(World.NoticeField(path), notice.Field);
         Assert.Equal($"Only the base-language (LCID {French}) {World.NoticeNoun(path)} is written. The {World.NoticeNoun(path)} Dataverse shows you " +
             $"(LCID {English}) is not changed and still reads '{World.EnglishText(path)}'.", notice.Message);

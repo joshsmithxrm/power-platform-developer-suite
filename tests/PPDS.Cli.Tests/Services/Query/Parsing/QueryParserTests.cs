@@ -270,7 +270,7 @@ public class QueryParserTests
         exception.Errors.Should().NotBeEmpty();
         exception.Errors[0].Line.Should().BeGreaterThan(0);
         exception.Errors[0].Column.Should().BeGreaterThanOrEqualTo(0);
-        exception.ErrorCode.Should().Be("QUERY_PARSE_ERROR");
+        exception.ErrorCode.Should().Be("Query.ParseError");
     }
 
     [Fact]

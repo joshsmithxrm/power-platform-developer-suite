@@ -661,7 +661,7 @@ public static class OptionSetCommand
                 else
                 {
                     writer.WriteError(StructuredError.Create(
-                        "CONFIRMATION_REQUIRED",
+                        ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }
@@ -948,18 +948,18 @@ public static class OptionSetCommand
             // target, --new-label carries the update (the old shape used --label as the new label).
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Exactly one of --value or --label is required to identify the option."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
                 return ExitCodes.ValidationError;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", "--value and --label are mutually exclusive."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
                 return ExitCodes.ValidationError;
             }
 
             if (newLabel == null && string.IsNullOrEmpty(color))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Nothing to update: provide --new-label or --color."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Nothing to update: provide --new-label or --color."));
                 return ExitCodes.ValidationError;
             }
 
@@ -1124,12 +1124,12 @@ public static class OptionSetCommand
             // #1169: --value or --label as selector, parity with attribute remove-option.
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Exactly one of --value or --label is required to identify the option."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
                 return ExitCodes.ValidationError;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", "--value and --label are mutually exclusive."));
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
                 return ExitCodes.ValidationError;
             }
 
@@ -1203,7 +1203,7 @@ public static class OptionSetCommand
                 else
                 {
                     writer.WriteError(StructuredError.Create(
-                        "CONFIRMATION_REQUIRED",
+                        ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }

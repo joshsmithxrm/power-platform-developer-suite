@@ -156,7 +156,7 @@ public sealed partial class MetadataLeaseLifetimeTests
 
     /// <summary>
     /// AC-146: once the insert/update that carried the colour is committed, every read-back failure (SDK fault,
-    /// cancellation, coded error, checkout failure) is WRITE_NOT_CONFIRMED, says what was written and, when requested,
+    /// cancellation, coded error, checkout failure) is MetadataAuthoring.WriteNotConfirmed, says what was written and, when requested,
     /// that publication was not attempted; the cause is the inner exception; the cache was invalidated after the write.
     /// </summary>
     [Theory]
@@ -179,7 +179,7 @@ public sealed partial class MetadataLeaseLifetimeTests
     }
 
     /// <summary>
-    /// A read-back that fails because the sign-in expired is WRITE_NOT_CONFIRMED (exit 2) but keeps the
+    /// A read-back that fails because the sign-in expired is MetadataAuthoring.WriteNotConfirmed (exit 2) but keeps the
     /// re-authentication signal: Context["requiresReauthentication"] is true and the inner chain holds the auth failure.
     /// </summary>
     [Theory]
@@ -359,7 +359,7 @@ public sealed partial class MetadataLeaseLifetimeTests
         {
             if (stage.Contains("color", StringComparison.Ordinal) || stage.EndsWith("confirm", StringComparison.Ordinal))
                 return MetadataErrorCodes.WriteNotConfirmed; // After the committed write (AC-146, AC-148).
-            // #1761: a cancelled publish after the committed write is PUBLISH_NOT_COMPLETED, never a plain cancellation.
+            // #1761: a cancelled publish after the committed write is MetadataAuthoring.PublishNotCompleted, never a plain cancellation.
             if (stage == "publish" && fault is "cancel" or "checkout-cancel") return MetadataErrorCodes.PublishNotCompleted;
             if (stage == "publish") return PublishAfterWrite;
             var isWrite = stage is "insert" or "option-update" or "option-remove" or "status-insert" or "table-create";

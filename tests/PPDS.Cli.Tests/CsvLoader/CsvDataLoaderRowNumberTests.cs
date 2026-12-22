@@ -1,3 +1,4 @@
+using PPDS.Cli.Infrastructure.Errors;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -59,7 +60,7 @@ public sealed class CsvDataLoaderRowNumberTests : IDisposable
         });
 
         // Standard tables fail the whole request, so every row of a failing batch is reported.
-        result.Errors.Where(e => e.ErrorCode == LoadErrorCodes.DataverseError)
+        result.Errors.Where(e => e.ErrorCode == ErrorCodes.Data.RowRefused)
             .Select(e => e.RowNumber).Should().BeEquivalentTo(new[] { 1, 2, 5, 6, 7 });
 
         result.SkippedCount.Should().Be(0);

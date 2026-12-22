@@ -138,7 +138,7 @@ public class PluginVersionedOutputTests
             Assert.Empty(parse.Errors);
             Assert.Equal(expectedExit, await parse.InvokeAsync());
             using var document = JsonDocument.Parse(output.ToString());
-            Assert.Equal("1.0", document.RootElement.GetProperty("version").GetString());
+            Assert.Equal(JsonOutputWriter.SchemaVersion, document.RootElement.GetProperty("version").GetString());
             Assert.Equal(JsonValueKind.Array, document.RootElement.GetProperty("data").ValueKind);
             Assert.Equal(!incomplete, document.RootElement.GetProperty("success").GetBoolean());
             var metadata = document.RootElement.GetProperty("metadata");

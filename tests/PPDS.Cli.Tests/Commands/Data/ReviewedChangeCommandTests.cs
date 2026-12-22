@@ -76,8 +76,8 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         _written.Should().BeEmpty();
         using var output = JsonDocument.Parse(stdout);
         output.RootElement.GetProperty("error").GetProperty("code").GetString().Should().Be(ErrorCodes.Operation.SelectionChanged);
-        output.RootElement.GetProperty("changedRecords").EnumerateArray()
-            .Select(r => (r.GetProperty("recordId").GetGuid(), r.GetProperty("name").GetString(), r.GetProperty("found").GetBoolean()))
+        output.RootElement.GetProperty("data").GetProperty("changedRecords").EnumerateArray()
+            .Select(r => (r.GetProperty("recordId").GetGuid(), r.TryGetProperty("name", out var name) ? name.GetString() : null, r.GetProperty("found").GetBoolean()))
             .Should().Equal((_fake.IdOf("b"), "Account b", true), (gone, null, false));
         stderr.Should().Contain("At least 2 of the record(s) of 'account' changed after the preview. Nothing was changed.")
             .And.Contain($"  Account b ({_fake.IdOf("b")})").And.Contain($"  {gone}: no longer there").And.NotContain("Account a");
@@ -280,10 +280,10 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         stderr.Should().Contain($"  Account a ({_fake.IdOf("a")})").And.Contain($"  {missing}: does not exist or cannot be read")
             .And.Contain("No review code: 1 of the 4 record(s) do not exist or cannot be read.");
         using var output = JsonDocument.Parse(stdout);
-        output.RootElement.GetProperty("reviewCode").ValueKind.Should().Be(JsonValueKind.Null);
-        output.RootElement.GetProperty("noReviewCodeReason").GetString().Should().StartWith("1 of the 4");
-        output.RootElement.GetProperty("records")[3].GetProperty("found").GetBoolean().Should().BeFalse();
-        output.RootElement.GetProperty("records")[0].GetProperty("name").GetString().Should().Be("Account a");
+        output.RootElement.GetProperty("data").TryGetProperty("reviewCode", out _).Should().BeFalse();
+        output.RootElement.GetProperty("data").GetProperty("noReviewCodeReason").GetString().Should().StartWith("1 of the 4");
+        output.RootElement.GetProperty("data").GetProperty("records")[3].GetProperty("found").GetBoolean().Should().BeFalse();
+        output.RootElement.GetProperty("data").GetProperty("records")[0].GetProperty("name").GetString().Should().Be("Account a");
     }
 
     [Fact]
@@ -412,7 +412,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         stderr.Should().Contain($"Environment: {TestEnvironmentConfirmation.Url} (type: {shownType}, ");
         stderr.Contains($"--confirm-env {TestEnvironmentConfirmation.Url}", StringComparison.Ordinal).Should().Be(protectedTarget);
         using var output = JsonDocument.Parse(stdout);
-        var environment = output.RootElement.GetProperty("environment");
+        var environment = output.RootElement.GetProperty("data").GetProperty("environment");
         environment.GetProperty("url").GetString().Should().Be(TestEnvironmentConfirmation.Url);
         environment.GetProperty("type").GetString().Should().Be(shownType);
         environment.GetProperty("needsConfirmation").GetBoolean().Should().Be(protectedTarget);
@@ -427,7 +427,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         var (exit, stdout, _) = await RunAsync(verb, null, "--dry-run", "-f", "json");
         exit.Should().Be(ExitCodes.Success);
         using var output = JsonDocument.Parse(stdout);
-        return output.RootElement.GetProperty("reviewCode").GetString()!;
+        return output.RootElement.GetProperty("data").GetProperty("reviewCode").GetString()!;
     }
 
     /// <summary>Runs the command on the file, or on a filter when <see cref="_byFilter"/> is set. With <paramref name="whileAsked"/> the person confirms, after it has run.</summary>

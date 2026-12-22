@@ -80,9 +80,9 @@ public partial class DataverseMetadataAuthoringService
         }
 
         // The SDK acknowledged the update; never replay it. The label is written from here on: a cancellation between
-        // this acknowledgement and the end of the read-back is reported by the read-back as WRITE_NOT_CONFIRMED
+        // this acknowledgement and the end of the read-back is reported by the read-back as MetadataAuthoring.WriteNotConfirmed
         // (written, not confirmed), as on the typed path. A cancellation of the publish after the label was confirmed
-        // is PUBLISH_NOT_COMPLETED (#1761); once the label is confirmed and no publish was requested, or the publish
+        // is MetadataAuthoring.PublishNotCompleted (#1761); once the label is confirmed and no publish was requested, or the publish
         // completed, the update has succeeded and a later cancellation does not undo that report.
         var labelsConfirmed = await ConfirmColumnUpdateAsync(request, lcid, ct).ConfigureAwait(false);
         if (request.Publish)

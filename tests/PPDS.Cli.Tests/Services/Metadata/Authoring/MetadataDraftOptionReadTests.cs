@@ -269,7 +269,7 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("choices", true)]
     public async Task LabelTarget_OnlyInPublishedView_IsRefused(string kind, bool remove)
     {
-        // Published 1="Open"; drafts relabel it "Reopened". --label Open would be OPTION_NOT_FOUND in drafts,
+        // Published 1="Open"; drafts relabel it "Reopened". --label Open would be MetadataAuthoring.OptionNotFound in drafts,
         // although the listing shows it; refuse with guidance instead.
         using var f = new Fixture(kind, draft: [(1, "Reopened")], published: [(1, "Open")]);
         var ex = await Assert.ThrowsAsync<MetadataValidationException>(() => remove ? f.RemoveByLabelAsync("Open") : f.UpdateByLabelAsync("Open"));
@@ -321,7 +321,7 @@ public sealed class MetadataDraftOptionReadTests
     public async Task UpdateAndRemove_NonCallerCancellation_KeepsSdkFailure(string kind, bool remove)
     {
         // A transport-level cancellation (caller's token not cancelled) may hide a committed write, so it keeps
-        // the previous SDK_OPERATION_FAILED reporting.
+        // the previous MetadataAuthoring.SdkOperationFailed reporting.
         using var f = new Fixture(kind);
         var transport = new TaskCanceledException("Synthetic HTTP-layer timeout");
         f.WriteFailureFactory = () => transport;
