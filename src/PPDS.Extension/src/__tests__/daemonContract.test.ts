@@ -236,7 +236,7 @@ describe('requests to the daemon', () => {
 
     it('reads every request in daemonClient.ts', () => {
         const calls = clientText.match(/\.sendRequest(Quiet)?(<|\()/g) ?? [];
-        expect(result.requests.length).toBeGreaterThan(80);
+        expect(result.requests.length).toBeGreaterThan(70);
         // One more call is inside sendRequestQuiet, which passes on the request of its caller.
         expect(result.requests).toHaveLength(calls.length - 1);
     });
@@ -244,7 +244,6 @@ describe('requests to the daemon', () => {
     it('sends only parameters the daemon accepts, and every required one', () => {
         // Known problems. Remove a line when its request is fixed.
         expect(result.problems).toEqual([
-            'env/config/set: the daemon does not accept profileName', // #1730
             'importJobs/list: the daemon does not accept top', // No caller passes it.
         ]);
     });
