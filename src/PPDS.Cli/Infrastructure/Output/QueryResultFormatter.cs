@@ -168,7 +168,7 @@ public static class QueryResultFormatter
         if (result.MoreRecords && !partRequested)
         {
             // Only SQL names its own hint, and only SQL can read more than one page at once.
-            var higherTop = pagingHint is null ? " A higher --top does not help: Dataverse sends at most 5,000 rows per request." : "";
+            var higherTop = pagingHint is null ? " Dataverse sends at most 5,000 rows per request (500 for an elastic table), so a higher --top may not help." : "";
             throw new PpdsException(ErrorCodes.Query.ResultIncomplete,
                 $"The query has more than the {result.Count.ToString("N0", CultureInfo.InvariantCulture)} rows that were read, so the CSV would be incomplete. " +
                 $"No rows were written. {(pagingHint ?? PagingHint(result)).TrimEnd('.')}.{higherTop} To get only these rows, use --top {result.Count.ToString(CultureInfo.InvariantCulture)}.");
