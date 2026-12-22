@@ -26,6 +26,10 @@ After sign-in, PPDS saves the profile, marks it active, and prints the
 identity, cloud, and (if resolved) environment. From that point on, every
 `ppds` command uses this profile until you select a different one.
 
+Commands started together share the saved sign-in. If PPDS cannot read it, check the cache permissions and unlock your system credential store. You can also run `ppds auth create` again in your terminal. When sign-in is required, a connection prompts once and allows up to five minutes to finish.
+
+For scripts and agents, set `PPDS_NO_INTERACTIVE_SIGN_IN=1` after signing in. Child processes inherit the setting. Clear it in your own terminal before signing in again.
+
 ## Profile management
 
 The `ppds auth` command group manages profiles. Every subcommand operates on

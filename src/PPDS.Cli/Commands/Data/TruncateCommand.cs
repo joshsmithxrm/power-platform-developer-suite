@@ -281,6 +281,10 @@ public static class TruncateCommand
                     Entity = entity,
                     DeletedCount = result.DeletedCount,
                     FailedCount = result.FailedCount,
+                    NotAttemptedCount = result.NotAttemptedCount,
+                    UnconfirmedCount = result.UnconfirmedCount,
+                    UnconfirmedIds = result.UnconfirmedIds.Take(MaxFailedIdsInOutput).ToList(),
+                    UnconfirmedIdsOmitted = Math.Max(0, result.UnconfirmedCount - Math.Min(result.UnconfirmedIds.Count, MaxFailedIdsInOutput)),
                     FailedIds = result.FailedIds.Take(MaxFailedIdsInOutput).ToList(),
                     FailedIdsOmitted = Math.Max(0, result.FailedCount - Math.Min(result.FailedIds.Count, MaxFailedIdsInOutput)),
                     RemainingCount = result.RemainingCount,
@@ -340,9 +344,23 @@ public static class TruncateCommand
         _ => ExitCodes.PartialSuccess
     };
 
-    internal static string? DescribeStop(DataTruncateResult result) => result.StopReason switch
+    internal static string? DescribeStop(DataTruncateResult result)
+    {
+        var stop = DescribeStopReason(result);
+        // A completed run already says this. On any other stop, do not let "remain" cover deletes with no answer.
+        return stop == null || result.StopReason == DataTruncateStopReason.Completed || result.UnconfirmedCount == 0
+            ? stop
+            : $"{stop} Dataverse did not answer for {result.UnconfirmedCount:N0} record(s), which may or may not have been " +
+              "deleted. Verify the target before retrying.";
+    }
+
+    private static string? DescribeStopReason(DataTruncateResult result) => result.StopReason switch
     {
         DataTruncateStopReason.Completed when result.IsSuccess => null,
+        DataTruncateStopReason.Completed when result.UnconfirmedCount > 0 =>
+            "Some deletes could not be confirmed. Verify the target before retrying.",
+        DataTruncateStopReason.Completed when result.NotAttemptedCount > 0 =>
+            "Some records were never attempted.",
         DataTruncateStopReason.Completed when result.FailedCount > 0 =>
             "Every record of the table was attempted once; the records that failed were not retried and remain.",
         DataTruncateStopReason.Completed =>
@@ -396,6 +414,16 @@ public static class TruncateCommand
         Console.Error.WriteLine($"  Entity: {entity}");
         Console.Error.WriteLine($"  Deleted: {result.DeletedCount:N0}");
         Console.Error.WriteLine($"  Failed: {result.FailedCount:N0}");
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  Not attempted: {result.NotAttemptedCount:N0}");
+        }
+
+        if (result.UnconfirmedCount > 0)
+        {
+            Console.Error.WriteLine($"  Unconfirmed: {result.UnconfirmedCount:N0} (verify the target before retrying)");
+        }
+
         Console.Error.WriteLine(result.RemainingCount is { } remaining
             ? $"  Remaining: {remaining:N0}"
             : "  Remaining: could not be counted");
@@ -474,6 +502,10 @@ public static class TruncateCommand
         public int RecordCount { get; init; }
         public int DeletedCount { get; init; }
         public int FailedCount { get; init; }
+        public int NotAttemptedCount { get; init; }
+        public int UnconfirmedCount { get; init; }
+        public List<Guid>? UnconfirmedIds { get; init; }
+        public int UnconfirmedIdsOmitted { get; init; }
         public List<Guid>? FailedIds { get; init; }
         public int FailedIdsOmitted { get; init; }
         public int? RemainingCount { get; init; }

@@ -6,6 +6,7 @@ using Xunit;
 
 namespace PPDS.Migration.Tests.Progress;
 
+[Collection("Migration console output")]
 public class ConsoleProgressReporterTests : IDisposable
 {
     private readonly TextWriter _originalStdErr;
@@ -235,7 +236,7 @@ public class ConsoleProgressReporterTests : IDisposable
     #region Complete() — MISSING_PARENT Pattern (#278)
 
     [Fact]
-    public void Complete_ShowsFieldNames_ForMissingParentPattern()
+    public void Complete_ShowsFieldNames_ForExplicitMissingParentPattern()
     {
         var reporter = new ConsoleProgressReporter { OperationName = "Import" };
         var diagnostics = new List<BatchFailureDiagnostic>
@@ -255,6 +256,7 @@ public class ConsoleProgressReporterTests : IDisposable
         {
             EntityLogicalName = "account",
             Message = $"account With Id = {Guid.NewGuid()} Does Not Exist",
+            Pattern = "MISSING_PARENT",
             Diagnostics = diagnostics
         }).ToList();
 
@@ -272,11 +274,11 @@ public class ConsoleProgressReporterTests : IDisposable
 
         var output = GetOutput();
         output.Should().Contain("Referenced parent record does not exist");
-        output.Should().Contain("Lookup fields: parentaccountid");
+        output.Should().Contain("Candidate lookup fields: parentaccountid");
     }
 
     [Fact]
-    public void Complete_ShowsMultipleFieldNames_ForMissingParentPattern()
+    public void Complete_ShowsMultipleFieldNames_ForMissingReferencePattern()
     {
         var reporter = new ConsoleProgressReporter { OperationName = "Import" };
 
@@ -317,7 +319,28 @@ public class ConsoleProgressReporterTests : IDisposable
     }
 
     [Fact]
-    public void Complete_ShowsMissingParentSuggestion()
+    public void Complete_MixedFaults_OnlyNamesCandidateFieldsFromTheDisplayedPattern()
+    {
+        var errors = Enumerable.Range(0, 4).Select(_ => new MigrationError
+        {
+            ErrorCode = unchecked((int)0x80040217),
+            Message = $"account With Id = {Guid.NewGuid()} Does Not Exist",
+            Diagnostics = new[] { new BatchFailureDiagnostic { FieldName = "parentaccountid" } }
+        }).Append(new MigrationError
+        {
+            ErrorCode = unchecked((int)0x80040220),
+            Message = "Access denied",
+            Diagnostics = new[] { new BatchFailureDiagnostic { FieldName = "ownerid" } }
+        });
+
+        var output = CompleteWithErrors(errors);
+
+        output.Should().NotContain("ownerid");
+        output.Should().Contain("Candidate lookup fields: parentaccountid");
+    }
+
+    [Fact]
+    public void Complete_BareMissingReference_DoesNotSuggestSelfReference()
     {
         var reporter = new ConsoleProgressReporter { OperationName = "Import" };
 
@@ -340,7 +363,237 @@ public class ConsoleProgressReporterTests : IDisposable
         reporter.Complete(result);
 
         var output = GetOutput();
-        output.Should().Contain("self-referential lookups");
+        output.Should().NotContain("self-referential lookups");
+        output.Should().Contain("Referenced record does not exist");
+    }
+
+    #endregion
+
+    #region Complete() — Error pattern and suggested fixes (#2058, #2125, #2129)
+
+    private string CompleteWithErrors(IEnumerable<MigrationError> errors)
+    {
+        var list = errors.ToList();
+        var reporter = new ConsoleProgressReporter { OperationName = "Import" };
+        reporter.Complete(new MigrationResult
+        {
+            Success = false,
+            SuccessCount = 0,
+            FailureCount = list.Count,
+            RecordsProcessed = list.Count,
+            Duration = TimeSpan.FromSeconds(1),
+            Errors = list
+        });
+        return GetOutput();
+    }
+
+    [Fact]
+    public void Complete_PrivilegeErrorNamingADuplicateRulePrivilege_IdentifiesCallerAndPrivilege()
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "duplicaterule",
+            Message = $"Principal user (Id={Guid.NewGuid()}, type=8), is missing prvReadDuplicateRule privilege " +
+                      $"(Id={Guid.NewGuid()}) on OTC=4414 for entity 'duplicaterule'."
+        }));
+
+        output.Should().Contain("Insufficient permissions");
+        output.Should().Contain("effective caller").And.Contain("prvReadDuplicateRule");
+        output.Should().NotContain("System Administrator").And.NotContain("service principal").And.NotContain("create/update");
+        output.Should().NotContain("duplicate detected");
+        output.Should().NotContain("--mode Update");
+    }
+
+    [Theory]
+    [InlineData("SecLib::CheckPrivilege failed. PrivilegeName: prvReadContact", "prvReadContact")]
+    [InlineData("Accès refusé.", "reported operation")]
+    public void Complete_ReadOrUnspecifiedPrivilege_DoesNotAssumeAnIdentity(string message, string expected)
+    {
+        var output = CompleteWithErrors(new[]
+        {
+            new MigrationError { ErrorCode = unchecked((int)0x80040220), Message = message }
+        });
+
+        output.Should().Contain("effective caller").And.Contain(expected);
+        output.Should().NotContain("System Administrator").And.NotContain("service principal").And.NotContain("create/update");
+    }
+
+    [Theory]
+    [InlineData(unchecked((int)0x80040237))]
+    [InlineData(unchecked((int)0x80040333))]
+    [InlineData(unchecked((int)0x80060892))]
+    public void Complete_DuplicateFault_DoesNotRecommendChangingWriteMode(int code)
+    {
+        var error = new MigrationError { ErrorCode = code, Message = "Un enregistrement existe déjà." };
+        ErrorReportWriter.ClassifyError(error).Should().Be("DUPLICATE_RECORD");
+        var output = CompleteWithErrors(new[] { error });
+
+        output.Should().Contain("duplicate detected").And.Contain("alternate key");
+        output.Should().NotContain("--mode").And.NotContain("Upsert");
+    }
+
+    [Theory]
+    [InlineData("contact")]
+    [InlineData("account")]
+    [InlineData("Entity 'contact'")]
+    [InlineData("Entity 'account'")]
+    public void Complete_MissingLookup_DoesNotInferParentFromMessageFormat(string table)
+    {
+        var error = new MigrationError
+        {
+            EntityLogicalName = "contact",
+            RecordId = Guid.NewGuid(),
+            Message = $"{table} With Id = {Guid.NewGuid()} Does Not Exist",
+            ErrorCode = unchecked((int)0x80040217)
+        };
+
+        ErrorReportWriter.ClassifyError(error).Should().Be("MISSING_REFERENCE");
+        var output = CompleteWithErrors(new[] { error });
+        output.Should().Contain("Referenced record").And.NotContain("parent").And.NotContain("self-referential");
+    }
+
+    [Fact]
+    public void Complete_MissingTeam_DoesNotSuggestUserMapping()
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "account",
+            ErrorCode = unchecked((int)0x80040217),
+            Message = $"team With Id = {Guid.NewGuid()} Does Not Exist"
+        }));
+
+        output.Should().Contain("Referenced team does not exist");
+        output.Should().NotContain("--strip-owner-fields");
+        output.Should().Contain("team exists in the target");
+        output.Should().NotContain("--user-mapping");
+    }
+
+    [Fact]
+    public void Complete_MissingUser_StillSuggestsUserMapping()
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "account",
+            Message = $"systemuser With Id = {Guid.NewGuid()} Does Not Exist"
+        }));
+
+        output.Should().Contain("Referenced systemuser");
+        output.Should().Contain("--user-mapping");
+    }
+
+    [Fact]
+    public void Complete_MissingTableWhoseNameContainsTeam_IsAMissingReference()
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "account",
+            Message = $"Entity 'teamtemplate' With Id = {Guid.NewGuid()} Does Not Exist"
+        }));
+
+        output.Should().Contain("Referenced record does not exist");
+        output.Should().NotContain("Referenced team");
+        output.Should().NotContain("--user-mapping");
+    }
+
+    [Fact]
+    public void Complete_UpdateOfARecordNotInTheTarget_IdentifiesTheTargetWithoutChangingMode()
+    {
+        // The importer assigns MISSING_RECORD to an Update whose own record does not exist (#2129).
+        var id = Guid.NewGuid();
+        var output = CompleteWithErrors(new[]
+        {
+            new MigrationError
+            {
+                EntityLogicalName = "contact",
+                RecordId = id,
+                ErrorCode = unchecked((int)0x80040217),
+                Message = $"Entity 'contact' With Id = {id} Does Not Exist",
+                Pattern = "MISSING_RECORD"
+            }
+        });
+
+        output.Should().Contain("Record to update does not exist in target environment");
+        output.Should().NotContain("--mode Upsert");
+        output.Should().Contain("Verify the target ID");
+        output.Should().NotContain("parent records");
+        output.Should().NotContain("Referenced record does not exist");
+    }
+
+    [Fact]
+    public void Complete_BatchMatesOfAMissingRecord_DoNotInferOtherOutcomes()
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 5).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "contact",
+            Message = "Entity 'contact' With Id = 6b7c1e2a-0d3f-4b5c-9e8a-1f2a3b4c5d6e Does Not Exist",
+            Pattern = "MISSING_RECORD_IN_BATCH"
+        }));
+
+        output.Should().Contain("names another input record").And.NotContain("batch failed");
+        output.Should().NotContain("--mode Upsert");
+        output.Should().NotContain("Unknown error pattern");
+    }
+
+    [Theory]
+    [InlineData("You need permission from your manager to close this opportunity.", unchecked((int)0x80040265))]
+    [InlineData("Only users with elevated privileges may change the status.", unchecked((int)0x80040265))]
+    [InlineData("'roleprivileges' entity doesn't contain attribute with Name = 'privilegedepthmask'", unchecked((int)0x80040203))]
+    [InlineData("The required field mapping is missing for this queue", null)]
+    public void Complete_WordsAlone_GiveNoPatternAndNoAdvice(string message, int? code)
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "opportunity",
+            ErrorCode = code,
+            Message = message
+        }));
+
+        output.Should().NotContain("Error Pattern");
+        output.Should().NotContain("Suggested fixes");
+        output.Should().NotContain("Insufficient permissions");
+        output.Should().Contain(message);
+    }
+
+    [Fact]
+    public void Complete_HonoursTheAssignedPattern()
+    {
+        var output = CompleteWithErrors(new[]
+        {
+            new MigrationError
+            {
+                Message = "Import stopped after the records were written and before any deferred lookup, file upload, " +
+                          "state or status change, duplicate rule publication or many-to-many association was applied.",
+                Pattern = "UNRESOLVED_LOOKUP"
+            }
+        });
+
+        output.Should().Contain("Deferred lookups could not be resolved");
+        output.Should().NotContain("duplicate detected");
+        output.Should().NotContain("--mode Update");
+    }
+
+    [Theory]
+    [InlineData("Connection pool exhausted after 30s", "No connection was available from the connection pool")]
+    [InlineData("CreateMultiple is not enabled on the entity msdyn_x", "The table does not support bulk operations")]
+    public void Complete_PatternsOnlyTheReportHadBefore_HaveADescription(string message, string description)
+    {
+        var output = CompleteWithErrors(new[] { new MigrationError { Message = message } });
+
+        output.Should().Contain(description);
+        output.Should().NotContain("Unknown error pattern");
+    }
+
+    [Fact]
+    public void Complete_UnrecognisedError_GetsNoPatternAndNoAdvice()
+    {
+        var output = CompleteWithErrors(new[]
+        {
+            new MigrationError { EntityLogicalName = "account", Message = "The duplicate detection job is still running" }
+        });
+
+        output.Should().NotContain("Error Pattern");
+        output.Should().NotContain("Suggested fixes");
+        output.Should().Contain("The duplicate detection job is still running");
     }
 
     #endregion
@@ -498,6 +751,73 @@ public class ConsoleProgressReporterTests : IDisposable
 
         var output = GetOutput();
         output.Should().Contain("1,000 entities + 100 M2M");
+    }
+
+    #endregion
+
+    #region Complete() — records not attempted (#1944)
+
+    [Fact]
+    public void Complete_RecordsNotAttempted_AreShownApartFromImportedAndFailed()
+    {
+        var reporter = new ConsoleProgressReporter { OperationName = "Import" };
+        var result = new MigrationResult
+        {
+            Success = false,
+            SourceRecordCount = 305,
+            SuccessCount = 205,
+            FailureCount = 0,
+            NotAttemptedCount = 100,
+            RecordsProcessed = 305,
+            Duration = TimeSpan.FromSeconds(10)
+        };
+
+        reporter.Complete(result);
+
+        var output = GetOutput();
+        output.Should().Contain("Source: 305 | Imported: 205 | Failed: 0 | Not attempted: 100");
+        output.Should().NotContain("unconfirmed");
+    }
+
+    [Fact]
+    public void Complete_DeferredUpdatesNotAttempted_AreShown()
+    {
+        var reporter = new ConsoleProgressReporter { OperationName = "Import" };
+        var result = new MigrationResult
+        {
+            Success = false,
+            SourceRecordCount = 5,
+            SuccessCount = 6,
+            DeferredUpdatesNotAttempted = 3,
+            RecordsProcessed = 9,
+            Duration = TimeSpan.FromSeconds(1)
+        };
+
+        reporter.Complete(result);
+
+        GetOutput().Should().Contain("3 deferred lookup update(s) not attempted.");
+    }
+
+    [Fact]
+    public void JsonReporter_Complete_WritesNotAttemptedCounts()
+    {
+        using var writer = new StringWriter();
+        var reporter = new JsonProgressReporter(writer) { OperationName = "Import" };
+
+        reporter.Complete(new MigrationResult
+        {
+            Success = false,
+            SuccessCount = 205,
+            NotAttemptedCount = 100,
+            DeferredUpdatesNotAttempted = 3,
+            RecordsProcessed = 308,
+            Duration = TimeSpan.FromSeconds(10)
+        });
+
+        using var json = System.Text.Json.JsonDocument.Parse(writer.ToString());
+        json.RootElement.GetProperty("notAttemptedCount").GetInt32().Should().Be(100);
+        json.RootElement.GetProperty("deferredUpdatesNotAttempted").GetInt32().Should().Be(3);
+        json.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
     }
 
     #endregion

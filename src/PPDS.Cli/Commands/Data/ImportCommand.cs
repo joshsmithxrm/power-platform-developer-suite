@@ -6,6 +6,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
 using PPDS.Migration.Models;
@@ -20,7 +21,9 @@ namespace PPDS.Cli.Commands.Data;
 /// </summary>
 public static class ImportCommand
 {
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    internal static Command Create(Func<Task<ServiceProvider>>? providerFactory)
     {
         var dataOption = new Option<FileInfo>("--data", "-d")
         {
@@ -105,7 +108,7 @@ public static class ImportCommand
 
         var errorReportOption = new Option<FileInfo?>("--error-report")
         {
-            Description = "Base path for output files (creates .errors.jsonl, .progress.log, .summary.json). Errors are streamed in real-time."
+            Description = "Use a new base path per import. The last extension is removed. After validation, errors stream to .errors.jsonl and progress to .progress.log. Completion writes .summary.json. Existing files are never overwritten."
         };
 
         var command = new Command("import", "Import data from a ZIP file into Dataverse")
@@ -128,6 +131,18 @@ public static class ImportCommand
             debugOption,
             errorReportOption
         };
+
+        command.Validators.Add(result =>
+        {
+            if (result.GetValue(errorReportOption) is not { } report) return;
+
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (report.FullName.Equals(result.GetValue(dataOption)?.FullName, comparison) ||
+                report.FullName.Equals(result.GetValue(userMappingOption)?.FullName, comparison))
+            {
+                result.AddError("--error-report must be different from --data and --user-mapping.");
+            }
+        });
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
@@ -161,7 +176,7 @@ public static class ImportCommand
                 profile, environment, data, bypassPlugins, bypassFlows,
                 continueOnError, mode, userMappingFile, stripOwnerFields,
                 skipMissingColumns, resolveLookups, skipUnresolvedLookups,
-                impersonateOwners, outputFormat, verbose, debug, errorReport, cancellationToken);
+                impersonateOwners, outputFormat, verbose, debug, errorReport, providerFactory, cancellationToken);
         });
 
         return command;
@@ -210,8 +225,157 @@ public static class ImportCommand
 
         if (skipped.Count > maxShown)
         {
-            Console.Error.WriteLine($"  ... and {skipped.Count - maxShown:N0} more (all are listed in the --error-report summary)");
+            Console.Error.WriteLine($"  ... and {skipped.Count - maxShown:N0} more");
         }
+    }
+
+    internal static ImportOutputManager CreateReportOutput(FileInfo report)
+    {
+        // Remove only the final extension. Append the report suffixes before resolving
+        // the resulting file names, even when the base ends in a dot.
+        var path = report.FullName;
+        var extension = Path.GetExtension(path);
+        return new ImportOutputManager(path[..^extension.Length]);
+    }
+
+    // The importer can finish before the report streams and connection pool close.
+    // Publish one terminal event only after both cleanup steps have finished.
+    internal sealed class ReportCompletion(IProgressReporter progress) : IProgressReporter, IProgress<ImportResult>
+    {
+        private MigrationResult? _completion;
+        private Exception? _failure;
+        private string? _context;
+
+        public ImportResult? Result { get; set; }
+
+        // Cancellation or a failed error stream can prevent ImportAsync from returning its result.
+        void IProgress<ImportResult>.Report(ImportResult result) => Result = result;
+
+        public bool HasOutcome => Result != null || _failure != null || _completion != null;
+        public string OperationName { get => progress.OperationName; set => progress.OperationName = value; }
+        public void Report(ProgressEventArgs args)
+        {
+            // Restoration can announce Complete before the importer has returned.
+            // Only the terminal callback after cleanup can finish the command.
+            if (args.Phase != MigrationPhase.Complete)
+                progress.Report(args);
+        }
+
+        public void Complete(MigrationResult result) => _completion = result;
+
+        public void Error(Exception exception, string? context = null)
+        {
+            _failure = exception;
+            _context = context;
+        }
+
+        public void Reset()
+        {
+            Clear();
+            progress.Reset();
+        }
+
+        private void Clear()
+        {
+            _completion = null;
+            _failure = null;
+            _context = null;
+            Result = null;
+        }
+
+        internal const string PluginAdvice = "Some plugin steps may still be disabled. Check their state before retrying.";
+
+        public void Publish()
+        {
+            var (failure, context, completion) = (_failure, _context, _completion);
+            var details = failure != null && Result != null ? DescribeOutcome() : "";
+            var pluginsMayBeDisabled = HasPluginWarning();
+            Clear();
+            if (failure != null)
+                progress.Error(failure, $"{context} {details}Check the target before retrying.");
+            else if (completion != null)
+            {
+                // The terminal event has no warning field. Name the code-only outcome, without step ids or messages.
+                if (pluginsMayBeDisabled)
+                    progress.Report(new ProgressEventArgs { Phase = MigrationPhase.Importing, Message = $"Warning: {PluginAdvice}" });
+                progress.Complete(completion);
+            }
+        }
+
+        private bool HasPluginWarning() =>
+            Result?.Warnings.Any(w => w.Code == ImportWarningCodes.PluginReenableFailed) == true;
+
+        internal string DescribeOutcome(bool cancelled = false)
+        {
+            // Completion combines different phases. It cannot establish a total for all writes.
+            var counts = Result is { RecordsImported: > 0 }
+                ? $"Reported imported record count so far: {Result.RecordsImported}. "
+                : "The number of imported records is unknown. ";
+            if (Result is { RecordsUpdated: > 0 })
+                counts += $"Successful deferred updates: {Result.RecordsUpdated}. ";
+            if (Result is { RelationshipsProcessed: > 0 })
+                counts += $"Association targets reported successful: {Result.RelationshipsProcessed}. ";
+            var failures = _failure != null || _completion is { Success: false } ||
+                Result is { Errors.Count: > 0 } || (!cancelled && Result is { Success: false })
+                ? "Import reported errors. " : "";
+            var entityFailures = Result?.EntityResults.Sum(entity => (long)entity.FailureCount);
+            if (entityFailures > 0)
+                failures += $"Failed entity writes: {entityFailures}. ";
+            else if (Result?.EntityResults.Count > 0)
+                failures += "Failed entity writes: 0 among completed entities. ";
+            if (Result is { RelationshipsFailed: > 0 })
+                failures += $"Failed association operations: {Result.RelationshipsFailed}. ";
+            if (Result is { UnresolvedLookupFailures: > 0 })
+                failures += $"Records that failed due to unresolved lookups: {Result.UnresolvedLookupFailures}. ";
+            if (Result is { UnresolvedLookupsSkipped: > 0 })
+                failures += $"Skipped unresolved lookups: {Result.UnresolvedLookupsSkipped}. ";
+            if (HasPluginWarning())
+                failures += PluginAdvice + " ";
+            var fileFailure = Result?.Warnings.Any(w => w.Code == "FILE_UPLOAD_FAILED") == true;
+            if (fileFailure)
+                failures += "File upload failed. ";
+            // Row rejections arrive in Complete, without a primary Error callback.
+            // Preserve a representative reason if cleanup replaces the final event.
+            // File errors can carry upload details, so with a file failure sample only entity rejections.
+            var samples = fileFailure ? Result?.EntityResults.SelectMany(entity => entity.Errors) : Result?.Errors;
+            if (_failure == null && samples?.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Message)) is { } error)
+            {
+                var sample = ConnectionStringRedactor.RedactExceptionMessage(error.Message)
+                    .Replace('\r', ' ').Replace('\n', ' ');
+                failures += $"Sample import error: {sample}. ";
+            }
+            return failures + counts;
+        }
+
+        public void ReportCleanupFailure()
+        {
+            var details = DescribeOutcome();
+            var error = _failure ?? new IOException("Connection cleanup failed after import.");
+            var cleanup = _failure == null ? "" : "Connection cleanup failed. ";
+            Clear();
+            progress.Error(error, details + cleanup + "Check the target before retrying.");
+        }
+
+        public void ReportFailure(Exception exception, bool cleanupFailed = false)
+        {
+            var details = DescribeOutcome();
+            if (exception is OperationCanceledException)
+                details += "Import report finalization was cancelled. ";
+            var error = _failure ?? new IOException("Could not finish writing import reports.", exception);
+            Clear();
+            progress.Error(error, details + (cleanupFailed ? "Connection cleanup failed. " : "") +
+                "Report output is incomplete. Check the target before retrying with a fresh report name.");
+        }
+    }
+
+    internal static void ReportCancellation(IProgressReporter progress, bool reportsRequested, string cleanup = "",
+        string outcome = "")
+    {
+        var context = reportsRequested
+            ? "Import cancelled by user. Reports may be incomplete and writes may have committed. " +
+              "Check the target before retrying with a fresh report name."
+            : "Import cancelled by user. Some writes may have committed. Check the target before retrying.";
+        progress.Error(new OperationCanceledException(), outcome + context + cleanup);
     }
 
     private static async Task<int> ExecuteAsync(
@@ -232,23 +396,36 @@ public static class ImportCommand
         bool verbose,
         bool debug,
         FileInfo? errorReport,
+        Func<Task<ServiceProvider>>? providerFactory,
         CancellationToken cancellationToken)
     {
         // Start the operation clock for synchronized elapsed time
         OperationClock.Start();
 
         var progressReporter = ServiceFactory.CreateProgressReporter(outputFormat, "Import");
+        var reports = new ReportCompletion(progressReporter);
+        ServiceProvider? serviceProvider = null;
+        ImportOutputManager? outputManager = null;
+        Exception? failure = null;
+        var importReturned = false;
+        Exception? reportCloseFailure;
+        bool cleanupFailed;
 
         try
         {
+            // Refuse an archive whose schema holds a setting PPDS cannot read before signing in (#2081)
+            await SchemaAttributeRefusal.CheckArchiveAsync(data.FullName, cancellationToken);
+
             // Factory handles environment resolution automatically
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profileName,
-                environment,
-                verbose,
-                debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            serviceProvider = providerFactory != null
+                ? await providerFactory()
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profileName,
+                    environment,
+                    verbose,
+                    debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -279,118 +456,159 @@ public static class ImportCommand
                 userMappingFile, stripOwnerFields, progressReporter, cancellationToken);
 
             // Create streaming output manager if error report path specified
-            ImportOutputManager? outputManager = null;
-            var basePath = errorReport?.FullName;
-            if (basePath != null)
+            if (errorReport != null)
             {
-                // Remove extension if provided (e.g., .json) to use as base path
-                var extension = Path.GetExtension(basePath);
-                if (!string.IsNullOrEmpty(extension))
-                {
-                    basePath = basePath[..^extension.Length];
-                }
-
-                outputManager = new ImportOutputManager(basePath);
+                outputManager = CreateReportOutput(errorReport);
 
                 progressReporter.Report(new ProgressEventArgs
                 {
                     Phase = MigrationPhase.Analyzing,
-                    Message = $"Streaming output to: {outputManager.ErrorsPath}"
+                    Message = outputFormat == OutputFormat.Json
+                        ? $"Report destinations after validation: {outputManager.ErrorsPath}, {outputManager.ProgressPath}, {outputManager.SummaryPath}"
+                        : $"After validation, errors will stream to: {outputManager.ErrorsPath}"
                 });
             }
 
-            try
+            var importOptions = new ImportOptions
             {
-                var importOptions = new ImportOptions
+                BypassCustomPlugins = bypassPlugins,
+                BypassPowerAutomateFlows = bypassFlows,
+                ContinueOnError = continueOnError,
+                Mode = mode,
+                UserMappings = userMappings,
+                StripOwnerFields = stripOwnerFields,
+                SkipMissingColumns = skipMissingColumns,
+                ResolveExternalLookups = resolveLookups,
+                SkipUnresolvedLookups = skipUnresolvedLookups,
+                ImpersonateOwners = impersonateOwners,
+                CurrentUserId = currentUserId,
+                // Wire up error streaming callback
+                ErrorCallback = outputManager != null ? outputManager.LogError : null,
+                // Wire up output manager for checkpoint logging
+                OutputManager = outputManager
+            };
+
+            var result = await importer.ImportAsync(
+                data.FullName,
+                importOptions,
+                reports,
+                cancellationToken);
+
+            importReturned = true;
+            reports.Result = result;
+            if (outputManager != null)
+            {
+                var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
+                var executionContext = new ImportExecutionContext
                 {
-                    BypassCustomPlugins = bypassPlugins,
-                    BypassPowerAutomateFlows = bypassFlows,
-                    ContinueOnError = continueOnError,
-                    Mode = mode,
-                    UserMappings = userMappings,
-                    StripOwnerFields = stripOwnerFields,
-                    SkipMissingColumns = skipMissingColumns,
-                    ResolveExternalLookups = resolveLookups,
-                    SkipUnresolvedLookups = skipUnresolvedLookups,
-                    ImpersonateOwners = impersonateOwners,
-                    CurrentUserId = currentUserId,
-                    // Wire up error streaming callback
-                    ErrorCallback = outputManager != null ? outputManager.LogError : null,
-                    // Wire up output manager for checkpoint logging
-                    OutputManager = outputManager
+                    CliVersion = ErrorOutput.Version,
+                    SdkVersion = ErrorOutput.SdkVersion,
+                    RuntimeVersion = Environment.Version.ToString(),
+                    Platform = RuntimeInformation.OSDescription,
+                    ImportMode = importOptions.Mode.ToString(),
+                    StripOwnerFields = importOptions.StripOwnerFields,
+                    BypassPlugins = importOptions.BypassCustomPlugins != CustomLogicBypass.None,
+                    UserMappingProvided = userMappingFile != null
                 };
 
-                var result = await importer.ImportAsync(
+                await outputManager.WriteSummaryAsync(
+                    result,
                     data.FullName,
-                    importOptions,
-                    progressReporter,
+                    connectionInfo.EnvironmentUrl,
+                    executionContext,
                     cancellationToken);
-
-                // Write summary if output manager is active
-                if (outputManager != null)
-                {
-                    var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
-                    var executionContext = new ImportExecutionContext
-                    {
-                        CliVersion = ErrorOutput.Version,
-                        SdkVersion = ErrorOutput.SdkVersion,
-                        RuntimeVersion = Environment.Version.ToString(),
-                        Platform = RuntimeInformation.OSDescription,
-                        ImportMode = importOptions.Mode.ToString(),
-                        StripOwnerFields = importOptions.StripOwnerFields,
-                        BypassPlugins = importOptions.BypassCustomPlugins != CustomLogicBypass.None,
-                        UserMappingProvided = userMappingFile != null
-                    };
-
-                    await outputManager.WriteSummaryAsync(
-                        result,
-                        data.FullName,
-                        connectionInfo.EnvironmentUrl,
-                        executionContext,
-                        cancellationToken);
-
-                    Console.Error.WriteLine($"Output written to:");
-                    Console.Error.WriteLine($"  Errors: {outputManager.ErrorsPath}");
-                    Console.Error.WriteLine($"  Progress: {outputManager.ProgressPath}");
-                    Console.Error.WriteLine($"  Summary: {outputManager.SummaryPath}");
-                }
-
-                if (outputFormat != OutputFormat.Json)
-                {
-                    WriteUnresolvedLookupWarnings(result);
-                }
-
-                return ToExitCode(result);
-            }
-            finally
-            {
-                // Always dispose the output manager to flush streams
-                if (outputManager != null)
-                {
-                    await outputManager.DisposeAsync();
-                }
             }
         }
-        catch (OperationCanceledException)
+        catch (SchemaAttributeException ex)
         {
-            progressReporter.Error(new OperationCanceledException(), "Import cancelled by user.");
-            return ExitCodes.Failure;
-        }
-        catch (SchemaMismatchException ex)
-        {
-            // Schema mismatch gets special handling - display the detailed message
-            Console.Error.WriteLine();
-            Console.Error.WriteLine(ex.Message);
-            return ExitCodes.Failure;
+            // The archive's schema holds a setting PPDS cannot read; nothing was imported (#2081)
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
         }
         catch (Exception ex)
         {
-            progressReporter.Error(ex, "Import failed");
-            if (debug)
+            failure = ex;
+        }
+        finally
+        {
+            // Never let a disposal exception hide an earlier failure or prevent
+            // the second cleanup. The counts below refer to the import itself.
+            reportCloseFailure = await CloseAsync(outputManager);
+            cleanupFailed = await CloseAsync(serviceProvider) != null;
+        }
+
+        if (outputFormat != OutputFormat.Json && reports.Result is { } settled)
+            WriteUnresolvedLookupWarnings(settled);
+
+        // A partial receipt from a cancelled import is distinct from cancellation
+        // while writing the summary after ImportAsync returned.
+        var cancelledDuringImport = failure is OperationCanceledException && !importReturned;
+        if (!cancelledDuringImport && outputManager != null && reports.HasOutcome &&
+            (failure ?? reportCloseFailure) is { } reportFailure)
+        {
+            reports.ReportFailure(reportFailure, cleanupFailed);
+            return ExitCodes.Failure;
+        }
+
+        if (failure != null)
+        {
+            var cleanup = cleanupFailed ? " Connection cleanup failed." : "";
+            if (reportCloseFailure != null)
+                cleanup = " Report output is incomplete." + cleanup;
+
+            if (failure is OperationCanceledException)
             {
-                Console.Error.WriteLine(ex.StackTrace);
+                ReportCancellation(progressReporter, errorReport != null, cleanup,
+                    reports.Result == null ? "" : reports.DescribeOutcome(cancelled: true));
+            }
+            else if (failure is SchemaMismatchException && outputFormat != OutputFormat.Json)
+            {
+                Console.Error.WriteLine();
+                Console.Error.WriteLine(failure.Message + cleanup);
+            }
+            else
+            {
+                var context = errorReport != null && failure is IOException or UnauthorizedAccessException
+                    ? "Import interrupted. If writes started, check the target before retrying."
+                    : "Import failed";
+                if (debug && outputFormat == OutputFormat.Json && failure.StackTrace is { } trace)
+                    context += Environment.NewLine + trace;
+                progressReporter.Error(failure, context + cleanup);
+                if (debug && outputFormat != OutputFormat.Json)
+                    Console.Error.WriteLine(failure.StackTrace);
             }
             return ExitCodes.Failure;
+        }
+
+        if (cleanupFailed)
+        {
+            reports.ReportCleanupFailure();
+            return ExitCodes.Failure;
+        }
+
+        // Publish clears the buffered result.
+        var exitCode = ToExitCode(reports.Result!);
+        reports.Publish();
+        if (outputManager != null && outputFormat != OutputFormat.Json)
+        {
+            Console.Error.WriteLine("Output written to:");
+            Console.Error.WriteLine($"  Errors: {outputManager.ErrorsPath}");
+            Console.Error.WriteLine($"  Progress: {outputManager.ProgressPath}");
+            Console.Error.WriteLine($"  Summary: {outputManager.SummaryPath}");
+        }
+        return exitCode;
+    }
+
+    private static async ValueTask<Exception?> CloseAsync(IAsyncDisposable? resource)
+    {
+        try
+        {
+            if (resource != null)
+                await resource.DisposeAsync();
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex;
         }
     }
 
