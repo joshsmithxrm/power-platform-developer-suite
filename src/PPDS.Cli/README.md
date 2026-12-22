@@ -376,7 +376,7 @@ Options:
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
 - `--continue-on-error` - Go on with the other records when a record fails (default: false). When Dataverse refuses a record, the others of its batch are then sent again one at a time, so only the refused record fails. Without it, nothing of that batch is written and no further batch is sent; batches already sent finish
-- `--force` - Skip unmatched columns (when auto-mapping is incomplete)
+- `--skip-unmapped` - Leave out the columns of the file that match no column of the table
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-o` - Output format (Text or Json)
@@ -448,7 +448,7 @@ Options:
 - `--mapping`, `-m` - Path to column mapping JSON file (for --file mode)
 - `--force` - Skip confirmation prompt (required for non-interactive)
 - `--dry-run` - Preview records without updating
-- `--limit` - Maximum records to update (fails if query returns more)
+- `--max-affected` - Maximum records to update; if more match, nothing is updated
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
@@ -483,7 +483,7 @@ ppds data delete --entity account --filter "name like '%test%'"
 ppds data delete --entity account --filter "name like '%test%'" --dry-run
 
 # Non-interactive (for CI/CD)
-ppds data delete --entity account --filter "name like '%test%'" --force --limit 500
+ppds data delete --entity account --filter "name like '%test%'" --force --max-affected 500
 ```
 
 Options:
@@ -495,7 +495,7 @@ Options:
 - `--filter` - SQL-like filter expression to match records
 - `--force` - Skip confirmation prompt (required for non-interactive)
 - `--dry-run` - Preview records without deleting
-- `--limit` - Maximum records to delete (fails if query returns more)
+- `--max-affected` - Maximum records to delete; if more match, nothing is deleted
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
@@ -508,7 +508,7 @@ Options:
 - All deletes require confirmation by default (type `delete N` where N is the count)
 - Use `--force` to bypass confirmation in scripts/CI
 - Use `--dry-run` to preview what would be deleted
-- Use `--limit` to cap the number of records (fails if query exceeds limit)
+- Use `--max-affected` to delete nothing when more records match than you expect
 
 #### Truncate
 
@@ -1057,7 +1057,7 @@ Short options cannot be joined: write `-f json`, not `-fjson`.
 | 4 | ConnectionError | Failed to connect to Dataverse |
 | 5 | AuthError | Authentication failed |
 | 6 | NotFoundError | Resource not found (profile, environment, file) |
-| 7 | MappingRequired | Auto-mapping incomplete; use `--generate-mapping` or `--force` |
+| 7 | MappingRequired | Auto-mapping incomplete; use `--generate-mapping` or `--skip-unmapped` |
 | 8 | ValidationError | Validation error (for example, an incomplete mapping file) |
 | 9 | Forbidden | Action not allowed (for example, deleting a managed component) |
 | 10 | PreconditionFailed | Operation blocked by current state (for example blocking dependencies) |
