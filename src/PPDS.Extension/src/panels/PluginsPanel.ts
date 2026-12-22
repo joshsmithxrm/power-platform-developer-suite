@@ -105,6 +105,9 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             case 'registerEntity':
                 await this.handleRegister(message);
                 break;
+            case 'uploadBinary':
+                await this.handleUpload(message);
+                break;
             case 'updateEntity':
                 await this.handleUpdate(message);
                 break;
@@ -154,6 +157,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     private async loadTree(isRetry = false): Promise<void> {
         const isCurrent = this.beginRequest('tree');
+        const target = this.environmentUrl ? { environmentUrl: this.environmentUrl, profileName: this.profileName } : null;
         try {
             this.postMessage({ command: 'loading' });
 
@@ -166,7 +170,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
             const data = this.buildTreeData(pluginsResult, dataProvidersResult);
 
-            this.postMessage({ command: 'treeLoaded', data });
+            this.postMessage({ command: 'treeLoaded', data, target });
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
@@ -484,6 +488,40 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         }
     }
 
+    /**
+     * "Update Assembly Binary" and "Update Package Binary": replaces the binary of the record the user
+     * selected. The id goes to the daemon, so it updates that record and never another one with the same
+     * name, and only to the environment and profile the record was listed from: another environment often
+     * has an assembly with the same id, so an upload is refused once the panel has moved (#2164).
+     */
+    private async handleUpload(message: Extract<PluginsPanelWebviewToHost, { command: 'uploadBinary' }>): Promise<void> {
+        const { entityType, content, target } = message;
+        if (!target || target.environmentUrl !== this.environmentUrl || target.profileName !== this.profileName) {
+            void vscode.window.showErrorMessage(
+                `The ${entityType} was not updated: the panel has moved to another environment or profile since its tree was loaded. Select the ${entityType} again.`);
+            return;
+        }
+
+        try {
+            const record = { id: uploadTargetId(message.id) };
+            const { environmentUrl, profileName } = target;
+            await vscode.window.withProgress(
+                { location: vscode.ProgressLocation.Notification, title: `Updating ${entityType}...` },
+                async () => {
+                    if (entityType === 'assembly') {
+                        await this.daemon.pluginsRegisterAssembly(record, content, undefined, environmentUrl, profileName);
+                    } else {
+                        await this.daemon.pluginsRegisterPackage(record, content, undefined, environmentUrl, profileName);
+                    }
+                }
+            );
+            await this.loadTree();
+        } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+        }
+    }
+
     private async handleRegister(message: Extract<PluginsPanelWebviewToHost, { command: 'registerEntity' }>): Promise<void> {
         const { entityType, fields, parentId } = message;
 
@@ -497,22 +535,6 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                         return;
                     }
                     switch (entityType) {
-                        case 'assembly':
-                            await this.daemon.pluginsRegisterAssembly(
-                                String(fields['content'] ?? ''),
-                                fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined,
-                                this.environmentUrl,
-                                this.profileName,
-                            );
-                            break;
-                        case 'package':
-                            await this.daemon.pluginsRegisterPackage(
-                                String(fields['content'] ?? ''),
-                                fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined,
-                                this.environmentUrl,
-                                this.profileName,
-                            );
-                            break;
                         case 'step':
                             await this.daemon.pluginsRegisterStep(pluginRpcFields('step', fields, parentId), this.environmentUrl, this.profileName);
                             break;
@@ -552,14 +574,6 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                         return;
                     }
                     switch (entityType) {
-                        case 'assembly':
-                            await this.daemon.pluginsRegisterAssembly(
-                                String(fields['content'] ?? ''),
-                                fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined,
-                                this.environmentUrl,
-                                this.profileName,
-                            );
-                            break;
                         case 'step':
                             await this.daemon.pluginsUpdateStep(id, pluginRpcFields('step', fields, undefined, true), this.environmentUrl, this.profileName);
                             break;
@@ -712,4 +726,16 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 </body>
 </html>`;
     }
+}
+
+/** The record id of the selected tree node an assembly or package upload replaces. */
+function uploadTargetId(nodeId: unknown): string {
+    const value = typeof nodeId === 'string' ? nodeId.trim() : '';
+    // Tree node ids may carry a type prefix ("assembly:<id>"), as in loadDetail.
+    const colonIdx = value.indexOf(':');
+    const id = colonIdx >= 0 ? value.slice(colonIdx + 1) : value;
+    if (!id) {
+        throw new Error('select the assembly or package to update in the tree first');
+    }
+    return id;
 }

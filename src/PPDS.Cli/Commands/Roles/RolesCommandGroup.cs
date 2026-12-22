@@ -1,4 +1,5 @@
 using System.CommandLine;
+using PPDS.Cli.Infrastructure.InputRules;
 
 namespace PPDS.Cli.Commands.Roles;
 
@@ -22,6 +23,14 @@ public static class RolesCommandGroup
     {
         Description = "Target environment (name, URL, or ID)"
     };
+
+    /// <summary>
+    /// Business unit (name or ID) that narrows a role name, for the commands that take one role.
+    /// </summary>
+    public static readonly Option<string?> BusinessUnitOption = RecordIdValues.IdOrName(new Option<string?>("--business-unit")
+    {
+        Description = "Business unit (name or ID) of the role, when the role is given by name"
+    });
 
     /// <summary>
     /// Creates the roles command group.
