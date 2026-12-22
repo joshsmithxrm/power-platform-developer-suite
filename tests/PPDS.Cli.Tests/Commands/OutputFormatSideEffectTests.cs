@@ -98,7 +98,7 @@ public sealed class OutputFormatSideEffectTests : IDisposable
     [InlineData(true, OutputFormat.Json)]
     [InlineData(false, OutputFormat.Text)]
     [InlineData(false, OutputFormat.Json)]
-    public async Task ADownload_WritesItsFile_AndReplacesOneOnlyWithForce(bool package, OutputFormat format)
+    public async Task ADownload_WritesItsFile_AndReplacesOneOnlyWithOverwrite(bool package, OutputFormat format)
     {
         var path = Path.Combine(_folder.FullName, "out.bin");
 

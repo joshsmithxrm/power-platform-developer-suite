@@ -65,10 +65,9 @@ ppds                       (default: shows help)
 └── roles                  Manage security roles
 ```
 
-> **Deprecated aliases:** the old run-together names `plugintraces`, `environmentvariables`,
-> `connectionreferences`, and `importjobs` still work but print a one-line deprecation warning to stderr;
-> use the kebab-case names `plugin-traces`, `environment-variables`, `connection-references`, and
-> `import-jobs` instead (#1246).
+> **Removed in 2.0:** the old names `plugintraces`, `environmentvariables`, `connectionreferences` and
+> `importjobs`, and the groups `metadata table`, `metadata column` and `metadata choice`. The command says what
+> to use instead, and the [upgrade guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/upgrade-to-2.0) lists them all.
 
 ---
 

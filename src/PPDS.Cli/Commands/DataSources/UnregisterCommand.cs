@@ -10,7 +10,7 @@ using PPDS.Cli.Services;
 namespace PPDS.Cli.Commands.DataSources;
 
 /// <summary>
-/// Unregister a data source from Dataverse, cascade-deleting all child data providers.
+/// Unregister a data source from Dataverse, with --cascade also its data providers.
 /// </summary>
 public static class UnregisterCommand
 {
@@ -26,7 +26,7 @@ public static class UnregisterCommand
             Description = "Also delete its data providers"
         };
 
-        var command = new Command("unregister", "Unregister a data source and cascade-delete all child data providers")
+        var command = new Command("unregister", "Unregister a data source")
         {
             nameOrIdArgument,
             cascadeOption,

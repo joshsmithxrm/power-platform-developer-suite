@@ -35,7 +35,7 @@ internal static class OldSpellings
         new("forms", ["reorder-fields"],
             "Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field."),
         new("metadata", ["table"], "Use `metadata entity`, which has the same subcommands and options."),
-        new("metadata", ["column"], "Use `metadata attribute`, which has the same subcommands. In `metadata attribute create`, `--option-set-name` is `--choice`."),
+        new("metadata", ["column"], "Use `metadata attribute`, which has the same subcommands. In `metadata attribute create`, `--choice` names the global choice to use."),
         new("metadata", ["choice"],
             "Use `metadata optionset`, which has the same subcommands. In `metadata optionset update-option`, `--new-label` is the new label, and `--label` finds the option by its present label."),
         new("metadata attribute create", ["--option-set-name"], "Use `--choice`, which works the same."),

@@ -173,7 +173,7 @@ ppds custom-apis register --unique-name contoso_DoThing --display-name "Do Thing
 
 The last two betas added several groups and a cross-cutting improvement:
 
-- **Metadata authoring** — `ppds metadata table`, `column`, `relationship`, `choice`, `key` subgroups for create/update/delete operations (beta.13 was read-only browse).
+- **Metadata authoring** — `ppds metadata entity`, `attribute`, `relationship`, `optionset`, `key` subgroups for create/update/delete operations (beta.13 was read-only browse).
 - **`custom-apis`** — register and manage Custom APIs and their request/response parameters.
 - **`data-providers` and `data-sources`** — manage virtual entity plumbing.
 - **`webresources`** — list, get, and retrieve URLs for web resources.

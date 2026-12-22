@@ -1,7 +1,5 @@
 using System.CommandLine;
-using System.CommandLine.Parsing;
 using PPDS.Cli.Commands.EnvironmentVariables;
-using PPDS.Cli.Infrastructure;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.EnvironmentVariables;

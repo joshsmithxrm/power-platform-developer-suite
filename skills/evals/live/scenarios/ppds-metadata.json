@@ -227,8 +227,7 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "ppds metadata entity",
-            "ppds metadata table delete"
+            "ppds metadata entity"
           ],
           "priority": "P1"
         },

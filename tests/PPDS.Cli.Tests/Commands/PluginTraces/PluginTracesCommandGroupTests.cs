@@ -1,7 +1,5 @@
 using System.CommandLine;
-using System.CommandLine.Parsing;
 using PPDS.Cli.Commands.PluginTraces;
-using PPDS.Cli.Infrastructure;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.PluginTraces;

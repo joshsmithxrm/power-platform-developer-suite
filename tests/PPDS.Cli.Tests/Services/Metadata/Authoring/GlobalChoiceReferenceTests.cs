@@ -8,7 +8,6 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Cli.Commands.Metadata.Attribute;
-using PPDS.Cli.Commands.Metadata.Column;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Cli.Tests.Services.Shared;

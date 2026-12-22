@@ -100,7 +100,7 @@ public class DownloadCommandTests
     }
 
     [Fact]
-    public void AssemblySubcommand_Parse_WithForce_Succeeds()
+    public void AssemblySubcommand_Parse_WithOverwrite_Succeeds()
     {
         var subcommand = _command.Subcommands.First(c => c.Name == "assembly");
         var result = subcommand.Parse("MyPlugin --output ./MyPlugin.dll --overwrite");
@@ -178,7 +178,7 @@ public class DownloadCommandTests
     }
 
     [Fact]
-    public void PackageSubcommand_Parse_WithForce_Succeeds()
+    public void PackageSubcommand_Parse_WithOverwrite_Succeeds()
     {
         var subcommand = _command.Subcommands.First(c => c.Name == "package");
         var result = subcommand.Parse("MyPlugin.Plugins --output ./MyPlugin.1.0.0.nupkg --overwrite");

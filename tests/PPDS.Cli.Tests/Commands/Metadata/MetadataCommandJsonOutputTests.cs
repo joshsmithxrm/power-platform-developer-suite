@@ -1,10 +1,7 @@
 using System.CommandLine;
 using PPDS.Cli.Commands.Metadata;
-using PPDS.Cli.Commands.Metadata.Choice;
-using PPDS.Cli.Commands.Metadata.Column;
 using PPDS.Cli.Commands.Metadata.Key;
 using PPDS.Cli.Commands.Metadata.Relationship;
-using PPDS.Cli.Commands.Metadata.Table;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Metadata;
