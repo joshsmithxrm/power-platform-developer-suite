@@ -11,10 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** `ppds_connection_references_list` and `ppds_environment_variables_list` refuse a solution that does not exist with `Operation.NotFound`, instead of returning an empty list. `solutionId` accepts a unique name or an id (#2295).
 
-### Removed
-
-- An unused connection pool cache (`McpConnectionPoolManager`). No tool used it, so tool behaviour does not change.
-
 ## [1.3.0] - Unreleased
 
 ### Added
@@ -37,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated to consume CLI 1.5.0 and the coordinated library/runtime dependency refresh, including Microsoft.Extensions.Hosting 10.0.14 (#1501), MSAL 4.92.0 (#1513) and System.Text.Json 10.0.14 (#1565).
 - `ppds_metadata_update_table`, `ppds_metadata_create_table` and `ppds_metadata_add_option_value` share the CLI metadata service's earlier return of pooled connections before cache invalidation, option-colour and publication follow-ups, so these calls can complete with one available pooled connection. Separate requests can still complete partially if a later step fails.
 - `ppds_metadata_update_column` can change the display name and description of State, Status and unique-identifier (GUID) columns, including a table's primary ID; any other setting on these columns is rejected (#1550, #1559).
+
+### Removed
+
+- An unused connection pool cache (`McpConnectionPoolManager`). No tool used it, so tool behaviour does not change.
 
 ### Fixed
 

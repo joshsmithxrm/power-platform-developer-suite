@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The third-party notices now list `dompurify` and `marked`, which the extension already included.
 - Data Explorer and the shared environment picker now distinguish unnamed profiles, numeric names and names like "Profile 2". Late startup responses no longer replace your selection (#1659).
 - Data Explorer no longer offers Load More for a query run through the TDS endpoint, which has no result pages (#1799). "Explain Query" is not offered while the TDS toggle is on, because Dataverse runs the query itself.
 - The Connection References and Environment Variables panels list what the chosen solution contains. Before, choosing a solution always gave an empty list, and Connection References opened empty. **Sync Deployment Settings** removed every entry from an existing file and reported success; it now keeps the values of everything still in the solution, including typed entries for secret variables, and refuses a file that has nothing in common with the solution instead of emptying it. If you synced a file from either panel, check it against source control. After an environment change, both panels offer that environment's solutions (#2295).
