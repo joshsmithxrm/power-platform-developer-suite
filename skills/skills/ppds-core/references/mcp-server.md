@@ -61,8 +61,9 @@ ppds-mcp-server --environment https://yourorg-dev.crm.dynamics.com \
   --allowed-env https://yourorg-test.crm.dynamics.com
 ```
 
-An argument the server does not know stops it at startup, and the reason is on
-stderr.
+`--read-only` is still accepted and changes nothing, because the server only reads.
+Any other argument the server does not know, such as `--allow-writes`, stops it at
+startup, and the reason is on stderr.
 
 ## Logging
 

@@ -27,6 +27,9 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   cannot make a change, and gives the command to run.
 - `--max-affected` on `ppds data update` and `ppds data delete`, and
   `--skip-unmapped` on `ppds data load`, replace `--limit` and `--force`.
+- The plugins skill explains registration version 2.0, which new
+  `registrations.json` files have: settings that the file leaves out are reset,
+  and `--clean` deletes only images.
 
 ### Removed
 

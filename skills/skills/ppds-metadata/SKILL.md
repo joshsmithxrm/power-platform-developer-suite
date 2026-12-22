@@ -48,6 +48,9 @@ ppds metadata relationship create --help
 ppds metadata key create --help
 ```
 
+A write that times out or is cancelled may still finish in Dataverse: look at the
+table before you try again. If only `--publish` failed, the change is saved.
+
 After metadata changes, publish: `ppds metadata publish <names>` (alias for
 `ppds publish --type entity`).
 

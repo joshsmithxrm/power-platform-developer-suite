@@ -51,9 +51,19 @@ Key facts:
 
 - `deploy` takes `--config registrations.json` (**required**) — it does not
   take an assembly path. `extract` is the step that reads the DLL.
-- `deploy --clean` also removes registrations in the environment that are
-  missing from the config (orphans). Run `--dry-run` with `--clean` first —
-  it deletes.
+- **Look at `"version"` in `registrations.json` before you deploy.** A new file gets
+  2.0, and an existing file keeps what it has.
+  - **2.0:** a setting that the file leaves out, except secure configuration, is
+    **reset to the PPDS default**, even if somebody set it in Dataverse. `--clean`
+    deletes only images. A step that is not in the file stays, and the deploy exits
+    1 until the step is removed with `ppds plugins unregister step <step-id>`
+    (`--cascade` if it has images).
+  - **1.0, or no version:** a setting that the file leaves out stays as it is.
+    `--clean` deletes the steps that are not in the file.
+  - `extract --registration-version 1.0` or `2.0` chooses it. Changing it for an
+    existing file is the user's decision: show them the `--dry-run` first.
+- Run `--dry-run` with `--clean` first: it deletes.
+- `extract` merges into an existing file, and `--overwrite` replaces it.
 - `diff` exits 0 when all matches, 1 when something differs, and 12 when it could
   not compare everything: then the result is unknown, not "no differences".
 - `--solution <unique-name>` on extract/deploy adds components to a solution.

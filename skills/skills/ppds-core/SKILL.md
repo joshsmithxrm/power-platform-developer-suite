@@ -79,8 +79,10 @@ These rules are not style; agents must follow them.
    `Production`, `Sandbox`, `Development`, `Test` or `Trial`; no `Type` line means
    `Unknown`. **Treat `Unknown` like `Production`: get the user's approval for
    the exact change.** Every command that writes refuses such an environment
-   without `--confirm-env <url>`: add it only after that approval. `--force`
-   does not replace it.
+   without `--confirm-env <url>` (exit code 11): add it only after that approval.
+   `--force` does not replace it. For `ppds data update` and `ppds data delete`,
+   `--reviewed` with the code of the preview does. Never save another type with
+   `ppds env config --type` to get past the question.
 
 2. **Multi-environment confirmation.** When a session has touched more than
    one environment, or a command carries an explicit `--environment`
