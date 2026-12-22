@@ -50,7 +50,7 @@ export abstract class WebviewPanelBase<
     protected environmentId: string | null = null;
     protected profileName: string | undefined;
     /** True when the panel was opened for a given profile (a tree node's), which initialization keeps. */
-    private _profilePreset = false;
+    private _profileSource: 'active' | 'preset' | 'picked' = 'active';
 
     /**
      * Opens the panel for `profileName` (as the daemon resolves it, see `profileSelector`) instead
@@ -59,12 +59,12 @@ export abstract class WebviewPanelBase<
     protected presetProfile(profileName: string | undefined): void {
         if (!profileName) return;
         this.profileName = profileName;
-        this._profilePreset = true;
+        this._profileSource = 'preset';
     }
 
     /** True when the panel was opened for a given profile rather than the active one. */
     protected get isProfilePreset(): boolean {
-        return this._profilePreset;
+        return this._profileSource !== 'active';
     }
 
     /** Human-readable panel label for the title bar (e.g., "Import Jobs"). */
@@ -227,16 +227,22 @@ export abstract class WebviewPanelBase<
      * Called from subclass `handleMessage` when receiving the 'ready' message.
      */
     protected async initializePanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
+        const current = this.beginRequest('initialize');
         try {
-            await this.resolveOwnTarget(daemon);
+            if (this._profileSource !== 'picked') {
+                await this.resolveOwnTarget(daemon, current);
+                if (!current()) return;
+            }
             if (this.environmentUrl) {
                 try {
                     const config = await daemon.envConfigGet(this.environmentUrl);
+                    if (!current()) return;
                     this.environmentColor = config.resolvedColor ?? null;
                     if (!this.environmentType) {
                         this.environmentType = config.resolvedType ?? null;
                     }
                 } catch (err) {
+                    if (!current()) return;
                     // eslint-disable-next-line no-console -- non-critical: color accent unavailable
                     console.warn(`[PPDS] Failed to fetch environment config: ${err instanceof Error ? err.message : String(err)}`);
                     this.environmentColor = null;
@@ -252,6 +258,7 @@ export abstract class WebviewPanelBase<
             } as unknown as TOutgoing);
             await this.onInitialized();
         } catch (error) {
+            if (!current()) return;
             const msg = error instanceof Error ? error.message : String(error);
             this.postMessage({ command: 'error', message: `Failed to initialize: ${msg}` } as unknown as TOutgoing);
         }
@@ -275,14 +282,15 @@ export abstract class WebviewPanelBase<
      * Resolves the panel's own profile (the one it was opened for, #1727, otherwise the active one),
      * its environment when none was given, and the environment id for its own URL (#1826).
      */
-    private async resolveOwnTarget(daemon: DaemonClient): Promise<void> {
+    private async resolveOwnTarget(daemon: DaemonClient, current: () => boolean): Promise<void> {
         const list = await daemon.authList();
+        if (!current()) return;
         let own: ProfileInfo | undefined;
-        if (this._profilePreset) {
+        if (this.isProfilePreset) {
             own = list.profiles.find(p => profileSelector(p) === this.profileName);
         } else {
             own = list.profiles.find(p => p.isActive);
-            this.profileName = own?.name ?? (own ? `Profile ${own.index}` : list.activeProfile ?? undefined);
+            this.profileName = own ? profileSelector(own) : list.activeProfile ?? undefined;
         }
         const env = own?.environment ?? null;
         if (!this.environmentUrl && env?.url) {
@@ -296,7 +304,9 @@ export abstract class WebviewPanelBase<
         if (env?.environmentId && targetUrl && organizationUrlKey(env.url) === targetUrl) {
             this.environmentId = env.environmentId;
         } else {
-            this.environmentId = await this.resolveEnvironmentId(daemon);
+            const id = await this.resolveEnvironmentId(daemon);
+            if (!current()) return;
+            this.environmentId = id;
         }
     }
 
@@ -314,6 +324,7 @@ export abstract class WebviewPanelBase<
         // panel's state, title or toolbar, which belong to the later pick (#2076).
         const pickCurrent = this.captureEnvironment();
         this.profileName = result.profileName;
+        this._profileSource = 'picked';
         this.environmentUrl = result.url;
         this.environmentDisplayName = result.displayName;
         this.environmentType = result.type;
