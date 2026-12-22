@@ -520,13 +520,16 @@ public partial class RpcMethodHandler : IDisposable
         catch (Exception ex) when (ExceptionMapper.FindSignInRefusal(ex) is { ErrorCode: { } code } refusal)
         {
             // PPDS's own text that says how to sign in, or that another account signed in (#2155), so it is passed on.
+            // That last one names both users, which the log leaves out.
+            var isWrongAccount = code == ErrorCodes.Auth.WrongAccount;
             _logger.LogWarning(
-                ex,
-                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code}",
+                isWrongAccount ? null : ex,
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code} {Details}",
                 methodName,
                 correlationId,
                 Environment.TickCount64 - startTicks,
-                code);
+                code,
+                isWrongAccount ? ex.ToString().Replace(refusal.Message, "Another account signed in.", StringComparison.Ordinal) : string.Empty);
             throw new RpcException(code, refusal.Message);
         }
         catch (PpdsNotFoundException notFoundEx)

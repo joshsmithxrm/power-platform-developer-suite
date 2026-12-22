@@ -104,7 +104,7 @@ public sealed class ProfileAccountTests : IDisposable
         var refusal = await Assert.ThrowsAsync<AuthenticationException>(client.GetToken);
 
         Assert.Equal("Auth.WrongAccount", refusal.ErrorCode);
-        Assert.Contains($"signed in as '{Admin.Name}', but the profile is for '{Worker.Name}'", refusal.Message);
+        Assert.Contains($"signed in as '{Admin.Name}', but the profile is for '{Worker.Name}', so this account was not used", refusal.Message);
         Assert.True(InteractiveSignInGuard.IsFinalSignInFailure(refusal), "the pool must not ask again");
         Assert.Null(client.HomeAccountId);
         Assert.Equal(2, _server.SignIns);
@@ -138,6 +138,42 @@ public sealed class ProfileAccountTests : IDisposable
         using (var client = Create(flow, profile))
             Assert.Equal(guest.Token, await client.GetToken());
         Assert.Equal(2, _server.SignIns);
+    }
+
+    /// <summary>
+    /// The profile's user was renamed, and the old name went to someone else. MSAL returns accounts in no fixed order,
+    /// so each case has several new users.
+    /// </summary>
+    [Theory]
+    [InlineData(Flow.Browser)]
+    [InlineData(Flow.DeviceCode)]
+    [InlineData(Flow.Discovery)]
+    [InlineData(Flow.PowerPlatform)]
+    public async Task ANameThatNowBelongsToSomeoneElse_DoesNotSelectThatUser(Flow flow)
+    {
+        var renamed = Worker with { Name = "new-name@example.test" };
+        var successors = Enumerable.Range(1, 8).Select(n => Worker with { ObjectId = $"eeeeeeee-0000-0000-0000-{n:d12}" }).ToArray();
+        await SignedInBefore(successors);
+
+        // Only the new users are signed in: none of them is used, and a sign-in as one is refused.
+        _server.Next = successors[0];
+        using (var client = Create(flow, Profile(Worker, successors[0].HomeAccountId)))
+        {
+            var refusal = await Assert.ThrowsAsync<AuthenticationException>(client.GetToken);
+            Assert.Equal("Auth.WrongAccount", refusal.ErrorCode);
+            Assert.Contains("another user, who had that name before", refusal.Message);
+        }
+
+        await SignedInBefore(renamed);
+        using (var client = Create(flow, Profile(Worker)))
+            Assert.Equal(renamed.Token, await client.GetToken());
+
+        // A tenant given as a domain name can't be compared, so the profile's own ID is preferred over the name.
+        var byDomain = Profile(Worker);
+        byDomain.TenantId = "example.test";
+        var found = await MsalAccountHelper.FindAccountAsync(_msal, ExpectedAccount.Of(byDomain));
+        Assert.Equal(renamed.HomeAccountId, found?.HomeAccountId.Identifier);
+        Assert.Equal(successors.Length + 2, _server.SignIns);
     }
 
     /// <summary>'ppds auth create' signs in first and then checks the environment with the same provider.</summary>

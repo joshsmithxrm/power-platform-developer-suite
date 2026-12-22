@@ -76,8 +76,9 @@ A sign-in can wait for a person who isn't there. Several limits prevent that:
 user gets `Auth.TokenCacheUnavailable` with the cause. Treating it as "not signed in" would open a
 browser on every call and hide the real problem.
 
-**A profile never signs in as someone else.** The saved sign-in is found by the profile's user name or object
-ID. If it isn't there, PPDS asks for a sign-in. If another account then signs in, PPDS refuses with
+**A profile never signs in as someone else.** The saved sign-in is found by the profile's object ID. The user
+name counts only when the object ID can't be compared, because a name can later go to someone else. If the
+sign-in isn't there, PPDS asks for a sign-in. If another account then signs in, PPDS refuses with
 `Auth.WrongAccount` and doesn't record that account. The rule is in
 [`MsalAccountHelper`](../../src/PPDS.Auth/Credentials/MsalAccountHelper.cs).
 

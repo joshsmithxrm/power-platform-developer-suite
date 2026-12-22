@@ -22,16 +22,36 @@ internal sealed record ExpectedAccount(string? HomeAccountId, string? TenantId, 
     internal bool IsNamed => !string.IsNullOrWhiteSpace(Username) || !string.IsNullOrWhiteSpace(ObjectId);
 
     /// <summary>
-    /// Whether <paramref name="account"/> is this one. A user who was renamed keeps the object ID. A guest has one
-    /// object ID in the home tenant and another in each tenant that invited them, so all known ones count.
+    /// Whether <paramref name="account"/> is this one. The object ID decides when it can, because a user can be renamed
+    /// and the old name can go to someone else.
     /// </summary>
     /// <param name="account">The account that MSAL found or signed in.</param>
-    /// <param name="objectId">The object ID in the token's tenant, after a sign-in.</param>
-    internal bool Matches(IAccount? account, string? objectId = null)
-        => Same(Username, account?.Username)
-            || Same(ObjectId, objectId)
-            || Same(ObjectId, account?.HomeAccountId?.ObjectId)
-            || account?.GetTenantProfiles()?.Any(tenant => Same(ObjectId, tenant.Oid)) == true;
+    /// <param name="signedIn">The result of the sign-in, when there was one just now.</param>
+    internal bool Matches(IAccount? account, AuthenticationResult? signedIn = null)
+        => HasObjectId(account, signedIn) ?? HasUsername(account);
+
+    /// <summary>
+    /// Whether the account has this object ID. A guest has one object ID in the home tenant and another in each tenant
+    /// that invited them. So any of them can confirm the user, but only the one in the profile's tenant can rule the
+    /// user out. Null when that one is not known.
+    /// </summary>
+    internal bool? HasObjectId(IAccount? account, AuthenticationResult? signedIn = null)
+    {
+        if (string.IsNullOrWhiteSpace(ObjectId))
+            return null;
+
+        var known = (account?.GetTenantProfiles() ?? [])
+            .Select(tenant => (Tenant: (string?)tenant.TenantId, Id: (string?)tenant.Oid))
+            .Append((Tenant: account?.HomeAccountId?.TenantId, Id: account?.HomeAccountId?.ObjectId))
+            .Append((Tenant: signedIn?.TenantId, Id: signedIn?.UniqueId))
+            .Where(id => !string.IsNullOrWhiteSpace(id.Id))
+            .ToList();
+        return known.Any(id => Same(ObjectId, id.Id)) ? true
+            : known.Any(id => Same(TenantId, id.Tenant)) ? false
+            : null;
+    }
+
+    internal bool HasUsername(IAccount? account) => Same(Username, account?.Username);
 
     private static bool Same(string? expected, string? actual)
         => !string.IsNullOrWhiteSpace(expected) && string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
@@ -77,7 +97,7 @@ internal static class MsalAccountHelper
             ? accounts.Where(account => expected.Matches(account)).ToList()
             : accounts.Where(InTenant).ToList();
         var found = expected.IsNamed
-            ? candidates.FirstOrDefault(InTenant) ?? candidates.FirstOrDefault()
+            ? candidates.OrderByDescending(account => expected.HasObjectId(account) == true).ThenByDescending(InTenant).FirstOrDefault()
             : candidates.Count == 1 ? candidates[0] : null;
 
         // Null forces a new sign-in. Never silently use an account that may be another user's.
@@ -97,12 +117,16 @@ internal static class MsalAccountHelper
     /// <exception cref="AuthenticationException">Another account signed in.</exception>
     internal static AuthenticationResult RequireAccount(AuthenticationResult result, ExpectedAccount expected)
     {
-        if (!expected.IsNamed || expected.Matches(result.Account, result.UniqueId))
+        if (!expected.IsNamed || expected.Matches(result.Account, result))
             return result;
 
-        var exception = new AuthenticationException(
-            $"You signed in as '{result.Account?.Username}', but the profile is for '{(string.IsNullOrWhiteSpace(expected.Username) ? expected.ObjectId : expected.Username)}', so nothing was done. " +
-            "Try again and choose that account. To use the other account, create a profile for it with 'ppds auth create'.",
+        // This can end a command that already did something, so the message speaks only of the account.
+        var signedIn = $"You signed in as '{result.Account?.Username}', but the profile is for ";
+        var exception = new AuthenticationException(expected.HasUsername(result.Account)
+                ? signedIn + "another user, who had that name before, so this account was not used. " +
+                    "To use it, create a profile for it with 'ppds auth create'."
+                : signedIn + $"'{(string.IsNullOrWhiteSpace(expected.Username) ? expected.ObjectId : expected.Username)}', so this account was not used. " +
+                    "Try again and choose the profile's account. To use this one, create a profile for it with 'ppds auth create'.",
             WrongAccountCode);
         exception.Data[InteractiveSignInGuard.NoRetryKey] = WrongAccountCode;
         throw exception;
