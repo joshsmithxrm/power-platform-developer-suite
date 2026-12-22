@@ -142,7 +142,7 @@ public partial class RpcMethodHandler
                 "The 'authMethod' parameter is required");
         }
 
-        if (!Enum.TryParse<AuthMethod>(authMethod, ignoreCase: true, out var parsedMethod))
+        if (!EnumMemberName.TryParse<AuthMethod>(authMethod, out var parsedMethod))
         {
             throw new RpcException(
                 ErrorCodes.Validation.InvalidArguments,
