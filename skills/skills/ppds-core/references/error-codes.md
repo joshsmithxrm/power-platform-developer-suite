@@ -28,7 +28,7 @@ envelope; **stdout carries only data**:
 | 4 | Connection error | Verify environment URL (`ppds env who`); check network; retry once. |
 | 5 | Authentication failed | Run `ppds auth who`; re-authenticate (`ppds auth create` / `ppds auth select`); for service principals check secret/cert expiry. |
 | 6 | Not found (profile, environment, file) | Verify the name with the matching `list` command before retrying. |
-| 7 | Mapping required — auto-mapping incomplete | Data import path: generate a mapping (`--generate-mapping`) or pass `--force` knowingly. |
+| 7 | Mapping required — auto-mapping incomplete | `ppds data load`: some CSV columns match no column of the table. Generate a mapping (`--generate-mapping`) and complete it, or leave those columns out with `--skip-unmapped` if the user agrees. |
 | 8 | Validation error — for example an incomplete mapping | Fix the input file/schema; do not force past it blindly. |
 | 9 | Forbidden — action not allowed (e.g. deleting a managed component) | Stop. Explain to the user why the platform refuses; do not look for bypasses. |
 | 10 | Precondition failed — blocked by current state (e.g. has children) | Resolve the dependency first (the message names it). |

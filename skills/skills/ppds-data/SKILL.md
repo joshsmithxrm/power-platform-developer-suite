@@ -87,6 +87,9 @@ ppds data delete --entity task --filter "statecode = 1" --dry-run
 ppds data truncate --entity new_stagingrow --dry-run
 ```
 
+`--max-affected <n>` on `update` and `delete` changes nothing if more than `n`
+records match: set it to the number the user expects.
+
 For a criteria-based bulk field change, use `ppds data update --filter --set`.
 `ppds query sql "UPDATE ..."` is refused. `truncate` is the command behind
 "wipe this table" asks — never run it without naming the

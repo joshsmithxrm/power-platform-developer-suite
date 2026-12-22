@@ -25,6 +25,8 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 - The MCP server only reads, with 15 tools, as in 2.0. The skills name only those
   and use the CLI for everything else. An agent without a shell says that it
   cannot make a change, and gives the command to run.
+- `--max-affected` on `ppds data update` and `ppds data delete`, and
+  `--skip-unmapped` on `ppds data load`, replace `--limit` and `--force`.
 
 ### Removed
 
