@@ -35,7 +35,7 @@ The result shows up to one account visible to your profile. Check the environmen
 
 The panel picker shows an unnamed profile as `[2]`, a literal name as `Profile 2`, and the numeric name `2` at index 5 as `[5] 2`.
 
-Use **Select Notebook Environment** to bind each notebook independently. **Use session default** removes that binding. A running query keeps the identity and environment it started with. The first run against Production or an Unknown environment asks for acknowledgement. Writes have their own checks.
+Use **Select Notebook Environment** to bind each notebook independently. **Use session default** removes that binding. A running query keeps the identity and environment it started with. The first run against Production or an Unknown environment asks for acknowledgement. Panels ask before they write to such an environment, and name it in the question.
 
 ## PPDS CLI
 
