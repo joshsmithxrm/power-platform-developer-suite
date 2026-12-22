@@ -158,6 +158,11 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         super.dispose();
     }
 
+    protected override showLoading(): void {
+        this.lastLoadedTraces = [];
+        super.showLoading();
+    }
+
     protected override async onInitialized(): Promise<void> {
         await this.loadTraces();
     }
@@ -336,12 +341,18 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
     private async setTraceLevel(level: string): Promise<void> {
         if (level === 'All') {
+            const sameEnvironment = this.captureEnvironment();
             const confirm = await vscode.window.showWarningMessage(
                 "Setting trace level to 'All' generates significant log volume and may impact performance. Continue?",
                 'Set to All',
                 'Cancel',
             );
             if (confirm !== 'Set to All') return;
+            // The question does not block the panel, so the user can pick another environment before answering it.
+            if (!sameEnvironment()) {
+                void vscode.window.showWarningMessage('The trace level was not changed, because the panel was switched to another environment. Set it again there if you want it.');
+                return;
+            }
         }
 
         try {

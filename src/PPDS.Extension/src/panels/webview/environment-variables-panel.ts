@@ -345,6 +345,21 @@ function showEditDialog(schemaName: string, displayName: string | null, type: st
     editDialog.style.display = '';
 }
 
+// ── Environment change ──
+/** Drops everything the page holds of the previous environment. */
+function forgetEnvironment(): void {
+    totalCount = 0;
+    searchFilter.forget();
+    table.forget();
+    detailPane.style.display = 'none';
+    detailContent.innerHTML = '';
+    editDialog.style.display = 'none';
+    editDialogTitle.textContent = '';
+    editDialogInputContainer.innerHTML = '';
+    editingSchemaName = null;
+    solutionFilter.setSolutions([]);
+}
+
 // ── Message handling ──
 onHostMessage<EnvironmentVariablesPanelHostToWebview>(msg => {
     switch (msg.command) {
@@ -409,6 +424,7 @@ onHostMessage<EnvironmentVariablesPanelHostToWebview>(msg => {
             }
             break;
         case 'loading':
+            if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading environment variables...</div></div>';
             statusText.textContent = 'Loading...';
             break;

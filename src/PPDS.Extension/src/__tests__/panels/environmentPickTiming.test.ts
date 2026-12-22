@@ -144,7 +144,7 @@ describe('a pick is shown before the daemon has answered (#2123)', () => {
         const jobs = await started(importJobs, 'envList');
         const picking = jobs.pick();
         await settle();
-        expect(jobs.posted().at(-1)).toEqual({ command: 'loading' });
+        expect(jobs.posted().at(-1)).toEqual({ command: 'loading', environmentChanged: true });
         jobs.release();
         await picking;
 

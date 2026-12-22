@@ -328,9 +328,12 @@ export abstract class WebviewPanelBase<
         } as unknown as TOutgoing);
     }
 
-    /** Replaces the rows on the page with the loading state. */
+    /**
+     * Shows the loading state for a new environment. The page also drops what it holds of the previous one, such as
+     * its rows, selection and open details, so that no button can act here on something chosen there.
+     */
     protected showLoading(): void {
-        this.postMessage({ command: 'loading' } as unknown as TOutgoing);
+        this.postMessage({ command: 'loading', environmentChanged: true } as unknown as TOutgoing);
     }
 
     /**
