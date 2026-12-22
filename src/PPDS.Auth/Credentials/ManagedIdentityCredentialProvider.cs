@@ -140,6 +140,9 @@ public sealed class ManagedIdentityCredentialProvider : ICredentialProvider
     /// <summary>
     /// Gets an access token for the Dataverse environment.
     /// </summary>
+    /// <summary>The credential, for callers that need a token for another resource.</summary>
+    internal TokenCredential Credential => _credential;
+
     private async Task<string> GetTokenAsync(string environmentUrl, CancellationToken cancellationToken)
     {
         // Check if we have a valid cached token

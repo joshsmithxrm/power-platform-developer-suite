@@ -1,17 +1,14 @@
 using System.ComponentModel;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
-using PPDS.Dataverse.Query;
-using Microsoft.SqlServer.TransactSql.ScriptDom;
-using PPDS.Query.Parsing;
-using PPDS.Query.Transpilation;
-using PPDS.Mcp.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Query;
+using PPDS.Mcp.Infrastructure;
 
 namespace PPDS.Mcp.Tools;
 
 /// <summary>
-/// MCP tool that executes SQL queries against Dataverse.
+/// MCP tool that runs a read-only SQL query against Dataverse.
 /// </summary>
 [McpServerToolType]
 public sealed class QuerySqlTool : McpToolBase
@@ -23,14 +20,14 @@ public sealed class QuerySqlTool : McpToolBase
     public QuerySqlTool(McpToolContext context) : base(context) { }
 
     /// <summary>
-    /// Executes a SQL query against Dataverse.
+    /// Runs one SELECT, which Dataverse executes itself.
     /// </summary>
-    /// <param name="sql">SQL SELECT statement to execute.</param>
+    /// <param name="sql">SQL SELECT statement to run.</param>
     /// <param name="maxRows">Maximum number of rows to return (default 100).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Query results with columns and records.</returns>
-    [McpServerTool(Name = "ppds_query_sql")]
-    [Description("Execute a SQL SELECT query against Dataverse. The SQL is transpiled to FetchXML internally. Supports JOINs, WHERE, ORDER BY, TOP, and aggregate functions. Example: SELECT name, revenue FROM account WHERE statecode = 0 ORDER BY revenue DESC")]
+    [McpServerTool(Name = "ppds_query_sql", ReadOnly = true)]
+    [Description("Run one read-only SQL SELECT against Dataverse, which executes it itself (T-SQL through the TDS endpoint). Supports JOINs, subqueries, UNION, GROUP BY, window functions, TOP and OFFSET/FETCH. Not supported: statements that write, WITH, and more than one statement. Choice and lookup labels are separate columns with 'name' added, such as statecodename. Example: SELECT name, statecodename, revenue FROM account WHERE statecode = 0 ORDER BY revenue DESC")]
     public async Task<QueryResult> ExecuteAsync(
         [Description("SQL SELECT statement (e.g., 'SELECT name, revenue FROM account WHERE statecode = 0')")]
         string sql,
@@ -46,41 +43,11 @@ public sealed class QuerySqlTool : McpToolBase
             // Validate required params and create service provider.
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(sql), sql)).ConfigureAwait(false);
 
-            // Parse and transpile SQL to FetchXML.
-            var parser = new QueryParser();
-            var stmt = parser.ParseStatement(sql);
-
-            // Block DML operations in read-only sessions.
-            if (Context.IsReadOnly && stmt is not SelectStatement)
-            {
-                throw ReadOnlyRefusal(
-                    "DML operations (INSERT, UPDATE, DELETE) are disabled: this MCP session is read-only.");
-            }
-
-            // Apply row limit only if the user hasn't already specified a TOP clause.
-            if (stmt is SelectStatement selectStmt
-                && selectStmt.QueryExpression is QuerySpecification querySpec
-                && querySpec.TopRowFilter == null)
-            {
-                querySpec.TopRowFilter = new TopRowFilter
-                {
-                    Expression = new IntegerLiteral { Value = maxRows.ToString() }
-                };
-            }
-
-            var generator = new FetchXmlGenerator();
-            var fetchXml = generator.Generate(stmt);
-
-            var queryExecutor = serviceProvider.GetRequiredService<IQueryExecutor>();
-
-            var result = await queryExecutor.ExecuteFetchXmlAsync(
-                fetchXml,
-                pageNumber: null,
-                pagingCookie: null,
-                includeCount: false,
+            var result = await serviceProvider.GetRequiredService<ISqlQueryService>().ExecuteAsync(
+                new SqlQueryRequest { Sql = sql, TopOverride = maxRows },
                 cancellationToken).ConfigureAwait(false);
 
-            return QueryResultMapper.MapToResult(result, fetchXml);
+            return QueryResultMapper.MapToResult(result.Result, fetchXml: null);
         }
         catch (PpdsException ex)
         {

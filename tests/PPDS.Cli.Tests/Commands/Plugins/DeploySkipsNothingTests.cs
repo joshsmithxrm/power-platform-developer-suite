@@ -43,8 +43,8 @@ public sealed class DeploySkipsNothingTests : IDisposable
         _registration.Setup(s => s.GetAssemblyByNameAsync(Name, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PluginAssemblyInfo { Id = AssemblyId, Name = Name });
         _registration.Setup(s => s.ListTypesForAssemblyAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        _registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyId, Handler, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(HandlerId);
-        _registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyId, ApiHandler, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(ApiHandlerId);
+        _registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyId, Handler, It.IsAny<CancellationToken>())).ReturnsAsync(HandlerId);
+        _registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyId, ApiHandler, It.IsAny<CancellationToken>())).ReturnsAsync(ApiHandlerId);
         _customApis.Setup(s => s.RegisterAsync(It.IsAny<CustomApiRegistration>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Guid.NewGuid());
     }
@@ -86,7 +86,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
 
     // A type that only handles a Custom API has no step, so it is not among the file's types.
     [Fact]
-    public async Task NestedApi_RegistersItsTypeInTheSameSolution()
+    public async Task NestedApi_RegistersItsType()
     {
         var assembly = Assembly();
         assembly.Solution = "contoso";
@@ -95,7 +95,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
         var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [assembly] }, dryRun: false);
 
         Assert.True(exit == ExitCodes.Success, output);
-        _registration.Verify(s => s.UpsertPluginTypeAsync(AssemblyId, ApiHandler, "contoso", It.IsAny<CancellationToken>()), Times.Once);
+        _registration.Verify(s => s.UpsertPluginTypeAsync(AssemblyId, ApiHandler, It.IsAny<CancellationToken>()), Times.Once);
         VerifyRegistered(ApiHandlerId, Times.Once());
     }
 
