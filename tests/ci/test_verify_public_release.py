@@ -98,7 +98,7 @@ def marketplace_payload(version: str, targets: list[str]) -> dict[str, Any]:
     [
         ("Cli-v1.6.1", ("Cli", "1.6.1")),
         ("Extension-v1.7.0-beta.2", ("Extension", "1.7.0-beta.2")),
-        ("Query-v2.0.0-rc.1+build.7", ("Query", "2.0.0-rc.1+build.7")),
+        ("Migration-v2.0.0-rc.1+build.7", ("Migration", "2.0.0-rc.1+build.7")),
     ],
 )
 def test_release_tag_parsing(tag: str, expected: tuple[str, str]) -> None:
@@ -154,8 +154,8 @@ def test_cli_version_output_rejects_partial_or_malformed_versions(output: str) -
 
 
 def test_tag_must_match_selected_nuget_package() -> None:
-    with pytest.raises(verifier.VerificationError, match="maps to PPDS.Query"):
-        verifier.verify_nuget("Query-v1.6.1", "PPDS.Auth", attempts=1)
+    with pytest.raises(verifier.VerificationError, match="maps to PPDS.Migration"):
+        verifier.verify_nuget("Migration-v1.6.1", "PPDS.Auth", attempts=1)
 
 
 def test_polling_retries_at_two_minute_intervals_then_succeeds() -> None:
@@ -208,7 +208,7 @@ def test_nuget_library_restore_uses_only_clean_public_feed() -> None:
     observed: dict[str, Any] = {}
 
     def fetch(url: str, method: str, headers: dict[str, str], body: bytes | None) -> bytes:
-        assert url.endswith("/ppds.query/index.json")
+        assert url.endswith("/ppds.migration/index.json")
         return json.dumps({"versions": ["1.6.1"]}).encode()
 
     def runner(command: list[str], cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -219,16 +219,16 @@ def test_nuget_library_restore_uses_only_clean_public_feed() -> None:
         return completed(command)
 
     result = verifier.verify_nuget_once(
-        "PPDS.Query", "1.6.1", fetch=fetch, runner=runner
+        "PPDS.Migration", "1.6.1", fetch=fetch, runner=runner
     )
 
-    assert result["package"] == "PPDS.Query"
+    assert result["package"] == "PPDS.Migration"
     assert observed["command"][:2] == ["dotnet", "restore"]
     assert "--no-cache" in observed["command"]
     assert "<clear />" in observed["config"]
     assert observed["config"].count("<add ") == 1
     assert verifier.NUGET_SOURCE in observed["config"]
-    assert 'PackageReference Include="PPDS.Query" Version="1.6.1"' in observed["project"]
+    assert 'PackageReference Include="PPDS.Migration" Version="1.6.1"' in observed["project"]
     assert observed["packages"] in observed["command"]
 
 

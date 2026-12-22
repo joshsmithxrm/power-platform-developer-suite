@@ -81,6 +81,27 @@ async function ready(panel: any): Promise<any> {
     return panel;
 }
 
+describe('a panel keeps the exact profile it was opened for (#2156)', () => {
+    const identity = 'a1'.repeat(32);
+    const shown = profile({ index: 2, name: 'test-b', profileIdentity: identity, environment: { url: X, displayName: 'X Org', environmentId: 'id-x-saved' } });
+
+    it.each([
+        ['for a tree node', `test-b#${identity}`, false],
+        ['for the active profile', undefined, true],
+    ])('sends the identity with its requests and shows only the name, opened %s', async (_how, preset, isActive) => {
+        const daemon = daemonFor();
+        daemon.authList.mockResolvedValue({ activeProfile: 'test-b', profiles: [{ ...shown, isActive }] });
+        await ready(SolutionsPanel.show(uri, daemon as unknown as DaemonClient, X, 'X Org', preset));
+
+        expect(daemon.solutionsList.mock.calls[0]).toContain(`test-b#${identity}`);
+        const panel = host.panels[0];
+        expect(panel.title).toContain('test-b \u00B7 X Org');
+        const texts = [panel.title, ...panel.webview.postMessage.mock.calls.map((call: unknown[]) => JSON.stringify(call[0]))];
+        expect(texts.join('\n')).toContain('"profileName":"test-b"');
+        expect(texts.join('\n')).not.toContain(identity);
+    });
+});
+
 describe('a panel opened for an environment (#1826)', () => {
     it('takes its environment id from its own URL, not from the active profile\'s saved environment', async () => {
         const daemon = daemonFor();

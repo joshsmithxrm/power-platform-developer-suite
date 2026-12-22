@@ -6,7 +6,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Parsing;
 
 namespace PPDS.Cli.Services.Data;
 

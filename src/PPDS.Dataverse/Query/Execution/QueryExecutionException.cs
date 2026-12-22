@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace PPDS.Dataverse.Query.Execution;
 
 /// <summary>
-/// Exception thrown during query plan execution with a structured error code.
+/// Exception thrown when a query fails, with a structured error code.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,7 +22,7 @@ public class QueryExecutionException : InvalidOperationException
 {
     /// <summary>
     /// Structured error code for programmatic handling.
-    /// Uses the <c>Query.*</c> prefix (e.g., <c>"Query.TypeMismatch"</c>).
+    /// Uses the <c>Query.*</c> prefix (e.g., <c>"Query.ExecutionFailed"</c>).
     /// </summary>
     public string ErrorCode { get; }
 
@@ -49,34 +49,10 @@ public class QueryExecutionException : InvalidOperationException
 /// </remarks>
 public static class QueryErrorCode
 {
-    /// <summary>SQL parse error.</summary>
-    public const string ParseError = "Query.ParseError";
-
     /// <summary>Query execution failed.</summary>
     public const string ExecutionFailed = "Query.ExecutionFailed";
 
-    /// <summary>Aggregate query exceeded the Dataverse 50,000-record limit.</summary>
-    public const string AggregateLimitExceeded = "Query.AggregateLimitExceeded";
-
-    /// <summary>Query plan generation timed out.</summary>
-    public const string PlanTimeout = "Query.PlanTimeout";
-
-    /// <summary>Expression type mismatch (e.g., comparing string to int).</summary>
-    public const string TypeMismatch = "Query.TypeMismatch";
-
-    /// <summary>Query exceeded the in-memory working set limit.</summary>
-    public const string MemoryLimitExceeded = "Query.MemoryLimitExceeded";
-
-    /// <summary>DML statement blocked by safety guard.</summary>
-    public const string DmlBlocked = "Query.DmlBlocked";
-
-    /// <summary>DML operation would affect more rows than the configured cap.</summary>
-    public const string DmlRowCapExceeded = "Query.DmlRowCapExceeded";
-
-    /// <summary>Scalar subquery returned more than one row.</summary>
-    public const string SubqueryMultipleRows = "Query.SubqueryMultipleRows";
-
-    /// <summary>Query is incompatible with TDS Endpoint (DML, unsupported entity, unsupported feature).</summary>
+    /// <summary>Query is incompatible with TDS Endpoint (it writes, for example).</summary>
     public const string TdsIncompatible = "Query.TdsIncompatible";
 
     /// <summary>TDS Endpoint connection failed (endpoint may be disabled on environment).</summary>

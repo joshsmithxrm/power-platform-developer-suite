@@ -15,7 +15,7 @@ PATH = ROOT / '.github/workflows/publish-nuget.yml'
 LOGIN = 'NuGet/login@8d196754b4036150537f80ac539e15c2f1028841'
 TEMP_KEY = '${{ steps.nuget-login.outputs.NUGET_API_KEY }}'
 USER = 'joshsmithxrm'
-TAGS = ['Plugins-v*', 'Dataverse-v*', 'Migration-v*', 'Auth-v*', 'Cli-v*', 'Query-v*', 'Mcp-v*']
+TAGS = ['Plugins-v*', 'Dataverse-v*', 'Migration-v*', 'Auth-v*', 'Cli-v*', 'Mcp-v*']
 
 
 @pytest.fixture(scope='module')

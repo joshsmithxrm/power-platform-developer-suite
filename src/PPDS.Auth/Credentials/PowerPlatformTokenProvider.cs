@@ -339,7 +339,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
         catch (AuthenticationFailedException ex)
         {
             throw new AuthenticationException(
-                $"Failed to acquire token for {resource}: {SignInFailure.Describe(ex)}", ex);
+                $"Failed to acquire token for {resource}: {SignInFailure.Describe(ex, ClientCredential)}", ex);
         }
     }
 

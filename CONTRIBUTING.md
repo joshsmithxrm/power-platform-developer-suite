@@ -140,7 +140,7 @@ check, which does not prove cold creation.
 |------|--------------|----------------|-------|
 | Application Services | Unit, mocked dependencies | `Unit` | Mock `IDataverseConnectionPool` and `IProgressReporter` |
 | Dataverse SDK behaviour | FakeXrmEasy | none needed | In `tests/PPDS.Dataverse.IntegrationTests`, based on `FakeXrmEasyTestsBase`; runs in the unit filter |
-| Query engine | Unit, pure functions | `Unit` | Deterministic transforms |
+| SQL and FetchXML text | Unit, pure functions | `Unit` | Checks and changes to a query before it is sent |
 | CLI commands and MCP tools | Unit, mocked services | `Unit` | Handlers are thin; test the service, plus parameter validation |
 | Extension panels | Vitest | n/a | Message contracts and handler behaviour |
 | Live Dataverse | Integration | `Integration` | In `tests/PPDS.LiveTests` |
@@ -358,7 +358,6 @@ power-platform-developer-suite/
 │   ├── PPDS.Dataverse/    # Connection pooling, bulk operations, metadata
 │   ├── PPDS.Migration/    # Data migration engine
 │   ├── PPDS.Auth/         # Authentication profiles and credential storage
-│   ├── PPDS.Query/        # SQL query engine
 │   ├── PPDS.Cli/          # CLI, RPC daemon and Application Services (command: ppds)
 │   ├── PPDS.Mcp/          # MCP server
 │   ├── PPDS.Analyzers/    # Roslyn analyzers for the project's rules
@@ -371,7 +370,7 @@ power-platform-developer-suite/
 
 Each package has its own README: [Plugins](src/PPDS.Plugins/README.md),
 [Dataverse](src/PPDS.Dataverse/README.md), [Migration](src/PPDS.Migration/README.md),
-[Auth](src/PPDS.Auth/README.md), [Query](src/PPDS.Query/README.md),
+[Auth](src/PPDS.Auth/README.md),
 [Cli](src/PPDS.Cli/README.md), [Mcp](src/PPDS.Mcp/README.md) and
 [Extension](src/PPDS.Extension/README.md).
 

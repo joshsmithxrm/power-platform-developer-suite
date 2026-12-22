@@ -222,6 +222,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
             .ReturnsAsync(First);
         registration.Setup(s => s.ListStepsForTypeAsync(First, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
+        registration.Setup(s => s.DeletePluginTypeAsync(First, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         var customApis = new Mock<ICustomApiService>(MockBehavior.Strict);
         customApis.Setup(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.PluginTypeId == First), It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Guid.NewGuid());

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using FluentAssertions;
 using PPDS.Dataverse.Query;
 using PPDS.Dataverse.Query.Execution;
@@ -8,164 +9,34 @@ using Xunit;
 namespace PPDS.Dataverse.Tests.Query;
 
 [Trait("Category", "Unit")]
-public class TdsCompatibilityCheckerTests
+public class TdsQueryExecutorReadOnlyTests
 {
-    #region CheckCompatibility
-
-    [Fact]
-    public void CheckCompatibility_SelectQuery_ReturnsCompatible()
-    {
-        var result = TdsCompatibilityChecker.CheckCompatibility("SELECT name FROM account");
-        result.Should().Be(TdsCompatibility.Compatible);
-    }
-
-    [Fact]
-    public void CheckCompatibility_SelectWithWhitespace_ReturnsCompatible()
-    {
-        var result = TdsCompatibilityChecker.CheckCompatibility("  SELECT name FROM account");
-        result.Should().Be(TdsCompatibility.Compatible);
-    }
-
     [Theory]
     [InlineData("INSERT INTO account (name) VALUES ('test')")]
-    [InlineData("UPDATE account SET name = 'test'")]
-    [InlineData("DELETE FROM account WHERE name = 'test'")]
+    [InlineData("  update account SET name = 'test'")]
+    [InlineData("DELETE\nFROM account")]
     [InlineData("MERGE account AS target USING ...")]
     [InlineData("TRUNCATE TABLE account")]
     [InlineData("DROP TABLE account")]
     [InlineData("CREATE TABLE account (id int)")]
     [InlineData("ALTER TABLE account ADD col int")]
-    public void CheckCompatibility_DmlStatements_ReturnsIncompatibleDml(string sql)
+    [InlineData("DELETE")]
+    public async Task AStatementThatWrites_IsRefused_BeforeATokenIsRequested(string sql)
     {
-        var result = TdsCompatibilityChecker.CheckCompatibility(sql);
-        result.Should().Be(TdsCompatibility.IncompatibleDml);
+        var refusal = (await FluentActions.Awaiting(() => Executor().ExecuteSqlAsync(sql)).Should().ThrowAsync<QueryExecutionException>()).Which;
+
+        refusal.ErrorCode.Should().Be(QueryErrorCode.TdsIncompatible);
     }
 
     [Theory]
-    [InlineData("insert INTO account (name) VALUES ('test')")]
-    [InlineData("update account SET name = 'test'")]
-    [InlineData("delete FROM account WHERE name = 'test'")]
-    public void CheckCompatibility_DmlStatements_CaseInsensitive(string sql)
-    {
-        var result = TdsCompatibilityChecker.CheckCompatibility(sql);
-        result.Should().Be(TdsCompatibility.IncompatibleDml);
-    }
+    [InlineData("SELECT name FROM account")]
+    [InlineData("INSERTING data")]
+    public async Task OtherText_GoesOnToTheSignIn(string sql) =>
+        await FluentActions.Awaiting(() => Executor().ExecuteSqlAsync(sql)).Should().ThrowAsync<TokenRequestedException>();
 
-    [Fact]
-    public void CheckCompatibility_IncompatibleEntity_ReturnsIncompatibleEntity()
-    {
-        var result = TdsCompatibilityChecker.CheckCompatibility(
-            "SELECT name FROM activityparty", "activityparty");
-        result.Should().Be(TdsCompatibility.IncompatibleEntity);
-    }
+    private static TdsQueryExecutor Executor() => new("https://example.crm.dynamics.com", _ => throw new TokenRequestedException());
 
-    [Fact]
-    public void CheckCompatibility_VirtualEntityPrefix_ReturnsIncompatibleEntity()
-    {
-        var result = TdsCompatibilityChecker.CheckCompatibility(
-            "SELECT name FROM virtual_something", "virtual_something");
-        result.Should().Be(TdsCompatibility.IncompatibleEntity);
-    }
-
-    [Fact]
-    public void CheckCompatibility_NullSql_ReturnsIncompatibleFeature()
-    {
-        var result = TdsCompatibilityChecker.CheckCompatibility(null!);
-        result.Should().Be(TdsCompatibility.IncompatibleFeature);
-    }
-
-    [Fact]
-    public void CheckCompatibility_EmptySql_ReturnsIncompatibleFeature()
-    {
-        var result = TdsCompatibilityChecker.CheckCompatibility("");
-        result.Should().Be(TdsCompatibility.IncompatibleFeature);
-    }
-
-    [Fact]
-    public void CheckCompatibility_WhitespaceSql_ReturnsIncompatibleFeature()
-    {
-        var result = TdsCompatibilityChecker.CheckCompatibility("   ");
-        result.Should().Be(TdsCompatibility.IncompatibleFeature);
-    }
-
-    [Fact]
-    public void CheckCompatibility_StandardEntity_ReturnsCompatible()
-    {
-        var result = TdsCompatibilityChecker.CheckCompatibility(
-            "SELECT name FROM account", "account");
-        result.Should().Be(TdsCompatibility.Compatible);
-    }
-
-    [Fact]
-    public void CheckCompatibility_NullEntityName_ReturnsCompatible()
-    {
-        var result = TdsCompatibilityChecker.CheckCompatibility(
-            "SELECT name FROM account", null);
-        result.Should().Be(TdsCompatibility.Compatible);
-    }
-
-    #endregion
-
-    #region IsDmlStatement
-
-    [Theory]
-    [InlineData("INSERT INTO account (name) VALUES ('test')", true)]
-    [InlineData("UPDATE account SET name = 'test'", true)]
-    [InlineData("DELETE FROM account", true)]
-    [InlineData("MERGE target USING source", true)]
-    [InlineData("TRUNCATE TABLE account", true)]
-    [InlineData("DROP TABLE account", true)]
-    [InlineData("CREATE TABLE account (id int)", true)]
-    [InlineData("ALTER TABLE account ADD col int", true)]
-    [InlineData("SELECT name FROM account", false)]
-    [InlineData("  SELECT * FROM contact", false)]
-    [InlineData("", false)]
-    [InlineData(null, false)]
-    public void IsDmlStatement_DetectsCorrectly(string? sql, bool expected)
-    {
-        TdsCompatibilityChecker.IsDmlStatement(sql!).Should().Be(expected);
-    }
-
-    [Fact]
-    public void IsDmlStatement_WordStartingWithKeyword_ReturnsFalse()
-    {
-        // "INSERTING" starts with "INSERT" but is not the INSERT keyword
-        TdsCompatibilityChecker.IsDmlStatement("INSERTING data").Should().BeFalse();
-    }
-
-    [Fact]
-    public void IsDmlStatement_KeywordAlone_ReturnsTrue()
-    {
-        TdsCompatibilityChecker.IsDmlStatement("DELETE").Should().BeTrue();
-    }
-
-    #endregion
-
-    #region IsIncompatibleEntity
-
-    [Theory]
-    [InlineData("activityparty", true)]
-    [InlineData("msdyn_aborecord", true)]
-    [InlineData("msdyn_aaborecord", true)]
-    [InlineData("virtual_something", true)]
-    [InlineData("account", false)]
-    [InlineData("contact", false)]
-    [InlineData("opportunity", false)]
-    [InlineData("", false)]
-    [InlineData(null, false)]
-    public void IsIncompatibleEntity_DetectsCorrectly(string? entity, bool expected)
-    {
-        TdsCompatibilityChecker.IsIncompatibleEntity(entity!).Should().Be(expected);
-    }
-
-    [Fact]
-    public void IsIncompatibleEntity_CaseInsensitive()
-    {
-        TdsCompatibilityChecker.IsIncompatibleEntity("ActivityParty").Should().BeTrue();
-        TdsCompatibilityChecker.IsIncompatibleEntity("VIRTUAL_Test").Should().BeTrue();
-    }
-
-    #endregion
+    private sealed class TokenRequestedException : Exception;
 }
 
 [Trait("Category", "Unit")]

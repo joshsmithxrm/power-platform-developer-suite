@@ -12,7 +12,8 @@ namespace PPDS.Cli.Services.ImportJobs;
 /// <param name="Succeeded">True only when the record says "success" or "warning". A record that says anything else, or cannot be read, is not a success.</param>
 /// <param name="HasWarnings">True when the record says "warning".</param>
 /// <param name="Reason">Why the job is not a success, or null when it is.</param>
-public sealed record ImportJobOutcome(bool Succeeded, bool HasWarnings, string? Reason)
+/// <param name="StatesReason">True when <paramref name="Reason"/> is Dataverse's own, false when the record gives none and it only says that.</param>
+public sealed record ImportJobOutcome(bool Succeeded, bool HasWarnings, string? Reason, bool StatesReason = false)
 {
     private const int MaxReasons = 3;
 
@@ -55,10 +56,14 @@ public sealed record ImportJobOutcome(bool Succeeded, bool HasWarnings, string? 
             return new ImportJobOutcome(true, true, null);
         }
 
-        return new ImportJobOutcome(false, false, ReadReason(root, stated));
+        return ReadReason(root) is { } reason
+            ? new ImportJobOutcome(false, false, reason, StatesReason: true)
+            : new ImportJobOutcome(false, false, string.IsNullOrWhiteSpace(stated)
+                ? "The job's result does not say whether it succeeded."
+                : $"The job's result is '{stated}', without a reason.");
     }
 
-    private static string ReadReason(XElement root, string? stated)
+    private static string? ReadReason(XElement root)
     {
         // The job's own message can be general, such as a component that is "not in the target system", while the
         // failure of a component says why. Both are given, the job's first.
@@ -73,9 +78,7 @@ public sealed record ImportJobOutcome(bool Succeeded, bool HasWarnings, string? 
 
         if (reasons.Count == 0)
         {
-            return string.IsNullOrWhiteSpace(stated)
-                ? "The job's result does not say whether it succeeded."
-                : $"The job's result is '{stated}', without a reason.";
+            return null;
         }
 
         var text = string.Join(" ", reasons.Take(MaxReasons));

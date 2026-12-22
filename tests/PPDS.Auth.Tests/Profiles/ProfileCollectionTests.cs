@@ -258,18 +258,19 @@ public class ProfileCollectionTests
         result.Should().Be(profile);
     }
 
-    [Fact]
-    public void GetByNameOrIndex_WithFullDisplayIdentifier_IgnoresNamePart()
+    /// <summary>Another profile can have taken over the index, so "[2] name" is not a match for a profile 2 of another name (#2156).</summary>
+    [Theory]
+    [InlineData("[2] ActualName", true)]
+    [InlineData("[2] actualname", true)]
+    [InlineData("[2]", true)]
+    [InlineData("[2] WrongName", false)]
+    public void GetByNameOrIndex_WithFullDisplayIdentifier_ChecksTheNameToo(string identifier, bool found)
     {
-        // Should extract index from bracket, ignore name portion
         var collection = new ProfileCollection();
         var profile = new AuthProfile { Name = "ActualName", Index = 2 };
         collection.Profiles.Add(profile);
 
-        // Even with wrong name, should find by index
-        var result = collection.GetByNameOrIndex("[2] WrongName");
-
-        result.Should().Be(profile);
+        collection.GetByNameOrIndex(identifier).Should().Be(found ? profile : null);
     }
 
     [Fact]

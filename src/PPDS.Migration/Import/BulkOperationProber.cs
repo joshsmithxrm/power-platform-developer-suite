@@ -156,20 +156,20 @@ namespace PPDS.Migration.Import
             if (records.Count > 1)
             {
                 var remainingRecords = records.Skip(1).ToList();
-                var capture = preservePartial == null && returned == null ? null : new BatchProgress(progress);
+                var capture = new BatchProgress(progress, probeResult);
                 BulkOperationResult remainingResult;
                 try
                 {
                     remainingResult = await ExecuteBulkOperationAsync(
-                        entityName, remainingRecords, operationType, options, clientOptions, capture ?? progress, cancellationToken).ConfigureAwait(false);
+                        entityName, remainingRecords, operationType, options, clientOptions, capture, cancellationToken).ConfigureAwait(false);
                 }
                 catch
                 {
                     // Preserve all completed parts without counting an unstarted batch or losing
                     // the probe offset. The original exception remains the reason the import stops.
-                    if (capture?.Completed is { } partial)
+                    if (capture.Completed is { } partial)
                         returned?.Invoke(partial);
-                    preservePartial?.Invoke(capture?.Completed is { } completed
+                    preservePartial?.Invoke(capture.Completed is { } completed
                         ? MergeBulkResults(probeResult, completed)
                         : probeResult);
                     throw;
@@ -185,13 +185,22 @@ namespace PPDS.Migration.Import
         }
 
         // The executor publishes a partial result synchronously only if a batch sequence throws.
-        // Ordinary progress and successful return values continue along their existing paths.
-        private sealed class BatchProgress(IProgress<ProgressSnapshot>? progress)
+        // Ordinary progress continues to the caller, with the probe record counted in.
+        private sealed class BatchProgress(IProgress<ProgressSnapshot>? progress, BulkOperationResult probe)
             : IProgress<ProgressSnapshot>, IProgress<BulkOperationResult>
         {
             public BulkOperationResult? Completed { get; private set; }
 
-            public void Report(ProgressSnapshot value) => progress?.Report(value);
+            public void Report(ProgressSnapshot value) => progress?.Report(new ProgressSnapshot
+            {
+                Succeeded = value.Succeeded + probe.SuccessCount,
+                Failed = value.Failed + probe.FailureCount,
+                Total = value.Total + 1,
+                Elapsed = value.Elapsed,
+                OverallRatePerSecond = value.OverallRatePerSecond,
+                InstantRatePerSecond = value.InstantRatePerSecond,
+                EstimatedRemaining = value.EstimatedRemaining
+            });
             public void Report(BulkOperationResult value) => Completed = value;
         }
 

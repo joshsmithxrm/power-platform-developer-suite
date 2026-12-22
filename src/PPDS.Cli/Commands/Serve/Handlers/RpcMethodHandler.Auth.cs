@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -88,6 +88,7 @@ public partial class RpcMethodHandler
                 Index = p.Index,
                 Name = p.Name,
                 Identity = p.IdentityDisplay,
+                ProfileIdentity = RpcProfileIdentity.Create(p),
                 AuthMethod = p.AuthMethod.ToString(),
                 Cloud = p.Cloud.ToString(),
                 Environment = envSummary,
@@ -207,13 +208,7 @@ public partial class RpcMethodHandler
         }
         else
         {
-            profile = collection.GetByNameOrIndex(name!);
-            if (profile == null)
-            {
-                throw new RpcException(
-                    ErrorCodes.Auth.ProfileNotFound,
-                    $"Profile '{name}' not found");
-            }
+            profile = ResolveProfile(collection, name);
         }
 
         collection.SetActiveByIndex(profile.Index);
@@ -289,6 +284,13 @@ public class ProfileInfo
 
     [JsonPropertyName("identity")]
     public string Identity { get; set; } = "";
+
+    /// <summary>
+    /// Which saved profile this is, whatever its name and index are later. A later request that names the profile as
+    /// <c>&lt;name or [N]&gt;#&lt;this value&gt;</c> acts on this profile or is refused.
+    /// </summary>
+    [JsonPropertyName("profileIdentity")]
+    public string ProfileIdentity { get; set; } = "";
 
     [JsonPropertyName("authMethod")]
     public string AuthMethod { get; set; } = "";

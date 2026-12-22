@@ -10,8 +10,7 @@ using PPDS.Cli.Services.Query;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Query;
 using PPDS.Dataverse.Query.Execution;
-using PPDS.Dataverse.Query.Planning;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Parsing;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Query;
@@ -277,7 +276,7 @@ public class SqlCommandTests
     [Fact]
     public void ErrorHandling_QueryExecutionException_MapsToFailureExitCode()
     {
-        var ex = new QueryExecutionException(QueryErrorCode.ParseError, "Parse failed");
+        var ex = new QueryExecutionException(QueryErrorCode.ExecutionFailed, "Query failed");
         var exitCode = ExceptionMapper.ToExitCode(ex);
 
         Assert.Equal(ExitCodes.Failure, exitCode);

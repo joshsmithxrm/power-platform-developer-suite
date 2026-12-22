@@ -31,7 +31,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         foreach (var key in new[] { ProfilePaths.ConfigDirEnvVar, EnvironmentVariableAuth.ClientIdVar,
             EnvironmentVariableAuth.ClientSecretVar, EnvironmentVariableAuth.TenantIdVar,
             EnvironmentVariableAuth.EnvironmentUrlVar, EnvironmentVariableAuth.CloudVar,
-            PPDS.Auth.Credentials.CredentialProviderFactory.SpnSecretEnvVar })
+            PPDS.Auth.Credentials.CredentialProviderFactory.SpnSecretEnvVar, "PPDS_TEST_CLIENT_SECRET" })
         {
             _original.Add(key, Environment.GetEnvironmentVariable(key));
             Environment.SetEnvironmentVariable(key, null);
@@ -149,6 +149,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
     [InlineData(",p", false)]
     [InlineData("p, ,q", false)]
     [InlineData("[1] q", false)]
+    [InlineData("[1] q", true)]
     public async Task ExplicitMalformedSelector_CannotFallBack(string names, bool singleEntryPoint)
     {
         await SaveProfilesAsync(A);
@@ -156,6 +157,15 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         await AssertRefusalAsync(() => singleEntryPoint
             ? ProfileServiceFactory.CreateFromProfileAsync(names, A)
             : ProfileServiceFactory.CreateFromProfilesAsync(names, A));
+    }
+
+    [Fact]
+    public async Task IndexWithAnotherName_SaysThatTheyDoNotMatch()
+    {
+        await SaveProfilesAsync(A);
+        SetAmbient(AppP, A);
+        var error = await AssertRefusalAsync(() => ProfileServiceFactory.CreateFromProfileAsync("[1] q", A));
+        Assert.Equal("--profile index and display name do not match.", error.Message);
     }
 
     [Fact]

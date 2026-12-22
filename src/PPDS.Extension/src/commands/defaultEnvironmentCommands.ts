@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
+import { profileSelector } from '../utils/profileSelector.js';
 
 /**
  * Changing the default environment (#1726).
@@ -84,7 +85,7 @@ export async function setDefaultEnvironment(
     }
 
     await beforeSelect?.();
-    const result = await daemonClient.envSelect(target.envUrl);
+    const result = await daemonClient.envSelect(target.envUrl, profileSelector(active));
     const resultLabel = describeEnvironment(result.displayName, result.url);
     void vscode.window.showInformationMessage(
         `Default environment for profile "${profileName}" changed from ${currentLabel} to ${resultLabel}.`);

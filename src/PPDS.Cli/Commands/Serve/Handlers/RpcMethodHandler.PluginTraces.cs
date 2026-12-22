@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -190,7 +190,7 @@ public partial class RpcMethodHandler
             if (filter != null)
             {
                 deleteFilter = MapTraceFilterForDelete(filter);
-                PluginTraceDeleteFilter.EnsureRestricts(deleteFilter, DateTime.UtcNow);
+                PluginTraceDeleteFilter.EnsureRestricts(deleteFilter, DateTime.UtcNow, "filter.");
             }
         }
         catch (PpdsException ex)

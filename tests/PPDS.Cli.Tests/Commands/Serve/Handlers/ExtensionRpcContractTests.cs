@@ -91,15 +91,17 @@ public class ExtensionRpcContractTests
         registration.VerifyAll();
     }
 
-    [Fact]
-    public async Task Unregister_RefusedForChildren_KeepsItsCodeOverTheWire()
+    [Theory]
+    [InlineData("Plugin.HasChildren", null)]
+    [InlineData("Plugin.HasHiddenSteps", "\"CustomApi 'new_Echo' implementation\" of Contoso.Api")]
+    public async Task Unregister_Refused_KeepsItsCodeAndTheHiddenStepsOverTheWire(string code, string? hiddenSteps)
     {
         // The extension words this refusal by its code; before, every refusal arrived as Operation.Internal.
         var request = ReadRequests().Single(r => r.Method == "plugins/unregister");
         var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
         registration.Setup(s => s.UnregisterStepAsync(Guid.Parse(request.Params["id"].GetString()!), false, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new UnregisterException("Cannot unregister step: S. Step has 1 image(s). Use --force to cascade delete all images.",
-                "S", "Step", PPDS.Cli.Infrastructure.Errors.ErrorCodes.Plugin.HasChildren, imageCount: 1));
+                "S", "Step", code, imageCount: 1) { HiddenSteps = hiddenSteps });
         using var fixture = await RpcFixture.CreateAsync(registration.Object,
             request.Params["environmentUrl"].GetString()!, request.Params["profileName"].GetString()!);
 
@@ -107,7 +109,9 @@ public class ExtensionRpcContractTests
 
         using var json = JsonDocument.Parse(response);
         Assert.True(json.RootElement.TryGetProperty("error", out var error), Encoding.UTF8.GetString(response));
-        Assert.Equal("Plugin.HasChildren", error.GetProperty("data").GetProperty("code").GetString());
+        var data = error.GetProperty("data");
+        Assert.Equal(code, data.GetProperty("code").GetString());
+        Assert.Equal(hiddenSteps, data.TryGetProperty("target", out var target) ? target.GetString() : null);
     }
 
     [Fact]

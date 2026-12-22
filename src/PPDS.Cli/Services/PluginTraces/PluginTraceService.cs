@@ -129,7 +129,7 @@ public class PluginTraceService : IPluginTraceService
 
             return MapToPluginTraceDetail(trace);
         }
-        catch (Exception ex) when (ex.Message.Contains("does not exist"))
+        catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
         {
             return null;
         }
@@ -182,7 +182,7 @@ public class PluginTraceService : IPluginTraceService
             _logger.LogInformation("Deleted plugin trace: {TraceId}", traceId);
             return true;
         }
-        catch (Exception ex) when (ex.Message.Contains("does not exist"))
+        catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
         {
             return false;
         }
@@ -220,7 +220,7 @@ public class PluginTraceService : IPluginTraceService
                     var count = Interlocked.Increment(ref deleted);
                     progress?.Report(count);
                 }
-                catch (Exception ex) when (ex.Message.Contains("does not exist"))
+                catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
                 {
                     // Trace already deleted, skip
                 }
