@@ -503,6 +503,7 @@ Per-entity import mode and date shifting are schema-level attributes — configu
 | AC-60 | An `importMode`, `disableplugins`, `etc` or `dateMode` value PPDS cannot read, or one of those names written in another case, is refused with `SchemaAttributeException` when a schema file or archive is read, before any record is exported or imported; a value in another case or with surrounding spaces is read; unknown attributes are ignored; released-format files read as before | `SchemaAttributeRulesTests` (PPDS.Migration.Tests), `SchemaAttributeRefusalTests` (PPDS.Cli.Tests) | ✅ |
 | AC-61 | Reject duplicate table names in schemas and archives before sign-in or requests, regardless of case or order. | `SchemaAttributeRulesTests`, `SchemaAttributeRefusalTests` (#2110) | ✅ |
 | AC-62 | With `ContinueOnError=false`, no table is started after a table with a rejected or unconfirmed row. The rows of the tables not started are counted as not attempted, `TABLES_NOT_STARTED` names them, and a lookup that waits for one of those rows is reported as unresolved while the other written rows get their later steps. (#2312) | `StopOnErrorTests` | ✅ |
+| AC-63 | An import or copy with a decimal, floating point or currency value that has more decimal places than the target keeps is refused with `ImportRefusedException` (`NumberWouldBeRounded`) before the first write, naming the table, column and record. Dataverse would round the number and report success. The places come from the column, or for a currency column from the column, the organization or the record's currency; the fewest of any currency count if that currency is missing from the data or the target, if the import sets it only after the amount, or if the import may leave it out. A floating point value that Dataverse returned at the column's places is accepted. Without decimals in any currency value, neither the organization nor the currencies are read. | `DecimalPlacesTests` (#2330) | ✅ |
 
 ### Edge Cases
 
@@ -854,6 +855,7 @@ Other types are not covered by this table: `file` carries the path of the file i
 | Error | Condition | Recovery |
 |-------|-----------|----------|
 | `SchemaMismatchException` | Column in export missing from target | Use `SkipMissingColumns=true` to continue |
+| `ImportRefusedException` (`NumberWouldBeRounded`) | The target keeps fewer decimal places than a number has | Round the number in the source, raise the precision in the target, or do what the message says about the record's currency |
 | `ImportException` | Record-level failure | Captured in `ImportResult.Errors` |
 | `StateTransitionException` | Close/qualify message fails | Captured in errors; `ContinueOnError` controls behavior |
 | `PoolExhaustedException` | Connection pool depleted | Reduce `MaxParallelEntities` |

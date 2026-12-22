@@ -275,6 +275,19 @@ public sealed class DeploySkipsNothingTests : IDisposable
         Assert.Contains("remove-parameter contoso_Api Value --direction output", output);
     }
 
+    // The file does not give a display name, so one that was changed in Dataverse stays.
+    [Fact]
+    public async Task OmittedParameterDisplayName_IsNotOverwritten()
+    {
+        var (exit, output) = await DeployExistingAsync(ApiWithParameters(), dryRun: false, stored => stored with
+        {
+            RequestParameters = [stored.RequestParameters[0] with { DisplayName = "Changed in Dataverse" }]
+        });
+
+        Assert.True(exit == ExitCodes.Success, output);
+        Assert.Empty(CustomApiWrites());
+    }
+
     // The service reads a type back as its name, so a number in the file must not look like a change.
     [Fact]
     public async Task TypeGivenAsItsNumber_IsUnchanged()
