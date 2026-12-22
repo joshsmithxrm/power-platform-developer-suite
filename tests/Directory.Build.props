@@ -1,6 +1,10 @@
 <Project>
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
+  <PropertyGroup>
+    <TestTargetFrameworks Condition="'$(TestTargetFrameworks)' == ''">net8.0;net9.0;net10.0</TestTargetFrameworks>
+  </PropertyGroup>
+
   <!--
     No test process may start an interactive sign-in (system browser, device code, or a Dataverse SDK OAuth prompt).
     For every test project, including the integration and live projects:
