@@ -1004,6 +1004,9 @@ meaning per command (entity, entity list, or environment depending on the comman
 select an entity is deprecated and prints a notice on stderr, so prefer `--entity`, `--entities` and
 `--environment` in scripts. Use `--environment` or `-env` for environments.
 
+A mistyped option, or an empty `--environment` or `--profile`, stops the command with exit code 3 before it connects.
+To pass a value that starts with a dash, put `--` before it: `ppds query sql -- "--a value"`.
+
 ---
 
 ## Exit Codes
