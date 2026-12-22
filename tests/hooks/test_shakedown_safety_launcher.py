@@ -217,10 +217,14 @@ def test_a_missing_hook_refuses(tmp_path):
 
 @pytest.mark.skipif(not POSIX, reason="SIGINT to one process is POSIX only")
 def test_an_interrupted_launcher_refuses(tmp_path):
-    launcher = _stand_in(tmp_path, "import time\ntime.sleep(30)\n")
+    started = tmp_path / "started"
+    launcher = _stand_in(tmp_path, f"open({str(started)!r}, 'w').close()\nimport time\ntime.sleep(30)\n", limit=25)
     proc = subprocess.Popen([sys.executable, str(launcher)], stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    time.sleep(1.0)
+    deadline = time.monotonic() + 30
+    while not started.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert started.exists(), "the launcher started no hook"
     proc.send_signal(signal.SIGINT)
     out, err = proc.communicate(timeout=30)
     assert proc.returncode == 2 and b"interrupted" in err, err
