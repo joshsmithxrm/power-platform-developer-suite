@@ -175,7 +175,7 @@ public static class PluginTraceDeleteFilter
 
     /// <summary>
     /// Whether a text filter value adds a condition: it has an ASCII letter or digit. When Dataverse compares
-    /// text it ignores some characters, among them U+FEFF, U+FFFD and all letters of some alphabets, such as
+    /// text it ignores some characters, among them U+FEFF, U+FFFD and letters of some alphabets, such as
     /// Ethiopic and Khmer, so a value of only those equals an empty name. It compares others, such as Cyrillic,
     /// but no list says which, so a value needs a character that is known to count.
     /// </summary>
