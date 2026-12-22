@@ -104,7 +104,6 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         Assert.EndsWith("Writes are refused unless the server is started with --allow-writes.", message);
         // The refusal still comes before any scope or connection is created: nothing reaches Dataverse.
         Assert.Equal(0, fixture.ScopesCreated);
-        Assert.Empty(fixture.PoolCalls);
     }
 
     public static TheoryData<string, string> WriteToolsByStartUp()
@@ -148,7 +147,6 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         var (code, message) = Parse(ex);
         Assert.Equal(ErrorCodes.Query.TdsIncompatible, code);
         Assert.Contains("read-only", message);
-        Assert.Empty(fixture.PoolCalls);
         tds.VerifyNoOtherCalls();
     }
 
@@ -323,7 +321,7 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     public static TheoryData<string, string> UnpublishedReadFailures => new()
     {
         { "throttled", ErrorCodes.Connection.Throttled },
-        { "privilege", ErrorCodes.Auth.InsufficientPermissions },
+        { "expired fault", ErrorCodes.Auth.Expired },
         { "privilege denied", ErrorCodes.Auth.InsufficientPermissions },
         { "HTTP 401", ErrorCodes.Auth.Expired },
         { "HTTP 403", ErrorCodes.Auth.InsufficientPermissions },
@@ -340,9 +338,9 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         {
             "throttled" => new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = -2147015902, Message = "Number of requests exceeded the limit" }, "throttled"),
-            "privilege" => new FaultException<OrganizationServiceFault>(
-                new OrganizationServiceFault { ErrorCode = -2147180286, Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
-            // Dataverse's PrivilegeDenied (0x80040220), which the shared authentication detector does not list.
+            "expired fault" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80041D52), Message = "ExpiredOAuthToken" }, "expired"),
+            // PrivilegeDenied (0x80040220) is about this table, so the shared authentication detector does not list it.
             "privilege denied" => new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220), Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
             "expired" => new PPDS.Dataverse.Resilience.DataverseAuthenticationException("Your session has expired.", requiresReauthentication: true),
@@ -568,20 +566,17 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         private readonly string _directory;
         private readonly ProfileStore _store;
         private readonly McpToolContext _context;
-        private readonly Mock<IMcpConnectionPoolManager> _pools = new(MockBehavior.Strict);
         private bool _disposed;
         private int _scopesCreated;
 
         public McpToolContext Context => _context;
         public int ScopesCreated => _scopesCreated;
-        public IReadOnlyCollection<IInvocation> PoolCalls => _pools.Invocations;
-
         private ToolFixture(McpSessionOptions options, Action<IServiceCollection> configure)
         {
             _directory = Path.Combine(_tempRoot, "ppds-readonly-notfound-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_directory);
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
-            _context = new McpToolContext(_pools.Object, _store,
+            _context = new McpToolContext(_store,
                 new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, options)
             {
                 ServiceProviderFactory = (_, _, _, _) =>

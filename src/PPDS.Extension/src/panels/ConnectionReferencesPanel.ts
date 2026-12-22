@@ -40,11 +40,9 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
         return ConnectionReferencesPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): ConnectionReferencesPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): ConnectionReferencesPanel | undefined {
         if (ConnectionReferencesPanel.instances.length >= ConnectionReferencesPanel.MAX_PANELS) {
-            const oldest = ConnectionReferencesPanel.instances[0];
-            oldest.panel?.reveal();
-            return oldest;
+            return ConnectionReferencesPanel.showOpenPanel(ConnectionReferencesPanel.instances, envUrl, envDisplayName, profileName);
         }
         const panel = new ConnectionReferencesPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;

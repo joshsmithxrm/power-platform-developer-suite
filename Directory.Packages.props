@@ -28,7 +28,11 @@
   </ItemGroup>
 
   <ItemGroup Label="Serialization and Security">
-    <PackageVersion Include="System.Text.Json" Version="10.0.14" />
+    <!-- Security floors: Auth and Dataverse reference both, so that people who use our packages do
+         not get the vulnerable versions Azure.Identity, Pkcs and IdentityModel bring in
+         (GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89). -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
     <!-- Explicit patched servicing floor for Auth and Dataverse, overriding older
          transitive versions from the Dataverse SDK's WCF dependencies. -->

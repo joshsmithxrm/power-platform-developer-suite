@@ -175,7 +175,7 @@ public sealed class FormsProtocolTests
             Directory.CreateDirectory(f._directory);
             f._store = new(Path.Combine(f._directory, "profiles.json"));
             await f._store.SaveAsync(new() { ActiveProfileIndex = 1, Profiles = [new() { Index = 1, Name = "fixture", Environment = new() { Url = "https://fixture.example.test" } }] });
-            f._context = new(Mock.Of<IMcpConnectionPoolManager>(), f._store, Mock.Of<ISecureCredentialStore>(),
+            f._context = new(f._store, Mock.Of<ISecureCredentialStore>(),
                 options ?? new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (_, target, _, _) =>

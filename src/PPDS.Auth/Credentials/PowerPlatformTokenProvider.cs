@@ -14,7 +14,7 @@ namespace PPDS.Auth.Credentials;
 
 /// <summary>
 /// Provides access tokens for Power Platform REST APIs using MSAL.
-/// Supports user-delegated (interactive, device code) and application (client secret, certificate) flows.
+/// Supports every sign-in method of a profile.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -41,8 +41,8 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
     private readonly string? _clientSecret;
     private readonly Lazy<TokenCredential>? _clientCredential;
 
-    // The provider that loads the certificate and owns it
-    private readonly IDisposable? _certificateProvider;
+    // The provider that the credential comes from, and that owns it
+    private readonly IDisposable? _credentialProvider;
 
     // MSAL for user-delegated auth
     private IPublicClientApplication? _msalClient;
@@ -101,34 +101,38 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
     }
 
     /// <summary>
-    /// Creates a provider for certificate authentication. The certificate is loaded when the first token is requested,
-    /// so a command that needs no token never opens it.
+    /// Creates a provider that uses the credential of another provider. The credential is created when the first token
+    /// is requested, so a command that needs no token never opens a certificate or looks for a pipeline.
     /// </summary>
-    private PowerPlatformTokenProvider(
+    internal PowerPlatformTokenProvider(
         AuthProfile profile,
-        IDisposable certificateProvider,
-        Func<X509Certificate2> getCertificate)
+        IDisposable? credentialProvider,
+        Func<TokenCredential> createCredential)
     {
         _applicationId = profile.ApplicationId;
         _tenantId = profile.TenantId;
+        _username = profile.Username;
         _cloud = profile.Cloud;
-        _certificateProvider = certificateProvider;
-        _clientCredential = new Lazy<TokenCredential>(() => new ClientCertificateCredential(
-            profile.TenantId,
-            profile.ApplicationId,
-            getCertificate(),
-            new ClientCertificateCredentialOptions { AuthorityHost = CloudEndpoints.GetAuthorityHost(profile.Cloud) }));
+        _credentialProvider = credentialProvider;
+        _clientCredential = new Lazy<TokenCredential>(createCredential);
     }
 
+    private static ClientCertificateCredential CertificateCredential(AuthProfile profile, X509Certificate2 certificate) => new(
+        profile.TenantId,
+        profile.ApplicationId,
+        certificate,
+        new ClientCertificateCredentialOptions { AuthorityHost = CloudEndpoints.GetAuthorityHost(profile.Cloud) });
+
     /// <summary>
-    /// Creates a provider from an auth profile of any supported method, reading the client secret or the certificate
-    /// file's password from the credential store.
+    /// Creates a provider from an auth profile of any method, reading its client secret or password from the credential
+    /// store. A client secret in PPDS_SPN_SECRET goes before the stored one, as it does for connections.
     /// </summary>
     /// <param name="profile">The auth profile.</param>
-    /// <param name="credentialStore">The store that holds the profile's secret, keyed by application ID.</param>
+    /// <param name="credentialStore">The store that holds the profile's secret, keyed by application ID or user name.</param>
+    /// <param name="clientSecretOverride">Optional client secret that goes before the environment variable and the store.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A new provider instance.</returns>
-    /// <exception cref="AuthenticationException">If the profile uses an unsupported auth method, or its client secret is missing.</exception>
+    /// <exception cref="AuthenticationException">If the profile's client secret or password is missing.</exception>
     /// <remarks>
     /// Service principals have limited Power Platform API access.
     /// See class remarks for details on limitations.
@@ -136,29 +140,51 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
     public static async Task<PowerPlatformTokenProvider> FromProfileAsync(
         AuthProfile profile,
         ISecureCredentialStore credentialStore,
+        string? clientSecretOverride = null,
         CancellationToken cancellationToken = default)
     {
-        if (profile.AuthMethod is not (AuthMethod.ClientSecret or AuthMethod.CertificateFile))
-            return FromProfile(profile);
-
-        var stored = string.IsNullOrWhiteSpace(profile.ApplicationId)
-            ? null
-            : await credentialStore.GetAsync(profile.ApplicationId, cancellationToken).ConfigureAwait(false);
-
         if (profile.AuthMethod == AuthMethod.ClientSecret)
-            return FromProfileWithSecret(profile, stored?.ClientSecret ?? "");
+        {
+            var secret = clientSecretOverride ?? CredentialProviderFactory.GetSpnSecretFromEnvironment();
+            if (string.IsNullOrWhiteSpace(secret))
+                secret = (await GetStoredAsync(profile.ApplicationId).ConfigureAwait(false))?.ClientSecret;
+            return FromProfileWithSecret(profile, secret ?? "");
+        }
 
-        var certificateFile = CertificateFileCredentialProvider.FromProfile(profile, stored);
-        return new PowerPlatformTokenProvider(profile, certificateFile, certificateFile.GetCertificate);
+        if (profile.AuthMethod == AuthMethod.CertificateFile)
+        {
+            var stored = await GetStoredAsync(profile.ApplicationId).ConfigureAwait(false);
+            var file = CertificateFileCredentialProvider.FromProfile(profile, stored);
+            return new PowerPlatformTokenProvider(profile, file, () => CertificateCredential(profile, file.GetCertificate()));
+        }
+
+        if (profile.AuthMethod == AuthMethod.UsernamePassword)
+        {
+            var password = (await GetStoredAsync(profile.Username).ConfigureAwait(false))?.Password;
+            if (string.IsNullOrWhiteSpace(password))
+                throw new AuthenticationException(
+                    $"No password found for profile '{profile.DisplayIdentifier}'. " +
+                    "Run 'ppds auth create' to recreate the profile with credentials.",
+                    "Auth.InvalidCredentials");
+
+            var user = new UsernamePasswordCredentialProvider(profile.Username!, password, profile.Cloud, profile.TenantId);
+            return new PowerPlatformTokenProvider(profile, user, () => user.Credential);
+        }
+
+        return FromProfile(profile);
+
+        async Task<StoredCredential?> GetStoredAsync(string? key) => string.IsNullOrWhiteSpace(key)
+            ? null
+            : await credentialStore.GetAsync(key, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Creates a provider from an auth profile that needs no stored secret: interactive, device code or certificate
-    /// store. Use <see cref="FromProfileAsync"/> for any supported method.
+    /// Creates a provider from an auth profile that needs no stored secret. Use <see cref="FromProfileAsync"/> for any
+    /// method.
     /// </summary>
     /// <param name="profile">The auth profile.</param>
     /// <returns>A new provider instance.</returns>
-    /// <exception cref="AuthenticationException">If the profile needs a stored secret or uses an unsupported auth method.</exception>
+    /// <exception cref="AuthenticationException">If the profile needs a stored secret.</exception>
     public static PowerPlatformTokenProvider FromProfile(AuthProfile profile)
     {
         return profile.AuthMethod switch
@@ -168,9 +194,15 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
 
             AuthMethod.CertificateStore => FromCertificateStore(profile),
 
-            AuthMethod.CertificateFile =>
+            AuthMethod.ManagedIdentity => FromManagedIdentity(profile),
+
+            AuthMethod.GitHubFederated => FromGitHub(profile),
+
+            AuthMethod.AzureDevOpsFederated => FromAzureDevOps(profile),
+
+            AuthMethod.CertificateFile or AuthMethod.UsernamePassword =>
                 throw new AuthenticationException(
-                    "A CertificateFile profile can have a stored password. Use FromProfileAsync().",
+                    $"A {profile.AuthMethod} profile can have a stored password. Use FromProfileAsync().",
                     "Auth.InvalidCredentials"),
 
             AuthMethod.ClientSecret =>
@@ -180,16 +212,33 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
                     "Auth.InvalidCredentials"),
 
             _ => throw new AuthenticationException(
-                $"Auth method {profile.AuthMethod} is not supported for Power Platform API tokens. " +
-                "Supported methods: InteractiveBrowser, DeviceCode, ClientSecret, CertificateFile, CertificateStore.",
+                $"Auth method {profile.AuthMethod} is not supported for Power Platform API tokens.",
                 "Auth.InvalidCredentials")
         };
     }
 
     private static PowerPlatformTokenProvider FromCertificateStore(AuthProfile profile)
     {
-        var certificateStore = CertificateStoreCredentialProvider.FromProfile(profile);
-        return new PowerPlatformTokenProvider(profile, certificateStore, certificateStore.GetCertificate);
+        var store = CertificateStoreCredentialProvider.FromProfile(profile);
+        return new PowerPlatformTokenProvider(profile, store, () => CertificateCredential(profile, store.GetCertificate()));
+    }
+
+    private static PowerPlatformTokenProvider FromManagedIdentity(AuthProfile profile)
+    {
+        var identity = ManagedIdentityCredentialProvider.FromProfile(profile);
+        return new PowerPlatformTokenProvider(profile, identity, () => identity.Credential);
+    }
+
+    private static PowerPlatformTokenProvider FromGitHub(AuthProfile profile)
+    {
+        var github = new GitHubFederatedCredentialProvider(profile.ApplicationId!, profile.TenantId!, profile.Cloud);
+        return new PowerPlatformTokenProvider(profile, github, github.GetCredential);
+    }
+
+    private static PowerPlatformTokenProvider FromAzureDevOps(AuthProfile profile)
+    {
+        var devOps = new AzureDevOpsFederatedCredentialProvider(profile.ApplicationId!, profile.TenantId!, profile.Cloud);
+        return new PowerPlatformTokenProvider(profile, devOps, devOps.GetCredential);
     }
 
     /// <summary>
@@ -267,7 +316,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
         return await GetTokenWithMsalAsync(resource, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>The application credential, or null for a user sign-in. Reading it loads the certificate.</summary>
+    /// <summary>The credential, or null for browser and device code sign-in. Reading it loads a certificate.</summary>
     internal TokenCredential? ClientCredential => _clientCredential?.Value;
 
     private async Task<PowerPlatformToken> GetTokenWithClientCredentialsAsync(string resource, CancellationToken cancellationToken)
@@ -284,13 +333,13 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
                 AccessToken = token.Token,
                 ExpiresOn = token.ExpiresOn,
                 Resource = resource,
-                Identity = _applicationId
+                Identity = _applicationId ?? _username
             };
         }
         catch (AuthenticationFailedException ex)
         {
             throw new AuthenticationException(
-                $"Failed to acquire token for {resource}: {SensitiveValueRedactor.Redact(ex.Message)}", ex);
+                $"Failed to acquire token for {resource}: {SignInFailure.Describe(ex)}", ex);
         }
     }
 
@@ -421,7 +470,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
             return;
 
         MsalClientBuilder.UnregisterCache(_cacheHelper, _msalClient);
-        _certificateProvider?.Dispose();
+        _credentialProvider?.Dispose();
         _disposed = true;
     }
 }

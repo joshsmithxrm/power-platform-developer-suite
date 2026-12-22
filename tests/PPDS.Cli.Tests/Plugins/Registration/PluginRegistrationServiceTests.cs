@@ -214,6 +214,20 @@ public class PluginRegistrationServiceTests
         _mockPooledClient.Verify(s => s.CreateAsync(It.Is<Entity>(e => e.LogicalName == PluginAssembly.EntityLogicalName), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // GH #2362: the assembly was created first, and only adding it to the solution failed.
+    [Fact]
+    public async Task UpsertAssemblyAsync_WritesNothing_WhenTheSolutionDoesNotExist()
+    {
+        _retrieveMultipleResult = new EntityCollection();
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _sut.UpsertAssemblyAsync(
+            "TestAssembly", PluginPackageTestFixture.CreateAssembly("TestAssembly"), "missing"));
+
+        Assert.Equal(ErrorCodes.Solution.NotFound, error.ErrorCode);
+        Assert.Contains("'missing'", error.Message);
+        _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task UpsertAssemblyAsync_UpdatesExisting_WhenAssemblyExists()
     {
@@ -553,115 +567,17 @@ public class PluginRegistrationServiceTests
         Assert.Equal(messageId, result);
     }
 
-    #region GetComponentTypeAsync Exception Handling Tests
-
-    // Note: GetComponentTypeAsync is only called for entities NOT in WellKnownComponentTypes.
-    // pluginassembly (91) and sdkmessageprocessingstep (92) have well-known types.
-    // plugintype does NOT have a well-known type, so UpsertPluginTypeAsync exercises GetComponentTypeAsync.
-
+    // GH #2351: Dataverse has no solution component for a plug-in type. Adding it failed after the type was created.
     [Fact]
-    public async Task UpsertPluginTypeAsync_LogsDebugAndSucceeds_WhenGetComponentTypeThrowsFaultException()
+    public async Task UpsertPluginTypeAsync_CreatesTheTypeAndNothingElse()
     {
-        // Arrange - Create plugintype succeeds, but RetrieveEntityRequest for metadata throws FaultException
-        var assemblyId = Guid.NewGuid();
-        var expectedId = Guid.NewGuid();
-
-        // No existing plugin type
         _retrieveMultipleResult = new EntityCollection();
+        _createResult = Guid.NewGuid();
 
-        // Create succeeds
-        _createResult = expectedId;
+        Assert.Equal(_createResult, await _sut.UpsertPluginTypeAsync(Guid.NewGuid(), "MyPlugin.Plugin"));
 
-        // RetrieveEntityRequest throws FaultException (entity metadata not found)
-        _mockPooledClient
-            .Setup(s => s.ExecuteAsync(It.Is<OrganizationRequest>(r => r.RequestName == "RetrieveEntity"), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new FaultException("Entity does not exist"));
-
-        // Act - Should succeed despite the FaultException (graceful degradation)
-        var result = await _sut.UpsertPluginTypeAsync(assemblyId, "MyPlugin.Plugin", "TestSolution");
-
-        // Assert
-        Assert.Equal(expectedId, result);
-        // Verify Debug log was called (exception was caught and logged)
-        _mockLogger.Verify(
-            x => x.Log(
-                LogLevel.Debug,
-                It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Could not retrieve component type")),
-                It.IsAny<Exception>(),
-                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
-            Times.Once);
+        Assert.Empty(_executedRequests);
     }
-
-    [Fact]
-    public async Task UpsertPluginTypeAsync_LogsDebugAndSucceeds_WhenGetComponentTypeThrowsOrganizationServiceFault()
-    {
-        // Arrange - Create plugintype succeeds, but RetrieveEntityRequest throws FaultException<OrganizationServiceFault>
-        var assemblyId = Guid.NewGuid();
-        var expectedId = Guid.NewGuid();
-
-        // No existing plugin type
-        _retrieveMultipleResult = new EntityCollection();
-
-        // Create succeeds
-        _createResult = expectedId;
-
-        // RetrieveEntityRequest throws FaultException<OrganizationServiceFault>
-        var fault = new OrganizationServiceFault { Message = "Entity not found", ErrorCode = -2147220969 };
-        _mockPooledClient
-            .Setup(s => s.ExecuteAsync(It.Is<OrganizationRequest>(r => r.RequestName == "RetrieveEntity"), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new FaultException<OrganizationServiceFault>(fault, new FaultReason("Entity not found")));
-
-        // Act - Should succeed despite the FaultException (graceful degradation)
-        var result = await _sut.UpsertPluginTypeAsync(assemblyId, "MyPlugin.Plugin", "TestSolution");
-
-        // Assert
-        Assert.Equal(expectedId, result);
-        // Verify Debug log was called with error code info
-        _mockLogger.Verify(
-            x => x.Log(
-                LogLevel.Debug,
-                It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Could not retrieve component type")),
-                It.IsAny<Exception>(),
-                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
-            Times.Once);
-    }
-
-    [Fact]
-    public async Task UpsertPluginTypeAsync_SkipsSolutionAddition_WhenComponentTypeReturnsZero()
-    {
-        // Arrange - Create plugintype succeeds, metadata lookup fails (returns 0), so no solution addition
-        var assemblyId = Guid.NewGuid();
-        var expectedId = Guid.NewGuid();
-        var addSolutionComponentCalled = false;
-
-        // No existing plugin type
-        _retrieveMultipleResult = new EntityCollection();
-
-        // Create succeeds
-        _createResult = expectedId;
-
-        // RetrieveEntityRequest throws (so GetComponentTypeAsync returns 0)
-        _mockPooledClient
-            .Setup(s => s.ExecuteAsync(It.Is<OrganizationRequest>(r => r.RequestName == "RetrieveEntity"), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new FaultException("Entity does not exist"));
-
-        // Track if AddSolutionComponent is called
-        _mockPooledClient
-            .Setup(s => s.ExecuteAsync(It.Is<OrganizationRequest>(r => r.RequestName == "AddSolutionComponent"), It.IsAny<CancellationToken>()))
-            .Callback<OrganizationRequest, CancellationToken>((_, _) => addSolutionComponentCalled = true)
-            .ReturnsAsync(new OrganizationResponse());
-
-        // Act
-        var result = await _sut.UpsertPluginTypeAsync(assemblyId, "MyPlugin.Plugin", "TestSolution");
-
-        // Assert - Plugin type was created, solution addition was skipped
-        Assert.Equal(expectedId, result);
-        Assert.False(addSolutionComponentCalled, "AddSolutionComponent should not be called when componentType is 0");
-    }
-
-    #endregion
 
     #region ListAssembliesAsync Filtering Tests
 
@@ -2569,6 +2485,61 @@ public class PluginRegistrationServiceTests
 
     #region Unregister
 
+    // GH #2378: the first type has no step, so it was deleted before Dataverse refused the second one.
+    [Theory]
+    [InlineData("Assembly", false)]
+    [InlineData("Assembly", true)]
+    [InlineData("Type", false)]
+    [InlineData("Type", true)]
+    [InlineData("Package", true)]
+    public async Task Unregister_DeletesNothing_WhenAStepIsHidden(string target, bool force)
+    {
+        Guid packageId = Guid.NewGuid(), firstAssembly = Guid.NewGuid(), secondAssembly = Guid.NewGuid();
+        Guid plainType = Guid.NewGuid(), apiType = Guid.NewGuid();
+        Entity Assembly(Guid id) => new PluginAssembly
+        {
+            Id = id, Name = "TestAssembly", [PluginAssembly.Fields.IsManaged] = false, [PluginAssembly.Fields.IsHidden] = new BooleanManagedProperty(false)
+        };
+        Entity Type(Guid id, string name) => new PluginType { Id = id, TypeName = name, [PluginType.Fields.IsManaged] = false };
+        var hidden = new SdkMessageProcessingStep { Id = Guid.NewGuid(), Name = "CustomApi 'new_Echo' implementation" };
+        hidden[SdkMessageProcessingStep.Fields.IsHidden] = new BooleanManagedProperty(true);
+
+        static object? Filter(QueryExpression query, string column) =>
+            query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == column)?.Values[0];
+        _mockPooledClient.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase input, CancellationToken _) =>
+            {
+                var query = (QueryExpression)input;
+                IEnumerable<Entity> rows = query.EntityName switch
+                {
+                    PluginPackage.EntityLogicalName => [new PluginPackage { Id = packageId, Name = "TestPackage", [PluginPackage.Fields.IsManaged] = false }],
+                    PluginAssembly.EntityLogicalName => Filter(query, PluginAssembly.Fields.PluginAssemblyId) is Guid id
+                        ? [Assembly(id)] : [Assembly(firstAssembly), Assembly(secondAssembly)],
+                    PluginType.EntityLogicalName when Filter(query, PluginType.Fields.PluginTypeId) is Guid => [Type(apiType, "Contoso.Api")],
+                    PluginType.EntityLogicalName when target == "Package" => Filter(query, PluginType.Fields.PluginAssemblyId) is Guid id && id == firstAssembly
+                        ? [Type(plainType, "Contoso.Plain")] : [Type(apiType, "Contoso.Api")],
+                    PluginType.EntityLogicalName => [Type(plainType, "Contoso.Plain"), Type(apiType, "Contoso.Api")],
+                    // The query leaves hidden steps out unless they are asked for.
+                    SdkMessageProcessingStep.EntityLogicalName => Filter(query, SdkMessageProcessingStep.Fields.EventHandler) is Guid id && id == apiType
+                        && Filter(query, SdkMessageProcessingStep.Fields.IsHidden) is null ? [hidden] : [],
+                    _ => []
+                };
+                return new EntityCollection(rows.ToList());
+            });
+
+        var error = await Assert.ThrowsAsync<UnregisterException>(() => target switch
+        {
+            "Assembly" => _sut.UnregisterAssemblyAsync(firstAssembly, force),
+            "Type" => _sut.UnregisterPluginTypeAsync(apiType, force),
+            _ => _sut.UnregisterPackageAsync(packageId, force)
+        });
+
+        Assert.Equal(target, error.EntityType);
+        Assert.Contains("CustomApi 'new_Echo' implementation", error.Message);
+        Assert.Contains("Contoso.Api", error.Message);
+        _mockPooledClient.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task UnregisterAssemblyAsync_DeletesAssembly_WhenFound()
     {
@@ -2725,6 +2696,7 @@ public class PluginRegistrationServiceTests
         [
             packageEntities,  // GetPackageByIdAsync
             assemblyEntities, // ListAssembliesForPackageAsync
+            new EntityCollection(), // ListTypesForAssemblyAsync, to find hidden steps
             assemblyEntities, // GetAssemblyByIdAsync
             new EntityCollection() // ListTypesForAssemblyAsync
         ]);
@@ -3919,7 +3891,7 @@ public class PluginRegistrationServiceTests
         });
 
         var ex = await Assert.ThrowsAsync<PpdsException>(() =>
-            _sut.UpsertPluginTypeAsync(Guid.NewGuid(), "MyPlugin.Plugin", "TestSolution"));
+            _sut.UpsertPluginTypeAsync(Guid.NewGuid(), "MyPlugin.Plugin"));
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
         Assert.Contains(first.ToString(), ex.UserMessage);

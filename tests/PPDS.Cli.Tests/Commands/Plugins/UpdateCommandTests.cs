@@ -3,10 +3,12 @@ using System.CommandLine.Parsing;
 using PPDS.Cli.Commands.Plugins;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Plugins.Registration;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Plugins;
 
+[Collection(nameof(CurrentDirectoryMutatingCollection))]
 public class UpdateCommandTests : IDisposable
 {
     private readonly Command _command;

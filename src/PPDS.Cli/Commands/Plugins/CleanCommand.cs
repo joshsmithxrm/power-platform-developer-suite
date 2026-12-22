@@ -153,9 +153,14 @@ public static class CleanCommand
                 }
             }
 
+            var notDeleted = results.Sum(r => r.TypesNotDeleted);
+            var failure = notDeleted == 0 ? null : new StructuredError(ErrorCodes.Operation.PartialFailure,
+                $"{notDeleted} orphaned plug-in type(s) could not be deleted. The warnings say which and why.");
+
             if (globalOptions.IsJsonMode)
             {
-                writer.WriteSuccess(results);
+                if (failure is null) writer.WriteSuccess(results);
+                else writer.WriteResult(new CommandResult<List<CleanResult>> { Success = false, Data = results, Error = failure });
             }
             else
             {
@@ -163,6 +168,7 @@ public static class CleanCommand
                 var totalOrphans = results.Sum(r => r.OrphanedSteps.Count);
                 var totalDeleted = results.Sum(r => r.StepsDeleted);
                 var totalTypesDeleted = results.Sum(r => r.TypesDeleted);
+                var totalOrphanedTypes = results.Sum(r => r.OrphanedTypes.Count);
 
                 if (imageOnly)
                 {
@@ -174,13 +180,13 @@ public static class CleanCommand
                     Console.Error.WriteLine(dryRun ? $"Would delete {count} owned image(s) (planned, not performed); parent registrations are retained."
                         : $"Deleted {results.Sum(r => r.ImageCleanup!.ImagesDeleted)} planned owned image(s); parent registrations are retained.");
                 }
-                else if (totalOrphans == 0)
+                else if (totalOrphans == 0 && totalOrphanedTypes == 0)
                 {
                     Console.Error.WriteLine("No orphaned registrations found.");
                 }
                 else if (dryRun)
                 {
-                    Console.Error.WriteLine($"Would delete: {totalOrphans} step(s), {totalTypesDeleted} orphaned type(s)");
+                    Console.Error.WriteLine($"Would delete: {totalOrphans} step(s), {totalOrphanedTypes} orphaned type(s)");
                 }
                 else
                 {
@@ -188,7 +194,8 @@ public static class CleanCommand
                 }
             }
 
-            return ExitCodes.Success;
+            if (failure is not null && !globalOptions.IsJsonMode) writer.WriteError(failure);
+            return failure is null ? ExitCodes.Success : ExitCodes.PartialSuccess;
         }
         catch (Exception ex)
         {
@@ -264,11 +271,15 @@ public static class CleanCommand
         // Get existing types and steps once, keeping a per-type list for the type-orphan pass.
         var existingTypes = await service.ListTypesForAssemblyAsync(assembly.Id);
         var stepsByType = new Dictionary<Guid, List<PluginStepInfo>>();
+        var hiddenSteps = new Dictionary<Guid, PluginStepInfo>();
         var existingPairs = new List<(PluginTypeInfo Type, PluginStepInfo Step)>();
         foreach (var existingType in existingTypes)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var typeSteps = await service.ListStepsForTypeAsync(existingType.Id, cancellationToken: cancellationToken);
+            var allSteps = await service.ListStepsForTypeAsync(existingType.Id, new PluginListOptions(IncludeHidden: true), cancellationToken);
+            if (allSteps.FirstOrDefault(step => step.IsHidden) is { } hidden)
+                hiddenSteps[existingType.Id] = hidden;
+            var typeSteps = allSteps.Where(step => !step.IsHidden).ToList();
             stepsByType[existingType.Id] = typeSteps;
             foreach (var step in typeSteps)
                 existingPairs.Add((existingType, step));
@@ -290,6 +301,13 @@ public static class CleanCommand
         if (!globalOptions.IsJsonMode)
         {
             foreach (var warning in result.Warnings)
+                Console.Error.WriteLine($"  [!] Warning: {warning}");
+        }
+
+        void Warn(string warning)
+        {
+            result.Warnings.Add(warning);
+            if (!globalOptions.IsJsonMode)
                 Console.Error.WriteLine($"  [!] Warning: {warning}");
         }
 
@@ -344,7 +362,13 @@ public static class CleanCommand
                 // Calculate remaining steps in memory instead of re-querying
                 var remainingStepsCount = steps.Count - orphanedStepsInType.Count;
 
-                if (remainingStepsCount == 0)
+                // Dataverse does not delete a type that has a step, and this command does not delete hidden ones (GH #2396).
+                if (remainingStepsCount == 0 && hiddenSteps.TryGetValue(existingType.Id, out var hidden))
+                {
+                    Warn($"Type {existingType.TypeName} is not in the file, but it is kept because it has the hidden step \"{hidden.Name}\" ({hidden.Id}). " +
+                        "Dataverse makes such a step for each Custom API. Remove the Custom API or the step first to delete the type.");
+                }
+                else if (remainingStepsCount == 0)
                 {
                     result.OrphanedTypes.Add(new OrphanedType
                     {
@@ -370,8 +394,8 @@ public static class CleanCommand
                         }
                         catch (Exception ex)
                         {
-                            if (!globalOptions.IsJsonMode)
-                                Console.Error.WriteLine($"  Warning: Could not delete type {existingType.TypeName}: {ex.Message}");
+                            result.TypesNotDeleted++;
+                            Warn($"Could not delete type {existingType.TypeName}: {ExceptionMapper.Map(ex).Message}");
                         }
                     }
                 }
@@ -409,6 +433,9 @@ public static class CleanCommand
 
         [JsonPropertyName("typesDeleted")]
         public int TypesDeleted { get; set; }
+
+        [JsonPropertyName("typesNotDeleted")]
+        public int TypesNotDeleted { get; set; }
 
         /// <summary>
         /// Advisory messages (e.g., residual functional-identity collisions).

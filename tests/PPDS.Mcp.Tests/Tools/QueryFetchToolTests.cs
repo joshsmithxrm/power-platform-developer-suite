@@ -35,9 +35,7 @@ public sealed class QueryFetchToolTests
     public async Task ExecuteAsync_NullFetchXml_ThrowsArgumentException()
     {
         // Arrange
-        var mockPoolManager = new Mock<IMcpConnectionPoolManager>();
         var context = new McpToolContext(
-            mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions());
@@ -55,9 +53,7 @@ public sealed class QueryFetchToolTests
     public async Task ExecuteAsync_EmptyFetchXml_ThrowsArgumentException()
     {
         // Arrange
-        var mockPoolManager = new Mock<IMcpConnectionPoolManager>();
         var context = new McpToolContext(
-            mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions());
@@ -75,9 +71,7 @@ public sealed class QueryFetchToolTests
     public async Task ExecuteAsync_WhitespaceFetchXml_ThrowsArgumentException()
     {
         // Arrange
-        var mockPoolManager = new Mock<IMcpConnectionPoolManager>();
         var context = new McpToolContext(
-            mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions());

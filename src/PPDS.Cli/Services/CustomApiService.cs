@@ -453,6 +453,41 @@ public sealed class CustomApiService : ICustomApiService
 
     #endregion
 
+    #region Solution Operations
+
+    /// <inheritdoc />
+    public async Task AddToSolutionAsync(Guid id, string solutionName, CancellationToken cancellationToken = default)
+    {
+        _guard.EnsureCanMutate("customapi.addToSolution");
+        var api = await GetAsync(id.ToString(), cancellationToken)
+            ?? throw new PpdsException(ErrorCodes.CustomApi.NotFound, $"Custom API with ID '{id}' was not found.");
+
+        // These component types have no fixed number; each environment assigns its own.
+        var query = new QueryExpression("solutioncomponentdefinition")
+        {
+            ColumnSet = new ColumnSet("primaryentityname", "solutioncomponenttype")
+        };
+        query.Criteria.AddCondition("primaryentityname", ConditionOperator.In, CustomAPI.EntityLogicalName,
+            CustomAPIRequestParameter.EntityLogicalName, CustomAPIResponseProperty.EntityLogicalName);
+        EntityCollection definitions;
+        await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
+            definitions = await RetrieveMultipleAsync(query, client, cancellationToken);
+
+        int TypeOf(string table) => definitions.Entities
+            .FirstOrDefault(d => d.GetAttributeValue<string>("primaryentityname") == table)
+            ?.GetAttributeValue<int?>("solutioncomponenttype")
+            ?? throw new PpdsException(ErrorCodes.Operation.NotSupported,
+                $"Custom API '{api.UniqueName}' cannot be added to solution '{solutionName}': this environment lists no component type for '{table}'.");
+
+        var components = new[] { (api.Id, Table: CustomAPI.EntityLogicalName) }
+            .Concat(api.RequestParameters.Select(p => (p.Id, Table: CustomAPIRequestParameter.EntityLogicalName)))
+            .Concat(api.ResponseProperties.Select(p => (p.Id, Table: CustomAPIResponseProperty.EntityLogicalName)));
+        foreach (var (componentId, table) in components)
+            await _pluginRegistrationService.AddToSolutionAsync(componentId, TypeOf(table), solutionName, cancellationToken);
+    }
+
+    #endregion
+
     #region Private Helpers
 
     private async Task<CustomApiInfo?> GetByIdInternalAsync(Guid id, CancellationToken cancellationToken)

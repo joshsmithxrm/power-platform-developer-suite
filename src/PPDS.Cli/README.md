@@ -395,7 +395,7 @@ ppds data update --entity account --file updates.csv --id-column accountid
 # Query-based update
 ppds data update --entity account --filter "statecode = 0" --set "description=Active account"
 
-# Dry-run (preview without updating)
+# Dry-run (show the record count and the current and new values of a few records, without updating)
 ppds data update --entity account --filter "statecode = 0" --set "description=Updated" --dry-run
 
 # Non-interactive (for CI/CD)
@@ -661,10 +661,10 @@ Monitor solution import jobs.
 
 | Command | Description |
 |---------|-------------|
-| `ppds import-jobs list` | List recent import jobs (supports `--solution`, `--top`) |
-| `ppds import-jobs get <id>` | Get import job details |
+| `ppds import-jobs list` | List recent import jobs (supports `--solution`, `--top`). An import that ended below 100 percent is listed as failed |
+| `ppds import-jobs get <id>` | Get import job details, with the status from the import's own result |
 | `ppds import-jobs data <id>` | Get raw XML data for an import job |
-| `ppds import-jobs wait <id>` | Wait for import job to complete |
+| `ppds import-jobs wait <id>` | Wait for import job to complete; exits 2 when the import failed |
 | `ppds import-jobs url <id>` | Get Maker portal URL for an import job |
 
 ### `ppds environment-variables`
