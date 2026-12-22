@@ -11,7 +11,7 @@ namespace PPDS.Mcp.Infrastructure;
 
 /// <summary>
 /// Refuses a tool call with an argument name the tool does not declare (#2240), or a name given more than once (#2024),
-/// before the call reaches any tool.
+/// before the call reaches any tool. A call to a tool that PPDS removed is answered with what to use instead.
 /// </summary>
 /// <remarks>
 /// The ModelContextProtocol SDK (v0.2.0-preview.3) ignores an undeclared name and keeps the last value of a repeated
@@ -143,9 +143,9 @@ internal sealed class StrictArgumentsTransport : ITransport
         if (message is not null)
             return Invalid(request, tool, field!, message);
 
-        // A tool the server does not have is the SDK's to answer.
+        // A tool the server does not have is the SDK's to answer, unless PPDS removed it and knows what to use instead.
         if (tool is null || !_declared.TryGetValue(tool, out var declared))
-            return null;
+            return tool is not null && RemovedTools.Refusal(tool) is { } removed ? Answer(request, tool, removed) : null;
 
         if (arguments.ValueKind == JsonValueKind.Object)
         {

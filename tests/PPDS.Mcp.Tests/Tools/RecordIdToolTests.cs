@@ -1,12 +1,10 @@
 using System.Text.Json;
 using FluentAssertions;
 using ModelContextProtocol;
-using ModelContextProtocol.Server;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Mcp.Infrastructure;
-using PPDS.Mcp.Tests.Infrastructure;
 using PPDS.Mcp.Tools;
 using Xunit;
 
@@ -33,12 +31,9 @@ public sealed class RecordIdToolTests
 
     private static readonly Dictionary<string, (string Argument, Func<McpToolContext, string, Task> Call)> Tools = new()
     {
-        ["ppds_import_jobs_get"] = ("id", (c, id) => new ImportJobsGetTool(c).ExecuteAsync(id)),
         ["ppds_plugin_traces_get"] = ("traceId", (c, id) => new PluginTracesGetTool(c).ExecuteAsync(id)),
         ["ppds_plugin_traces_timeline"] = ("correlationId", (c, id) => new PluginTracesTimelineTool(c).ExecuteAsync(id)),
         ["ppds_solutions_components"] = ("solutionId", (c, id) => new SolutionsComponentsTool(c).ExecuteAsync(id)),
-        ["ppds_web_resources_get"] = ("id", (c, id) => new WebResourcesGetTool(c).ExecuteAsync(id)),
-        ["ppds_web_resources_list"] = ("solutionId", (c, id) => new WebResourcesListTool(c).ExecuteAsync(solutionId: id)),
         ["ppds_plugins_get"] = ("nameOrId", (c, id) => new PluginsGetTool(c).ExecuteAsync("step", id)),
     };
 
@@ -76,31 +71,6 @@ public sealed class RecordIdToolTests
         }
     }
 
-    /// <summary>The form tools declare their ids as GUIDs, which the JSON reader takes only in the exact form.</summary>
-    [Fact]
-    public async Task AFormId_IsReadByTheJsonReader_WhichRefusesADamagedOne()
-    {
-        await WithContextAsync(async (context, scopes) =>
-        {
-            var collection = new McpServerPrimitiveCollection<McpServerTool>
-            {
-                McpServerTool.Create(typeof(FormsTools).GetMethod(nameof(FormsTools.GetAsync))!, new FormsTools(context)),
-            };
-            await using var server = await RawMcpServer.StartAsync(transport => McpServerFactory.Create(transport,
-                new() { ServerInfo = new() { Name = "forms-id-test", Version = "1" }, Capabilities = new() { Tools = new() { ToolCollection = collection } } }));
-
-            foreach (var damaged in DamagedIds)
-            {
-                var (isError, _) = await server.CallAsync("ppds_forms_get", $$"""{"entityLogicalName":"account","formId":"{{damaged}}"}""");
-                isError.Should().BeTrue(damaged);
-                scopes().Should().Be(0, damaged);
-            }
-
-            await server.CallAsync("ppds_forms_get", $$"""{"entityLogicalName":"account","formId":"{{Good}}"}""");
-            scopes().Should().Be(1);
-        });
-    }
-
     private static async Task WithContextAsync(Func<McpToolContext, Func<int>, Task> test)
     {
         var directory = Directory.CreateTempSubdirectory("ppds-mcp-record-id-").FullName;
@@ -111,7 +81,7 @@ public sealed class RecordIdToolTests
             var scopes = 0;
             using var context = new McpToolContext(store, Mock.Of<ISecureCredentialStore>(), new McpSessionOptions())
             {
-                ServiceProviderFactory = (_, _, _, _) =>
+                ServiceProviderFactory = (_, _) =>
                 {
                     scopes++;
                     throw new InvalidOperationException("The test has no connection.");

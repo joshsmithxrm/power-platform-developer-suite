@@ -24,19 +24,6 @@ public sealed class McpSessionOptions
     public string? Environment { get; set; }
 
     /// <summary>
-    /// When true (the default), every writing tool is refused with <c>Environment.ReadOnly</c> before anything is
-    /// sent to Dataverse. Only <c>--allow-writes</c> on the command line sets it to false (#1786).
-    /// </summary>
-    public bool ReadOnly { get; set; } = true;
-
-    /// <summary>
-    /// The sentence every refusal of a write in a read-only session ends with: it names the start-up option that
-    /// allows writes (#1786).
-    /// </summary>
-    public const string AllowWritesHint =
-        "Writes are refused unless the server is started with --allow-writes.";
-
-    /// <summary>
     /// Allowed environment URLs for ppds_env_select. If empty, environment
     /// switching is disabled (locked to the initial environment).
     /// </summary>
@@ -78,20 +65,19 @@ public sealed class McpSessionOptions
     /// The accepted server arguments, as named in a refusal message.
     /// </summary>
     public const string AcceptedArguments =
-        "--profile <name>, --environment <url>, --allowed-env <url> (repeatable), --allow-writes, --read-only, " +
+        "--profile <name>, --environment <url>, --allowed-env <url> (repeatable), --read-only, " +
         "--log-level <level> (or --log-level=<level>; Trace, Debug, Information, Warning, Error, Critical, None), --version";
 
     private const string ProfileOption = "--profile";
     private const string EnvironmentOption = "--environment";
     private const string AllowedEnvOption = "--allowed-env";
-    private const string AllowWritesSwitch = "--allow-writes";
     private const string ReadOnlySwitch = "--read-only";
     private const string LogLevelOption = "--log-level";
     private const string VersionSwitch = "--version";
 
     private static readonly string[] KnownNames =
     {
-        ProfileOption, EnvironmentOption, AllowedEnvOption, AllowWritesSwitch, ReadOnlySwitch, LogLevelOption, VersionSwitch,
+        ProfileOption, EnvironmentOption, AllowedEnvOption, ReadOnlySwitch, LogLevelOption, VersionSwitch,
     };
 
     /// <summary>
@@ -110,13 +96,12 @@ public sealed class McpSessionOptions
     }
 
     /// <summary>
-    /// Parses command-line arguments into session options. The session is read-only unless
-    /// <c>--allow-writes</c> is given as an argument of its own, in a position where it is not
-    /// the value of another option (#1786); <c>--read-only</c> is accepted and means the
-    /// default, and giving both is refused. Every argument must be one the server accepts,
+    /// Parses command-line arguments into session options. No tool writes, so <c>--read-only</c>
+    /// changes nothing; it is accepted so that a client configuration that has it still starts
+    /// the server. Every argument must be one the server accepts,
     /// spelled exactly (see <see cref="AcceptedArguments"/>); anything else is refused (#1718).
     /// Refused: an unknown or differently cased option, a positional argument, a value given
-    /// to <c>--allow-writes</c>, <c>--read-only</c> or <c>--version</c>, a <c>--name=value</c> form other
+    /// to <c>--read-only</c> or <c>--version</c>, a <c>--name=value</c> form other
     /// than <c>--log-level=</c>, a missing value, a value that is not valid for its option
     /// (see <see cref="IsValidProfileValue"/>, <see cref="IsValidEnvironmentUrl"/> and
     /// <see cref="TryParseLogLevelArgument"/>; so <c>--profile --read-only</c> and
@@ -163,27 +148,12 @@ public sealed class McpSessionOptions
 
             switch (arg)
             {
-                case AllowWritesSwitch:
                 case ReadOnlySwitch:
                 case VersionSwitch:
                     if (!seen.Add(arg))
                     {
                         error = Refusal($"'{arg}' is given more than once.");
                         return false;
-                    }
-
-                    // The two modes contradict each other: refuse rather than pick one (#1786).
-                    if (seen.Contains(AllowWritesSwitch) && seen.Contains(ReadOnlySwitch))
-                    {
-                        error = Refusal($"'{AllowWritesSwitch}' and '{ReadOnlySwitch}' contradict each other; " +
-                            $"give '{AllowWritesSwitch}' to allow writes, or neither for a read-only server.");
-                        return false;
-                    }
-
-                    // The only place writes are allowed: an exact, stand-alone --allow-writes (#1786).
-                    if (arg == AllowWritesSwitch)
-                    {
-                        result.ReadOnly = false;
                     }
 
                     continue;
@@ -259,7 +229,7 @@ public sealed class McpSessionOptions
 
         if (equals > 0 && KnownNames.Contains(name, StringComparer.Ordinal))
         {
-            return name is AllowWritesSwitch or ReadOnlySwitch or VersionSwitch
+            return name is ReadOnlySwitch or VersionSwitch
                 ? $"'{name}' takes no value; give it on its own, not as '{name}=...'."
                 : $"'{name}' takes its value as the next argument ('{name} <value>'), not as '{name}=...'.";
         }
@@ -282,7 +252,7 @@ public sealed class McpSessionOptions
     /// underscores, ending with a letter or digit, at most 30 characters), a profile index
     /// (<c>1</c>) or <c>[1]</c>. The displayed form <c>[1] Name</c> is not accepted:
     /// <c>ProfileCollection.GetByNameOrIndex</c> resolves it by the index alone and ignores
-    /// the name, so <c>[1] read-only</c> would select profile 1 writable (#1718).
+    /// the name (#1718).
     /// </summary>
     internal static bool IsValidProfileValue(string value)
     {
