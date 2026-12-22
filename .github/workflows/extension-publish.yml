@@ -27,6 +27,9 @@ jobs:
   preflight:
     name: marketplace-listing-preflight
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     # Prong B of the AC-29 gate: re-run the listing AC tests before any
     # package or publish step, so a release triggered by direct tag push
     # (no PR) still fails fast on drift.
@@ -49,6 +52,12 @@ jobs:
 
       - name: Run marketplace-listing AC tests
         run: pytest tests/extension_listing/ -v
+
+      - name: Require a passing Full verification run on this commit
+        if: github.event_name == 'push' || !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci/require_full_verification.py
 
       - name: Reject an occupied Marketplace version before starting matrix
         if: github.event_name == 'push' || !inputs.dry_run
