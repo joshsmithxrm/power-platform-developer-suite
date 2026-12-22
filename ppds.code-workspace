@@ -66,17 +66,6 @@
     "version": "0.2.0",
     "configurations": [
       {
-        "name": ".NET: Debug TUI",
-        "type": "coreclr",
-        "request": "launch",
-        "preLaunchTask": "build-dotnet",
-        "program": "${workspaceFolder:PPDS (Root)}/src/PPDS.Cli/bin/Debug/net10.0/ppds.dll",
-        "args": [],
-        "cwd": "${workspaceFolder:PPDS (Root)}",
-        "console": "integratedTerminal",
-        "stopAtEntry": false
-      },
-      {
         "name": ".NET: Debug CLI",
         "type": "coreclr",
         "request": "launch",
@@ -246,21 +235,6 @@
         "type": "shell",
         "command": "dotnet",
         "args": ["test", "PPDS.sln", "--filter", "Category=Integration"],
-        "options": {
-          "cwd": "${workspaceFolder:PPDS (Root)}"
-        },
-        "group": "test",
-        "problemMatcher": "$msCompile",
-        "presentation": {
-          "reveal": "always",
-          "panel": "shared"
-        }
-      },
-      {
-        "label": "test-dotnet-tui",
-        "type": "shell",
-        "command": "dotnet",
-        "args": ["test", "PPDS.sln", "--filter", "Category=TuiUnit"],
         "options": {
           "cwd": "${workspaceFolder:PPDS (Root)}"
         },

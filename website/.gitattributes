@@ -1,0 +1,6 @@
+# Keep generator output byte-for-byte, including its final blank lines.
+docs/reference/cli/**/*.md text eol=lf whitespace=-blank-at-eof
+docs/reference/libraries/**/*.md text eol=lf whitespace=-blank-at-eof
+docs/reference/mcp/**/*.md text eol=lf whitespace=-blank-at-eof
+docs/reference/extension/**/*.md text eol=lf
+docs/reference/*/index.md !whitespace

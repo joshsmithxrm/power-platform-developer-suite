@@ -65,8 +65,7 @@ public sealed class ExecuteAsNode : IQueryPlanNode
         {
             await Task.CompletedTask;
             throw new NotSupportedException(
-                $"EXECUTE AS USER = '{UserPrincipalName}' cannot resolve the systemuserid. " +
-                "Provide a pre-resolved CallerObjectId or use a future release with Dataverse user lookup.");
+                $"EXECUTE AS USER = '{UserPrincipalName}' is not supported: the user's systemuserid cannot be resolved.");
         }
 
         await Task.CompletedTask;

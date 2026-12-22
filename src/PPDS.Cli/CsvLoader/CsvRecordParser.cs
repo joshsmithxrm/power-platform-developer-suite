@@ -1,4 +1,5 @@
 using Microsoft.Xrm.Sdk.Metadata;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 
 namespace PPDS.Cli.CsvLoader;
@@ -39,14 +40,17 @@ public sealed class CsvRecordParser
             return (true, null, null);
         }
 
-        var result = ColumnValueConverter.Convert(csvValue, attributeMetadata, new ColumnValueOptions
-        {
-            DateFormat = string.IsNullOrEmpty(mapping?.DateFormat) ? null : mapping.DateFormat,
-            OptionLabels = mapping?.OptionsetMap
-        });
+        var result = ColumnValueConverter.Convert(csvValue, attributeMetadata, ValueOptions(mapping));
 
         return (result.IsAdmitted, result.Value, result.Refusal);
     }
+
+    /// <summary>The parts of a mapping entry that decide how a cell is read, for <c>data load</c> and <c>data update</c>.</summary>
+    internal static ColumnValueOptions ValueOptions(ColumnMappingEntry? mapping) => new()
+    {
+        DateFormat = string.IsNullOrEmpty(mapping?.DateFormat) ? null : mapping.DateFormat,
+        OptionLabels = mapping?.OptionsetMap
+    };
 
     /// <summary>
     /// Checks if a value is a GUID by the exact rule of <see cref="ColumnValueConverter"/>.

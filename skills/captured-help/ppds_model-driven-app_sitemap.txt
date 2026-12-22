@@ -1,0 +1,19 @@
+Description:
+  Display the sitemap navigation structure of an app
+
+Usage:
+  ppds model-driven-app sitemap [options]
+
+Options:
+  --app <app>                        [Required] App display name or unique name
+  --unpublished                      Read the unpublished (latest draft) sitemap instead of the published version
+  --raw                              Output the raw sitemap XML instead of the parsed navigation structure
+  -p, --profile <profile>            Authentication profile name
+  -e, --environment <environment>    Environment URL override
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

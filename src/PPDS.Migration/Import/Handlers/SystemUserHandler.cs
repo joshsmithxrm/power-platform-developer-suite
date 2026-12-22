@@ -14,7 +14,9 @@ namespace PPDS.Migration.Import.Handlers
             => entityLogicalName.Equals(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase);
 
         /// <inheritdoc />
-        public bool ShouldSkip(Entity record, ImportContext context)
+        public bool ShouldSkip(Entity record, ImportContext context) => IsExcluded(record);
+
+        internal static bool IsExcluded(Entity record)
         {
             // Skip SYSTEM user (fullname == "SYSTEM") and INTEGRATION user (fullname == "INTEGRATION")
             var fullname = record.GetAttributeValue<string>("fullname");

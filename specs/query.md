@@ -2,7 +2,7 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-11-20
-**Surfaces:** CLI, TUI, Extension, MCP
+**Surfaces:** CLI, Extension, MCP
 **Code:** [src/PPDS.Dataverse/Query/](../src/PPDS.Dataverse/Query/), [src/PPDS.Dataverse/Sql/](../src/PPDS.Dataverse/Sql/), [src/PPDS.Cli/Services/Query/](../src/PPDS.Cli/Services/Query/), [src/PPDS.Cli/Services/History/](../src/PPDS.Cli/Services/History/), [src/PPDS.Cli/Commands/Serve/Handlers/](../src/PPDS.Cli/Commands/Serve/Handlers/), [src/PPDS.Extension/src/](../src/PPDS.Extension/src/)
 
 ---
@@ -28,7 +28,7 @@ The query system enables SQL-like queries against Dataverse through automatic tr
 
 ## Architecture
 
-All interfaces (CLI, TUI, VS Code Extension via daemon, MCP) use `SqlQueryService` as the single code path (Constitution A2). The daemon's RPC handlers are thin wrappers that map requests/responses — no bespoke query pipelines.
+All interfaces (CLI, VS Code Extension via daemon, MCP) use `SqlQueryService` as the single code path (Constitution A2). The daemon's RPC handlers are thin wrappers that map requests/responses — no bespoke query pipelines.
 
 ```
 CLI ─────┐
@@ -337,6 +337,8 @@ public sealed record QueryExecutionOptions
 }
 ```
 
+`IQueryExecutor` takes them through an `ExecuteFetchXmlAsync` overload with a `QueryExecutionOptions?` parameter. `IQueryExecutor` supplies no default implementation of that overload, so a class that implements `IQueryExecutor` directly must implement it. An implementation should apply the options to the request it sends, or throw if it cannot (#1741).
+
 ### QueryDataSource
 
 Identifies an environment that contributed data to a query result.
@@ -532,7 +534,7 @@ public sealed class SqlParseException : Exception
 - [ ] Paging works across multiple pages with cookies
 - [ ] History deduplicates on normalized SQL
 - [ ] Parse errors include line/column information
-- [ ] All interfaces (CLI, TUI, Extension, MCP) use `SqlQueryService` — no bespoke query pipelines
+- [ ] All interfaces (CLI, Extension, MCP) use `SqlQueryService` — no bespoke query pipelines
 - [ ] `-- ppds:NOLOCK` hint produces `<fetch no-lock="true">` in executed FetchXML
 - [ ] `-- ppds:BYPASS_PLUGINS` sets `BypassCustomPluginExecution` header
 - [ ] `-- ppds:BYPASS_FLOWS` sets `SuppressCallbackRegistrationExpanderJob` header

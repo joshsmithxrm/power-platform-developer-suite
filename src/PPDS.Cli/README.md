@@ -46,8 +46,7 @@ automatically. This boundary does not protect against processes running as the s
 account or administrators/root.
 
 ```
-ppds                       (default: launches TUI)
-├── interactive            Launch interactive TUI mode (also: -i, --interactive)
+ppds                       (default: shows help)
 ├── auth                   Authentication profile management
 ├── env                    Environment discovery and selection
 ├── data                   Data operations (export, import, copy, load, update, delete, schema, users)
@@ -73,26 +72,15 @@ ppds                       (default: launches TUI)
 
 ---
 
-## Interactive Mode (Default)
+## Moving from the TUI
 
-Bare `ppds` launches the interactive TUI - this is the primary user experience:
+Running `ppds` now shows help. The interactive command has been removed. Existing authentication profiles and environment settings are preserved. Use the VS Code extension for a graphical workspace or explore the CLI commands below.
 
-```bash
-ppds                # Default - launches TUI
-ppds interactive    # Explicit subcommand (same result)
-ppds -i             # Short flag (same result)
-```
-
-**Features:**
-- **Profile & Environment Selection** - Browse and switch profiles, discover environments via Global Discovery
-- **SQL Query Wizard** - Write SQL queries with results displayed in an interactive table
-- **Keyboard Navigation** - Arrow keys to navigate results, `O` to open in browser, `C` to copy URL
-- **Query History** - Use up/down arrows to recall previous queries
-- **Session Connection Pooling** - Fast subsequent queries within the same session
-
-**Note:** Requires a TTY terminal. Use standard CLI commands in CI/CD pipelines.
-
----
+~~~sh
+ppds auth list
+ppds env --help
+ppds query --help
+~~~
 
 ## Authentication
 
@@ -175,7 +163,7 @@ Discover and select Dataverse environments.
 # List environments accessible to current profile
 ppds env list
 
-# Select by name (partial match supported)
+# Select by exact display name, unique name or ID (any case; part of a name selects nothing)
 ppds env select --environment "Dev"
 
 # Select by URL
@@ -238,6 +226,7 @@ Options:
 - `--user-mapping`, `-u` - User mapping XML file
 - `--strip-owner-fields` - Let Dataverse assign current user as owner
 - `--skip-missing-columns` - Skip columns not in target environment
+- `--skip-unresolved-lookups` - Leave a deferred (self-referencing or circular) lookup unset and list it, instead of failing the record, when the record it references was not written by the import: not in the data, filtered out, in a skipped entity, or its write failed, even if it already exists in the target (default: off; also on `data copy`). Without it such a record fails and the command exits 2; with `--continue-on-error false` (the default) the run stops after the records' first write, so no deferred lookup, file upload, state or status change, duplicate rule publication or many-to-many association is applied. Fix the data or pass this option and run again: in `Upsert` mode the same records are written again by ID, without duplicates. Whatever this option, when a table's write result cannot be matched to its records (for example a failure that names no record), its records get no deferred update and each of their deferred lookups is listed as a warning
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
 - `--continue-on-error` - Continue on individual record failures
@@ -301,7 +290,27 @@ Options:
 - `--analyze` - Preview without generating file
 - `--output-format`, `-f` - Output format (Text or Json)
 
-Use the mapping file with import:
+A login may have changed hands. Check **both** the exit code and the generated file. The command includes disabled source users and considers only enabled target users. It prefers an exact Entra object ID. A unique domain match can still work when either ID is missing or all zeros.
+
+An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset whose references default to the importing user with `data import --user-mapping` under the generated settings. This count describes sources, even if the archive references only some of them. For ordinary unmapped references, `data copy` retains the source user ID. Both commands require a decision for conflicted references. It excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
+
+**Regenerate existing files and upgrade import and copy together.** Older files can contain an incorrect match. Older importers ignore conflict markers. For each affected source, keep its `identityConflict` entry and choose one of the following.
+
+- Add a sibling `<mapping sourceId="…" targetId="…" />` using the source and intended target Dataverse system user IDs. Verify that the target account is enabled.
+- To accept the importing user for that source, add `useCurrentUser="true"` to its `identityConflict` entry. Use a single target profile. This applies to that source only.
+
+Keep all decisions directly under the root. Put `targetId` on `mapping` and `useCurrentUser` on `identityConflict`. Files containing conflicts accept only the documented elements and attributes. Import checks the signed-in user on the target when you acknowledge a conflict. If owner stripping or field metadata would prevent applying a chosen owner, resolve that conflict before importing.
+
+For example, to assign one source to a verified target, keep both rows under `mappings` and substitute the actual system user IDs.
+
+```xml
+<identityConflict sourceId="11111111-1111-1111-1111-111111111111" />
+<mapping sourceId="11111111-1111-1111-1111-111111111111" targetId="22222222-2222-2222-2222-222222222222" />
+```
+
+Import and copy stop before writes when the loaded data references an unresolved conflict. This check cannot recover missing recipients or settings from an incomplete archive. Shared defaults cannot resolve it. Review ordinary missing and ambiguous entries too, since import can still assign them to the importing user. If you used an older file, verify ownership and user lookups on previously migrated records.
+
+Use the reviewed mapping with import.
 ```bash
 ppds data import --data data.zip --user-mapping user-mapping.xml
 ```
@@ -354,9 +363,9 @@ The files that `data load` loads and `data update --file` updates must be UTF-8,
 
 A mapping file's `dateFormat` replaces the date forms for its column, read in the invariant culture. It must name a four-digit year (`yyyy`), a month and a day (such as `dd/MM/yyyy`), so that no part is taken from the machine; a two-digit year (`yy`), a fraction of a second and a one-letter format are refused. For a user-local column it must include a time zone (`K` or `zzz`).
 
-A mapping file (`data load --mapping`, `data update --mapping`) is read strictly: its column names match the header ignoring case; two entries with the same name, or names equal ignoring case, are refused; property names are case-sensitive, and a name that is not one of the mapping's (such as `"Skip"` or a typo) is refused (names that start with `_` are annotations and are allowed). In `data update --mapping`, `skip` leaves a column out, and an entry that names no column of the file is refused.
+A mapping file (`data load --mapping`, `data update --mapping`) is read strictly: its column names match the header ignoring case; two entries with the same name, or names equal ignoring case, are refused; property names are case-sensitive, and a name that is not one of the mapping's (such as `"Skip"` or a typo) is refused (names that start with `_` are annotations and are allowed). In `data update --mapping`, `skip` leaves a column out, `dateFormat` and `optionsetMap` work as in `data load`, and an entry that names no column of the file is refused. A `lookup` there takes the record's GUID only: `matchBy` other than `guid`, or an `entity` that is not the lookup's only table, is refused.
 
-In `data load`, a column that takes no value when a record is created and none when it is updated (such as `createdon`) is refused. A column that takes a value in only one of the two (such as the primary id column, or `statecode` in many tables) is also refused for now, because a load may do either: skip it in the mapping file. Auto-mapping refuses a header whose name matches two columns, by the table's prefix or once case, spaces, underscores and hyphens are ignored. An empty cell is not sent, except in an alternate key column (`--key`), where it refuses the whole load.
+In `data load`, a column that takes no value when a record is created and none when it is updated (such as `createdon`) is refused. A column that takes a value in only one of the two (such as the primary id column, or `statecode` in many tables) is also refused, because a load may do either: skip it in the mapping file. Auto-mapping refuses a header whose name matches two columns, by the table's prefix or once case, spaces, underscores and hyphens are ignored. An empty cell is not sent, except in an alternate key column (`--key`), where it refuses the whole load.
 
 `data update --set` takes `field=value` pairs separated by commas. Write a value unquoted when it holds no comma and no double quote; otherwise wrap the whole value in double quotes and double each quote in it: `--set 'name="Smith, ""Jr""",rate=1.5'`. Unquoted `null` clears a column, and a column named twice is refused. In `data update --file`, the id column is the table's primary id column from metadata (for example `accountid`) unless `--id-column` names another, and an empty cell clears its column (sends null). `data update --id` takes a GUID written 8-4-4-4-12, optionally in braces, not all zeros (the same rule as `data delete`). A column that cannot be updated is refused.
 

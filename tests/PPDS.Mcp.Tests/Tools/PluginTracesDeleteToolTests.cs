@@ -32,7 +32,7 @@ public sealed class PluginTracesDeleteToolTests
     #region Parameter Validation Tests
 
     [Fact]
-    public async Task ExecuteAsync_NoParameters_ThrowsArgumentException()
+    public async Task ExecuteAsync_NoParameters_IsRefusedWithAStructuredError()
     {
         // Arrange
         var context = CreateContext();
@@ -41,13 +41,13 @@ public sealed class PluginTracesDeleteToolTests
         // Act
         Func<Task> act = () => tool.ExecuteAsync();
 
-        // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
-            .WithMessage("*At least one parameter is required*");
+        // Assert: an McpException carrying the code and message, which the SDK passes to the client.
+        var message = (await act.Should().ThrowAsync<ModelContextProtocol.McpException>()).Which.Message;
+        message.Should().Contain("Validation.RequiredField").And.Contain("At least one parameter is required");
     }
 
     [Fact]
-    public async Task ExecuteAsync_MultipleModesProvided_ThrowsArgumentException()
+    public async Task ExecuteAsync_MultipleModesProvided_IsRefusedWithAStructuredError()
     {
         // Arrange
         var context = CreateContext();
@@ -59,8 +59,8 @@ public sealed class PluginTracesDeleteToolTests
             olderThanDays: 7);
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
-            .WithMessage("*Only one deletion mode*");
+        var message = (await act.Should().ThrowAsync<ModelContextProtocol.McpException>()).Which.Message;
+        message.Should().Contain("Validation.RequiredField").And.Contain("Only one deletion mode");
     }
 
     [Theory]
@@ -73,7 +73,7 @@ public sealed class PluginTracesDeleteToolTests
         // Arrange
         var pools = new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict);
         var tool = new PluginTracesDeleteTool(new McpToolContext(
-            pools.Object, new ProfileStore(), new Mock<ISecureCredentialStore>().Object, new McpSessionOptions()));
+            pools.Object, new ProfileStore(), new Mock<ISecureCredentialStore>().Object, new McpSessionOptions { ReadOnly = false }));
 
         // Act
         Func<Task> act = () => tool.ExecuteAsync(olderThanDays: days);
@@ -94,6 +94,6 @@ public sealed class PluginTracesDeleteToolTests
             new Mock<IMcpConnectionPoolManager>().Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
-            new McpSessionOptions());
+            new McpSessionOptions { ReadOnly = false });
     }
 }

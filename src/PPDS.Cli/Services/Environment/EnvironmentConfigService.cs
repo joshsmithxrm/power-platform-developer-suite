@@ -123,7 +123,7 @@ public sealed class EnvironmentConfigService : IEnvironmentConfigService
         {
             throw new PpdsException(EnvironmentConfirmationErrorCodes.ProtectionLoweringRefused,
                 $"{assessment.Describe()} This server does not change an environment's protection; " +
-                "change it from the PPDS CLI, the TUI or the VS Code extension. No change was saved.");
+                "change it from the PPDS CLI or the VS Code extension. No change was saved.");
         }
 
         if (confirmLowerProtection is null)

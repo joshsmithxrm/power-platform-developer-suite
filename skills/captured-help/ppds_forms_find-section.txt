@@ -1,0 +1,19 @@
+Description:
+  Find a section in a form by label and return its ID and parent tab
+
+Usage:
+  ppds forms find-section [options]
+
+Options:
+  --entity <entity>                  [Required] Entity logical name
+  --form <form>                      [Required] Name or ID of the form
+  --label <label>                    [Required] Label or name of the section to find
+  -p, --profile <profile>            Authentication profile name
+  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

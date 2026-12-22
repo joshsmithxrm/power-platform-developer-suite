@@ -24,7 +24,8 @@ public class PushCommandTests
     }
 
     [Theory]
-    [InlineData("--force")]
+    [InlineData("--overwrite-conflicts")]
+    [InlineData("--allow-other-environment")]
     [InlineData("--dry-run")]
     [InlineData("--publish")]
     [InlineData("--profile")]
@@ -32,6 +33,45 @@ public class PushCommandTests
     public void Create_HasOption(string optionName)
     {
         _command.Options.Should().Contain(o => o.Name == optionName);
+    }
+
+    /// <summary>#1716 review: help says a cross-environment push still checks conflicts and how to overwrite there.</summary>
+    [Fact]
+    public void AllowOtherEnvironmentHelp_SaysConflictsAreStillCheckedAndHowToOverwrite()
+    {
+        var description = _command.Options.Single(o => o.Name == "--allow-other-environment").Description;
+
+        description.Should().Contain("Does not skip conflict detection")
+            .And.Contain("add --overwrite-conflicts if you mean to overwrite there too");
+    }
+
+    /// <summary>#1716 review: --dry-run help is true when --overwrite-conflicts skips the conflict query.</summary>
+    [Fact]
+    public void DryRunHelp_SaysConflictQueryIsSkippedWithOverwriteConflicts()
+    {
+        var description = _command.Options.Single(o => o.Name == "--dry-run").Description;
+
+        description.Should().Contain("unless --overwrite-conflicts is given, queries the server for conflict detection");
+    }
+
+    /// <summary>An unconfirmed earlier upload is read back from the server even with --overwrite-conflicts.</summary>
+    [Fact]
+    public void DryRunHelp_SaysPendingVerificationStillReadsTheServerWithOverwriteConflicts()
+    {
+        var description = _command.Options.Single(o => o.Name == "--dry-run").Description;
+
+        description.Should().Contain("An unconfirmed earlier upload is still checked by reading its server draft even with --overwrite-conflicts");
+    }
+
+    /// <summary>The flag description does not promise to overwrite a resource whose server state is unknown.</summary>
+    [Fact]
+    public void OverwriteConflictsHelp_SaysAnUnknownServerStateIsNotOverwritten()
+    {
+        var description = _command.Options.Single(o => o.Name == "--overwrite-conflicts").Description;
+
+        description.Should().Contain("overwriting those changes")
+            .And.Contain("Does not allow a push to a different environment")
+            .And.Contain("Does not overwrite a resource whose server state is unknown");
     }
 
     [Fact]

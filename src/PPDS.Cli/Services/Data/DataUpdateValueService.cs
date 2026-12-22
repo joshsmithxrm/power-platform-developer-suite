@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Dataverse.Pooling;
 
 namespace PPDS.Cli.Services.Data;
@@ -162,6 +163,7 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
 
         // Every other header is a column of the table that can be updated, and no two name the same column.
         var targets = new AttributeMetadata?[headers.Count];
+        var valueOptions = new ColumnValueOptions[headers.Count];
         var seenFields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (var j = 0; j < headers.Count; j++)
         {
@@ -183,7 +185,15 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
             }
 
             seenFields[column.LogicalName] = headers[j];
+            var mapping = columnMappings?.GetValueOrDefault(headers[j]);
+            if (MappingRefusal(mapping, column) is { } refusal)
+            {
+                problems.Add(new DataValueProblem(null, headers[j], refusal));
+                continue;
+            }
+
             targets[j] = column;
+            valueOptions[j] = CsvRecordParser.ValueOptions(mapping);
         }
 
         ThrowIfAny(problems);
@@ -226,7 +236,7 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
                     continue;
                 }
 
-                var converted = ColumnValueConverter.Convert(text, column);
+                var converted = ColumnValueConverter.Convert(text, column, valueOptions[j]);
                 if (converted.IsAdmitted)
                 {
                     updateEntity[column.LogicalName] = converted.Value;
@@ -242,6 +252,41 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
 
         ThrowIfAny(problems);
         return entities;
+    }
+
+    /// <summary>
+    /// Why a mapping entry cannot be used for its column, or null. A setting the update cannot honour is refused before
+    /// any row is read, never ignored: the file would then be written with other values than the mapping says.
+    /// </summary>
+    private static string? MappingRefusal(ColumnMappingEntry? mapping, AttributeMetadata column)
+    {
+        if (!string.IsNullOrEmpty(mapping?.DateFormat) && column is DateTimeAttributeMetadata
+            && ColumnValueConverter.DateFormatRefusal(mapping.DateFormat) is { } badFormat)
+        {
+            return badFormat;
+        }
+
+        if (mapping?.Lookup is not { } lookup)
+        {
+            return null;
+        }
+
+        if (column is not LookupAttributeMetadata { Targets: var targets })
+        {
+            return $"The mapping gives a lookup configuration, but '{column.LogicalName}' is not a lookup column.";
+        }
+
+        if (lookup.MatchBy != "guid")
+        {
+            return "The mapping's lookup.matchBy is not 'guid'. An update takes the record's GUID in a lookup column and does not look it up by a key field.";
+        }
+
+        // A generated mapping names the only table of a lookup, or none.
+        return string.IsNullOrEmpty(lookup.Entity)
+            || (targets is [var only] && string.Equals(only, lookup.Entity, StringComparison.OrdinalIgnoreCase))
+            ? null
+            : $"The mapping's lookup table is not the only table '{column.LogicalName}' points to ({string.Join(", ", targets ?? [])}). " +
+              "An update writes only lookups to one table.";
     }
 
     private sealed record SetPair(int Number, string Field, string Value, bool Quoted);

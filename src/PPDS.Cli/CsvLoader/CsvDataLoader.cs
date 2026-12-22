@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.ServiceModel;
 using CsvHelper;
@@ -385,10 +386,13 @@ public sealed class CsvDataLoader
             progress: progress,
             cancellationToken: cancellationToken);
 
-        // 10. Map bulk operation errors
+        // 10. Map bulk operation errors. Every row became one entity (a row with a problem refuses the whole file), so the
+        // error index is the row's position in the file.
         var errors = bulkResult.Errors.Select(bulkError => new LoadError
         {
-            RowNumber = bulkError.Index + 1, // 1-based row number
+            RowNumber = bulkError.Index >= 0 && bulkError.Index < entities.Count
+                ? bulkError.Index + 1 // 1-based row number, excluding the header
+                : 0, // Position unknown: LoadError treats 0 as "no row"
             ErrorCode = LoadErrorCodes.DataverseError,
             Message = bulkError.Message
         }).ToList();
@@ -538,22 +542,22 @@ public sealed class CsvDataLoader
         var mappedFields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var header in headers)
         {
-            if (!mappings.TryGetValue(header, out var mapping) || mapping.Skip || string.IsNullOrEmpty(mapping.Field))
+            if (!TryGetMappedColumn(mappings, header, out var mapping, out var field))
             {
                 continue;
             }
 
-            if (mappedFields.TryGetValue(mapping.Field, out var other))
+            if (mappedFields.TryGetValue(field, out var other))
             {
                 problems.Add(new DataValueProblem(null, header,
-                    $"The column maps to '{mapping.Field}', which column '{other}' also maps to."));
+                    $"The column maps to '{field}', which column '{other}' also maps to."));
                 continue;
             }
 
-            mappedFields[mapping.Field] = header;
-            if (!attributesByName.TryGetValue(mapping.Field, out var attr))
+            mappedFields[field] = header;
+            if (!attributesByName.TryGetValue(field, out var attr))
             {
-                problems.Add(new DataValueProblem(null, header, $"'{mapping.Field}' is not a column of the table."));
+                problems.Add(new DataValueProblem(null, header, $"'{field}' is not a column of the table."));
                 continue;
             }
 
@@ -649,7 +653,7 @@ public sealed class CsvDataLoader
         var refusals = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var header in headers)
         {
-            if (!mappings.TryGetValue(header, out var mapping) || mapping.Skip || string.IsNullOrEmpty(mapping.Field)
+            if (!TryGetMappedColumn(mappings, header, out var mapping, out _)
                 || mapping.Lookup is not { MatchBy: "field", KeyField: { Length: > 0 } keyField } lookup)
             {
                 continue;
@@ -695,11 +699,10 @@ public sealed class CsvDataLoader
     }
 
     /// <summary>
-    /// The maintainer's decision for #1940 (asked, not yet answered): whether <c>data load</c> refuses a column that takes a
-    /// value only when a record is created (such as the primary id column) or only when it is updated (<c>statecode</c> in many tables). A load is an upsert,
-    /// which creates or updates, and what Dataverse does with such a value in the other case is not known here. Before
-    /// #1940 the value was sent. A column valid for neither is refused either way. Changing this one value is the whole
-    /// change.
+    /// Whether <c>data load</c> refuses a column that takes a value only when a record is created (such as the primary id
+    /// column) or only when it is updated (<c>statecode</c> in many tables). A load is an upsert, which creates or updates
+    /// each row, so the value could be ignored or refused for some rows; the whole file is refused before anything is
+    /// written instead. A column valid for neither is refused either way.
     /// </summary>
     internal const bool RefuseOneSidedColumns = true;
 
@@ -808,15 +811,13 @@ public sealed class CsvDataLoader
 
             foreach (var header in headers)
             {
-                if (!mappings.TryGetValue(header, out var mapping) || mapping.Skip || string.IsNullOrEmpty(mapping.Field))
+                if (!TryGetMappedColumn(mappings, header, out var mapping, out var field))
                 {
                     continue;
                 }
 
-                var fieldName = mapping.Field;
-
                 // Skip fields already processed as alternate key attributes
-                if (processedKeyFields.Contains(fieldName))
+                if (processedKeyFields.Contains(field))
                 {
                     continue;
                 }
@@ -833,7 +834,7 @@ public sealed class CsvDataLoader
                     var entityRef = lookupResolver.Resolve(rawValue, mapping.Lookup, rowNumber, header);
                     if (entityRef != null)
                     {
-                        entity[fieldName] = entityRef;
+                        entity[field] = entityRef;
                     }
                     else
                     {
@@ -845,7 +846,7 @@ public sealed class CsvDataLoader
                 }
 
                 // CheckMappings has refused a mapped field that is not a column.
-                var attrMetadata = attributesByName[fieldName];
+                var attrMetadata = attributesByName[field];
                 var (success, value, errorMessage) = parser.TryCoerceValue(rawValue, attrMetadata, mapping);
                 if (!success)
                 {
@@ -856,7 +857,7 @@ public sealed class CsvDataLoader
 
                 if (value != null)
                 {
-                    entity[fieldName] = value;
+                    entity[field] = value;
                 }
             }
 
@@ -878,6 +879,19 @@ public sealed class CsvDataLoader
         return entities;
     }
 
+    /// <summary>Whether the header is mapped to a column and not skipped; if so, its mapping and that column's name.</summary>
+    private static bool TryGetMappedColumn(
+        Dictionary<string, ColumnMappingEntry> mappings,
+        string header,
+        [NotNullWhen(true)] out ColumnMappingEntry? mapping,
+        [NotNullWhen(true)] out string? field)
+    {
+        field = mappings.TryGetValue(header, out mapping) && !mapping.Skip && !string.IsNullOrEmpty(mapping.Field)
+            ? mapping.Field
+            : null;
+        return field != null && mapping != null;
+    }
+
     private static string? FindHeaderForField(
         string[] headers,
         Dictionary<string, ColumnMappingEntry> mappings,
@@ -892,10 +906,12 @@ public sealed class CsvDataLoader
             }
         }
 
-        // Also check if header directly matches field name
+        // Otherwise a header with the field's own name, unless the mapping sends that header to another field: its cells
+        // are then that field's values, not the key's.
         foreach (var header in headers)
         {
-            if (string.Equals(header, fieldName, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(header, fieldName, StringComparison.OrdinalIgnoreCase)
+                && string.IsNullOrEmpty(mappings.GetValueOrDefault(header)?.Field))
             {
                 return header;
             }

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Progress;
@@ -43,22 +44,10 @@ public static class UpdateCommand
             }
         });
 
-        var idOption = new Option<Guid?>("--id")
+        var idOption = RecordIdValues.Id(new Option<string?>("--id")
         {
-            Description = $"Record ID to update: {RecordIdText.Rule}",
-            // The record id rule of the data commands, not the lenient parser, which reads a damaged id as another id.
-            CustomParser = result =>
-            {
-                var token = result.Tokens.Count > 0 ? result.Tokens[^1].Value : null;
-                if (RecordIdText.TryParse(token, out var id))
-                {
-                    return id;
-                }
-
-                result.AddError($"--id is not a record id: {RecordIdText.Rule}. Nothing was updated.");
-                return null;
-            }
-        };
+            Description = $"Record ID to update: {RecordIdText.Rule}"
+        });
 
         var keyOption = new Option<string?>("--key", "-k")
         {
@@ -95,7 +84,7 @@ public static class UpdateCommand
 
         var mappingOption = new Option<FileInfo?>("--mapping", "-m")
         {
-            Description = "Path to column mapping JSON file (for --file mode): each entry renames a header (field) or leaves it out (skip); names are case-sensitive, and repeated or unknown entries, or an entry for a header the file does not have, are refused"
+            Description = "Path to column mapping JSON file (for --file mode): each entry renames a header (field), leaves it out (skip), or gives its dateFormat or optionsetMap; a lookup takes the record's GUID only; names are case-sensitive, and repeated or unknown entries, or an entry for a header the file does not have, are refused"
         };
         mappingOption.Validators.Add(result =>
         {
@@ -189,7 +178,7 @@ public static class UpdateCommand
         // Validate input modes and --set requirement
         command.Validators.Add(result =>
         {
-            // Whether --id was given, not its value: reading the value of a refused id would throw here.
+            // Whether --id was given: its value is checked by the option itself.
             var idGiven = result.GetResult(idOption) is not null;
             var key = result.GetValue(keyOption);
             var file = result.GetValue(fileOption);
@@ -226,7 +215,7 @@ public static class UpdateCommand
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var entity = parseResult.GetValue(entityOption)!;
-            var id = parseResult.GetValue(idOption);
+            var id = RecordIdValues.Read(parseResult, idOption);
             var key = parseResult.GetValue(keyOption);
             var file = parseResult.GetValue(fileOption);
             var idColumn = parseResult.GetValue(idColumnOption);
