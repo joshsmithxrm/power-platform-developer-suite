@@ -60,7 +60,7 @@ Application Services that call `IShakedownGuard` refuse mutations during an acti
 │                                  │  - UserService (no mutations)             │
 │                                  │  - RoleService                            │
 │                                  │  - FlowService (no mutations)             │
-│                                  │  - ConnectionReferenceService (no muts)   │
+│                                  │  - ConnectionReferenceService             │
 │                                  │  - DeploymentSettingsService (no muts)    │
 │                                  │  - ComponentNameResolver (no mutations)   │
 └──────────────────────────────────────────────────────────────────────────────┘
@@ -101,7 +101,7 @@ Guarded services check for shakedown regardless of the caller. The shell hook ca
 
 ## Mutation Method Inventory
 
-Concrete enumeration of every service method that must call `_guard.EnsureCanMutate(...)`. Frozen at spec-write time by reading the interface files listed below. Any method added to these interfaces in the future must also call the guard; enforcement is a reviewer responsibility until the deferred analyzer (see Roadmap) lands.
+Concrete enumeration of every service method that must call `_guard.EnsureCanMutate(...)`. Frozen at spec-write time by reading the interface files listed below. Any method added to these interfaces in the future must also call the guard. `WriteCommandGuardCoverageTests` lists every CLI command and fails when one is missing from the list or when a write names no guard call. Writes that only the daemon or MCP can reach are still the reviewer's responsibility.
 
 ### CLI-hosted services (already in `src/PPDS.Cli/`)
 
@@ -111,7 +111,7 @@ Concrete enumeration of every service method that must call `_guard.EnsureCanMut
 | `ServiceEndpointService` | [IServiceEndpointService.cs](../src/PPDS.Cli/Services/IServiceEndpointService.cs) | `RegisterWebhookAsync`, `RegisterServiceBusAsync`, `UpdateAsync`, `UnregisterAsync` | 4 |
 | `CustomApiService` | [ICustomApiService.cs](../src/PPDS.Cli/Services/ICustomApiService.cs) | `RegisterAsync`, `UpdateAsync`, `UnregisterAsync`, `AddParameterAsync`, `UpdateParameterAsync`, `RemoveParameterAsync`, `SetPluginTypeAsync` | 7 |
 | `DataProviderService` | [IDataProviderService.cs](../src/PPDS.Cli/Services/IDataProviderService.cs) | `RegisterDataSourceAsync`, `UnregisterDataSourceAsync`, `RegisterDataProviderAsync`, `UpdateDataProviderAsync`, `UnregisterDataProviderAsync` | 5 |
-| `SqlQueryService` (DML path only) | [ISqlQueryService.cs](../src/PPDS.Cli/Services/Query/ISqlQueryService.cs) | DML branch inside `ExecuteAsync` (post-parse, post-`DmlSafetyGuard.Check()`, pre-executor dispatch) | 1 |
+| `SqlQueryService` (DML path only) | [ISqlQueryService.cs](../src/PPDS.Cli/Services/Query/ISqlQueryService.cs) | DML branch inside `ExecuteAsync` and `ExecuteStreamingAsync` (post-parse, post-`DmlSafetyGuard.Check()`, pre-executor dispatch). Decided from the statement, so it also covers requests without safety options | 1 |
 
 ### Services relocated from PPDS.Dataverse (constitution A1 fix)
 
@@ -126,11 +126,24 @@ Concrete enumeration of every service method that must call `_guard.EnsureCanMut
 | `UserService` | `src/PPDS.Cli/Services/Users/IUserService.cs` | _(none — pure reads: List, GetById, GetByDomainName, GetUserRoles; relocated for A1)_ | 0 |
 | `RoleService` | `src/PPDS.Cli/Services/Roles/IRoleService.cs` | `AssignRoleAsync`, `RemoveRoleAsync` | 2 |
 | `FlowService` | `src/PPDS.Cli/Services/Flows/IFlowService.cs` | _(none — pure reads: List, Get, GetById; relocated for A1)_ | 0 |
-| `ConnectionReferenceService` | `src/PPDS.Cli/Services/ConnectionReferences/IConnectionReferenceService.cs` | _(none — pure reads + analysis: List, Get, GetById, GetFlowsUsing, Analyze; relocated for A1)_ | 0 |
+| `ConnectionReferenceService` | `src/PPDS.Cli/Services/ConnectionReferences/IConnectionReferenceService.cs` | `BindAsync` | 1 |
 | `DeploymentSettingsService` | `src/PPDS.Cli/Services/DeploymentSettings/IDeploymentSettingsService.cs` | _(none — pure transforms producing files: Generate, Sync, Validate. Consumes `IEnvironmentVariableService` and `IConnectionReferenceService` internally; relocating together resolves the dependency direction. Relocated for A1)_ | 0 |
 | `ComponentNameResolver` | `src/PPDS.Cli/Services/SolutionComponents/IComponentNameResolver.cs` | _(none — pure read/resolve: Resolve; relocated for A1)_ | 0 |
 
-**Totals:** 17 services, 72 mutation methods, 1 DML branch. Finding #6's "18 metadata noun-verb-noun forms" refers to the original report's approximation; the actual method count on `IMetadataAuthoringService` is 21, all enumerated above. Six of the 12 relocated services are pure reads/transforms — they relocate strictly for A1 compliance and carry no guard wiring.
+### Guarded outside the original inventory
+
+These writes had no guard until 2026-12-21. Only the shell hook refused the CLI ones.
+
+| Where the guard is called | Writes covered | Descriptor |
+|---|---|---|
+| `EnvironmentConfirmationService.EnsureConfirmedAsync` | Form edits, turning flows on or off, view edits, and MCP tools that ask for this confirmation | The caller's operation |
+| `ModelDrivenAppService` | Every `model-driven-app` write | `modeldrivenapps.modify` |
+| `RawWebApiService.SendAsync` | `api request` with any method that can write | `api.request` |
+| `data` commands `load`, `update`, `delete`, `truncate`, `import`, `copy` | The command itself, because these call the migration library or the bulk executor directly. A dry run is allowed where the command has one | `data.<command>` |
+| `publish --type entity` and `metadata publish` | Publishing tables | `metadata.publish` |
+| `SqlQueryService`, for a request without safety options | SQL writes from `query history execute`, and from daemon clients that leave out `dmlSafety` | `query.dml` |
+
+**Totals:** 17 services, 73 mutation methods, 1 DML branch, and the writes in the last table. Finding #6's "18 metadata noun-verb-noun forms" refers to the original report's approximation; the actual method count on `IMetadataAuthoringService` is 21, all enumerated above. Five of the 12 relocated services are pure reads/transforms — they relocate strictly for A1 compliance and carry no guard wiring.
 
 ### Operation descriptor convention
 
@@ -300,7 +313,7 @@ Each service below: a parameterized test enumerates every mutation method listed
 | AC-35 | `SolutionService` | 2 | `SolutionServiceGuardTests.EveryMutationMethod_Blocks (2 rows)` | ✅ |
 | AC-36 | `MetadataAuthoringService` | 21 | `MetadataAuthoringServiceGuardTests.EveryMutationMethod_Blocks (21 rows)` | ✅ |
 | AC-37 | `RoleService` | 2 | `RoleServiceGuardTests.EveryMutationMethod_Blocks (2 rows: AssignRoleAsync, RemoveRoleAsync)` | ✅ |
-| AC-38 | `SqlQueryService` — DML branch fires guard in addition to `DmlSafetyGuard`. Guard call is placed inside `ExecuteAsync` (public entry point), after `PrepareExecutionAsync` returns, gated on `safetyResult != null && !safetyResult.IsDryRun` — i.e., it fires only when DML will actually execute (not on SELECT, not on dry-run). Non-DML path does NOT fire guard. | `SqlQueryServiceGuardTests.DmlBranch_Blocks_AndSelectBranch_DoesNot` (two test rows: one DML, one SELECT, one DML-dry-run — dry-run does NOT fire) | ✅ |
+| AC-38 | `SqlQueryService` — DML branch fires guard in addition to `DmlSafetyGuard`. Guard call is placed inside `ExecuteAsync` (public entry point), after `PrepareExecutionAsync` returns, after the dry-run return, gated on the statement itself holding DML, whether or not the request carries safety options — i.e., it fires only when DML will actually execute (not on SELECT, not on dry-run). Non-DML path does NOT fire guard. | `SqlQueryServiceGuardTests.DmlBranch_Blocks_AndSelectBranch_DoesNot` (two test rows: one DML, one SELECT, one DML-dry-run — dry-run does NOT fire) | ✅ |
 
 ### Defense in depth (preservation)
 
@@ -676,6 +689,7 @@ public sealed class PluginTraceService : IPluginTraceService
 | 2026-07-13 | Post-#1315 sync: the session-start hook that owned the stale-sentinel sweep was extracted with the personal automation harness, so no proactive sentinel sweep remains — lazy cleanup stays with the `shakedown-safety.py` gate (stale/malformed deletion) and the guard's >24h absent-treatment; sweep ownership tracked in #1337. Guard behavior is unchanged. Removed dangling `retro-filing.md` reference. |
 | 2026-11-18 | Bash hook env allowlist gating became opt-in: with no allowlist configured (`PPDS_SAFE_ENVS` unset, `safety.shakedown_safe_envs` absent or empty, and no legacy list) the hook no longer blocks `ppds` commands, so a fresh clone needs no setup. An allowlist that is present but unusable (for example `PPDS_SAFE_ENVS=","`, a non-list `shakedown_safe_envs`, or an unparseable settings or legacy file) still blocks with a message naming the problem; an empty settings list falls through to the legacy `.claude/state/safe-envs.json`. The hook's mutation-verb list and write-block logic, and the guard, are unchanged (AC-39 still holds). |
 | 2026-11-19 | Bash hook additionally recognises the CLI and MCP server started through the .NET host (`dotnet run` / `dotnet watch run` with `--project` or `-p` naming `PPDS.Cli` / `PPDS.Mcp` or after `cd` into it, `dotnet [exec] .../ppds.dll` / `ppds-mcp-server.dll`, `dotnet ppds`, `dotnet tool run ppds`), normalised to `ppds` / `ppds-mcp-server` so both gates apply. Purely additive: every existing match is kept. Matching stays broad and best-effort; the guard remains the boundary. Mutation-verb list, write-block logic, allowlist rules and the guard are unchanged (AC-39 still holds). |
+| 2026-12-21 | Guard the Dataverse writes that only the shell hook refused: data load, update, delete, truncate, import and copy, raw API writes, form edits, flow activation, model-driven app edits and publishing tables. Guard connection reference binding, which neither refused, and SQL writes whose request carries no safety options, such as a replay from the query history. Add a test that lists every CLI command. |
 | 2026-12-14 | Document operator-owned activation, cleanup and separate authorization for mutation qualification. Refresh AC-39 references and distinguish CLI failure mapping from shell refusals. |
 
 ---
