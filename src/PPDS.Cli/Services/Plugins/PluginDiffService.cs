@@ -181,6 +181,13 @@ internal sealed class PluginDiffService(IPluginRegistrationService registration)
                 }
                 continue;
             }
+            // Dataverse adds a main-operation step to a type that handles a Custom API. It is no registration
+            // from the file, so it is not orphaned.
+            if (match.IsOrphaned && match.Env!.Stage == "MainOperation")
+            {
+                drift.Coverage.Excluded.Add(new($"step:{match.Env.Id}", "main-operation step created by Dataverse"));
+                continue;
+            }
             if (match.IsOrphaned)
             {
                 drift.OrphanedSteps.Add(StepDrift.FromEnvironment(match.EnvType!, match.Env!));

@@ -36,12 +36,10 @@ public sealed class PluginUploadRefusalTests
         _service = new PluginRegistrationService(pool.Object, new InactiveFakeShakedownGuard(), NullLogger<PluginRegistrationService>.Instance);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task UpsertAssemblyAsync_FileOfAnotherAssembly_WritesNothing(bool exists)
+    [Fact]
+    public async Task UpsertAssemblyAsync_FileOfAnotherAssembly_WritesNothing()
     {
-        Registered(exists);
+        Registered(true);
 
         var error = await Assert.ThrowsAsync<PpdsException>(() =>
             _service.UpsertAssemblyAsync(Name, PluginPackageTestFixture.CreateAssembly("Contoso.Other")));

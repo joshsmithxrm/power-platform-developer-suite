@@ -1209,10 +1209,10 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         _guard.EnsureCanMutate("plugins.assembly.upsert");
         // Refuses a name shared by several assemblies (Validation.InvalidValue) before any write.
         var existing = await GetAssemblyByNameAsync(name, cancellationToken);
-        EnsureFileIsAssembly(content, name);
 
         if (existing != null)
         {
+            EnsureFileIsAssembly(content, name);
             // Only the new build is written: the registered name, isolation mode and source type stay as they are.
             var update = new PluginAssembly { Id = existing.Id, Content = Convert.ToBase64String(content) };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
@@ -1292,8 +1292,12 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     }
 
     /// <summary>
-    /// Refuses a file that is not the named assembly, so one plug-in's code cannot replace another's (GH #2286).
+    /// Refuses a file that is not the named assembly (GH #2286).
     /// </summary>
+    /// <remarks>
+    /// Dataverse refuses to replace an assembly with another one. It creates a new assembly under the name in
+    /// the file, not the name sent, so deploy checks a new assembly too: it would not find it again by its name.
+    /// </remarks>
     internal static void EnsureFileIsAssembly(byte[] content, string expectedName)
     {
         var fileAssemblyName = ReadAssemblyName(content);
