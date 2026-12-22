@@ -36,11 +36,16 @@ contents, hands over one command at a time, and verifies its result with read-on
 
 - In the root `CHANGELOG.md`, which the four packages share, and in those of the extension and PPDS.Plugins if they are
   released, replace `Unreleased` in `## [X.Y.Z] - Unreleased` with the date. Check that each entry says what changed for
-  the user and that the pull requests it names exist. A release candidate needs no section of its own: its notes are taken
-  from the section of its version, so leave that section `Unreleased`.
-- Run `python scripts/ci/check_changelog_entry.py --tag v<X.Y.Z>`. The release workflows run it too, and a tag that fails it
-  is not published. It checks that the section exists, that a stable version has a date, and that a breaking change is only
-  in a new major version.
+  the user and that the pull requests it names exist.
+- **Set the date before any release candidate that may become the release.** The stable tag goes on the commit of the last
+  candidate that passed, and `v<X.Y.Z>` is refused on a commit where its section has no date. The date may differ from the
+  day of the release by a few days: the commit that passed is the one that is released, so another day needs no new
+  candidate. A candidate needs no section of its own, because its notes are taken from the section of its version.
+- While the section has a date, the Changelog Check accepts no new entry in it. If the candidate fails, the pull request
+  with the fix sets the section back to `Unreleased`. Set the date again before the next candidate.
+- Run `python scripts/ci/check_changelog_entry.py --tag v<X.Y.Z>`, with the number of the stable version also when a
+  candidate comes first. It checks that the section exists, that a stable version has a date, and that a breaking change is
+  only in a new major version. The release workflows run it too, but only after the tag was pushed.
 - Read the introduction of the section in the root `CHANGELOG.md`. If the section is too long for a GitHub release, the
   notes there are only this introduction, the number of changes and a link.
 - **Open the next version**: after a stable release, add the next `## [X.Y.Z] - Unreleased` section to the same
@@ -78,8 +83,9 @@ The order is `Plugins-v*` if PPDS.Plugins is released, then `v*`, then `Extensio
 workflows have finished, and only then push the next. GitHub starts no workflow when more than three tags are pushed at
 once.
 
-**The maintainer runs** this block once per tag, with the three values filled in. It stops when the commit is not on `main`
-or the tag exists. If a step fails, look at why before running it again, and never force anything.
+**The maintainer runs** this block once per tag, with the three values filled in. It stops before it creates the tag when
+the commit is not on `main`, the tag exists, or the changelog of that commit does not fit a `v*` tag. If a step fails, look
+at why before running it again, and never force anything.
 
 ```bash
 (
@@ -95,6 +101,11 @@ or the tag exists. If a step fails, look at why before running it again, and nev
   local_tag=$(git tag --list "$tag") || exit 1
   remote_tag=$(git ls-remote --refs origin "refs/tags/$tag") || exit 1
   [[ -z $local_tag && -z $remote_tag ]] || exit 1
+  if [[ $tag == v* ]]; then
+    files=$(mktemp -d) || exit 1
+    git archive --output="$files/commit.tar" "$commit" CHANGELOG.md scripts/ci/check_changelog_entry.py || exit 1
+    (cd "$files" && tar -xf commit.tar && python scripts/ci/check_changelog_entry.py --tag "$tag") || exit 1
+  fi
   git tag "$tag" "$commit" || exit 1
   git push --no-follow-tags origin "refs/tags/$tag" || exit 1
 )
@@ -125,6 +136,14 @@ The docs site is released separately: see [docs-release.md](docs-release.md).
 **The release stopped at "Require a commit on main with a passing Full verification run".** Nothing was built or
 published. If the commit is not on `main`, the tag is wrong: leave it and use a new version. If the run is missing, start it
 ([step 3](#3-verify-the-exact-commit)), wait until it passes, and re-run the failed jobs.
+
+**The release stopped at "Require a dated changelog section, with breaking changes only in a new major version".** Nothing
+was built or published. The changelog of the tagged commit does not fit the tag, so running the jobs again fails again.
+Leave the tag where it is: a number that was tagged is never used again ([VERSIONING.md](../../VERSIONING.md), rule 1.3).
+Correct the changelog on `main`. After a release candidate, go on with the next candidate number. After a stable tag, the
+maintainer chooses the next version, and breaking changes need another new major. The block in
+[step 4](#4-push-the-tags) runs the same check before it creates the tag, so this only happens to a tag that was made
+without it.
 
 **An upload failed or stopped halfway.** Do not push the tag again. Find the cause first: a failed sign-in points at the
 trusted publishing policy on nuget.org or on the Marketplace. Then the maintainer re-runs only the failed jobs, within 30
