@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Commands.Plugins;
@@ -35,6 +37,36 @@ public partial class PluginReconciliationWriteTests
         Assert.DoesNotContain("DO-NOT-ECHO", JsonSerializer.Serialize(outcomes));
     }
 
+    [Theory]
+    [InlineData(null, ErrorCodes.Solution.NotFound)]
+    [InlineData(true, ErrorCodes.Validation.InvalidValue)]
+    [InlineData(false, null)]
+    public async Task RegisterStep_SolutionThatCannotTakeIt_IsRefusedBeforeAnyWrite(bool? managed, string? expected)
+    {
+        var solution = new Entity("solution", Guid.NewGuid()) { ["ismanaged"] = managed };
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase q, CancellationToken _) =>
+                ((QueryExpression)q).EntityName == "solution" && managed is not null ? new EntityCollection([solution]) : new EntityCollection());
+        var created = new List<string>();
+        _client.Setup(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((e, _) => created.Add(e.LogicalName)).ReturnsAsync(Guid.NewGuid());
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<AddSolutionComponentRequest>(), It.IsAny<CancellationToken>()))
+            .Callback(() => created.Add("solution membership")).ReturnsAsync(new OrganizationResponse());
+        var step = Step(); step.SecureConfiguration = "PRIVATE-SECRET";
+        var register = () => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null, "typo");
+
+        if (expected is null)
+        {
+            await register();
+            Assert.Equal(["sdkmessageprocessingstepsecureconfig", "sdkmessageprocessingstep", "solution membership"], created);
+            return;
+        }
+        var error = await Assert.ThrowsAsync<PpdsException>(register);
+        Assert.Equal(expected, error.ErrorCode);
+        Assert.Contains("'typo'", error.UserMessage);
+        Assert.Empty(created);
+    }
+
     [Fact]
     public async Task SecureWriteThenRowFailure_RetainsSecureAcknowledgementWithoutPlaintextOrFalseRowCount()
     {
@@ -43,7 +75,7 @@ public partial class PluginReconciliationWriteTests
         _client.Setup(c => c.UpdateAsync(It.Is<Entity>(e => e.LogicalName == "sdkmessageprocessingstep"), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DO-NOT-ECHO"));
         var step = Step(); step.SecureConfiguration = "PRIVATE-SECRET";
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id)));
         var outcomes = PluginMutationJournal.Read(error);
         Assert.Contains(outcomes, o => o.Phase == "secureConfiguration" && o.RecordId == secretId && o.Outcome == "acknowledged");
         Assert.Contains(outcomes, o => o.Phase == "row" && o.Outcome == "unknown");
@@ -57,7 +89,7 @@ public partial class PluginReconciliationWriteTests
         var step = Step(); step.Enabled = false;
         var cancellation = new OperationCanceledException("private diagnostic");
         _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(cancellation);
-        var error = await Assert.ThrowsAsync<OperationCanceledException>(() => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null));
+        var error = await Assert.ThrowsAsync<OperationCanceledException>(() => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id)));
         Assert.Same(cancellation, error);
         Assert.Contains(PluginMutationJournal.Read(error), o => o.Phase == "row" && o.Outcome == "acknowledged");
         Assert.Contains(PluginMutationJournal.Read(error), o => o.Phase == "state" && o.Outcome == "unknown");

@@ -812,7 +812,7 @@ public static class DeployCommand
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             await calls.RunAsync("sdkmessageprocessingstepimage", "upsert", "image", null,
-                                () => service.UpsertImageAsync(stepId, imageConfig, stepConfig.Message, cancellationToken), cancellationToken);
+                                () => service.UpsertImageAsync(stepId, imageConfig, stepConfig.Message, cancellationToken: cancellationToken), cancellationToken);
                             if (!globalOptions.IsJsonMode)
                                 Console.Error.WriteLine($"      Image {(imageIsNew ? "created" : "updated")}: {imageConfig.Name}");
 
