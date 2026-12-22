@@ -3,7 +3,7 @@
 Maintainers own a contribution through landing, credit, communication and source-PR
 disposition. This policy applies with any development tool, including no AI tool.
 It grants no authority to merge, publish, send a reply or close someone else's PR. Who may merge
-is in [MERGE-POLICY.md](MERGE-POLICY.md#who-merges); an outside contributor's pull request is
+is in [MERGE-POLICY.md](MERGE-POLICY.md#who-decides); an outside contributor's pull request is
 maintainer first.
 
 ## Choose the landing route early
@@ -78,9 +78,8 @@ communication/disposition remains visible until completed or explicitly decided.
 
 ## Lightweight checklist and local validation
 
-The [maintainer merge checklist](MERGE-POLICY.md#maintainer-merge-checklist) lists
-the applicable modes and what each provenance record needs. Maintainers
-can record evidence in the PR body, an attached review artifact or a local JSON
+Choose the applicable route above and verify the squash author, message and resulting credit.
+Maintainers can record evidence in the PR body, an attached review artifact or a local JSON
 file; there is no requirement to commit personal information or a ledger for every
 PR. No-contribution work uses this minimal record:
 

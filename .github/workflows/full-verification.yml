@@ -1,0 +1,478 @@
+name: Full verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [develop]
+    paths: ['.github/workflows/full-verification.yml']
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+      report_failure:
+        type: boolean
+        default: false
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  resolve:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  dotnet:
+    needs: resolve
+    permissions:
+      contents: read
+    name: .NET tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        ref: ${{ needs.resolve.outputs.sha }}
+        persist-credentials: false
+        fetch-depth: 0  # Required for MinVer to read git history
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: |
+          8.0.428
+          9.0.321
+          10.0.115
+
+    - name: Cache NuGet packages
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.nuget/packages
+          ~/.local/share/NuGet/http-cache
+        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/Directory.Build.props', 'nuget.config') }}
+        restore-keys: |
+          nuget-${{ runner.os }}-
+
+    - name: Restore dependencies
+      run: dotnet restore
+
+    - name: Build
+      run: dotnet build --configuration Release --no-restore
+
+    - name: List vulnerable packages (advisory)
+      if: runner.os == 'Windows'
+      continue-on-error: true
+      run: dotnet list package --vulnerable --include-transitive
+
+    - name: Test
+      if: ${{ !(runner.os == 'Windows' && (inputs.ref || github.base_ref || github.ref_name) == 'main') }}
+      run: dotnet test --configuration Release --no-build --verbosity normal --filter "Category!=Integration"
+
+    - name: Test with coverage
+      if: runner.os == 'Windows' && (inputs.ref || github.base_ref || github.ref_name) == 'main'
+      run: |
+        dotnet test --configuration Release --no-build --verbosity normal --filter "Category!=Integration" --collect:"XPlat Code Coverage" --results-directory ./coverage
+
+    - name: Upload coverage to Codecov
+      if: runner.os == 'Windows' && (inputs.ref || github.base_ref || github.ref_name) == 'main'
+      uses: codecov/codecov-action@v7
+      with:
+        token: ${{ secrets.CODECOV_TOKEN }}
+        directory: ./coverage
+        flags: unittests
+        fail_ci_if_error: false  # Don't fail build if upload fails
+        verbose: true
+
+  single-file-extraction:
+    needs: resolve
+    permissions:
+      contents: read
+    name: Single-file extraction (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, rid: linux-x64, binary: ppds }
+          - { os: windows-latest, rid: win-x64, binary: ppds.exe }
+          - { os: windows-11-arm, rid: win-arm64, binary: ppds.exe }
+          - { os: macos-15-intel, rid: osx-x64, binary: ppds }
+          - { os: macos-15, rid: osx-arm64, binary: ppds }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v6
+        with:
+          # Match global.json's 10.0.1xx feature band; pin around broken channel redirects.
+          dotnet-version: |
+            8.0.428
+            10.0.115
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Build deterministic local plugin fixture
+        run: dotnet build tests/fixtures/SingleFilePlugin/SingleFilePlugin.csproj -c Release
+      - name: Build read-only cache location probe
+        run: dotnet build tests/fixtures/ReferenceCacheProbe/ReferenceCacheProbe.csproj -c Release
+      - name: Publish with shipped single-file settings
+        run: >-
+          dotnet publish src/PPDS.Cli/PPDS.Cli.csproj -c Release -f net10.0
+          -r ${{ matrix.rid }} -p:PublishSingleFile=true --self-contained -o ./publish
+      - name: Verify actual single-file extraction
+        run: >-
+          python scripts/ci/smoke_single_file_extraction.py
+          --binary ./publish/${{ matrix.binary }}
+          --fixture tests/fixtures/SingleFilePlugin/bin/Release/net462
+          --cache-probe tests/fixtures/ReferenceCacheProbe/bin/Release/net8.0/ReferenceCacheProbe.dll
+          --reference-archive src/PPDS.Cli/obj/Release/net10.0/${{ matrix.rid }}/Net462ReferenceAssemblies.zip
+      - name: Verify actual native runtime and daemon without profiles
+        run: >-
+          python scripts/ci/verify_native_distribution.py native
+          --binary ./publish/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ needs.resolve.outputs.sha }}
+          --evidence ${{ runner.temp }}/ppds-native-${{ matrix.rid }}
+      - name: Verify actual Linux payload on UBI8 glibc2.28
+        if: matrix.rid == 'linux-x64'
+        run: >-
+          python scripts/ci/verify_native_distribution.py glibc
+          --binary ./publish/ppds --rid linux-x64 --source ${{ needs.resolve.outputs.sha }}
+          --evidence ${{ runner.temp }}/ppds-glibc
+      - name: Retain native candidate provenance
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-distribution-${{ matrix.rid }}
+          path: |
+            ${{ runner.temp }}/ppds-native-${{ matrix.rid }}/*.json
+            ${{ runner.temp }}/ppds-native-${{ matrix.rid }}/*.log
+            ${{ runner.temp }}/ppds-glibc/*.json
+            ${{ runner.temp }}/ppds-glibc/*.log
+          retention-days: 7
+      # Run after the smoke so unit tests cannot prepopulate its actual account cache.
+      - name: Run portable extraction unit tests
+        run: >-
+          dotnet test tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj -c Release -f net10.0
+          --filter FullyQualifiedName~PPDS.Cli.Tests.Plugins.Extraction
+          -p:VSTestTreatNoTestsAsError=true --logger "console;verbosity=normal"
+
+  vsix-artifacts:
+    needs: resolve
+    name: Candidate VSIX (${{ matrix.target }})
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: win32-x64, rid: win-x64, binary: ppds.exe }
+          - { os: ubuntu-latest, target: linux-x64, rid: linux-x64, binary: ppds }
+          - { os: macos-15-intel, target: darwin-x64, rid: osx-x64, binary: ppds }
+          - { os: macos-15, target: darwin-arm64, rid: osx-arm64, binary: ppds }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.428
+            10.0.115
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          check-latest: true
+      - name: Install locked packaging tools without lifecycle scripts
+        working-directory: src/PPDS.Extension
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run extension typecheck, lint and actual unit tests
+        working-directory: src/PPDS.Extension
+        run: |
+          npm run typecheck:all
+          npm run lint
+          npm test
+      - name: Build local extraction fixtures
+        run: |
+          dotnet build tests/fixtures/SingleFilePlugin/SingleFilePlugin.csproj -c Release
+          dotnet build tests/fixtures/ReferenceCacheProbe/ReferenceCacheProbe.csproj -c Release
+      - name: Bundle actual candidate CLI without release version overrides
+        working-directory: src/PPDS.Extension
+        run: node tools/bundle-cli.mjs --rid ${{ matrix.rid }}
+      - name: Record compiled candidate identity
+        run: >-
+          python scripts/ci/verify_native_distribution.py manifest
+          --binary src/PPDS.Extension/bin/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ needs.resolve.outputs.sha }}
+          --evidence ${{ runner.temp }}/ppds-vsix-build-${{ matrix.rid }}
+      - name: Package candidate archive without publishing
+        working-directory: src/PPDS.Extension
+        run: >-
+          node node_modules/@vscode/vsce/vsce package --target ${{ matrix.target }}
+          --out ppds-validation-${{ matrix.target }}.vsix
+      - name: Verify and execute actual archived native payload
+        run: >-
+          python scripts/ci/verify_native_distribution.py vsix
+          --binary src/PPDS.Extension/bin/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ needs.resolve.outputs.sha }}
+          --target ${{ matrix.target }} --vsix src/PPDS.Extension/ppds-validation-${{ matrix.target }}.vsix
+          --evidence ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}
+      - name: Retain candidate archive and provenance
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: candidate-vsix-${{ matrix.target }}
+          path: |
+            src/PPDS.Extension/ppds-validation-${{ matrix.target }}.vsix
+            ${{ runner.temp }}/ppds-vsix-build-${{ matrix.rid }}/*.json
+            ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}/*.json
+            ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}/*.log
+          retention-days: 7
+
+      - name: Retain small candidate provenance without the VSIX binary
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: candidate-vsix-evidence-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/ppds-vsix-build-${{ matrix.rid }}/*.json
+            ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}/*.json
+            ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}/*.log
+          retention-days: 7
+
+  python:
+    needs: resolve
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ['tests/ --ignore=tests/hooks/differential', 'tests/hooks/differential']
+    env:
+      PPDS_DIFF_REQUIRE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - run: python -m pip install pytest pyyaml
+      - run: python -m pytest ${{ matrix.suite }} -q
+
+  windows-tool-tests:
+    needs: resolve
+    permissions:
+      contents: read
+    name: windows-tool-tests
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      PPDS_REQUIRE_WINDOWS_TOOLS: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.11'
+
+      - name: Install pytest + pyyaml
+        run: pip install pytest pyyaml
+
+      - name: Run inspector and PATHEXT tests
+        shell: pwsh
+        run: python -m pytest tests/ci/test_inspect_release_assemblies.py "tests/ci/test_hosted_signing_compatibility.py::test_pwsh_needs_pathext_to_launch_a_native_tool_under_the_driver_environment" "tests/ci/test_plugin_signing.py::test_signer_process_preserves_common_data_without_inheriting_secrets" -q
+
+  extension-node22:
+    needs: resolve
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - name: Setup compatibility runtime
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          check-latest: true
+          cache: 'npm'
+          cache-dependency-path: src/PPDS.Extension/package-lock.json
+      - name: Install dependencies
+        working-directory: src/PPDS.Extension
+        run: npm ci
+      - name: Test Node 22 compatibility
+        working-directory: src/PPDS.Extension
+        run: npm test
+
+  extension-e2e:
+    needs: resolve
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        vscode-version: [minimum, stable]
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          check-latest: true
+          cache: 'npm'
+          cache-dependency-path: src/PPDS.Extension/package-lock.json
+
+      - name: Install dependencies
+        working-directory: src/PPDS.Extension
+        run: npm ci
+
+      - name: Run Extension E2E tests
+        id: e2e
+        working-directory: src/PPDS.Extension
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' npm run test:e2e
+        env:
+          VSCODE_E2E_VERSION: ${{ matrix.vscode-version }}
+
+      - name: Run native notebook host tests
+        id: notebook-host
+        if: success() || steps.e2e.outcome == 'failure'
+        timeout-minutes: 8
+        working-directory: src/PPDS.Extension
+        shell: bash
+        run: |
+          mkdir -p test-results
+          set -o pipefail
+          xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' npm run test:notebook-host 2>&1 | tee test-results/notebook-host.log
+        env:
+          VSCODE_E2E_VERSION: ${{ matrix.vscode-version }}
+          PPDS_NOTEBOOK_HOST_ARTIFACTS: test-results/notebook-host
+
+      - name: Upload E2E diagnostics
+        uses: actions/upload-artifact@v7
+        if: always() && (steps.e2e.outcome == 'failure' || steps.notebook-host.outcome == 'failure')
+        with:
+          name: extension-e2e-${{ matrix.vscode-version }}
+          path: |
+            src/PPDS.Extension/playwright-report/
+            src/PPDS.Extension/test-results/
+          if-no-files-found: warn
+          retention-days: 7
+
+  csharp:
+    needs: resolve
+    name: Analyze C#
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: csharp
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.115'
+
+      - name: Build solution
+        run: |
+          dotnet restore
+          dotnet build --no-restore --configuration Release
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:csharp"
+          ref: ${{ inputs.ref && format('refs/heads/{0}', inputs.ref) || '' }}
+          sha: ${{ inputs.ref && needs.resolve.outputs.sha || '' }}
+
+  report:
+    needs: [resolve, dotnet, single-file-extraction, vsix-artifacts, python, windows-tool-tests, extension-node22, extension-e2e, csharp]
+    if: always() && inputs.report_failure && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: nightly-failure-report
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: ${{ toJSON(needs) }}
+          LINK: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='Nightly verification failed on develop'
+          failed=$(jq -r 'to_entries | map(select(.value.result != "success") | .key) | join(", ")' <<< "$RESULTS")
+          body="Failed jobs: $failed. Run: $LINK"
+          issue=$(gh issue list --state open --search "$title in:title" --json number,title | jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty')
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
