@@ -109,7 +109,7 @@ public class DataUpdateCommandE2ETests : CliE2ETestBase
     }
 
     [CliE2EFact]
-    public async Task Update_InvalidLimit_FailsWithError()
+    public async Task Update_InvalidMaxAffected_FailsWithError()
     {
         var result = await RunCliAsync(
             "data", "update",
@@ -119,7 +119,7 @@ public class DataUpdateCommandE2ETests : CliE2ETestBase
             "--max-affected", "0");
 
         result.ExitCode.Should().NotBe(0);
-        (result.StdOut + result.StdErr).Should().Contain("limit");
+        (result.StdOut + result.StdErr).Should().Contain("--max-affected must be at least 1");
     }
 
     #endregion

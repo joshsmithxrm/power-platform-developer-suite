@@ -271,10 +271,10 @@ public class DeleteCommandTests
 
     #endregion
 
-    #region Limit Validation Tests
+    #region Max Affected Validation Tests
 
     [Fact]
-    public void Parse_InvalidLimit_Zero_HasError()
+    public void Parse_InvalidMaxAffected_Zero_HasError()
     {
         var result = _command.Parse("--entity account --filter \"name like '%test%'\" --max-affected 0");
         Assert.NotEmpty(result.Errors);
@@ -282,11 +282,10 @@ public class DeleteCommandTests
     }
 
     [Fact]
-    public void Parse_ValidLimit_NoError()
+    public void Parse_ValidMaxAffected_NoError()
     {
         var result = _command.Parse("--entity account --filter \"name like '%test%'\" --max-affected 100");
-        var limitErrors = result.Errors.Where(e => e.Message.Contains("limit"));
-        Assert.Empty(limitErrors);
+        Assert.Empty(result.Errors);
     }
 
     #endregion
@@ -374,14 +373,10 @@ public class DeleteCommandTests
     #region Complex Scenario Tests
 
     [Fact]
-    public void Parse_FilterWithLimit_NoError()
+    public void Parse_FilterWithMaxAffected_NoError()
     {
         var result = _command.Parse("--entity account --filter \"name like '%test%'\" --max-affected 500 --force");
-        var relevantErrors = result.Errors.Where(e =>
-            e.Message.Contains("filter") ||
-            e.Message.Contains("limit") ||
-            e.Message.Contains("force"));
-        Assert.Empty(relevantErrors);
+        Assert.Empty(result.Errors);
     }
 
     [Fact]

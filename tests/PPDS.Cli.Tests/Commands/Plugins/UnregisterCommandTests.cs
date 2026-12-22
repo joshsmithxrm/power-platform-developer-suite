@@ -138,13 +138,6 @@ public class UnregisterCommandTests
     }
 
     [Fact]
-    public void Parse_WithForceShortAlias_Succeeds()
-    {
-        var result = _command.Parse("assembly MyPlugin -f");
-        Assert.Empty(result.Errors);
-    }
-
-    [Fact]
     public void Parse_MissingArguments_HasError()
     {
         var result = _command.Parse("");

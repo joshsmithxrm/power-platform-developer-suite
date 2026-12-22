@@ -119,6 +119,35 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         _written.Should().HaveCount(3);
     }
 
+    // #1712: the cap refuses the preview and the reviewed change too, with a file and with a filter.
+    [Theory]
+    [InlineData("update", false)]
+    [InlineData("update", true)]
+    [InlineData("delete", false)]
+    [InlineData("delete", true)]
+    public async Task MaxAffected_AlsoCapsTheDryRunAndTheReviewedChange(string verb, bool byFilter)
+    {
+        _byFilter = byFilter;
+        var code = await CodeAsync(verb);
+
+        foreach (var mode in new[] { new[] { "--dry-run" }, ["--reviewed", code] })
+        {
+            var (exit, stdout, stderr) = await RunAsync(verb, null, ["--max-affected", "2", .. mode]);
+
+            exit.Should().Be(ExitCodes.ValidationError);
+            (stdout + stderr).Should().Contain($"more than --max-affected 2. Nothing was {verb}d.").And.NotContain("Review code:");
+            _written.Should().BeEmpty();
+        }
+
+        var (previewExit, _, preview) = await RunAsync(verb, null, "--max-affected", "3", "--dry-run");
+        previewExit.Should().Be(ExitCodes.Success);
+        preview.Should().Contain($"Review code: {code}");
+        _written.Should().BeEmpty();
+
+        (await RunAsync(verb, null, "--max-affected", "3", "--reviewed", code)).Exit.Should().Be(ExitCodes.Success);
+        _written.Should().HaveCount(3);
+    }
+
     [Theory]
     [InlineData("other value")]
     [InlineData("other environment")]
