@@ -16,7 +16,8 @@ merging, this page wins.
 - Wrong data, lost data, an unguarded write or a write to the wrong target is fixed before the change that causes it
   merges. Report security problems [privately](../SECURITY.md).
 - Keep the credit of [outside contributors](CONTRIBUTOR-LIFECYCLE.md).
-- A red `develop` or a red night is fixed before other work.
+- A merge waits for the pull request's own checks, never for a run on `develop`. Look at the latest finished Build and
+  Test runs there: if either is red, fix that first. A red night is also fixed before other work.
 
 ## Who decides
 

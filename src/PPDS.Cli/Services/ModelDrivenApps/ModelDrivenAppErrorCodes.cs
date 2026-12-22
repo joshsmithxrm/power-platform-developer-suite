@@ -44,6 +44,9 @@ public static class ModelDrivenAppErrorCodes
     /// <summary>Failed to update the sitemap record in Dataverse.</summary>
     public const string UpdateFailed = "ModelDrivenApp.UpdateFailed";
 
+    /// <summary>The draft could not be updated with its original row version.</summary>
+    public const string StaleDraft = "ModelDrivenApp.StaleDraft";
+
     /// <summary>The specified Copilot (bot) was not found.</summary>
     public const string CopilotNotFound = "ModelDrivenApp.CopilotNotFound";
 

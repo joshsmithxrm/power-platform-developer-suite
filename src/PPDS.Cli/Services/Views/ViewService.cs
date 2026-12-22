@@ -202,7 +202,7 @@ public class ViewService : IViewService
         cancellationToken.ThrowIfCancellationRequested();
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var (savedQueryId, entity) = await FetchViewRecordAsync(
+        var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
             client, entityLogicalName, viewName,
             new ColumnSet("savedqueryid", "layoutxml", "fetchxml", "ismanaged", "returnedtypecode"), cancellationToken);
 
@@ -251,7 +251,7 @@ public class ViewService : IViewService
 
         await ApplyViewWriteAsync(
             client, savedQueryId, viewName, "adding columns",
-            update, entity, cancellationToken);
+            update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
     }
@@ -269,7 +269,7 @@ public class ViewService : IViewService
         cancellationToken.ThrowIfCancellationRequested();
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var (savedQueryId, entity) = await FetchViewRecordAsync(
+        var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
             client, entityLogicalName, viewName,
             new ColumnSet("savedqueryid", "layoutxml", "ismanaged", "returnedtypecode"), cancellationToken);
 
@@ -284,7 +284,7 @@ public class ViewService : IViewService
 
         await ApplyViewWriteAsync(
             client, savedQueryId, viewName, $"removing column '{attributeName}'",
-            update, entity, cancellationToken);
+            update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
     }
@@ -302,7 +302,7 @@ public class ViewService : IViewService
         cancellationToken.ThrowIfCancellationRequested();
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var (savedQueryId, entity) = await FetchViewRecordAsync(
+        var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
             client, entityLogicalName, viewName,
             new ColumnSet("savedqueryid", "layoutxml", "ismanaged", "returnedtypecode"), cancellationToken);
 
@@ -317,7 +317,7 @@ public class ViewService : IViewService
 
         await ApplyViewWriteAsync(
             client, savedQueryId, viewName, "updating column width",
-            update, entity, cancellationToken);
+            update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
     }
@@ -335,7 +335,7 @@ public class ViewService : IViewService
         cancellationToken.ThrowIfCancellationRequested();
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var (savedQueryId, entity) = await FetchViewRecordAsync(
+        var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
             client, entityLogicalName, viewName,
             new ColumnSet("savedqueryid", "layoutxml", "ismanaged", "returnedtypecode"), cancellationToken);
 
@@ -350,7 +350,7 @@ public class ViewService : IViewService
 
         await ApplyViewWriteAsync(
             client, savedQueryId, viewName, "reordering columns",
-            update, entity, cancellationToken);
+            update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
     }
@@ -370,7 +370,7 @@ public class ViewService : IViewService
         cancellationToken.ThrowIfCancellationRequested();
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var (savedQueryId, entity) = await FetchViewRecordAsync(
+        var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
             client, entityLogicalName, viewName,
             new ColumnSet("savedqueryid", "fetchxml", "ismanaged", "returnedtypecode"), cancellationToken);
 
@@ -383,7 +383,7 @@ public class ViewService : IViewService
 
         await ApplyViewWriteAsync(
             client, savedQueryId, viewName, "setting sort",
-            update, entity, cancellationToken);
+            update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
     }
@@ -400,7 +400,7 @@ public class ViewService : IViewService
         cancellationToken.ThrowIfCancellationRequested();
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var (savedQueryId, entity) = await FetchViewRecordAsync(
+        var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
             client, entityLogicalName, viewName,
             new ColumnSet("savedqueryid", "fetchxml", "ismanaged", "returnedtypecode"), cancellationToken);
 
@@ -413,7 +413,7 @@ public class ViewService : IViewService
 
         await ApplyViewWriteAsync(
             client, savedQueryId, viewName, "clearing sort",
-            update, entity, cancellationToken);
+            update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
     }
@@ -438,7 +438,7 @@ public class ViewService : IViewService
                 "Filter XML must have <filter> as the root element.");
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var (savedQueryId, entity) = await FetchViewRecordAsync(
+        var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
             client, entityLogicalName, viewName,
             new ColumnSet("savedqueryid", "fetchxml", "ismanaged", "returnedtypecode"), cancellationToken);
 
@@ -451,7 +451,7 @@ public class ViewService : IViewService
 
         await ApplyViewWriteAsync(
             client, savedQueryId, viewName, "setting filter",
-            update, entity, cancellationToken);
+            update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
     }
@@ -468,7 +468,7 @@ public class ViewService : IViewService
         cancellationToken.ThrowIfCancellationRequested();
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var (savedQueryId, entity) = await FetchViewRecordAsync(
+        var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
             client, entityLogicalName, viewName,
             new ColumnSet("savedqueryid", "fetchxml", "ismanaged", "returnedtypecode"), cancellationToken);
 
@@ -481,7 +481,7 @@ public class ViewService : IViewService
 
         await ApplyViewWriteAsync(
             client, savedQueryId, viewName, "clearing filter",
-            update, entity, cancellationToken);
+            update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
     }
@@ -504,7 +504,7 @@ public class ViewService : IViewService
                 "FetchXML must have <fetch> as the root element.");
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var (savedQueryId, entity) = await FetchViewRecordAsync(
+        var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
             client, entityLogicalName, viewName,
             new ColumnSet("savedqueryid", "fetchxml", "ismanaged", "returnedtypecode"), cancellationToken);
 
@@ -513,7 +513,7 @@ public class ViewService : IViewService
 
         await ApplyViewWriteAsync(
             client, savedQueryId, viewName, "setting fetchxml",
-            update, entity, cancellationToken);
+            update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
     }
@@ -547,6 +547,7 @@ public class ViewService : IViewService
         string operation,
         Entity update,
         Entity source,
+        string? rowVersion,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -563,9 +564,9 @@ public class ViewService : IViewService
 
         try
         {
-            await client.UpdateAsync(update, ct);
+            await ConditionalUpdate.SendAsync(client, update, rowVersion, "view", ErrorCodes.View.StaleDraft, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
         {
             var fault = DescribeDataverseFault(ex);
             if (isManaged)
@@ -688,7 +689,7 @@ public class ViewService : IViewService
                 "that are not customizable.");
     }
 
-    private async Task<(Guid SavedQueryId, Entity Entity)> FetchViewRecordAsync(
+    private async Task<(Guid SavedQueryId, Entity Entity, string? RowVersion)> FetchViewRecordAsync(
         IDataverseClient client,
         string entityLogicalName,
         string viewName,
@@ -697,44 +698,56 @@ public class ViewService : IViewService
     {
         var otc = await ResolveObjectTypeCodeAsync(entityLogicalName, ct);
 
-        var query = new QueryExpression("savedquery")
-        {
-            ColumnSet = columnSet,
-            Criteria = new FilterExpression()
-        };
-        query.Criteria.AddCondition("returnedtypecode", ConditionOperator.Equal, otc);
-        if (Guid.TryParse(viewName.Trim('{', '}'), out var viewGuid))
-            query.Criteria.AddCondition("savedqueryid", ConditionOperator.Equal, viewGuid);
-        else
-            query.Criteria.AddCondition("name", ConditionOperator.Equal, viewName);
-
+        columnSet.AddColumn("versionnumber");
         // savedquery is a publishable entity. RetrieveMultiple returns the published version,
         // which means any pending draft changes (e.g., a prior reorder-columns without --publish)
         // would be invisible and overwritten. RetrieveUnpublishedMultiple returns the current
         // working state so mutating operations always compose correctly.
-        EntityCollection result;
+        if (!Guid.TryParse(viewName.Trim('{', '}'), out var viewGuid))
+        {
+            var resolved = await ReadDraftAsync("name", viewName);
+            viewGuid = resolved.GetAttributeValue<Guid>("savedqueryid");
+        }
+        Entity? version;
         try
         {
-            var unpublishedRequest = new RetrieveUnpublishedMultipleRequest { Query = query };
-            var unpublishedResponse = (RetrieveUnpublishedMultipleResponse)await client.ExecuteAsync(unpublishedRequest, ct);
-            result = unpublishedResponse.EntityCollection;
+            version = await ConditionalUpdate.ReadVersionAsync(client, "savedquery", "savedqueryid", viewGuid, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw new PpdsException(ErrorCodes.View.GetFailed,
-                $"Failed to retrieve view '{viewName}' for entity '{entityLogicalName}'.", ex);
+            throw new PpdsException(ErrorCodes.View.GetFailed, "Failed to retrieve the view row version.", ex);
         }
 
-        if (result.Entities.Count == 0)
-            throw new PpdsException(ErrorCodes.View.NotFound,
-                $"View '{viewName}' not found for entity '{entityLogicalName}'.");
-        if (result.Entities.Count > 1)
-            throw new PpdsException(ErrorCodes.View.Ambiguous,
-                $"Multiple views named '{viewName}' found for entity '{entityLogicalName}'.");
+        var entity = await ReadDraftAsync("savedqueryid", viewGuid);
+        return (viewGuid, entity, version is null ? entity.RowVersion : version.RowVersion);
 
-        var entity = result.Entities[0];
-        var savedQueryId = entity.GetAttributeValue<Guid>("savedqueryid");
-        return (savedQueryId, entity);
+        async Task<Entity> ReadDraftAsync(string selector, object value)
+        {
+            var query = new QueryExpression("savedquery") { ColumnSet = columnSet };
+            query.Criteria.AddCondition("returnedtypecode", ConditionOperator.Equal, otc);
+            query.Criteria.AddCondition(selector, ConditionOperator.Equal, value);
+            EntityCollection result;
+            try
+            {
+                var unpublishedRequest = new RetrieveUnpublishedMultipleRequest { Query = query };
+                var unpublishedResponse = (RetrieveUnpublishedMultipleResponse)await client.ExecuteAsync(unpublishedRequest, ct);
+                result = unpublishedResponse.EntityCollection;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new PpdsException(ErrorCodes.View.GetFailed,
+                    $"Failed to retrieve view '{viewName}' for entity '{entityLogicalName}'.", ex);
+            }
+
+            if (result.Entities.Count == 0)
+                throw new PpdsException(ErrorCodes.View.NotFound,
+                    $"View '{viewName}' not found for entity '{entityLogicalName}'.");
+            if (result.Entities.Count > 1)
+                throw new PpdsException(ErrorCodes.View.Ambiguous,
+                    $"Multiple views named '{viewName}' found for entity '{entityLogicalName}'.");
+
+            return result.Entities[0];
+        }
     }
 
     private async Task PostMutationAsync(

@@ -9,6 +9,7 @@ using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Flows;
 using PPDS.Cli.Services.Flows.Utilities;
+using PPDS.Cli.Services.Solutions;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
@@ -84,19 +85,14 @@ public class ConnectionReferenceService : IConnectionReferenceService
         // Filter by solution if specified
         if (!string.IsNullOrEmpty(solutionName))
         {
+            var solutionId = await SolutionReference.RequireIdAsync(client, solutionName, cancellationToken);
             var solutionLink = query.AddLink(
                 SolutionComponent.EntityLogicalName,
                 ConnectionReference.Fields.ConnectionReferenceId,
                 SolutionComponent.Fields.ObjectId);
             solutionLink.EntityAlias = "sc";
-
-            var solutionLink2 = solutionLink.AddLink(
-                Solution.EntityLogicalName,
-                SolutionComponent.Fields.SolutionId,
-                Solution.Fields.SolutionId);
-            solutionLink2.EntityAlias = "sol";
-            solutionLink2.LinkCriteria.AddCondition(
-                Solution.Fields.UniqueName, ConditionOperator.Equal, solutionName);
+            solutionLink.LinkCriteria.AddCondition(
+                SolutionComponent.Fields.SolutionId, ConditionOperator.Equal, solutionId);
         }
 
         _logger.LogDebug("Querying connection references");

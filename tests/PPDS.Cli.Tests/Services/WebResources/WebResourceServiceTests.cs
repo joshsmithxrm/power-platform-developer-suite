@@ -290,7 +290,7 @@ public class WebResourceServiceTests
         var result = await service.GetModifiedOnAsync(id);
 
         // Assert
-        result.Should().Be(expectedTimestamp);
+        result!.ModifiedOn.Should().Be(expectedTimestamp);
     }
 
     [Fact]

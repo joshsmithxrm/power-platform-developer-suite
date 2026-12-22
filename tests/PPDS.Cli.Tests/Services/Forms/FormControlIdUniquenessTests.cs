@@ -251,7 +251,7 @@ public sealed class FormControlIdUniquenessTests
     {
         var doc = FooterForm("subgrid_contacts");
         var ex = Assert.Throws<PpdsException>(() => FormXmlEditor.AddSubgrid(doc,
-            new("account", "Fixture", "general", "Contacts", "contact", new Guid("eeeeeeee-0000-0000-0000-000000000001"))));
+            new("account", "Fixture", "general", "Contacts", "contact", new Guid("eeeeeeee-0000-0000-0000-000000000001")), 1033));
         Assert.Equal(FormErrorCodes.DuplicateSubgridName, ex.ErrorCode);
         Assert.Empty(doc.Descendants("section").Single().Descendants("control"));
     }

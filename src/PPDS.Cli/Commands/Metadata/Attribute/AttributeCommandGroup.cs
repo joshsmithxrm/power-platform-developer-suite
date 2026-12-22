@@ -562,7 +562,7 @@ public static class AttributeCommandGroup
 
         var requiredLevelOption = new Option<string?>("--required-level")
         {
-            Description = "Updated requirement level: None, Recommended, or Required"
+            Description = "Requested level: None, Recommended, Required, ApplicationRequired or SystemRequired. A change is checked before publish. File columns above None require explicit None to accept the reset."
         };
 
         var maxLengthOption = new Option<int?>("--max-length")

@@ -49,7 +49,7 @@ public sealed class FormSideEffectErrorCodeCommandTests
         Assert.Single(h!.Writes);
         Assert.Equal(1, h.SolutionRequests);
         Assert.Equal(0, h.PublishRequests);
-        Assert.Equal(new[] { "read-unpublished", "update-attempt", "explicit-solution-request" }, Requests(h));
+        Assert.Equal(new[] { "read-unpublished", "read-version", "read-unpublished", "read-version", "check-draft-version", "update-attempt", "explicit-solution-request" }, Requests(h));
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public sealed class FormSideEffectErrorCodeCommandTests
         Assert.Contains("publishing table 'account' then failed: " + PublishFaultText, message);
         AssertOwnTextHasNoGuidOrStackTrace(message, PublishFaultText);
         Assert.Single(h!.Writes);
-        Assert.Equal(new[] { "read-unpublished", "update-attempt", "explicit-solution-request", "explicit-publication-request" }, Requests(h));
+        Assert.Equal(new[] { "read-unpublished", "read-version", "read-unpublished", "read-version", "check-draft-version", "update-attempt", "explicit-solution-request", "explicit-publication-request" }, Requests(h));
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public sealed class FormSideEffectErrorCodeCommandTests
         Assert.Contains("The form XML needed no change and was not written", message);
         AssertOwnTextHasNoGuidOrStackTrace(message, PublishFaultText);
         Assert.Empty(h!.Writes);
-        Assert.Equal(new[] { "read-unpublished", "explicit-publication-request" }, Requests(h));
+        Assert.Equal(new[] { "read-unpublished", "read-version", "read-unpublished", "explicit-publication-request" }, Requests(h));
     }
 
     [Fact]
@@ -94,7 +94,7 @@ public sealed class FormSideEffectErrorCodeCommandTests
             ["--section", "General", "--field", ContributorFormFixture.Priority, "--solution", "fixture_solution", "--publish"]);
 
         Assert.True(exit == ExitCodes.Success, stderr);
-        Assert.Equal(new[] { "read-unpublished", "update-attempt", "explicit-solution-request", "explicit-publication-request" }, Requests(h!));
+        Assert.Equal(new[] { "read-unpublished", "read-version", "read-unpublished", "read-version", "check-draft-version", "update-attempt", "explicit-solution-request", "explicit-publication-request" }, Requests(h!));
         h!.AssertIsolation();
     }
 
@@ -113,11 +113,11 @@ public sealed class FormSideEffectErrorCodeCommandTests
         Assert.DoesNotContain("Publication was not attempted", error.UserMessage);
         AssertOwnTextHasNoGuidOrStackTrace(error.UserMessage, UnknownSolutionText);
         Assert.Empty(h.Writes);
-        Assert.Equal(new[] { "read-unpublished", "explicit-solution-request" }, Requests(h));
+        Assert.Equal(new[] { "read-unpublished", "read-version", "read-unpublished", "explicit-solution-request" }, Requests(h));
     }
 
     private static string[] Requests(ContributorFormHarness h) => h.Journal
-        .Where(e => e is "read-unpublished" or "update-attempt" or "explicit-solution-request" or "explicit-publication-request").ToArray();
+        .Where(e => e is "read-unpublished" or "read-version" or "check-draft-version" or "update-attempt" or "explicit-solution-request" or "explicit-publication-request").ToArray();
 
     private static (string Code, string Message) Error(string stdout)
     {
