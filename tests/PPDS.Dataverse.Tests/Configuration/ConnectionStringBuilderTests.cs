@@ -1,5 +1,6 @@
 using System;
 using FluentAssertions;
+using Microsoft.PowerPlatform.Dataverse.Client;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.Pooling;
 using Xunit;
@@ -243,6 +244,48 @@ public class ConnectionStringBuilderTests
         var act = () => ConnectionStringBuilder.Build(connection);
         act.Should().Throw<ConfigurationException>()
             .Where(ex => ex.Message.Contains("RedirectUri"));
+    }
+
+    #endregion
+
+    #region Authentication Type Tests
+
+    /// <summary>
+    /// The Dataverse client refuses a connection string whose AuthType it does not know, before it connects (#2500).
+    /// </summary>
+    [Fact]
+    public void Build_WritesOnlyAuthTypesThatTheDataverseClientKnows()
+    {
+        foreach (var authType in Enum.GetValues<DataverseAuthType>())
+        {
+            var connection = new DataverseConnection
+            {
+                Name = "Test",
+                AuthType = authType,
+                Url = "https://contoso.crm.dynamics.com",
+                ClientId = "12345678-1234-1234-1234-123456789012",
+                CertificateThumbprint = "ABC123",
+                RedirectUri = "http://localhost:8080"
+            };
+
+            var written = ConnectionStringBuilder.Build(connection, "secret").Split(';')[0];
+
+            Enum.GetNames<AuthenticationType>().Should().Contain(written.Replace("AuthType=", string.Empty));
+        }
+    }
+
+    [Fact]
+    public void Build_ThrowsOnUnknownAuthType()
+    {
+        var connection = new DataverseConnection
+        {
+            Name = "Test",
+            AuthType = (DataverseAuthType)3, // was ManagedIdentity in 1.x
+            Url = "https://contoso.crm.dynamics.com"
+        };
+
+        var act = () => ConnectionStringBuilder.Build(connection);
+        act.Should().Throw<ConfigurationException>().WithMessage("*Unknown authentication type: 3*");
     }
 
     #endregion

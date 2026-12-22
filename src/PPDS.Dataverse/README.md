@@ -190,6 +190,8 @@ new DataverseConnection("Primary")
 }
 ```
 
+For any other way to sign in, such as a managed identity, create a `ServiceClient` with your own token and give it to the pool in a `ServiceClientSource`. The [authentication guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/authentication.md#sign-in-from-c) has an example.
+
 ## Multi-Environment Scenarios
 
 When working with multiple environments (Dev, QA, Prod), **do not put them in the same connection pool**. The pool is designed for load-balancing within a single organization.
