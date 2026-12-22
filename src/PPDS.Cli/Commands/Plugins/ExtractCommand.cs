@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -46,7 +47,7 @@ public static class ExtractCommand
         {
             Description = "Registration contract: 1.0 (legacy: deploy preserves omitted optional properties) or 2.0 " +
                 "(deploy resets omitted optional properties to PPDS defaults; extraction does not inherit earlier file overrides); " +
-                "defaults to the existing file version or 1.0. secureConfiguration is never written to the output; it is " +
+                "an existing file keeps its version unless you give this option, and a new file gets 2.0. secureConfiguration is never written to the output; it is " +
                 "write-only (never read back or compared), and under either version deploy preserves it when omitted, " +
                 "so it cannot be cleared by omission"
         };
@@ -176,6 +177,7 @@ public static class ExtractCommand
             PluginRegistrationConfig config;
             var excludedSecrets = 0;
             var resetsFromNowOn = false;
+            var isNew = false;
             List<PluginAssemblyConfig> assemblies = [assemblyConfig];
             var existingFile = new FileInfo(outputPath);
 
@@ -194,7 +196,7 @@ public static class ExtractCommand
                     assemblies = PluginExtractionMergeService.WithOtherAssemblies(assemblyConfig, existingConfig);
                 }
 
-                var version = registrationVersion ?? existingConfig?.Version ?? "1.0";
+                var version = registrationVersion ?? existingConfig?.Version ?? PluginRegistrationContract.LegacyVersion;
                 resetsFromNowOn = version == PluginRegistrationContract.ReconciliationVersion && existingConfig?.Version != version;
                 config = new PluginRegistrationConfig
                 {
@@ -209,7 +211,10 @@ public static class ExtractCommand
             }
             else
             {
-                var version = registrationVersion ?? "1.0";
+                // A file that is replaced keeps its version, so that the next deploy does not start to reset values (#1666).
+                var version = registrationVersion ?? (existingFile.Exists ? RecordedVersion(File.ReadAllText(outputPath)) : null);
+                isNew = version == null;
+                version ??= PluginRegistrationContract.ReconciliationVersion;
                 config = new PluginRegistrationConfig
                 {
                     Schema = PublishedSchemas.PluginRegistrationUrlFor(version),
@@ -226,6 +231,10 @@ public static class ExtractCommand
 
             var stepCount = assemblyConfig.Types.Sum(t => t.Steps.Count);
             if (!toStdout) File.WriteAllText(outputPath, jsonContent);
+
+            if (isNew)
+                Console.Error.WriteLine("New registration file, version 2.0: plugins deploy resets optional values that the file leaves out. " +
+                    "To keep them as they are in Dataverse, use --registration-version 1.0.");
 
             // The version belongs to the whole file, so changing it also changes what a deploy does to the others.
             if (resetsFromNowOn && kept.Length > 0)
@@ -267,6 +276,28 @@ public static class ExtractCommand
             var error = ExceptionMapper.Map(ex, context: "extracting plugin registrations", debug: globalOptions.Debug);
             writer.WriteError(error);
             return Task.FromResult(ExceptionMapper.ToExitCode(ex));
+        }
+    }
+
+    /// <summary>
+    /// The version of a file that is about to be replaced: 1.0 when it names none, as everywhere, and null when it is not a
+    /// registration file of a known version. Only the version is read, because --overwrite also replaces a file that cannot be merged.
+    /// </summary>
+    private static string? RecordedVersion(string content)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(content, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            // As when the file is merged: the case of the name does not matter, and the last one counts.
+            var version = document.RootElement.EnumerateObject()
+                .Where(property => property.Name.Equals("version", StringComparison.OrdinalIgnoreCase))
+                .Select(property => property.Value.ToString()).LastOrDefault(PluginRegistrationContract.LegacyVersion);
+            return version is PluginRegistrationContract.LegacyVersion or PluginRegistrationContract.ReconciliationVersion ? version : null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 

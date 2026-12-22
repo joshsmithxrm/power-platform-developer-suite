@@ -5,7 +5,7 @@ description: Commands and options that PPDS CLI 2.0 removed or renamed, and what
 
 # Upgrade to PPDS 2.0
 
-PPDS CLI 2.0 is unreleased. This page lists the commands and options that it removes or renames. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Cli/CHANGELOG.md) has every other change.
+PPDS CLI 2.0 is unreleased. This page lists the commands and options that it removes or renames, and what changes for new plug-in registration files. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Cli/CHANGELOG.md) has every other change.
 
 ## Removed and renamed commands and options
 
@@ -39,3 +39,28 @@ A command line that still has one of these is refused before it connects. The me
 | `ppds webresources pull` | `--force` | Use `--overwrite` to replace files that you have edited since the last pull. |
 | `ppds webresources push` | `--force` | It turned off two different checks. Use `--overwrite-conflicts` to push over changes made on the server since the last pull, and `--allow-other-environment` to push a folder pulled from another environment; give both only if you mean both. |
 <!-- old-spellings:end -->
+
+## New plug-in registration files
+
+`ppds plugins extract` gives a new `registrations.json` registration version 2.0. It was 1.0. A file that exists keeps its version, also when you replace it with `--overwrite`.
+
+:::caution[If your pipeline creates the file on every run]
+Such a pipeline now gets a 2.0 file each time. Its next `ppds plugins deploy` **resets settings that the file leaves out**. Under 1.0 they stayed as they were in Dataverse.
+:::
+
+| | Version 1.0 | Version 2.0 |
+|---|---|---|
+| A setting that the file leaves out, such as a filter or a description | Stays as it is in Dataverse | Is reset to the PPDS default |
+| `plugins diff` | Compares few of the settings that the file leaves out | Compares all settings except secure configuration |
+| `--clean` | Deletes steps that are not in the file | Deletes only images that are not in the file |
+| A step that is not in the file | Does not change the exit code | The deploy exits 1 until you remove the step with `ppds plugins unregister step` |
+
+Secure configuration that the file leaves out stays as it is in both versions.
+
+**To keep the old behaviour,** add the option to the command that creates the file:
+
+```bash
+ppds plugins extract --input MyPlugins.dll --output registrations.json --registration-version 1.0
+```
+
+**To move to 2.0,** run `ppds plugins deploy --config registrations.json --dry-run` first. It lists what would change. Put each setting that you want to keep into the plug-in's attributes or into the file.
