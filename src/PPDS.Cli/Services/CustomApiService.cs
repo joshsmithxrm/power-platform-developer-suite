@@ -203,6 +203,12 @@ public sealed class CustomApiService : ICustomApiService
         var update = new Entity(CustomAPI.EntityLogicalName) { Id = id };
         var hasChanges = false;
 
+        if (request.Name is not null)
+        {
+            update[CustomAPI.Fields.Name] = request.Name;
+            hasChanges = true;
+        }
+
         if (request.DisplayName is not null)
         {
             update[CustomAPI.Fields.DisplayName] = request.DisplayName;
@@ -346,6 +352,12 @@ public sealed class CustomApiService : ICustomApiService
 
         var update = new Entity(existing.LogicalName) { Id = parameterId };
         var hasChanges = false;
+
+        if (request.Name is not null)
+        {
+            update[CustomAPIRequestParameter.Fields.Name] = request.Name;
+            hasChanges = true;
+        }
 
         if (request.DisplayName is not null)
         {
