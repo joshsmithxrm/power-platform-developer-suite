@@ -28,7 +28,7 @@ This page describes PPDS 2.0. Within a major version, an error code keeps its ex
 | 11 | The command needs a confirmation that nobody gave. Nothing was changed. | Check what it would do, then add the option that the message names. |
 | 12 | The command ran and cannot say how it ended: a check was not completed, or a write was not confirmed. | Look at the environment before you run it again. |
 
-A command line that cannot be read, such as one with an unknown option, exits 3. Some options check that their file exists before the command runs, such as `--config` of `plugins deploy`. They count as part of the command line, so a missing file exits 3 there and 6 elsewhere. A command that you stop, or whose question you answer with no, exits 0 or 2.
+A command line that cannot be read, such as one with an unknown option, exits 3. Some options check that their file exists before the command runs, such as `--config` of `plugins deploy`. They count as part of the command line, so a missing file exits 3 there and 6 elsewhere. A command that you stop, or whose question you answer with no, exits 0 or 2. If you stop it while Dataverse is working on a change, it can exit 12, because the change may still be made.
 
 ## The exit code of each error code
 

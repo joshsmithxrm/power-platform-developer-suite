@@ -146,7 +146,7 @@ public static class ExceptionMapper
         "The change was sent and Dataverse did not answer, so it may have been made. Look at the environment before you try again.";
 
     /// <summary>What a pooled client sets on such a failure; <c>ErrorCodeData.WriteNotAnswered</c> in the libraries.</summary>
-    internal const string WriteNotAnsweredKey = "PPDS.WriteNotAnswered";
+    public const string WriteNotAnsweredKey = "PPDS.WriteNotAnswered";
 
     private static (string Code, string? Target) MapExceptionToCode(Exception ex)
     {
