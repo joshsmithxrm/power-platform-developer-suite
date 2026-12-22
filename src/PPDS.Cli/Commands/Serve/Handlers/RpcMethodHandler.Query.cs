@@ -603,18 +603,6 @@ public class QuerySqlRequest
     [JsonPropertyName("count")] public bool Count { get; set; }
     [JsonPropertyName("environmentUrl")] public string? EnvironmentUrl { get; set; }
     [JsonPropertyName("profileName")] public string? ProfileName { get; set; }
-    [JsonPropertyName("dmlSafety")] public DmlSafetyRpcOptions? DmlSafety { get; set; }
-}
-
-/// <summary>
-/// Has no effect: SQL is read-only and every statement that writes is refused. The extension still sends it.
-/// </summary>
-public sealed class DmlSafetyRpcOptions
-{
-    [JsonPropertyName("isConfirmed")] public bool IsConfirmed { get; set; }
-    [JsonPropertyName("isDryRun")] public bool IsDryRun { get; set; }
-    [JsonPropertyName("noLimit")] public bool NoLimit { get; set; }
-    [JsonPropertyName("rowCap")] public int? RowCap { get; set; }
 }
 
 /// <summary>

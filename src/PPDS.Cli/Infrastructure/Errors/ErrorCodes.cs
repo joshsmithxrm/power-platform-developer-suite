@@ -316,22 +316,13 @@ public static class ErrorCodes
         /// <summary>Query execution failed.</summary>
         public const string ExecutionFailed = "Query.ExecutionFailed";
 
-        /// <summary>DML statement blocked by safety guard (e.g., DELETE/UPDATE without WHERE).</summary>
-        public const string DmlBlocked = "Query.DmlBlocked";
-
-        /// <summary>DML operation would affect more rows than the configured cap.</summary>
-        public const string DmlRowCapExceeded = "Query.DmlRowCapExceeded";
-
         /// <summary>IntelliSense completion lookup failed.</summary>
         public const string CompletionFailed = "Query.CompletionFailed";
 
         /// <summary>SQL validation failed.</summary>
         public const string ValidationFailed = "Query.ValidationFailed";
 
-        /// <summary>DML operation requires user confirmation before execution.</summary>
-        public const string DmlConfirmationRequired = "Query.DmlConfirmationRequired";
-
-        /// <summary>Query is incompatible with TDS Endpoint (DML, unsupported entity, unsupported feature).</summary>
+        /// <summary>Dataverse cannot run the SQL: it writes, for example.</summary>
         public const string TdsIncompatible = "Query.TdsIncompatible";
 
         /// <summary>TDS Endpoint connection failed (endpoint may be disabled on environment).</summary>

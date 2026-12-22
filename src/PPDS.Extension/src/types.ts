@@ -117,43 +117,6 @@ export interface QueryResultResponse {
     executionTimeMs: number;
     queryMode?: 'tds' | 'dataverse' | null;
     warnings?: string[];
-    dryRun?: boolean;
-    plan?: QueryPlanDescription;
-    rowCap?: number;
-    requiresConfirmationForExecution?: boolean;
-    /** DML only, when any row failed (newer daemons): rows that succeeded across all statements. */
-    affectedRows?: number | null;
-    /** DML only, when any row failed (newer daemons): rows that failed across all statements. */
-    failedRows?: number | null;
-    /** DML only, when any row failed (newer daemons): counts and a representative error. */
-    dmlError?: string | null;
-}
-
-/** One environment a DML request writes to, from daemons that send `dmlTargets` (read defensively). */
-export interface DmlWriteTarget {
-    label?: string | null;
-    url?: string | null;
-    type?: string | null;
-    protection?: string | null;
-}
-
-/** `ResponseError.data` of DML safety errors (`Query.DmlConfirmationRequired`, `Query.DmlBlocked`, …). */
-export interface DmlSafetyErrorData {
-    code?: string;
-    message?: string;
-    dmlBlocked?: boolean;
-    dmlConfirmationRequired?: boolean;
-    /** Additive (newer daemons): every environment the request will write to. */
-    dmlTargets?: DmlWriteTarget[];
-}
-
-export interface QueryPlanDescription {
-    nodeType: string;
-    description: string;
-    estimatedRows: number;
-    children: QueryPlanDescription[];
-    poolCapacity?: number | null;
-    effectiveParallelism?: number | null;
 }
 
 export interface QueryColumnInfo {
