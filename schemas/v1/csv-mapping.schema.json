@@ -33,7 +33,7 @@
     },
     "defaults": {
       "type": ["object", "null"],
-      "description": "Default values applied to all rows. Keys are attribute logical names.",
+      "description": "Reserved. No command applies default values, and a file that gives any is refused; add the values to the CSV file as a column.",
       "additionalProperties": true
     }
   },
