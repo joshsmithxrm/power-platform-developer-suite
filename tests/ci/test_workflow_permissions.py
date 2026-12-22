@@ -39,8 +39,6 @@ WRITE_PERMISSION_REASONS = {
         "Exchange the reviewed component-tag publisher identity for a temporary NuGet key.",
     ("milestone-release-check.yml", "check-milestone-completion", "issues"):
         "Create or update milestone release tracking issues.",
-    ("post-merge-release-check.yml", "patch-release-detection", "issues"):
-        "Create or update patch release tracking issues.",
     ("post-merge-release-check.yml", "extension-corelease-detection", "issues"):
         "Create or update extension co-release tracking issues.",
     ("full-verification.yml", "report", "issues"): "Report a failed night.",

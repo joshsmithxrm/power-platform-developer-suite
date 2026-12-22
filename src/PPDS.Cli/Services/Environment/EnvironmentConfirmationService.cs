@@ -114,6 +114,14 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
 
     /// <summary>Canonicalizes only harmless URL variations, without fuzzy environment matching.</summary>
     public static string NormalizeUrl(string value)
+        => NormalizeOrganizationUrl(value) ?? throw new PpdsException(EnvironmentConfirmationErrorCodes.InvalidUrl,
+            "Environment acknowledgement must be an absolute organization URL without credentials, query, or fragment.");
+
+    internal static string NormalizeConnectionUrl(string value)
+        => NormalizeOrganizationUrl(value) ?? throw new PpdsException(EnvironmentConfirmationErrorCodes.InvalidUrl,
+            "Connection URL must be an absolute organization URL without credentials, query, or fragment.");
+
+    internal static string? NormalizeOrganizationUrl(string value)
     {
         if (string.IsNullOrWhiteSpace(value) ||
             !Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
@@ -121,8 +129,7 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
             !string.IsNullOrEmpty(uri.UserInfo) ||
             !string.IsNullOrEmpty(uri.Query) ||
             !string.IsNullOrEmpty(uri.Fragment))
-            throw new PpdsException(EnvironmentConfirmationErrorCodes.InvalidUrl,
-                "Environment acknowledgement must be an absolute organization URL without credentials, query, or fragment.");
+            return null;
 
         return uri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped).ToLowerInvariant()
             + uri.AbsolutePath.TrimEnd('/');

@@ -15,8 +15,26 @@ permissions:
   contents: read
 
 jobs:
+  require-full-verification:
+    name: Require Full verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - name: Require a passing Full verification run on this commit
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python scripts/ci/require_full_verification.py
+
   build-package:
     name: Build and validate NuGet package
+    needs: require-full-verification
     if: >-
       github.repository == 'joshsmithxrm/power-platform-developer-suite' &&
       github.event_name == 'push' && github.ref_type == 'tag' &&
