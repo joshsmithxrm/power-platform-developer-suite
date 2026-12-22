@@ -109,6 +109,12 @@ describe('visible rows', () => {
     it('show a search\'s matches with their parents open', () => {
         expect(rows({ search: 'image i1' })).toEqual(['0 a1', '1 t1', '2 s1', '3 i1']);
     });
+
+    it('show what is below a search\'s match when it is opened', () => {
+        const ids = (expanded: string[]) => flattenTree(viewRoots(data, 'assembly'), new Set(expanded), { ...NO_FILTER, search: 'contoso.plugin' }).map(row => row.node.id);
+        expect(ids([])).toEqual(['a1', 't1']);
+        expect(ids(['t1'])).toEqual(['a1', 't1', 's1', 's2', 's3']);
+    });
 });
 
 describe('finding and removing nodes', () => {

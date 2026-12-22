@@ -106,7 +106,7 @@ function matchesSearch(node: PluginTreeNode, search: string): boolean {
 
 /**
  * The rows of a view, in order: the nodes the filters leave, below expanded parents. A search also
- * opens every parent of a match.
+ * opens every parent of a match, and leaves everything below a match to be opened.
  */
 export function flattenTree(
     nodes: readonly PluginTreeNode[], expandedIds: ReadonlySet<string>, filter: PluginTreeFilter, depth = 0,
@@ -116,12 +116,11 @@ export function flattenTree(
         if (!passesFilters(node, filter)) continue;
         if (filter.search && !matchesSearch(node, filter.search)) continue;
         const children = node.children ?? [];
-        const openedBySearch = !!filter.search
-            && !node.name.toLowerCase().includes(filter.search)
-            && children.some(child => matchesSearch(child, filter.search));
+        const isMatch = node.name.toLowerCase().includes(filter.search);
+        const openedBySearch = !isMatch && children.some(child => matchesSearch(child, filter.search));
         const expanded = expandedIds.has(node.id) || openedBySearch;
         rows.push({ node, depth, expanded });
-        if (expanded) rows.push(...flattenTree(children, expandedIds, filter, depth + 1));
+        if (expanded) rows.push(...flattenTree(children, expandedIds, isMatch ? { ...filter, search: '' } : filter, depth + 1));
     }
     return rows;
 }

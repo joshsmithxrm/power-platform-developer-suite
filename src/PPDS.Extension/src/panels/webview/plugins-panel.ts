@@ -207,7 +207,13 @@ function handleTreeLoaded(data: PluginTreeData, target: PluginDetailTarget | nul
     statusText.textContent = data.statusSummary ?? '';
     const wanted = findNode(data, selectNodeId ?? null) ?? findNode(data, selectedId);
     select(wanted?.id ?? null);
-    if (selectNodeId !== undefined && wanted?.id === selectNodeId) reveal(selectNodeId);
+    if (selectNodeId === undefined || wanted?.id !== selectNodeId) return;
+    reveal(selectNodeId);
+    // The item just saved is never left hidden behind a search for something else.
+    if (filter.search && !flattenTree(roots(), expandedIds, filter).some(row => row.node.id === selectNodeId)) {
+        clearSearch();
+        reveal(selectNodeId);
+    }
 }
 
 /** Opens the node's parents in the current view and scrolls to it. */
@@ -295,6 +301,12 @@ searchInput.addEventListener('input', () => {
         renderTree();
     }, 200);
 });
+
+function clearSearch(): void {
+    clearTimeout(searchTimer);
+    searchInput.value = '';
+    filter.search = '';
+}
 
 function updateEnvironment(msg: { name: string; profileName?: string; envType: string | null; envColor: string | null }): void {
     const name = msg.name || 'No environment';
