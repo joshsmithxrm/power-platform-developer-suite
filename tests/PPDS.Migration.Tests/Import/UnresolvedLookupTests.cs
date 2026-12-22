@@ -335,7 +335,9 @@ public class UnresolvedLookupTests
     {
         if (earlierFailure) FailEntityPhaseWriteOf(_c);
         var failedRows = earlierFailure ? 2 : 1;
-        var loggedLines = failedRows + (continueOnError ? 0 : 1);
+        // An import that already stopped at the earlier failure reports the waiting row without a second stop.
+        var stops = continueOnError || earlierFailure ? 0 : 1;
+        var loggedLines = failedRows + stops;
         var dir = Directory.CreateTempSubdirectory();
         try
         {
@@ -361,7 +363,7 @@ public class UnresolvedLookupTests
             Assert.Equal(loggedLines, lines.Length);
             Assert.Contains(lines, line => line.Contains(_b.ToString()));
             if (earlierFailure) Assert.Contains(lines, line => line.Contains(_c.ToString()));
-            Assert.Equal(continueOnError ? 0 : 1, lines.Count(line => line.Contains(UnresolvedLookupException.ErrorPattern)));
+            Assert.Equal(stops, lines.Count(line => line.Contains(UnresolvedLookupException.ErrorPattern)));
 
             using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path + ".summary.json"));
             Assert.Equal(failedRows, summary.RootElement.GetProperty("recordsFailed").GetInt32());

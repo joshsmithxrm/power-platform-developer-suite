@@ -47,7 +47,10 @@ namespace PPDS.Migration.Progress
         /// <summary>Later writes withheld for unconfirmed rows.</summary>
         public const string LaterPhasesSkipped = "LATER_PHASES_SKIPPED";
 
-        /// <summary>Tables not written because an earlier table had a failed or unconfirmed row and ContinueOnError is off.</summary>
+        /// <summary>
+        /// Tables not written, because the import failed before them or because an earlier table had a failed or
+        /// unconfirmed row and ContinueOnError is off.
+        /// </summary>
         public const string TablesNotStarted = "TABLES_NOT_STARTED";
 
         /// <summary>The source of an association was filtered or its table was skipped.</summary>

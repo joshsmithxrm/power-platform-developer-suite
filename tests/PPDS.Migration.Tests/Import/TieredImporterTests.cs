@@ -4976,7 +4976,8 @@ public class TieredImporterTests
                 errorStream, new StringWriter());
             Assert.True(interrupted);
             Assert.Equal(2, calls);
-            Assert.Equal(2, result.EntityResults.Count);
+            Assert.Equal(3, result.EntityResults.Count);
+            Assert.Equal(1, result.EntityResults.Single(r => r.EntityLogicalName == "lead").NotAttemptedCount);
             result.Errors.Select(e => e.RecordId).Should().BeEquivalentTo(
                 new[] { data.EntityData["account"][0].Id, data.EntityData["contact"][0].Id });
             Assert.Equal(errorStream ? 0 : 2, output.ErrorCount);

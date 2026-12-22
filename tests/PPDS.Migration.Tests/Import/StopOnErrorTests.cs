@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -8,6 +9,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Moq;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Client;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
@@ -116,21 +118,67 @@ public sealed class StopOnErrorTests
     }
 
     [Fact]
-    public async Task WaitingLookupToARowThatWasNotSent_IsNotWrittenAndIsReported()
+    public async Task WaitingLookupToARowThatWasNotSent_IsReported_AndOtherWrittenRowsGetTheirLaterSteps()
     {
-        // The first account is written. Its contact waits for the deferred update, but contact is never started.
-        _fake.PerRecordFaults = true;
+        // Both accounts are written. The first waits for a contact that is never sent, the second for the first.
         _fake.FailingNames.Add("rejected");
-        var accounts = Rows("account", "a1", "rejected");
+        var accounts = Rows("account", "a1", "a2");
         var contacts = Rows("contact", "c1");
         accounts[0]["primarycontactid"] = new EntityReference("contact", contacts[0].Id);
+        accounts[1]["parentaccountid"] = new EntityReference("account", accounts[0].Id);
 
-        var result = await ImportAsync(false, [["account"], ["contact"]], accounts, contacts);
+        var result = await ImportAsync(false, [["account"], ["lead"], ["contact"]], accounts, Rows("lead", "rejected"), contacts);
 
-        WrittenTables().Should().Equal("account");
-        _fake.Requests.OfType<UpdateMultipleRequest>().Should().BeEmpty();
+        WrittenTables().Should().Equal("account", "lead");
+        var update = _fake.Requests.OfType<UpdateMultipleRequest>().SelectMany(r => r.Targets.Entities).Should().ContainSingle().Which;
+        update.Id.Should().Be(accounts[1].Id);
+        update.GetAttributeValue<EntityReference>("parentaccountid").Id.Should().Be(accounts[0].Id);
+        result.RecordsUpdated.Should().Be(1);
         result.UnresolvedLookupFailures.Should().Be(1);
-        result.Errors.Should().Contain(e => e.RecordId == accounts[0].Id && e.Message.Contains("primarycontactid"));
+        result.Errors.Should().HaveCount(2).And.NotContain(e => e.Pattern == "UNRESOLVED_LOOKUP");
+        result.Errors.Single(e => e.RecordId == accounts[0].Id).Message.Should().Contain("primarycontactid")
+            .And.Contain("import again").And.NotContain("skip-unresolved-lookups");
+        result.Success.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WaitingLookupToARejectedRow_StillStopsBeforeTheLaterSteps()
+    {
+        // One lookup names a row that was not sent, another the rejected row itself.
+        _fake.FailingNames.Add("rejected");
+        var accounts = Rows("account", "a1", "a2", "a3");
+        var leads = Rows("lead", "rejected");
+        var contacts = Rows("contact", "c1");
+        accounts[0]["primarycontactid"] = new EntityReference("contact", contacts[0].Id);
+        accounts[1]["originatingleadid"] = new EntityReference("lead", leads[0].Id);
+        accounts[2]["parentaccountid"] = new EntityReference("account", accounts[0].Id);
+
+        var result = await ImportAsync(false, [["account"], ["lead"], ["contact"]], accounts, leads, contacts);
+
+        _fake.Requests.OfType<UpdateMultipleRequest>().Should().BeEmpty();
+        result.UnresolvedLookupFailures.Should().Be(2);
+        result.Errors.Should().ContainSingle(e => e.Pattern == "UNRESOLVED_LOOKUP");
+        result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.TablesNotStarted);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TableThatEndsWithAnException_LeavesTheOtherTablesCountedAndNamed(bool continueOnError)
+    {
+        _fake.Pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Cannot connect"));
+
+        var result = await ImportAsync(continueOnError, [["account", "lead"], ["contact"]],
+            Rows("account", "a1"), Rows("lead", "l1"), Rows("contact", "c1", "c2"));
+
+        WrittenTables().Should().BeEmpty();
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("Cannot connect");
+        Table(result, "lead").NotAttemptedCount.Should().Be(1);
+        Table(result, "contact").NotAttemptedCount.Should().Be(2);
+        result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.TablesNotStarted)
+            .Which.Message.Should().EndWith("not written: contact, lead.");
     }
 
     private List<string> WrittenTables() =>
@@ -164,7 +212,7 @@ public sealed class StopOnErrorTests
         var plan = new ExecutionPlan
         {
             Tiers = tiers.Select((names, i) => new ImportTier { TierNumber = i, Entities = names }).ToList(),
-            DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = ["primarycontactid"] }
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = ["primarycontactid", "parentaccountid", "originatingleadid"] }
         };
 
         var schemaValidator = new Mock<ISchemaValidator>();
