@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Updated the PPDS activity bar icon and Marketplace listing with the Duplex identity. The listing links to public setup guides and includes a first notebook query. Release packages resolve listing artwork from their tagged source revision.
 - The default environment confirmation now lists the CLI and MCP server as consumers of the saved default.
+- **Breaking: a joined table's column in the Data Explorer and notebooks is headed `alias.column` and shows its own value** (#2456). For FetchXML, the grid, sorting, the filter, copies and exports showed the main table's value when both tables have a column of that name, and nothing otherwise.
 - Notebooks call a profile without a usable name by its number, as the panels do. Spaces in the optional name field of **Create Profile** mean no name (#2062).
 
 - Extension setup leaves Git hook settings alone. The repository pre-commit helper has been removed. Run `npm run ext:lint` to check command metadata and run ESLint. See the “Older installations” section of `CONTRIBUTING.md` if a previous install configured hooks.

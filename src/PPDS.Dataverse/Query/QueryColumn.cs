@@ -47,10 +47,11 @@ public sealed class QueryColumn
     public string? AggregateFunction { get; init; }
 
     /// <summary>
-    /// Gets the effective name to use for this column in results.
-    /// Returns the alias if set, otherwise the logical name.
+    /// Gets the name of this column in the result: the key of its value in <see cref="QueryResult.Records"/>, and the
+    /// heading to show. The alias if set, otherwise <see cref="QualifiedName"/>, so a joined table's column is never
+    /// taken for a column of the main table with the same name (#2456).
     /// </summary>
-    public string EffectiveName => Alias ?? LogicalName;
+    public string EffectiveName => Alias ?? QualifiedName;
 
     /// <summary>
     /// Gets the fully qualified name including linked entity alias if present.

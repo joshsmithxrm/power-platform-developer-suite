@@ -84,7 +84,7 @@ public static class QueryResultFormatter
 
         // Header row
         var header = string.Join(" | ", columns.Select((c, i) =>
-            (c.Alias ?? c.LogicalName).PadRight(columnWidths[i])));
+            c.EffectiveName.PadRight(columnWidths[i])));
         Console.WriteLine(header);
         Console.WriteLine(new string('-', header.Length));
 
@@ -94,7 +94,7 @@ public static class QueryResultFormatter
             var row = new List<string>();
             for (var i = 0; i < columns.Count; i++)
             {
-                var columnName = columns[i].Alias ?? columns[i].LogicalName;
+                var columnName = columns[i].EffectiveName;
                 if (record.TryGetValue(columnName, out var queryValue) && queryValue != null)
                 {
                     var displayValue = queryValue.FormattedValue ?? queryValue.Value?.ToString() ?? "";
@@ -138,7 +138,7 @@ public static class QueryResultFormatter
         }
 
         // Header row (emitted even when there are no records)
-        var headers = result.Columns.Select(c => EscapeCsvField(c.Alias ?? c.LogicalName));
+        var headers = result.Columns.Select(c => EscapeCsvField(c.EffectiveName));
         Console.WriteLine(string.Join(",", headers));
 
         // Data rows
@@ -146,7 +146,7 @@ public static class QueryResultFormatter
         {
             var values = result.Columns.Select(c =>
             {
-                var key = c.Alias ?? c.LogicalName;
+                var key = c.EffectiveName;
                 if (record.TryGetValue(key, out var qv) && qv != null)
                 {
                     return EscapeCsvField(qv.FormattedValue ?? qv.Value?.ToString() ?? "");
