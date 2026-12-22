@@ -491,6 +491,8 @@ public static class DeployCommand
         var calls = new PluginMutationJournal("call");
         var solution = solutionOverride ?? assemblyConfig.Solution;
         // Keep earlier per-step diagnostics even if a later operation also fails.
+        // What is being written, to name it when Dataverse refuses it.
+        string? writing = null;
         var stepErrors = new List<string>();
         var legacyInputs = new List<LegacyPreservationInput>();
 
@@ -696,6 +698,7 @@ public static class DeployCommand
             foreach (var typeConfig in assemblyConfig.Types)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                writing = $"Type '{typeConfig.TypeName}'";
 
                 // Upsert plugin type
                 Guid typeId;
@@ -726,6 +729,7 @@ public static class DeployCommand
                     // matched row, so a renamed environment step converges back to the configured name.
                     stepConfig.Name ??= PluginStepMatcher.ResolveConfigName(typeConfig, stepConfig);
                     var stepName = stepConfig.Name;
+                    writing = $"Step '{stepName}'";
 
                     // Lookup message and filter
                     cancellationToken.ThrowIfCancellationRequested();
@@ -813,6 +817,7 @@ public static class DeployCommand
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var imageIsNew = !existingImageNames.Contains(imageConfig.Name);
+                        writing = $"Image '{imageConfig.Name}' of step '{stepName}'";
 
                         if (dryRun)
                         {
@@ -837,6 +842,8 @@ public static class DeployCommand
                 }
             }
 
+            writing = null;
+
             // Handle orphan cleanup if requested. Orphans are the environment steps the matcher could
             // not pair to any configured step; delete exactly those rows by GUID. When a step failed, delete
             // none: the orphan can be the live step that the failed one was meant to replace.
@@ -851,6 +858,7 @@ public static class DeployCommand
 
                     foreach (var orphanStep in orphanedSteps)
                     {
+                        writing = $"Step '{orphanStep.Name}' was not deleted";
                         if (dryRun)
                         {
                             if (!globalOptions.IsJsonMode)
@@ -898,6 +906,8 @@ public static class DeployCommand
                 }
             }
 
+            writing = null;
+
             // Per-step configuration errors fail the assembly (and the command exit code) even though
             // the remaining steps were still deployed.
             if (stepErrors.Count > 0)
@@ -927,13 +937,21 @@ public static class DeployCommand
         {
             if (PluginImagePruningService.InterruptedResult(ex) is { } cleanup) AttachImageCleanup(result, cleanup);
             RetainFailedOutcomes(result, calls, ex);
-            var failure = ex is PpdsException known ? known.UserMessage : "Plugin deployment operation failed; see retained acknowledged and unknown effects.";
+            // Only Dataverse's own answer goes into the message; an unexpected error's text can hold anything.
+            var refusal = DataverseRefusal.Find(ex);
+            var failure = ex is PpdsException known ? DataverseRefusal.Message(known)
+                : refusal is not null ? $"{(writing is null ? "" : $"{writing}: ")}{DataverseRefusal.Reason(refusal)}"
+                : "Plugin deployment operation failed; see retained acknowledged and unknown effects.";
             result.Error = string.Join("; ", stepErrors.Append(failure));
             if (ex is PpdsException ppdsException)
             {
                 result.ErrorCode = ppdsException.ErrorCode;
                 if (ppdsException.Context?.TryGetValue("recoveryGuidance", out var recovery) == true)
                     result.RecoveryGuidance = recovery?.ToString();
+            }
+            else if (refusal is not null)
+            {
+                result.ErrorCode = DataverseRefusal.Code(refusal);
             }
 
             if (!globalOptions.IsJsonMode)
