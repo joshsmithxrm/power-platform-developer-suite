@@ -205,14 +205,50 @@ public sealed class StopOnErrorTests
     }
 
     [Fact]
+    public async Task RowRejectedInATableWrittenRowByRow_StopsTheTableBesideIt_AndCountsItsRows()
+    {
+        // The first queue row is refused while the first contact batch is under way (#2403).
+        var contactUnderWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refused = RefusalOf("queue");
+        _fake.BeforeAnswer = async (request, _) =>
+        {
+            if (request is UpsertMultipleRequest { Targets.EntityName: "queue" }) throw Fault("UpsertMultiple is not enabled on the entity queue");
+            if (request is UpsertMultipleRequest { Targets.EntityName: "contact" })
+            {
+                contactUnderWay.TrySetResult();
+                await refused;
+            }
+            if (request is UpsertRequest)
+            {
+                await contactUnderWay.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                throw Fault("Refused");
+            }
+        };
+
+        var result = await ImportAsync(false, [["queue", "contact"]],
+            Rows("queue", "q1", "q2"), Rows("contact", Enumerable.Range(0, 450).Select(i => $"c{i}").ToArray()));
+
+        _fake.Requests.OfType<UpsertRequest>().Should().ContainSingle();
+        Sent("contact").Should().Equal(1);
+        (result.RecordsImported, result.EntityResults.Sum(r => r.FailureCount), result.RecordsUnconfirmed, result.RecordsNotAttempted)
+            .Should().Be((1, 1, 0, 450));
+    }
+
+    [Fact]
     public async Task RejectedRow_NamesATableOfTheSameTierThatSentNothingYet()
     {
-        // The filter holds the contacts back until the account is refused, so their table has started but sent nothing.
+        // The filter holds the contacts back until the account is refused, and the account is refused only once the
+        // filter was called. So the contact table has always started, but sent nothing.
         var refused = RefusalOf("account");
+        var contactStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.BeforeAnswer = (request, _) => request is UpsertMultipleRequest { Targets.EntityName: "account" }
+            ? contactStarted.Task.WaitAsync(TimeSpan.FromSeconds(20))
+            : Task.CompletedTask;
         var filter = new Mock<IRecordFilter>();
         filter.Setup(f => f.CanHandle("contact")).Returns(true);
         filter.Setup(f => f.ShouldSkip(It.IsAny<Entity>(), It.IsAny<ImportContext>())).Returns(() =>
         {
+            contactStarted.TrySetResult();
             refused.Wait();
             return false;
         });

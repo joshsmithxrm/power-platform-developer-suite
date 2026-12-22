@@ -102,7 +102,7 @@ public static class CopyCommand
 
         var continueOnErrorOption = new Option<bool>("--continue-on-error")
         {
-            Description = "Continue import on individual record failures. When off, nothing more is sent to any table after the first failure; requests already sent finish",
+            Description = "Continue import on individual record failures. When off, no further rows are sent to any table after the first failure; requests already sent finish",
             DefaultValueFactory = _ => true
         };
 

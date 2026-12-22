@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -843,6 +844,7 @@ namespace PPDS.Migration.Import
                     Message = $"Processing tier {tier.TierNumber}: {string.Join(", ", tier.Entities)}"
                 });
 
+                ExceptionDispatchInfo? stop = null;
                 await Parallel.ForEachAsync(
                     tier.Entities,
                     new ParallelOptions
@@ -941,6 +943,8 @@ namespace PPDS.Migration.Import
                         catch (Exception ex)
                         {
                             result.Success = false;
+                            var held = !context.Options.ContinueOnError && ex is ImportFailureException;
+                            if (held) context.StopWrites();
                             if (ex is ImportFailureException failure)
                             {
                                 if (failure.Error.IsRecordFailure) result.FailureCount++;
@@ -952,6 +956,12 @@ namespace PPDS.Migration.Import
                             {
                                 result.Duration = entityStopwatch.Elapsed;
                                 PublishResult(result);
+                            }
+                            // Thrown once the tables beside this one have finished the requests they have sent and counted the rest.
+                            if (held)
+                            {
+                                Interlocked.CompareExchange(ref stop, ExceptionDispatchInfo.Capture(ex), null);
+                                return;
                             }
                             throw;
                         }
@@ -1003,6 +1013,7 @@ namespace PPDS.Migration.Import
                             context.OutputManager?.LogEntityError(entityName, result.FailureCount, errorSummary);
                         }
                     }).ConfigureAwait(false);
+                stop?.Throw();
 
                 // All workers finished. A failure writing the tier summary cannot undo this tier.
                 tierCompleted();
