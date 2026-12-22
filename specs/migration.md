@@ -502,6 +502,7 @@ Per-entity import mode and date shifting are schema-level attributes — configu
 | AC-59 | Publish an export only after all reads and the write succeed. Preserve the prior file on failure or cancellation before replacement. Keep a published result despite late cancellation or notification errors. Report each failed table and write one CLI JSON result on returned failure. Stop copy before target resolution on failure or cancellation. | `ParallelExporterFailedTableTests`, `ExportCommandFailureTests`, `CopyCommandTests` | ✅ |
 | AC-60 | An `importMode`, `disableplugins`, `etc` or `dateMode` value PPDS cannot read, or one of those names written in another case, is refused with `SchemaAttributeException` when a schema file or archive is read, before any record is exported or imported; a value in another case or with surrounding spaces is read; unknown attributes are ignored; released-format files read as before | `SchemaAttributeRulesTests` (PPDS.Migration.Tests), `SchemaAttributeRefusalTests` (PPDS.Cli.Tests) | ✅ |
 | AC-61 | Reject duplicate table names in schemas and archives before sign-in or requests, regardless of case or order. | `SchemaAttributeRulesTests`, `SchemaAttributeRefusalTests` (#2110) | ✅ |
+| AC-62 | With `ContinueOnError=false`, no table is started after a table with a rejected or unconfirmed row. The rows of the tables not started are counted as not attempted, `TABLES_NOT_STARTED` names them, and a lookup that waits for one of those rows is reported as unresolved. (#2312) | `StopOnErrorTests` | ✅ |
 
 ### Edge Cases
 
@@ -862,7 +863,7 @@ Other types are not covered by this table: `file` carries the path of the file i
 ### Recovery Strategies
 
 - **Schema mismatch**: Set `SkipMissingColumns=true` to warn and continue
-- **Record failure**: Set `ContinueOnError=true` to process remaining records
+- **Record failure**: Set `ContinueOnError=true` to process remaining records. With `false`, a table with a rejected or unconfirmed row is the last one started: tables of the same tier that are already being written finish, and no other table is written. The rows of those tables count as not attempted, and the warning `TABLES_NOT_STARTED` names the tables. Later phases still apply to rows that were written, under their own rules
 - **User reference missing**: Provide `UserMappings` or enable `UseCurrentUserAsDefault`
 - **State transition failure**: Record exists in default state; the error, with the record and reason, is in `ImportResult.Errors` and sent to `ErrorCallback`; the import is not a success; can be retried manually
 - **Rejected association**: the record exists without the link; the error, with the record and reason, is in `ImportResult.Errors` and sent to `ErrorCallback`; the import is not a success, and `data import` and `data copy` exit 2. With `ContinueOnError=false` the first rejection stops the import with an error that does not name the record

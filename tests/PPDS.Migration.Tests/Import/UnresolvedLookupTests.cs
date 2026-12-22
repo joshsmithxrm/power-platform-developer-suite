@@ -34,6 +34,7 @@ public class UnresolvedLookupTests
     private readonly List<Entity> _deferredWrites = new();
     private readonly Mock<IPluginStepManager> _plugins = new();
     private readonly TieredImporter _sut;
+    private Action<string>? _beforeFirstWrite;
 
     // Source data: A -> B (both accounts), B -> X (X is a lead whose write gets no usable answer), C has no parent.
     // A lookup to X stays unresolved: this import tried to write X and cannot confirm it.
@@ -363,7 +364,9 @@ public class UnresolvedLookupTests
 
             using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path + ".summary.json"));
             Assert.Equal(failedRows, summary.RootElement.GetProperty("recordsFailed").GetInt32());
-            Assert.EndsWith($"Failed: {failedRows}, Unconfirmed: 1 (verify before retrying)", File.ReadLines(path + ".progress.log").Last());
+            // Without ContinueOnError an earlier failure means that the lead table is not started.
+            var leadRow = earlierFailure && !continueOnError ? "Not attempted: 1" : "Unconfirmed: 1 (verify before retrying)";
+            Assert.EndsWith($"Failed: {failedRows}, {leadRow}", File.ReadLines(path + ".progress.log").Last());
         }
         finally
         {
@@ -546,9 +549,33 @@ public class UnresolvedLookupTests
                 }
             }
         };
+        // Without ContinueOnError a table in a later tier would not start at all after the rejected team. A table that is
+        // being written at the same time has started: it prepares its rows here once the rejection is known.
+        var together = !continueOnError;
+        using var accountStarted = new ManualResetEventSlim();
+        using var teamRejected = new ManualResetEventSlim();
+        if (together)
+        {
+            _beforeFirstWrite = table =>
+            {
+                if (table == "team") accountStarted.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            };
+            _schemaValidator
+                .Setup(v => v.ShouldIncludeField(
+                    "name", It.IsAny<ImportMode>(),
+                    It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny))
+                .Returns(() =>
+                {
+                    accountStarted.Set();
+                    return teamRejected.Wait(TimeSpan.FromSeconds(30));
+                });
+        }
+
         var plan = new ExecutionPlan
         {
-            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new[] { "team" } }, new() { TierNumber = 1, Entities = new[] { "account" } } },
+            Tiers = together
+                ? new List<ImportTier> { new() { TierNumber = 0, Entities = new[] { "team", "account" } } }
+                : new List<ImportTier> { new() { TierNumber = 0, Entities = new[] { "team" } }, new() { TierNumber = 1, Entities = new[] { "account" } } },
             DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
         };
 
@@ -582,7 +609,11 @@ public class UnresolvedLookupTests
             progress.Setup(p => p.Complete(It.IsAny<MigrationResult>()))
                 .Callback<MigrationResult>(outcome => { console.Complete(outcome); json.Complete(outcome); });
             Console.SetError(consoleText);
-            options.ErrorCallback = report.LogError;
+            options.ErrorCallback = error =>
+            {
+                report.LogError(error);
+                if (error.RecordId == _missing) teamRejected.Set();
+            };
             options.OutputManager = report;
             result = await _sut.ImportAsync(data, plan, options, progress.Object);
             await report.WriteSummaryAsync(result, null, null);
@@ -944,6 +975,7 @@ public class UnresolvedLookupTests
                 IProgress<ProgressSnapshot>? _, CancellationToken _) =>
             {
                 var batch = entities.ToList();
+                _beforeFirstWrite?.Invoke(batch[0].LogicalName);
                 if (batch[0].LogicalName == "lead") return NoUsableAnswer();
                 var errors = batch
                     .Select((e, i) => (e, i))

@@ -44,7 +44,7 @@ namespace PPDS.Migration.Import
         }
 
         private const string NotWrittenReason =
-            "this import tried to write the referenced record and could not confirm it";
+            "this import was to write the referenced record and has no confirmed write of it";
 
         /// <inheritdoc />
         public string PhaseName => "Deferred Fields";
