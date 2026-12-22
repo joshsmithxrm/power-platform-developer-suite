@@ -62,9 +62,9 @@ public partial class PluginReconciliationWriteTests
         config.OperationIntent = RegistrationOperationIntent.Deploy;
         await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null);
         var write = Assert.Single(_writes);
-        foreach (var key in new[] { "filteringattributes", "configuration", "description", "impersonatinguserid", "asyncautodelete", "canbebypassed", "canusereadonlyconnection" })
+        foreach (var key in new[] { "filteringattributes", "configuration", "description", "impersonatinguserid", "asyncautodelete", "canbebypassed", "canusereadonlyconnection", "invocationsource" })
             Assert.False(write.Contains(key), key);
-        Assert.True(write.Contains("supporteddeployment")); Assert.True(write.Contains("invocationsource"));
+        Assert.True(write.Contains("supporteddeployment"));
     }
 
     [Fact]

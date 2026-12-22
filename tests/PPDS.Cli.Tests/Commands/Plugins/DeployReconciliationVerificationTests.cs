@@ -204,10 +204,41 @@ public sealed class DeployReconciliationVerificationTests
         Assert.DoesNotContain("verify", fixture.Events);
     }
 
+    // GH #1519: Dataverse stores Child on a new step whatever is sent, so a file that does not set the
+    // invocation source must still verify as a match.
+    [Fact]
+    public async Task Version2_OmittedInvocationSource_IsNotDriftWhenDataverseStoresChild()
+    {
+        using var fixture = new CommandFixture("2.0");
+        fixture.StoredStep.InvocationSource = "Child";
+
+        Assert.Equal(ExitCodes.Success, await fixture.RunAsync());
+
+        using var json = JsonDocument.Parse(fixture.Output.ToString());
+        Assert.Equal("match", SingleDeployment(json.RootElement).GetProperty("reconciliationStatus").GetString());
+    }
+
+    // GH #1519: the main-operation step Dataverse adds for a Custom API is not in the file and is not orphaned.
+    [Theory]
+    [InlineData("MainOperation", ExitCodes.Success)]
+    [InlineData("PreOperation", 1)]
+    public async Task Version2_OnlyAStepDataverseAddedIsNotOrphaned(string stage, int expectedExit)
+    {
+        using var fixture = new CommandFixture("2.0");
+        fixture.AdditionalStoredSteps.Add(new PluginStepInfo
+        {
+            Id = Guid.NewGuid(), Name = "CustomApi 'contoso_Api' implementation", Message = "contoso_Api",
+            PrimaryEntity = "none", Stage = stage, Mode = "Synchronous", IsEnabled = true
+        });
+
+        Assert.Equal(expectedExit, await fixture.RunAsync());
+    }
+
     [Fact]
     public async Task Version2_AcknowledgedParentWriteRetainingChildIsDriftWithoutRetry()
     {
         using var fixture = new CommandFixture("2.0");
+        fixture.SetStepProperty("invocationSource", "Parent");
         fixture.StoredStep.InvocationSource = "Child";
 
         Assert.Equal(1, await fixture.RunAsync());
@@ -233,7 +264,7 @@ public sealed class DeployReconciliationVerificationTests
             call => call.Method.Name == nameof(IPluginRegistrationService.UpsertStepAsync));
         var requestedStep = Assert.IsType<PluginStepConfig>(write.Arguments[2]);
         Assert.Equal(RegistrationOperationIntent.Reconcile, requestedStep.OperationIntent);
-        Assert.Null(requestedStep.InvocationSource); // v2 omission requests the declared Parent default.
+        Assert.Equal("Parent", requestedStep.InvocationSource);
         Assert.Equal(fixture.StoredStep.Id, Assert.IsType<StepIdentityResolution>(write.Arguments[6]).ExistingStepId);
         fixture.VerifyNoDeletes();
     }

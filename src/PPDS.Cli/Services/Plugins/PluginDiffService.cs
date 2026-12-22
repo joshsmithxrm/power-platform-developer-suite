@@ -13,7 +13,7 @@ internal sealed class PluginDiffService(IPluginRegistrationService registration)
 {
     private static readonly string[] OptionalStepFields =
         ["filteringAttributes", "runAsUser", "unsecureConfiguration", "description",
-         "asyncAutoDelete", "canBeBypassed", "canUseReadOnlyConnection"];
+         "asyncAutoDelete", "canBeBypassed", "canUseReadOnlyConnection", "invocationSource"];
     private static readonly string[] OptionalImageFields = ["attributes", "description"];
     private static readonly HashSet<string> IdentityFields =
         new(["message", "entity", "secondaryEntity", "stage", "mode"], StringComparer.Ordinal);

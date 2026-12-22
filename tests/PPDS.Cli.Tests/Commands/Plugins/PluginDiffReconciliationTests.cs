@@ -660,7 +660,7 @@ public sealed class PluginDiffReconciliationTests
             case "asyncAutoDelete": f.Step.Mode = f.Env.Mode = "Asynchronous"; f.Step.AsyncAutoDelete = false; f.Env.AsyncAutoDelete = true; break;
             case "canBeBypassed": f.Step.CanBeBypassed = null; f.Env.CanBeBypassed = false; break;
             case "canUseReadOnlyConnection": f.Step.CanUseReadOnlyConnection = null; f.Env.CanUseReadOnlyConnection = true; break;
-            case "invocationSource": f.Env.InvocationSource = "Child"; break;
+            case "invocationSource": f.Step.InvocationSource = "Parent"; f.Env.InvocationSource = "Child"; break;
             case "attributes": f.Image.Attributes = null; break;
             case "imageDescription": f.Image.Description = ""; f.EnvImage.Description = "old"; expectedProperty = "description"; break;
         }

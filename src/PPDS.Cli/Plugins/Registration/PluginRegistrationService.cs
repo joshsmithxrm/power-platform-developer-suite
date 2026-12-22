@@ -1806,6 +1806,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             entity.SupportedDeployment = (sdkmessageprocessingstep_supporteddeployment)MapDeploymentToValue((string?)deployment);
         if (desired.TryGetValue("invocationSource", out var invocationSource))
             entity.InvocationSource = MapInvocationSourceToValue((string?)invocationSource);
+        else if (existing == null)
+            entity.InvocationSource = sdkmessageprocessingstep_invocationsource.Parent;
         foreach (var (configField, attribute) in new[]
         {
             ("filteringAttributes", "filteringattributes"), ("unsecureConfiguration", "configuration"),
