@@ -53,7 +53,7 @@ public class BulkOperationOptions
     /// <para>
     /// When false (default, for standard SQL-backed tables):
     /// <list type="bullet">
-    /// <item>Create/Update/Upsert: Uses all-or-nothing batch semantics (any error fails entire batch)</item>
+    /// <item>Create/Update/Upsert: One transaction per batch. See <see cref="ContinueOnError"/> for a refused batch</item>
     /// <item>Delete: Uses ExecuteMultiple with individual DeleteRequests</item>
     /// </list>
     /// </para>
@@ -70,9 +70,15 @@ public class BulkOperationOptions
     public bool ElasticTable { get; set; } = false;
 
     /// <summary>
-    /// Gets or sets a value indicating whether to continue after individual record failures.
-    /// Only applies to Delete operations on standard tables (ElasticTable = false).
-    /// Elastic tables always support partial success automatically.
+    /// Gets or sets a value indicating whether to continue after individual record failures. Applies to standard tables;
+    /// with <see cref="ElasticTable"/> partial success is automatic.
+    /// <para>
+    /// Create, update and upsert: Dataverse writes nothing of a batch when it refuses one of its records. When true, the
+    /// records of a refused batch are sent again as single writes in one more request, so only the refused records fail.
+    /// Synchronous plug-ins run again for the others. A batch without an answer is never sent again. When false, every
+    /// record of a refused batch fails.
+    /// </para>
+    /// <para>Delete: when false, a batch stops at its first refused record.</para>
     /// Default: true
     /// </summary>
     public bool ContinueOnError { get; set; } = true;

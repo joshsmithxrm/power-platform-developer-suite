@@ -1,0 +1,197 @@
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using PPDS.Dataverse.BulkOperations;
+using PPDS.Tests.Shared;
+using Xunit;
+
+namespace PPDS.Dataverse.Tests.BulkOperations;
+
+/// <summary>
+/// One refused record does not keep the others of its batch from being written, and no record is written twice (#2356).
+/// </summary>
+/// <remarks>Seven records in batches of three make three batches: [0,1,2] [3,4,5] [6].</remarks>
+[Trait("Category", "Unit")]
+public class BulkOperationExecutorRefusedBatchTests
+{
+    private const string Table = "account";
+
+    public enum Operation { Create, Update, Upsert }
+
+    public static TheoryData<Operation, bool> OperationsAndModes()
+    {
+        var data = new TheoryData<Operation, bool>();
+        foreach (var operation in Enum.GetValues<Operation>())
+        {
+            data.Add(operation, false);
+            data.Add(operation, true);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(OperationsAndModes))]
+    public async Task RefusedRecords_AreTheOnlyOnesThatFail(Operation operation, bool parallel)
+    {
+        var fake = Fake(parallel, "r1", "r5");
+
+        var result = await RunAsync(fake, operation, parallel);
+
+        result.SuccessCount.Should().Be(5);
+        result.FailureCount.Should().Be(2);
+        result.NotAttemptedCount.Should().Be(0);
+        result.IsSuccess.Should().BeFalse();
+        result.Errors.Select(e => (e.Index, e.RecordId, e.Message)).Should().Equal(
+            (1, IdFor(1), "Simulated failure of r1"), (5, IdFor(5), "Simulated failure of r5"));
+        result.Errors.Should().OnlyContain(e => !e.IsUnconfirmed);
+        fake.WrittenNames.Should().BeEquivalentTo(["r0", "r2", "r3", "r4", "r6"], "each other record is written exactly once");
+        result.CreatedIds?.Count.Should().Be(operation == Operation.Create ? 5 : null);
+        result.CreatedCount.Should().Be(operation == Operation.Upsert ? 5 : null);
+        result.UpdatedCount.Should().Be(operation == Operation.Upsert ? 0 : null);
+
+        // Two refused batches cost one more request each, and the kind of table is read once at a time.
+        fake.Requests.OfType<ExecuteMultipleRequest>().Should().HaveCount(2);
+        fake.Requests.OfType<RetrieveEntityRequest>().Count().Should().BeInRange(1, parallel ? 2 : 1);
+    }
+
+    [Theory]
+    [InlineData(Operation.Create)]
+    [InlineData(Operation.Update)]
+    [InlineData(Operation.Upsert)]
+    public async Task ContinueOnErrorOff_SendsNothingAgain(Operation operation)
+    {
+        var fake = Fake(false, "r1");
+
+        var result = await RunAsync(fake, operation, options: new BulkOperationOptions { BatchSize = 3, ContinueOnError = false });
+
+        result.Errors.Select(e => e.Index).Should().Equal(0, 1, 2);
+        fake.Requests.OfType<ExecuteMultipleRequest>().Should().BeEmpty();
+        fake.WrittenNames.Should().NotContain(["r0", "r1", "r2"]);
+    }
+
+    [Theory]
+    [InlineData("Elastic", false)]
+    [InlineData("Virtual", false)]
+    [InlineData(null, false)] // cannot be read
+    [InlineData("Standard", true)] // the caller says that the table is elastic
+    public async Task BatchThatMayBePartlyWritten_IsNotSentAgain(string? tableType, bool elasticTable)
+    {
+        var fake = Fake(false, "r1");
+        fake.TableType = tableType;
+
+        var result = await RunAsync(fake, Operation.Create, options: new BulkOperationOptions { BatchSize = 3, ElasticTable = elasticTable });
+
+        fake.Requests.OfType<ExecuteMultipleRequest>().Should().BeEmpty();
+        result.Errors.Select(e => e.Index).Should().Equal(0, 1, 2);
+    }
+
+    [Theory]
+    [InlineData(Operation.Create)]
+    [InlineData(Operation.Update)]
+    [InlineData(Operation.Upsert)]
+    public async Task SingleWritesWithoutAnAnswer_AreUnconfirmedAndNotSentAThirdTime(Operation operation)
+    {
+        var fake = Fake(false, "r1");
+        fake.BeforeAnswer = (request, _) => request is ExecuteMultipleRequest ? throw new TimeoutException("Answer lost") : Task.CompletedTask;
+
+        var result = await RunAsync(fake, operation);
+
+        fake.Requests.OfType<ExecuteMultipleRequest>().Should().ContainSingle();
+        result.SuccessCount.Should().Be(4);
+        result.Errors.Select(e => e.Index).Should().Equal(0, 1, 2);
+        result.Errors.Should().OnlyContain(e => e.IsUnconfirmed);
+    }
+
+    [Fact]
+    public async Task BatchWithoutAnAnswer_IsNotSentAgain()
+    {
+        var fake = Fake(false);
+        fake.BeforeAnswer = (request, attempt) => attempt == 1 ? throw new TimeoutException("Answer lost") : Task.CompletedTask;
+
+        var result = await RunAsync(fake, Operation.Create);
+
+        fake.Requests.Should().HaveCount(3).And.AllBeOfType<CreateMultipleRequest>();
+        result.Errors.Select(e => e.Index).Should().Equal(0, 1, 2);
+        result.Errors.Should().OnlyContain(e => e.IsUnconfirmed);
+    }
+
+    [Fact]
+    public async Task OnlyRecordOfABatch_OwnsItsError()
+    {
+        var fake = Fake(false, "r6");
+
+        var result = await RunAsync(fake, Operation.Update);
+
+        fake.Requests.Should().HaveCount(3).And.AllBeOfType<UpdateMultipleRequest>();
+        result.Errors.Should().ContainSingle().Which.Index.Should().Be(6);
+    }
+
+    [Fact]
+    public async Task SingleWrites_KeepTheOptionsAndTheRecords()
+    {
+        var fake = Fake(false, "r1");
+
+        await RunAsync(fake, Operation.Upsert, options: new BulkOperationOptions
+        {
+            BatchSize = 3, BypassCustomLogic = CustomLogicBypass.All, BypassPowerAutomateFlows = true, SuppressDuplicateDetection = true, Tag = "t"
+        });
+
+        var writes = fake.Requests.OfType<ExecuteMultipleRequest>().Single().Requests;
+        writes.Select(w => ((UpsertRequest)w).Target.Id).Should().Equal(IdFor(0), IdFor(1), IdFor(2));
+        foreach (var write in writes)
+        {
+            write.Parameters["BypassBusinessLogicExecution"].Should().Be("CustomSync,CustomAsync");
+            write.Parameters["SuppressCallbackRegistrationExpanderJob"].Should().Be(true);
+            write.Parameters["SuppressDuplicateDetection"].Should().Be(true);
+            write.Parameters["tag"].Should().Be("t");
+        }
+    }
+
+    [Fact]
+    public async Task ErrorOfASingleWrite_PointsOnlyAtItsOwnRecord()
+    {
+        // r1 is missing. r2 looks it up, so its own write fails with the same text, and r0 looks it up but is accepted.
+        var records = Records(3);
+        var text = $"Entity 'account' With Id = {IdFor(1)} Does Not Exist";
+        records[0]["parentaccountid"] = new EntityReference(Table, IdFor(1));
+        records[2]["parentaccountid"] = new EntityReference(Table, IdFor(1));
+        var fake = Fake(false, "r1");
+        fake.SingleWriteFault = record => record.Id == IdFor(0) ? null : new OrganizationServiceFault { ErrorCode = 7, Message = text };
+
+        var result = await fake.CreateExecutor().UpdateMultipleAsync(Table, records);
+
+        result.SuccessCount.Should().Be(1);
+        result.Errors.Select(e => (e.Index, e.ErrorCode, e.Message)).Should().Equal((1, 7, text), (2, 7, text));
+        result.Errors[0].Diagnostics.Should().BeNull();
+        var diagnostic = result.Errors[1].Diagnostics.Should().ContainSingle().Which;
+        (diagnostic.RecordId, diagnostic.RecordIndex, diagnostic.Pattern).Should().Be((IdFor(2), 2, "MISSING_REFERENCE"));
+    }
+
+    private static FakeBulkDataverse Fake(bool parallel, params string[] failing)
+    {
+        var fake = new FakeBulkDataverse(parallelism: parallel ? 4 : 1);
+        fake.FailingNames.UnionWith(failing);
+        return fake;
+    }
+
+    private static Task<BulkOperationResult> RunAsync(
+        FakeBulkDataverse fake, Operation operation, bool parallel = false, BulkOperationOptions? options = null)
+    {
+        var parallelBatches = parallel ? 4 : 1;
+        options ??= new BulkOperationOptions { BatchSize = 3 };
+        options.MaxParallelBatches = parallelBatches;
+        var executor = fake.CreateExecutor(maxParallelBatches: parallelBatches);
+        return operation switch
+        {
+            Operation.Create => executor.CreateMultipleAsync(Table, Records(7), options),
+            Operation.Update => executor.UpdateMultipleAsync(Table, Records(7), options),
+            _ => executor.UpsertMultipleAsync(Table, Records(7), options)
+        };
+    }
+
+    private static List<Entity> Records(int count) =>
+        Enumerable.Range(0, count).Select(i => new Entity(Table, IdFor(i)) { ["name"] = $"r{i}" }).ToList();
+
+    private static Guid IdFor(int position) => new(position + 1, 0, 0, new byte[8]);
+}
