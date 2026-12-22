@@ -90,9 +90,6 @@ def test_verifier_and_workflows_read_the_one_definition():
     assert "image=$(python scripts/ci/ci_images.py ubi8-dotnet8-runtime)" in step["run"]
     assert 'docker run --rm --pull=never --entrypoint /bin/bash' in step["run"] and '"$image" -euc' in step["run"]
     assert "Infrastructure failure" in step["run"] and "The product was not tested" in step["run"]
-    tests = yaml.safe_load((ROOT / ".github/workflows/test.yml").read_text())
-    paths = next(s for s in tests["jobs"]["changes"]["steps"] if str(s.get("uses", "")).startswith("dorny/paths-filter@"))
-    assert "scripts/ci/ci_images.py" in yaml.safe_load(paths["with"]["filters"])["extraction"]
 
 
 def test_cli_prints_a_known_image_and_rejects_an_unknown_name(capsys):

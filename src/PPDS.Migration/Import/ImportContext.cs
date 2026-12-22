@@ -46,6 +46,8 @@ namespace PPDS.Migration.Import
         /// </summary>
         public ExecutionPlan Plan { get; }
 
+        internal int TiersStarted { get; set; }
+
         /// <summary>
         /// Gets the import options.
         /// </summary>

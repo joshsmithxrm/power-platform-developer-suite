@@ -20,6 +20,9 @@ namespace PPDS.Migration.Progress
         /// </summary>
         public int? SourceRecordCount { get; set; }
 
+        // Source totals include filtered rows, and SuccessCount also includes later phases.
+        internal int? RecordsImported { get; set; }
+
         /// <summary>
         /// Gets or sets the total records processed.
         /// </summary>
@@ -108,6 +111,13 @@ namespace PPDS.Migration.Progress
     /// </summary>
     public class MigrationError
     {
+        /// <summary>True if the write outcome must be verified in the target before retrying.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsUnconfirmed { get; init; }
+
+        // Retain an interrupted row in partial results without emitting a row-error callback for cancellation.
+        internal bool CancelledInFlight { get; init; }
+
         /// <summary>
         /// Gets or sets the phase where the error occurred.
         /// </summary>
@@ -146,12 +156,9 @@ namespace PPDS.Migration.Progress
         public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 
         /// <summary>
-        /// Gets or sets diagnostics identifying which record(s) caused the batch failure.
+        /// Gets or sets fields in the failed batch whose reference IDs match IDs in the fault.
+        /// A match alone does not establish why a write failed.
         /// </summary>
-        /// <remarks>
-        /// Populated when a batch fails with a "Does Not Exist" error. Contains details
-        /// about which record contains the problematic reference and the pattern detected.
-        /// </remarks>
         public IReadOnlyList<BatchFailureDiagnostic>? Diagnostics { get; set; }
 
         /// <summary>
@@ -159,5 +166,8 @@ namespace PPDS.Migration.Progress
         /// of classifying the message text.
         /// </summary>
         internal string? Pattern { get; set; }
+
+        /// <summary>The effective write operation, when known.</summary>
+        internal string? Operation { get; set; }
     }
 }
