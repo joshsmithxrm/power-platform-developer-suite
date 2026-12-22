@@ -13,9 +13,9 @@ This document explains how code scanning tools are configured for the PPDS repos
 
 ## CodeQL Configuration
 
-TypeScript runs on pushes and pull requests to main and develop. C# runs in Full verification.
+TypeScript runs on pushes and pull requests to main. C# runs in Full verification.
 
-A pull request to `develop` has no C# results, so its CodeQL check is neutral and reports "1 configuration not found".
+A pull request has no C# results, so its CodeQL check is neutral and reports "1 configuration not found".
 That check then does not say whether the pull request adds an alert. Before merging, list the pull request's open alerts:
 
 ```bash

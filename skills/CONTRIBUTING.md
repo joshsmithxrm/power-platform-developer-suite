@@ -1,11 +1,11 @@
 # Contributing to PPDS Skills
 
-Edit the [product repository's skills directory](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/develop/skills)
-and open a pull request against `develop`. Follow the
-[product contribution guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/CONTRIBUTING.md).
+Edit the [product repository's skills directory](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/skills)
+and open a pull request against `main`. Follow the
+[product contribution guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CONTRIBUTING.md).
 Report skill, CLI and MCP bugs in the
 [product issue tracker](https://github.com/joshsmithxrm/power-platform-developer-suite/issues).
-Use the [security policy](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/SECURITY.md)
+Use the [security policy](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/SECURITY.md)
 for private reports.
 
 The package started from [ppds-skills at cc3c8355](https://github.com/joshsmithxrm/ppds-skills/tree/cc3c8355290856b72ec9a109779296b3eb8c9ded).
@@ -52,7 +52,7 @@ are separate, billed and optional.
 
 ## Refresh published references
 
-Skills track published CLI and MCP packages. A change on `develop` alone
+Skills track published CLI and MCP packages. A change on `main` alone
 does not change the tested versions. For a refresh, use an isolated tool
 directory with the exact reviewed packages on `PATH`, an empty PPDS config
 directory and no inherited account or environment configuration. Verify the
@@ -82,7 +82,7 @@ fields in `.claude-plugin/marketplace.json` together. Use a major version for
 skill renames or removals, a minor version for additions and a patch version
 for fixes. Update [CHANGELOG.md](CHANGELOG.md) and rerun the checks.
 
-Prepare future packages and [distribution](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
+Prepare future packages and [distribution](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/CROSS-REPO.md)
 from the reviewed `skills/` directory in the product repository.
 Preserve `ppds@ppds-skills`, plugin source `./` and the `skills/ppds-*/` paths
 inside the package. A merge does not publish the package. Publication requires

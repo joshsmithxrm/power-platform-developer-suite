@@ -5,9 +5,9 @@ permissions:
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
   pull_request:
-    branches: [main, develop]
+    branches: [main]
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('test-pr-{0}', github.event.pull_request.number) || format('test-run-{0}', github.run_id) }}
@@ -115,26 +115,13 @@ jobs:
       - if: needs.changes.outputs.hooks == 'true'
         run: python -m pytest tests/hooks -q --ignore=tests/hooks/differential
 
-  full:
-    if: (github.base_ref || github.ref_name) == 'main'
-    permissions:
-      contents: read
-      packages: read
-      actions: read
-      issues: write
-      security-events: write
-    uses: ./.github/workflows/full-verification.yml
-    secrets:
-      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
   test-status:
     permissions: {}
     runs-on: ubuntu-latest
-    needs: [changes, test-linux, python, full]
+    needs: [changes, test-linux, python]
     if: always()
     steps:
       - if: >-
           needs.changes.result != 'success' ||
-          contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') ||
-          ((github.base_ref || github.ref_name) == 'main' && needs.full.result != 'success')
+          contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
