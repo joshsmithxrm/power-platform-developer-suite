@@ -16,45 +16,50 @@ import yaml
 
 from scripts.ci import verify_release_inputs as guard
 from scripts.ci import verify_public_release as public
-from scripts.ci.release_model import ReleaseGraph
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "a" * 40
-VERSIONS = {"PPDS.Dataverse": "1.4.0", "PPDS.Migration": "1.1.0", "PPDS.Cli": "1.5.0"}
+VERSION = "2.0.0"
+PLUGINS_VERSION = "3.1.1"
+REFERENCES = {"PPDS.Dataverse": [], "PPDS.Plugins": [], "PPDS.Auth": [], "PPDS.Migration": ["PPDS.Dataverse"],
+              "PPDS.Cli": ["PPDS.Auth", "PPDS.Migration", "PPDS.Plugins"]}
+FRAMEWORKS = ("net8.0", "net9.0", "net10.0")
 
 
-def fixture_graph(root: Path) -> ReleaseGraph:
-    for name, dependency in (("PPDS.Dataverse", None), ("PPDS.Migration", "PPDS.Dataverse"), ("PPDS.Cli", "PPDS.Migration")):
+def project_fixture(root: Path, references=REFERENCES) -> None:
+    for name, dependencies in references.items():
         directory = root / "src" / name
         directory.mkdir(parents=True)
-        reference = f'<ItemGroup><ProjectReference Include="../{dependency}/{dependency}.csproj" /></ItemGroup>' if dependency else ""
+        items = "".join(f'<ProjectReference Include="..\\{item}\\{item}.csproj" />' for item in dependencies)
+        analyzer = '<ProjectReference Include="..\\PPDS.Analyzers\\PPDS.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />'
         tool = "<PackAsTool>true</PackAsTool><AssemblyName>ppds</AssemblyName>" if name == "PPDS.Cli" else ""
-        (directory / f"{name}.csproj").write_text(f'<Project><PropertyGroup><PackageId>{name}</PackageId><MinVerTagPrefix>{name[5:]}-v</MinVerTagPrefix><TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>{tool}</PropertyGroup>{reference}</Project>', encoding="utf-8")
-    return ReleaseGraph.discover(root)
+        (directory / f"{name}.csproj").write_text(f'<Project><PropertyGroup><TargetFrameworks>{";".join(FRAMEWORKS)}</TargetFrameworks>{tool}</PropertyGroup><ItemGroup>{items}{analyzer}</ItemGroup></Project>', encoding="utf-8")
 
 
-def package_fixture(path: Path, package="PPDS.Migration", *, version=None, source=SHA, dependency="1.4.0", missing_assembly=False, tool_version=None, suffix="") -> Path:
-    version = version or VERSIONS[package]
+def package_fixture(path: Path, package="PPDS.Migration", *, version=VERSION, source=SHA, dependency=VERSION, missing_assembly=False, tool_version=None, plugins_version=PLUGINS_VERSION, tool_dependency=None, suffix="") -> Path:
     metadata = ET.Element("metadata")
     ET.SubElement(metadata, "id").text = package
     ET.SubElement(metadata, "version").text = version
     ET.SubElement(metadata, "repository", {"commit": source})
     deps = ET.SubElement(metadata, "dependencies")
-    for tfm in ("net8.0", "net9.0", "net10.0"):
+    for tfm in FRAMEWORKS:
         group = ET.SubElement(deps, "group", {"targetFramework": tfm})
         if package == "PPDS.Migration" and dependency is not None:
             ET.SubElement(group, "dependency", {"id": "PPDS.Dataverse", "version": dependency})
+        if tool_dependency:
+            ET.SubElement(group, "dependency", {"id": tool_dependency, "version": version})
     spec = ET.Element("package")
     spec.append(metadata)
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr(package + ".nuspec", ET.tostring(spec))
         if path.suffix == ".snupkg":
             return path
-        for tfm in ("net8.0", "net9.0", "net10.0"):
+        for tfm in FRAMEWORKS:
             if package == "PPDS.Cli":
-                for name in VERSIONS:
+                for name in REFERENCES:
                     assembly = "ppds" if name == "PPDS.Cli" else name
-                    archive.writestr(f"tools/{tfm}/any/{assembly}.dll", f"{tool_version or VERSIONS[name]}+{source}")
+                    carried = plugins_version if name == "PPDS.Plugins" else tool_version or version
+                    archive.writestr(f"tools/{tfm}/any/{assembly}.dll", f"{carried}+{source}")
             elif not (missing_assembly and tfm == "net10.0"):
                 archive.writestr(f"lib/{tfm}/{package}.dll", f"{version}+{source}{suffix}")
     return path
@@ -65,36 +70,65 @@ def fake_inspect(directory, key):
 
 
 class TestNugetInputs:
-    @pytest.mark.parametrize("package", ["PPDS.Migration", "PPDS.Cli"])
+    @pytest.mark.parametrize("package", ["PPDS.Dataverse", "PPDS.Migration", "PPDS.Cli"])
     def test_exact_package_and_internal_graph(self, tmp_path, package):
-        graph = fixture_graph(tmp_path)
+        project_fixture(tmp_path)
         path = package_fixture(tmp_path / "fixture.nupkg", package)
-        guard.verify_nuget(path, f"{package[5:]}-v{VERSIONS[package]}", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+        guard.verify_nuget(path, package, VERSION, tmp_path, SHA, inspect=fake_inspect)
 
     @pytest.mark.parametrize("changes,match", [
         ({"version": "9.9.9"}, "ID/version"),
         ({"source": "b" * 40}, "repository commit"),
-        ({"dependency": "1.4.1-alpha.0.1"}, "same-commit tag"),
-        ({"dependency": "[1.3.0,2.0.0)"}, "same-commit tag"),
+        ({"dependency": "2.0.1-alpha.0.1"}, "version of this release"),
+        ({"dependency": "[1.3.0,2.0.0)"}, "version of this release"),
         ({"dependency": None}, "dependency graph"),
         ({"missing_assembly": True}, "assembly inventory"),
         ({"suffix": "dirty"}, "informational version"),
     ])
     def test_wrong_package_graph_or_payload_stops(self, tmp_path, changes, match):
-        graph = fixture_graph(tmp_path)
+        project_fixture(tmp_path)
         path = package_fixture(tmp_path / "fixture.nupkg", **changes)
         with pytest.raises(guard.Error, match=match):
-            guard.verify_nuget(path, "Migration-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+            guard.verify_nuget(path, "PPDS.Migration", VERSION, tmp_path, SHA, inspect=fake_inspect)
 
-    def test_tool_metadata_rejects_placeholder_or_alpha_versions(self, tmp_path):
-        graph = fixture_graph(tmp_path)
+    def test_a_tool_carries_every_shared_assembly_at_the_release_version(self, tmp_path):
+        project_fixture(tmp_path)
         path = package_fixture(tmp_path / "fixture.nupkg", "PPDS.Cli", tool_version="1.0.0")
         with pytest.raises(guard.Error, match="informational version"):
-            guard.verify_nuget(path, "Cli-v1.5.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+            guard.verify_nuget(path, "PPDS.Cli", VERSION, tmp_path, SHA, inspect=fake_inspect)
+
+    def test_a_tool_may_carry_another_plugins_version_but_not_another_source(self, tmp_path):
+        project_fixture(tmp_path)
+        path = package_fixture(tmp_path / "fixture.nupkg", "PPDS.Cli", plugins_version="3.1.2-alpha.0.4")
+        guard.verify_nuget(path, "PPDS.Cli", VERSION, tmp_path, SHA, inspect=fake_inspect)
+
+        def other_source(directory, key):
+            return [{**row, "version": "3.1.1+" + "b" * 40} if row["name"] == "PPDS.Plugins" else row for row in fake_inspect(directory, key)]
+        with pytest.raises(guard.Error, match="PPDS.Plugins informational version"):
+            guard.verify_nuget(path, "PPDS.Cli", VERSION, tmp_path, SHA, inspect=other_source)
+
+    def test_a_tool_that_asks_for_a_ppds_package_is_refused(self, tmp_path):
+        project_fixture(tmp_path)
+        path = package_fixture(tmp_path / "fixture.nupkg", "PPDS.Cli", tool_dependency="PPDS.Auth")
+        with pytest.raises(guard.Error, match="dependency graph"):
+            guard.verify_nuget(path, "PPDS.Cli", VERSION, tmp_path, SHA, inspect=fake_inspect)
+
+    def test_a_library_that_uses_an_unpublished_project_is_refused(self, tmp_path):
+        project_fixture(tmp_path, {**REFERENCES, "PPDS.Migration": ["PPDS.Dataverse", "PPDS.Auth"]})
+        path = package_fixture(tmp_path / "fixture.nupkg")
+        with pytest.raises(guard.Error, match="not published.*PPDS.Auth"):
+            guard.verify_nuget(path, "PPDS.Migration", VERSION, tmp_path, SHA, inspect=fake_inspect)
+
+    def test_the_real_projects_give_the_agreed_packages(self):
+        assert guard.read_project(ROOT, "PPDS.Dataverse").references == set()
+        assert guard.read_project(ROOT, "PPDS.Migration").references == {"PPDS.Dataverse"}
+        for tool in ("PPDS.Cli", "PPDS.Mcp"):
+            assert {"PPDS.Auth", "PPDS.Dataverse", "PPDS.Migration", "PPDS.Plugins", tool} <= set(guard.shipped_projects(ROOT, tool))
+        assert set(guard.shipped_projects(ROOT, "PPDS.Plugins")) == {"PPDS.Plugins"}
 
     @pytest.mark.parametrize("mutation", ["missing", "duplicate", "wrong"])
     def test_dependency_groups_cover_every_framework(self, tmp_path, mutation):
-        graph = fixture_graph(tmp_path)
+        project_fixture(tmp_path)
         path = package_fixture(tmp_path / "fixture.nupkg")
         with zipfile.ZipFile(path) as archive:
             contents = {name: archive.read(name) for name in archive.namelist()}
@@ -107,44 +141,55 @@ class TestNugetInputs:
         with zipfile.ZipFile(path, "w") as archive:
             for name, content in contents.items(): archive.writestr(name, content)
         with pytest.raises(guard.Error, match="expected frameworks"):
-            guard.verify_nuget(path, "Migration-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+            guard.verify_nuget(path, "PPDS.Migration", VERSION, tmp_path, SHA, inspect=fake_inspect)
 
     def test_symbols_still_require_correct_package_identity(self, tmp_path):
-        graph = fixture_graph(tmp_path)
+        project_fixture(tmp_path)
         path = package_fixture(tmp_path / "fixture.snupkg")
-        guard.verify_nuget(path, "Migration-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+        guard.verify_nuget(path, "PPDS.Migration", VERSION, tmp_path, SHA, inspect=fake_inspect)
         with pytest.raises(guard.Error, match="ID/version"):
-            guard.verify_nuget(path, "Dataverse-v1.4.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+            guard.verify_nuget(path, "PPDS.Dataverse", VERSION, tmp_path, SHA, inspect=fake_inspect)
 
     def test_duplicate_archive_paths_are_rejected(self, tmp_path):
-        graph = fixture_graph(tmp_path)
+        project_fixture(tmp_path)
         path = package_fixture(tmp_path / "fixture.nupkg")
         with zipfile.ZipFile(path, "a") as archive:
             archive.writestr("LIB/net8.0/PPDS.Migration.dll", b"replacement")
         with pytest.raises(guard.Error, match="duplicate archive"):
-            guard.verify_nuget(path, "Migration-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+            guard.verify_nuget(path, "PPDS.Migration", VERSION, tmp_path, SHA, inspect=fake_inspect)
 
-    @pytest.mark.parametrize("tags", [
-        ["Cli-v1.5.0", "Migration-v1.1.0"],
-        ["Cli-v1.5.0", "Migration-v1.1.0", "Dataverse-v1.4.0", "Dataverse-v1.4.1"],
-        ["Cli-v1.5.0", "Migration-v1.1.0", "Dataverse-v1.4.0-alpha.1"],
-        ["Cli-v1.5.0", "Migration-v1.1.0", "Dataverse-vgarbage"],
-        ["Cli-v1.5.1", "Migration-v1.1.0", "Dataverse-v1.4.0"],
-    ])
-    def test_missing_ambiguous_prerelease_or_wrong_commit_tags_fail(self, tmp_path, tags):
-        fixture_graph(tmp_path)
+    def test_the_tag_must_point_at_the_checkout(self, tmp_path):
         def runner(command, cwd=None):
-            return SHA if command[1] == "rev-parse" else "\n".join(tags)
-        with pytest.raises(guard.Error):
-            guard.tagged_graph(tmp_path, "Cli-v1.5.0", runner=runner)
+            return SHA if command[1] == "rev-parse" else "v2.0.0-rc.1\nv2.0.0"
+        assert guard.tagged_source(tmp_path, "v2.0.0", runner=runner) == SHA
+        with pytest.raises(guard.Error, match="does not point"):
+            guard.tagged_source(tmp_path, "v2.0.1", runner=runner)
 
-    def test_tagged_graph_uses_actual_project_closure(self, tmp_path):
-        fixture_graph(tmp_path)
-        def runner(command, cwd=None):
-            return SHA if command[1] == "rev-parse" else "\n".join(name[5:]+"-v"+version for name, version in VERSIONS.items())
-        sha, versions, graph = guard.tagged_graph(tmp_path, "Cli-v1.5.0", runner=runner)
-        assert sha == SHA and versions == VERSIONS
-        assert graph.surfaces["PPDS.Cli"].project_dependencies == {"PPDS.Migration"}
+    @pytest.mark.parametrize("taken", guard.public.RELEASES["v"])
+    def test_every_number_must_be_free_before_anything_is_uploaded(self, tmp_path, monkeypatch, capsys, taken):
+        for package in guard.public.RELEASES["v"]:
+            (tmp_path / f"{package}.{VERSION}.nupkg").write_bytes(b"checked elsewhere")
+        checked = []
+        monkeypatch.setattr(guard, "tagged_source", lambda root, tag: SHA)
+        monkeypatch.setattr(guard, "verify_nuget", lambda path, package, *rest: checked.append(package))
+
+        def vacant(package, version):
+            assert checked == list(guard.public.RELEASES["v"])
+            if package == taken:
+                raise guard.Error(f"NuGet version is already occupied: {package} {version}")
+        monkeypatch.setattr(guard, "nuget_vacant", vacant)
+        assert guard.main(["nuget", "--tag", "v2.0.0", "--directory", str(tmp_path)]) == 1
+        assert f"already occupied: {taken}" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("change", ["missing", "foreign"])
+    def test_the_output_has_exactly_the_packages_of_the_tag(self, tmp_path, monkeypatch, capsys, change):
+        for package in guard.public.RELEASES["v"][change == "missing":]:
+            (tmp_path / f"{package}.{VERSION}.nupkg").write_bytes(b"x")
+        if change == "foreign":
+            (tmp_path / f"PPDS.Auth.{VERSION}.nupkg").write_bytes(b"x")
+        monkeypatch.setattr(guard, "tagged_source", lambda root, tag: SHA)
+        assert guard.main(["nuget", "--tag", "v2.0.0", "--directory", str(tmp_path)]) == 1
+        assert "Unexpected package output inventory" in capsys.readouterr().err
 
 
 class TestPluginSignature:
@@ -251,19 +296,24 @@ def vsix_fixture(root, *, version="1.8.0", cli="1.5.0", source=SHA, target="linu
 
 class TestVsixInputs:
     @pytest.mark.parametrize("tags", [
-        ["Extension-v1.8.0"],
-        ["Cli-v1.5.0"],
-        ["Extension-v1.8.0", "Cli-v1.5.0", "Cli-v1.5.1"],
-        ["Extension-v1.8.0", "Cli-v1.5.1-alpha.1"],
-        ["Extension-v1.8.0", "Cli-vgarbage"],
+        ["Extension-v2.0.0"],
+        ["v2.0.0"],
+        ["Extension-v2.0.0", "v2.0.0", "v2.0.1"],
+        ["Extension-v2.0.0", "v2.0.1-rc.1"],
+        ["Extension-v2.0.0", "v2.0.0-rc.1", "v2.0.0-rc.2"],
+        ["Extension-v2.0.0", "v2garbage"],
+        ["Extension-v2.0.0", "Cli-v1.4.3"],
     ])
-    def test_cli_cotag_must_be_unique_stable_and_colocated(self, tags):
+    def test_shared_tag_must_be_unique_stable_and_on_the_same_commit(self, tags):
         with pytest.raises(guard.Error):
-            guard.resolve_cli_version(tags, "Extension-v1.8.0")
+            guard.resolve_cli_version(tags, "Extension-v2.0.0")
 
-    def test_valid_cli_cotag_and_prerelease_channel(self):
-        assert guard.resolve_cli_version(["Extension-v1.8.0", "Cli-v1.5.0"], "Extension-v1.8.0") == "1.5.0"
-        assert guard.resolve_cli_version(["Extension-v1.9.0", "Cli-v1.6.0-alpha.1"], "Extension-v1.9.0") == "1.6.0-alpha.1"
+    def test_the_extension_bundles_the_shared_version(self):
+        assert guard.resolve_cli_version(["Extension-v2.0.0", "v2.0.0", "Plugins-v3.1.1"], "Extension-v2.0.0") == "2.0.0"
+        assert guard.resolve_cli_version(["Extension-v1.9.0", "v2.0.0-rc.1"], "Extension-v1.9.0") == "2.0.0-rc.1"
+
+    def test_a_stable_tag_wins_over_its_release_candidates_on_the_same_commit(self):
+        assert guard.shared_version(["v2.0.0-rc.1", "v2.0.0-rc.2", "v2.0.0"]) == "2.0.0"
 
     def test_validated_archive_matches_source_cli_bytes(self, tmp_path):
         path = vsix_fixture(tmp_path)
@@ -310,6 +360,13 @@ class TestCliReleasePlan:
         assert guard.changelog_notes(text, "1.5.0") == "### Added\n\n- Approved.\n"
         assert guard.changelog_notes("## [1.5.0]\n- approved\n[1.5.0]: url", "1.5.0") == "- approved\n"
 
+    def test_a_release_candidate_uses_the_notes_of_its_version(self):
+        text = "## [2.0.0] - Unreleased\n\n- Everything.\n\n## [1.4.3]\n- old\n"
+        assert guard.changelog_notes(text, "2.0.0-rc.1") == "- Everything.\n"
+        assert guard.changelog_notes("## [2.0.0-rc.1]\n- candidate\n" + text, "2.0.0-rc.1") == "- candidate\n"
+        with pytest.raises(guard.Error):
+            guard.changelog_notes(text, "2.1.0-rc.1")
+
     @pytest.mark.parametrize("text", ["## [Unreleased]\n- future", "## [1.5.0]\n## [1.5.0]\n- duplicate", "## [1.5.0]\n### Added\n", "## [1.5.0-beta.1]\n- prerelease"])
     def test_missing_empty_ambiguous_or_wrong_version_notes_fail(self, text):
         with pytest.raises(guard.Error):
@@ -317,7 +374,7 @@ class TestCliReleasePlan:
 
     def test_new_release_plans_all_assets_and_pins_notes(self, tmp_path):
         cli_assets(tmp_path)
-        plan = guard.cli_release_plan([[]], "Cli-v1.5.0", SHA, "123", "- See https://github.com/"+public.REPOSITORY+"/blob/main/docs/release.md", tmp_path)
+        plan = guard.cli_release_plan([[]], "v1.5.0", SHA, "123", "- See https://github.com/"+public.REPOSITORY+"/blob/main/docs/release.md", tmp_path)
         assert plan["existing_draft"] is False
         assert len(plan["missing_assets"]) == 6
         assert "/blob/"+SHA+"/docs/" in plan["body"]
@@ -325,21 +382,21 @@ class TestCliReleasePlan:
 
     def test_owned_partial_draft_resumes_only_missing_assets(self, tmp_path):
         cli_assets(tmp_path)
-        plan = guard.cli_release_plan([[]], "Cli-v1.5.0", SHA, "123", "- approved", tmp_path)
+        plan = guard.cli_release_plan([[]], "v1.5.0", SHA, "123", "- approved", tmp_path)
         path = tmp_path / public.GITHUB_BINARY_ASSETS[0]
-        release = {"tag_name":"Cli-v1.5.0","draft":True,"prerelease":False,"target_commitish":SHA,"body":plan["body"],"assets":[{"name":path.name,"state":"uploaded","size":path.stat().st_size,"digest":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest()}]}
-        resumed = guard.cli_release_plan([[release]], "Cli-v1.5.0", SHA, "123", "- approved", tmp_path)
+        release = {"tag_name":"v1.5.0","draft":True,"prerelease":False,"target_commitish":SHA,"body":plan["body"],"assets":[{"name":path.name,"state":"uploaded","size":path.stat().st_size,"digest":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest()}]}
+        resumed = guard.cli_release_plan([[release]], "v1.5.0", SHA, "123", "- approved", tmp_path)
         assert resumed["existing_draft"] is True and len(resumed["missing_assets"]) == 5
         assert str(path) not in resumed["missing_assets"]
 
     @pytest.mark.parametrize("mutation", ["published","foreign-run","foreign-source","notes","unknown-digest","wrong-size","duplicate","unexpected","prerelease","missing-channel","string-channel"])
     def test_occupied_or_mismatched_draft_never_resumes(self, tmp_path, mutation):
         cli_assets(tmp_path)
-        plan = guard.cli_release_plan([[]], "Cli-v1.5.0", SHA, "123", "- approved", tmp_path)
+        plan = guard.cli_release_plan([[]], "v1.5.0", SHA, "123", "- approved", tmp_path)
         name = public.GITHUB_BINARY_ASSETS[0]
         data = (tmp_path/name).read_bytes()
         asset = {"name":name,"state":"uploaded","size":len(data),"digest":"sha256:"+hashlib.sha256(data).hexdigest()}
-        release = {"tag_name":"Cli-v1.5.0","draft":True,"prerelease":False,"target_commitish":SHA,"body":plan["body"],"assets":[asset]}
+        release = {"tag_name":"v1.5.0","draft":True,"prerelease":False,"target_commitish":SHA,"body":plan["body"],"assets":[asset]}
         if mutation=="published": release["draft"]=False
         elif mutation=="foreign-run": release["body"]=plan["body"].replace("run=123","run=456")
         elif mutation=="foreign-source": release["target_commitish"]="b"*40
@@ -352,46 +409,49 @@ class TestCliReleasePlan:
         elif mutation=="missing-channel": del release["prerelease"]
         elif mutation=="string-channel": release["prerelease"]="false"
         with pytest.raises(guard.Error):
-            guard.cli_release_plan([[release]], "Cli-v1.5.0", SHA, "123", "- approved", tmp_path)
+            guard.cli_release_plan([[release]], "v1.5.0", SHA, "123", "- approved", tmp_path)
 
     def test_postupload_requires_complete_reverified_draft(self, tmp_path):
         cli_assets(tmp_path)
-        plan = guard.cli_release_plan([[]], "Cli-v1.5.0", SHA, "123", "- approved", tmp_path)
-        release = {"tag_name":"Cli-v1.5.0","draft":True,"prerelease":False,"target_commitish":SHA,"body":plan["body"],"assets":[]}
+        plan = guard.cli_release_plan([[]], "v1.5.0", SHA, "123", "- approved", tmp_path)
+        release = {"tag_name":"v1.5.0","draft":True,"prerelease":False,"target_commitish":SHA,"body":plan["body"],"assets":[]}
         with pytest.raises(guard.Error, match="not complete"):
-            guard.cli_release_plan([[release]], "Cli-v1.5.0", SHA, "123", "- approved", tmp_path, require_complete=True)
+            guard.cli_release_plan([[release]], "v1.5.0", SHA, "123", "- approved", tmp_path, require_complete=True)
         for path in tmp_path.iterdir():
             release["assets"].append({"name":path.name,"state":"uploaded","size":path.stat().st_size,"digest":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest()})
-        complete = guard.cli_release_plan([[release]], "Cli-v1.5.0", SHA, "123", "- approved", tmp_path, require_complete=True)
+        complete = guard.cli_release_plan([[release]], "v1.5.0", SHA, "123", "- approved", tmp_path, require_complete=True)
         assert complete["existing_draft"] and complete["missing_assets"] == []
 
     @pytest.mark.parametrize("pages", [None, [], {}, [{}], [[None]], [[{"tag_name":None}]]])
     def test_incomplete_release_inventory_fails(self, tmp_path, pages):
         cli_assets(tmp_path)
         with pytest.raises(guard.Error):
-            guard.cli_release_plan(pages, "Cli-v1.5.0", SHA, "123", "- approved", tmp_path)
+            guard.cli_release_plan(pages, "v1.5.0", SHA, "123", "- approved", tmp_path)
 
     def test_changed_local_asset_stops_before_planning(self, tmp_path):
         cli_assets(tmp_path)
         (tmp_path/public.GITHUB_BINARY_ASSETS[0]).write_bytes(b"changed")
         with pytest.raises(guard.Error, match="checksum"):
-            guard.cli_release_plan([[]], "Cli-v1.5.0", SHA, "123", "- approved", tmp_path)
+            guard.cli_release_plan([[]], "v1.5.0", SHA, "123", "- approved", tmp_path)
 
 
 class TestPublisherOrdering:
     def workflow(self, name):
         return yaml.safe_load((ROOT/".github/workflows"/name).read_text())
 
-    def test_nuget_guards_precede_every_push_without_duplicate_bypass(self):
+    def test_nuget_guards_precede_every_push_and_only_the_reviewed_upload_may_skip(self):
         steps = self.workflow("publish-nuget.yml")["jobs"]["publish"]["steps"]
         gate = next(i for i,s in enumerate(steps) if s.get("id") == "verify-handoff")
         build = self.workflow("publish-nuget.yml")["jobs"]["build-package"]["steps"]
-        build_gate = next(i for i,s in enumerate(build) if "verify_release_inputs.py nuget" in s.get("run",""))
+        build_gate = next(i for i,s in enumerate(build) if "pack_release.sh" in s.get("run",""))
         upload = next(i for i,s in enumerate(build) if str(s.get("uses","")).startswith("actions/upload-artifact@"))
         assert build_gate < upload
         pushes = [i for i,s in enumerate(steps) if "dotnet nuget push" in s.get("run","")]
         assert pushes and all(gate < i for i in pushes)
-        assert "--skip-duplicate" not in json.dumps(steps)
+        # A re-run passes over what is public already. So the last job must compare the public packages with the built ones.
+        last = self.workflow("publish-nuget.yml")["jobs"]["verify-public-artifact"]["steps"]
+        assert all("--skip-duplicate" in steps[i]["run"] for i in pushes)
+        assert '--built "$RUNNER_TEMP/nuget-built"' in last[-1]["run"]
         assert "--no-symbols" in steps[pushes[0]]["run"]
         assert "shopt -s nullglob" in steps[pushes[1]]["run"]
 
@@ -439,7 +499,7 @@ class TestPublisherOrdering:
             calls.append(command)
             return "1.5.0+"+"b"*40
         monkeypatch.setattr(guard, "run", runner)
-        assert guard.main(["binary","--path",str(tmp_path/"ppds"),"--tag","Cli-v1.5.0","--source",SHA]) == 1
+        assert guard.main(["binary","--path",str(tmp_path/"ppds"),"--tag","v1.5.0","--source",SHA]) == 1
         assert calls == [[str((tmp_path/"ppds").resolve()),"--version"]]
         assert "STOP before publication" in capsys.readouterr().err
 

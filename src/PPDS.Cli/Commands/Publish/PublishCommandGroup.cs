@@ -66,6 +66,7 @@ public static class PublishCommandGroup
             TypeOption,
             SolutionOption,
             ProfileOption,
+            EnvironmentConfirmation.Option,
             EnvironmentOption
         };
 
@@ -168,6 +169,7 @@ public static class PublishCommandGroup
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "publish", globalOptions, cancellationToken);
 
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
 

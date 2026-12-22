@@ -67,6 +67,7 @@ public static class RegisterCommand
             authKeyOption,
             authValueOption,
             ServiceEndpointsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             ServiceEndpointsCommandGroup.EnvironmentOption
         };
 
@@ -118,6 +119,7 @@ public static class RegisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "service-endpoints.register", globalOptions, cancellationToken);
 
             var endpointService = serviceProvider.GetRequiredService<IServiceEndpointService>();
 
@@ -214,6 +216,7 @@ public static class RegisterCommand
             sasKeyNameOption,
             sasKeyOption,
             ServiceEndpointsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             ServiceEndpointsCommandGroup.EnvironmentOption
         };
 
@@ -259,6 +262,7 @@ public static class RegisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "service-endpoints.register", globalOptions, cancellationToken);
 
             var endpointService = serviceProvider.GetRequiredService<IServiceEndpointService>();
 

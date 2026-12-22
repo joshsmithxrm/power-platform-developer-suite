@@ -180,7 +180,7 @@ The saved type decides whether writes to the environment need a confirmation: Pr
 
 #### Confirming a protected environment
 
-Form, view and flow state changes and `solutions import` write to a protected environment only when you confirm its address with `--confirm-env <url>`. (`api request` and `model-driven-app` have an older option without an address, `--confirm`.) Without it nothing is written and the command exits 11. At a terminal, `solutions import` asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+Every command that writes to Dataverse, except the `data` commands, writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
 
 A build machine normally has no saved types, so a pipeline needs the option for every environment:
 
@@ -239,6 +239,8 @@ ppds data import --data data.zip --mode Upsert
 ```
 
 Import and copy refuse the whole data, before anything is written, if the target would round a decimal, floating point or currency value in it. The message names the table, column and record. For a currency column whose places come from the record's currency (`transactioncurrencyid`), the fewest decimal places of any currency count if that currency is missing from the data or from the target, if the import sets it only after the amount, or if `--skip-unresolved-lookups` may leave it out. The message says which, and what to do.
+
+Import and copy do not support elastic tables. If the schema has one, or a table that is missing in the environment, nothing is written and the message names it. Set `importMode="skip"` on the table to go on without it.
 
 The data commands that write (`load`, `update`, `delete`, `truncate`, `import` and `copy`) stop at the first error unless you add `--continue-on-error`. They exit 0 when every record was written, 1 when records failed, 12 when Dataverse did not answer for a write, and 2 when the run was cancelled or something other than a record stopped it. An archive or schema that is refused before the first write exits 3. After a 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 

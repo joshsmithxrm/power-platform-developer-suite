@@ -8,6 +8,7 @@ using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services.Plugins;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Plugins;
@@ -120,5 +121,5 @@ public class UpdateReplacesRegisterTests
     }
 
     private static Func<CancellationToken, Task<ServiceProvider>> Provider(Mock<IPluginRegistrationService> registration) =>
-        _ => Task.FromResult(new ServiceCollection().AddSingleton(registration.Object).BuildServiceProvider());
+        _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(registration.Object).BuildServiceProvider());
 }

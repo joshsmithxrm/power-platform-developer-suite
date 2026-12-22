@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -41,7 +42,7 @@ public sealed class InvocationSourceUpdateSurfaceTests
             {
                 Assert.Equal(cancellation.Token, token);
                 providerCalls++;
-                return Task.FromResult(new ServiceCollection().AddSingleton(registration.Object).BuildServiceProvider());
+                return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(registration.Object).BuildServiceProvider());
             },
             outputWriter: new JsonOutputWriter(output));
 
@@ -81,7 +82,7 @@ public sealed class InvocationSourceUpdateSurfaceTests
         var exit = await UpdateCommand.ExecuteStepUpdateAsync(
             stepId.ToString(), null, null, null, null, null, null, null, "Parent", null, null, null,
             new GlobalOptionValues { OutputFormat = OutputFormat.Json }, cancellation.Token,
-            serviceProviderFactory: _ => Task.FromResult(new ServiceCollection()
+            serviceProviderFactory: _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                 .AddSingleton(registration.Object).BuildServiceProvider()),
             outputWriter: new JsonOutputWriter(output));
 

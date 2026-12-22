@@ -55,6 +55,7 @@ var importResult = await importer.ImportAsync("data.zip");
 - Automatic dependency resolution using Tarjan's algorithm
 - Entities grouped into tiers based on lookup dependencies
 - Entities within a tier processed in parallel
+- Elastic tables are not supported: an import that has one, or a table whose type the target does not give, is refused before anything is written
 
 ### Circular Reference Handling
 - Automatic detection of circular references (e.g., Account ↔ Contact)

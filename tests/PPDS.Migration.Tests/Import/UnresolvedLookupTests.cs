@@ -13,6 +13,7 @@ using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using PPDS.Migration.Tests.Analysis;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Import;
@@ -47,6 +48,7 @@ public class UnresolvedLookupTests
     public UnresolvedLookupTests()
     {
         _pool.Setup(p => p.Statistics).Returns(new PoolStatistics());
+        _pool.AnswerTableTypes();
 
         _schemaValidator
             .Setup(v => v.LoadTargetFieldMetadataAsync(

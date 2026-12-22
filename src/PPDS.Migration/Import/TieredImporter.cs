@@ -194,6 +194,8 @@ namespace PPDS.Migration.Import
                     "Provide a user mapping file with source-to-target user ID mappings.");
             }
 
+            await ImportPlanGuard.EnsureNoElasticTablesAsync(data.Schema, _connectionPool, cancellationToken: cancellationToken).ConfigureAwait(false);
+
             var stopwatch = Stopwatch.StartNew();
             var idMappings = new IdMappingCollection();
             var entityResults = new ConcurrentBag<EntityImportResult>();
