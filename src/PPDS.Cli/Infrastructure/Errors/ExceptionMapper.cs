@@ -80,6 +80,8 @@ public static class ExceptionMapper
             PPDS.Auth.Profiles.ProfileConflictException => ExitCodes.Failure,
             PPDS.Migration.Formats.ArchiveValueFormatException => ExitCodes.InvalidArguments,
             PPDS.Migration.Formats.SchemaAttributeException => ExitCodes.InvalidArguments,
+            SchemaMismatchException => ExitCodes.InvalidArguments,
+            ImportRefusedException => ExitCodes.InvalidArguments,
             ArgumentException => ExitCodes.InvalidArguments,
             ConfigurationException => ExitCodes.InvalidArguments,
 
@@ -196,6 +198,8 @@ public static class ExceptionMapper
             // Schema exceptions
             SchemaMismatchException =>
                 (ErrorCodes.Validation.SchemaInvalid, null),
+            ImportRefusedException refused =>
+                (ErrorCodes.Validation.SchemaInvalid, refused.Reason == "SharedPluginDisable" ? "disableplugins" : null),
 
             // File system exceptions
             FileNotFoundException fileEx =>

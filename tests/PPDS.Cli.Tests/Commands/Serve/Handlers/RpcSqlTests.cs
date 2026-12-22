@@ -116,6 +116,40 @@ public sealed class RpcSqlTests : IAsyncLifetime
         });
     }
 
+    /// <summary>A joined table's column was exported as the main table's column of that name, or as empty (#2456).</summary>
+    [Theory]
+    [InlineData("csv", "name,c.name,c.jobtitle|Contoso,Anna,Buyer")]
+    [InlineData("tsv", "name\tc.name\tc.jobtitle|Contoso\tAnna\tBuyer")]
+    [InlineData("json", "[{\"name\":\"Contoso\",\"c.name\":\"Anna\",\"c.jobtitle\":\"Buyer\"}]")]
+    public async Task Export_GivesAJoinedTablesColumnItsOwnHeadingAndValue(string format, string expected)
+    {
+        _fetch.Setup(x => x.ExecuteFetchXmlAllPagesAsync("<fetch />", 100_000, It.IsAny<CancellationToken>())).ReturnsAsync(new QueryResult
+        {
+            EntityLogicalName = "account",
+            Columns =
+            [
+                new QueryColumn { LogicalName = "name" },
+                new QueryColumn { LogicalName = "name", LinkedEntityAlias = "c" },
+                new QueryColumn { LogicalName = "jobtitle", LinkedEntityAlias = "c" }
+            ],
+            Records =
+            [
+                new Dictionary<string, QueryValue>
+                {
+                    ["name"] = QueryValue.Simple("Contoso"), ["c.name"] = QueryValue.Simple("Anna"), ["c.jobtitle"] = QueryValue.Simple("Buyer")
+                }
+            ],
+            Count = 1
+        });
+
+        var export = await _handler.QueryExportAsync(new QueryExportRequest { FetchXml = "<fetch />", Format = format });
+
+        var content = format == "json"
+            ? System.Text.Json.Nodes.JsonNode.Parse(export.Content)!.ToJsonString()
+            : export.Content.TrimEnd().Replace(Environment.NewLine, "|");
+        Assert.Equal(expected, content);
+    }
+
     private void Returns(int rows, bool more) => _tds
         .Setup(x => x.ExecuteSqlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
         .ReturnsAsync(new QueryResult

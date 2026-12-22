@@ -1,0 +1,80 @@
+using System.CommandLine.Parsing;
+
+namespace PPDS.Cli.Infrastructure.InputRules;
+
+/// <summary>
+/// The commands and options that 2.0 removed or renamed, with what to use instead (#1792). A command line that still has
+/// one is refused with <see cref="Refusal"/> and nothing runs. The list in the upgrade guide
+/// (<c>website/docs/guides/upgrade-to-2.0.md</c>) is made from the same table by <see cref="ToMarkdown"/>.
+/// </summary>
+internal static class OldSpellings
+{
+    /// <summary>The guide that lists every old spelling.</summary>
+    internal const string GuideUrl = "https://joshsmithxrm.github.io/ppds-docs/docs/guides/upgrade-to-2.0";
+
+    /// <param name="Command">The command that had it, without <c>ppds</c>; empty for a top-level command.</param>
+    /// <param name="Names">The option with its aliases, or the name of the subcommand.</param>
+    /// <param name="Instead">What to use instead, in whole sentences.</param>
+    internal sealed record OldSpelling(string Command, string[] Names, string Instead)
+    {
+        public bool IsOption => Names[0].StartsWith('-');
+    }
+
+    internal static readonly IReadOnlyList<OldSpelling> All =
+    [
+        new("", ["interactive"], "The terminal UI was removed, and `ppds` alone now prints the help. Use PPDS for VS Code, or `ppds query` in a terminal."),
+        new("forms", ["reorder-fields"],
+            "Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field."),
+        new("plugins register image", ["--solution", "-s"], "Leave it out: an image is in the solution of its step."),
+        new("plugins register type", ["--solution", "-s"], "Give `--solution` to `plugins register assembly`: a plug-in type is in the solution of its assembly."),
+        new("query", ["explain"], "Dataverse runs the SQL itself, so there is no plan to show. Run it with `query sql`."),
+        new("query sql", ["--tds"], "Leave it out: SQL always runs this way."),
+        new("query sql", ["--show-fetchxml", "--explain"], "There is no replacement: SQL is not translated to FetchXML any more. Without the option, the query runs."),
+        new("query sql", ["--dry-run"],
+            "SQL only reads now. To see what a change would do without making it, use `data update --dry-run`, `data delete --dry-run` or `data load --dry-run`."),
+        new("query sql", ["--confirm"],
+            "SQL only reads now. To change records, use `data update`, `data delete` or `data load`. The first two ask before they write: " +
+            "preview with `--dry-run`, then give `--reviewed` with the code it prints, or `--force` to skip the question."),
+        new("query sql", ["--no-limit"],
+            "It only applied to SQL that changes records, and SQL only reads now. `data update` and `data delete` have no limit unless you give `--limit`."),
+        new("query sql", ["--page", "--paging-cookie"], "Page in the SQL with `ORDER BY ... OFFSET ... ROWS FETCH NEXT ... ROWS ONLY`, or use `query fetch`, which has both options."),
+        new("webresources push", ["--force"],
+            "It turned off two different checks. Use `--overwrite-conflicts` to push over changes made on the server since the last pull, and " +
+            "`--allow-other-environment` to push a folder pulled from another environment; give both only if you mean both."),
+    ];
+
+    /// <summary>The refusal for <paramref name="name"/> on the command that was typed, or null when it is not an old spelling.</summary>
+    internal static string? Refusal(CommandResult command, string name)
+    {
+        var path = CommandPath(command);
+        var old = All.FirstOrDefault(spelling => spelling.Command == path && spelling.Names.Contains(name, StringComparer.Ordinal));
+        return old is null ? null : Message(old, name);
+    }
+
+    internal static string Message(OldSpelling old, string name)
+    {
+        var where = old.IsOption
+            ? $"'{name}' is no longer an option of 'ppds {old.Command}'"
+            : $"'{$"ppds {old.Command}".TrimEnd()} {name}' is no longer a command";
+        return $"{where}. {old.Instead.Replace('`', '\'').TrimEnd('.')} (see {GuideUrl})";
+    }
+
+    /// <summary>The table of the upgrade guide.</summary>
+    internal static string ToMarkdown() => string.Join('\n',
+    [
+        "| Command | Old | What to do |",
+        "|---|---|---|",
+        .. All.Select(old => $"| `{$"ppds {old.Command}".TrimEnd()}` | {string.Join(", ", old.Names.Select(name => $"`{name}`"))} | {old.Instead} |")
+    ]);
+
+    private static string CommandPath(CommandResult command)
+    {
+        var names = new Stack<string>();
+        for (SymbolResult? result = command; result?.Parent is not null; result = result.Parent)
+        {
+            if (result is CommandResult { Command.Name: var name }) names.Push(name);
+        }
+
+        return string.Join(' ', names);
+    }
+}
