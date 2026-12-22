@@ -12,6 +12,7 @@ using PPDS.Migration.Import;
 using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
+using PPDS.Migration.Tests.Analysis;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Import;
@@ -660,6 +661,39 @@ public class UnresolvedLookupTests
         result.Success.Should().BeFalse();
         result.Errors.Should().ContainSingle(e => e.RecordId == _b).Subject.Message.Should().Contain("new_teamid");
         _deferredWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task UnattributedFailureInOneGroupOfATable_MakesTheTableUncertain()
+    {
+        // B needs A in its first write, so the table is written in two groups. The failure in the second names no row.
+        _schemaValidator
+            .Setup(v => v.LoadTargetFieldMetadataAsync(
+                It.IsAny<IEnumerable<string>>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FieldMetadataCollection(new Dictionary<string, Dictionary<string, FieldValidity>>
+            {
+                ["account"] = new() { ["parentaccountid"] = new FieldValidity(true, true) { IsSystemRequired = true } }
+            }));
+        FailEntityPhaseWriteOf(_b, withRecordId: false);
+        var data = new MigrationData
+        {
+            Schema = CyclePlanTests.Schema(CyclePlanTests.Table("account", ("parentaccountid", "lookup", "account"))),
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["account"] = new Entity[]
+                {
+                    new("account", _b) { ["parentaccountid"] = new EntityReference("account", _a) },
+                    new("account", _a) { ["name"] = "A" }
+                }
+            }
+        };
+
+        var result = await _sut.ImportAsync(data, CreateChainPlan(), new ImportOptions { RespectDisablePluginsSetting = false });
+
+        _phase1Writes.Select(row => row.Id).Should().Equal(_a);
+        var table = result.EntityResults.Should().ContainSingle().Which;
+        (table.SuccessCount, table.FailureCount, table.UnconfirmedCount).Should().Be((1, 1, 0));
+        table.OutcomeUncertain.Should().BeTrue();
     }
 
     [Theory]
