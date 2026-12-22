@@ -2508,8 +2508,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SchemaColumnType.BigInt => new BigIntAttributeMetadata(),
             SchemaColumnType.Decimal => new DecimalAttributeMetadata
             {
-                MinValue = request.MinValue.HasValue ? ToDecimalBound(request.MinValue.Value) : null,
-                MaxValue = request.MaxValue.HasValue ? ToDecimalBound(request.MaxValue.Value) : null,
+                MinValue = request.MinValue.HasValue ? (decimal)request.MinValue.Value : null,
+                MaxValue = request.MaxValue.HasValue ? (decimal)request.MaxValue.Value : null,
                 Precision = request.Precision
             },
             SchemaColumnType.Double => new DoubleAttributeMetadata
@@ -3027,8 +3027,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                 if (request.Format != null) intAttr.Format = ParseIntegerFormat(request.Format);
                 break;
             case DecimalAttributeMetadata decAttr:
-                if (request.MinValue.HasValue) decAttr.MinValue = ToDecimalBound(request.MinValue.Value);
-                if (request.MaxValue.HasValue) decAttr.MaxValue = ToDecimalBound(request.MaxValue.Value);
+                if (request.MinValue.HasValue) decAttr.MinValue = (decimal)request.MinValue.Value;
+                if (request.MaxValue.HasValue) decAttr.MaxValue = (decimal)request.MaxValue.Value;
                 if (request.Precision.HasValue) decAttr.Precision = request.Precision.Value;
                 break;
             case DoubleAttributeMetadata dblAttr:

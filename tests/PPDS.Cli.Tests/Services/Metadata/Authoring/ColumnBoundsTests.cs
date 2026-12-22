@@ -89,6 +89,7 @@ public sealed class ColumnBoundsTests
     [InlineData(SchemaColumnType.Integer, 5, 5)]
     [InlineData(SchemaColumnType.Decimal, -Billion100, Billion100)]
     [InlineData(SchemaColumnType.Decimal, 0.25, 10.9)]
+    [InlineData(SchemaColumnType.Decimal, 0.123456789012345, 1234567890.12345)]
     [InlineData(SchemaColumnType.Double, -Billion100, Billion100)]
     [InlineData(SchemaColumnType.Money, -MoneyLimit, MoneyLimit)]
     public async Task BoundsTheTypeSupports_AreSentAsGiven(SchemaColumnType type, double min, double max)
@@ -100,17 +101,6 @@ public sealed class ColumnBoundsTests
         Assert.Equal((min, max), Bounds(Assert.Single(Sent<UpdateAttributeRequest>()).Attribute));
     }
 
-    // A cast to decimal keeps 15 digits: it would send 1234567890.12346.
-    [Fact]
-    public async Task DecimalBound_IsNotRoundedToFifteenDigits()
-    {
-        await Create(SchemaColumnType.Decimal, null, 1234567890.123456);
-        await Update(SchemaColumnType.Decimal, null, 1234567890.123456);
-
-        Assert.Equal(1234567890.123456m, Assert.IsType<DecimalAttributeMetadata>(Assert.Single(Sent<CreateAttributeRequest>()).Attribute).MaxValue);
-        Assert.Equal(1234567890.123456m, Assert.IsType<DecimalAttributeMetadata>(Assert.Single(Sent<UpdateAttributeRequest>()).Attribute).MaxValue);
-    }
-
     public static TheoryData<SchemaColumnType, double?, double?, string> NotAccepted => new()
     {
         { SchemaColumnType.Integer, null, 2147483648d, "MaxValue (2147483648) is not valid for a column of type Integer. Give a whole number from -2147483648 to 2147483647." },
@@ -118,6 +108,8 @@ public sealed class ColumnBoundsTests
         { SchemaColumnType.Integer, null, 10.9, "MaxValue (10.9) is not valid for a column of type Integer. Give a whole number" },
         { SchemaColumnType.Decimal, null, Billion100 + 1, "from -100000000000 to 100000000000" },
         { SchemaColumnType.Decimal, -1e300, null, "MinValue (-1E+300)" },
+        // Dataverse stored 1234567890.12346 for this one.
+        { SchemaColumnType.Decimal, null, 1234567890.123456, "MaxValue (1234567890.123456) has more digits than Dataverse keeps" },
         { SchemaColumnType.Double, -Billion100 - 1, null, "MinValue (-100000000001)" },
         { SchemaColumnType.Money, null, MoneyLimit + 1, "from -922337203685477 to 922337203685477" },
         { SchemaColumnType.String, 1d, null, "MinValue does not apply to a column of type String" },

@@ -144,7 +144,7 @@ Task DeleteColumnAsync(DeleteColumnRequest request, IProgressReporter? reporter 
   - Integer: `MinValue`, `MaxValue`, `Format` (None, Duration, Language, Timezone)
   - Decimal/Double: `MinValue`, `MaxValue`, `Precision`
   - Money: `MinValue`, `MaxValue`, `Precision`, `ImeMode`
-  - A bound outside the range the SDK gives for the type, a fractional Integer bound, a minimum above the maximum or a bound on any other type is refused with `INVALID_CONSTRAINT` and nothing is written: on create before any read, on update once the column's type is read (#1948)
+  - A bound outside the range the SDK gives for the type, a fractional Integer bound, a Decimal bound of more than 15 digits (Dataverse rounds it), a minimum above the maximum or a bound on any other type is refused with `INVALID_CONSTRAINT` and nothing is written: on create before any read, on update once the column's type is read (#1948)
   - DateTime: `DateTimeBehavior` (UserLocal, DateOnly, TimeZoneIndependent), `Format` (DateAndTime, DateOnly)
   - Choice: `OptionSetName` (existing global) or `Options[]` (new local), `DefaultValue`
   - Choices: same as Choice (multi-select)

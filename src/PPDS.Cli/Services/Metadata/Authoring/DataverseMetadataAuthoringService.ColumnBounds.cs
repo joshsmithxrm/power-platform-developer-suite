@@ -55,13 +55,14 @@ public partial class DataverseMetadataAuthoringService
             if (given < range.Min || given > range.Max || (whole && given != Math.Truncate(given)))
                 throw InvalidBound(field,
                     $"{field} ({BoundText(given)}) is not valid for a column of type {typeName}. Give a {(whole ? "whole " : "")}number from {BoundText(range.Min)} to {BoundText(range.Max)}.");
+
+            // Dataverse keeps 15 digits of a Decimal bound, as the cast to decimal does, and rounds the rest.
+            if (columnType == SchemaColumnType.Decimal && (double)(decimal)given != given)
+                throw InvalidBound(field, $"{field} ({BoundText(given)}) has more digits than Dataverse keeps for a column of type {typeName}. Give at most 15 digits.");
         }
     }
 
     private static string BoundText(double value) => value.ToString(CultureInfo.InvariantCulture);
-
-    /// <summary>Converts through the shortest exact text: a cast to decimal keeps only 15 digits and rounds the rest.</summary>
-    private static decimal ToDecimalBound(double value) => decimal.Parse(BoundText(value), NumberStyles.Float, CultureInfo.InvariantCulture);
 
     private static MetadataValidationException InvalidBound(string field, string message)
         => new(MetadataErrorCodes.InvalidConstraint, $"{message} Nothing was changed.", field);
