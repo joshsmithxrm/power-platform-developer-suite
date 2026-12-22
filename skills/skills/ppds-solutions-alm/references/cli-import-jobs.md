@@ -1,11 +1,11 @@
-# `ppds importjobs` — command and flag reference
+# `ppds import-jobs` — command and flag reference
 
 <!-- GENERATED from `ppds ... --help` output, CLI version 1.4.2. -->
 <!-- Do not edit by hand. Regenerate: python tools/capture_cli_help.py && python tools/generate_flag_tables.py -->
 
-Captured verbatim from PPDS CLI **1.4.2**. Every flag below is real; any flag not listed here does not exist on that command.
+Captured verbatim from PPDS CLI **1.4.2**. On another version, the command's own `--help` decides.
 
-## `ppds importjobs`
+## `ppds import-jobs`
 
 ```text
 Description:
@@ -25,7 +25,7 @@ Commands:
   url <id>   Get the Maker portal URL for an import job
 ```
 
-## `ppds importjobs data`
+## `ppds import-jobs data`
 
 ```text
 Description:
@@ -49,7 +49,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds importjobs get`
+## `ppds import-jobs get`
 
 ```text
 Description:
@@ -72,7 +72,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds importjobs list`
+## `ppds import-jobs list`
 
 ```text
 Description:
@@ -94,7 +94,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds importjobs url`
+## `ppds import-jobs url`
 
 ```text
 Description:
@@ -117,7 +117,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds importjobs wait`
+## `ppds import-jobs wait`
 
 ```text
 Description:

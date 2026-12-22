@@ -401,6 +401,27 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         });
     }
 
+    // #1712: the option is a cap that refuses, not a number of records to change.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task MoreRecordsThanMaxAffected_ChangesNothing(int maxAffected)
+    {
+        var ids = Ids(3);
+        SetUpFilter(ids);
+
+        var (deleteExit, _, deleteError) = await RunDeleteAsync(ids, json: false, "--max-affected", $"{maxAffected}");
+        var (updateExit, _, updateError) = await RunUpdateAsync(json: false, CancellationToken.None, "--max-affected", $"{maxAffected}");
+
+        var refused = maxAffected < ids.Count;
+        Assert.Equal(refused ? [] : ids, _fake.DeletedIds.ToList());
+        Assert.Equal(refused ? 0 : 3, _fake.WrittenNames.Count());
+        Assert.Equal(refused ? ExitCodes.ValidationError : ExitCodes.Success, deleteExit);
+        Assert.Equal(refused ? ExitCodes.ValidationError : ExitCodes.Success, updateExit);
+        Assert.Equal(refused, deleteError.Contains("more than --max-affected 2. Nothing was deleted."));
+        Assert.Equal(refused, updateError.Contains("more than --max-affected 2. Nothing was updated."));
+    }
+
     [Fact]
     public async Task RetainedProgressWriter_AfterTeardown_CannotThrowOrChangeAnotherCapture()
     {

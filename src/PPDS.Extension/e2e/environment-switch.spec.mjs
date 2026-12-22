@@ -167,6 +167,32 @@ test('Environment Variables closes the details and the edit form', async ({ page
     });
 });
 
+test('Environment Variables keeps Sync ready when there is nothing to sync', async ({ page }) => {
+    const panel = await open(page, 'EnvironmentVariablesPanel');
+    await page.locator('#sync-btn').click();
+    await expect.poll(() => panel.state.dialogs.map(dialog => dialog.message)).toEqual(['Please select a solution before syncing deployment settings.']);
+    await expect(page.locator('#sync-btn')).toBeEnabled();
+    await expect(page.locator('#sync-btn')).toHaveText('Sync Settings');
+});
+
+for (const name of ['EnvironmentVariablesPanel', 'ConnectionReferencesPanel']) {
+    test(`${name} keeps the rows of the new environment when a sync of the previous one fails`, async ({ page }) => {
+        const panel = await open(page, name);
+        await panel.host.handleMessage({ command: 'filterBySolution', solutionId: 'solution-1' });
+        let answer;
+        panel.state.answer = dialog => dialog.kind === 'save' ? new Promise(resolve => { answer = resolve; }) : undefined;
+        const syncing = panel.host.handleMessage({ command: 'syncDeploymentSettings' });
+        await panel.switchToC();
+        await panel.failTheLoad();
+        await panel.loadsAgain();
+
+        answer('settings.json'); // The test's daemon has no answer for the sync itself, so it fails.
+        await syncing;
+        await expect(page.locator('#status-text')).toContainText('Sync of Env A failed: The test');
+        await expect(page.locator('.data-table-row')).toHaveCount(1);
+    });
+}
+
 test('Plugin Traces deletes and exports nothing of the previous environment', async ({ page }) => {
     const panel = await open(page, 'PluginTracesPanel');
     await expect(page.locator('#trace-level-indicator')).toHaveText('Exception');

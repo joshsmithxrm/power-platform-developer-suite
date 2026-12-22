@@ -44,7 +44,7 @@ namespace PPDS.Migration.Import
         }
 
         private const string NotWrittenReason =
-            "this import tried to write the referenced record and could not confirm it";
+            "the referenced record was not sent, or its write could not be confirmed";
         private const string NotStartedReason =
             "the referenced record was not sent, because the import stopped before its table";
 

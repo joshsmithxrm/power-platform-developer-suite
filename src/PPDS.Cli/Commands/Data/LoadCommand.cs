@@ -120,9 +120,9 @@ public static class LoadCommand
 
         var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
 
-        var forceOption = new Option<bool>("--force")
+        var skipUnmappedOption = new Option<bool>("--skip-unmapped")
         {
-            Description = "Force loading even when auto-mapping is incomplete (unmatched columns will be skipped)",
+            Description = "Load the file even if some columns match no column of the table, and leave those columns out",
             DefaultValueFactory = _ => false
         };
 
@@ -158,7 +158,7 @@ public static class LoadCommand
             bypassPluginsOption,
             bypassFlowsOption,
             continueOnErrorOption,
-            forceOption,
+            skipUnmappedOption,
             analyzeOption,
             DataCommandGroup.ProfileOption,
             DataCommandGroup.EnvironmentOption,
@@ -179,7 +179,7 @@ public static class LoadCommand
             var bypassPluginsValue = parseResult.GetValue(bypassPluginsOption);
             var bypassFlows = parseResult.GetValue(bypassFlowsOption);
             var continueOnError = parseResult.GetValue(continueOnErrorOption);
-            var force = parseResult.GetValue(forceOption);
+            var skipUnmapped = parseResult.GetValue(skipUnmappedOption);
             var analyze = parseResult.GetValue(analyzeOption);
             var profile = parseResult.GetValue(DataCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(DataCommandGroup.EnvironmentOption);
@@ -191,7 +191,7 @@ public static class LoadCommand
 
             return await ExecuteAsync(
                 entity, file, key, mappingFile, generateMappingFile,
-                dryRun, batchSize, bypassPlugins, bypassFlows, continueOnError, force, analyze,
+                dryRun, batchSize, bypassPlugins, bypassFlows, continueOnError, skipUnmapped, analyze,
                 profile, environment, outputFormat, verbose, debug,
                 cancellationToken, providerFactory);
         });
@@ -210,7 +210,7 @@ public static class LoadCommand
         CustomLogicBypass bypassPlugins,
         bool bypassFlows,
         bool continueOnError,
-        bool force,
+        bool skipUnmapped,
         bool analyze,
         string? profileName,
         string? environment,
@@ -290,7 +290,7 @@ public static class LoadCommand
                 BypassFlows = bypassFlows,
                 ContinueOnError = continueOnError,
                 DryRun = dryRun,
-                Force = force
+                SkipUnmapped = skipUnmapped
             };
 
             // A dry run writes nothing, so a shakedown allows it.
@@ -730,7 +730,7 @@ public static class LoadCommand
         Console.Error.WriteLine();
         Console.Error.WriteLine("Options:");
         Console.Error.WriteLine("  1. Run with --generate-mapping to create a mapping file for review");
-        Console.Error.WriteLine("  2. Run with --force to skip unmatched columns");
+        Console.Error.WriteLine("  2. Run with --skip-unmapped to leave the unmatched columns out");
     }
 
     private static void WriteJsonMappingError(MappingIncompleteException ex)
@@ -749,7 +749,7 @@ public static class LoadCommand
                     column = c.ColumnName,
                     suggestions = c.Suggestions ?? []
                 }),
-                suggestion = "Use --generate-mapping to create a mapping file, or --force to skip unmatched columns"
+                suggestion = "Use --generate-mapping to create a mapping file, or --skip-unmapped to leave the unmatched columns out"
             }
         };
 
