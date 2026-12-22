@@ -82,12 +82,12 @@ These rules are not style; agents must follow them.
 
 1. **Know your target before any mutation.** Run `ppds env who` (CLI) or
    `ppds_auth_who` (MCP) and state the environment to the user before the
-   first write of a session. Environments have a configured
-   `EnvironmentConfig.Type`: `Production`, `Sandbox`, `Development`, `Test`,
-   `Trial`, or `Unknown`. **Treat `Unknown` like
-   `Production`: get the user's approval for the exact change. Do not count on
-   PPDS to ask; not every command does.** Writes to views, forms and flows
-   refuse such an environment without `--confirm-env <url>`: add it only then.
+   first write of a session. `ppds env config <url> --show` prints its type:
+   `Production`, `Sandbox`, `Development`, `Test` or `Trial`; no `Type` line means
+   `Unknown`. **Treat `Unknown` like `Production`: get the user's approval for
+   the exact change. Do not count on PPDS to ask; not every command does.**
+   Writes to views, forms and flows refuse such an environment without
+   `--confirm-env <url>`: add it only then.
 
 2. **Multi-environment confirmation.** When a session has touched more than
    one environment, or a command carries an explicit `--environment`
@@ -98,7 +98,8 @@ These rules are not style; agents must follow them.
    `--dry-run` preview: use it, show the user the result, then execute.
    `ppds data update --dry-run`, `ppds plugins deploy --dry-run`,
    `ppds plugin-traces delete --dry-run`, and friends. Only add `--confirm` /
-   `--force` after a human has seen the preview. Where no `--dry-run` exists —
+   `--force` after the user has seen the preview and approved it. A "go ahead"
+   given before the preview is not that approval. Where no `--dry-run` exists —
    notably `ppds data import`, `ppds data copy`, `ppds solutions import` —
    import into a sandbox first and lean on the rule 1–2 confirmation gates; for
    data moves, `ppds data analyze --schema <schema.xml>` previews dependencies.
@@ -116,9 +117,8 @@ These rules are not style; agents must follow them.
 
 - **stdout is data, stderr is status.** Pipe-safe by design. Parse stdout;
   show stderr to humans.
-- Machine-readable: `--output-format Json` on commands that return data, spelled
-  out (`-f` can be `--file`). It changes only the output: the command still
-  writes its files and still asks before it deletes.
+- Machine-readable: `--output-format Json`, spelled out (`-f` can be `--file`).
+  It changes only the output: a command still writes its files and still asks.
 - Quiet/verbose: `-q` warnings+errors only; `-v` debug; `--debug` trace.
 - Non-zero exits carry a structured JSON error envelope on stderr with an
   `error.code` like `Connection.Throttled`. Exit codes 0–12 and per-code

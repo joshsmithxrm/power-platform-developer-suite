@@ -47,7 +47,8 @@ Import facts worth knowing (all real flags, see reference):
   and `--bypass-flows` — for clean reference-data loads; leave off otherwise.
 - `--skip-unresolved-lookups` leaves out optional lookups it cannot resolve and
   reports each one. `--resolve-lookups` has no effect.
-- `--skip-missing-columns`, `--strip-owner-fields`, `--impersonate-owners` (needs `--user-mapping`).
+- `--skip-missing-columns`, `--strip-owner-fields`, `--impersonate-owners`
+  (needs `--user-mapping`).
 - `--continue-on-error` + `--error-report <path>` stream per-record failures
   to `.errors.jsonl` — exit code 1 means partial success; report "X of Y". Give
   each run a new path: existing reports are never overwritten.

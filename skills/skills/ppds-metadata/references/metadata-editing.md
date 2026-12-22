@@ -20,11 +20,11 @@ ppds views get --entity account --view <view-id> --unpublished --profile <profil
 ```
 
 In an environment whose type is Production or not configured, `ppds views` and
-`ppds forms` refuse to write without `--confirm-env <environment-url>`. Add it only after the user has approved the
-change for that environment.
+`ppds forms` refuse to write without `--confirm-env <environment-url>`. Add it
+only after the user has approved the change for that environment.
 
-Save the original draft before mutation. Adding a direct column synchronizes its layout cell and FetchXML projection, repairing a
-missing projection when needed. Related cells use `alias.attribute`:
+Save the original draft before mutation. Adding a direct column
+synchronizes its layout cell and FetchXML projection, repairing a missing projection when needed. Related cells use `alias.attribute`:
 
 ```text
 ppds views add-column --entity account --view <view-id> --via-relationship parentaccountid --column name --profile <profile> --environment <environment-url>
