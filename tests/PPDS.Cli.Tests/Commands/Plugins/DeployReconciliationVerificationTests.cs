@@ -98,7 +98,7 @@ public sealed class DeployReconciliationVerificationTests
     {
         using var fixture = new CommandFixture("1.0");
         fixture.StoredStep.Description = "legacy-preserved-description";
-        fixture.StoredStep.CanBeBypassed = false;
+        fixture.StoredStep.CanBeBypassed = true;
 
         var (exit, error) = await fixture.RunTextAsync();
         Assert.Equal(0, exit);
@@ -451,7 +451,7 @@ public sealed class DeployReconciliationVerificationTests
         {
             Id = Guid.NewGuid(), Name = "Update account", Message = "Update", PrimaryEntity = "account",
             Stage = "PostOperation", Mode = "Synchronous", ExecutionOrder = 1, IsEnabled = true,
-            Deployment = "ServerOnly", InvocationSource = "Parent", CanBeBypassed = true,
+            Deployment = "ServerOnly", InvocationSource = "Parent", CanBeBypassed = false,
             CanUseReadOnlyConnection = false
         };
 

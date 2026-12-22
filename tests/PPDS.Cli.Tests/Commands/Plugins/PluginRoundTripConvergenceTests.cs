@@ -267,7 +267,7 @@ public sealed class PluginRoundTripConvergenceTests
             "description" => new("description", false, "description", "step description", null, () => JsonValue.Create("step description")!),
             "runAsUser" => new("runAsUser", false, "impersonatinguserid", userId, null, () => JsonValue.Create(userId.ToString("D"))!),
             "asyncAutoDelete" => new("asyncAutoDelete", false, "asyncautodelete", true, false, () => JsonValue.Create(true)!),
-            "canBeBypassed" => new("canBeBypassed", false, "canbebypassed", false, true, () => JsonValue.Create(false)!),
+            "canBeBypassed" => new("canBeBypassed", false, "canbebypassed", true, false, () => JsonValue.Create(true)!),
             "canUseReadOnlyConnection" => new("canUseReadOnlyConnection", false, "canusereadonlyconnection", true, false, () => JsonValue.Create(true)!),
             "imageAttributes" => new("attributes", true, "attributes", "name", null, () => JsonValue.Create("name")!),
             "imageDescription" => new("description", true, "description", "image description", null, () => JsonValue.Create("image description")!),
@@ -472,7 +472,7 @@ public sealed class PluginRoundTripConvergenceTests
                 ["sdkmessagefilterid"] = new EntityReference("sdkmessagefilter", _filterId),
                 ["stage"] = new OptionSetValue(40), ["mode"] = new OptionSetValue(1), ["rank"] = 1,
                 ["statecode"] = new OptionSetValue(0), ["supporteddeployment"] = new OptionSetValue(0),
-                ["invocationsource"] = new OptionSetValue(0), ["asyncautodelete"] = false, ["canbebypassed"] = true,
+                ["invocationsource"] = new OptionSetValue(0), ["asyncautodelete"] = false, ["canbebypassed"] = false,
                 ["canusereadonlyconnection"] = false, ["ishidden"] = new BooleanManagedProperty(false), ["ismanaged"] = false,
                 ["iscustomizable"] = new BooleanManagedProperty(true)
             };

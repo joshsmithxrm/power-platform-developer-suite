@@ -57,6 +57,11 @@ Such a pipeline now gets a 2.0 file each time. Its next `ppds plugins deploy` **
 
 Secure configuration that the file leaves out stays as it is in both versions.
 
+Two settings need attention under 2.0:
+
+- **`canUseReadOnlyConnection`** cannot change after a step is created. If it is on in Dataverse and the file leaves it out, the deploy is refused and nothing is written. Put `"canUseReadOnlyConnection": true` on the step.
+- **`canBeBypassed`** is set to false when the file leaves it out, as Dataverse does for a new step. Prerelease versions of the CLI set it to true. If you already have a 2.0 file and want true, put `"canBeBypassed": true` on the step.
+
 **To keep the old behaviour,** add the option to the command that creates the file:
 
 ```bash

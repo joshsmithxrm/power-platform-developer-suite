@@ -25,9 +25,9 @@ The plugin repair is separate from NuGet trusted-publishing adoption.
 | System selector | Documentation advertised a registration shorthand not implemented at R | CallingUser and explicit valid users remain registration choices | Runtime CreateOrganizationService(null) SYSTEM behavior is separate plug-in code |
 | Publisher/version train | Initial candidate also bundled OIDC and replacement library notes | Keep that reviewed source/evidence separate | No trust activation, token exchange, release tags or version publication here |
 
-Defaults are PPDS contract defaults, not inferred platform defaults. In particular
-canBeBypassed=true is deliberate; read-only and applicable async auto-delete default
-false. All-attributes images and cleared filtering can broaden workload. Review the
+Defaults are PPDS contract defaults, not inferred platform defaults. canBeBypassed,
+read-only and applicable async auto-delete default false. For canBeBypassed that is
+also what Dataverse stores on a new step (#1666). All-attributes images and cleared filtering can broaden workload. Review the
 versioned plan before execution. The comparison does not cover assembly/package
 bytes, solution membership, Custom APIs or unrelated environment state.
 
