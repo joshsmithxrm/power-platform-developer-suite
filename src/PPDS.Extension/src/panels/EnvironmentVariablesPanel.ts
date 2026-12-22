@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { CancellationTokenSource } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
 import type { SyncStatisticsDto } from '../types.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
@@ -265,13 +266,19 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
     }
 
     private async saveEnvironmentVariable(schemaName: string, value: string): Promise<void> {
+        const target = this.writeTarget();
         try {
-            const result = await this.daemon.environmentVariablesSet(schemaName, value, this.environmentUrl, this.profileName);
-            this.postMessage({ command: 'variableSaved', schemaName, success: result.success });
+            const result = await sendWrite(target, `Change the value of ${schemaName}?`, 'Change',
+                confirm => this.daemon.environmentVariablesSet(schemaName, value, target.environmentUrl, target.profileName, confirm));
+            if (result === 'cancelled') return; // The edit dialog stays open with the new value.
+            if (!result.success) throw new Error('it was not found. It may have been deleted.');
+            if (this.movedFrom(target, `Saved ${schemaName}`)) return;
+            this.postMessage({ command: 'variableSaved', schemaName });
             await this.loadEnvironmentVariables();
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to save variable: ${msg}` });
+            const msg = describeWriteError(error);
+            if (this.movedFrom(target, `Failed to save ${schemaName}: ${msg}`, true)) return;
+            this.postMessage({ command: 'variableNotSaved', schemaName, message: `Failed to save ${schemaName}: ${msg}` });
         }
     }
 

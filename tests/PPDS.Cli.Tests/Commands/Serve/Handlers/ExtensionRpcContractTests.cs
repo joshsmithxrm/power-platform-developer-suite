@@ -309,7 +309,7 @@ public class ExtensionRpcContractTests
             IServiceEndpointService? endpoints)
         {
             _path = path;
-            _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _auth = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             var customApis = new Mock<ICustomApiService>();
             customApis.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
             var dataProviders = new Mock<IDataProviderService>();

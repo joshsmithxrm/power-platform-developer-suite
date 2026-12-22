@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.CommandLine;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -182,7 +183,7 @@ public sealed class ImagePruningSafetyTests
             var path = Path.Combine(directory, "registrations.json");
             File.WriteAllText(path, JsonSerializer.Serialize(new PluginRegistrationConfig { Version = "2.0", Assemblies = [f.Config] }));
             using var output = new StringWriter();
-            var command = CleanCommand.Create(_ => Task.FromResult(new ServiceCollection().AddSingleton(f.Service.Object).BuildServiceProvider()),
+            var command = CleanCommand.Create(_ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(f.Service.Object).BuildServiceProvider()),
                 outputWriter: new JsonOutputWriter(output));
             var arguments = new List<string> { "--config", path, "--output-format", "json" };
             if (dryRun) arguments.Add("--dry-run");
@@ -215,7 +216,7 @@ public sealed class ImagePruningSafetyTests
         {
             var path = Path.Combine(directory, "registrations.json");
             File.WriteAllText(path, JsonSerializer.Serialize(new PluginRegistrationConfig { Version = "2.0", Assemblies = [f.Config] }));
-            var command = CleanCommand.Create(_ => Task.FromResult(new ServiceCollection().AddSingleton(f.Service.Object)
+            var command = CleanCommand.Create(_ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(f.Service.Object)
                 .AddSingleton(new PPDS.Cli.Infrastructure.ResolvedConnectionInfo
                 {
                     Profile = new PPDS.Auth.Profiles.AuthProfile { Name = "offline-fixture" }, EnvironmentUrl = "https://fixture.example.test"
@@ -344,7 +345,7 @@ public sealed class ImagePruningSafetyTests
                 Version = version, Assemblies = [f.Config, .. absentConfigs]
             }));
             using var output = new StringWriter();
-            var command = CleanCommand.Create(_ => Task.FromResult(new ServiceCollection().AddSingleton(f.Service.Object).BuildServiceProvider()),
+            var command = CleanCommand.Create(_ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(f.Service.Object).BuildServiceProvider()),
                 outputWriter: new JsonOutputWriter(output));
             var arguments = new List<string> { "--config", configPath, "--output-format", "json" };
             if (dryRun) arguments.Add("--dry-run");

@@ -103,7 +103,7 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
         service.Setup(s => s.UpdateTableAsync(It.IsAny<UpdateTableRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
         service.Setup(s => s.UpdateColumnAsync(It.IsAny<UpdateColumnRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
 
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(service.Object)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());
@@ -131,7 +131,7 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
         private RpcFixture(string path, ProfileStore store, IMetadataAuthoringService authoring)
         {
             _path = path;
-            _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _auth = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             _services = new ServiceCollection().AddSingleton(authoring).BuildServiceProvider();
             var daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
             daemon.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<PPDS.Auth.Profiles.AuthProfile>(), Url,

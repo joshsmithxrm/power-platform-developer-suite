@@ -13,6 +13,7 @@ Will be the first published 3.1.x version. 3.1.0 was tagged but never published 
 
 ### Changed
 
+- `PluginStepAttribute.CanBeBypassed` is false when you leave it out, as Dataverse stores it on a new step (#1666). It was true, and the documentation wrongly called that the Dataverse default. PPDS registers the value only when the attribute sets it, so a step that sets it is registered as before.
 - Every build, including one from a clone of the repository, is now fully signed with the strong-name key, which is committed on purpose; `docs/maintainers/RELEASE.md` explains why it is public and why it never changes. Attributes, enums and the net462 target are unchanged. The strong-name identity (`0b0809faff135778`) stays the same and is verified on the package before publication. Plugin deployment, diff and image-update fixes in this release are CLI changes.
 - The package is now built from a committed NuGet lock file (`packages.lock.json`), restored in locked mode in CI, so a build tool version cannot change between a reviewed build and the release build (#1669). Consumers see no change: attributes, enums, the net462 target and the package's dependencies are the same.
 

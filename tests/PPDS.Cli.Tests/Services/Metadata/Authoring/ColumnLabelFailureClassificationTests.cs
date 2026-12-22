@@ -63,7 +63,8 @@ public sealed class ColumnLabelFailureClassificationTests(ITestOutputHelper outp
             // testing classification, so fixture/setup errors cannot be a valid BEFORE.
             Assert.Equal(expectedOperations, h.Requests.Select(request => request.RequestName));
             Assert.Same(raw, error.InnerException);
-            Assert.Equal(operation == "PublishXml" ? 1 : 0, h.CacheInvalidations);
+            // An update that timed out may have been applied (#2047).
+            Assert.Equal(operation == "PublishXml" || (operation == "UpdateAttribute" && failure == "timeout") ? 1 : 0, h.CacheInvalidations);
             publicErrorJson = JsonSerializer.Serialize(ExceptionMapper.Map(error));
             Assert.DoesNotContain(SecretMarker, error.Message, StringComparison.Ordinal);
             Assert.DoesNotContain(SecretMarker, error.UserMessage, StringComparison.Ordinal);

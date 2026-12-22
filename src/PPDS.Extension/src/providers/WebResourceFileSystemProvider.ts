@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { sendWrite } from '../utils/confirmedWrite.js';
 
 import { captureSavingDocument, reloadServerVersion, RevertCandidates } from './webResourceReload.js';
 import {
@@ -603,11 +604,16 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     ): Promise<void> {
         let result: unknown;
         try {
-            result = await this.daemon.webResourcesUpdate(parsed.webResourceId, textContent, target.url, target.profileName);
+            result = await sendWrite(
+                { environmentUrl: target.url, profileName: target.profileName, environmentName: new URL(target.url).host },
+                `Save ${parsed.filename}?`, 'Save',
+                confirm => this.daemon.webResourcesUpdate(parsed.webResourceId, textContent, target.url, target.profileName, confirm),
+            );
         } catch (error) {
             // The request may have reached the server before it failed.
             throw this.unconfirmedWrite(key, content, parsed.filename, error);
         }
+        if (result === 'cancelled') throw cancelledError(parsed.filename);
 
         const status = classifyUpdate(result);
         if (status === 'rejected') {

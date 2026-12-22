@@ -115,7 +115,8 @@ internal static class PluginRegistrationNormalizer
         AddText(fields, config, intent, "description", config.Description);
         if (Manage(config, intent, "runAsUser", config.RunAsUser))
             fields["runAsUser"] = NormalizeRunAsUser(config.ResetFields.Contains("runAsUser") ? null : config.RunAsUser);
-        AddBoolean(fields, config, intent, "canBeBypassed", config.CanBeBypassed, true);
+        // As Dataverse stores it on a new step, and as version 1.0 leaves it (observed in a live environment, #1666).
+        AddBoolean(fields, config, intent, "canBeBypassed", config.CanBeBypassed, false);
         AddBoolean(fields, config, intent, "canUseReadOnlyConnection", config.CanUseReadOnlyConnection, false);
         AddBoolean(fields, config, intent, "asyncAutoDelete", config.AsyncAutoDelete, false);
         if (fields.TryGetValue("asyncAutoDelete", out var autoDelete) && fields.ContainsKey("mode") && mode != "Asynchronous")

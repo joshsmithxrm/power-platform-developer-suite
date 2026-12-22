@@ -45,6 +45,7 @@ public static class PushCommand
             folderArgument,
             WebResourcesCommandGroup.ProfileOption,
             WebResourcesCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option,
             overwriteConflictsOption,
             allowOtherEnvironmentOption,
             dryRunOption,
@@ -121,6 +122,8 @@ public static class PushCommand
         try
         {
             await using var serviceProvider = await connect(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "webresources.push", globalOptions, cancellationToken);
 
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
 
@@ -144,7 +147,7 @@ public static class PushCommand
 
             if (result.Conflicts.Count > 0)
             {
-                var (summary, guidance) = DescribeConflicts(path, result.Conflicts, result.OtherEnvironment);
+                var (summary, guidance) = DescribeConflicts(result.Conflicts, result.OtherEnvironment);
                 if (globalOptions.IsJsonMode)
                 {
                     var conflictError = new StructuredError(
@@ -240,7 +243,7 @@ public static class PushCommand
     /// times are known and differ.
     /// </summary>
     internal static (string Summary, string Guidance) DescribeConflicts(
-        string path, IReadOnlyList<ConflictResource> conflicts, bool otherEnvironment)
+        IReadOnlyList<ConflictResource> conflicts, bool otherEnvironment)
     {
         var unknown = conflicts.Count(c => !c.ChangedDuringUpload && c.ServerModifiedOn is null);
         var changed = conflicts.Count(IsKnownServerChange);
@@ -263,7 +266,11 @@ public static class PushCommand
 
         if (unknown == 0)
         {
-            return (summary, $"Run 'ppds webresources pull {path}' to fetch latest changes, or use --overwrite-conflicts to push anyway.");
+            // A pull into the same folder keeps every edited file, so the next push would be refused again (#2473).
+            return (summary,
+                "To keep both changes, pull into a second, new folder ('ppds webresources pull <new-folder>', with the same filters as for this one), " +
+                "put your edits into the files there, and push that folder. " +
+                "Or use --overwrite-conflicts to push anyway: that replaces the changes on the server.");
         }
 
         var environmentNote = otherEnvironment

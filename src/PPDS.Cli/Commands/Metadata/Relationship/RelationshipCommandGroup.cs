@@ -104,6 +104,7 @@ public static class RelationshipCommandGroup
             cascadeAssignOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -172,6 +173,8 @@ public static class RelationshipCommandGroup
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.relationship.create", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -370,6 +373,7 @@ public static class RelationshipCommandGroup
             cascadeUnshareOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -437,6 +441,8 @@ public static class RelationshipCommandGroup
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.relationship.update", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -548,6 +554,7 @@ public static class RelationshipCommandGroup
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -593,6 +600,8 @@ public static class RelationshipCommandGroup
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.relationship.delete", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 

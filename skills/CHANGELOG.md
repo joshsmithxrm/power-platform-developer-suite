@@ -19,7 +19,7 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   `ppds connection-references`. The old names still work with a warning.
 - The skills describe CLI 2.0: managed imports that keep customizations,
   `import-jobs wait` failing with the import, the two options that replace
-  `webresources push --force`, `--confirm-env` for views, forms and flows, exit
+  `webresources push --force`, `--confirm-env` for every write, exit
   code 12, new error codes, and the sign-in variables for CI jobs. The generated
   flag tables still show the published 1.4.2.
 

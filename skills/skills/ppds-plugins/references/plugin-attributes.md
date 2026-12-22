@@ -49,7 +49,7 @@ Properties (verified against the released attribute source):
 | `AsyncAutoDelete` | bool | delete async job on success |
 | `Deployment` | `PluginDeployment.ServerOnly` (default) / `Offline` / `Both` | |
 | `RunAsUser` | string? | calling user by default; user GUID/email to impersonate |
-| `CanBeBypassed` | bool (default true) | participates in bypass-plugins scenarios |
+| `CanBeBypassed` | bool (default false) | participates in bypass-plugins scenarios |
 | `CanUseReadOnlyConnection` | bool | step may run on read replica |
 | `InvocationSource` | `PluginInvocationSource.Parent` (default) / `Child` | |
 | `StepId` | string? | correlates with `[PluginImage(StepId=...)]` when a class has multiple steps |

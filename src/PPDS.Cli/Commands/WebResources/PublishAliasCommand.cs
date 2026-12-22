@@ -28,7 +28,8 @@ public static class PublishAliasCommand
             namesArgument,
             solutionOption,
             WebResourcesCommandGroup.ProfileOption,
-            WebResourcesCommandGroup.EnvironmentOption
+            WebResourcesCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);

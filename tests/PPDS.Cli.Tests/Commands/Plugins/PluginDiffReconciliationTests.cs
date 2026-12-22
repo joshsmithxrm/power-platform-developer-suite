@@ -24,7 +24,7 @@ public sealed class PluginDiffReconciliationTests
         var env = new PluginStepInfo { Id = Guid.NewGuid(), Name = "handler", Message = "Update",
             PrimaryEntity = "account", Stage = "PostOperation", Mode = "Synchronous",
             ExecutionOrder = 1, IsEnabled = true, InvocationSource = "Parent",
-            CanBeBypassed = true, CanUseReadOnlyConnection = false };
+            CanBeBypassed = false, CanUseReadOnlyConnection = false };
         var envImage = new PluginImageInfo { Name = "before", ImageType = "PreImage",
             Attributes = "name", EntityAlias = "before", MessagePropertyName = "Target" };
         var config = new PluginAssemblyConfig { Name = "OfflineFixture",
@@ -80,7 +80,7 @@ public sealed class PluginDiffReconciliationTests
     [InlineData("description", "new description", "old description")]
     [InlineData("runAsUser", "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")]
     [InlineData("asyncAutoDelete", "true", "false")]
-    [InlineData("canBeBypassed", "false", "true")]
+    [InlineData("canBeBypassed", "true", "false")]
     [InlineData("canUseReadOnlyConnection", "true", "false")]
     [InlineData("imageType", "PostImage", "PreImage")]
     [InlineData("attributes", "telephone1", "name")]
@@ -118,7 +118,7 @@ public sealed class PluginDiffReconciliationTests
                 f.Step.AsyncAutoDelete = true;
                 f.Env.AsyncAutoDelete = false;
                 break;
-            case "canBeBypassed": f.Step.CanBeBypassed = false; break;
+            case "canBeBypassed": f.Step.CanBeBypassed = true; break;
             case "canUseReadOnlyConnection": f.Step.CanUseReadOnlyConnection = true; break;
             case "imageType": f.Image.ImageType = "1"; break;
             case "attributes": f.Image.Attributes = " TELEPHONE1,telephone1 "; break;
@@ -545,7 +545,7 @@ public sealed class PluginDiffReconciliationTests
             case "unsecureConfiguration": f.Step.UnsecureConfiguration = f.Env.Configuration = " meaningful whitespace "; break;
             case "description": f.Step.Description = f.Env.Description = "description"; break;
             case "asyncAutoDelete": f.Step.Mode = f.Env.Mode = "Asynchronous"; f.Step.AsyncAutoDelete = f.Env.AsyncAutoDelete = true; break;
-            case "canBeBypassed": f.Step.CanBeBypassed = f.Env.CanBeBypassed = false; break;
+            case "canBeBypassed": f.Step.CanBeBypassed = f.Env.CanBeBypassed = true; break;
             case "canUseReadOnlyConnection": f.Step.CanUseReadOnlyConnection = f.Env.CanUseReadOnlyConnection = true; break;
             case "imageType": f.Image.ImageType = "0"; break;
             case "attributes": f.Image.Attributes = " NAME, name "; break;
@@ -647,7 +647,7 @@ public sealed class PluginDiffReconciliationTests
             case "description": f.Step.Description = null; f.Env.Description = "old"; break;
             case "runAsUser": f.Step.RunAsUser = "CallingUser"; f.Env.ImpersonatingUserId = Guid.NewGuid(); break;
             case "asyncAutoDelete": f.Step.Mode = f.Env.Mode = "Asynchronous"; f.Step.AsyncAutoDelete = false; f.Env.AsyncAutoDelete = true; break;
-            case "canBeBypassed": f.Step.CanBeBypassed = null; f.Env.CanBeBypassed = false; break;
+            case "canBeBypassed": f.Step.CanBeBypassed = null; f.Env.CanBeBypassed = true; break;
             case "canUseReadOnlyConnection": f.Step.CanUseReadOnlyConnection = null; f.Env.CanUseReadOnlyConnection = true; break;
             case "invocationSource": f.Step.InvocationSource = "Parent"; f.Env.InvocationSource = "Child"; break;
             case "attributes": f.Image.Attributes = null; break;
@@ -685,7 +685,7 @@ public sealed class PluginDiffReconciliationTests
     public async Task UnavailableManagedField_IsIncompleteRatherThanEqualDefault()
     {
         var f = Fixture();
-        f.Step.CanBeBypassed = true;
+        f.Step.CanBeBypassed = false;
         f.Env.UnavailableProperties.Add("canBeBypassed");
         var result = await DiffCommand.ComputeDriftAsync(f.Service.Object, f.Config);
         Assert.False(result.IsComplete);
@@ -753,7 +753,7 @@ public sealed class PluginDiffReconciliationTests
         f.Env.Configuration = "PRIVATE-STORED-CONFIG";
         f.Env.Description = "stored description";
         f.Env.ImpersonatingUserId = Guid.Parse("33333333-3333-3333-3333-333333333333");
-        f.Env.CanBeBypassed = false;
+        f.Env.CanBeBypassed = true;
         f.Env.CanUseReadOnlyConnection = true;
         f.EnvImage.Description = "stored image description";
         var input = JsonSerializer.Serialize(new PluginRegistrationConfig { Assemblies = [f.Config] });
@@ -771,7 +771,7 @@ public sealed class PluginDiffReconciliationTests
             Assert.Contains((step, "unsecureConfiguration", "(redacted)", "(redacted)"), preserved);
             Assert.Contains((step, "description", "stored description", "(none)"), preserved);
             Assert.Contains((step, "runAsUser", "33333333-3333-3333-3333-333333333333", "CallingUser"), preserved);
-            Assert.Contains((step, "canBeBypassed", "false", "true"), preserved);
+            Assert.Contains((step, "canBeBypassed", "true", "false"), preserved);
             Assert.Contains((step, "canUseReadOnlyConnection", "true", "false"), preserved);
             Assert.Contains((step + "/image:before", "description", "stored image description", "(none)"), preserved);
             Assert.Equal(6, preserved.Count);

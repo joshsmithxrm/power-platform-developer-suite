@@ -24,22 +24,28 @@ internal static class EnvironmentConfirmation
         => !inputRedirected && !errorRedirected
             && new[] { "CI", "TF_BUILD", "GITHUB_ACTIONS" }.All(name => string.IsNullOrEmpty(variable(name)));
 
-    /// <summary>The option every such command takes.</summary>
-    public static Option<string?> CreateOption() => new("--confirm-env")
+    /// <summary>The option every command that writes takes. <see cref="GlobalOptions.GetValues"/> reads it.</summary>
+    public static readonly Option<string?> Option = new("--confirm-env")
     {
         Description = "Confirm writing to this environment, by its full URL. Needed when it is saved as Production or has no saved type"
     };
 
     /// <summary>
-    /// Returns once the target may be written to, for the rest of this command. Call it before the first write, and before
-    /// work that is wasted when the answer is no. The output format makes no difference (#1707): the question is on
-    /// standard error.
+    /// Returns once the target may be written to, for the rest of this command. Call it right after the services are
+    /// built and before any of them is asked for: nothing has signed in then. A preview does not need it. The output
+    /// format makes no difference (#1707): the question is on standard error.
     /// </summary>
     /// <param name="services">The services of the connection that will write.</param>
     /// <param name="operation">The operation as errors name it, for example <c>solutions.import</c>.</param>
-    /// <param name="confirmed">The value of the option, or null.</param>
+    /// <param name="options">The options of the command, with the confirmed address.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="PpdsException">The environment is protected and was not confirmed, or another one was.</exception>
+    public static Task EnsureAsync(
+        IServiceProvider services, string operation, GlobalOptionValues options, CancellationToken cancellationToken)
+        => EnsureAsync(services, operation, options.ConfirmEnvironment, cancellationToken);
+
+    /// <inheritdoc cref="EnsureAsync(IServiceProvider, string, GlobalOptionValues, CancellationToken)"/>
+    /// <param name="confirmed">The confirmed address, or null.</param>
     public static async Task EnsureAsync(
         IServiceProvider services, string operation, string? confirmed, CancellationToken cancellationToken)
     {
@@ -63,5 +69,34 @@ internal static class EnvironmentConfirmation
             throw new PpdsException(EnvironmentConfirmationErrorCodes.Required, "Cancelled. Nothing was written.");
 
         await confirmation.EnsureConfirmedAsync(operation, answer, cancellationToken);
+    }
+
+    /// <summary>What a preview says about its environment, so that a person can judge where the change would go.</summary>
+    public static async Task<PreviewedEnvironment> DescribeAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var target = await services.GetRequiredService<IEnvironmentConfirmationService>().GetProtectionAsync(cancellationToken);
+        return new PreviewedEnvironment(
+            target.EnvironmentUrl, target.Type.ToString(), target.Protection.ToString(), target.NeedsConfirmation);
+    }
+}
+
+/// <summary>The environment of a preview.</summary>
+/// <param name="Url">The address the command resolved.</param>
+/// <param name="Type">The saved type; Unknown when none is saved.</param>
+/// <param name="Protection">The protection that follows from it.</param>
+/// <param name="NeedsConfirmation">Whether the run that writes needs the address confirmed.</param>
+internal sealed record PreviewedEnvironment(string Url, string Type, string Protection, bool NeedsConfirmation)
+{
+    /// <summary>Writes the environment, and what the run that writes will need, to standard error.</summary>
+    /// <param name="hasReviewCode">Whether the preview gives a review code, which confirms the environment as well.</param>
+    public void Write(bool hasReviewCode = false)
+    {
+        Console.Error.WriteLine($"Environment: {Url} (type: {Type}, protection: {Protection})");
+        if (NeedsConfirmation)
+        {
+            Console.Error.WriteLine(hasReviewCode
+                ? $"It is protected. --reviewed with the code below confirms it. Without --reviewed, add --confirm-env {Url}"
+                : $"It is protected. To write to it, add --confirm-env {Url}");
+        }
     }
 }

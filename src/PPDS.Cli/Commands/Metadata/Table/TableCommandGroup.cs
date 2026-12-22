@@ -89,7 +89,8 @@ public static class TableCommandGroup
             dryRunOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -188,7 +189,8 @@ public static class TableCommandGroup
             dryRunOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -254,7 +256,8 @@ public static class TableCommandGroup
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);

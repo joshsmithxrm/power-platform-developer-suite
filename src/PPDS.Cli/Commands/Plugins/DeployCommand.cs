@@ -38,7 +38,7 @@ public static class DeployCommand
         {
             Description = "Version 1.0/missing: delete orphaned steps. Version 2.0: delete only owned images not listed on " +
                 "configured steps; orphaned steps are kept and reported as drift (exit 1) until removed with " +
-                "'ppds plugins unregister step <step-id>' (add --force if it has images)",
+                "'ppds plugins unregister step <step-id>' (add --cascade if it has images)",
             DefaultValueFactory = _ => false
         };
 
@@ -58,6 +58,7 @@ public static class DeployCommand
         {
             configOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption,
             PluginsCommandGroup.SolutionOption,
             cleanOption,
@@ -146,6 +147,8 @@ public static class DeployCommand
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.deploy", globalOptions, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
@@ -488,6 +491,8 @@ public static class DeployCommand
         var calls = new PluginMutationJournal("call");
         var solution = solutionOverride ?? assemblyConfig.Solution;
         // Keep earlier per-step diagnostics even if a later operation also fails.
+        // What is being written, to name it when Dataverse refuses it.
+        string? writing = null;
         var stepErrors = new List<string>();
         var legacyInputs = new List<LegacyPreservationInput>();
 
@@ -693,6 +698,7 @@ public static class DeployCommand
             foreach (var typeConfig in assemblyConfig.Types)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                writing = $"Type '{typeConfig.TypeName}'";
 
                 // Upsert plugin type
                 Guid typeId;
@@ -723,6 +729,7 @@ public static class DeployCommand
                     // matched row, so a renamed environment step converges back to the configured name.
                     stepConfig.Name ??= PluginStepMatcher.ResolveConfigName(typeConfig, stepConfig);
                     var stepName = stepConfig.Name;
+                    writing = $"Step '{stepName}'";
 
                     // Lookup message and filter
                     cancellationToken.ThrowIfCancellationRequested();
@@ -810,6 +817,7 @@ public static class DeployCommand
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var imageIsNew = !existingImageNames.Contains(imageConfig.Name);
+                        writing = $"Image '{imageConfig.Name}' of step '{stepName}'";
 
                         if (dryRun)
                         {
@@ -834,6 +842,8 @@ public static class DeployCommand
                 }
             }
 
+            writing = null;
+
             // Handle orphan cleanup if requested. Orphans are the environment steps the matcher could
             // not pair to any configured step; delete exactly those rows by GUID. When a step failed, delete
             // none: the orphan can be the live step that the failed one was meant to replace.
@@ -848,6 +858,7 @@ public static class DeployCommand
 
                     foreach (var orphanStep in orphanedSteps)
                     {
+                        writing = $"Step '{orphanStep.Name}' was not deleted";
                         if (dryRun)
                         {
                             if (!globalOptions.IsJsonMode)
@@ -880,7 +891,7 @@ public static class DeployCommand
                         orphanedSteps.Select(o => reconcile ? $"{o.Name} ({o.Stage}, {o.Mode}; id {o.Id:D})" : $"{o.Name} ({o.Stage}, {o.Mode})"));
                     var guidance = reconcile
                         ? "Version 2 --clean removes owned images only; it never deletes steps. Remove each orphaned step separately with " +
-                          "'ppds plugins unregister step <step-id>' (add --force if the step has images). Until they are removed, " +
+                          "'ppds plugins unregister step <step-id>' (add --cascade if the step has images). Until they are removed, " +
                           "version 2.0 deploy verification reports drift and exits 1."
                         : clean ? "--clean deleted no steps because a step failed. Correct it, then run the deployment again."
                         : "Re-run with --clean to remove them.";
@@ -894,6 +905,8 @@ public static class DeployCommand
                         Console.Error.WriteLine($"  [!] Warning: {warning}");
                 }
             }
+
+            writing = null;
 
             // Per-step configuration errors fail the assembly (and the command exit code) even though
             // the remaining steps were still deployed.
@@ -924,13 +937,21 @@ public static class DeployCommand
         {
             if (PluginImagePruningService.InterruptedResult(ex) is { } cleanup) AttachImageCleanup(result, cleanup);
             RetainFailedOutcomes(result, calls, ex);
-            var failure = ex is PpdsException known ? known.UserMessage : "Plugin deployment operation failed; see retained acknowledged and unknown effects.";
+            // Only Dataverse's own answer goes into the message; an unexpected error's text can hold anything.
+            var refusal = DataverseRefusal.Find(ex);
+            var failure = ex is PpdsException known ? DataverseRefusal.Message(known)
+                : refusal is not null ? $"{(writing is null ? "" : $"{writing}: ")}{DataverseRefusal.Reason(refusal)}"
+                : "Plugin deployment operation failed; see retained acknowledged and unknown effects.";
             result.Error = string.Join("; ", stepErrors.Append(failure));
             if (ex is PpdsException ppdsException)
             {
                 result.ErrorCode = ppdsException.ErrorCode;
                 if (ppdsException.Context?.TryGetValue("recoveryGuidance", out var recovery) == true)
                     result.RecoveryGuidance = recovery?.ToString();
+            }
+            else if (refusal is not null)
+            {
+                result.ErrorCode = DataverseRefusal.Code(refusal);
             }
 
             if (!globalOptions.IsJsonMode)

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -29,6 +30,7 @@ namespace PPDS.Cli.Tests.Commands.Data;
 public sealed class LoadNotAttemptedOutputTests : IDisposable
 {
     private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
+    private EnvironmentType? _type = EnvironmentType.Development;
     private readonly string _csvPath = Path.Combine(Path.GetTempPath(), $"ppds-load-noanswer-{Guid.NewGuid():N}.csv");
 
     public LoadNotAttemptedOutputTests() =>
@@ -53,6 +55,36 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         Assert.NotEqual(ExitCodes.Success, exit);
         Assert.Contains("'data.load' refused: shakedown session is active", stdout + stderr);
         Assert.Empty(fake.DescribeWriteRequests());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AProtectedEnvironment_NeedsItsAddress_AndADryRunSaysSo(bool json)
+    {
+        _type = null;
+        var fake = Fake(1);
+
+        var (preview, previewOut, previewError) = await RunAsync(fake, 1, json, CancellationToken.None, "--dry-run");
+        var (refused, refusedOut, refusedError) = await RunAsync(fake, 1, json, CancellationToken.None);
+
+        Assert.Equal(ExitCodes.Success, preview);
+        if (json)
+        {
+            using var output = JsonDocument.Parse(previewOut);
+            Assert.True(output.RootElement.GetProperty("environment").GetProperty("needsConfirmation").GetBoolean());
+        }
+        else
+        {
+            Assert.Contains($"add --confirm-env {TestEnvironmentConfirmation.Url}", previewError);
+        }
+
+        Assert.Equal(ExitCodes.ConfirmationRequired, refused);
+        Assert.Contains($"--confirm-env {TestEnvironmentConfirmation.Url}", refusedOut + refusedError);
+        Assert.Empty(fake.DescribeWriteRequests());
+
+        await RunAsync(fake, 1, json, CancellationToken.None, "--confirm-env", TestEnvironmentConfirmation.Url);
+        Assert.NotEmpty(fake.DescribeWriteRequests());
     }
 
     [Theory]
@@ -230,6 +262,41 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         Assert.DoesNotContain("refused as a whole", stderr);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALoadThatLosesItsSignIn_SaysWhatItWrote(bool json)
+    {
+        var fake = Fake(1);
+        var upserts = 0;
+        fake.BeforeAnswer = (request, _) => request is UpsertMultipleRequest && ++upserts > 1
+            ? throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.")
+            : Task.CompletedTask;
+
+        var (exit, stdout, stderr) = await RunAsync(fake, 1, json, CancellationToken.None, "--continue-on-error");
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.DoesNotContain("AADSTS", stdout + stderr);
+        if (json)
+        {
+            using var output = JsonDocument.Parse(stdout);
+            var root = output.RootElement;
+            Assert.False(root.GetProperty("success").GetBoolean());
+            Assert.Equal(2, root.GetProperty("successCount").GetInt32());
+            Assert.Equal(0, root.GetProperty("failureCount").GetInt32());
+            Assert.Equal(0, root.GetProperty("unconfirmedCount").GetInt32());
+            Assert.Equal(2, root.GetProperty("notAttemptedCount").GetInt32());
+            Assert.Contains("could not be renewed", root.GetProperty("error").GetProperty("message").GetString());
+        }
+        else
+        {
+            Assert.Empty(stdout);
+            Assert.Contains("could not be renewed", stderr);
+            Assert.Contains("Successful: 2", stderr);
+            Assert.Contains("Not attempted: 2", stderr);
+        }
+    }
+
     private static FakeBulkDataverse Fake(int parallelism, string? tableType = null)
     {
         var fake = new FakeBulkDataverse(parallelism);
@@ -265,7 +332,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         FakeBulkDataverse fake, int parallelism, bool json, CancellationToken cancellationToken, params string[] options)
     {
         Task<ServiceProvider> Provider(string? profile, string? environment, CancellationToken ct) =>
-            Task.FromResult(new ServiceCollection()
+            Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation(_type)
                 .AddSingleton(fake.Pool.Object)
                 .AddSingleton(_shakedown)
                 .AddSingleton<IBulkOperationExecutor>(fake.CreateExecutor(maxParallelBatches: parallelism))

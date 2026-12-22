@@ -20,13 +20,11 @@ namespace PPDS.Cli.Services.ModelDrivenApps;
 /// </summary>
 public sealed class ModelDrivenAppService : IModelDrivenAppService
 {
-    private readonly IShakedownGuard _shakedown;
     private readonly IDataverseConnectionPool _pool;
     private readonly ICachedMetadataProvider _metadata;
     private readonly SitemapXmlValidator _validator;
     private readonly ILogger<ModelDrivenAppService> _logger;
-    private readonly IEnvironmentConfigService _envConfig;
-    private readonly ResolvedConnectionInfo _connectionInfo;
+    private readonly IEnvironmentConfirmationService _confirmation;
 
     private const int ComponentTypeEntity = 1;
     private const int ComponentTypeView = 26;
@@ -42,41 +40,24 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
     /// Initializes a new instance of the <see cref="ModelDrivenAppService"/> class.
     /// </summary>
     public ModelDrivenAppService(
-        IShakedownGuard shakedown,
         IDataverseConnectionPool pool,
         ICachedMetadataProvider metadata,
         SitemapXmlValidator validator,
         ILogger<ModelDrivenAppService> logger,
-        IEnvironmentConfigService envConfig,
-        ResolvedConnectionInfo connectionInfo)
+        IEnvironmentConfirmationService confirmation)
     {
-        _shakedown = shakedown ?? throw new ArgumentNullException(nameof(shakedown));
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
         _validator = validator ?? throw new ArgumentNullException(nameof(validator));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _envConfig = envConfig ?? throw new ArgumentNullException(nameof(envConfig));
-        _connectionInfo = connectionInfo ?? throw new ArgumentNullException(nameof(connectionInfo));
+        _confirmation = confirmation ?? throw new ArgumentNullException(nameof(confirmation));
     }
 
     // ── Production write protection (issue #1195) ───────────────────────────────
 
-    /// <summary>
-    /// Mirrors the <c>ppds api request</c> guard for SDK-based writes: blocks a mutating operation on a
-    /// Production-flagged environment unless the caller passed --confirm. Protection-level resolution is
-    /// shared with the api-request path via <see cref="WriteProtectionResolver"/> (no divergent copy).
-    /// </summary>
-    private async Task EnsureWriteAllowedAsync(bool confirm, CancellationToken ct)
-    {
-        _shakedown.EnsureCanMutate("modeldrivenapps.modify");
-        var config = await _envConfig.GetConfigAsync(_connectionInfo.EnvironmentUrl, ct);
-        if (WebApiWriteGuard.IsBlocked(WriteProtectionResolver.ResolveForConfirmation(config), confirm))
-        {
-            throw new PpdsException(
-                ModelDrivenAppErrorCodes.WriteBlockedOnProduction,
-                WebApiWriteGuard.DescribeBlocked(_connectionInfo.EnvironmentUrl, WriteProtectionResolver.ExplainMissingType(config)));
-        }
-    }
+    /// <summary>Refuses a write to a protected environment that was not confirmed (#1195, #1015).</summary>
+    private Task EnsureWriteAllowedAsync(CancellationToken ct)
+        => _confirmation.EnsureConfirmedAsync("modeldrivenapps.modify", cancellationToken: ct);
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<ModelDrivenAppSummary>> ListAppsAsync(CancellationToken ct)
@@ -215,7 +196,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
         var (appModuleId, displayName, uniqueName) = await ResolveAppRecordAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        await EnsureWriteAllowedAsync(ct);
         var sitemapId = await GetSitemapIdAsync(client, appModuleId, ct);
 
         var (_, rowVersion, hasName) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
@@ -242,7 +223,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
         var (appModuleId, displayName, uniqueName) = await ResolveAppRecordAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        await EnsureWriteAllowedAsync(ct);
         var existingSitemapId = await TryGetSitemapIdAsync(client, appModuleId, ct);
         var (sitemapXml, rowVersion, hasName) = existingSitemapId.HasValue
             ? await ReadSitemapForWriteAsync(client, existingSitemapId.Value, ct)
@@ -382,7 +363,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
         var (appModuleId, displayName, uniqueName) = await ResolveAppRecordAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        await EnsureWriteAllowedAsync(ct);
         var sitemapId = await GetSitemapIdAsync(client, appModuleId, ct);
         var (sitemapXml, rowVersion, hasName) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
 
@@ -433,7 +414,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
         var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        await EnsureWriteAllowedAsync(ct);
 
         await EnsureEntityInSitemapAsync(client, appModuleId, entity, appName, ct);
 
@@ -465,7 +446,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
         var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        await EnsureWriteAllowedAsync(ct);
 
         await EnsureEntityInSitemapAsync(client, appModuleId, entity, appName, ct);
 
@@ -497,7 +478,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
         var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        await EnsureWriteAllowedAsync(ct);
 
         await EnsureEntityInSitemapAsync(client, appModuleId, entity, appName, ct);
 
@@ -568,17 +549,17 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
                 throw new PpdsException(ModelDrivenAppErrorCodes.CopilotAppUnsupported,
                     $"App '{appName}' does not support the model-driven app assistant agent: {eligibilityReason} " +
                     "See https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/add-app-assistant-agent (Limitations). " +
-                    "Re-run with --force to wire it anyway.");
+                    "Re-run with --ignore-eligibility to wire it anyway.");
             }
 
             forced = true;
             // Surface the override on stderr (command) and the daemon/RPC log.
             _logger.LogWarning(
-                "add-copilot eligibility check overridden by --force for app '{App}': {Reason}", appName, eligibilityReason);
+                "add-copilot eligibility check overridden by --ignore-eligibility for app '{App}': {Reason}", appName, eligibilityReason);
         }
 
-        // Production write protection (issue #1195): block on a Production-flagged env without --confirm.
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        // A protected environment has to be confirmed first (#1195, #1015).
+        await EnsureWriteAllowedAsync(ct);
 
         progress?.ReportPhase("Wiring Copilot", botName);
         Guid appElementId;
@@ -629,8 +610,8 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
                 bindings[0].AppElementId, bindings[0].UniqueName, DryRun: true, Published: false);
         }
 
-        // Production write protection (issue #1195): block on a Production-flagged env without --confirm.
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        // A protected environment has to be confirmed first (#1195, #1015).
+        await EnsureWriteAllowedAsync(ct);
 
         progress?.ReportPhase("Removing Copilot", botName);
         foreach (var binding in bindings)
@@ -889,7 +870,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
     // Known first-party / template apps that do not support the model-driven app assistant agent (#1192).
     // Matched case-insensitively against the app display name AND unique name. The support matrix changes,
-    // so this is best-effort and bypassable with --force; Microsoft's doc remains the source of truth.
+    // so this is best-effort and bypassable with --ignore-eligibility; Microsoft's doc remains the source of truth.
     // More specific tokens precede their substrings so the reported reason names the closest match.
     // Ref: https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/add-app-assistant-agent
     private static readonly string[] UnsupportedAppTokens =

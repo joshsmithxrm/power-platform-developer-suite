@@ -44,7 +44,7 @@ public static class PullCommand
             Description = "Remove the solution publisher prefix from local file paths (e.g., new_/scripts/app.js -> scripts/app.js). The prefix is org-specific and set by the solution publisher."
         };
 
-        var forceOption = new Option<bool>("--force")
+        var overwriteOption = new Option<bool>("--overwrite")
         {
             Description = "Overwrite local files even when they have been edited since the last pull"
         };
@@ -58,7 +58,7 @@ public static class PullCommand
             typeOption,
             nameOption,
             stripPrefixOption,
-            forceOption
+            overwriteOption
         };
 
         GlobalOptions.AddToCommand(command);
@@ -72,10 +72,10 @@ public static class PullCommand
             var type = parseResult.GetValue(typeOption);
             var name = parseResult.GetValue(nameOption);
             var stripPrefix = parseResult.GetValue(stripPrefixOption);
-            var force = parseResult.GetValue(forceOption);
+            var overwrite = parseResult.GetValue(overwriteOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(folder, profile, environment, solution, type, name, stripPrefix, force, globalOptions, cancellationToken);
+            return await ExecuteAsync(folder, profile, environment, solution, type, name, stripPrefix, overwrite, globalOptions, cancellationToken);
         });
 
         return command;
@@ -89,7 +89,7 @@ public static class PullCommand
         string? type,
         string? namePattern,
         bool stripPrefix,
-        bool force,
+        bool overwrite,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken)
     {
@@ -158,7 +158,7 @@ public static class PullCommand
                 TypeCodes: typeCodes,
                 NamePattern: namePattern,
                 StripPrefix: stripPrefix,
-                Force: force);
+                Force: overwrite);
 
             IOperationProgress? progress = globalOptions.IsJsonMode ? null : new StderrOperationProgress();
             var result = await sync.PullAsync(pullOptions, progress, cancellationToken);
@@ -184,6 +184,8 @@ public static class PullCommand
                     : $"Pulled {result.Pulled.Count} of {matched} matched web resource(s) to {folder} (filtered from {result.TotalServerCount} total)";
                 Console.Error.WriteLine($"{summary} ({newCount} new, {updatedCount} updated, {result.Skipped.Count} skipped, {result.Errors.Count} errors)");
 
+                WriteSkipped(result.Skipped);
+
                 if (result.Errors.Count > 0)
                 {
                     Console.Error.WriteLine();
@@ -202,6 +204,27 @@ public static class PullCommand
             var error = ExceptionMapper.Map(ex, context: $"pulling web resources to '{folder}'", debug: globalOptions.Debug);
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
+        }
+    }
+
+    /// <summary>Names the skipped web resources by reason. There can be hundreds of images, so a long list is cut and says so.</summary>
+    private static void WriteSkipped(IReadOnlyList<SkippedResource> skipped)
+    {
+        const int maxShown = 20;
+        foreach (var group in skipped.GroupBy(s => s.Reason).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var names = group.Select(s => s.Name).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            Console.Error.WriteLine();
+            Console.Error.WriteLine($"Skipped, {group.Key} ({names.Count}):");
+            foreach (var name in names.Take(maxShown))
+            {
+                Console.Error.WriteLine($"  {name}");
+            }
+
+            if (names.Count > maxShown)
+            {
+                Console.Error.WriteLine($"  ... and {names.Count - maxShown} more. Use -f json to list them all.");
+            }
         }
     }
 

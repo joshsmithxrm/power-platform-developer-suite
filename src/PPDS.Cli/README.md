@@ -180,7 +180,9 @@ The saved type decides whether writes to the environment need a confirmation: Pr
 
 #### Confirming a protected environment
 
-Form, view and flow state changes and `solutions import` write to a protected environment only when you confirm its address with `--confirm-env <url>`. (`api request` and `model-driven-app` have an older option without an address, `--confirm`.) Without it nothing is written and the command exits 11. At a terminal, `solutions import` asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+Every command that writes to Dataverse writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects; only an environment that you gave by name is looked up first, which signs in. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+
+`data copy` needs only its target confirmed. For `data update` and `data delete`, `--reviewed` with the code of a dry run confirms the environment too: the dry run shows the address and its protection next to the code, and the code is valid only there.
 
 A build machine normally has no saved types, so a pipeline needs the option for every environment:
 
@@ -239,6 +241,8 @@ ppds data import --data data.zip --mode Upsert
 ```
 
 Import and copy refuse the whole data, before anything is written, if the target would round a decimal, floating point or currency value in it. The message names the table, column and record. For a currency column whose places come from the record's currency (`transactioncurrencyid`), the fewest decimal places of any currency count if that currency is missing from the data or from the target, if the import sets it only after the amount, or if `--skip-unresolved-lookups` may leave it out. The message says which, and what to do.
+
+Import and copy do not support elastic tables. If the schema has one, or a table that is missing in the environment, nothing is written and the message names it. Set `importMode="skip"` on the table to go on without it.
 
 The data commands that write (`load`, `update`, `delete`, `truncate`, `import` and `copy`) stop at the first error unless you add `--continue-on-error`. They exit 0 when every record was written, 1 when records failed, 12 when Dataverse did not answer for a write, and 2 when the run was cancelled or something other than a record stopped it. An archive or schema that is refused before the first write exits 3. After a 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 
@@ -446,7 +450,8 @@ Options:
 - `--filter` - SQL-like filter expression to match records
 - `--set`, `-s` - Field values to set (field=value, comma-separated)
 - `--mapping`, `-m` - Path to column mapping JSON file (for --file mode)
-- `--force` - Skip confirmation prompt (required for non-interactive)
+- `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
 - `--dry-run` - Preview records without updating
 - `--max-affected` - Maximum records to update; if more match, nothing is updated
 - `--batch-size` - Records per batch (default: 100)
@@ -459,7 +464,7 @@ Options:
 
 **Safety Features:**
 - All updates require confirmation by default (type `update N` where N is the count)
-- Use `--force` to bypass confirmation in scripts/CI
+- Use `--force` to skip that question in scripts/CI, and `--confirm-env <url>` for a protected environment
 - Use `--dry-run` to preview what would be updated
 
 #### Delete
@@ -493,7 +498,8 @@ Options:
 - `--file` - Path to file containing record IDs (JSON array or CSV)
 - `--id-column` - Column name for CSV file (default: entity primary key)
 - `--filter` - SQL-like filter expression to match records
-- `--force` - Skip confirmation prompt (required for non-interactive)
+- `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
 - `--dry-run` - Preview records without deleting
 - `--max-affected` - Maximum records to delete; if more match, nothing is deleted
 - `--batch-size` - Records per batch (default: 100)
@@ -506,7 +512,7 @@ Options:
 
 **Safety Features:**
 - All deletes require confirmation by default (type `delete N` where N is the count)
-- Use `--force` to bypass confirmation in scripts/CI
+- Use `--force` to skip that question in scripts/CI, and `--confirm-env <url>` for a protected environment
 - Use `--dry-run` to preview what would be deleted
 - Use `--max-affected` to delete nothing when more records match than you expect
 
@@ -531,7 +537,8 @@ ppds data truncate --entity account --batch-size 500 --force
 Options:
 - `--entity` (required) - Target entity logical name. `-e` still works but is deprecated for entities; use `--entity`
 - `--dry-run` - Preview record count without deleting
-- `--force` - Skip confirmation prompt (required for non-interactive)
+- `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
 - `--batch-size` - Records per delete batch (default: 1000, max: 1000)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
@@ -542,7 +549,7 @@ Options:
 
 **Safety Features:**
 - Requires typing `TRUNCATE <entity> <count>` to confirm (e.g., `TRUNCATE account 5000`)
-- Use `--force` to bypass confirmation in automation scripts
+- Use `--force` to skip that question in automation scripts, and `--confirm-env <url>` for a protected environment
 - Use `--dry-run` to preview record count before deleting
 - Progress reporting shows deletion rate and estimated time remaining
 
@@ -1003,7 +1010,7 @@ Each Application User gets 6,000 requests per 5-minute window. Three users = 18,
   run: ppds data export --schema schema.xml --output data.zip
 
 - name: Import data
-  run: ppds data import --data data.zip --mode Upsert
+  run: ppds data import --data data.zip --mode Upsert --confirm-env "${{ vars.DATAVERSE_URL }}"
 ```
 
 ### GitHub Actions with OIDC (No Secrets)
@@ -1026,7 +1033,7 @@ These options are available on all commands:
 
 | Option | Short | Description |
 |--------|-------|-------------|
-| `--output-format` | `-f` | Output format: `text` (default) or `json`. On `data load`, `-f` is `--file`, so use `-o` there. On commands where `-f` belongs to another option (`--force` on `plugins unregister`, `plugins extract`, `plugins download assembly`/`package`, `custom-apis unregister`, `service-endpoints unregister`, `query history clear`; `--file` on `deployment-settings sync`) use the long form `--output-format` |
+| `--output-format` | `-f` | Output format: `text` (default) or `json`. On `data load`, `-f` is `--file`, so use `-o` there. On commands where `-f` belongs to another option (`--force` on `query history clear`; `--file` on `deployment-settings sync`) use the long form `--output-format` |
 | `--quiet` | `-q` | Show only warnings and errors |
 | `--verbose` | `-v` | Show debug messages. On the `views` commands that take `--view` (`-v`), use the long form `--verbose` |
 | `--debug` | | Show trace-level diagnostics |

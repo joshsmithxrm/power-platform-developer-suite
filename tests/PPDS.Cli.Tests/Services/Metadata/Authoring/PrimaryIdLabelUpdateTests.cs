@@ -146,7 +146,8 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         _failedCheckout = checkout;
         _checkoutFault = new TimeoutException("Synthetic checkout timeout.");
         var failure = await Record.ExceptionAsync(() => UpdateAsync(NewRequest("New label", publish: true)));
-        Assert.Same(_checkoutFault, failure);
+        // The update connects like every other metadata write: a coded connection failure, with nothing sent.
+        Assert.Same(_checkoutFault, checkout == 3 ? Assert.IsAssignableFrom<PpdsException>(failure).InnerException : failure);
         var expected = new List<string> { "RetrieveAttribute" };
         if (checkout == 3) expected.Add("RetrieveEntity");
         expected.Add("checkout failed");

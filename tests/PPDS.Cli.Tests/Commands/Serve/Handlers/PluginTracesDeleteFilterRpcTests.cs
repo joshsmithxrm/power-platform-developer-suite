@@ -9,6 +9,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.PluginTraces;
 using PPDS.Cli.Tests.Services.PluginTraces;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
@@ -417,7 +418,7 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
             _path = path;
             Table = new PluginTraceTableFake(PluginTraceDeleteFilterGuardTests.FourTraces());
             _initial = Table.Rows;
-            _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _auth = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             _services = new ServiceCollection()
                 .AddSingleton<IPluginTraceService>(Table.CreateService(new TestClock(PluginTraceDeleteFilterGuardTests.Now)))
                 .BuildServiceProvider();

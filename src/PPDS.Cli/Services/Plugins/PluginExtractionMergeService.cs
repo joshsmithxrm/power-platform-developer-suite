@@ -164,7 +164,7 @@ internal static class PluginExtractionMergeService
             if (exact.Count != 1 && candidates.Count > 1)
                 throw Ambiguous($"image name: extracted image '{image.Name}' on step '{fresh.Name ?? fresh.Message}' matches " +
                     $"{string.Join(", ", candidates.Select(i => $"'{i.Name}'"))} in the existing registration file, " +
-                    "which are equal ignoring case");
+                    $"which are equal {PluginImageNames.Ignoring}");
             var oldImage = exact.Count == 1 ? exact[0] : candidates.SingleOrDefault();
             if (oldImage is null) continue;
             // Fresh-side collisions were rejected up front (EnsureUniqueConfigured); this stays as a backstop.

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { describeWriteError, savedTypeOf } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { PLUGIN_REGISTRATION_DOCS_URL } from '../constants/docsUrls.js';
 import { selectorLabel } from '../utils/profileSelector.js';
@@ -172,15 +173,16 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     }
 
     /**
-     * Asks the user to confirm a write in a modal that names the panel's environment and profile.
+     * Asks the user to confirm a write in a modal that names the environment, its saved type and the profile.
      * Returns the target captured before the question, which the write must use, or undefined when
      * the user did not confirm.
      */
     private async confirmWrite(question: string, confirmLabel: string, captured?: WriteTarget): Promise<WriteTarget | undefined> {
         const target = captured ?? this.captureWriteTarget();
         if (!target) return undefined;
+        const savedType = await savedTypeOf(this.daemon, target.environmentUrl);
         const choice = await vscode.window.showWarningMessage(
-            `${question}\n\nEnvironment: ${this.describeTarget(target)}`,
+            `${question}\n\nEnvironment: ${this.describeTarget(target)}, ${savedType}`,
             { modal: true },
             confirmLabel,
         );
@@ -430,12 +432,12 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `${enabled ? 'Enabling' : 'Disabling'} step...` },
                 async () => {
-                    await this.daemon.pluginsToggleStep(recordIdOf(id), enabled, target.environmentUrl, target.profileName);
+                    await this.daemon.pluginsToggleStep(recordIdOf(id), enabled, target.environmentUrl, target.profileName, target.environmentUrl);
                 }
             );
         } catch (error) {
             // The outcome of a write is always reported, even after an environment switch.
-            this.postMessage({ command: 'actionError', message: `Failed to ${verb.toLowerCase()} step "${nodeName}": ${writeFailure(error)}` });
+            this.postMessage({ command: 'actionError', message: `Failed to ${verb.toLowerCase()} step "${nodeName}": ${describeWriteError(error, writeFailure)}` });
             return;
         }
         if (this.isStillAt(target, `${verb} step "${nodeName}"`)) this.postMessage({ command: 'stepToggled', nodeId: id, isEnabled: enabled });
@@ -460,17 +462,17 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                 { location: vscode.ProgressLocation.Notification, title: `Unregistering ${label}...` },
                 async () => {
                     if (nodeType === 'serviceEndpoint') {
-                        await this.daemon.serviceEndpointsUnregister(id, false, target.environmentUrl, target.profileName);
+                        await this.daemon.serviceEndpointsUnregister(id, false, target.environmentUrl, target.profileName, target.environmentUrl);
                     } else if (nodeType === 'customApi') {
-                        await this.daemon.customApisUnregister(id, false, target.environmentUrl, target.profileName);
+                        await this.daemon.customApisUnregister(id, false, target.environmentUrl, target.profileName, target.environmentUrl);
                     } else {
-                        await this.daemon.pluginsUnregister(nodeType, id, false, target.environmentUrl, target.profileName);
+                        await this.daemon.pluginsUnregister(nodeType, id, false, target.environmentUrl, target.profileName, target.environmentUrl);
                     }
                 }
             );
             if (this.isStillAt(target, `Unregister ${what}`)) this.postMessage({ command: 'nodeRemoved', nodeId });
         } catch (error) {
-            this.postMessage({ command: 'actionError', message: `Failed to unregister ${label} "${nodeName}": ${unregisterFailure(nodeType, error, this.packageOfAssembly.get(nodeId))}` });
+            this.postMessage({ command: 'actionError', message: `Failed to unregister ${label} "${nodeName}": ${describeWriteError(error, e => unregisterFailure(nodeType, e, this.packageOfAssembly.get(nodeId)))}` });
         }
     }
 
@@ -542,7 +544,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         } catch (error) {
             // The outcome of a write is always reported, even after an environment switch. The service can
             // also fail after it has written, so what was read before is out of date either way.
-            this.postMessage({ command: 'formResult', requestId, ok: false, message: writeFailure(error), settledSeq: this.nextSeq() });
+            this.postMessage({ command: 'formResult', requestId, ok: false, message: describeWriteError(error, writeFailure), settledSeq: this.nextSeq() });
             return;
         }
         this.postMessage({ command: 'formResult', requestId, ok: true, settledSeq: this.nextSeq() });

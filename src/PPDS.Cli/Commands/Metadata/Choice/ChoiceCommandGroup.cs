@@ -77,7 +77,8 @@ public static class ChoiceCommandGroup
             descriptionOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -143,7 +144,8 @@ public static class ChoiceCommandGroup
             descriptionOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -203,7 +205,8 @@ public static class ChoiceCommandGroup
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -267,7 +270,8 @@ public static class ChoiceCommandGroup
             valueOption,
             colorOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -333,7 +337,8 @@ public static class ChoiceCommandGroup
             labelOption,
             colorOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -394,7 +399,8 @@ public static class ChoiceCommandGroup
             valueOption,
             forceOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -444,7 +450,8 @@ public static class ChoiceCommandGroup
             nameOption,
             orderOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);

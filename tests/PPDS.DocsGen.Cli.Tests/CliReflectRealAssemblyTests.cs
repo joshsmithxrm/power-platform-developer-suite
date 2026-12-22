@@ -34,7 +34,7 @@ public sealed class CliReflectRealAssemblyTests
 
     [Theory]
     [InlineData("views/get.md", "`-v`", "--view", "--verbose")]
-    [InlineData("plugins/unregister.md", "`-f`", "--force", "--output-format")]
+    [InlineData("query/history/clear.md", "`-f`", "--force", "--output-format")]
     public async Task GeneratedPage_ListsEachShortAliasOnce(string page, string alias, string owner, string shared)
     {
         var result = await GenerateAsync();

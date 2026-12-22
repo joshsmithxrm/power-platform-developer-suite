@@ -24,6 +24,7 @@ public static class RegisterCommand
         {
             nameArgument,
             DataSourcesCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             DataSourcesCommandGroup.EnvironmentOption
         };
 
@@ -60,6 +61,7 @@ public static class RegisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data-sources.register", globalOptions, cancellationToken);
 
             var dataProviderService = serviceProvider.GetRequiredService<IDataProviderService>();
 

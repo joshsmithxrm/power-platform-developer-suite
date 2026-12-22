@@ -149,6 +149,7 @@ public partial class RpcMethodHandler
         TraceDeleteFilterDto? filter = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         int modeCount = (ids != null && ids.Length > 0 ? 1 : 0)
@@ -189,7 +190,7 @@ public partial class RpcMethodHandler
             throw MapPpdsToRpcException(ex);
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var traceService = sp.GetRequiredService<IPluginTraceService>();
             int deletedCount;
@@ -246,6 +247,7 @@ public partial class RpcMethodHandler
         string level,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(level))
@@ -262,7 +264,7 @@ public partial class RpcMethodHandler
                 $"Invalid trace level '{level}'. Valid values are: Off, Exception, All");
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var traceService = sp.GetRequiredService<IPluginTraceService>();
             await traceService.SetSettingsAsync(setting, ct);

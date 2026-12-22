@@ -41,7 +41,7 @@ public static class SetFormsCommand
             formOption,
             ModelDrivenAppCommandGroup.SolutionOption,
             ModelDrivenAppCommandGroup.PublishOption,
-            ModelDrivenAppCommandGroup.ConfirmOption,
+            EnvironmentConfirmation.Option,
             ModelDrivenAppCommandGroup.ProfileOption,
             ModelDrivenAppCommandGroup.EnvironmentOption
         };
@@ -56,11 +56,10 @@ public static class SetFormsCommand
             var forms = parseResult.GetValue(formOption) ?? [];
             var solution = parseResult.GetValue(ModelDrivenAppCommandGroup.SolutionOption);
             var publish = parseResult.GetValue(ModelDrivenAppCommandGroup.PublishOption);
-            var confirm = parseResult.GetValue(ModelDrivenAppCommandGroup.ConfirmOption);
             var profile = parseResult.GetValue(ModelDrivenAppCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(ModelDrivenAppCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
-            return await ExecuteAsync(app, entity, all, forms, solution, publish, confirm, profile, environment, globalOptions, ct);
+            return await ExecuteAsync(app, entity, all, forms, solution, publish, profile, environment, globalOptions, ct);
         });
 
         return command;
@@ -73,7 +72,6 @@ public static class SetFormsCommand
         string[] formNames,
         string? solution,
         bool publish,
-        bool confirm,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -98,6 +96,7 @@ public static class SetFormsCommand
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile, environment, globalOptions.Verbose, globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback, ct);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "model-driven-app.set-forms", globalOptions, ct);
 
             var service = serviceProvider.GetRequiredService<IModelDrivenAppService>();
 
@@ -108,7 +107,7 @@ public static class SetFormsCommand
                 Console.Error.WriteLine();
             }
 
-            var options = new ComponentSelectionOptions(all, formNames, solution, publish, confirm);
+            var options = new ComponentSelectionOptions(all, formNames, solution, publish);
             await service.SetFormsAsync(appName, entity, options, null, ct);
 
             if (!globalOptions.IsJsonMode)

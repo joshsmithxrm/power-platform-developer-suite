@@ -55,7 +55,7 @@ public sealed class DataFilterRecheckCommandTests
                 records.Should().OnlyContain(r => Equals(r["name"], "123"));
                 return Written(records.Select(r => r.Id));
             });
-        return Task.FromResult(new ServiceCollection()
+        return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IDataQueryService>(new DataQueryService(
                 _fake.CreatePool(), FilterTestColumns.Provider(), NullLogger<DataQueryService>.Instance))
             .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(
