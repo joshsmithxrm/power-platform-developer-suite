@@ -77,7 +77,7 @@ function open(kind: 'variables' | 'references', stored: Record<string, unknown> 
 }
 
 async function switchToB(panel: any) {
-    vi.mocked(showContextPicker).mockResolvedValue({ profileName: 'p', url: ENV_B, displayName: 'B', type: null } as never);
+    vi.mocked(showContextPicker).mockResolvedValue({ profileName: 'p', url: ENV_B, displayName: 'B', type: null });
     await panel.handleMessage({ command: 'requestEnvironmentList' });
     await flush();
 }
