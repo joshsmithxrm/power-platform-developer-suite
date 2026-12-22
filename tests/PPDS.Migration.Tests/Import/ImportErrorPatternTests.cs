@@ -733,6 +733,7 @@ public class ImportErrorPatternTests : IDisposable
         var row = result.EntityResults.Should().ContainSingle().Which;
         row.NotAttemptedCount.Should().Be(3 - attempts);
         row.UnconfirmedCount.Should().Be(timeout ? 1 : 0);
+        row.OutcomeUncertain.Should().Be(timeout, "a rejected row and a row that never ran are not uncertain");
         row.RecordCount.Should().Be(attempts);
         row.SuccessCount.Should().Be(successes);
         row.FailureCount.Should().Be(timeout ? 0 : 1);
@@ -1338,16 +1339,33 @@ public class ImportErrorPatternTests : IDisposable
         var fake = new FakeBulkDataverse(parallelism: parallel ? 2 : 1);
         var client = await fake.Pool.Object.GetClientAsync();
         var acquisitions = 0;
+        // A failed acquisition stops the batches that have a client and have not sent their request yet, so it waits
+        // here until all of them have. PeerAcquisitionFailure_CountsTheBatchItStopsAsNotAttempted covers that stop.
+        var allSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         fake.Pool.Setup(pool => pool.GetClientAsync(
                 It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => Interlocked.Increment(ref acquisitions) <= 6
-                ? client  // two pool-info calls, probe, three batches
-                : throw new HttpRequestException("Cannot acquire another client"));
-        fake.BeforeAnswer = (_, attempt) => attempt switch
+            .Returns(async () =>
+            {
+                if (Interlocked.Increment(ref acquisitions) <= 6)
+                {
+                    return client; // two pool-info calls, probe, three batches
+                }
+
+                await allSent.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                throw new HttpRequestException("Cannot acquire another client");
+            });
+        fake.BeforeAnswer = (_, attempt) =>
         {
-            3 => throw new TimeoutException("Response lost"),
-            4 => throw NotFoundFault("Missing target"),
-            _ => Task.CompletedTask
+            switch (attempt)
+            {
+                case 3:
+                    throw new TimeoutException("Response lost");
+                case 4:
+                    allSent.TrySetResult();
+                    throw NotFoundFault("Missing target");
+                default:
+                    return Task.CompletedTask;
+            }
         };
 
         var (result, lines, _, _) = await ImportAsync(fake, records, ImportMode.Update);
@@ -1377,6 +1395,48 @@ public class ImportErrorPatternTests : IDisposable
         retry.Should().HaveCount(99).And.NotContain(repeated);
         retry.Should().BeEquivalentTo(entity.Errors.Where(e => !e.IsUnconfirmed && e.RecordId != repeated)
             .Select(e => e.RecordId!.Value));
+    }
+
+    [Fact]
+    public async Task PeerAcquisitionFailure_CountsTheBatchItStopsAsNotAttempted()
+    {
+        // Probe + four equal batches, two at a time. One batch has its client but has not sent its request when the
+        // other cannot get one. It must not be sent, and its rows must be reported as never sent.
+        var records = Records(401);
+        var fake = new FakeBulkDataverse(parallelism: 2);
+        var client = await fake.Pool.Object.GetClientAsync();
+        var acquisitions = 0;
+        fake.Pool.Setup(pool => pool.GetClientAsync(
+                It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (DataverseClientOptions? _, string? _, CancellationToken ct) =>
+            {
+                switch (Interlocked.Increment(ref acquisitions))
+                {
+                    case <= 5: // two pool-info calls, probe, two batches
+                        return client;
+                    case 6: // the third batch gets its client just as the fourth one's failure stops the run
+                        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        await using (ct.Register(() => stopped.TrySetResult()))
+                        {
+                            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+                        }
+
+                        return client;
+                    default:
+                        throw new HttpRequestException("Cannot acquire another client");
+                }
+            });
+
+        var (result, _, _, _) = await ImportAsync(fake, records, ImportMode.Update);
+
+        result.Success.Should().BeFalse();
+        var sent = fake.Requests.OfType<UpdateMultipleRequest>().SelectMany(r => r.Targets.Entities).Select(e => e.Id).ToList();
+        sent.Should().HaveCount(201).And.OnlyHaveUniqueItems();
+        var entity = result.EntityResults.Should().ContainSingle().Which;
+        (entity.SuccessCount, entity.FailureCount, entity.UnconfirmedCount, entity.NotAttemptedCount).Should().Be((201, 0, 0, 100));
+        // The other 100 rows are the batch without a client: the error below, which names no rows.
+        result.RecordsImported.Should().Be(201);
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("Connection failure after 3 attempts");
     }
 
     [Theory]

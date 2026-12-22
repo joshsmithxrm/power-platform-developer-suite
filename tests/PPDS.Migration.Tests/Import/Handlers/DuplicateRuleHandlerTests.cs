@@ -81,6 +81,20 @@ public class DuplicateRuleHandlerTests
     }
 
     [Fact]
+    public async Task UnwrittenRule_CannotPublishWithOnlyAnIdMapping()
+    {
+        var source = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        _context.WrittenRecords = new WrittenRecordSet();
+        _context.IdMappings.AddMapping("duplicaterule", source, target);
+        Assert.False(_context.TryGetWrittenId("duplicaterule", source, out _));
+
+        await _handler.ExecuteAsync("duplicaterule", _context, CancellationToken.None);
+
+        _connectionPool.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task PublishesRulesPostImport()
     {
         // Set up ID mappings for two imported duplicate rules

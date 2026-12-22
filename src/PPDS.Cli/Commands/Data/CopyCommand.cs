@@ -16,7 +16,9 @@ namespace PPDS.Cli.Commands.Data;
 /// </summary>
 public static class CopyCommand
 {
-    public static Command Create()
+    public static Command Create() => Create(null, null);
+
+    internal static Command Create(Func<ServiceProvider>? sourceFactory, Func<ServiceProvider>? targetFactory)
     {
         var schemaOption = new Option<FileInfo>("--schema", "-s")
         {
@@ -184,7 +186,7 @@ public static class CopyCommand
                 schema, tempDir, parallel, batchSize,
                 bypassPlugins, bypassFlows, skipMissingColumns,
                 continueOnError, stripOwnerFields, skipUnresolvedLookups, userMappingFile,
-                outputFormat, verbose, debug, cancellationToken);
+                outputFormat, verbose, debug, sourceFactory, targetFactory, cancellationToken);
         });
 
         return command;
@@ -224,6 +226,8 @@ public static class CopyCommand
         OutputFormat outputFormat,
         bool verbose,
         bool debug,
+        Func<ServiceProvider>? sourceFactory,
+        Func<ServiceProvider>? targetFactory,
         CancellationToken cancellationToken)
     {
         string? tempDataFile = null;
@@ -239,12 +243,13 @@ public static class CopyCommand
             }
 
             // Refuse a schema setting PPDS cannot read before signing in to either environment (#2081)
-            await SchemaAttributeRefusal.CheckSchemaFileAsync(schema.FullName, cancellationToken);
+            var importSchema = await SchemaAttributeRefusal.CheckSchemaFileAsync(schema.FullName, cancellationToken);
+            ImportPlanGuard.ValidateSchema(importSchema, new ImportOptions());
 
             tempDataFile = Path.Combine(tempDirectory, $"ppds-copy-{Guid.NewGuid():N}.zip");
 
             // Create source service provider - factory handles environment resolution
-            await using var sourceProvider = await ProfileServiceFactory.CreateFromProfileAsync(
+            await using var sourceProvider = sourceFactory?.Invoke() ?? await ProfileServiceFactory.CreateFromProfileAsync(
                 sourceProfileName,
                 sourceEnv,
                 verbose,
@@ -281,7 +286,7 @@ public static class CopyCommand
                 return ExitCodes.Failure;
 
             // Target supports comma-separated profiles for parallel import scaling
-            await using var targetProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var targetProvider = targetFactory?.Invoke() ?? await ProfileServiceFactory.CreateFromProfilesAsync(
                 targetProfileName,
                 targetEnv,
                 verbose,
@@ -363,6 +368,10 @@ public static class CopyCommand
             Console.Error.WriteLine(ex.Message);
             return ExitCodes.Failure;
         }
+        catch (ImportRefusedException ex)
+        {
+            return SchemaAttributeRefusal.Report(ex, outputFormat);
+        }
         catch (SchemaAttributeException ex)
         {
             // The schema holds a setting PPDS cannot read; nothing was exported or imported (#2081)
@@ -384,12 +393,8 @@ public static class CopyCommand
             {
                 try
                 {
+                    // Do not emit a second completion event after the import result.
                     File.Delete(tempDataFile);
-                    progressReporter.Report(new ProgressEventArgs
-                    {
-                        Phase = MigrationPhase.Complete,
-                        Message = "Cleaned up temporary file."
-                    });
                 }
                 catch
                 {
