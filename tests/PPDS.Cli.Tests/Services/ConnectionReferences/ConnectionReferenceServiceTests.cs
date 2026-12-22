@@ -6,6 +6,7 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Services;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -182,6 +183,40 @@ public class ConnectionReferenceServiceTests
     }
 
     [Fact]
+    public async Task BindAsync_LetsAnUnexpectedErrorThroughUnwrapped()
+    {
+        // The daemon passes on the message of a PpdsException, so an unexpected error's text must not be put in one.
+        var (service, client) = CreateServiceWithPool();
+        var unexpected = new InvalidOperationException("Could not read C:\\private\\file.json");
+        SetUpFailingUpdate(client, unexpected);
+
+        var act = async () => await service.BindAsync("myapp_cr", "conn-123");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(unexpected);
+    }
+
+    [Fact]
+    public async Task BindAsync_SaysWhyDataverseRefused_WithoutTheTextOfTheExceptionAroundIt()
+    {
+        var (service, client) = CreateServiceWithPool();
+        var fault = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault(), new FaultReason("Connection not found."));
+        SetUpFailingUpdate(client, new InvalidOperationException("Could not read C:\\private\\file.json", fault));
+
+        var act = async () => await service.BindAsync("myapp_cr", "conn-123");
+
+        var ex = (await act.Should().ThrowAsync<PpdsException>()).Which;
+        ex.ErrorCode.Should().Be(ErrorCodes.External.ServiceUnavailable);
+        ex.UserMessage.Should().Be("Failed to bind connection to 'myapp_cr': Connection not found.");
+    }
+
+    private static void SetUpFailingUpdate(Mock<IPooledClient> client, Exception failure)
+    {
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { MakeConnRefEntity(Guid.NewGuid(), "myapp_cr", connectionId: null) }));
+        client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+    }
+
+    [Fact]
     public async Task BindAsync_WritesConnectionIdToDataverse_AndReturnsUpdatedInfo()
     {
         var (service, client) = CreateServiceWithPool();
@@ -234,25 +269,6 @@ public class ConnectionReferenceServiceTests
         result.IsBound.Should().BeFalse();
         capturedUpdate.Should().NotBeNull();
         capturedUpdate!["connectionid"].Should().BeNull();
-    }
-
-    [Fact]
-    public async Task BindAsync_WrapsDataverseFailure_InPpdsException()
-    {
-        var (service, client) = CreateServiceWithPool();
-        var crId = Guid.NewGuid();
-
-        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityCollection(new List<Entity> { MakeConnRefEntity(crId, "myapp_cr", connectionId: null) }));
-
-        client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("dataverse exploded"));
-
-        var act = async () => await service.BindAsync("myapp_cr", "conn-123");
-
-        var ex = await act.Should().ThrowAsync<PpdsException>();
-        ex.Which.ErrorCode.Should().Be(ErrorCodes.External.ServiceUnavailable);
-        ex.Which.InnerException.Should().BeOfType<InvalidOperationException>();
     }
 
     [Fact]
