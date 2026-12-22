@@ -125,6 +125,8 @@ interface PluginsMessagesResponse { messages: string[] }
 interface PluginsEntityAttributesResponse { attributes: { logicalName: string; displayName: string; attributeType: string }[] }
 interface PluginsToggleStepResponse { id: string; enabled: boolean }
 interface PluginsRegisterResponse { id: string }
+/** `unclassifiedTypeNames`: classes left out because their base class is in an assembly that is not in the file. */
+interface PluginsRegisterNewAssemblyResponse extends PluginsRegisterResponse { unclassifiedTypeNames: string[] }
 interface PluginsUpdateResponse { success: boolean }
 interface PluginsUnregisterResponse { entityName: string; entityType: string; totalDeleted: number }
 interface PluginsDownloadResponse { content: string; fileName: string }
@@ -1751,13 +1753,13 @@ export class DaemonClient implements vscode.Disposable {
     }
 
     /** Registers an assembly for the first time, with its plug-in classes. A name that is taken is refused. */
-    async pluginsRegisterNewAssembly(content: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterNewAssembly(content: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterNewAssemblyResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { content };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
         this.log.info('Calling plugins/registerNewAssembly...');
-        return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerNewAssembly', params);
+        return await this.connection!.sendRequest<PluginsRegisterNewAssemblyResponse>('plugins/registerNewAssembly', params);
     }
 
     async pluginsRegisterPackage(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {

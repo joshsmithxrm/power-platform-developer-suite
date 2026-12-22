@@ -6,15 +6,23 @@ using PPDS.Dataverse.Generated;
 
 namespace PPDS.Cli.Plugins.Registration;
 
+/// <summary>An assembly registered for the first time.</summary>
+/// <param name="Id">The new assembly's ID.</param>
+/// <param name="UnclassifiedTypeNames">
+/// Public classes that were left out: their base class is in an assembly that is not in the file, so it is not
+/// known whether they are plug-ins.
+/// </param>
+public sealed record NewAssemblyRegistration(Guid Id, IReadOnlyList<string> UnclassifiedTypeNames);
+
 public sealed partial class PluginRegistrationService
 {
     /// <inheritdoc />
-    public async Task<Guid> RegisterNewAssemblyAsync(byte[] content, CancellationToken cancellationToken = default)
+    public async Task<NewAssemblyRegistration> RegisterNewAssemblyAsync(byte[] content, CancellationToken cancellationToken = default)
     {
         _guard.EnsureCanMutate("plugins.assembly.register");
 
         var name = ReadAssemblyName(content);
-        var typeNames = ReadPluginTypeNames(content);
+        var (typeNames, unclassified) = ReadPluginTypeNames(content);
 
         // Every assembly with the name counts, hidden ones too: this only ever creates.
         var registered = await ListAssembliesAsync(name, new PluginListOptions(IncludeHidden: true, IncludeMicrosoft: true), cancellationToken);
@@ -49,15 +57,16 @@ public sealed partial class PluginRegistrationService
         }
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        return await SendUploadAsync("assembly", async () =>
+        var id = await SendUploadAsync("assembly", async () =>
         {
             await ExecuteAsync(request, client, cancellationToken);
             return assembly.Id;
         });
+        return new NewAssemblyRegistration(id, unclassified);
     }
 
     /// <summary>The plug-in classes in an assembly file. A file without one is refused.</summary>
-    private static List<string> ReadPluginTypeNames(byte[] content)
+    private static (List<string> PluginTypeNames, List<string> Unclassified) ReadPluginTypeNames(byte[] content)
     {
         // The extractor reads a file, and looks for referenced assemblies next to it.
         var directory = Directory.CreateTempSubdirectory("ppds-assembly-");
@@ -65,12 +74,16 @@ public sealed partial class PluginRegistrationService
         {
             var path = Path.Combine(directory.FullName, "assembly.dll");
             File.WriteAllBytes(path, content);
-            using var extractor = AssemblyExtractor.Create(path);
-            var typeNames = extractor.Extract().RuntimePluginTypeNames;
+            var (typeNames, unclassified) = AssemblyExtractor.ReadPluginTypeNames(path);
             if (typeNames.Count == 0)
                 throw new PpdsException(ErrorCodes.Validation.InvalidValue,
                     "The file has no plug-in class. Nothing was uploaded. A plug-in is a public class that implements IPlugin.");
-            return [.. typeNames];
+            return ([.. typeNames], unclassified);
+        }
+        catch (BadImageFormatException ex)
+        {
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                "The file is damaged: its classes cannot be read. Nothing was uploaded. Build the assembly again and choose the new file.", ex);
         }
         catch (AssemblyExtractor.UnresolvedMetadataTypeException ex)
         {

@@ -59,7 +59,7 @@ function open(answer: 'confirm' | 'dismiss' = 'confirm') {
         metadataEntities: vi.fn().mockResolvedValue({ entities: [{ logicalName: 'account', displayName: 'Account' }, { logicalName: 'new_x', displayName: '' }] }),
         pluginsEntityAttributes: vi.fn().mockResolvedValue({ attributes: [{ logicalName: 'name', displayName: 'Account Name' }, { logicalName: 'fax', displayName: 'fax' }] }),
         pluginsGet: vi.fn(async (type: string): Promise<object> => ({ [type]: { id: ID, name: `Contoso ${type}` } })),
-        ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
+        ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID, unclassifiedTypeNames: [] })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
     };
     const panel: any = PluginsPanel.show({} as vscode.Uri, daemon as unknown as DaemonClient, TARGET.environmentUrl, 'Dev');
     panel.profileName = TARGET.profileName;
@@ -184,6 +184,14 @@ describe('the Plugins panel\'s writes', () => {
         expect(ask).not.toHaveBeenCalled();
         expect(sent()).toEqual([]);
         expect(posted()[0]).toMatchObject({ ok: false, message: expect.stringContaining('The panel has moved') });
+    });
+
+    it('says which classes a new assembly was registered without', async () => {
+        const { save, daemon, ask, posted } = open();
+        daemon.pluginsRegisterNewAssembly.mockResolvedValue({ id: NEW_ID, unclassifiedTypeNames: ['C.One', 'C.Two'] });
+        await save({ command: 'registerAssembly', fileName: 'C.dll', content: 'TVqQ' });
+        expect(ask.mock.calls.at(-1)).toEqual([expect.stringContaining('registered without these classes: C.One, C.Two.')]);
+        expect(posted().at(-1)).toMatchObject({ command: 'treeLoaded', selectNodeId: NEW_ID });
     });
 
     it.each([

@@ -478,7 +478,7 @@ public sealed class AssemblyExtractor : IDisposable
         var assembly = _metadataLoadContext.LoadFromAssemblyPath(_assemblyPath);
         var assemblyName = assembly.GetName();
         var trustedRegistrationAttributes = ReadTrustedRegistrationAttributes(_assemblyPath);
-        var runtimePluginTypeNames = ReadRuntimePluginTypeNames(_assemblyPath, _resolverPaths);
+        var (runtimePluginTypeNames, _) = ReadRuntimePluginTypeNames(_assemblyPath, _resolverPaths);
 
         var invalidAnnotatedTypeName = trustedRegistrationAttributes
             .Select(attribute => attribute.TypeName)
@@ -576,13 +576,21 @@ public sealed class AssemblyExtractor : IDisposable
     }
 
     /// <summary>
+    /// Reads only the plug-in classes in an assembly, without its registration attributes, so the assembly
+    /// that defines those attributes is not needed. Also returns the classes whose base class is in an
+    /// assembly that was not found: it is not known whether they are plug-ins.
+    /// </summary>
+    internal static (HashSet<string> PluginTypeNames, List<string> UnclassifiedTypeNames) ReadPluginTypeNames(string assemblyPath)
+        => ReadRuntimePluginTypeNames(assemblyPath, BuildResolverPaths(assemblyPath, referenceDirs: null, includeRuntimeDirectory: true));
+
+    /// <summary>
     /// Reads public, concrete types that implement <c>Microsoft.Xrm.Sdk.IPlugin</c> directly or
     /// through resolvable base classes and derived interfaces. The SDK interface itself is matched
     /// by its stable v9 strong-name identity, so a normal Dataverse package does not need to bundle Microsoft.Xrm.Sdk.
     /// Other referenced types are resolved from the same ordered paths as MetadataLoadContext,
     /// including caller-supplied <c>--reference-dir</c> paths.
     /// </summary>
-    private static HashSet<string> ReadRuntimePluginTypeNames(
+    private static (HashSet<string> PluginTypeNames, List<string> UnclassifiedTypeNames) ReadRuntimePluginTypeNames(
         string assemblyPath,
         IReadOnlyList<string> resolverPaths)
     {
@@ -657,10 +665,12 @@ public sealed class AssemblyExtractor : IDisposable
                     {
                         if (!resolver.TryResolve(type.Assembly, definition.BaseType, out var baseType))
                         {
-                            throw resolver.CreateUnresolvedTypeException(
+                            var unresolved = resolver.CreateUnresolvedTypeException(
                                 exportedTypeName,
                                 type.Assembly,
                                 definition.BaseType);
+                            unresolved.IsBaseClass = true;
+                            throw unresolved;
                         }
 
                         if (ImplementsPlugin(baseType, visiting, exportedTypeName))
@@ -676,7 +686,10 @@ public sealed class AssemblyExtractor : IDisposable
                 }
 
                 if (unresolvedBranches.Count > 0)
+                {
+                    unresolvedBranches[0].IsBaseClass = unresolvedBranches.Exists(branch => branch.IsBaseClass);
                     throw unresolvedBranches[0];
+                }
 
                 implementsPlugin[type] = false;
                 return false;
@@ -688,6 +701,7 @@ public sealed class AssemblyExtractor : IDisposable
         }
 
         var result = new HashSet<string>(StringComparer.Ordinal);
+        var unclassified = new List<string>();
         foreach (var handle in target.Reader.TypeDefinitions)
         {
             var typeName = GetTypeDefinitionFullName(target.Reader, handle);
@@ -718,13 +732,16 @@ public sealed class AssemblyExtractor : IDisposable
                 // the assembly a valid candidate. If no runtime plug-in can be proven, surface
                 // the first unresolved lineage with its --reference-dir recovery guidance.
                 unresolvedLineages.Add(ex);
+                // An interface from elsewhere is common on a helper and says nothing about plug-ins.
+                if (ex.IsBaseClass)
+                    unclassified.Add(typeName);
             }
         }
 
         if (result.Count == 0 && unresolvedLineages.Count > 0)
             throw unresolvedLineages[0];
 
-        return result;
+        return (result, unclassified);
     }
 
     internal static bool IsDeployablePluginTypeDefinition(
@@ -1577,7 +1594,11 @@ public sealed class AssemblyExtractor : IDisposable
     }
 
     internal sealed class UnresolvedMetadataTypeException(string message)
-        : InvalidOperationException(message);
+        : InvalidOperationException(message)
+    {
+        /// <summary>Whether a base class, and not only an interface, could not be resolved.</summary>
+        internal bool IsBaseClass { get; set; }
+    }
 
     private static string GetTypeDefinitionFullName(MetadataReader reader, TypeDefinitionHandle handle)
     {

@@ -267,7 +267,7 @@ public partial class RpcMethodHandler
     /// content. It only creates: a name that is taken is refused.
     /// </summary>
     [JsonRpcMethod("plugins/registerNewAssembly")]
-    public async Task<PluginsRegisterResponse> PluginsRegisterNewAssemblyAsync(
+    public async Task<PluginsRegisterNewAssemblyResponse> PluginsRegisterNewAssemblyAsync(
         string content,
         string? environmentUrl = null,
         string? profileName = null,
@@ -277,8 +277,8 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
-            var assemblyId = await PassOnPpdsErrorsAsync(() => registrationService.RegisterNewAssemblyAsync(bytes, ct));
-            return new PluginsRegisterResponse { Id = assemblyId.ToString() };
+            var registered = await PassOnPpdsErrorsAsync(() => registrationService.RegisterNewAssemblyAsync(bytes, ct));
+            return new PluginsRegisterNewAssemblyResponse { Id = registered.Id.ToString(), UnclassifiedTypeNames = [.. registered.UnclassifiedTypeNames] };
         }, cancellationToken);
     }
 
@@ -1141,6 +1141,16 @@ public class PluginsRegisterResponse
 {
     [JsonPropertyName("id")]
     public string Id { get; set; } = "";
+}
+
+/// <summary>
+/// Response for plugins/registerNewAssembly.
+/// </summary>
+public class PluginsRegisterNewAssemblyResponse : PluginsRegisterResponse
+{
+    /// <summary>Classes left out because their base class is in an assembly that is not in the file.</summary>
+    [JsonPropertyName("unclassifiedTypeNames")]
+    public List<string> UnclassifiedTypeNames { get; set; } = [];
 }
 
 /// <summary>

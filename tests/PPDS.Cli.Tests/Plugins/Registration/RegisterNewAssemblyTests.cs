@@ -1,3 +1,6 @@
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.ServiceModel;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
@@ -53,8 +56,9 @@ public class RegisterNewAssemblyTests
     {
         var content = PluginPackageTestFixture.CreateAssembly("Contoso.New", TwoPluginsAndOthers);
 
-        var id = await Service().RegisterNewAssemblyAsync(content);
+        var (id, unclassified) = await Service().RegisterNewAssemblyAsync(content);
 
+        Assert.Empty(unclassified);
         var creates = Assert.IsType<ExecuteTransactionRequest>(Assert.Single(_sent)).Requests
             .Select(request => Assert.IsType<CreateRequest>(request).Target).ToList();
         var assembly = creates[0].ToEntity<PluginAssembly>();
@@ -66,6 +70,50 @@ public class RegisterNewAssemblyTests
         var types = creates.Skip(1).Select(target => target.ToEntity<PluginType>()).ToList();
         Assert.Equal(["Contoso.First", "Contoso.Second"], types.Select(type => type.TypeName).Order());
         Assert.All(types, type => Assert.Equal(id, type.PluginAssemblyId.Id));
+    }
+
+    // GH #2365 review: reading the registration attributes needs PPDS.Plugins.dll, which is not in the upload.
+    [Fact]
+    public async Task RegistersAPluginThatDeclaresItsStepsWithPpdsAttributes()
+    {
+        var content = PluginPackageTestFixture.CreateAssembly("Contoso.New", """
+            using System;
+            using Microsoft.Xrm.Sdk;
+            using PPDS.Plugins;
+            [PluginStep(Message = "Create", EntityLogicalName = "account", Stage = PluginStage.PreOperation)]
+            public class Annotated : IPlugin { public void Execute(IServiceProvider services) { } }
+            [CustomApi(UniqueName = "new_Api", DisplayName = "Api")]
+            public class Api : IPlugin { public void Execute(IServiceProvider services) { } }
+            """, referencesPpdsPlugins: true);
+
+        await Service().RegisterNewAssemblyAsync(content);
+
+        var types = Assert.IsType<ExecuteTransactionRequest>(Assert.Single(_sent)).Requests.Skip(1)
+            .Select(request => ((CreateRequest)request).Target.ToEntity<PluginType>().TypeName);
+        Assert.Equal(["Annotated", "Api"], types.Order());
+    }
+
+    [Fact]
+    public async Task NamesTheClassesItLeavesOut_BecauseTheirBaseClassIsInAnotherAssembly()
+    {
+        var content = PluginPackageTestFixture.CreateAssemblyMissingItsDependency("Contoso.New", """
+            using System;
+            using Microsoft.Xrm.Sdk;
+            public class Known : IPlugin { public void Execute(IServiceProvider services) { } }
+            public class MaybePlugin : Missing.Base { }
+            public class MaybeTracingPlugin : Missing.Base, ITracingService { public void Trace(string format, params object[] args) { } }
+            public class Derived : MaybePlugin { }
+            public class Tracer : ITracingService { public void Trace(string format, params object[] args) { } }
+            public class Helper : Missing.IHelper { }
+            public class DerivedHelper : Helper { }
+            internal class NotPublic : Missing.Base { }
+            """);
+
+        var registered = await Service().RegisterNewAssemblyAsync(content);
+
+        Assert.Equal(["Derived", "MaybePlugin", "MaybeTracingPlugin"], registered.UnclassifiedTypeNames.Order());
+        var creates = Assert.IsType<ExecuteTransactionRequest>(Assert.Single(_sent)).Requests.Cast<CreateRequest>().ToList();
+        Assert.Equal("Known", Assert.Single(creates.Skip(1)).Target.ToEntity<PluginType>().TypeName);
     }
 
     [Fact]
@@ -104,6 +152,25 @@ public class RegisterNewAssemblyTests
     {
         var ex = await Refused([0x4D, 0x5A, 0x90]);
         Assert.Contains("not a .NET assembly", ex.Message);
+    }
+
+    [Fact]
+    public async Task SaysThatAFileIsDamaged_WhenOnlyItsNameCanBeRead()
+    {
+        var content = PluginPackageTestFixture.CreateAssembly("Contoso.New", TwoPluginsAndOthers);
+        using (var pe = new PEReader(new MemoryStream(content.ToArray())))
+        {
+            var reader = pe.GetMetadataReader();
+            // The first class (the row after <Module>) gets a name outside the heap. Four bytes of flags precede it.
+            var row = pe.PEHeaders.MetadataStartOffset + reader.GetTableMetadataOffset(TableIndex.TypeDef) + reader.GetTableRowSize(TableIndex.TypeDef);
+            content[row + 4] = content[row + 5] = 0xFF;
+        }
+        Assert.Equal("Contoso.New", PluginRegistrationService.ReadAssemblyName(content));
+
+        var ex = await Refused(content);
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Contains("The file is damaged", ex.Message);
     }
 
     [Fact]
@@ -161,12 +228,14 @@ public partial class PluginReconciliationWriteTests
         var id = Guid.NewGuid();
         var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
         registration.SetupSequence(s => s.RegisterNewAssemblyAsync(It.Is<byte[]>(b => b.SequenceEqual(UploadBytes)), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(id)
+            .ReturnsAsync(new NewAssemblyRegistration(id, ["Contoso.Maybe"]))
             .ThrowsAsync(new PpdsException(ErrorCodes.Operation.Duplicate, "An assembly named 'Contoso' is already registered."));
         using var fixture = await RpcFixture.CreateAsync(registration.Object);
         var content = Convert.ToBase64String(UploadBytes);
 
-        Assert.Equal(id.ToString(), (await fixture.Handler.PluginsRegisterNewAssemblyAsync(content)).Id);
+        var registered = await fixture.Handler.PluginsRegisterNewAssemblyAsync(content);
+        Assert.Equal(id.ToString(), registered.Id);
+        Assert.Equal(["Contoso.Maybe"], registered.UnclassifiedTypeNames);
         var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.PluginsRegisterNewAssemblyAsync(content));
 
         Assert.Equal(ErrorCodes.Operation.Duplicate, ex.StructuredErrorCode);

@@ -516,9 +516,9 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             return;
         }
 
-        let nodeId: string;
+        let written: Awaited<ReturnType<WritePlan['send']>>;
         try {
-            nodeId = await vscode.window.withProgress(
+            written = await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: plan.progress },
                 () => plan.send(target),
             );
@@ -529,6 +529,8 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             return;
         }
         this.postMessage({ command: 'formResult', requestId, ok: true, settledSeq: this.nextSeq() });
+        const { nodeId, notice } = typeof written === 'string' ? { nodeId: written, notice: undefined } : written;
+        if (notice) void vscode.window.showWarningMessage(notice);
         if (this.isStillAt(target, plan.question.replace(/\?$/, ''))) await this.loadTree(nodeId);
     }
 

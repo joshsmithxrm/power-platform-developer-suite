@@ -345,8 +345,8 @@ public interface IPluginRegistrationService
     /// </summary>
     /// <param name="content">The assembly DLL content. The assembly's name is read from it.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The new assembly's ID.</returns>
-    Task<Guid> RegisterNewAssemblyAsync(byte[] content, CancellationToken cancellationToken = default);
+    /// <returns>The new assembly's ID, and the classes left out because it is not known whether they are plug-ins.</returns>
+    Task<NewAssemblyRegistration> RegisterNewAssemblyAsync(byte[] content, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Replaces the content of one existing plugin package chosen by an explicit selector (its ID,
