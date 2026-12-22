@@ -44,25 +44,21 @@ public static class WriteProtectionResolver
     }
 
     /// <summary>
-    /// Resolves the effective protection level for an environment by reading its (local) configuration.
-    /// </summary>
-    public static async Task<ProtectionLevel> ResolveAsync(
-        IEnvironmentConfigService envConfigService,
-        string environmentUrl,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(envConfigService);
-
-        var config = await envConfigService.GetConfigAsync(environmentUrl, ct);
-        return ResolveForConfirmation(config);
-    }
-
-    /// <summary>
     /// Protection used by the environment-confirmation gate, <c>api request</c> and the model-driven-app
     /// writers: <see cref="Resolve"/> of the saved type (Unknown when there is no entry or no type).
     /// </summary>
     public static ProtectionLevel ResolveForConfirmation(EnvironmentConfig? config)
         => Resolve(config?.Type ?? EnvironmentType.Unknown, config?.Protection);
+
+    /// <summary>
+    /// The sentence a refusal ends with when only the missing type makes the environment Production; empty otherwise.
+    /// It names no command that changes the type: a caller refused for a missing confirmation must not be shown how
+    /// to switch the protection off (#1829).
+    /// </summary>
+    internal static string ExplainMissingType(EnvironmentConfig? config)
+        => (config?.Type ?? EnvironmentType.Unknown) == EnvironmentType.Unknown && config?.Protection is null
+            ? " This environment has no saved type, so it is treated as Production."
+            : string.Empty;
 
     /// <summary>
     /// Protection used by SQL DML against the connected environment: the same rule as

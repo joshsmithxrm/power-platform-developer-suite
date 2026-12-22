@@ -327,7 +327,7 @@ public sealed class ResolvedPackageOrchestrationTests
             .ReturnsAsync(new PluginAssemblyInfo { Id = assemblyId, Name = config.Name, PackageId = packageId });
         service.Setup(s => s.ListTypesForAssemblyAsync(assemblyId, CancellationToken.None))
             .ReturnsAsync([new PluginTypeInfo { Id = typeId, TypeName = "Contoso.Retained", AssemblyId = assemblyId }]);
-        service.Setup(s => s.ListStepsForTypeAsync(typeId, null, CancellationToken.None))
+        service.Setup(s => s.ListStepsForTypeAsync(typeId, new PluginListOptions(IncludeHidden: true, IncludeMicrosoft: false), CancellationToken.None))
             .ReturnsAsync([new PluginStepInfo { Id = stepId, Name = "Owned orphan", Message = "Update", PrimaryEntity = "account",
                 Stage = "PostOperation", Mode = "Synchronous", PluginTypeId = typeId }]);
         service.Setup(s => s.DeleteStepAsync(stepId, CancellationToken.None))

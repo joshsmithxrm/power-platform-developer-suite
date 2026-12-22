@@ -86,6 +86,7 @@ Multiple attributes can be applied to the same class for plugins that handle mul
 
 - `PPDS.Plugins` targets `net462` as its compatibility baseline and can be referenced by plug-in projects targeting .NET Framework 4.6.2 through 4.8.
 - NuGet plug-in packages must contain a `lib/net462`, `lib/net471`, or `lib/net48` asset group.
+- Build plug-in packages with .NET SDK 10. SDK 11 can [leave the plug-in DLL out](https://github.com/microsoft/powerplatform-build-tools/issues/1519).
 
 ## Report an Issue
 
