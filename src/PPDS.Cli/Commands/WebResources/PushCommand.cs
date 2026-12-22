@@ -150,7 +150,7 @@ public static class PushCommand
         {
             await using var serviceProvider = await connect(cancellationToken);
             if (!dryRun)
-                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "web-resources.push", globalOptions, cancellationToken);
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "webresources.push", globalOptions, cancellationToken);
 
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
 

@@ -91,7 +91,7 @@ public static class UpdateCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
-            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "web-resources.update", globalOptions, cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "webresources.update", globalOptions, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
             {

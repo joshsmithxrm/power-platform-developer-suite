@@ -119,7 +119,7 @@ public static class CreateCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
-            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "web-resources.create", globalOptions, cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "webresources.create", globalOptions, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
             {

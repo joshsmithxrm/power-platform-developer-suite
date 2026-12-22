@@ -296,7 +296,7 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
                 CancellationToken.None,
                 connect: _ =>
                 {
-                    var services = new ServiceCollection()
+                    var services = new ServiceCollection().AddEnvironmentConfirmation()
                         .AddSingleton<IWebResourceSyncService>(_sync)
                         .AddSingleton(new ResolvedConnectionInfo
                         {

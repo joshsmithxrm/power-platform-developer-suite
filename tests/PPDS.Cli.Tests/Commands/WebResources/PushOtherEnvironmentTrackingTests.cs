@@ -328,7 +328,7 @@ public sealed class PushOtherEnvironmentTrackingTests : IDisposable
                 CancellationToken.None,
                 connect: _ =>
                 {
-                    var services = new ServiceCollection()
+                    var services = new ServiceCollection().AddEnvironmentConfirmation()
                         .AddSingleton<IWebResourceSyncService>(sync)
                         .AddSingleton(new ResolvedConnectionInfo
                         {
