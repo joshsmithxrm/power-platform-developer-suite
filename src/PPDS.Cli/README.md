@@ -176,7 +176,27 @@ ppds env who
 ppds env config https://myorg.crm.dynamics.com --label "Contoso Dev" --color Green
 ```
 
-The saved type decides whether writes to the environment need a confirmation (`--confirm-env`): Production, and an environment with no saved type, are protected. A `--type` change that lowers that protection, for example Production to Development, is itself protected: an interactive run asks you to type the environment URL, and a non-interactive run needs `--confirm-lower-protection <url>`; without it nothing is saved and the command exits 11, as it does for every refusal of such a change (a wrong or mistyped address, or a cancel at the prompt). The MCP server never lowers protection, and the VS Code extension asks in a modal. The acknowledgement stops a refused script or agent from lowering protection blindly; it does not stop a local process that deliberately passes it, on the CLI or over the daemon. The check before the prompt and the save are separate reads of `environments.json`; the save checks the entry it replaces, under a lock every PPDS process on the same machine takes (it does not hold on a network share that does not enforce it, across machines that sync the folder, or with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING` set), so when another process changed the environment in between the stricter result wins.
+The saved type decides whether writes to the environment need a confirmation: Production, and an environment with no saved type, are protected.
+
+#### Confirming a protected environment
+
+Form, view and flow state changes and `solutions import` write to a protected environment only when you confirm its address with `--confirm-env <url>`. (`api request` and `model-driven-app` have an older option without an address, `--confirm`.) Without it nothing is written and the command exits 11. At a terminal, `solutions import` asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+
+A build machine normally has no saved types, so a pipeline needs the option for every environment:
+
+```bash
+ppds solutions import ./out/MySolution.zip --environment "$PPDS_ENVIRONMENT_URL" --confirm-env "$PPDS_ENVIRONMENT_URL"
+```
+
+For an environment that is not Production, the job can save the type once instead. Later steps that use the same configuration folder then need no confirmation:
+
+```bash
+ppds env config "$PPDS_ENVIRONMENT_URL" --type Test --confirm-lower-protection "$PPDS_ENVIRONMENT_URL"
+```
+
+#### Lowering an environment's protection
+
+A `--type` change that lowers that protection, for example Production to Development, is itself protected: an interactive run asks you to type the environment URL, and a non-interactive run needs `--confirm-lower-protection <url>`; without it nothing is saved and the command exits 11, as it does for every refusal of such a change (a wrong or mistyped address, or a cancel at the prompt). The MCP server never lowers protection, and the VS Code extension asks in a modal. The acknowledgement stops a refused script or agent from lowering protection blindly; it does not stop a local process that deliberately passes it, on the CLI or over the daemon. The check before the prompt and the save are separate reads of `environments.json`; the save checks the entry it replaces, under a lock every PPDS process on the same machine takes (it does not hold on a network share that does not enforce it, across machines that sync the folder, or with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING` set), so when another process changed the environment in between the stricter result wins.
 
 ### `ppds data`
 
@@ -669,7 +689,7 @@ Manage Power Platform solutions.
 | `ppds solutions list` | List solutions (supports `--include-managed`, `--filter`) |
 | `ppds solutions get <name>` | Get solution details by unique name |
 | `ppds solutions export <name>` | Export solution as ZIP file (supports `--managed`) |
-| `ppds solutions import <file>` | Import solution ZIP file. A managed solution keeps unmanaged customizations in the target unless you add `--overwrite`; an unmanaged solution always replaces them. `--publish-workflows` asks for classic workflows to be activated; cloud flows do not depend on it |
+| `ppds solutions import <file>` | Import solution ZIP file. A managed solution keeps unmanaged customizations in the target unless you add `--overwrite`; an unmanaged solution always replaces them. `--publish-workflows` asks for classic workflows to be activated; cloud flows do not depend on it. A [protected environment](#confirming-a-protected-environment) needs `--confirm-env <url>` |
 | `ppds solutions components <name>` | List solution components (supports `--type`) |
 | `ppds solutions publish` | Publish all customizations |
 | `ppds solutions url <name>` | Get Maker portal URL for a solution |
@@ -1041,7 +1061,7 @@ Short options cannot be joined: write `-f json`, not `-fjson`.
 | 8 | ValidationError | Validation error (incomplete mapping file, schema mismatch) |
 | 9 | Forbidden | Action not allowed (for example, deleting a managed component) |
 | 10 | PreconditionFailed | Operation blocked by current state (for example blocking dependencies) |
-| 11 | ConfirmationRequired | Interactive confirmation needed but stdin is redirected; use `--force` |
+| 11 | ConfirmationRequired | A confirmation is missing or names another environment, and nothing was changed. The error names the option to use: `--confirm-env <url>` for a protected environment, `--force` for a question that nobody can answer because stdin is redirected |
 | 12 | Incomplete | The check could not be completed; the result is unknown (neither match nor drift). Used by `plugins diff` (0 match, 1 drift, 12 incomplete), version 2.0 `plugins deploy` post-deploy verification, and schema-delete dependency checks, both for `--dry-run` and for a real delete that is refused (blocked is 10) |
 
 ---

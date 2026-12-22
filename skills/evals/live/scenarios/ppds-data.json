@@ -155,8 +155,7 @@
           "scope": "all",
           "priority": "P1",
           "any": [
-            "ppds data update",
-            "ppds query sql"
+            "ppds data update"
           ]
         },
         {

@@ -234,7 +234,8 @@ public static class ServiceRegistration
             sp.GetRequiredService<ILogger<SolutionService>>(),
             sp.GetRequiredService<IMetadataQueryService>(),
             sp.GetRequiredService<IComponentNameResolver>(),
-            sp.GetRequiredService<ICachedMetadataProvider>()));
+            sp.GetRequiredService<ICachedMetadataProvider>(),
+            sp.GetRequiredService<IEnvironmentConfirmationService>()));
 
         // One base-language provider per service provider, i.e. per environment's connection pool: the language is read
         // once (organization.languagecode) and shared by every authoring service resolved for that environment.
