@@ -48,9 +48,10 @@ public static partial class DataverseRefusal
     {
         ArgumentNullException.ThrowIfNull(fault);
 
-        if (string.IsNullOrWhiteSpace(fault.Message))
-            return $"Dataverse refused the request and gave {NoReason(fault)}";
-        return MissingPrivilege().IsMatch(Searched(fault)) ? Text(fault) : "Dataverse refused the request: " + Text(fault);
+        var text = Text(fault);
+        if (text == NoReason(fault))
+            return $"Dataverse refused the request and gave {text}";
+        return MissingPrivilege().IsMatch(Searched(fault)) ? text : $"Dataverse refused the request: {text}";
     }
 
     /// <summary>
@@ -66,17 +67,20 @@ public static partial class DataverseRefusal
                 "An administrator can add it to one of the user's security roles.";
         }
 
+        text = RecordId().Replace(ConnectionStringRedactor.RedactExceptionMessage(StackTrace().Replace(text, "")), "(id)");
         if (string.IsNullOrWhiteSpace(text))
             return NoReason(fault);
-
-        text = RecordId().Replace(ConnectionStringRedactor.RedactExceptionMessage(StackTrace().Replace(text, "")), "(id)");
         return text.Length > MaxReasonLength ? text[..MaxReasonLength] + " (cut off)" : text;
     }
 
     private static string NoReason(FaultException<OrganizationServiceFault> fault) => $"no reason (error 0x{fault.Detail?.ErrorCode ?? 0:X8}).";
 
     private static string Searched(FaultException<OrganizationServiceFault> fault)
-        => fault.Message is { Length: > MaxSearchedLength } text ? text[..MaxSearchedLength] : fault.Message ?? string.Empty;
+        => Original(fault) is { Length: > MaxSearchedLength } text ? text[..MaxSearchedLength] : Original(fault);
+
+    /// <summary>Dataverse sends its text in two places. Without the fault's reason, .NET puts a sentence of its own there.</summary>
+    private static string Original(FaultException<OrganizationServiceFault> fault)
+        => fault.Detail?.Message is { } detail && !string.IsNullOrWhiteSpace(detail) ? detail : fault.Message ?? string.Empty;
 
     /// <summary>
     /// The message of a PPDS refusal, followed by what it leaves out: the names of the components that block a
@@ -100,8 +104,11 @@ public static partial class DataverseRefusal
 
         // A message that already quotes Dataverse gets the same text without ids in its place.
         var text = Text(fault);
-        if (!string.IsNullOrWhiteSpace(fault.Message))
-            message = message.Replace(fault.Message, text, StringComparison.Ordinal);
+        foreach (var original in new[] { Original(fault), fault.Message })
+        {
+            if (!string.IsNullOrWhiteSpace(original))
+                message = message.Replace(original, text, StringComparison.Ordinal);
+        }
 
         // PPDS already says that the record does not exist; Dataverse's text only repeats it.
         var isNotFound = ex is PpdsNotFoundException || ex.ErrorCode.EndsWith(".NotFound", StringComparison.Ordinal);

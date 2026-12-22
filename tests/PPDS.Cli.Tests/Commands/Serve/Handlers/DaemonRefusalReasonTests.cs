@@ -117,6 +117,7 @@ public class DaemonRefusalReasonTests
     [Theory]
     [InlineData("")]
     [InlineData("  ")]
+    [InlineData("\r\n   at Microsoft.Crm.Upload.Run(String name)")]
     public async Task ARefusalWithoutAReason_ShowsTheErrorCode(string text)
         => Assert.Equal("Dataverse refused the request and gave no reason (error 0x80044363).", (await Refuse(Fault(text))).Message);
 
@@ -143,6 +144,11 @@ public class DaemonRefusalReasonTests
         Assert.Equal("Failed: " + reason, had.Message);
         Assert.Equal("Failed: " + reason, (await Refuse(new PpdsException(MetadataErrorCodes.SdkOperationFailed, "Failed: " + reason, fault))).Message);
     }
+
+    [Fact]
+    public async Task ATextThatIsOnlyInTheDetail_IsShown()
+        => Assert.Equal("Dataverse refused the request: Not unique.",
+            (await Refuse(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = "Not unique." }))).Message);
 
     [Fact]
     public async Task ANotFoundByPpds_IsNotRepeatedInDataversesWords()

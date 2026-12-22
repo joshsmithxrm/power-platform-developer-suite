@@ -37,6 +37,7 @@ Will be the first published 1.2.x version. 1.2.0 was tagged but never published 
 - **Breaking:** `ProfileCollection.GetByNameOrIndex("[2] name")` returns profile 2 only if it has that name. It ignored the name before (#2156).
 - `PowerPlatformTokenProvider` accepts managed identity, GitHub and Azure DevOps federation, and user name with password (#2363). It refused them, so SQL queries and API requests did not work with such profiles.
 - When Microsoft refuses a client secret, a certificate or a federated sign-in, the error says why. It ended at `authentication failed:` (#2392).
+- An error that contains the full name of an assembly is no longer cut off after `PublicKeyToken=`, which is not a secret.
 - When Azure DevOps federation is refused during a SQL query or an API request, the error says to check `SYSTEM_ACCESSTOKEN`.
 - A profile with Azure DevOps federation names `AZURESUBSCRIPTION_SERVICE_CONNECTION_ID` when it is missing. The error was about an OIDC token.
 - A profile with Azure DevOps federation signs its request with the pipeline's `SYSTEM_ACCESSTOKEN`. It sent the request address in its place, which Azure DevOps cannot accept. Map `SYSTEM_ACCESSTOKEN: $(System.AccessToken)` in the pipeline step; without it, sign-in stops with a message that says so (#2363).

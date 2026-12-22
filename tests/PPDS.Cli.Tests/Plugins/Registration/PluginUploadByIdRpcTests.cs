@@ -159,6 +159,23 @@ public partial class PluginReconciliationWriteTests
         Assert.Contains("Handler is missing", ex.Message);
     }
 
+    // The full name of an assembly holds a PublicKeyToken, which is not a secret. The reason comes after it.
+    [Fact]
+    public async Task Rpc_RegisterUpload_KeepsTheReasonAfterAnAssemblyName()
+    {
+        const string text = "Could not load 'Contoso.Shared, Version=1.0.0.0, PublicKeyToken=31bf3856ad364e35' or one of its dependencies. The system cannot find the file specified.";
+        var fault = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = text }, new FaultReason(text));
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+        registration.Setup(s => s.UpsertAssemblyAsync("Contoso.Plugins", It.IsAny<byte[]>(), null, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PpdsException(ErrorCodes.Plugin.UploadRefused, "Dataverse refused the assembly: " + text, fault));
+        using var fixture = await RpcFixture.CreateAsync(registration.Object);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() =>
+            fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String(UploadBytes)));
+
+        Assert.Equal("Dataverse refused the assembly: " + text, ex.Message);
+    }
+
     // #2418: a handler that passes the error on itself gives the same cleaned reason as the shared error handling.
     [Theory]
     [InlineData("The upload failed.", "The upload failed. Dataverse refused the request: Handler (id) is missing; Password=***REDACTED***")]
