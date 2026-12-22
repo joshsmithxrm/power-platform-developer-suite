@@ -55,6 +55,7 @@ namespace PPDS.Migration.Analysis
 
             // Build dependency edges
             var edges = new List<DependencyEdge>();
+            var edgeFields = new Dictionary<DependencyEdge, FieldSchema>();
 
             foreach (var entity in schema.Entities)
             {
@@ -66,22 +67,19 @@ namespace PPDS.Migration.Analysis
                     }
 
                     // Handle polymorphic lookups (e.g., "account|contact")
-                    var targetEntities = field.LookupEntity.Split('|')
-                        .Select(t => t.Trim())
-                        .Where(trimmedTarget =>
+                    foreach (var target in field.LookupEntity.Split('|').Select(t => t.Trim()))
+                    {
+                        if (!entitySet.TryGetValue(target, out var canonicalTarget))
                         {
-                            if (!entitySet.Contains(trimmedTarget))
-                            {
-                                _logger?.LogDebug("Ignoring lookup {Entity}.{Field} -> {Target} (not in schema)",
-                                    entity.LogicalName, field.LogicalName, trimmedTarget);
-                                return false;
-                            }
-                            return true;
-                        })
-                        .Select(trimmedTarget => new DependencyEdge
+                            _logger?.LogDebug("Ignoring lookup {Entity}.{Field} -> {Target} (not in schema)",
+                                entity.LogicalName, field.LogicalName, target);
+                            continue;
+                        }
+
+                        var edge = new DependencyEdge
                         {
                             FromEntity = entity.LogicalName,
-                            ToEntity = trimmedTarget,
+                            ToEntity = canonicalTarget,
                             FieldName = field.LogicalName,
                             Type = field.Type.ToLowerInvariant() switch
                             {
@@ -89,9 +87,10 @@ namespace PPDS.Migration.Analysis
                                 "customer" => DependencyType.Customer,
                                 _ => DependencyType.Lookup
                             }
-                        });
-
-                    edges.AddRange(targetEntities);
+                        };
+                        edges.Add(edge);
+                        edgeFields.Add(edge, field);
+                    }
                 }
             }
 
@@ -99,7 +98,7 @@ namespace PPDS.Migration.Analysis
 
             // Detect self-referential loops (entity references itself) - these are not detected
             // by Tarjan's algorithm because SCCs of size 1 are filtered out.
-            // Self-referential lookups must be deferred to a second pass.
+            // Self-references need per-record handling irrespective of table order.
             var selfReferences = edges
                 .Where(e => e.FromEntity.Equals(e.ToEntity, StringComparison.OrdinalIgnoreCase))
                 .GroupBy(e => e.FromEntity, StringComparer.OrdinalIgnoreCase)
@@ -116,9 +115,10 @@ namespace PPDS.Migration.Analysis
             }
 
             // Find circular references using Tarjan's algorithm (for multi-entity cycles)
-            var circularReferences = FindCircularReferences(entitySet, edges);
+            var multiEntityCycles = FindCircularReferences(entitySet, edges);
 
-            // Combine self-references with multi-entity cycles
+            // Combine self-references with multi-entity cycles for reporting
+            var circularReferences = new List<CircularReference>(multiEntityCycles);
             circularReferences.AddRange(selfReferences);
 
             if (circularReferences.Count > 0)
@@ -126,8 +126,10 @@ namespace PPDS.Migration.Analysis
                 _logger?.LogInformation("Detected {Count} circular reference groups (including self-references)", circularReferences.Count);
             }
 
-            // Build tiers using topological sort
-            var tiers = BuildTiers(entitySet, edges, circularReferences);
+            // Build tiers using topological sort. Only multi-entity cycles are condensed: a self-reference does not
+            // affect the order between tables, and a table that refers to itself may also belong to a multi-entity
+            // cycle, so condensing it a second time would place it in two groups (and in two tiers).
+            var tiers = BuildTiers(entitySet, edges, multiEntityCycles, edgeFields);
 
             // Assign tier numbers to nodes
             for (var tierIndex = 0; tierIndex < tiers.Count; tierIndex++)
@@ -245,7 +247,8 @@ namespace PPDS.Migration.Analysis
         private List<IReadOnlyList<string>> BuildTiers(
             HashSet<string> entities,
             List<DependencyEdge> edges,
-            List<CircularReference> circularReferences)
+            List<CircularReference> circularReferences,
+            IReadOnlyDictionary<DependencyEdge, FieldSchema> edgeFields)
         {
             // Create SCC to entity mapping
             var entityToScc = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -313,19 +316,24 @@ namespace PPDS.Migration.Analysis
 
                 if (tier.Count == 0)
                 {
-                    // Should not happen after SCC processing, but handle gracefully
-                    _logger?.LogWarning("Unexpected cycle detected in condensed graph");
-                    tier = remaining.ToList();
+                    // The condensed graph of strongly connected components has no cycle, so this cannot happen.
+                    // Fail rather than plan the remaining tables in one tier, which would write records before
+                    // the records they refer to.
+                    throw new InvalidOperationException(
+                        $"Could not order {remaining.Count} table group(s) for import: the dependency graph still has a cycle after cycles were grouped.");
                 }
 
-                // Expand SCCs back to entities
+                // Expand SCCs back to entities. The tables of a cycle go into successive tiers, one table of each
+                // cycle per tier, so that a lookup to a table written earlier in the cycle is set in the first write
+                // and only lookups to a table written later (or to the same table) are deferred.
                 var expandedTier = new List<string>();
+                var cycleOrders = new List<List<string>>();
                 foreach (var node in tier)
                 {
                     if (node.StartsWith("__SCC_", StringComparison.Ordinal))
                     {
                         var sccId = int.Parse(node.Substring(6, node.Length - 8));
-                        expandedTier.AddRange(circularReferences[sccId].Entities);
+                        cycleOrders.Add(OrderCycleMembers(circularReferences[sccId], edgeFields));
                     }
                     else
                     {
@@ -333,7 +341,21 @@ namespace PPDS.Migration.Analysis
                     }
                 }
 
-                tiers.Add(expandedTier);
+                var depth = cycleOrders.Count == 0 ? 1 : cycleOrders.Max(c => c.Count);
+                for (var position = 0; position < depth; position++)
+                {
+                    var subTier = position == 0 ? expandedTier : new List<string>();
+                    foreach (var order in cycleOrders)
+                    {
+                        if (position < order.Count)
+                        {
+                            subTier.Add(order[position]);
+                        }
+                    }
+
+                    subTier.Sort(StringComparer.OrdinalIgnoreCase);
+                    tiers.Add(subTier);
+                }
 
                 // Update dependency counts: when we process a dependency, its dependents have one less unmet dependency
                 foreach (var node in tier)
@@ -353,6 +375,58 @@ namespace PPDS.Migration.Analysis
             _logger?.LogInformation("Built {Count} tiers", tiers.Count);
 
             return tiers;
+        }
+
+        /// <summary>
+        /// Prefer orders that satisfy all first-write dependencies. Among eligible tables, take the one
+        /// with the fewest lookup columns to other members, then break ties by name.
+        /// </summary>
+        private static List<string> OrderCycleMembers(
+            CircularReference cycle, IReadOnlyDictionary<DependencyEdge, FieldSchema> edgeFields)
+        {
+            // Self-links cannot influence table order. The importer checks each concrete parent before writing.
+            var links = cycle.Edges
+                .Where(e => !e.FromEntity.Equals(e.ToEntity, StringComparison.OrdinalIgnoreCase))
+                .ToLookup(e => e.FromEntity, StringComparer.OrdinalIgnoreCase);
+            var remaining = cycle.Entities
+                .OrderBy(e => links[e].Select(l => l.FieldName).Distinct(StringComparer.OrdinalIgnoreCase).Count())
+                .ThenBy(e => e, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var ordered = new List<string>();
+            var placed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (remaining.Count > 0)
+            {
+                // A cycle in the declared requirements can disappear at row level, e.g. a customer field
+                // that actually refers to a different table. Relax possible targets before fixed ones.
+                // Party lists never go through the single-reference deferred writer.
+                bool Ready(string entity, bool includePolymorphic, bool includeRequired) =>
+                    links[entity].All(edge =>
+                    {
+                        if (placed.Contains(edge.ToEntity))
+                        {
+                            return true;
+                        }
+
+                        var field = edgeFields[edge];
+                        if (field.Type.Equals("partylist", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return false;
+                        }
+
+                        return !includeRequired || !field.IsRequired ||
+                            (!includePolymorphic && field.LookupEntity!.Contains('|'));
+                    });
+
+                var next = remaining.FirstOrDefault(e => Ready(e, includePolymorphic: true, includeRequired: true))
+                    ?? remaining.FirstOrDefault(e => Ready(e, includePolymorphic: false, includeRequired: true))
+                    ?? remaining.FirstOrDefault(e => Ready(e, includePolymorphic: false, includeRequired: false))
+                    ?? remaining[0];
+                remaining.Remove(next);
+                ordered.Add(next);
+                placed.Add(next);
+            }
+
+            return ordered;
         }
     }
 }

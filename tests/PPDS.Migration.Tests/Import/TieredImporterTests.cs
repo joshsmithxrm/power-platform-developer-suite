@@ -2250,21 +2250,24 @@ public class TieredImporterTests
         // bulk call returns), then announces the contact update, where the interruption happens.
         SetupSchemaValidatorNoMismatches();
         var (a1, a2, a3, c1, c2) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        // The lead's write gets no usable answer, so the lookup to it stays unresolved.
+        var lead = Guid.NewGuid();
         var data = CreateMultiEntityMigrationData(new Dictionary<string, List<Entity>>
         {
             ["account"] =
             [
                 new Entity("account", a1) { ["parentaccountid"] = new EntityReference("account", a2) },
                 new Entity("account", a2),
-                new Entity("account", a3) { ["parentaccountid"] = new EntityReference("account", Guid.NewGuid()) }
+                new Entity("account", a3) { ["parentaccountid"] = new EntityReference("lead", lead) }
             ],
             ["contact"] =
             [
                 new Entity("contact", c1) { ["parentcustomerid"] = new EntityReference("contact", c2) },
                 new Entity("contact", c2)
-            ]
+            ],
+            ["lead"] = [new Entity("lead", lead)]
         });
-        var plan = CreateMultiTierPlan(["account"], ["contact"]);
+        var plan = CreateMultiTierPlan(["account"], ["contact"], ["lead"]);
         plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>>
         {
             ["account"] = new[] { "parentaccountid" },
@@ -2272,6 +2275,10 @@ public class TieredImporterTests
         };
         SetupBulkUpsertSuccess("account", 3);
         SetupBulkUpsertSuccess("contact", 2);
+        _bulkExecutor.Setup(x => x.UpsertMultipleAsync("lead", It.IsAny<IEnumerable<Entity>>(),
+                It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+                It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult());
         foreach (var name in new[] { "account", "contact" })
         {
             _bulkExecutor.Setup(x => x.UpdateMultipleAsync(name, It.IsAny<IEnumerable<Entity>>(),
@@ -2709,6 +2716,16 @@ public class TieredImporterTests
             Assert.Equal(cleanupStop, row.CleanupDiagnostic);
             Assert.Null(row.Pattern);
         }
+        else if (rejected)
+        {
+            // The import went on. The rejected update is one row that names its record and the reason.
+            var row = Assert.Single(result.Errors);
+            Assert.EndsWith(expected!.Message, row.Message);
+            Assert.NotNull(row.RecordId);
+            Assert.Equal(MigrationPhase.ProcessingDeferredFields, row.Phase);
+            Assert.Same(row, Assert.Single(logged));
+            Assert.Equal(0, result.UnresolvedLookupFailures);
+        }
         else
         {
             Assert.Empty(result.Errors);
@@ -2721,7 +2738,7 @@ public class TieredImporterTests
         {
             await output.WriteSummaryAsync(result, null, null);
             using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
-            Assert.Equal(stopped && rejected ? 1 : 0, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(rejected ? 1 : 0, summary.RootElement.GetProperty("recordsFailed").GetInt32());
             Assert.Equal(result.RecordsUpdated, summary.RootElement.GetProperty("recordsUpdated").GetInt32());
             Assert.Equal(result.Success, summary.RootElement.GetProperty("success").GetBoolean());
         }
@@ -2904,10 +2921,12 @@ public class TieredImporterTests
         }
         else
         {
-            // ContinueOnError: the rejection is counted, not a row. An interruption still stops the phase with its
-            // own exception; an ordinary release failure is logged and the last row runs.
-            Assert.Empty(result.Errors);
-            Assert.Empty(logged);
+            // ContinueOnError: the rejection is one row. An interruption still stops the phase with its own
+            // exception, before the callback; an ordinary release failure is logged and the last row runs.
+            var row = Assert.Single(result.Errors);
+            Assert.EndsWith(rejection!.Message, row.Message);
+            Assert.NotNull(row.RecordId);
+            Assert.Equal(stopped ? 0 : 1, logged.Count);
             Assert.Equal(stopped ? 1 : 2, result.RecordsUpdated);
             if (receipt)
                 Assert.Same(secondary, thrown);
@@ -2915,7 +2934,7 @@ public class TieredImporterTests
                 Assert.Empty(outcome.Reported);
             else
                 Assert.Same(secondary, Assert.Single(outcome.Reported));
-            Assert.Equal(0, output.ErrorCount);
+            Assert.Equal(logged.Count, output.ErrorCount);
         }
 
         // The summary counts the strict rejection as one failed record, never as a diagnostic.
@@ -2923,7 +2942,7 @@ public class TieredImporterTests
         {
             await output.WriteSummaryAsync(result, null, null);
             using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
-            Assert.Equal(strict ? 1 : 0, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(logged.Count, summary.RootElement.GetProperty("recordsFailed").GetInt32());
             Assert.Equal(result.RecordsUpdated, summary.RootElement.GetProperty("recordsUpdated").GetInt32());
         }
         else
@@ -4487,7 +4506,6 @@ public class TieredImporterTests
     [InlineData("metadataAck")]
     [InlineData("staleCaller")]
     [InlineData("zeroSources")]
-    [InlineData("deferred")]
     [InlineData("multiple")]
     [InlineData("unknown")]
     [InlineData("party")]
@@ -4531,11 +4549,6 @@ public class TieredImporterTests
             _schemaValidator.Setup(v => v.ShouldIncludeField("ownerid", ImportMode.Upsert,
                 It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny)).Returns(false);
         }
-        if (scenario == "deferred")
-        {
-            plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "ownerid" } };
-        }
-
         _connectionPool.SetupGet(p => p.SourceCount).Returns(scenario switch { "multiple" => 2, "zeroSources" => 0, _ => 1 });
         var verified = new Microsoft.Crm.Sdk.Messages.WhoAmIResponse();
         verified.Results["UserId"] = Guid.NewGuid();

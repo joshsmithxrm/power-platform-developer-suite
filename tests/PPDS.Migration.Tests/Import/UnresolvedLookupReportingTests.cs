@@ -48,7 +48,8 @@ public class UnresolvedLookupReportingTests
                 It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, IEnumerable<Entity> entities, BulkOperationOptions _, DataverseClientOptions? _,
                 IProgress<ProgressSnapshot>? _, CancellationToken _) =>
-                new BulkOperationResult { SuccessCount = entities.Count(), Errors = Array.Empty<BulkOperationError>() });
+                // The leads get no usable answer, so lookups to them stay unresolved.
+                new BulkOperationResult { SuccessCount = entities.Count(e => e.LogicalName != "lead"), Errors = Array.Empty<BulkOperationError>() });
         _bulkExecutor
             .Setup(x => x.UpdateMultipleAsync(
                 It.IsAny<string>(), It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
@@ -93,7 +94,7 @@ public class UnresolvedLookupReportingTests
         var result = await _sut.ImportAsync(CreateData(), CreatePlan(),
             new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = true }, progress.Object);
 
-        result.Success.Should().BeTrue();
+        result.Success.Should().BeFalse("the leads' own writes are unconfirmed");
         result.UnresolvedLookupsSkipped.Should().Be(2);
         result.UnresolvedLookupFailures.Should().Be(0);
         result.Warnings.Count(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped).Should().Be(2);
@@ -115,16 +116,18 @@ public class UnresolvedLookupReportingTests
 
     private static MigrationData CreateData()
     {
+        var leads = new List<Entity> { new("lead", Guid.NewGuid()), new("lead", Guid.NewGuid()) };
         return new MigrationData
         {
-            Schema = new MigrationSchema { Entities = new List<EntitySchema> { new() { LogicalName = "account", PrimaryIdField = "accountid" } } },
+            Schema = new MigrationSchema { Entities = new List<EntitySchema> { new() { LogicalName = "account", PrimaryIdField = "accountid" }, new() { LogicalName = "lead", PrimaryIdField = "leadid" } } },
             EntityData = new Dictionary<string, IReadOnlyList<Entity>>
             {
                 ["account"] = new List<Entity>
                 {
-                    new("account", Guid.NewGuid()) { ["parentaccountid"] = new EntityReference("account", Guid.NewGuid()) },
-                    new("account", Guid.NewGuid()) { ["parentaccountid"] = new EntityReference("account", Guid.NewGuid()) }
-                }
+                    new("account", Guid.NewGuid()) { ["parentaccountid"] = new EntityReference("lead", leads[0].Id) },
+                    new("account", Guid.NewGuid()) { ["parentaccountid"] = new EntityReference("lead", leads[1].Id) }
+                },
+                ["lead"] = leads
             }
         };
     }
@@ -133,7 +136,7 @@ public class UnresolvedLookupReportingTests
     {
         return new ExecutionPlan
         {
-            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "account" } } },
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "account" } }, new() { TierNumber = 1, Entities = new List<string> { "lead" } } },
             DeferredFields = new Dictionary<string, IReadOnlyList<string>>
             {
                 ["account"] = new List<string> { "parentaccountid" }

@@ -334,7 +334,8 @@ public sealed class DataQueryService : IDataQueryService
                 new Microsoft.Xrm.Sdk.Messages.RetrieveEntityRequest
                 {
                     LogicalName = entity,
-                    EntityFilters = Microsoft.Xrm.Sdk.Metadata.EntityFilters.Entity,
+                    // Dataverse returns the alternate keys only together with the columns (#1770).
+                    EntityFilters = Microsoft.Xrm.Sdk.Metadata.EntityFilters.Entity | Microsoft.Xrm.Sdk.Metadata.EntityFilters.Attributes,
                     RetrieveAsIfPublished = false
                 },
                 cancellationToken);

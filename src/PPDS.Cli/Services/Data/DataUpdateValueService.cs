@@ -53,6 +53,15 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
         var metadata = await GetMetadataAsync(entity, cancellationToken).ConfigureAwait(false);
         var columns = Columns(metadata);
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var options = new ColumnValueOptions
+        {
+            CurrencyPlaces = await CurrencyPlaces.ReadIfNeededAsync(
+                _pool, pairs.Select(p => (columns.GetValueOrDefault(p.Field), Enumerable.Repeat(p.Value, 1))), cancellationToken).ConfigureAwait(false),
+            RecordCurrency = pairs
+                .Where(p => string.Equals(p.Field, CurrencyPlaces.RecordCurrencyColumn, StringComparison.OrdinalIgnoreCase))
+                .Select(p => GivenCurrency(p.Value))
+                .FirstOrDefault()
+        };
         foreach (var pair in pairs)
         {
             var column = FindColumn(columns, pair.Field, pair.Field, problems);
@@ -73,7 +82,7 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
                 continue;
             }
 
-            var converted = ColumnValueConverter.Convert(pair.Value, column);
+            var converted = ColumnValueConverter.Convert(pair.Value, column, options);
             if (converted.IsAdmitted)
             {
                 values[column.LogicalName] = converted.Value;
@@ -205,6 +214,9 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
 
         ThrowIfAny(problems);
 
+        var currencyPlaces = await CurrencyPlaces.ReadIfNeededAsync(
+            _pool, targets.Select((t, j) => (t, table.Rows.Select(r => r[j]))), cancellationToken).ConfigureAwait(false);
+        var currencyIndex = Array.FindIndex(targets, t => t?.LogicalName == CurrencyPlaces.RecordCurrencyColumn);
         var entities = new List<Entity>();
         var rowOfId = new Dictionary<Guid, int>();
         for (var index = 0; index < table.Rows.Count; index++)
@@ -228,6 +240,7 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
 
             rowOfId[recordId] = row;
             var updateEntity = new Entity(entity, recordId);
+            var rowCurrency = currencyIndex < 0 ? null : GivenCurrency(values[currencyIndex]);
             for (var j = 0; j < headers.Count; j++)
             {
                 if (targets[j] is not { } column)
@@ -243,7 +256,8 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
                     continue;
                 }
 
-                var converted = ColumnValueConverter.Convert(text, column, valueOptions[j]);
+                var converted = ColumnValueConverter.Convert(text, column,
+                    valueOptions[j] with { CurrencyPlaces = currencyPlaces, RecordCurrency = rowCurrency });
                 if (converted.IsAdmitted)
                 {
                     updateEntity[column.LogicalName] = converted.Value;
@@ -260,6 +274,9 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
         ThrowIfAny(problems);
         return entities;
     }
+
+    /// <summary>The currency a value of the record's currency column names; null for any text the column refuses anyway.</summary>
+    private static Guid? GivenCurrency(string text) => RecordIdText.TryParse(text, out var id) ? id : null;
 
     /// <summary>
     /// Why a mapping entry cannot be used for its column, or null. A setting the update cannot honour is refused before
