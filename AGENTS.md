@@ -18,7 +18,7 @@ Run nothing against a live environment unless the person you work for asks for i
 | Website and skills | [website/README.md](website/README.md) and [skills/CONTRIBUTING.md](skills/CONTRIBUTING.md) |
 
 `npm run ext:compile` runs esbuild only and does not type-check, so always run `typecheck:all` as well.
-Most `Category=Integration` tests need a live environment and skip without credentials. Leave those to maintainers. If you change the daemon, run `dotnet test tests/PPDS.Cli.DaemonTests`, which needs no environment and which no workflow runs.
+Most `Category=Integration` tests need a live environment and skip without credentials. Leave those to maintainers. If you change the daemon, run `dotnet test tests/PPDS.Cli.DaemonTests -c Release`, which needs no environment and which no workflow runs. They start the daemon from the Release build.
 
 ## Rules the code will not tell you
 
