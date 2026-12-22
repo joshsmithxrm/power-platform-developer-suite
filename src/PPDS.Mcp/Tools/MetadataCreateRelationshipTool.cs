@@ -109,7 +109,12 @@ public sealed class MetadataCreateRelationshipTool : McpToolBase
                 SchemaName = result.SchemaName,
                 MetadataId = result.MetadataId == Guid.Empty ? null : result.MetadataId.ToString(),
                 WasDryRun = result.WasDryRun,
-                CascadeSettings = result.CascadeSettings.Count == 0 ? null : result.CascadeSettings
+                CascadeSettings = result.CascadeSettings?.Select(s => new MetadataCascadeSettingValue
+                {
+                    Setting = s.Setting,
+                    After = s.After,
+                    Requested = s.Requested
+                }).ToList()
             };
         }
         catch (PpdsException ex)
@@ -143,8 +148,26 @@ public sealed class MetadataCreateRelationshipResult
     [JsonPropertyName("wasDryRun")]
     public bool WasDryRun { get; set; }
 
-    /// <summary>The six cascade settings sent, or that a dry run would send, by action name. Absent for manyToMany.</summary>
+    /// <summary>The six cascade settings as stored, or as a dry run would send them. Absent for manyToMany.</summary>
     [JsonPropertyName("cascadeSettings")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IReadOnlyDictionary<string, string>? CascadeSettings { get; set; }
+    public List<MetadataCascadeSettingValue>? CascadeSettings { get; set; }
+}
+
+/// <summary>
+/// One cascade setting of a created relationship, with the names a relationship update uses.
+/// </summary>
+public sealed class MetadataCascadeSettingValue
+{
+    /// <summary>The setting: Assign, Delete, Merge, Reparent, Share or Unshare.</summary>
+    [JsonPropertyName("setting")]
+    public string Setting { get; set; } = "";
+
+    /// <summary>The value stored or, in a dry run, the value that would be sent.</summary>
+    [JsonPropertyName("after")]
+    public string After { get; set; } = "";
+
+    /// <summary>Whether the caller gave this setting.</summary>
+    [JsonPropertyName("requested")]
+    public bool Requested { get; set; }
 }

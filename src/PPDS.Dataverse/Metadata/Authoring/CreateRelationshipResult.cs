@@ -18,11 +18,17 @@ public sealed class CreateRelationshipResult
     public bool WasDryRun { get; set; }
 
     /// <summary>
-    /// Gets or sets the six cascade settings sent (or, in a dry run, that would be sent), by action name: the values
-    /// given, and the default for each one not given. Empty for a many-to-many relationship, which has none.
+    /// Gets or sets the six cascade settings as Dataverse stored them or, in a dry run, as they would be sent. Null for
+    /// a many-to-many relationship, which has none.
     /// </summary>
-    public IReadOnlyDictionary<string, string> CascadeSettings { get; set; } = new Dictionary<string, string>();
+    public IReadOnlyList<CascadeSettingValue>? CascadeSettings { get; set; }
 
     /// <summary>Gets or sets the validation messages produced during the operation.</summary>
     public ValidationMessage[] ValidationMessages { get; set; } = [];
 }
+
+/// <summary>One cascade setting of a created relationship.</summary>
+/// <param name="Setting">The setting: Assign, Delete, Merge, Reparent, Share or Unshare.</param>
+/// <param name="After">The value stored or, in a dry run, the value that would be sent.</param>
+/// <param name="Requested">Whether the caller gave this setting.</param>
+public sealed record CascadeSettingValue(string Setting, string After, bool Requested);

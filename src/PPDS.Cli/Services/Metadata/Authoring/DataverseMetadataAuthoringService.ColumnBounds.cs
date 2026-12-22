@@ -58,7 +58,7 @@ public partial class DataverseMetadataAuthoringService
 
             // Dataverse keeps 15 digits of a Decimal bound, as the cast to decimal does, and rounds the rest.
             if (columnType == SchemaColumnType.Decimal && (double)(decimal)given != given)
-                throw InvalidBound(field, $"{field} ({BoundText(given)}) has more digits than Dataverse keeps for a column of type {typeName}. Give at most 15 digits.");
+                throw InvalidBound(field, $"{field} ({BoundText(given)}) cannot be kept exactly for a column of type {typeName}. Give at most 15 significant digits and 28 decimals.");
         }
     }
 

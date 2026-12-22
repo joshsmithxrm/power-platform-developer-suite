@@ -109,7 +109,8 @@ public sealed class ColumnBoundsTests
         { SchemaColumnType.Decimal, null, Billion100 + 1, "from -100000000000 to 100000000000" },
         { SchemaColumnType.Decimal, -1e300, null, "MinValue (-1E+300)" },
         // Dataverse stored 1234567890.12346 for this one.
-        { SchemaColumnType.Decimal, null, 1234567890.123456, "MaxValue (1234567890.123456) has more digits than Dataverse keeps" },
+        { SchemaColumnType.Decimal, null, 1234567890.123456, "MaxValue (1234567890.123456) cannot be kept exactly for a column of type Decimal" },
+        { SchemaColumnType.Decimal, 1e-30, null, "Give at most 15 significant digits and 28 decimals" },
         { SchemaColumnType.Double, -Billion100 - 1, null, "MinValue (-100000000001)" },
         { SchemaColumnType.Money, null, MoneyLimit + 1, "from -922337203685477 to 922337203685477" },
         { SchemaColumnType.String, 1d, null, "MinValue does not apply to a column of type String" },

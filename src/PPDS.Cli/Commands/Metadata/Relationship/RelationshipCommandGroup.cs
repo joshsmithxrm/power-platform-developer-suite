@@ -245,8 +245,8 @@ public static class RelationshipCommandGroup
                     Console.Error.WriteLine($"Relationship '{result.SchemaName}' created successfully.");
                 }
 
-                if (result.CascadeSettings.Count > 0)
-                    Console.Error.WriteLine($"Cascade settings{(dryRun ? " (nothing sent)" : "")}: {string.Join(", ", result.CascadeSettings.Select(s => $"{s.Key} {s.Value}"))}");
+                if (result.CascadeSettings is { } settings)
+                    Console.Error.WriteLine($"Cascade settings{(dryRun ? " (nothing sent)" : "")}: {string.Join(", ", settings.Select(s => $"{s.Setting} {s.After}"))}");
 
                 foreach (var msg in result.ValidationMessages)
                 {
@@ -284,7 +284,7 @@ public static class RelationshipCommandGroup
     /// <summary>A cascade option of the create command, parsed like <see cref="CascadeOption"/> (#1942).</summary>
     private static Option<string?> CreateCascadeOption(string action) => new($"--cascade-{action.ToLowerInvariant()}")
     {
-        Description = $"Cascade behavior for {action.ToLowerInvariant()} (one-to-many only): {CascadeActionRules.Describe(action)}. Default: {CascadeActionRules.DefaultFor(action)}"
+        Description = $"Cascade behavior for {action.ToLowerInvariant()} (one-to-many only): {CascadeActionRules.Describe(action)}. Default: {CascadeActionRules.DefaultFor(action, "")}"
     };
 
     private static CascadeBehavior? ParseCascade(string action, string? text)

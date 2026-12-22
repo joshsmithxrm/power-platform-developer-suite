@@ -794,6 +794,10 @@ public sealed class BaseLanguageLabelWriteTests
                 RetrieveOptionSetRequest r => new RetrieveOptionSetResponse { Results = new ParameterCollection { ["OptionSetMetadata"] = GlobalChoice(r.Name) } },
                 RetrieveAllOptionSetsRequest => new RetrieveAllOptionSetsResponse { Results = new ParameterCollection { ["OptionSetMetadata"] = CatalogChoices() } },
                 RetrieveEntityKeyRequest r => new RetrieveEntityKeyResponse { Results = new ParameterCollection { ["EntityKeyMetadata"] = new EntityKeyMetadata { LogicalName = r.LogicalName } } },
+                RetrieveRelationshipRequest => new RetrieveRelationshipResponse
+                {
+                    Results = new ParameterCollection { ["RelationshipMetadata"] = Writes.OfType<SdkCreateOneToMany>().Last().OneToManyRelationship }
+                },
                 CreateEntityRequest => new CreateEntityResponse { Results = new ParameterCollection { ["EntityId"] = Guid.NewGuid(), ["AttributeId"] = Guid.NewGuid() } },
                 UpdateEntityRequest => new UpdateEntityResponse(),
                 CreateAttributeRequest => new CreateAttributeResponse { Results = new ParameterCollection { ["AttributeId"] = Guid.NewGuid() } },

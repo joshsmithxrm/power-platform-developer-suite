@@ -174,7 +174,7 @@ Task DeleteRelationshipAsync(DeleteRelationshipRequest request, IProgressReporte
 - Lookup column definition: `LookupSchemaName`, `LookupDisplayName`
 - `CascadeConfiguration` — individual control over each action:
   - `Assign`, `Delete`, `Merge`, `Reparent`, `Share`, `Unshare`
-  - Each accepts the values documented for that action (`CascadeActionRules`). One not given gets its default: `RemoveLink` for `Delete`, `NoCascade` for the others. Any other value is refused before anything is read, and the result lists all six (`CascadeSettings`) (#1942)
+  - Each accepts the values documented for that action (`CascadeActionRules`). One not given gets its default: `RemoveLink` for `Delete`, `Cascade` for `Merge` when rows of the parent table can be merged (`account`, `contact`, `lead`, `incident`), and `NoCascade` otherwise. Any other value is refused before anything is read. After the create, the settings are read back as if published, and the result lists all six as stored (`CascadeSettings`). A setting that was given and not stored, or settings that cannot be read, are `WRITE_NOT_CONFIRMED` (#1942)
 - `IsHierarchical` (bool)
 - `MenuBehavior` — associated menu configuration
 - `DryRun` (bool)

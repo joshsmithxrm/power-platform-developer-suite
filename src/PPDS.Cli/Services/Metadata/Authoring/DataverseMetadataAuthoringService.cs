@@ -626,7 +626,9 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         _guard.EnsureCanMutate("metadata.relationship.createOneToMany");
 
         // #1942: checked before anything is read, dry run included.
-        var cascade = CascadeSettingsForCreate(request.CascadeConfiguration);
+        var given = GivenCascadeSettings(request.CascadeConfiguration);
+        var cascade = CascadeActionRules.Actions.ToDictionary(name => name,
+            name => given.TryGetValue(name, out var value) ? value : CascadeActionRules.DefaultFor(name, request.ReferencedEntity), StringComparer.Ordinal);
 
         reporter?.ReportPhase("Resolving publisher prefix");
         var prefix = await ResolvePublisherPrefixAsync(request.SolutionUniqueName, ct).ConfigureAwait(false);
@@ -641,7 +643,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             {
                 SchemaName = request.SchemaName,
                 WasDryRun = true,
-                CascadeSettings = CascadeSettingNames(cascade),
+                CascadeSettings = CascadeSettingValues(cascade, given),
                 ValidationMessages = []
             };
         }
@@ -689,6 +691,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             confirmation => ReadColumnForConfirmationAsync(request.ReferencingEntity, lookupColumn, confirmation), ct,
             new LabelExpectation<AttributeMetadata>("lookup display name", request.LookupDisplayName, a => a.DisplayName)).ConfigureAwait(false);
 
+        var stored = await ConfirmCascadeAsync(request.SchemaName, given, ct).ConfigureAwait(false);
+
         reporter?.ReportInfo($"1:N relationship '{request.SchemaName}' created.");
         _logger?.LogInformation("Created 1:N relationship {SchemaName} with MetadataId {MetadataId}",
             request.SchemaName, response.RelationshipId);
@@ -698,7 +702,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SchemaName = request.SchemaName,
             MetadataId = response.RelationshipId,
             WasDryRun = false,
-            CascadeSettings = CascadeSettingNames(cascade),
+            CascadeSettings = CascadeSettingValues(stored, given),
             ValidationMessages = []
         };
     }
@@ -1010,19 +1014,9 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         return given;
     }
 
-    /// <summary>
-    /// All six cascade settings of a new relationship: the ones given, and the documented defaults for the others.
-    /// </summary>
-    private static Dictionary<string, CascadeBehavior> CascadeSettingsForCreate(CascadeConfigurationDto? dto)
-    {
-        var settings = GivenCascadeSettings(dto);
-        foreach (var name in CascadeActionRules.Actions)
-            settings.TryAdd(name, CascadeActionRules.DefaultFor(name));
-        return settings;
-    }
-
-    private static Dictionary<string, string> CascadeSettingNames(Dictionary<string, CascadeBehavior> settings)
-        => CascadeActionRules.Actions.ToDictionary(name => name, name => settings[name].ToString(), StringComparer.Ordinal);
+    private static List<CascadeSettingValue> CascadeSettingValues(
+        IReadOnlyDictionary<string, CascadeBehavior> settings, IReadOnlyDictionary<string, CascadeBehavior> given)
+        => CascadeActionRules.Actions.Select(name => new CascadeSettingValue(name, settings[name].ToString(), given.ContainsKey(name))).ToList();
 
     /// <summary>
     /// Maps a cascade value to the SDK's. A value that is not a defined member is refused, never written as a

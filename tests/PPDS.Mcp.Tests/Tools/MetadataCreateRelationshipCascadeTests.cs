@@ -11,7 +11,7 @@ using Xunit;
 
 namespace PPDS.Mcp.Tests.Tools;
 
-/// <summary>#1942: the create tool returns the cascade settings the service sent, and none for many-to-many.</summary>
+/// <summary>#1942: the create tool returns the cascade settings the service read back, and none for many-to-many.</summary>
 [Trait("Category", "Unit")]
 [Trait("Issue", "1942")]
 public sealed class MetadataCreateRelationshipCascadeTests : IDisposable
@@ -19,12 +19,11 @@ public sealed class MetadataCreateRelationshipCascadeTests : IDisposable
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "ppds-cascade-1942-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
-    public async Task Result_ListsTheSettingsSent_OnlyForOneToMany()
+    public async Task Result_ListsTheSettingsStored_OnlyForOneToMany()
     {
-        var sent = new Dictionary<string, string> { ["Assign"] = "NoCascade", ["Delete"] = "RemoveLink" };
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict);
         service.Setup(s => s.CreateOneToManyAsync(It.IsAny<CreateOneToManyRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CreateRelationshipResult { SchemaName = "new_rel", CascadeSettings = sent });
+            .ReturnsAsync(new CreateRelationshipResult { SchemaName = "new_rel", CascadeSettings = [new CascadeSettingValue("Assign", "NoCascade", false), new CascadeSettingValue("Delete", "Restrict", true)] });
         service.Setup(s => s.CreateManyToManyAsync(It.IsAny<CreateManyToManyRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CreateRelationshipResult { SchemaName = "new_rel" });
         Directory.CreateDirectory(_directory);
@@ -47,7 +46,7 @@ public sealed class MetadataCreateRelationshipCascadeTests : IDisposable
         var oneToMany = await tool.ExecuteAsync("Sol", "new_parent", "new_child", "new_rel", "oneToMany", "new_ParentId", "Parent");
         var manyToMany = await tool.ExecuteAsync("Sol", "new_parent", "new_child", "new_rel", "manyToMany");
 
-        Assert.Equal(sent, oneToMany.CascadeSettings);
+        Assert.Equal(["Assign NoCascade False", "Delete Restrict True"], oneToMany.CascadeSettings!.Select(s => $"{s.Setting} {s.After} {s.Requested}"));
         Assert.Null(manyToMany.CascadeSettings);
     }
 
