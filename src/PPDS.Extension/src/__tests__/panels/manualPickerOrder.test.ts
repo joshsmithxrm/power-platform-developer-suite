@@ -390,7 +390,7 @@ describe('panel profile selection', () => {
         (await owner.saves.next()).resolve({});
         await done;
         expect(profile.items.map(item => item.label)).toEqual(['[2]', 'Profile 2', '[5] 2']);
-        expect(owner.daemon.envConfigSet).toHaveBeenCalledExactlyOnceWith({ environmentUrl: ENV_C, profileName: '[5]' });
+        expect(owner.daemon.envConfigSet).toHaveBeenCalledExactlyOnceWith({ environmentUrl: ENV_C });
         expect(owner.daemon.importJobsList).toHaveBeenLastCalledWith(undefined, ENV_C, '[5]');
         await owner.panel.handleMessage({ command: 'ready' });
         expect(owner.daemon.importJobsList).toHaveBeenLastCalledWith(undefined, ENV_C, '[5]');
