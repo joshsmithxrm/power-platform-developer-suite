@@ -177,6 +177,7 @@ namespace PPDS.Dataverse.BulkOperations
                     cancellationToken);
             }
 
+            result = await WithNothingWrittenAsync(result, entityLogicalName, options, clientOptions, cancellationToken);
             stopwatch.Stop();
             result = result with { Duration = stopwatch.Elapsed };
 
@@ -246,6 +247,7 @@ namespace PPDS.Dataverse.BulkOperations
                     cancellationToken);
             }
 
+            result = await WithNothingWrittenAsync(result, entityLogicalName, options, clientOptions, cancellationToken);
             stopwatch.Stop();
             result = result with { Duration = stopwatch.Elapsed };
 
@@ -315,6 +317,7 @@ namespace PPDS.Dataverse.BulkOperations
                     cancellationToken);
             }
 
+            result = await WithNothingWrittenAsync(result, entityLogicalName, options, clientOptions, cancellationToken);
             stopwatch.Stop();
             result = result with { Duration = stopwatch.Elapsed };
 
@@ -1002,7 +1005,45 @@ namespace PPDS.Dataverse.BulkOperations
             _logger.LogError("{Operation} batch failed. Entity: {Entity}, BatchSize: {BatchSize}. {Error}",
                 operationName, entityLogicalName, batch.Count, FormatCleanFaultMessage(refusal));
             _logger.LogDebug(refusal, "{Operation} full exception details for debugging.", operationName);
-            return result;
+            return batch.Count > 1 ? WithRefusedBatch(result, batch, refusal) : result;
+        }
+
+        /// <summary>
+        /// Marks the errors of a batch that was refused as a whole, so that no record is taken for its cause. Whether nothing
+        /// was written is left open here: see <see cref="WithNothingWrittenAsync"/>.
+        /// </summary>
+        private static BulkOperationResult WithRefusedBatch(
+            BulkOperationResult result, List<Entity> batch, FaultException<OrganizationServiceFault> refusal)
+        {
+            var ids = MissingIds(GetExceptionMessage(refusal));
+            return result with
+            {
+                Errors = result.Errors.Select(error => At(error, error.Index, new RefusedBatch(batch.Count, NothingWritten: false,
+                    ids.Contains(batch[error.Index].Id) ||
+                    batch[error.Index].Attributes.Values.Any(value => value is EntityReference lookup && ids.Contains(lookup.Id))))).ToList()
+            };
+        }
+
+        /// <summary>
+        /// Says for the refused batches of a run that stopped at a failure whether nothing of them was written. The type of the
+        /// table is read only after the last batch: read earlier, it would hold back the stop, and other batches would be sent.
+        /// </summary>
+        private async Task<BulkOperationResult> WithNothingWrittenAsync(
+            BulkOperationResult result, string entityLogicalName, BulkOperationOptions options,
+            DataverseClientOptions? clientOptions, CancellationToken cancellationToken)
+        {
+            if (options.ContinueOnError || options.ElasticTable || result.Errors.All(error => error.RefusedBatch == null) ||
+                !await IsStandardTableAsync(entityLogicalName, clientOptions, cancellationToken))
+            {
+                return result;
+            }
+
+            return result with
+            {
+                Errors = result.Errors.Select(error => error.RefusedBatch is { } refused
+                    ? At(error, error.Index, refused with { NothingWritten = true })
+                    : error).ToList()
+            };
         }
 
         /// <summary>
@@ -2097,6 +2138,8 @@ namespace PPDS.Dataverse.BulkOperations
             var errorCode = ExtractErrorCode(ex);
             var message = GetExceptionMessage(ex);
             var fieldName = TryExtractFieldName(message);
+            var shared = batch.Count > 1 && ex is FaultException<OrganizationServiceFault>;
+            var ids = MissingIds(message);
 
             var errors = batch.Select((id, i) => new BulkOperationError
             {
@@ -2104,8 +2147,9 @@ namespace PPDS.Dataverse.BulkOperations
                 RecordId = id,
                 ErrorCode = errorCode,
                 Message = message,
-                FieldName = fieldName
+                FieldName = fieldName,
                 // FieldValueDescription not available when only IDs are provided
+                RefusedBatch = shared ? new RefusedBatch(batch.Count, NothingWritten: false, ids.Contains(id)) : null
             }).ToList();
 
             return new BulkOperationResult
@@ -2156,19 +2200,22 @@ namespace PPDS.Dataverse.BulkOperations
                 return batchErrors;
             }
 
-            return batchErrors.Select(e => new BulkOperationError
-            {
-                Index = e.Index + inputOffset,
-                IsUnconfirmed = e.IsUnconfirmed,
-                RecordId = e.RecordId,
-                ErrorCode = e.ErrorCode,
-                Message = e.Message,
-                FieldName = e.FieldName,
-                FieldValueDescription = e.FieldValueDescription,
-                SharedUpdateTargetCounts = e.SharedUpdateTargetCounts,
-                Diagnostics = e.Diagnostics
-            });
+            return batchErrors.Select(e => At(e, e.Index + inputOffset, e.RefusedBatch));
         }
+
+        private static BulkOperationError At(BulkOperationError e, int index, RefusedBatch? refusedBatch) => new()
+        {
+            Index = index,
+            IsUnconfirmed = e.IsUnconfirmed,
+            RecordId = e.RecordId,
+            ErrorCode = e.ErrorCode,
+            Message = e.Message,
+            FieldName = e.FieldName,
+            FieldValueDescription = e.FieldValueDescription,
+            SharedUpdateTargetCounts = e.SharedUpdateTargetCounts,
+            Diagnostics = e.Diagnostics,
+            RefusedBatch = refusedBatch
+        };
 
         private static IEnumerable<List<T>> Batch<T>(IEnumerable<T> source, int batchSize)
         {
@@ -2208,6 +2255,13 @@ namespace PPDS.Dataverse.BulkOperations
             @"(?:With )?Ids? = ([0-9a-fA-F-]{36})",
             RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+        /// <summary>The IDs that a "Does Not Exist" error mentions.</summary>
+        private static HashSet<Guid> MissingIds(string message) =>
+            MissingIdPattern.Matches(message)
+                .Select(match => Guid.TryParse(match.Groups[1].Value, out var id) ? id : Guid.Empty)
+                .Where(id => id != Guid.Empty)
+                .ToHashSet();
+
         /// <summary>
         /// Analyzes a batch failure to identify which record(s) caused the failure.
         /// </summary>
@@ -2240,16 +2294,7 @@ namespace PPDS.Dataverse.BulkOperations
             var diagnostics = new List<BatchFailureDiagnostic>();
             var message = GetExceptionMessage(exception);
 
-            // Extract all GUIDs mentioned in the error message
-            var missingIds = new HashSet<Guid>();
-            var matches = MissingIdPattern.Matches(message);
-            foreach (Match match in matches)
-            {
-                if (Guid.TryParse(match.Groups[1].Value, out var id))
-                {
-                    missingIds.Add(id);
-                }
-            }
+            var missingIds = MissingIds(message);
 
             if (missingIds.Count == 0)
             {

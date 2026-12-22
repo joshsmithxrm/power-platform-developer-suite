@@ -125,7 +125,7 @@ public class BulkOperationExecutorUnansweredRequestTests
 
         var result = await RunAsync(fake.CreateExecutor(maxParallelBatches: parallel ? 4 : 1), operation, 7, options);
 
-        fake.Requests.Should().ContainSingle();
+        fake.Writes.Should().ContainSingle();
         result.NotAttemptedCount.Should().Be(4);
         result.FailureCount.Should().Be(elastic ? 1 : 3, elastic ? "only the faulted record failed" : "the whole first request failed");
         result.SuccessCount.Should().Be(elastic ? 2 : 0);
@@ -145,7 +145,7 @@ public class BulkOperationExecutorUnansweredRequestTests
 
         var result = await fake.CreateExecutor(maxParallelBatches: parallel ? 4 : 1).DeleteMultipleAsync(Entity, ids, options);
 
-        fake.Requests.Should().ContainSingle();
+        fake.Writes.Should().ContainSingle();
         result.SuccessCount.Should().Be(2);
         result.FailureCount.Should().Be(1);
         result.NotAttemptedCount.Should().Be(4);
