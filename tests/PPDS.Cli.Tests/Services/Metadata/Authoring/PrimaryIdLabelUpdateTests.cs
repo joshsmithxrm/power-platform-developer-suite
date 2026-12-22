@@ -76,10 +76,11 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
                 Assert.False(released);
                 _lifecycle.Add(request.RequestName);
                 _requests.Add(request);
+                var readBack = _labels.FollowsRecordedWrite(request);
                 _labels.Record(request);
                 OrganizationResponse response = request switch
                 {
-                    _ when LabelWriteStore.IsReadBack(request) => _labels.Synthesize(request), // never the shared _attribute
+                    _ when readBack => _labels.Synthesize(request), // never the shared _attribute
                     RetrieveAttributeRequest => new RetrieveAttributeResponse
                     {
                         Results = new ParameterCollection { ["AttributeMetadata"] = _attribute }
@@ -187,7 +188,9 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         var tableRead = Assert.IsType<RetrieveEntityRequest>(_requests[1]);
         Assert.Equal(Table, tableRead.LogicalName);
         Assert.Equal(EntityFilters.Entity, tableRead.EntityFilters);
-        Assert.Equal(attributeRead.RetrieveAsIfPublished, tableRead.RetrieveAsIfPublished);
+        // The update applies to the unpublished column; which column is the table's primary id does not change.
+        Assert.True(attributeRead.RetrieveAsIfPublished);
+        Assert.False(tableRead.RetrieveAsIfPublished);
         var update = Assert.IsType<UpdateAttributeRequest>(_requests[2]);
         Assert.Equal(Table, update.EntityName);
         Assert.Equal("TestSolution", update.SolutionUniqueName);
@@ -260,12 +263,12 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
     }
 
     [Theory]
-    [InlineData(nameof(UpdateColumnRequest.RequiredLevel), "")]
+    [InlineData(nameof(UpdateColumnRequest.RequiredLevel), "Required")]
     [InlineData(nameof(UpdateColumnRequest.MaxLength), 0)]
     [InlineData(nameof(UpdateColumnRequest.MinValue), 0d)]
     [InlineData(nameof(UpdateColumnRequest.MaxValue), 0d)]
     [InlineData(nameof(UpdateColumnRequest.Precision), 0)]
-    [InlineData(nameof(UpdateColumnRequest.Format), "")]
+    [InlineData(nameof(UpdateColumnRequest.Format), "Text")]
     [InlineData(nameof(UpdateColumnRequest.IsAuditEnabled), false)]
     [InlineData(nameof(UpdateColumnRequest.IsSecured), false)]
     [InlineData(nameof(UpdateColumnRequest.IsValidForAdvancedFind), false)]

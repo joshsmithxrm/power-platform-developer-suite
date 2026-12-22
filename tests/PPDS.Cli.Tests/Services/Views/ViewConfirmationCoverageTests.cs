@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -261,6 +262,7 @@ public sealed class ViewConfirmationCoverageTests
         {
             var state = new Entity("savedquery", Guid.NewGuid())
             {
+                RowVersion = "418",
                 ["name"] = "View", ["fetchxml"] = Fetch, ["layoutxml"] = "<grid><row><cell name='name'/></row></grid>",
                 ["returnedtypecode"] = "account", ["ismanaged"] = false
             };
@@ -281,12 +283,13 @@ public sealed class ViewConfirmationCoverageTests
                     Assert.True(request is AddSolutionComponentRequest or PublishXmlRequest);
                     return new OrganizationResponse();
                 });
-            Client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-                .Callback<Entity, CancellationToken>((update, _) =>
+            Client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<OrganizationRequest, CancellationToken>((request, _) =>
                 {
+                    var update = ((UpdateRequest)request).Target;
                     Mutations.Add("update");
                     foreach (var attribute in update.Attributes) state[attribute.Key] = attribute.Value;
-                }).Returns(Task.CompletedTask);
+                }).ReturnsAsync(new UpdateResponse());
         }
     }
 }

@@ -268,7 +268,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         };
 
     private void SetUpFilter(IReadOnlyList<Guid> ids) =>
-        _query.Setup(q => q.QueryIdsByFilterAsync("account", "statecode eq 0", It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+        _query.Setup(q => q.QueryIdsByFilterAsync("account", "statecode = 0", It.IsAny<int?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ids);
 
     private Task<ServiceProvider> Provider(string? profile, string? environment, GlobalOptionValues options, CancellationToken ct)
@@ -296,7 +296,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
     }
 
     private Task<(int Exit, string Stdout, string Stderr)> RunUpdateAsync(bool json, CancellationToken cancellationToken, params string[] extra) =>
-        RunAsync(UpdateCommand.Create(Provider), ["--entity", "account", "--filter", "statecode eq 0", "--set", "name=x", .. extra], json, cancellationToken);
+        RunAsync(UpdateCommand.Create(Provider), ["--entity", "account", "--filter", "statecode = 0", "--set", "name=x", .. extra], json, cancellationToken);
 
     private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(
         System.CommandLine.Command command, string[] args, bool json, CancellationToken cancellationToken)

@@ -590,8 +590,11 @@ function renderNode(flatNode: FlatNode): HTMLElement {
     // Right-click context menu data for VS Code
     row.setAttribute('data-vscode-context', JSON.stringify({
         webviewSection: 'pluginTreeNode',
+        // The host panel's id, so a context-menu command acts in this panel, not the active one.
+        panelId: Number(document.body.dataset['panelId']),
         nodeId: flatNode.node.id,
         nodeType: flatNode.node.nodeType,
+        nodeName: flatNode.node.name,
         preventDefaultContextMenuItems: true,
     }));
 
@@ -2104,6 +2107,11 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             // No held record: the Update action on screen, if any, belongs to one read before the save.
             if (selection.selectedNodeId === msg.nodeId && !selection.detailState.detail) clearDetailPanel();
             break;
+        case 'endpointEditCancelled': {
+            const read = recoverEndpointUpdate(selection, msg.endpoint);
+            if (read) vscode.postMessage(read);
+            break;
+        }
         case 'detailLoaded':
             handleDetailLoaded(msg);
             break;

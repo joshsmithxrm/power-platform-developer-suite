@@ -886,7 +886,7 @@ public sealed class WebResourceContentReadFailureTests
             .ReturnsAsync(new EntityCollection([
                 new Entity(WebResource.EntityLogicalName, Id) { [WebResource.Fields.ModifiedOn] = ServerModifiedOn }]));
 
-        Assert.Equal(ServerModifiedOn, await CreateService().GetModifiedOnAsync(Id));
+        Assert.Equal(ServerModifiedOn, (await CreateService().GetModifiedOnAsync(Id))?.ModifiedOn);
     }
 
     [Theory]

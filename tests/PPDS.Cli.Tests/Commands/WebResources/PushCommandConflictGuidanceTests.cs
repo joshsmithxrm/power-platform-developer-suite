@@ -78,6 +78,37 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
         _fake.GetContent(ResA).Should().Be("a-local");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentEditReportsBothOutcomes(bool json)
+    {
+        await PullAsync();
+        await EditLocalAsync(ResA, "a-local");
+        await EditLocalAsync(ResB, "b-local");
+        _fake.UpdateFault = name => name == ResB ? new PpdsException(ErrorCodes.WebResource.Conflict, "Concurrent edit") : null;
+
+        var run = await RunAsync(PulledFrom, overwriteConflicts: false, json: json);
+        Assert.Equal(ExitCodes.PreconditionFailed, run.Exit);
+        if (json)
+        {
+            using var document = JsonDocument.Parse(run.Stdout);
+            var data = document.RootElement.GetProperty("data");
+            Assert.Equal(ResA, Assert.Single(data.GetProperty("pushed").EnumerateArray()).GetProperty("name").GetString());
+            var conflict = Assert.Single(data.GetProperty("conflicts").EnumerateArray());
+            Assert.Equal(ResB, conflict.GetProperty("name").GetString());
+            Assert.True(conflict.GetProperty("changedDuringUpload").GetBoolean());
+        }
+        else
+        {
+            Assert.Contains($"Pushed {ResA}", run.Stderr);
+            Assert.Contains(ResB, run.Stderr);
+            Assert.Contains("changed on the server during the push", run.Stderr);
+            Assert.DoesNotContain("server:  unknown", run.Stderr);
+            Assert.Contains(ChangedClaim, run.Stderr);
+        }
+    }
+
     // ─── Unknown server state ───────────────────────────────────────────────────
 
     [Theory]
@@ -93,6 +124,7 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
 
         run.Exit.Should().Be(ExitCodes.PreconditionFailed, run.Text);
         AssertUnknownGuidance(run.Text);
+        if (json) Assert.DoesNotContain("changedDuringUpload", run.Stdout);
         run.Text.Should().Contain("push this folder there deliberately with --allow-other-environment");
         if (!json)
         {

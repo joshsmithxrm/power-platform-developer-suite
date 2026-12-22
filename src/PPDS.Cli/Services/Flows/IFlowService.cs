@@ -14,7 +14,7 @@ public interface IFlowService
     /// <summary>
     /// Lists cloud flows (Modern Flows and Desktop Flows).
     /// </summary>
-    /// <param name="solutionName">Optional solution filter (unique name).</param>
+    /// <param name="solutionName">Optional solution filter: a unique name, or an id. A solution that does not exist is refused.</param>
     /// <param name="state">Optional state filter.</param>
     /// <param name="includeClassic">When true, also returns classic workflows (Category != 5 or 6). Default false.</param>
     /// <param name="cancellationToken">Cancellation token.</param>

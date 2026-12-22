@@ -392,6 +392,7 @@ window.addEventListener('message', (event: MessageEvent<EnvironmentVariablesPane
             break;
         case 'solutionListLoaded':
             solutionFilter.setSolutions(msg.solutions);
+            solutionFilter.setSelectedId(msg.selectedSolutionId);
             break;
         case 'deploymentSettingsExported':
             // No special webview handling needed -- user saw the save dialog

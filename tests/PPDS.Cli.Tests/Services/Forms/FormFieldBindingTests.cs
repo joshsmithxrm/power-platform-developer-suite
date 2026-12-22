@@ -1,9 +1,12 @@
+using Microsoft.Xrm.Sdk.Query;
+using Microsoft.Xrm.Sdk.Messages;
 using System.Xml.Linq;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Forms;
@@ -98,25 +101,28 @@ internal sealed class FormFieldBindingHarness
             existing.SetAttributeValue("disabled", "true");
             doc.Root!.Add(new XElement("controlDescriptions",
                 new XElement("controlDescription", new XAttribute("forControl", "existing_custom_control_id"))));
-            FormXmlEditor.AddField(doc, "General", "telephone1", ClassIdResolver.ResolveForField("String"), "Existing phone label");
+            FormXmlEditor.AddField(doc, "General", "telephone1", ClassIdResolver.ResolveForField("String"), "Existing phone label", 1033);
         }
         if (rowless) doc.Descendants("rows").Single().Remove();
         Original = doc.ToString(SaveOptions.DisableFormatting);
         var formId = Guid.NewGuid();
         var state = new Entity("systemform", formId)
         {
+            RowVersion = "418",
             ["formid"] = formId, ["name"] = "Fixture", ["type"] = new OptionSetValue(2),
             ["ismanaged"] = false, ["iscustomizable"] = new BooleanManagedProperty(true), ["formxml"] = Original
         };
         var client = new Mock<IPooledClient>(MockBehavior.Strict);
+        client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.ColumnSet.Columns.Contains("versionnumber")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
         client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
         client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
             .Callback<OrganizationRequest, CancellationToken>((r, _) => Requests.Add(r))
             .ReturnsAsync((OrganizationRequest r, CancellationToken _) => r is RetrieveUnpublishedMultipleRequest
                 ? new RetrieveUnpublishedMultipleResponse { Results = new ParameterCollection { ["EntityCollection"] = new EntityCollection([state]) } }
                 : new OrganizationResponse());
-        client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((entity, _) => Writes.Add(entity)).Returns(Task.CompletedTask);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => Writes.Add(((UpdateRequest)request).Target)).ReturnsAsync(new UpdateResponse());
         var pool = new Mock<IDataverseConnectionPool>();
         pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
         foreach (var name in new[] { "name", "telephone1", Canonical, "unsupported" })
@@ -125,7 +131,7 @@ internal sealed class FormFieldBindingHarness
         var metadata = new Mock<IMetadataQueryService>();
         metadata.Setup(m => m.GetAttributesAsync("account", null, It.IsAny<CancellationToken>())).ReturnsAsync(() => Attributes);
         Confirmation.Setup(c => c.EnsureConfirmedAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-        Service = new FormService(pool.Object, metadata.Object, NullLogger<FormService>.Instance, Confirmation.Object);
+        Service = new FormService(pool.Object, metadata.Object, NullLogger<FormService>.Instance, Confirmation.Object, baseLanguage: new FixedOrganizationBaseLanguage(1036));
     }
 
     internal XDocument WrittenDocument()

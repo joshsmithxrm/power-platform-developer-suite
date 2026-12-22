@@ -53,7 +53,7 @@ public static class SetXmlCommand
         };
 
         var command = new Command("set-xml",
-            "Write raw form XML to a Dataverse systemform record. " +
+            "Write raw form XML to a Dataverse systemform record. Replacing the current document overwrites changes others saved since you exported your copy. " +
             "Schema validation is applied before writing. " +
             "GUID format is defined by the schema. Instance id and labelid GUIDs must be unique; " +
             "customControl type IDs under controlDescriptions may repeat.")

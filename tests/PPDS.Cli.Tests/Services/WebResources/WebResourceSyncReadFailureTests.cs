@@ -53,6 +53,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
             .Returns(() => _contentReadFailure is { } failure
                 ? Task.FromException<OrganizationResponse>(failure)
                 : Task.FromResult<OrganizationResponse>(Draft("alert('server');")));
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new UpdateResponse());
         _client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
         var service = new WebResourceService(pool.Object, new Mock<ISolutionService>().Object,
@@ -325,6 +326,24 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
     }
 
     [Fact]
+    public async Task Push_RowVersionMismatchReportsConflictAndRestoresTracking()
+    {
+        await PullThenEditAsync();
+        var before = (await WebResourceTrackingFile.ReadAsync(_folder))!;
+        _client.Setup(c => c.ExecuteAsync(It.Is<UpdateRequest>(r => r.Target.RowVersion == "444"
+                && r.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147088254 }));
+
+        var result = await _sync.PushAsync(PushOpts(overwriteConflicts: false), null);
+
+        Assert.Equal(Name, Assert.Single(result.Conflicts).Name);
+        Assert.Empty(result.Pushed);
+        Assert.Empty(result.Errors);
+        var after = (await WebResourceTrackingFile.ReadAsync(_folder))!;
+        Assert.Equal(before.Resources[Name], after.Resources[Name]);
+    }
+
+    [Fact]
     public async Task Push_ReadsSucceed_Writes()
     {
         // Control for the tests above: the same setup does write when every read succeeds.
@@ -333,7 +352,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         var result = await _sync.PushAsync(PushOpts(overwriteConflicts: false), null);
 
         Assert.Contains(result.Pushed, p => p.Name == Name);
-        _client.Verify(c => c.UpdateAsync(It.Is<Entity>(e => e.Id == Id), It.IsAny<CancellationToken>()), Times.Once);
+        _client.Verify(c => c.ExecuteAsync(It.Is<UpdateRequest>(r => r.Target.Id == Id && r.Target.RowVersion == "444" && r.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private async Task PullThenEditAsync()
@@ -360,7 +379,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         var columns = query.ColumnSet.Columns;
 
         // GetModifiedOnAsync: the push conflict read and the tracking refresh.
-        if (columns.Count == 1 && columns[0] == WebResource.Fields.ModifiedOn)
+        if (columns.Count == 2 && columns.Contains(WebResource.Fields.ModifiedOn) && columns.Contains("versionnumber"))
         {
             if (_modifiedOnReadFailure is { } failure) throw failure;
             if (_modifiedOnIncompleteReply is { } kind)
@@ -383,6 +402,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
 
     private static Entity Row() => new(WebResource.EntityLogicalName, Id)
     {
+        RowVersion = "444",
         [WebResource.Fields.Name] = Name,
         [WebResource.Fields.WebResourceType] = new OptionSetValue(3),
         [WebResource.Fields.IsManaged] = false,
