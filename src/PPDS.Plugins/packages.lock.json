@@ -2,6 +2,12 @@
   "version": 2,
   "dependencies": {
     ".NETFramework,Version=v4.6.2": {
+      "Microsoft.CodeAnalysis.PublicApiAnalyzers": {
+        "type": "Direct",
+        "requested": "[3.11.0-beta1.26226.5, )",
+        "resolved": "3.11.0-beta1.26226.5",
+        "contentHash": "a+Ij9c6lRImeRiULeFh3BEXuxAbvY95DkBpEUX24w/tkWv+GK6LO6H/Do6pna8HaAXCrlwMp92JuPU0DAyp4yg=="
+      },
       "Microsoft.NETFramework.ReferenceAssemblies": {
         "type": "Direct",
         "requested": "[1.0.3, )",

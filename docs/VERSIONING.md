@@ -93,7 +93,9 @@ Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved p
 
 ## 8. Public API baselines
 
-8.1 Every published library records its public API in baseline files, and a build that changes the API without changing the baseline fails.
+8.1 Every published library records its public API in baseline files, and a build that changes the API without changing the baseline fails. `PublicAPI.Shipped.txt` is the API of the last stable release, and `PublicAPI.Unshipped.txt` lists what was added since then and, marked `*REMOVED*`, what was removed. Generated code is left out. After a merge conflict in `PublicAPI.Unshipped.txt`, take one side and let the build say what is missing or too much.
+
+A type is public when a person who builds on the library needs it: the documents name it, or it is a parameter, a result or an exception of something they name. What only PPDS itself uses is internal, and the CLI, the MCP server and the tests see it through `InternalsVisibleTo` ([#1738](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1738)).
 
 8.2 The baseline is rolled over on each stable tag of that package.
 
@@ -113,4 +115,4 @@ The rules above are the policy. The checks below are not built yet; until one is
 | 3.7 | The frozen example files catch a change only to the values they contain, and no check compares the registration or mapping schema with the schema of the previous CLI release or refuses an edit to a frozen file | None yet |
 | 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |
 | 7.2 | The security policy states no targets for releasing a merged fix, and nothing opens the check-in issue | [#1791](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1791) |
-| Section 2 (Libraries), 8.1, 8.2 | PPDS.Dataverse, PPDS.Migration and PPDS.Plugins have no API baseline files. Only PPDS.Auth, which is not published any more, has them and the analyzer | [#1219](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1219) |
+| 8.2 | Nothing rolls the baseline over when a stable version is tagged. The [runbook](maintainers/runbooks/docs-release.md#separate-product-baseline-review) has the steps | None yet |

@@ -33,7 +33,7 @@ The core libraries decompose into eight cohesive layers. Dependencies generally 
 | **Plugin Registration Attributes** | `PPDS.Plugins` | Standalone `net462` package of declarative C# attributes (`PluginStep`, `PluginImage`, `CustomApi`, `CustomApiParameter`) that replace the Dataverse Plugin Registration Tool. **Zero runtime dependencies** on the rest of PPDS — the cleanest place to start reading. |
 | **Authentication & Profiles** | `PPDS.Auth` | The credential backbone every surface shares: all MSAL/Azure.Identity flows (device code, client secret, certificate, managed identity, OIDC federation, interactive browser), OS-native credential stores via P/Invoke (Windows DPAPI, macOS Keychain, Linux libsecret), profile storage, multi-cloud endpoint resolution, and environment discovery. |
 | **Dataverse Connectivity & Bulk Operations** | `PPDS.Dataverse` | The performance core: multi-strategy connection pooling, bulk CRUD with degree-of-parallelism control, metadata services, resilience/throttle policies, plugin-trace diagnostics, and DI registration. |
-| **Generated Dataverse Entities** | `PPDS.Dataverse/Generated` | Auto-generated early-bound entity and option-set classes from the Dataverse schema, giving compile-time column type safety. **Do not hand-edit** — regenerated via `pac modelbuilder`. |
+| **Generated Dataverse Entities** | `PPDS.Cli/Dataverse/Generated` | Auto-generated early-bound entity and option-set classes from the Dataverse schema, giving compile-time column type safety. **Do not hand-edit** — regenerated via `pac modelbuilder`. |
 | **Queries** | `PPDS.Dataverse/Query` + `PPDS.Cli/Services/Query` | FetchXML and SQL reads. SQL is one read-only `SELECT` that Dataverse runs itself through its TDS endpoint; PPDS checks the text, writes the row limit into it and converts the result. SQL and FetchXML completion live here too. |
 | **Data Migration Engine** | `PPDS.Migration` | Parallel export and tiered import for moving data between environments: CMT-format adapters, dependency-ordered import, schema generation, user mapping, and progress reporting. |
 | **MCP Server** | `PPDS.Mcp` | A .NET global tool exposing 15 read-only Dataverse tools over the Model Context Protocol for AI assistants. The most self-contained **runnable** surface in scope — and a textbook example of the surface→service pattern. |
@@ -71,11 +71,11 @@ A 14-stop path from the simplest library to the full request flow. Each stop nam
 
 **6. Bulk Operations — `PPDS.Dataverse/BulkOperations/`.** `IBulkOperationExecutor` wraps Dataverse `ExecuteMultiple`/`CreateMultiple`/`UpdateMultiple` with adaptive batch sizing and DOP-controlled parallelism, fanning batches across pooled clients. `AdaptiveBatchSizer` tunes batch size from observed latency. This is the engine under the migration layer (stop 11).
 
-**7. Metadata Services & Generated Entities — `PPDS.Dataverse/Metadata/` + `Generated/`.** `IMetadataQueryService` returns typed metadata DTOs; `DataverseMetadataQueryService` implements it, with `CachedMetadataProvider` on top. The `Generated/` early-bound classes give compile-time column access. The migration engine and query completion rely on these for table and column names.
+**7. Metadata Services & Generated Entities — `PPDS.Dataverse/Metadata/` + `PPDS.Cli/Dataverse/`.** `IMetadataQueryService` returns typed metadata DTOs; `DataverseMetadataQueryService` implements it, with `CachedMetadataProvider` on top. The `Generated/` early-bound classes give compile-time column access. Only the CLI and the MCP server use them.
 
 **8. SQL — `PPDS.Cli/Services/Query/`.** `SqlQueryService` is the one route for SQL in the CLI, the daemon and the MCP server. `NativeSqlStatement` parses the text with ScriptDom, admits exactly one read-only `SELECT`, and writes the row limit into it. Everything else is refused before anything is sent.
 
-**9. Query execution — `PPDS.Dataverse/Query/`.** `TdsQueryExecutor` sends SQL to the Dataverse TDS endpoint. `QueryExecutor` runs FetchXML, does the page-walking and converts values. Both return a `QueryResult`.
+**9. Query execution — `PPDS.Dataverse/Query/` + `PPDS.Cli/Dataverse/Query/`.** `TdsQueryExecutor` (in the CLI) sends SQL to the Dataverse TDS endpoint. `QueryExecutor` runs FetchXML, does the page-walking and converts values. Both return a `QueryResult`.
 
 **10. MCP SQL reads — `PPDS.Mcp/Tools/QuerySqlTool.cs`.** The tool calls the same `ISqlQueryService` as the CLI.
 

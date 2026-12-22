@@ -8,6 +8,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <WarningsAsErrors>$(WarningsAsErrors);RS0016;RS0017</WarningsAsErrors>
+    <!-- Advice on overloads with optional parameters. The baselines guard what callers use. -->
+    <NoWarn>$(NoWarn);RS0026;RS0027</NoWarn>
 
     <!-- NuGet Package Metadata -->
     <PackageId>PPDS.Dataverse</PackageId>
@@ -78,6 +81,17 @@
     <!-- Security floors for transitive packages (see Directory.Packages.props). -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="System.Text.Json" />
+  </ItemGroup>
+
+  <!-- Public API baselines (docs/VERSIONING.md 8.1): a public member that is added or removed without its line in
+       PublicAPI.Unshipped.txt fails the build. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
   </ItemGroup>
 
 </Project>

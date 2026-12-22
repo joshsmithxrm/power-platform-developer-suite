@@ -5,7 +5,7 @@ description: Commands, options and MCP tools that PPDS 2.0 removed or renamed, a
 
 # Upgrade to PPDS 2.0
 
-PPDS 2.0 is unreleased. This page lists the commands and options that the CLI removes or renames, the tools that the MCP server removes, and what changes for new plug-in registration files. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md) has every other change.
+PPDS 2.0 is unreleased. This page lists the commands and options that the CLI removes or renames, the tools that the MCP server removes, what changes for new plug-in registration files, and which types the .NET libraries no longer have. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md) has every other change.
 
 ## Removed and renamed commands and options
 
@@ -279,6 +279,26 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 With `--output-format json`, `api request` now writes its own errors as JSON, like every other command. The answer of Dataverse is still printed as it is: on stdout when the request worked, otherwise on stderr.
 
 A `forms` command that fails for another reason than the form XML, such as a lost connection, has the code of that reason instead of `Forms.InvalidFormXml`.
+
+## .NET libraries
+
+This is for programs that use the packages PPDS.Dataverse or PPDS.Migration. PPDS.Plugins has not changed. The packages PPDS.Auth and PPDS.Query [are not published any more](/docs/reference/libraries).
+
+In PPDS 1.x most types were public only because the CLI used them. In 2.0 a type is public when a program needs it to use the library. The [library reference](/docs/reference/libraries) lists them all. If your program no longer compiles, look here:
+
+| You used | Use instead |
+|---|---|
+| `BulkOperationExecutor`, `QueryExecutor`, `DataverseMetadataQueryService`, `ThrottleTracker` | `IBulkOperationExecutor`, `IQueryExecutor`, `IMetadataQueryService`, `IThrottleTracker` from the service provider, after `AddDataverseConnectionPool` |
+| `TieredImporter`, `ParallelExporter`, `DataverseSchemaGenerator` | `IImporter`, `IExporter`, `ISchemaGenerator` from the service provider, after `AddDataverseMigration` |
+| `CmtDataReader`, `CmtSchemaReader`, `CmtSchemaWriter`, `DependencyGraphBuilder`, `ExecutionPlanBuilder` | The interface with the same name and an `I` in front, from the service provider |
+| The classes in `PPDS.Dataverse.Generated`, such as `SystemUser` | Your own classes, made with `pac modelbuilder build` |
+| `TdsQueryExecutor` | `Microsoft.Data.SqlClient` and the SQL endpoint of the environment. PPDS.Dataverse no longer brings that package in |
+| `PPDS.Dataverse.Metadata.Authoring` | The requests of the Dataverse SDK, such as `CreateEntityRequest` |
+| `ConnectionStringSource`, `ConnectionStringBuilder`, `SecretResolver`, `EnvironmentResolver` | `DataverseConnection` with `AddDataverseConnectionPool`, or a [`ServiceClientSource`](/docs/guides/authentication#sign-in-from-c) |
+| `ConsoleProgressReporter`, `JsonProgressReporter` | Your own `IProgressReporter` |
+| `UserMappingReader`, `UserMappingGenerator` | Fill a `UserMappingCollection` yourself, or use `ppds data users` and `ppds data import` |
+
+`ConnectionStringRedactor`, `AuthenticationErrorDetector`, `ICachedMetadataProvider`, `ListResult`, `CorrelationIdScope` and the classes for single steps of an import have no replacement.
 
 ## Secrets that start with `@`
 

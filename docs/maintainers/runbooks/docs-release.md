@@ -24,7 +24,8 @@ Before preparing a rollover, run
 `bash scripts/docs-gen/check-open-rollover.sh --repo joshsmithxrm/power-platform-developer-suite`.
 Stop on any error or outstanding rollover. Also check for manually named baseline PRs.
 Reconcile the diff with the shipped APIs and every applicable tracked baseline.
-Only Auth currently has tracked baselines. Check for missing or newly introduced
+PPDS.Dataverse, PPDS.Migration and PPDS.Plugins have tracked baselines, and so has
+PPDS.Auth, which is not published. Check for missing or newly introduced
 files and exclude changes made after the release. A blank diff alone proves nothing.
 
 Record a verified no-op with the release evidence or prepare a separately authorized
