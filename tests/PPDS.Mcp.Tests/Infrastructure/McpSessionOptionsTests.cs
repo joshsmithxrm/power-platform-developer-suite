@@ -38,19 +38,6 @@ public sealed class McpSessionOptionsTests
     }
 
     [Fact]
-    public void Parse_WithReadOnlyFlag_SetsReadOnly()
-    {
-        // Arrange
-        var args = new[] { "--read-only" };
-
-        // Act
-        var options = McpSessionOptions.Parse(args);
-
-        // Assert
-        options.ReadOnly.Should().BeTrue();
-    }
-
-    [Fact]
     public void Parse_WithMultipleAllowedEnv_AddsAllUrls()
     {
         // Arrange
@@ -84,7 +71,6 @@ public sealed class McpSessionOptionsTests
         // Assert
         options.Profile.Should().BeNull();
         options.Environment.Should().BeNull();
-        options.ReadOnly.Should().BeTrue("the server is read-only unless --allow-writes is given (#1786)");
         options.AllowedEnvironments.Should().BeEmpty();
     }
 
@@ -107,7 +93,6 @@ public sealed class McpSessionOptionsTests
         // Assert
         options.Profile.Should().Be("Production");
         options.Environment.Should().Be("https://prod.crm.dynamics.com");
-        options.ReadOnly.Should().BeTrue();
         options.AllowedEnvironments.Should().HaveCount(2);
         options.AllowedEnvironments.Should().Contain("https://prod.crm.dynamics.com");
         options.AllowedEnvironments.Should().Contain("https://staging.crm.dynamics.com");
@@ -122,93 +107,32 @@ public sealed class McpSessionOptionsTests
         var options = McpSessionOptions.Parse(args);
 
         options.MinimumLogLevel.Should().NotBeNull();
-        options.ReadOnly.Should().BeTrue();
     }
 
     #endregion
 
-    #region Write mode (#1786)
+    #region Read-only is the only mode
 
-    [Fact]
-    public void Parse_AllowWrites_IsTheOnlyWayToAWritableSession()
-    {
-        McpSessionOptions.Parse(new[] { "--allow-writes" }).ReadOnly.Should().BeFalse();
-        McpSessionOptions.Parse(new[]
-        {
-            "--profile", "Dev", "--environment", "https://org.crm.dynamics.com", "--allow-writes",
-            "--allowed-env", "https://org.crm.dynamics.com", "--log-level", "Error",
-        }).ReadOnly.Should().BeFalse();
-    }
-
-    // --read-only alone is the default: the same options as no argument at all.
+    // 1.x needed --read-only to refuse writes. No tool writes now, so it changes nothing, but it still starts the server.
     [Theory]
-    [InlineData]
     [InlineData("--read-only")]
-    [InlineData("--profile", "Dev")]
     [InlineData("--profile", "Dev", "--read-only")]
-    [InlineData("--read-only", "--profile", "Dev")]
-    public void Parse_WithoutAllowWrites_IsReadOnly(params string[] args)
+    [InlineData("--allowed-env", "https://dev.crm.dynamics.com", "--read-only", "--log-level", "Error")]
+    public void Parse_ReadOnly_IsAccepted_AndChangesNothing(params string[] args)
     {
-        McpSessionOptions.Parse(args).ReadOnly.Should().BeTrue();
+        McpSessionOptions.Parse(args).Should().BeEquivalentTo(McpSessionOptions.Parse([.. args.Where(a => a != "--read-only")]));
     }
 
     [Theory]
-    [InlineData("--allow-writes", "--read-only")]
+    [InlineData("--allow-writes")]
+    [InlineData("--profile", "Dev", "--allow-writes")]
     [InlineData("--read-only", "--allow-writes")]
-    [InlineData("--read-only", "--profile", "Dev", "--allow-writes")]
-    [InlineData("--allow-writes", "--environment", "https://org.crm.dynamics.com", "--read-only")]
-    public void TryParse_AllowWritesWithReadOnly_RefusesStartUp(params string[] args)
+    public void TryParse_AllowWrites_IsUnknown_AndTheServerDoesNotStart(params string[] args)
     {
         McpSessionOptions.TryParse(args, out var options, out var error).Should().BeFalse();
 
         options.Should().BeNull();
-        error.Should().Contain("'--allow-writes' and '--read-only' contradict each other").And.Contain("The server did not start.");
-    }
-
-    // Nothing but an exact, stand-alone --allow-writes can produce a writable session. Each of these either refuses
-    // start-up, or starts read-only with the text kept as the value of another option.
-    [Theory]
-    [InlineData("'--allow-writes'", "takes no value", "--allow-writes=true")]
-    [InlineData("'--allow-writes'", "takes no value", "--allow-writes=")]
-    [InlineData("'--Allow-Writes'", "did you mean '--allow-writes'", "--Allow-Writes")]
-    [InlineData("'--ALLOW-WRITES'", "did you mean '--allow-writes'", "--ALLOW-WRITES")]
-    [InlineData("'--allow_writes'", "did you mean '--allow-writes'", "--allow_writes")]
-    [InlineData("'--allowwrites'", "did you mean '--allow-writes'", "--allowwrites")]
-    [InlineData("'-allow-writes'", "did you mean '--allow-writes'", "-allow-writes")]
-    [InlineData("'--allow-write'", "Unknown argument", "--allow-write")]
-    [InlineData("'--allow-writes'", "more than once", "--allow-writes", "--allow-writes")]
-    [InlineData("'allow-writes'", "positional", "allow-writes")]
-    [InlineData("'--allow-writes '", "Unknown argument", "--allow-writes ")]
-    [InlineData("' --allow-writes'", "positional", " --allow-writes")]
-    [InlineData("'--allow-writes --profile'", "Unknown argument", "--allow-writes --profile", "Dev")]
-    [InlineData("'--profile'", "Got '--allow-writes'", "--profile", "--allow-writes")]
-    [InlineData("'--environment'", "Got '--allow-writes'", "--environment", "--allow-writes")]
-    [InlineData("'--allowed-env'", "Got '--allow-writes'", "--allowed-env", "--allow-writes")]
-    [InlineData("'--log-level'", "Got '--allow-writes'", "--log-level", "--allow-writes")]
-    [InlineData("'--environment'", "Got 'https://org.crm.dynamics.com/--allow-writes'", "--environment", "https://org.crm.dynamics.com/--allow-writes")]
-    [InlineData("'--allowed-env'", "Got 'https://org.crm.dynamics.com/--allow-writes'", "--allowed-env", "https://org.crm.dynamics.com/--allow-writes")]
-    [InlineData("'--environment'", "Got 'https://org.crm.dynamics.com --allow-writes'", "--environment", "https://org.crm.dynamics.com --allow-writes")]
-    [InlineData("'--environment'", "Got 'https://--allow-writes/'", "--environment", "https://--allow-writes/")]
-    public void TryParse_AllowWritesNotGivenExactlyAndAlone_RefusesStartUp(string named, string reason, params string[] args)
-    {
-        McpSessionOptions.TryParse(args, out var options, out var error).Should().BeFalse();
-
-        options.Should().BeNull();
-        error.Should().Contain(named).And.Contain(reason).And.Contain("The server did not start.");
-    }
-
-    // A value that may legally contain the text: the session starts, read-only, and the text is only a value.
-    [Theory]
-    [InlineData("--profile", "Dev --allow-writes")]
-    [InlineData("--profile", "Dev--allow-writes")]
-    [InlineData("--profile", "allow-writes")]
-    [InlineData("--environment", "https://allow-writes.crm.dynamics.com")]
-    [InlineData("--allowed-env", "https://org.crm.dynamics.com/allow-writes")]
-    public void Parse_ValueContainingAllowWrites_StaysReadOnly(string option, string value)
-    {
-        var options = McpSessionOptions.Parse(new[] { option, value });
-
-        options.ReadOnly.Should().BeTrue();
+        error.Should().Contain("Unknown argument '--allow-writes'").And.Contain("The server did not start.");
     }
 
     [Fact]
@@ -217,24 +141,12 @@ public sealed class McpSessionOptionsTests
         McpSessionOptions.Parse(new[] { "--read-only" }).MinimumLogLevel.Should().BeNull();
     }
 
-    [Fact]
-    public void Parse_ReadOnlyAnywhereAmongValuedOptions_IsReadOnly()
-    {
-        var options = McpSessionOptions.Parse(new[]
-        {
-            "--allowed-env", "https://dev.crm.dynamics.com", "--read-only", "--log-level", "Error",
-        });
-
-        options.ReadOnly.Should().BeTrue();
-        options.AllowedEnvironments.Should().Equal("https://dev.crm.dynamics.com");
-    }
-
     #endregion
 
     #region Refused arguments (#1718)
 
     // Each of these used to be ignored (or swallowed as a value), so the server started
-    // read-write on the profile's environment. Each must now refuse start-up.
+    // on the profile's environment. Each must now refuse start-up.
     [Theory]
     [InlineData("'--readonly'", "did you mean '--read-only'", "--readonly")]
     [InlineData("'--Read-Only'", "did you mean '--read-only'", "--Read-Only")]
@@ -277,7 +189,7 @@ public sealed class McpSessionOptionsTests
 
     // A value that begins with a dash looks like an option (#1718 review): no profile name
     // (it must start with a letter or digit), environment URL or log level begins with one,
-    // so `--allowed-env -read-only` must refuse instead of starting writable.
+    // so `--allowed-env -read-only` must refuse instead of starting.
     [Theory]
     [InlineData("--profile", "-read-only")]
     [InlineData("--profile", "-ro")]

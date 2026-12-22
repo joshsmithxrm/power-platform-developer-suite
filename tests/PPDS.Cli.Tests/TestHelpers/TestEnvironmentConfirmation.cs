@@ -25,9 +25,10 @@ internal static class TestEnvironmentConfirmation
             config.Object, new EnvironmentAcknowledgementStore());
     }
 
+    /// <summary>Uses the registered shakedown guard, if there is one.</summary>
     public static IServiceCollection AddEnvironmentConfirmation(
         this IServiceCollection services, EnvironmentType? type = EnvironmentType.Development)
-        => services.AddSingleton(Create(type));
+        => services.AddSingleton(provider => Create(type, provider.GetService<IShakedownGuard>()));
 
     /// <summary>What the daemon needs to check a write (#1722), with every environment saved as Development.</summary>
     public static IServiceCollection AddUnprotectedEnvironments(this IServiceCollection services)

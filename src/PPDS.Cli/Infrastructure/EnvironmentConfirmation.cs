@@ -70,4 +70,33 @@ internal static class EnvironmentConfirmation
 
         await confirmation.EnsureConfirmedAsync(operation, answer, cancellationToken);
     }
+
+    /// <summary>What a preview says about its environment, so that a person can judge where the change would go.</summary>
+    public static async Task<PreviewedEnvironment> DescribeAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var target = await services.GetRequiredService<IEnvironmentConfirmationService>().GetProtectionAsync(cancellationToken);
+        return new PreviewedEnvironment(
+            target.EnvironmentUrl, target.Type.ToString(), target.Protection.ToString(), target.NeedsConfirmation);
+    }
+}
+
+/// <summary>The environment of a preview.</summary>
+/// <param name="Url">The address the command resolved.</param>
+/// <param name="Type">The saved type; Unknown when none is saved.</param>
+/// <param name="Protection">The protection that follows from it.</param>
+/// <param name="NeedsConfirmation">Whether the run that writes needs the address confirmed.</param>
+internal sealed record PreviewedEnvironment(string Url, string Type, string Protection, bool NeedsConfirmation)
+{
+    /// <summary>Writes the environment, and what the run that writes will need, to standard error.</summary>
+    /// <param name="hasReviewCode">Whether the preview gives a review code, which confirms the environment as well.</param>
+    public void Write(bool hasReviewCode = false)
+    {
+        Console.Error.WriteLine($"Environment: {Url} (type: {Type}, protection: {Protection})");
+        if (NeedsConfirmation)
+        {
+            Console.Error.WriteLine(hasReviewCode
+                ? $"It is protected. --reviewed with the code below confirms it. Without --reviewed, add --confirm-env {Url}"
+                : $"It is protected. To write to it, add --confirm-env {Url}");
+        }
+    }
 }

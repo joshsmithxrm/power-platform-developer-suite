@@ -836,7 +836,7 @@ namespace PPDS.Dataverse.BulkOperations
                         throw;
                     }
 
-                    await Task.Delay(delay, cancellationToken);
+                    pause = delay;
 
                     // Continue to next iteration to retry
                 }
@@ -862,7 +862,7 @@ namespace PPDS.Dataverse.BulkOperations
                         throw;
                     }
 
-                    await Task.Delay(delay, cancellationToken);
+                    pause = delay;
 
                     // Continue to next iteration to retry
                 }
@@ -881,7 +881,7 @@ namespace PPDS.Dataverse.BulkOperations
                         entityLogicalName, poolExhaustionAttempts, delay.TotalSeconds,
                         ex.ActiveConnections, ex.MaxPoolSize);
 
-                    await Task.Delay(delay, cancellationToken);
+                    pause = delay;
 
                     // Continue to next iteration of while(true) loop - pool will eventually have capacity
                 }
@@ -1908,6 +1908,15 @@ namespace PPDS.Dataverse.BulkOperations
                 await Task.WhenAny(execution).ConfigureAwait(false);
                 if (failure != null) ExceptionDispatchInfo.Throw(failure);
                 await execution.ConfigureAwait(false);
+            }
+            // The caller cancelled. As in a run of one batch at a time, the result says what was written, and the batches
+            // that never started were not attempted. ForEachAsync has joined all workers, so the counts are final (#2404).
+            catch (OperationCanceledException) when (failure == null && cancellationToken.IsCancellationRequested &&
+                GetPartialResultProgress(progress) == null)
+            {
+                var notStarted = batches.Sum(batch => batch.Count) - accountedFor;
+                notAttemptedCount += notStarted;
+                if (notStarted > 0) wasCancelled = 1;
             }
             catch (Exception ex)
             {

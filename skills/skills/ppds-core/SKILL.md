@@ -85,9 +85,9 @@ These rules are not style; agents must follow them.
    first write of a session. `ppds env config <url> --show` prints its type:
    `Production`, `Sandbox`, `Development`, `Test` or `Trial`; no `Type` line means
    `Unknown`. **Treat `Unknown` like `Production`: get the user's approval for
-   the exact change. Do not count on PPDS to ask; not every command does.**
-   Every command that writes, except the `ppds data` commands, refuses such an
-   environment without `--confirm-env <url>`: add it only after that approval.
+   the exact change.** Every command that writes refuses such an environment
+   without `--confirm-env <url>`: add it only after that approval. `--force`
+   does not replace it.
 
 2. **Multi-environment confirmation.** When a session has touched more than
    one environment, or a command carries an explicit `--environment`
@@ -97,9 +97,9 @@ These rules are not style; agents must follow them.
 3. **Preview before you execute.** Most PPDS mutation surfaces have a
    `--dry-run` preview: use it, show the user the result, then execute.
    `ppds data update --dry-run`, `ppds plugins deploy --dry-run`,
-   `ppds plugin-traces delete --dry-run`, and friends. Only add `--confirm` /
-   `--force` after the user has seen the preview and approved it. A "go ahead"
-   given before the preview is not that approval. Where no `--dry-run` exists —
+   `ppds plugin-traces delete --dry-run`, and friends. Only add `--force` /
+   `--confirm-env` after the user has seen the preview and approved it. A "go
+   ahead" given before the preview is not that approval. Without `--dry-run` —
    notably `ppds data import`, `ppds data copy`, `ppds solutions import` —
    import into a sandbox first and lean on the rule 1–2 confirmation gates; for
    data moves, `ppds data analyze --schema <schema.xml>` previews dependencies.

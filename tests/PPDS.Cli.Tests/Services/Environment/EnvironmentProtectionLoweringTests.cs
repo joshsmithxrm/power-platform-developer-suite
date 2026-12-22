@@ -250,7 +250,7 @@ public sealed class EnvironmentProtectionLoweringTests : IDisposable
 
         var message = (await save.Should().ThrowAsync<PpdsException>()).Which.UserMessage;
         message.Should().Contain($"Changing the type of '{Url}' from Production to Development lowers write protection");
-        message.Should().Contain("Production to Development");
+        message.Should().Contain("from Production to Development for every command and extension action that writes to Dataverse.");
         message.Should().Contain("No change was saved.");
         message.Should().NotContain("ppds ").And.NotContain("--");
     }

@@ -69,7 +69,7 @@ public sealed class DeleteFileCommandTests : IDisposable
         metadata.Setup(m => m.GetEntityAsync("account", false, false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityMetadataDto { LogicalName = "account", SchemaName = "Account", DisplayName = "Account", PrimaryIdAttribute = "accountid" });
         _providers++;
-        return Task.FromResult(new ServiceCollection()
+        return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(_query.Object)
             .AddSingleton(_bulk.Object)
             .AddSingleton(_shakedown)

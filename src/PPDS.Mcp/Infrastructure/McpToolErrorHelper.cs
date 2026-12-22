@@ -4,7 +4,6 @@ using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
 using ModelContextProtocol;
 using PPDS.Cli.Infrastructure.Errors;
-using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Security;
 
 namespace PPDS.Mcp.Infrastructure;
@@ -47,7 +46,7 @@ public static class McpToolErrorHelper
         var payload = new StructuredErrorPayload
         {
             ErrorCode = ex.ErrorCode,
-            UserMessage = WithAllowWritesHint(ex.ErrorCode, ex.UserMessage),
+            UserMessage = ex.UserMessage,
             Context = ex.Context?.ToDictionary(k => k.Key, v => v.Value?.ToString())
         };
 
@@ -57,17 +56,11 @@ public static class McpToolErrorHelper
     /// <summary>
     /// Throws an <see cref="McpException"/> carrying a generic error description for
     /// non-PPDS exceptions. Avoids leaking internal exception messages to MCP clients.
-    /// A <see cref="MetadataValidationException"/> from the shared metadata authoring service
-    /// is reported with its own error code, message and field instead (see
-    /// <see cref="ThrowMetadataValidationError"/>).
     /// </summary>
     /// <param name="ex">The originating exception.</param>
     /// <exception cref="McpException">Always thrown.</exception>
     public static void ThrowStructuredError(Exception ex)
     {
-        if (ex is MetadataValidationException validation)
-            ThrowMetadataValidationError(validation);
-
         ThrowIfSignInIsNeeded(ex);
 
         // The environments file holds a value PPDS cannot read: the message names the file, entry and field (#1829).
@@ -140,36 +133,6 @@ public static class McpToolErrorHelper
     {
         if (ExceptionMapper.FindSignInRefusal(ex) is { ErrorCode: { } code } refusal)
             ThrowStructuredError(new PpdsException(code, refusal.Message, ex));
-    }
-
-    /// <summary>
-    /// On the MCP host <c>Environment.ReadOnly</c> means only that this session was not started with
-    /// <c>--allow-writes</c>, whether a tool refused or the shared confirmation service did. Every such refusal names
-    /// that option, so a client or agent learns how writes are allowed (#1786).
-    /// </summary>
-    private static string WithAllowWritesHint(string errorCode, string message)
-        => errorCode == PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.ReadOnly
-            && !message.Contains("--allow-writes", StringComparison.Ordinal)
-                ? $"{message} {McpSessionOptions.AllowWritesHint}"
-                : message;
-
-    /// <summary>
-    /// Mirrors the CLI, which reports a metadata validation failure as its error code and message. The message is
-    /// service-owned text built from caller-supplied identifiers; the inner exception (for example a Dataverse
-    /// fault) is never read, so server diagnostic text stays withheld. The failing request field, when known, is
-    /// added as <c>context.field</c>.
-    /// </summary>
-    private static void ThrowMetadataValidationError(MetadataValidationException ex)
-    {
-        var payload = new StructuredErrorPayload
-        {
-            ErrorCode = ex.ErrorCode,
-            UserMessage = ex.Message,
-            Context = ex.Field is null ? null : new Dictionary<string, string?> { ["field"] = ex.Field }
-        };
-
-        var json = JsonSerializer.Serialize(payload, SerializerOptions);
-        throw new McpException(json, McpErrorCode.InternalError);
     }
 }
 
