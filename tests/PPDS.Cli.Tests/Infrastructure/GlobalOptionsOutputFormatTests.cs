@@ -366,7 +366,7 @@ public class GlobalOptionsOutputFormatTests
             Assert.Contains("more than the 5,000 rows", refusal.Message);
             Assert.Contains(hint, refusal.Message);
             Assert.EndsWith("use --top 5000.", refusal.Message);
-            Assert.Equal(hint == QueryResultFormatter.MoreRecordsHint, refusal.Message.Contains("A higher --top does not help"));
+            Assert.Equal(hint == QueryResultFormatter.MoreRecordsHint, refusal.Message.Contains("so a higher --top may not help"));
         }
     }
 
@@ -376,6 +376,8 @@ public class GlobalOptionsOutputFormatTests
     [InlineData("<!-- was <fetch count='10'> --><fetch><entity name='account'/></fetch>", null, null, false)]
     [InlineData("<fetch count='5000'><entity name='account'/></fetch>", null, null, true)]
     [InlineData("<fetch top='5000'><entity name='account'/></fetch>", null, null, true)]
+    [InlineData("<fetch count='0'><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch count='-1'><entity name='account'/></fetch>", null, null, false)]
     [InlineData("<fetch count='5001'><entity name='account'/></fetch>", null, null, false)]
     [InlineData("<fetch top='10000'><entity name='account'/></fetch>", null, null, false)]
     [InlineData("<fetch count='10000' page='2'><entity name='account'/></fetch>", null, null, true)]

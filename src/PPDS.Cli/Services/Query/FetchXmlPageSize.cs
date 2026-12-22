@@ -42,11 +42,14 @@ public static partial class FetchXmlPageSize
         return fetch.ToString(SaveOptions.DisableFormatting);
     }
 
-    /// <summary>The number of rows the query itself asks for with <c>top</c> or else <c>count</c>; null when it names none.</summary>
+    /// <summary>
+    /// The number of rows the query itself asks for with <c>top</c> or else <c>count</c>; null when it names none. A number
+    /// below 1 is none: Dataverse ignores such a <c>count</c> and sends a full page.
+    /// </summary>
     public static int? RequestedRows(string fetchXml)
     {
         var fetch = Root(fetchXml);
-        return int.TryParse((fetch?.Attribute("top") ?? fetch?.Attribute("count"))?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rows)
+        return int.TryParse((fetch?.Attribute("top") ?? fetch?.Attribute("count"))?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rows) && rows > 0
             ? rows
             : null;
     }

@@ -543,7 +543,7 @@ cat query.xml | ppds query fetch --stdin
 ppds query fetch --file query.xml -f csv > results.csv
 ```
 
-Dataverse sends at most 5,000 rows per request. With `-f csv`, the command fails and writes no rows when there are more, unless you ask for one page (`--page`) or for no more rows than you get (`--top`).
+Dataverse sends at most 5,000 rows per request (500 for an elastic table). With `-f csv`, the command fails and writes no rows when there are more, unless you ask for one page (`--page`) or for no more rows than you get (`--top`).
 
 Options:
 - `--file` - Read FetchXML from file
