@@ -459,7 +459,7 @@ public record ServiceEndpointUpdateRequest(
 public enum ServiceEndpointContract
 {
     OneWay = 1,
-    Queue = 2,
+    Queue = 6,
     Rest = 3,
     TwoWay = 4,
     Topic = 5,
@@ -684,7 +684,7 @@ Response:
 | AC-01 | `register webhook` with WebhookKey auth creates `serviceendpoint` record with Contract=8, correct URL and auth value | `ServiceEndpointServiceTests.Register_Webhook_WebhookKey_CreatesRecord` | 🔲 |
 | AC-02 | `register webhook` with HttpHeader auth creates `serviceendpoint` with XML-formatted AuthValue containing key/value pair | `ServiceEndpointServiceTests.Register_Webhook_HttpHeader_CreatesXmlAuth` | 🔲 |
 | AC-03 | `register webhook` with HttpQueryString auth creates `serviceendpoint` with XML-formatted AuthValue | `ServiceEndpointServiceTests.Register_Webhook_HttpQueryString_CreatesXmlAuth` | 🔲 |
-| AC-04 | `register queue` creates `serviceendpoint` with Contract=2, namespace, path, SAS auth, message format | `ServiceEndpointServiceTests.Register_Queue_CreatesRecord` | 🔲 |
+| AC-04 | `register queue` creates `serviceendpoint` with Contract=6, namespace, path, SAS auth, message format | `ServiceEndpointServiceTests.Register_Queue_CreatesRecord` | 🔲 |
 | AC-05 | `register topic` creates `serviceendpoint` with Contract=5 | `ServiceEndpointServiceTests.Register_Topic_CreatesRecord` | 🔲 |
 | AC-06 | `register eventhub` creates `serviceendpoint` with Contract=7 and rejects .NETBinary format | `ServiceEndpointServiceTests.Register_EventHub_RejectsNETBinary` | 🔲 |
 | AC-07 | `list` returns all endpoints and webhooks with contract type, URL/namespace, and step counts | `ServiceEndpointServiceTests.List_ReturnsAllEndpoints` | 🔲 |
