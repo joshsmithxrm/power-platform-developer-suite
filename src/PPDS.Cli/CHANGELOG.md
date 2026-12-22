@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `data import` and `data copy` can write activities, such as tasks and emails, and other tables whose key is not named after the table. Before, Dataverse refused every such record, because the ID was sent as `taskid` instead of `activityid` (#2447).
 - **Breaking:** the daemon's `query/export` refuses a `distinct` or grouped FetchXML query without an `order` that has more than one page, and `query fetch` asks for an `order` where it suggested `--page`. Without one, rows could come twice or be missing while the total was right. Add an `order` to the FetchXML (#2413).
 - **Breaking: a joined table's column in FetchXML results is headed `alias.column`, as in the JSON records, and shows its own value** (#2456). In text and CSV, and in the daemon's `query/export`, `query fetch` showed the main table's value when both tables have a column of that name, and nothing otherwise, without an error. Two related faults also gave empty or missing values in JSON: a joined table without an alias, which is now called as Dataverse calls it (`contact1`), and `<all-attributes/>` on a joined table. `query sql` was not affected.
 - `query fetch` reports text that is not FetchXML as `Query.InvalidFetchXml` and a query that Dataverse refuses, such as one with an unknown column, as `Query.ExecutionFailed`. Both were `Operation.Internal`, or `Validation.InvalidValue` for FetchXML without an entity. Exit codes are unchanged.

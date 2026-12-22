@@ -24,7 +24,7 @@ How prompts and results are processed depends on the agent host you choose.
 | Skill | Covers |
 |-------|--------|
 | `ppds-core` | Install, auth profiles (browser / device code / service principal / managed identity / federated), environment selection, **the safety model** (environment types, dry-run-first, MCP `--read-only` / `--allowed-env`, multi-environment confirmation), error/exit-code interpretation, CLI↔MCP routing |
-| `ppds-query` | SQL→FetchXML engine (joins, CTEs, aggregates, window functions), guarded DML, FetchXML fallback, explain/history, TDS routing |
+| `ppds-query` | One read-only SQL SELECT that Dataverse runs itself (joins, subqueries, aggregates, window functions), FetchXML, history |
 | `ppds-plugins` | Declarative plugin registration (attributes → extract → diff → deploy), Custom APIs, plugin trace debugging recipe (list/get/timeline) |
 | `ppds-solutions-alm` | Solution export/import, import jobs, environment variables, connection references, deployment settings |
 | `ppds-metadata` | Browse + author tables, columns, relationships, keys, choices; schema compare; views and forms |

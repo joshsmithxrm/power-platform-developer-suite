@@ -5,6 +5,16 @@ All notable changes to this package are documented here. The format follows
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html): MAJOR =
 skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 
+## [0.2.0] - Unreleased
+
+### Changed
+
+- SQL is one read-only SELECT that Dataverse runs itself, as in CLI 2.0. The
+  query skill no longer teaches SQL that writes, `WITH`, queries across
+  environments, query plans or SQL-to-FetchXML conversion, and sends changes
+  to `ppds data update` and `ppds data delete`. The SQL dialect reference
+  is removed.
+
 ## [0.1.2] - 2026-10-30
 
 ### Changed
