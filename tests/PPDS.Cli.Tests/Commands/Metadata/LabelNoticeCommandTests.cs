@@ -41,9 +41,9 @@ public sealed class LabelNoticeCommandTests
         "optionset update --solution Sol --name new_choice --display-name Renamed",
         // AC-147: table and column label updates report the same notice.
         "entity update --solution Sol --entity new_table --display-name Renamed",
-        "table update --solution Sol --entity new_table --display-name Renamed --publish",
+        "entity update --solution Sol --entity new_table --display-name Renamed --publish",
         "attribute update --solution Sol --entity new_table --column new_text --display-name Renamed",
-        "column update --solution Sol --entity new_table --column new_text --description Renamed"
+        "attribute update --solution Sol --entity new_table --column new_text --description Renamed"
     };
 
     [Theory]
@@ -85,19 +85,11 @@ public sealed class LabelNoticeCommandTests
     [InlineData("entity", "update-statusreason", "--new-label")]
     [InlineData("optionset", "update", "--display-name")]
     [InlineData("optionset", "update", "--description")]
-    [InlineData("choice", "update", "--display-name")]
-    [InlineData("choice", "update", "--description")]
-    [InlineData("choice", "update-option", "--label")]
     [InlineData("entity", "update", "--display-name")]
     [InlineData("entity", "update", "--plural-name")]
     [InlineData("entity", "update", "--description")]
-    [InlineData("table", "update", "--display-name")]
-    [InlineData("table", "update", "--plural-name")]
-    [InlineData("table", "update", "--description")]
     [InlineData("attribute", "update", "--display-name")]
     [InlineData("attribute", "update", "--description")]
-    [InlineData("column", "update", "--display-name")]
-    [InlineData("column", "update", "--description")]
     public void Help_SaysTheLabelIsInTheBaseLanguage(string group, string verb, string option)
     {
         var command = MetadataCommandGroup.Create(null).Subcommands.Single(c => c.Name == group).Subcommands.Single(c => c.Name == verb);

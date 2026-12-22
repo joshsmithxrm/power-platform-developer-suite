@@ -140,7 +140,6 @@ public sealed class WritingCommandConfirmationTests : IDisposable
         ["plugins register package path"] = "{folder}/sample.nupkg",
         ["plugins update package path"] = "{folder}/sample.nupkg",
         ["metadata attribute create --type"] = "Integer",
-        ["metadata column create --type"] = "Integer",
         ["metadata relationship create --type"] = "one-to-many",
         ["custom-apis add-parameter --type"] = "String",
     };

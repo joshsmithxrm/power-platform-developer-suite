@@ -31,7 +31,6 @@ public static class ConnectionReferencesCommandGroup
     public static Command Create()
     {
         var command = new Command("connection-references", "Manage connection references");
-        command.Aliases.Add("connectionreferences"); // deprecated pre-#1246 name; see Infrastructure/CommandAliasDeprecation.cs
 
         command.Subcommands.Add(ListCommand.Create());
         command.Subcommands.Add(GetCommand.Create());

@@ -27,7 +27,7 @@ public sealed class GlobalChoiceDryRunScopeTests
         $"optionset add-option --solution Sol --name {Typed} --label New --dry-run",
         $"optionset add-option --solution Sol --name {Typed} --label New --value 5 --dry-run",
         $"attribute create --solution Sol --entity new_table --name new_choice --display-name Choice --type Choice --choice {Typed} --dry-run",
-        $"column create --solution Sol --entity new_table --name new_choice --display-name Choice --type Choices --option-set-name {Typed} --dry-run"
+        $"attribute create --solution Sol --entity new_table --name new_choice --display-name Choice --type Choices --choice {Typed} --dry-run"
     };
 
     [Theory]

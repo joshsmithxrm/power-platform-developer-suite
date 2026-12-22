@@ -1,12 +1,8 @@
 """
-AC-44: Guard test ensuring no non-deprecation in-repo references to legacy metadata nouns
-(table, column, choice) remain in scripts, tools, docs, tests, and changelog.
+Scripts, tools, docs and tests must not call the metadata command groups table, column and choice,
+which 2.0 removed (#1713).
 
-Legacy nouns are only acceptable in:
-- Files that explicitly define the deprecation shim (Table/ColumnCommandGroup, ChoiceCommandGroup)
-- The deprecation test file itself
-- CHANGELOG entries describing the deprecation
-- This test file
+The old names are only acceptable in the changelog, in historical records and in this test.
 """
 import re
 from pathlib import Path
@@ -31,15 +27,8 @@ LEGACY_COMMAND_PATTERNS = [
     re.compile(r'ppds\s+metadata\s+choice\b', re.IGNORECASE),
 ]
 
-# Files that are allowed to reference legacy nouns (deprecation shims + this test)
+# Files that are allowed to name the removed groups
 ALLOWED_FILES = {
-    "TableCommandGroup.cs",
-    "ColumnCommandGroup.cs",
-    "ChoiceCommandGroup.cs",
-    "MetadataTableCommandTests.cs",
-    "MetadataColumnCommandTests.cs",
-    "MetadataChoiceCommandTests.cs",
-    "MetadataDeprecationTests.cs",
     "test_metadata_canonical_nouns.py",
     "CHANGELOG.md",
     # Historical QA records preserve the commands that were tested at the time
@@ -97,13 +86,12 @@ def test_no_legacy_noun_commands():
 
     if all_violations:
         msg = (
-            "Found references to deprecated metadata nouns (table/column/choice) "
-            "outside of allowed deprecation-shim files.\n"
-            "Update these to use canonical nouns: entity, attribute, optionset.\n\n"
+            "Found the metadata command groups table, column or choice, which 2.0 removed.\n"
+            "Use entity, attribute or optionset.\n\n"
         ) + "\n".join(all_violations)
         assert False, msg
 
 
 if __name__ == "__main__":
     test_no_legacy_noun_commands()
-    print("All checks passed — no legacy metadata noun commands found outside of shim files.")
+    print("All checks passed — no removed metadata command groups found.")

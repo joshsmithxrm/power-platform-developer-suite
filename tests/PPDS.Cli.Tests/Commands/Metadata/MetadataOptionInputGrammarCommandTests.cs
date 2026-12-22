@@ -21,7 +21,6 @@ public sealed class MetadataOptionInputGrammarCommandTests
 
     [Theory]
     [InlineData("attribute")]
-    [InlineData("column")]
     public async Task LegacyOptions_BareLabelsBecomeLabelOnlyOptions(string group)
     {
         var run = await RunCreate(group, ["--options", "Draft,Final"]);
@@ -33,7 +32,6 @@ public sealed class MetadataOptionInputGrammarCommandTests
 
     [Theory]
     [InlineData("attribute")]
-    [InlineData("column")]
     public async Task LegacyOptions_MixedEntriesKeepExplicitZeroAndOrder(string group)
     {
         var run = await RunCreate(group, ["--options", "Zero=0,Auto,Fixed=718980005"]);
@@ -47,9 +45,8 @@ public sealed class MetadataOptionInputGrammarCommandTests
 
     [Theory]
     [InlineData("attribute", "Good=1,Bad=abc")]
-    [InlineData("column", "Good=1,Bad=abc")]
     [InlineData("attribute", "=5")]
-    [InlineData("column", "Broken=")]
+    [InlineData("attribute", "Broken=")]
     public async Task LegacyOptions_MalformedEntryIsRejectedNotDropped(string group, string raw)
     {
         var run = await RunCreate(group, ["--options", raw]);
@@ -105,7 +102,6 @@ public sealed class MetadataOptionInputGrammarCommandTests
 
     [Theory]
     [InlineData("attribute", "--choice")]
-    [InlineData("column", "--option-set-name")]
     public async Task GlobalChoiceWithLegacyOptions_IsRejected(string group, string flag)
     {
         var run = await RunCreate(group, [flag, "new_global", "--options", "A,B"]);
@@ -117,7 +113,6 @@ public sealed class MetadataOptionInputGrammarCommandTests
 
     [Theory]
     [InlineData("attribute")]
-    [InlineData("column")]
     public async Task StrayLegacyOptions_OnNonChoiceColumn_BehaveAsBefore(string group)
     {
         // Previously a malformed or bare-label --options on a String column was ignored; it still is.
@@ -128,16 +123,24 @@ public sealed class MetadataOptionInputGrammarCommandTests
     }
 
     [Theory]
-    [InlineData("column", "--option-set-name")]
     [InlineData("attribute", "--choice")]
-    public async Task GlobalChoiceWithLegacyOptions_OnNonChoiceColumn_IsNotNewlyRejected(string group, string flag)
+    public async Task GlobalChoiceWithLegacyOptions_OnNonChoiceColumn_IsRejectedToo(string group, string flag)
     {
-        // column create: as before (both inputs ignored for a String column). attribute create already rejected
-        // --choice with local options for every type before #1530, and still does.
+        // attribute create already rejected --choice with local options for every type before #1530, and still does.
         var run = await RunCreate(group, [flag, "new_global", "--options", "A=1"], type: "String");
-        if (group == "column") Assert.Equal(0, run.Exit);
-        else Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
+        Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
     }
+
+    [Fact]
+    public async Task ABlankGlobalChoice_CountsAsNotGiven()
+    {
+        var run = await RunCreate("attribute", ["--choice", "  ", "--option", "A:1"]);
+
+        Assert.Equal(0, run.Exit);
+        Assert.Null(run.Request!.OptionSetName);
+        Assert.Equal(new[] { "A" }, run.Request.Options!.Select(o => o.Label));
+    }
+
     [Fact]
     public async Task StrayConflictingInputs_OnNonChoiceColumn_BehaveAsBefore()
     {

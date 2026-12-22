@@ -41,11 +41,10 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
 
     public static TheoryData<string, string> Commands => new()
     {
-        { "table update --solution Sol --entity new_table --display-name Renamed --publish", MetadataErrorCodes.PublishNotCompleted },
         { "attribute update --solution Sol --entity new_table --column statuscode --display-name Renamed --publish", MetadataErrorCodes.PublishNotCompleted },
         { "entity update --solution Sol --entity new_table --display-name Renamed --publish", MetadataErrorCodes.PublishNotCompleted },
-        { "table update --solution Sol --entity new_table --display-name Renamed", MetadataErrorCodes.WriteNotConfirmed },
-        { "column update --solution Sol --entity new_table --column statuscode --display-name Renamed", MetadataErrorCodes.WriteNotConfirmed },
+        { "entity update --solution Sol --entity new_table --display-name Renamed", MetadataErrorCodes.WriteNotConfirmed },
+        { "attribute update --solution Sol --entity new_table --column statuscode --display-name Renamed", MetadataErrorCodes.WriteNotConfirmed },
     };
 
     [Theory]
