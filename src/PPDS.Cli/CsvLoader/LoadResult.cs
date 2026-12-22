@@ -22,7 +22,7 @@ public sealed record LoadResult
 
     /// <summary>
     /// Whether a cancellation cut the load short before every batch was answered (a run of one batch at a time
-    /// returns its counts so far; a cancelled parallel run throws instead).
+    /// returns its counts so far).
     /// </summary>
     public bool Cancelled { get; init; }
 

@@ -622,6 +622,7 @@ namespace PPDS.Dataverse.BulkOperations
             var poolExhaustionAttempts = 0;
             var maxRetries = _options.Pool.MaxConnectionRetries;
             var mayHaveRun = false;
+            var pause = TimeSpan.Zero; // before the next attempt
 
             // Loop indefinitely for service protection errors - only CancellationToken stops us.
             // Other transient errors (auth, connection, TVP, deadlock) have finite retry limits.
@@ -631,10 +632,14 @@ namespace PPDS.Dataverse.BulkOperations
                 string connectionName = "unknown";
                 var dispatched = false;
 
-                if (run.Stopped && !mayHaveRun) return NotSent();
-
                 try
                 {
+                    // Waited for here, so that a cancellation while waiting is counted below like any other before a request.
+                    if (pause > TimeSpan.Zero) await Task.Delay(pause, cancellationToken);
+                    pause = TimeSpan.Zero;
+
+                    if (run.Stopped && !mayHaveRun) return NotSent();
+
                     client = await GetClientWithRetryAsync(clientOptions, cancellationToken);
                     connectionName = client.ConnectionName;
 
@@ -805,7 +810,7 @@ namespace PPDS.Dataverse.BulkOperations
                         throw;
                     }
 
-                    await Task.Delay(delay, cancellationToken);
+                    pause = delay;
 
                     // Continue to next iteration to retry
                 }
@@ -831,7 +836,7 @@ namespace PPDS.Dataverse.BulkOperations
                         throw;
                     }
 
-                    await Task.Delay(delay, cancellationToken);
+                    pause = delay;
 
                     // Continue to next iteration to retry
                 }
@@ -850,12 +855,15 @@ namespace PPDS.Dataverse.BulkOperations
                         entityLogicalName, poolExhaustionAttempts, delay.TotalSeconds,
                         ex.ActiveConnections, ex.MaxPoolSize);
 
-                    await Task.Delay(delay, cancellationToken);
+                    pause = delay;
 
                     // Continue to next iteration of while(true) loop - pool will eventually have capacity
                 }
                 catch (OperationCanceledException) when (!dispatched)
                 {
+                    // An earlier attempt was answered with a fault that does not say whether the table kept a part of it.
+                    if (mayHaveRun) return AllUnconfirmed(batch, cancelled: cancellationToken.IsCancellationRequested);
+
                     // Cancellation while waiting for the client is known to precede dispatch.
                     return new BulkOperationResult
                     {
@@ -1764,6 +1772,7 @@ namespace PPDS.Dataverse.BulkOperations
             var failureCount = 0;
             var notAttemptedCount = 0;
             var wasCancelled = 0; // 0 = false, 1 = true (for thread-safe flag)
+            var accountedFor = 0; // records of the batches that returned a result
             var createdCount = 0;
             var updatedCount = 0;
             var hasUpsertCounts = 0; // 0 = false, 1 = true (for thread-safe flag)
@@ -1801,6 +1810,7 @@ namespace PPDS.Dataverse.BulkOperations
                     run.Record(batchResult);
 
                     // Aggregate results (thread-safe)
+                    Interlocked.Add(ref accountedFor, batch.Count);
                     Interlocked.Add(ref successCount, batchResult.SuccessCount);
                     Interlocked.Add(ref failureCount, batchResult.FailureCount);
                     Interlocked.Add(ref notAttemptedCount, batchResult.NotAttemptedCount);
@@ -1837,6 +1847,14 @@ namespace PPDS.Dataverse.BulkOperations
             try
             {
                 await execution.ConfigureAwait(false);
+            }
+            // The caller cancelled. As in a run of one batch at a time, the result says what was written, and the batches
+            // that never started were not attempted. ForEachAsync has joined all workers, so the counts are final (#2404).
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && GetPartialResultProgress(progress) == null)
+            {
+                var notStarted = batches.Sum(batch => batch.Count) - accountedFor;
+                notAttemptedCount += notStarted;
+                if (notStarted > 0) wasCancelled = 1;
             }
             catch
             {

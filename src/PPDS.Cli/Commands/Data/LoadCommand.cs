@@ -334,8 +334,8 @@ public static class LoadCommand
                 WriteTextResult(result, dryRun);
             }
 
-            // As for data delete and update: a load that a cancellation cut short (one batch at a time; a parallel
-            // run throws) exits 2 with its counts so far; records that got no answer otherwise make it exit 1.
+            // As for data delete and update: a load that a cancellation cut short
+            // exits 2 with its counts so far; records that got no answer otherwise make it exit 1.
             if (result.Cancelled)
             {
                 return ExitCodes.Failure;

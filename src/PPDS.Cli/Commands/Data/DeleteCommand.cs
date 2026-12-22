@@ -482,8 +482,8 @@ public static class DeleteCommand
                 progress: progress,
                 cancellationToken: cancellationToken);
 
-            // A run of one batch at a time returns its partial counts when cancelled (a parallel run throws). Report it
-            // as a cancellation, with the counts so far, when the cancellation cut a batch short; a run whose every
+            // A cancelled run returns its partial counts. Report it as a cancellation, with the counts so far, when the
+            // cancellation cut it short; a run whose every
             // batch was answered before the cancellation arrived finished, and is reported as such.
             var cancelled = result.WasCancelled;
             var unconfirmed = result.Errors.Count(e => e.IsUnconfirmed);

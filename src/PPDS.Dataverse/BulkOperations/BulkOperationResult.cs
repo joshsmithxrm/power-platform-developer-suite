@@ -21,14 +21,16 @@ namespace PPDS.Dataverse.BulkOperations
 
         /// <summary>
         /// Gets the number of records known not to have run: the tail of a standard delete batch stopped at the first
-        /// fault, and, with <see cref="BulkOperationOptions.ContinueOnError"/> off, the batches not sent after a failed one.
+        /// fault, and, with <see cref="BulkOperationOptions.ContinueOnError"/> off, the batches not sent after a failed one,
+        /// and the batches not sent before the caller cancelled.
         /// A request that timed out is not counted here, because Dataverse may have applied it. Dispatched writes without confirmation
         /// are included in <see cref="FailureCount"/> and marked <see cref="BulkOperationError.IsUnconfirmed"/>.
         /// </summary>
         public int NotAttemptedCount { get; init; }
 
         /// <summary>
-        /// Gets whether caller cancellation interrupted a batch. An SDK timeout alone is not
+        /// Gets whether caller cancellation cut the run short. The other counts then say what was done until then, also when
+        /// batches were sent in parallel. A cancellation before the first batch throws, because nothing was sent. An SDK timeout alone is not
         /// caller cancellation. Completed results remain valid when cancellation arrives later.
         /// </summary>
         public bool WasCancelled { get; init; }
