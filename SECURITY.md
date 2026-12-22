@@ -9,7 +9,7 @@ Each package has its own version line ([docs/VERSIONING.md](docs/VERSIONING.md),
 | PPDS.Cli (.NET tool and native binaries, including the TUI) | 1.x |
 | PPDS.Mcp | 1.x |
 | VS Code extension (Power Platform Developer Suite) | 1.x |
-| PPDS.Query | 1.x |
+| PPDS.Query | 1.x, until PPDS 2.0 ships. It is retired then, with no 2.x |
 | PPDS.Dataverse | 1.x |
 | PPDS.Migration | 1.x |
 | PPDS.Auth | 1.x |

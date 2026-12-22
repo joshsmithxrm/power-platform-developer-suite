@@ -16,7 +16,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Mcp.Infrastructure;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Parsing;
 
 internal static class Program
 {

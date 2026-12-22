@@ -118,7 +118,7 @@ def test_each_distribution_job_rejects_stale_or_different_band_sdk(path, job_nam
 
 
 def test_package_targets_and_independent_fixtures_are_retained():
-    for name in ["Auth", "Dataverse", "Query", "Migration", "Cli", "Mcp"]:
+    for name in ["Auth", "Dataverse", "Migration", "Cli", "Mcp"]:
         project = ET.parse(ROOT / f"src/PPDS.{name}/PPDS.{name}.csproj")
         assert project.findtext(".//TargetFrameworks") == "net8.0;net9.0;net10.0"
     assert ET.parse(ROOT / "src/PPDS.Plugins/PPDS.Plugins.csproj").findtext(".//TargetFramework") == "net462"

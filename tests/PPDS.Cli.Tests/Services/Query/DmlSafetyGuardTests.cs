@@ -2,7 +2,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Query;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Parsing;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Services.Query;

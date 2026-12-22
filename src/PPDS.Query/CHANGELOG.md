@@ -11,17 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- **Breaking:** Removed the custom ADO.NET provider and all types in `PPDS.Query.Provider`. Remove factory registrations, migrate reads to CLI SQL or the Dataverse FetchXML executor, review write safeguards and rebuild dependent binaries. See the [migration guide](README.md#migrating-from-the-1x-adonet-provider).
-
-### Changed
-
-- Aligned with PPDS.Dataverse 1.5.0 and its refreshed Microsoft.Extensions/JWT dependency graph in the coordinated release (#1501, #1502).
-- Updated SourceLink build tooling to 10.0.403 (#1498). That tooling update did not change public APIs. Notebook/RPC target-isolation fixes are in CLI/Extension.
-
-### Fixed
-
-- `QueryParser` refuses SQL text that was not read to its end, and names the character and its position. The parser takes U+FFFF outside a literal for the end of the text without an error, so a `DELETE` or `UPDATE` lost the conditions after it and acted on more records (#1955).
-- `EXECUTE '<message>'` now fails with "EXECUTE '<message>' is not supported." and `EXECUTE AS USER = '<user>'` with "... is not supported: the user's systemuserid cannot be resolved."; neither error says the feature will come in a future release. Only the wording changed: both still throw `NotSupportedException` at the same point (#1748).
+- **Breaking:** the package is retired and there is no 2.0.0. 1.0.2 is its last version, and it stays on NuGet. The SQL engine and the ADO.NET provider (`PpdsDbConnection`) are gone from PPDS 2.0. To run SQL from .NET, use `Microsoft.Data.SqlClient` with the Dataverse SQL endpoint (#2301). This file stays as the package's history.
 
 ## [1.0.2] - 2026-10-30
 
