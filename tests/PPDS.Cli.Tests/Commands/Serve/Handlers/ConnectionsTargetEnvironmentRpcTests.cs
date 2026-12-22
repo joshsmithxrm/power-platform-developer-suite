@@ -13,6 +13,7 @@ using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.Flows;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
@@ -316,7 +317,7 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         {
             _directory = directory;
             Collection = collection;
-            _authServices = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _authServices = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             if (manager is null)
             {
                 References.Setup(r => r.GetFlowsUsingAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))

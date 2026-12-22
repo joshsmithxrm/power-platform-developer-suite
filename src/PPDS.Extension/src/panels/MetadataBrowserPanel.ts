@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { askToWrite, describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
@@ -245,6 +246,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
     }
 
     private async handleCreateTable(): Promise<void> {
+        const target = this.writeTarget();
         const solutionUniqueName = await vscode.window.showInputBox({ title: 'Create Table — Solution', prompt: 'Solution unique name', placeHolder: 'e.g. contoso_core' });
         if (!solutionUniqueName) return;
         const schemaName = await vscode.window.showInputBox({ title: 'Create Table — Schema Name', prompt: 'Table schema name (with publisher prefix)', placeHolder: 'e.g. contoso_widget' });
@@ -259,35 +261,37 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
 
         try {
             const params = { solutionUniqueName, schemaName, displayName, pluralDisplayName, description, ownershipType };
-            const result = await this.daemon.metadataCreateTable(params, this.environmentUrl, this.profileName);
+            const result = await sendWrite(target, `Create table ${schemaName}?`, 'Create',
+                confirm => this.daemon.metadataCreateTable(params, target.environmentUrl, target.profileName, confirm));
+            if (result === 'cancelled') return;
+            if (this.movedFrom(target, result.success ? `Table '${result.logicalName ?? schemaName}' created` : `Failed to create table: ${result.error}`, !result.success)) return;
             this.postMessage({ command: 'authoringResult', result });
             if (result.success) {
                 vscode.window.showInformationMessage(`Table '${result.logicalName ?? schemaName}' created successfully.`);
                 await this.refreshAll();
             }
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
+            if (this.movedFrom(target, `Failed to create table: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to create table: ${msg}` });
         }
     }
 
     private async handleDeleteTable(entityLogicalName: string): Promise<void> {
+        const target = this.writeTarget();
         const solutionUniqueName = await vscode.window.showInputBox({ title: 'Delete Table — Solution', prompt: 'Solution unique name', placeHolder: 'e.g. contoso_core' });
         if (!solutionUniqueName) return;
 
-        const confirmation = await vscode.window.showWarningMessage(
-            `Are you sure you want to delete table '${entityLogicalName}'? This action cannot be undone.`,
-            { modal: true },
-            'Delete',
-        );
-        if (confirmation !== 'Delete') return;
+        if (!await askToWrite(this.daemon, target, `Delete table ${entityLogicalName}? This cannot be undone.`, 'Delete')) return;
 
         try {
             const result = await this.daemon.metadataDeleteTable(
                 { solutionUniqueName, entityLogicalName },
-                this.environmentUrl,
-                this.profileName,
+                target.environmentUrl,
+                target.profileName,
+                target.environmentUrl,
             );
+            if (this.movedFrom(target, result.success ? `Table '${entityLogicalName}' deleted` : `Failed to delete table: ${result.error}`, !result.success)) return;
             this.postMessage({ command: 'deleteResult', result });
             if (result.success) {
                 vscode.window.showInformationMessage(`Table '${entityLogicalName}' deleted successfully.`);
@@ -296,12 +300,14 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
                 void showErrorWithReport(result.error ?? 'Delete failed');
             }
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
+            if (this.movedFrom(target, `Failed to delete table: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to delete table: ${msg}` });
         }
     }
 
     private async handleCreateColumn(entityLogicalName: string): Promise<void> {
+        const target = this.writeTarget();
         const solutionUniqueName = await vscode.window.showInputBox({ title: 'Create Column — Solution', prompt: 'Solution unique name', placeHolder: 'e.g. contoso_core' });
         if (!solutionUniqueName) return;
         const columnType = await vscode.window.showQuickPick(
@@ -317,35 +323,37 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
 
         try {
             const params = { solutionUniqueName, entityLogicalName, schemaName, displayName, description, columnType };
-            const result = await this.daemon.metadataCreateColumn(params, this.environmentUrl, this.profileName);
+            const result = await sendWrite(target, `Create column ${schemaName} in ${entityLogicalName}?`, 'Create',
+                confirm => this.daemon.metadataCreateColumn(params, target.environmentUrl, target.profileName, confirm));
+            if (result === 'cancelled') return;
+            if (this.movedFrom(target, result.success ? `Column '${result.logicalName ?? schemaName}' created` : `Failed to create column: ${result.error}`, !result.success)) return;
             this.postMessage({ command: 'authoringResult', result });
             if (result.success) {
                 vscode.window.showInformationMessage(`Column '${result.logicalName ?? schemaName}' created successfully.`);
                 await this.loadEntityDetail(entityLogicalName);
             }
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
+            if (this.movedFrom(target, `Failed to create column: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to create column: ${msg}` });
         }
     }
 
     private async handleDeleteColumn(entityLogicalName: string, columnLogicalName: string): Promise<void> {
+        const target = this.writeTarget();
         const solutionUniqueName = await vscode.window.showInputBox({ title: 'Delete Column — Solution', prompt: 'Solution unique name', placeHolder: 'e.g. contoso_core' });
         if (!solutionUniqueName) return;
 
-        const confirmation = await vscode.window.showWarningMessage(
-            `Are you sure you want to delete column '${columnLogicalName}' from '${entityLogicalName}'? This action cannot be undone.`,
-            { modal: true },
-            'Delete',
-        );
-        if (confirmation !== 'Delete') return;
+        if (!await askToWrite(this.daemon, target, `Delete column ${columnLogicalName} of ${entityLogicalName}? This cannot be undone.`, 'Delete')) return;
 
         try {
             const result = await this.daemon.metadataDeleteColumn(
                 { solutionUniqueName, entityLogicalName, columnLogicalName },
-                this.environmentUrl,
-                this.profileName,
+                target.environmentUrl,
+                target.profileName,
+                target.environmentUrl,
             );
+            if (this.movedFrom(target, result.success ? `Column '${columnLogicalName}' deleted` : `Failed to delete column: ${result.error}`, !result.success)) return;
             this.postMessage({ command: 'deleteResult', result });
             if (result.success) {
                 vscode.window.showInformationMessage(`Column '${columnLogicalName}' deleted successfully.`);
@@ -354,7 +362,8 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
                 void showErrorWithReport(result.error ?? 'Delete failed');
             }
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
+            if (this.movedFrom(target, `Failed to delete column: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to delete column: ${msg}` });
         }
     }

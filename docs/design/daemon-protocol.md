@@ -67,6 +67,7 @@ a folder must not decide which program runs. The log names the file that was sta
 - **A lost request is never sent again.** When a daemon dies, the extension delivers the complete
   replies it had already written and rejects the rest with error `-32097`. A rejected request may still
   have changed something in Dataverse, so repeating it could do the change twice.
+  The panels say so (`describeWriteError`).
 - **An old daemon cannot affect a new one.** Late replies, errors and heartbeats from a replaced daemon
   are ignored.
 
@@ -74,9 +75,16 @@ The tests for these rules are `daemonHandshake.test.ts` and `daemonTransportClos
 
 ## A confirmation is not a security boundary
 
-Writes to a protected environment need a confirmation in every CLI command except the `data`
-commands, in the MCP tools that write, and in the daemon for forms, views and flow activation. The
-rest does not check this yet
+An environment is protected when it is saved as Production or has no saved type. Every daemon request
+that writes to one is refused with `Environment.ConfirmationRequired`, before the daemon connects,
+unless its `confirmEnvironment` is the environment's address. Nothing is remembered: each request
+confirms for itself. The refusal's `protectedEnvironment` has the address and the saved type, so that
+the extension can ask. It asks once for each environment and profile in a window; deleting and
+publishing ask every time, and so do the writes of the Plugins panel (`confirmedWrite.ts`). Every
+question shows the saved type, not the type in the panel, which may come from discovery or the address.
+
+On the command line, every command that writes checks this, except the `data` commands, and so do the
+MCP tools that write. The `data` commands do not yet
 ([#1704](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1704)). A change that
 lowers an environment's protection always needs a confirmation that names the environment. This
 stops a script or an agent from lowering protection blindly: that refusal never prints a ready-made
@@ -92,4 +100,6 @@ deliberate act that shows in a script or log. It is not authentication.
 2. Update the method list in `ProtocolContractTests` and the entry in `daemonContract.json`.
 3. Decide whether the version goes up, using the rule above.
 4. If the method writes, send the environment the user chose and the safety settings with the request.
-   Don't rely on what the daemon has selected at that moment.
+   Don't rely on what the daemon has selected at that moment. In the daemon, run it in
+   `WithWriteTargetAsync`, and add it to `DaemonWriteConfirmationTests`, which fails for a method it
+   does not know. In the extension, use `sendWrite` or `askToWrite`.

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
 import type { ProfileInfo } from '../types.js';
+import type { WriteTarget } from '../utils/confirmedWrite.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import { profileSelector, sameProfile, selectorLabel, selects } from '../utils/profileSelector.js';
 
@@ -148,6 +149,27 @@ export abstract class WebviewPanelBase<
     protected captureEnvironment(): () => boolean {
         const epoch = this._environmentEpoch;
         return () => !this._disposed && epoch === this._environmentEpoch;
+    }
+
+    /** Where a write started now goes. Take it before asking the user, and send the write exactly there. */
+    protected writeTarget(): WriteTarget {
+        return {
+            environmentUrl: this.environmentUrl,
+            profileName: this.profileName,
+            environmentName: this.environmentDisplayName ?? this.environmentUrl,
+        };
+    }
+
+    /**
+     * Tells how a write ended when the panel has moved to another environment since: its page then shows other
+     * data, and a text on it would read as if it were about that. Returns whether it has moved.
+     */
+    protected movedFrom(target: WriteTarget, outcome: string, failed = false): boolean {
+        if (this.environmentUrl === target.environmentUrl && sameProfile(this.profileName, target.profileName)) return false;
+        const text = `${outcome} (environment: ${target.environmentName})`;
+        if (failed) void showErrorWithReport(text);
+        else void vscode.window.showInformationMessage(text);
+        return true;
     }
 
     /**

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { CancellationTokenSource } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
 import type { SyncStatisticsDto } from '../types.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
@@ -416,14 +417,19 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
 
     private async bindConnection(logicalName: string, connectionId: string | null): Promise<void> {
         const sameEnvironment = this.captureEnvironment();
-        const environment = this.environmentDisplayName ?? this.environmentUrl;
+        const target = this.writeTarget();
+        const environment = target.environmentName;
         try {
-            const result = await this.daemon.connectionReferencesBind(
-                logicalName,
-                connectionId,
-                this.environmentUrl,
-                this.profileName,
+            const result = await sendWrite(
+                target,
+                connectionId ? `Bind a connection to ${logicalName}?` : `Clear the connection of ${logicalName}?`,
+                connectionId ? 'Bind' : 'Clear',
+                confirm => this.daemon.connectionReferencesBind(logicalName, connectionId, target.environmentUrl, target.profileName, confirm),
             );
+            if (result === 'cancelled') {
+                if (sameEnvironment()) this.postMessage({ command: 'bindCancelled' });
+                return;
+            }
             const ref = result.reference;
             if (!sameEnvironment()) {
                 // The page shows another environment, which may have a reference with this name too.
@@ -458,7 +464,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                 },
             });
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (!sameEnvironment()) {
                 void showErrorWithReport(`Failed to bind a connection to ${logicalName} in ${environment}: ${msg}`);
                 return;

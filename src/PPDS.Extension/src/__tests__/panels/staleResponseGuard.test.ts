@@ -347,7 +347,7 @@ describe('per-item scopes', () => {
         await panel.handleMessage({ command: 'saveVariable', schemaName: 'ppds_secret', value: 'new-value' });
 
         expect(posted().filter((m: any) => m.command === 'editVariableDialog')).toEqual([]);
-        expect(environmentVariablesSet).toHaveBeenCalledWith('ppds_secret', 'new-value', ENV_B, 'p');
+        expect(environmentVariablesSet).toHaveBeenCalledWith('ppds_secret', 'new-value', ENV_B, 'p', undefined);
         expect(posted().some((m: any) => m.command === 'variableSaved')).toBe(true);
     });
 });

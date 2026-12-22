@@ -395,6 +395,7 @@ export type ConnectionReferencesPanelHostToWebview =
     /** How a sync of deployment settings ended. The text names its environment, which may not be the one the page shows. */
     | { command: 'syncEnded'; text: string }
     | { command: 'connectionsLoaded'; logicalName: string; connections: ConnectionPickerOptionDto[] }
+    | { command: 'bindCancelled' }
     | { command: 'connectionsLoadFailed'; logicalName: string; message: string }
     | { command: 'connectionBound'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'error'; message: string }
@@ -446,7 +447,9 @@ export type EnvironmentVariablesPanelHostToWebview =
     | { command: 'environmentVariablesLoaded'; variables: EnvironmentVariableViewDto[]; totalCount: number; filtersApplied: string[] }
     | { command: 'environmentVariableDetailLoaded'; detail: EnvironmentVariableDetailViewDto }
     | { command: 'editVariableDialog'; schemaName: string; displayName: string | null; type: string; currentValue: string | null }
-    | { command: 'variableSaved'; schemaName: string; success: boolean }
+    | { command: 'variableSaved'; schemaName: string }
+    /** The save failed or its outcome is unknown. The edit dialog stays open with the new value. */
+    | { command: 'variableNotSaved'; schemaName: string; message: string }
     | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[]; selectedSolutionId: string | null }
     | { command: 'deploymentSettingsExported'; filePath: string }
     /** How a sync of deployment settings ended. The text names its environment, which may not be the one the page shows. */

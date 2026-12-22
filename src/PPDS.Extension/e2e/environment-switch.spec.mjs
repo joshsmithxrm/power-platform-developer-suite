@@ -43,6 +43,7 @@ const ANSWERS = {
     pluginTracesGet: { trace },
     pluginTracesTraceLevel: { level: 'Exception', levelValue: 1 },
     pluginTracesDelete: { deletedCount: 1 },
+    pluginTracesSetTraceLevel: { success: true },
     connectionReferencesList: { references: [reference], totalCount: 1 },
     connectionReferencesGet: { reference },
     connectionReferencesBind: { reference },
@@ -167,6 +168,24 @@ test('Environment Variables closes the details and the edit form', async ({ page
     });
 });
 
+test('Environment Variables shows a failed save in the edit form and keeps the list', async ({ page }) => {
+    const panel = await open(page, 'EnvironmentVariablesPanel');
+    const answers = [{ success: false }, { success: true }];
+    panel.host.daemon = new Proxy(panel.host.daemon, { get: (daemon, method) => method === 'environmentVariablesSet'
+        ? async () => answers.shift() : daemon[method] });
+    await page.locator('.data-table-row').click();
+    await page.locator('#detail-edit-btn').click();
+    await page.locator('#edit-dialog input').fill('New value');
+    await page.locator('#edit-dialog-save').click();
+
+    await expect(page.locator('.edit-validation-error')).toHaveText('Failed to save old_variable: it was not found. It may have been deleted.');
+    await expect(page.locator('#edit-dialog input')).toHaveValue('New value');
+    await expect(page.locator('.data-table-row')).toHaveCount(1);
+
+    await page.locator('#edit-dialog-save').click();
+    await expect(page.locator('#edit-dialog')).toBeHidden();
+});
+
 test('Environment Variables keeps Sync ready when there is nothing to sync', async ({ page }) => {
     const panel = await open(page, 'EnvironmentVariablesPanel');
     await page.locator('#sync-btn').click();
@@ -210,7 +229,7 @@ test('Plugin Traces deletes and exports nothing of the previous environment', as
     expect(panel.calls.filter(call => call.method === 'pluginTracesDelete')).toEqual([]);
 });
 
-test('Plugin Traces does not set the trace level of the environment picked before the question was answered', async ({ page }) => {
+test('Plugin Traces sets the trace level where the question said, and says so after a switch', async ({ page }) => {
     const panel = await open(page, 'PluginTracesPanel');
     await expect(page.locator('#trace-level-indicator')).toHaveText('Exception');
     let answer;
@@ -218,9 +237,11 @@ test('Plugin Traces does not set the trace level of the environment picked befor
     const setting = panel.host.handleMessage({ command: 'setTraceLevel', level: 'All' });
     await panel.switchToC();
     answer('Set to All');
+    await panel.failTheLoad();
     await setting;
-    expect(panel.state.dialogs.at(-1).message).toContain('The trace level was not changed');
-    expect(panel.calls.filter(call => call.method === 'pluginTracesSetTraceLevel')).toEqual([]);
+    expect(panel.calls.filter(call => call.method === 'pluginTracesSetTraceLevel').map(call => call.args)).toEqual([['All', A, 'p', A]]);
+    expect(panel.state.dialogs.map(dialog => dialog.detail ?? dialog.message)).toEqual([
+        'Environment: Env A (no saved type)\nProfile: p', "Set the trace level to 'All' (environment: Env A)"]);
 });
 
 test('Metadata Browser drops the selected table', async ({ page }) => {
