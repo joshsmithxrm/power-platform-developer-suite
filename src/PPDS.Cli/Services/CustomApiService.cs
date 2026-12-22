@@ -556,15 +556,8 @@ public sealed class CustomApiService : ICustomApiService
         var entity = new Entity(entityName);
         entity[CustomAPIRequestParameter.Fields.CustomAPIId] =
             new EntityReference(CustomAPI.EntityLogicalName, apiId);
-        entity[CustomAPIRequestParameter.Fields.UniqueName] = parameter.UniqueName;
-        entity[CustomAPIRequestParameter.Fields.DisplayName] = parameter.DisplayName;
+        SetNames(entity, parameter.UniqueName, parameter.Name, parameter.DisplayName, parameter.Description);
         entity[CustomAPIRequestParameter.Fields.Type] = new OptionSetValue(MapParameterTypeToValue(parameter.Type));
-
-        if (!string.IsNullOrWhiteSpace(parameter.Name))
-            entity[CustomAPIRequestParameter.Fields.Name] = parameter.Name;
-
-        if (!string.IsNullOrWhiteSpace(parameter.Description))
-            entity[CustomAPIRequestParameter.Fields.Description] = parameter.Description;
 
         if (!string.IsNullOrWhiteSpace(parameter.LogicalEntityName))
             entity[CustomAPIRequestParameter.Fields.LogicalEntityName] = parameter.LogicalEntityName;
@@ -664,17 +657,24 @@ public sealed class CustomApiService : ICustomApiService
         return query;
     }
 
+    /// <summary>
+    /// Sets the texts Dataverse requires on a new Custom API, request parameter or response property; all three
+    /// tables use the same column names. The name and display name default to the unique name, the description to
+    /// the display name (GH #2285).
+    /// </summary>
+    private static void SetNames(Entity entity, string uniqueName, string? name, string? displayName, string? description)
+    {
+        displayName = string.IsNullOrWhiteSpace(displayName) ? uniqueName : displayName;
+        entity[CustomAPI.Fields.UniqueName] = uniqueName;
+        entity[CustomAPI.Fields.Name] = string.IsNullOrWhiteSpace(name) ? uniqueName : name;
+        entity[CustomAPI.Fields.DisplayName] = displayName;
+        entity[CustomAPI.Fields.Description] = string.IsNullOrWhiteSpace(description) ? displayName : description;
+    }
+
     private static Entity BuildApiCreateEntity(CustomApiRegistration registration)
     {
         var entity = new Entity(CustomAPI.EntityLogicalName);
-        entity[CustomAPI.Fields.UniqueName] = registration.UniqueName;
-        entity[CustomAPI.Fields.DisplayName] = registration.DisplayName;
-
-        if (!string.IsNullOrWhiteSpace(registration.Name))
-            entity[CustomAPI.Fields.Name] = registration.Name;
-
-        if (!string.IsNullOrWhiteSpace(registration.Description))
-            entity[CustomAPI.Fields.Description] = registration.Description;
+        SetNames(entity, registration.UniqueName, registration.Name, registration.DisplayName, registration.Description);
 
         entity[CustomAPI.Fields.PluginTypeId] = new EntityReference("plugintype", registration.PluginTypeId);
 

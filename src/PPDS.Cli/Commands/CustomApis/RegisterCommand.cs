@@ -41,7 +41,7 @@ public static class RegisterCommand
 
         var descriptionOption = new Option<string?>("--description")
         {
-            Description = "Optional description"
+            Description = "Description (defaults to the display name)"
         };
 
         var bindingTypeOption = new Option<string?>("--binding-type")
