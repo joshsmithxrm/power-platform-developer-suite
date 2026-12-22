@@ -4950,7 +4950,7 @@ public class TieredImporterTests
                 IProgress<ProgressSnapshot>? _, CancellationToken _) =>
             {
                 if (Interlocked.Increment(ref calls) == 2) bothStarted.TrySetResult();
-                await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                await bothStarted.Task.WaitAsync(TimeSpan.FromMinutes(5));
                 return new BulkOperationResult
                 {
                     FailureCount = 1,

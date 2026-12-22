@@ -91,6 +91,12 @@ internal static class PluginPackageTestFixture
         return nupkgPath;
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> SingleAssemblies = new();
+
+    /// <summary>A real, empty assembly of the given name, for tests whose upload is checked but never loaded.</summary>
+    internal static byte[] CreateAssembly(string name) => SingleAssemblies.GetOrAdd(name,
+        static key => Compile(new TestPackageAssembly(key, key + ".dll", "public class Marker { }"), new Dictionary<string, byte[]>()));
+
     private static byte[] Compile(
         TestPackageAssembly source,
         IReadOnlyDictionary<string, byte[]> compiledAssemblies)

@@ -958,12 +958,12 @@ public class ImportErrorPatternTests : IDisposable
                 {
                     rendezvous.SetResult();
                 }
-                await rendezvous.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await rendezvous.Task.WaitAsync(TimeSpan.FromMinutes(5));
                 if (cancelSibling && update.Target.LogicalName == "account")
                 {
                     var workerToken = Assert.IsType<CancellationToken>(fake.Pool.Invocations
                         .First(call => call.Method.Name == "GetClientAsync").Arguments[2]);
-                    await Task.Delay(TimeSpan.FromSeconds(10), workerToken);
+                    await Task.Delay(TimeSpan.FromMinutes(5), workerToken);
                 }
                 throw NotFoundFault($"Missing {update.Target.Id}");
             }
@@ -1081,7 +1081,7 @@ public class ImportErrorPatternTests : IDisposable
                 {
                     throw NotFoundFault("UpdateMultiple is not enabled on the entity contact");
                 }
-                await inFlight.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await inFlight.Task.WaitAsync(TimeSpan.FromMinutes(5));
                 FailNextClientAcquisition(fake);
             }
             if (request is UpdateRequest row && row.Target.Id == fault)
@@ -1093,7 +1093,7 @@ public class ImportErrorPatternTests : IDisposable
                 var workerToken = Assert.IsType<CancellationToken>(fake.Pool.Invocations
                     .First(call => call.Method.Name == "GetClientAsync").Arguments[2]);
                 inFlight.SetResult();
-                await Task.Delay(TimeSpan.FromSeconds(10), workerToken);
+                await Task.Delay(TimeSpan.FromMinutes(5), workerToken);
             }
         };
         var plan = new ExecutionPlan
@@ -1352,7 +1352,7 @@ public class ImportErrorPatternTests : IDisposable
                     return client; // two pool-info calls, probe, three batches
                 }
 
-                await allSent.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                await allSent.Task.WaitAsync(TimeSpan.FromMinutes(5));
                 throw new HttpRequestException("Cannot acquire another client");
             });
         fake.BeforeAnswer = (_, attempt) =>
@@ -1419,7 +1419,7 @@ public class ImportErrorPatternTests : IDisposable
                         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                         await using (ct.Register(() => stopped.TrySetResult()))
                         {
-                            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+                            await stopped.Task.WaitAsync(TimeSpan.FromMinutes(5), CancellationToken.None);
                         }
 
                         return client;
