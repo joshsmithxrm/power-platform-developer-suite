@@ -13,9 +13,8 @@ namespace PPDS.Auth.Profiles;
 /// <para>
 /// Windows uses DPAPI (CurrentUser scope). On non-Windows platforms there is
 /// no equivalent user-scoped data protection API available in-process, so
-/// this type refuses to persist values unless the caller has explicitly
-/// opted in to cleartext via the <see cref="AllowCleartextEnvVar"/> environment variable
-/// or by setting <see cref="AllowCleartext"/>. Callers that need secure
+/// this type refuses to persist values unless cleartext is explicitly
+/// allowed with the <see cref="AllowCleartextEnvVar"/> environment variable. Callers that need secure
 /// credential storage on macOS/Linux should use
 /// <see cref="NativeCredentialStore"/> (Keychain/libsecret) instead.
 /// </para>
@@ -33,10 +32,9 @@ public static class ProfileEncryption
     public const string AllowCleartextEnvVar = "PPDS_ALLOW_CLEARTEXT";
 
     /// <summary>
-    /// Process-wide override that, when set to true, allows cleartext
-    /// persistence on non-Windows platforms. Primarily used by tests.
+    /// Allows cleartext on non-Windows platforms for the whole process. Only tests set it.
     /// </summary>
-    public static bool AllowCleartext { get; set; }
+    internal static bool AllowCleartext { get; set; }
 
     /// <summary>
     /// Encrypts a string value using platform-specific encryption.
@@ -183,7 +181,7 @@ public static class ProfileEncryption
     }
 
     /// <summary>
-    /// Returns true when cleartext storage has been opted in (env var or API).
+    /// Returns true when cleartext storage has been allowed.
     /// </summary>
     internal static bool IsCleartextAllowed()
     {

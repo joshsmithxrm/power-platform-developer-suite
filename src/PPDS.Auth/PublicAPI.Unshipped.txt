@@ -80,3 +80,5 @@ static PPDS.Auth.Credentials.PowerPlatformTokenProvider.FromProfileAsync(PPDS.Au
 *REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnInsertThreshold.set -> void
 *REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnUpdateThreshold.get -> int?
 *REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnUpdateThreshold.set -> void
+*REMOVED*static PPDS.Auth.Profiles.ProfileEncryption.AllowCleartext.get -> bool
+*REMOVED*static PPDS.Auth.Profiles.ProfileEncryption.AllowCleartext.set -> void
