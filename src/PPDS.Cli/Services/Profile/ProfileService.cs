@@ -659,7 +659,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
         else
         {
             // For interactive auth, use global discovery
-            using var gds = new GlobalDiscoveryService(cloud, profile.TenantId, preferredAuthMethod: authMethod);
+            using var gds = new GlobalDiscoveryService(cloud, profile.TenantId, profile.HomeAccountId, authMethod);
             var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
 
             var resolved = ResolveDiscovered(environments, environment);

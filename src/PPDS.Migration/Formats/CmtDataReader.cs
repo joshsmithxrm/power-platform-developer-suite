@@ -159,7 +159,7 @@ namespace PPDS.Migration.Formats
             await dataStream.CopyToAsync(dataMemoryStream, cancellationToken).ConfigureAwait(false);
             dataMemoryStream.Position = 0;
 
-            var (entityData, relationshipData) = await ParseDataXmlAsync(dataMemoryStream, schema, progress, cancellationToken).ConfigureAwait(false);
+            var (entityData, relationshipData, exportedAt) = await ParseDataXmlAsync(dataMemoryStream, schema, progress, cancellationToken).ConfigureAwait(false);
 
             // Read file column data from files/ directory in ZIP
             var fileData = await ReadFileDataFromArchiveAsync(archive, entityData, cancellationToken).ConfigureAwait(false);
@@ -179,11 +179,27 @@ namespace PPDS.Migration.Formats
                 EntityData = entityData,
                 RelationshipData = relationshipData,
                 FileData = fileData,
-                ExportedAt = DateTime.UtcNow
+                ExportedAt = exportedAt
             };
         }
 
-        private async Task<(IReadOnlyDictionary<string, IReadOnlyList<Entity>>, IReadOnlyDictionary<string, IReadOnlyList<ManyToManyRelationshipData>>)> ParseDataXmlAsync(
+        /// <summary>
+        /// The time of the export, or <c>default</c> when the archive has none that can be read. Only an import that
+        /// shifts dates needs it, and refuses to start without it.
+        /// </summary>
+        private static DateTime ParseExportTime(string? value)
+        {
+            try
+            {
+                return string.IsNullOrEmpty(value) ? default : CmtValueFormat.ParseDateTime(value!);
+            }
+            catch (FormatException)
+            {
+                return default;
+            }
+        }
+
+        private async Task<(IReadOnlyDictionary<string, IReadOnlyList<Entity>>, IReadOnlyDictionary<string, IReadOnlyList<ManyToManyRelationshipData>>, DateTime)> ParseDataXmlAsync(
             Stream stream,
             MigrationSchema schema,
             IProgressReporter progress,
@@ -265,7 +281,7 @@ namespace PPDS.Migration.Formats
                 }
             }
 
-            return (entityResult, relationshipResult);
+            return (entityResult, relationshipResult, ParseExportTime(entitiesElement.Attribute("timestamp")?.Value ?? root.Attribute("timestamp")?.Value));
         }
 
         private List<ManyToManyRelationshipData> ParseM2MRelationships(XElement element, string sourceEntityName)

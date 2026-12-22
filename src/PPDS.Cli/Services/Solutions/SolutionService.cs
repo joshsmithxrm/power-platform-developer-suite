@@ -442,8 +442,8 @@ public class SolutionService : ISolutionService
     /// <inheritdoc />
     public async Task<Guid> ImportAsync(
         byte[] solutionZip,
-        bool overwrite = true,
-        bool publishWorkflows = true,
+        bool overwrite = false,
+        bool publishWorkflows = false,
         CancellationToken cancellationToken = default)
     {
         _guard.EnsureCanMutate("solutions.import");

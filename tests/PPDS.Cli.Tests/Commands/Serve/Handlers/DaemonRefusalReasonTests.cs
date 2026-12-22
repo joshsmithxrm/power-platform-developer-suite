@@ -2,11 +2,13 @@ using System.ServiceModel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using PPDS.Auth.Credentials;
 using PPDS.Auth.DependencyInjection;
 using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Metadata.Authoring;
+using PPDS.Cli.Tests.Infrastructure.Safety.Fakes;
 using PPDS.Dataverse.Metadata.Authoring;
 using Xunit;
 
@@ -21,10 +23,10 @@ public class DaemonRefusalReasonTests
 {
     private const string Id = "7d1a2b3c-0000-4000-8000-00000000abcd";
 
-    private static async Task<RpcException> Refuse(Exception ex)
+    private static async Task<RpcException> Refuse(Exception ex, FakeLogger<RpcMethodHandler>? log = null)
     {
         await using var auth = new ServiceCollection().AddAuthServices().BuildServiceProvider();
-        using var handler = new RpcMethodHandler(Mock.Of<IDaemonConnectionPoolManager>(), auth);
+        using var handler = new RpcMethodHandler(Mock.Of<IDaemonConnectionPoolManager>(), auth, log);
         var thrown = await Assert.ThrowsAsync<RpcException>(() => handler.SafeExecuteAsync<int>("metadata/createTable", () => throw ex));
         Assert.Equal(thrown.Message, Assert.IsType<RpcErrorData>(thrown.ErrorData).Message);
         return thrown;
@@ -40,6 +42,40 @@ public class DaemonRefusalReasonTests
 
         Assert.Equal(ErrorCodes.External.DataverseRefused, thrown.StructuredErrorCode);
         Assert.Equal("Dataverse refused the request: The schema name new_thing for type Entity is not unique.", thrown.Message);
+    }
+
+    /// <summary>#2155: the user must read that another account signed in, not "Internal error".</summary>
+    [Theory]
+    [InlineData(ErrorCodes.Auth.WrongAccount)]
+    [InlineData(ErrorCodes.Auth.InteractiveSignInBlocked)]
+    [InlineData(ErrorCodes.Auth.TokenCacheUnavailable)]
+    public async Task ASignInThatPpdsRefused_SaysWhy(string code)
+    {
+        var refusal = new AuthenticationException("What to do.", code);
+
+        foreach (var failure in new Exception[]
+        {
+            refusal, new InvalidOperationException("C:\\private\\path", refusal),
+            new PpdsException(ErrorCodes.Operation.Internal, "The list could not be read.", refusal)
+        })
+        {
+            var thrown = await Refuse(failure);
+            Assert.Equal((code, "What to do."), (thrown.StructuredErrorCode, thrown.Message));
+        }
+    }
+
+    /// <summary>The user reads both names. The log keeps what happened, without them.</summary>
+    [Fact]
+    public async Task TheLog_DoesNotNameTheUsersOfAWrongAccount()
+    {
+        var log = new FakeLogger<RpcMethodHandler>();
+        var refusal = new AuthenticationException("You signed in as 'a@example.test', but the profile is for 'b@example.test'.", ErrorCodes.Auth.WrongAccount);
+
+        await Refuse(new PpdsException(ErrorCodes.Operation.Internal, "It is saved but not published.", refusal), log);
+
+        var entry = Assert.Single(log.Entries, e => e.Message.Contains(ErrorCodes.Auth.WrongAccount));
+        Assert.Contains("It is saved but not published.", entry.Message);
+        Assert.DoesNotContain("example.test", entry.Message + entry.Exception);
     }
 
     // As Dataverse answered in a live run.

@@ -406,7 +406,7 @@ public static class AuthCommandGroup
                         try
                         {
                             using var gds = new GlobalDiscoveryService(options.Cloud, options.Tenant,
-                                preferredAuthMethod: authMethod);
+                                profile.HomeAccountId, authMethod);
                             var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
 
                             DiscoveredEnvironment? resolved;

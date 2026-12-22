@@ -184,6 +184,8 @@ namespace PPDS.Migration.Import
                     throw new ImportRefusedException("MissingSchema", $"No schema for planned table '{name}'.");
             }
 
+            var dateShift = DateShiftPlan.Resolve(data, DateTime.UtcNow);
+
             if (options.ImpersonateOwners && options.UserMappings == null)
             {
                 throw new InvalidOperationException(
@@ -230,6 +232,7 @@ namespace PPDS.Migration.Import
                 OutputManager = options.OutputManager,
                 Warnings = warnings,
                 WrittenRecords = new WrittenRecordSet(),
+                DateShift = dateShift,
                 ObserverFailures = observers,
                 RelationshipOutcomes = relationshipOutcomes,
                 DeferredOutcomes = deferredOutcomes
@@ -1534,11 +1537,6 @@ namespace PPDS.Migration.Import
 
             _logger?.LogDebug("Importing {Count} records for {Entity}", records.Count, entityName);
 
-            // Compute elapsed time for date shifting
-            var elapsed = context.Data.ExportedAt != default
-                ? DateTime.UtcNow - context.Data.ExportedAt
-                : TimeSpan.Zero;
-
             // Look up field schemas for date mode
             var entitySchema = context.Data.Schema.Entities
                 .FirstOrDefault(e => e.LogicalName.Equals(entityName, StringComparison.OrdinalIgnoreCase));
@@ -1625,13 +1623,13 @@ namespace PPDS.Migration.Import
                 }
 
                 // Step 5: Apply date shifting for non-absolute DateMode fields
-                if (elapsed != TimeSpan.Zero && dateFieldModes.Count > 0)
+                if (context.DateShift != TimeSpan.Zero && dateFieldModes.Count > 0)
                 {
                     foreach (var (fieldName, mode) in dateFieldModes)
                     {
                         if (transformed.Contains(fieldName) && transformed[fieldName] is DateTime dtValue)
                         {
-                            var shifted = DateShifter.Shift(dtValue, mode, elapsed);
+                            var shifted = DateShifter.Shift(dtValue, mode, context.DateShift);
                             if (shifted.HasValue)
                             {
                                 transformed[fieldName] = shifted.Value;
