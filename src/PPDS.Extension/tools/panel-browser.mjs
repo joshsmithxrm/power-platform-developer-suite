@@ -1,6 +1,6 @@
 /**
  * Opens a real PPDS panel in a browser with no window: the real page, the real panel code and the real daemon,
- * without VS Code. See docs/runbooks/verification.md#extension.
+ * without VS Code. See docs/maintainers/runbooks/verification.md#extension.
  */
 import { execFile } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';

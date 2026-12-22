@@ -1,6 +1,6 @@
 # Release Runbook
 
-How to release PPDS. [docs/RELEASE.md](../RELEASE.md) explains what each tag publishes, what the workflows check and which
+How to release PPDS. [docs/maintainers/RELEASE.md](../RELEASE.md) explains what each tag publishes, what the workflows check and which
 credentials they use.
 
 A release is one tag, `v2.0.0`, for the CLI, the MCP server and the two libraries, and one tag, `Extension-v2.0.0`, for the
@@ -9,7 +9,7 @@ extension on the same commit. PPDS.Plugins has its own tag and is released only 
 ## Who does what
 
 **The maintainer creates and pushes every tag and makes every publication**
-([VERSIONING.md](../VERSIONING.md#9-decisions-in-documents), rule 9.2). That includes GitHub releases, re-runs of a
+([VERSIONING.md](../../VERSIONING.md#9-decisions-in-documents), rule 9.2). That includes GitHub releases, re-runs of a
 publishing workflow, and hiding or deprecating a package. Whoever prepares the release, a person or an agent, checks the
 contents, hands over one command at a time, and verifies its result with read-only checks before the next one.
 
@@ -18,7 +18,7 @@ contents, hands over one command at a time, and verifies its result with read-on
 1. The GitHub environment `release` accepts the tags of this release: `v*`, `Extension-v*` and `Plugins-v*`. A tag that it
    does not accept is refused before anything is uploaded.
 2. Every pull request that belongs in the release is merged, and the checks on `main` are green.
-3. Choose the versions with [VERSIONING.md](../VERSIONING.md). The CLI, the MCP server, PPDS.Dataverse and PPDS.Migration
+3. Choose the versions with [VERSIONING.md](../../VERSIONING.md). The CLI, the MCP server, PPDS.Dataverse and PPDS.Migration
    get the same number, also when only one of them changed. Nothing computes it, so look for breaking changes since the last
    release. If one of them changed any of the four, the number is a new major:
 

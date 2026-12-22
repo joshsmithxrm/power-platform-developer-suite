@@ -84,7 +84,7 @@ def test_no_legacy_noun_commands():
     all_violations = []
 
     files = set(collect_files())
-    for example in ("docs/runbooks/verification.md", "docs/SAFE-SHAKEDOWN.md",
+    for example in ("docs/maintainers/runbooks/verification.md", "docs/maintainers/SAFE-SHAKEDOWN.md",
                     "src/PPDS.Extension/tools/panel-browser.mjs",
                     "CONTRIBUTING.md"):
         assert REPO_ROOT / example in files, f"Missing scan input: {example}"

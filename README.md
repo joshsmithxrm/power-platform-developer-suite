@@ -37,7 +37,7 @@ ppds auth create --environment https://yourorg.crm.dynamics.com
 ppds query sql "SELECT TOP 1 name, accountid FROM account" --environment https://yourorg.crm.dynamics.com
 ```
 
-A successful read returns up to one account visible to your identity. In VS Code you can run the same SQL in a PPDS notebook using the bundled daemon. [Authentication guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/authentication) · [CLI installation and runtime support](docs/RELEASE.md#distributed-native-runtime)
+A successful read returns up to one account visible to your identity. In VS Code you can run the same SQL in a PPDS notebook using the bundled daemon. [Authentication guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/authentication) · [CLI installation and runtime support](docs/maintainers/RELEASE.md#distributed-native-runtime)
 
 ## NuGet libraries
 

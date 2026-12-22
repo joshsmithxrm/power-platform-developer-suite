@@ -46,7 +46,7 @@ the candidate before release. Static checks alone cannot establish this.
    old section targets and redirects. For 2.0 verify reference against the
    published binaries before deploying. The revised docs workflow only produces
    preview artifacts. Hold unified tags until product publication is approved.
-   See the [runbook](runbooks/docs-release.md).
+   See the [runbook](maintainers/runbooks/docs-release.md).
 3. For Skills, refresh captures and generated tables against published CLI
    and MCP versions. Verify a fresh install and upgrade from the previous
    marketplace and clone layouts to the product distribution. Document any

@@ -14,7 +14,7 @@ The test filter excludes the Integration category.
 
 Changes to .NET or extension inputs run extension checks. Extension inputs also run end-to-end
 tests on stable VS Code. Python tests run on every change. Dependency review must pass on every pull request. The changelog check and
-TypeScript CodeQL run separately. See the [operating rules](../docs/MERGE-POLICY.md).
+TypeScript CodeQL run separately. See the [operating rules](MERGE-POLICY.md).
 
 ## Full verification
 
@@ -30,7 +30,7 @@ workflows check this first.
 ## Live proof
 
 A change that affects what PPDS reads from or writes to Dataverse is tested against a real development environment
-before it merges ([operating rules](../docs/MERGE-POLICY.md#every-change)). A mock or a skipped test is not live proof.
+before it merges ([operating rules](MERGE-POLICY.md#every-change)). A mock or a skipped test is not live proof.
 Record the commit, operation, expected and actual results, independent check and anything left behind on the pull request.
 
 - **P5. Target.** Use the development environment the maintainer has set aside for testing. Any other target needs the
@@ -44,4 +44,4 @@ Record the commit, operation, expected and actual results, independent check and
 Review an outside contributor's code before running it. Never give code that has not been reviewed any credentials.
 Check writes with a separate SDK read-back, and reads against data whose content you know independently.
 Keep secrets, environment addresses, private identities and personal paths out of public evidence.
-See the [live test design guide](../docs/runbooks/verification.md#live-test-design).
+See the [live test design guide](runbooks/verification.md#live-test-design).

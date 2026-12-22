@@ -1,4 +1,4 @@
-"""The committed PPDS.Plugins key is the one that names the published library (docs/RELEASE.md, "Strong-Name Keys")."""
+"""The committed PPDS.Plugins key is the one that names the published library (docs/maintainers/RELEASE.md, "Strong-Name Keys")."""
 from pathlib import Path
 import struct
 import subprocess

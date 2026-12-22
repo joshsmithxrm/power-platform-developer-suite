@@ -94,7 +94,7 @@ def test_the_settings_hold_only_permissions():
     """No hooks, no `safety` block, nothing else: a contributor's session runs
     no project script before a tool call. PPDS refuses Dataverse writes during
     a shakedown itself (#2303), and the PPDS.Plugins key is public on purpose
-    (docs/RELEASE.md, "Strong-Name Keys")."""
+    (docs/maintainers/RELEASE.md, "Strong-Name Keys")."""
     assert set(_settings()) == {"permissions"}
     assert set(_settings()["permissions"]) == {"allow", "deny", "ask"}
 

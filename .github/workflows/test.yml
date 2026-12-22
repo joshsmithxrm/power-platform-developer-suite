@@ -34,7 +34,6 @@ jobs:
             code:
               - '**'
               - '!docs/**'
-              - '!specs/**'
               - '!website/**'
               - '!skills/**'
               - '!.claude/**'

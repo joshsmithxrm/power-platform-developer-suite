@@ -1,9 +1,9 @@
 # Verify a running PPDS surface
 
 Use this optional guide to reproduce behaviour on a specific build. For a
-small contribution, start with the [offline test matrix](../../CONTRIBUTING.md#build-and-test)
+small contribution, start with the [offline test matrix](../../../CONTRIBUTING.md#build-and-test)
 and report any gaps. Maintainers remain responsible for
-[live proof](../../specs/test-gates.md#live-proof) before a change merges.
+[live proof](../test-gates.md#live-proof) before a change merges.
 
 | Change | Check |
 |---|---|
@@ -22,7 +22,7 @@ sandbox if necessary. A blank configuration alone does not isolate OS
 credential stores. Keep screenshots and logs private. Choose a fresh,
 absolute `TEMP` directory outside the checkout for exported evidence.
 
-Use the [.NET and Node prerequisites](../../CONTRIBUTING.md#prerequisites).
+Use the [.NET and Node prerequisites](../../../CONTRIBUTING.md#prerequisites).
 For offline checks, prevent external access and use prepared SDKs and
 dependencies. Restore, builds, the extension host and browser installation
 can require downloads. Stop if a prerequisite is missing. For connected
@@ -83,7 +83,7 @@ Use the same build with an unknown command, missing arguments and no
 profile. For supported commands test plain and `--output-format json`.
 Parse stdout separately and check diagnostics and progress on stderr.
 Record each process exit status before piping or running the next command.
-[ExitCodes.cs](../../src/PPDS.Cli/Infrastructure/Errors/ExitCodes.cs)
+[ExitCodes.cs](../../../src/PPDS.Cli/Infrastructure/Errors/ExitCodes.cs)
 defines 0 success, 1 partial success, 2 failure, 3 invalid arguments,
 4 connection, 5 authentication, 6 missing resource, 7 mapping required,
 8 validation, 9 forbidden, 10 precondition failed, 11 confirmation required
@@ -96,7 +96,7 @@ There are two ways to check a panel. Neither opens a window on your desktop.
 | Way | Use it for |
 |---|---|
 | Windowless panel check: `src/PPDS.Extension/tools/panel-browser.mjs` | A panel's layout, controls, messages and results, against a live environment |
-| [VS Code end-to-end tests](../../src/PPDS.Extension/e2e/README.md), which GitHub runs on a virtual screen | Activation, the command palette, notebooks and the write confirmation |
+| [VS Code end-to-end tests](../../../src/PPDS.Extension/e2e/README.md), which GitHub runs on a virtual screen | Activation, the command palette, notebooks and the write confirmation |
 
 The windowless check opens the real panel page in a headless browser, connected
 to the real panel code and the real daemon. A small stand-in replaces VS Code.
@@ -191,7 +191,7 @@ read-only session returns `Environment.ReadOnly` and ends with
 “Writes are refused unless the server is started with --allow-writes.”
 
 Test the protocol with an actual client.
-[FormsProtocolTests](../../tests/PPDS.Mcp.Tests/Tools/FormsProtocolTests.cs)
+[FormsProtocolTests](../../../tests/PPDS.Mcp.Tests/Tools/FormsProtocolTests.cs)
 uses `McpClientFactory` and `StreamClientTransport` with isolated services.
 Complete `initialize` and the `notifications/initialized` notification before
 `tools/list` or `tools/call`. Check argument
@@ -227,7 +227,7 @@ full applicable CI suite and check the selected jobs.
 ## Live test design
 
 Use this section to plan live Dataverse tests for
-[live proof](../../specs/test-gates.md#live-proof). It grants
+[live proof](../test-gates.md#live-proof). It grants
 no permission. The live proof requirements and the
 [decision and safety rules](../MERGE-POLICY.md#every-change) stay in
 force. [Phase 0](../SAFE-SHAKEDOWN.md#phase-0) applies to read-only shakedowns

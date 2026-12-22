@@ -4,7 +4,7 @@ A shakedown is an optional, read-only exercise of PPDS against an authorized
 Dataverse test environment. It can expose wrong-target, parity and interaction
 defects. Ordinary offline contributors need no credentials, assistant or
 live target. Required maintainer proof remains governed by
-[the test gates](../specs/test-gates.md#live-proof).
+[the test gates](test-gates.md#live-proof).
 
 ## Phase 0
 
@@ -99,7 +99,7 @@ Use [surface verification](runbooks/verification.md) to compare affected
 commands, screens, panels and tools with their documentation. Check
 successful reads and safe errors, navigation, sorting, filtering, counts
 and parity. Check registrations, reachability, logging, pool use and
-shared Application Services against [the rules in AGENTS.md](../AGENTS.md#rules-the-code-will-not-tell-you).
+shared Application Services against [the rules in AGENTS.md](../../AGENTS.md#rules-the-code-will-not-tell-you).
 PPDS refuses every CLI command that writes to Dataverse, and the same
 writes when they come through the daemon, the extension or the MCP server.
 See [what the check does not cover](#what-the-check-does-not-cover) before
@@ -122,7 +122,7 @@ relying on any path.
   parent process or restore only variables this run set. Verify cleanup
   independently. No write permission follows from disarming.
 - A write test requires separate authority, fixture ownership, independent
-  read-back and cleanup under [live proof requirements](../specs/test-gates.md#live-proof).
+  read-back and cleanup under [live proof requirements](test-gates.md#live-proof).
   Never fold it into a read-only exercise.
 
 ## What the check does not cover

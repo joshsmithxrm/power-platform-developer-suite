@@ -170,7 +170,7 @@ def test_publishing_uses_no_stored_secret_and_public_verification_is_retained(wo
 
 
 def test_runbook_explains_identity_and_activation_boundary():
-    text = ' '.join((ROOT / 'docs/RELEASE.md').read_text(encoding='utf-8').split())
+    text = ' '.join((ROOT / 'docs/maintainers/RELEASE.md').read_text(encoding='utf-8').split())
     for phrase in ('NUGET_PUBLISH_USER', 'individual policy creator', 'joshsmithxrm',
                    'covers only the packages its owner owns', 'token exchange', 'final publication approval'):
         assert phrase in text

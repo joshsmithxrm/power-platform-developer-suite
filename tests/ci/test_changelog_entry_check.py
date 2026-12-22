@@ -192,7 +192,7 @@ class TestScope:
 
     def test_changes_outside_src_are_not_checked(self):
         result = run([FileChange(path="scripts/ci/check_changelog_entry.py"),
-                      FileChange(path="docs/RELEASE.md")], body="")
+                      FileChange(path="docs/maintainers/RELEASE.md")], body="")
         assert result.passed
 
     def test_internal_label_skips_the_check(self):
@@ -460,7 +460,7 @@ class TestBreakingStatement:
         assert run([CODE, entry], labels=["breaking-change"], body=BREAKING_BODY).passed
 
     def test_breaking_label_outside_src_still_needs_a_statement(self):
-        result = run([FileChange(path="docs/RELEASE.md")], labels=["breaking-change"], body="")
+        result = run([FileChange(path="docs/maintainers/RELEASE.md")], labels=["breaking-change"], body="")
         assert "no breaking statement" in result.failures[0]
 
 
@@ -664,11 +664,11 @@ class TestWorkflow:
 
 class TestRunbook:
     def test_runbook_searches_for_breaking_changes_before_choosing_the_version(self):
-        text = (REPO_ROOT / "docs" / "runbooks" / "release.md").read_text(encoding="utf-8")
+        text = (REPO_ROOT / "docs" / "maintainers" / "runbooks" / "release.md").read_text(encoding="utf-8")
         assert "gh pr list --state merged --base main --label breaking-change" in text
 
     def test_runbook_opens_the_next_version_section(self):
-        text = (REPO_ROOT / "docs" / "runbooks" / "release.md").read_text(encoding="utf-8")
+        text = (REPO_ROOT / "docs" / "maintainers" / "runbooks" / "release.md").read_text(encoding="utf-8")
         assert "Open the next version" in text
         assert "`## [X.Y.Z] - Unreleased`" in text
 

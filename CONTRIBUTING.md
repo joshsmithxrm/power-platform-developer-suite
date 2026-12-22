@@ -78,10 +78,10 @@ configuration so a test cannot change the user's real settings.
 
 ### Checking a running surface
 
-The [verification guide](docs/runbooks/verification.md) covers the CLI,
+The [verification guide](docs/maintainers/runbooks/verification.md) covers the CLI,
 extension and MCP server. The tools can use your active profile.
 Use the isolated offline setup and leave connected checks to an authorized
-maintainer. See [Phase 0](docs/SAFE-SHAKEDOWN.md#phase-0) before any live read.
+maintainer. See [Phase 0](docs/maintainers/SAFE-SHAKEDOWN.md#phase-0) before any live read.
 
 ### Live and integration tests
 
@@ -94,7 +94,7 @@ environment, and no workflow runs them. Run them when you change the daemon.
 A change that affects what PPDS reads from or writes to Dataverse is tested
 against a real development environment before it merges. If you have one, say
 what you ran and what you saw. If you don't, say so and a maintainer will
-[run it](specs/test-gates.md#live-proof) after reviewing your code. Never share
+[run it](docs/maintainers/test-gates.md#live-proof) after reviewing your code. Never share
 credentials.
 
 ## Writing tests
@@ -127,7 +127,7 @@ focused, follow the patterns in the surrounding code, and add or update tests.
 
 Whatever tools you use, you are responsible for understanding the change, having
 the right to contribute it and reporting what you actually verified. Maintainers
-follow the [contributor lifecycle](docs/CONTRIBUTOR-LIFECYCLE.md) so that your
+follow the [contributor lifecycle](docs/maintainers/CONTRIBUTOR-LIFECYCLE.md) so that your
 work lands with your credit.
 
 ### Changes that cross surfaces
@@ -193,7 +193,7 @@ GitHub requires `build-status`, `test-status` and resolved conversations on
 `main`. The workflows select suites based on the change. Check
 which jobs ran. A passing aggregate alone cannot show that a particular test ran.
 
-The [operating rules](docs/MERGE-POLICY.md) cover the rest. The maintainer decides on outside contributions.
+The [operating rules](docs/maintainers/MERGE-POLICY.md) cover the rest. The maintainer decides on outside contributions.
 
 ### Process
 
@@ -217,10 +217,10 @@ The [operating rules](docs/MERGE-POLICY.md) cover the rest. The maintainer decid
    `breaking-change` if you cannot. A maintainer can use `internal` only for
    changes with no user-visible effect, never alongside `breaking-change`.
 4. Respond to review comments and check CI after revisions. Maintainers
-   [verify and squash](docs/MERGE-POLICY.md#every-change) the final
+   [verify and squash](docs/maintainers/MERGE-POLICY.md#every-change) the final
    change.
 
-Workflow changes must follow the [Actions token permission policy](docs/CI-PERMISSIONS.md).
+Workflow changes must follow the [Actions token permission policy](docs/maintainers/CI-PERMISSIONS.md).
 Never commit secrets (`.env` files, credentials, certificates or key files).
 
 ## Code standards

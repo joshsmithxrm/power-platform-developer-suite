@@ -50,7 +50,7 @@ Test code is excluded from analysis:
 ## Reviewing results
 
 Use the [code standards](../CONTRIBUTING.md#code-standards) and the
-[operating rules](../docs/MERGE-POLICY.md).
+[operating rules](../docs/maintainers/MERGE-POLICY.md).
 Investigate security findings even when a status is advisory. Automated
 comments do not replace independent review.
 

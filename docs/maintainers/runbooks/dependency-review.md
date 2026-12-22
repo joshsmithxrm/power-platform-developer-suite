@@ -1,7 +1,7 @@
 # Reviewing dependency updates
 
 Use the [merge policy](../MERGE-POLICY.md) to decide which checks and approvals a change needs.
-The [classifier](../../scripts/dependabot/classify.py) suggests a group and explains why.
+The [classifier](../../../scripts/dependabot/classify.py) suggests a group and explains why.
 It cannot approve a change. If the proposed group conflicts with the policy, retain the stricter
 checks and hold the proposal for maintainer review. Record the discrepancy.
 Keep the policy unchanged during triage.
@@ -48,7 +48,7 @@ release notes and actual versions against the classification. If any member, ver
 breaking change or impact is uncertain, use Group C and hold for maintainer review. A grouped update inherits
 its most restrictive requirement. For a group containing any minor update,
 require at least Group B checks even if all members are tooling or test packages
-and the classifier suggests A. Any major member requires Group C. Check the [auth-critical list](../../scripts/dependabot/classify.py)
+and the classifier suggests A. Any major member requires Group C. Check the [auth-critical list](../../../scripts/dependabot/classify.py)
 and every protected path even when the classifier reports a routine update.
 
 | Group | Verification and decision |
@@ -80,7 +80,7 @@ and obtain the required decision before proceeding.
 A failed check or conflict stops that proposal. Do not retry during triage. Handle any
 separately authorized recovery under the merge policy outside triage.
 A new head, including an automatic rebase, needs fresh review and checks. Wait for code scanning,
-resolve every review thread and [check the pull request's alerts](../../.github/CODE_SCANNING.md#codeql-configuration).
+resolve every review thread and [check the pull request's alerts](../../../.github/CODE_SCANNING.md#codeql-configuration).
 The CodeQL check is neutral on pull requests and does not show them. Use the approved
 squash procedure with the reviewed head pinned. Do not enable auto-merge for this procedure.
 

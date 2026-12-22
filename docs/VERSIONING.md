@@ -107,7 +107,7 @@ The rules above are the policy. The checks below are not built yet; until one is
 
 | Rule | Not built yet | Issue |
 |---|---|---|
-| 3.1 to 3.3 | The Changelog Check reads the "Breaking" statement and the `breaking-change` label, but no check compares the label with the version of a release; the [runbook](runbooks/release.md#1-prepare) has the search for it. The Changelog Check is not a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
+| 3.1 to 3.3 | The Changelog Check reads the "Breaking" statement and the `breaking-change` label, but no check compares the label with the version of a release; the [runbook](maintainers/runbooks/release.md#1-prepare) has the search for it. The Changelog Check is not a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
 | 3.6 | The values of the exit codes are pinned by a test; the table of the codes each command returns, and the test that checks it, are not built | [#1672](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1672) |
 | 3.7 | The frozen example files catch a change only to the values they contain, and no check compares the registration or mapping schema with the schema of the previous CLI release or refuses an edit to a frozen file | None yet |
 | 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |

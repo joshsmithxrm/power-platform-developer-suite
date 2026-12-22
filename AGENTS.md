@@ -60,8 +60,8 @@ PPDS015 and PPDS016 (CLI and MCP descriptions) do fail the build, and so does pu
 ## Further reading
 
 - [Contributing](CONTRIBUTING.md): setup, writing tests, errors and exit codes, pull requests
-- [Design notes](docs/design): why pooling, sign-in, data migration, metadata changes and the daemon protocol work the way they do
+- [Design notes](docs/design): why pooling, sign-in, data migration, metadata changes, plug-in registration files and the daemon protocol work the way they do
 - [Extension development](src/PPDS.Extension/DEVELOPMENT.md)
 - [Brand assets and product language](docs/BRAND.md)
-- [Operating rules](docs/MERGE-POLICY.md)
+- [Operating rules](docs/maintainers/MERGE-POLICY.md)
 - [Reporting security issues](SECURITY.md)

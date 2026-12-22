@@ -1,4 +1,4 @@
-"""The release runbook says what the maintainer has to know before pushing a tag (docs/runbooks/release.md)."""
+"""The release runbook says what the maintainer has to know before pushing a tag (docs/maintainers/runbooks/release.md)."""
 from __future__ import annotations
 
 import re
@@ -12,8 +12,8 @@ import yaml
 from scripts.ci.verify_nuget_handoff import RELEASES
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNBOOK = (ROOT / "docs/runbooks/release.md").read_text(encoding="utf-8")
-REFERENCE = (ROOT / "docs/RELEASE.md").read_text(encoding="utf-8")
+RUNBOOK = (ROOT / "docs/maintainers/runbooks/release.md").read_text(encoding="utf-8")
+REFERENCE = (ROOT / "docs/maintainers/RELEASE.md").read_text(encoding="utf-8")
 
 
 def tag_block() -> str:
