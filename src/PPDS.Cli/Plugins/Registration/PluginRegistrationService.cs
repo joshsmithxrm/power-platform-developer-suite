@@ -1840,6 +1840,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 ? new EntityReference(SystemUser.EntityLogicalName, impersonatingUserId.Value) : null;
 
         var mutations = new PluginMutationJournal();
+        Guid? newSecureConfigId = null;
         try
         {
             Guid stepId;
@@ -1867,8 +1868,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                         // Create new secure config entity and link to step
                         var secureConfigEntity = new Entity(SecureConfigEntityName);
                         secureConfigEntity["secureconfig"] = stepConfig.SecureConfiguration;
-                        var newSecureConfigId = await mutations.RunAsync(SecureConfigEntityName, "create", "secureConfiguration", null, () => CreateAsync(secureConfigEntity, client, cancellationToken), cancellationToken);
-                        entity.SdkMessageProcessingStepSecureConfigId = new EntityReference(SecureConfigEntityName, newSecureConfigId);
+                        newSecureConfigId = await mutations.RunAsync(SecureConfigEntityName, "create", "secureConfiguration", null, () => CreateAsync(secureConfigEntity, client, cancellationToken), cancellationToken);
+                        entity.SdkMessageProcessingStepSecureConfigId = new EntityReference(SecureConfigEntityName, newSecureConfigId.Value);
                     }
                 }
 
@@ -1897,8 +1898,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 {
                     var secureConfigEntity = new Entity(SecureConfigEntityName);
                     secureConfigEntity["secureconfig"] = stepConfig.SecureConfiguration;
-                    var secureConfigId = await mutations.RunAsync(SecureConfigEntityName, "create", "secureConfiguration", null, () => CreateAsync(secureConfigEntity, client, cancellationToken), cancellationToken);
-                    entity.SdkMessageProcessingStepSecureConfigId = new EntityReference(SecureConfigEntityName, secureConfigId);
+                    newSecureConfigId = await mutations.RunAsync(SecureConfigEntityName, "create", "secureConfiguration", null, () => CreateAsync(secureConfigEntity, client, cancellationToken), cancellationToken);
+                    entity.SdkMessageProcessingStepSecureConfigId = new EntityReference(SecureConfigEntityName, newSecureConfigId.Value);
                 }
 
                 stepId = await CreateStepAsync(entity, solutionName, client, cancellationToken, mutations);
@@ -1914,6 +1915,22 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         }
         catch (Exception ex)
         {
+            // Dataverse refused the step, so nothing uses the secure configuration just created for it, and nobody
+            // would find the secret there. After any other failure the step may exist and use it.
+            if (newSecureConfigId is { } unused && DataverseRefusal.Find(ex) is not null
+                && !mutations.Outcomes.Any(o => o.Phase == "row" && o.Outcome == "acknowledged"))
+            {
+                try
+                {
+                    await mutations.RunAsync(SecureConfigEntityName, "delete", "secureConfiguration", unused,
+                        () => DeleteAsync(SecureConfigEntityName, unused, client, cancellationToken), cancellationToken);
+                }
+                catch (Exception cleanup)
+                {
+                    // The refusal is what the caller has to see. The outcomes list the row that may be left.
+                    _logger.LogWarning(cleanup, "The secure configuration {SecureConfigId} of a refused step was not deleted", unused);
+                }
+            }
             mutations.Attach(ex);
             throw;
         }
