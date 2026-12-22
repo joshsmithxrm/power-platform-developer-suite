@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.ImportJobs;
 using PPDS.Cli.Services.SolutionComponents;
 using PPDS.Dataverse.Client;
@@ -34,6 +35,7 @@ public class SolutionService : ISolutionService
     private readonly IMetadataQueryService _metadataService;
     private readonly IComponentNameResolver _nameResolver;
     private readonly ICachedMetadataProvider _cachedMetadata;
+    private readonly IEnvironmentConfirmationService _confirmation;
 
     // componenttype value 80 (Model-Driven App) is not present in the generated enum,
     // but appears at runtime in Dataverse solutions.
@@ -67,13 +69,15 @@ public class SolutionService : ISolutionService
     /// <param name="metadataService">The metadata service for runtime option set resolution.</param>
     /// <param name="nameResolver">The component name resolver.</param>
     /// <param name="cachedMetadata">The cached metadata provider for entity ObjectTypeCode resolution.</param>
+    /// <param name="confirmation">Checks that a protected target was confirmed. Without it, an import is refused.</param>
     public SolutionService(
         IDataverseConnectionPool pool,
         IShakedownGuard guard,
         ILogger<SolutionService> logger,
         IMetadataQueryService metadataService,
         IComponentNameResolver nameResolver,
-        ICachedMetadataProvider cachedMetadata)
+        ICachedMetadataProvider cachedMetadata,
+        IEnvironmentConfirmationService? confirmation = null)
     {
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _guard = guard ?? throw new ArgumentNullException(nameof(guard));
@@ -81,6 +85,7 @@ public class SolutionService : ISolutionService
         _metadataService = metadataService ?? throw new ArgumentNullException(nameof(metadataService));
         _nameResolver = nameResolver ?? throw new ArgumentNullException(nameof(nameResolver));
         _cachedMetadata = cachedMetadata ?? throw new ArgumentNullException(nameof(cachedMetadata));
+        _confirmation = confirmation ?? MissingEnvironmentConfirmationService.Instance;
     }
 
     /// <inheritdoc />
@@ -447,6 +452,8 @@ public class SolutionService : ISolutionService
         CancellationToken cancellationToken = default)
     {
         _guard.EnsureCanMutate("solutions.import");
+        // The caller passes on what the user confirmed; this refuses a caller that did not ask (#1015).
+        await _confirmation.EnsureConfirmedAsync("solutions.import", cancellationToken: cancellationToken);
 
         var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
 
