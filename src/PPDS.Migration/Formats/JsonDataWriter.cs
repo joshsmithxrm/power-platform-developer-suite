@@ -57,6 +57,7 @@ namespace PPDS.Migration.Formats
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
             if (string.IsNullOrEmpty(path)) throw new ArgumentNullException(nameof(path));
+            ArchiveValueCheck.ThrowIfUnsupported(data);
 
             _logger?.LogInformation("Writing JSON export to {Path}", path);
 
@@ -65,7 +66,7 @@ namespace PPDS.Migration.Formats
 #else
             using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
 #endif
-            await WriteAsync(data, stream, progress, cancellationToken).ConfigureAwait(false);
+            await WriteCheckedAsync(data, stream, progress, cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -73,7 +74,12 @@ namespace PPDS.Migration.Formats
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
             if (stream == null) throw new ArgumentNullException(nameof(stream));
+            ArchiveValueCheck.ThrowIfUnsupported(data);
+            await WriteCheckedAsync(data, stream, progress, cancellationToken).ConfigureAwait(false);
+        }
 
+        private async Task WriteCheckedAsync(MigrationData data, Stream stream, IProgressReporter? progress, CancellationToken cancellationToken)
+        {
             progress ??= IProgressReporter.Silent;
 
             if (data.FileData.Count > 0)
@@ -269,6 +275,7 @@ namespace PPDS.Migration.Formats
 
         private static void WriteField(Utf8JsonWriter writer, string name, object? value)
         {
+            value = ArchiveValueCheck.ToWrite(value);
             if (value == null)
             {
                 return;
@@ -298,6 +305,16 @@ namespace PPDS.Migration.Formats
 
                 case OptionSetValue osv:
                     writer.WriteNumber("value", osv.Value);
+                    break;
+
+                case OptionSetValueCollection choices:
+                    writer.WritePropertyName("value");
+                    writer.WriteStartArray();
+                    foreach (var choice in choices)
+                    {
+                        writer.WriteNumberValue(choice.Value);
+                    }
+                    writer.WriteEndArray();
                     break;
 
                 case Money m:

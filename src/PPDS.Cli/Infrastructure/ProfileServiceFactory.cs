@@ -113,7 +113,7 @@ public static class ProfileServiceFactory
         CancellationToken cancellationToken)
     {
         // No override - use profile's saved environment
-        if (string.IsNullOrWhiteSpace(environmentOverride))
+        if (environmentOverride is null)
         {
             if (string.IsNullOrWhiteSpace(profile.Environment?.Url))
             {
@@ -281,7 +281,11 @@ public static class ProfileServiceFactory
         }
 
         var unattendedUrl = ambient is { } configured ? NormalizeBindingUrl(configured.Profile.Environment!.Url) : null;
-        bool explicitTarget = !string.IsNullOrWhiteSpace(environmentOverride);
+        // Blank is not the same as absent: falling back to the saved environment would act on one nobody named (#2062).
+        if (environmentOverride is not null && string.IsNullOrWhiteSpace(environmentOverride))
+            throw new ProfileBindingException(ErrorCodes.Validation.InvalidArguments,
+                $"{environmentOption} was given without a value. Name the environment, or leave the option out to use the saved one.");
+        bool explicitTarget = environmentOverride is not null;
         if (unattendedUrl != null && explicitTarget &&
             (!Uri.TryCreate(environmentOverride, UriKind.Absolute, out var explicitUri) ||
              (explicitUri.Scheme != Uri.UriSchemeHttps && explicitUri.Scheme != Uri.UriSchemeHttp)))

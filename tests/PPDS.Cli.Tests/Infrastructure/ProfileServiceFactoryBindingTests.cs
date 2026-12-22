@@ -199,6 +199,20 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Assert.Contains(B, error.Message);
     }
 
+    /// <summary>A script with an unset variable must not end up in the profile's saved environment (#2062).</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task BlankEnvironment_IsRefused_AndNeverTheSavedOne(string blank)
+    {
+        await SaveProfilesAsync(A);
+        var error = await AssertRefusalAsync(() => ProfileServiceFactory.CreateFromProfileAsync("p", blank));
+        Assert.StartsWith("--environment was given without a value.", error.Message, StringComparison.Ordinal);
+
+        await using var saved = await ProfileServiceFactory.CreateFromProfileAsync("p", null);
+        Assert.Equal(A, saved.GetRequiredService<ResolvedConnectionInfo>().EnvironmentUrl);
+    }
+
     [Fact]
     public async Task FriendlyNameWithUnattendedVariables_RequestsFullUrl()
     {
