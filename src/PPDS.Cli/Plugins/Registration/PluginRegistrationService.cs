@@ -1178,6 +1178,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             throw new PpdsException(ErrorCodes.Plugin.NotFound,
                 "The selected plugin assembly was not found. Refresh the list and select it again.");
 
+        if (existing.IsManaged)
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue, "Managed plugin assemblies cannot be updated directly.");
+
         if (existing.PackageId.HasValue)
             throw new PpdsException(ErrorCodes.Operation.NotSupported,
                 $"Assembly '{existing.Name}' belongs to a plugin package and cannot be updated on its own. Update the package instead.");

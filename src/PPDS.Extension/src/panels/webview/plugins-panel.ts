@@ -7,6 +7,7 @@ import { installErrorHandler } from './shared/error-handler.js';
 import type {
     PluginsPanelWebviewToHost,
     PluginsPanelHostToWebview,
+    PluginDetailTarget,
     PluginTreeData,
     PluginTreeNode,
 } from './shared/message-types.js';
@@ -18,6 +19,8 @@ installErrorHandler((msg) => vscode.postMessage(msg));
 
 // ── State ────────────────────────────────────────────────────────────────────
 let treeData: PluginTreeData | null = null;
+/** The environment and profile treeData was read from. */
+let treeTarget: PluginDetailTarget | null = null;
 let flatNodes: FlatNode[] = [];
 let selectedNodeId: string | null = null;
 let hideHidden = false;
@@ -1126,6 +1129,9 @@ function showImageForm(parentStepId: string, existingImage?: Record<string, unkn
 // ── Assembly / Package binary update form ─────────────────────────────────────
 
 function showBinaryUpdateForm(type: 'assembly' | 'package', id: string): void {
+    // The id belongs to the environment the tree was read from, so the upload may only go there,
+    // whatever the panel moves to while this form is open (#2164).
+    const target = treeTarget;
     const modal = createModal(`Update ${type === 'assembly' ? 'Assembly' : 'Package'} Binary`);
     const c = modal.content;
 
@@ -1158,14 +1164,12 @@ function showBinaryUpdateForm(type: 'assembly' | 'package', id: string): void {
             // dataUrl is "data:<mime>;base64,<content>" — extract the base64 part
             const base64 = dataUrl.split(',')[1] ?? '';
             vscode.postMessage({
-                command: 'registerEntity',
+                command: 'uploadBinary',
                 entityType: type,
-                parentId: id,
-                fields: {
-                    id,
-                    fileName: file.name,
-                    content: base64,
-                },
+                id,
+                fileName: file.name,
+                content: base64,
+                target,
             });
             modal.close();
         };
@@ -1863,8 +1867,9 @@ function buildRegisterDropdown(): void {
 
 // ── Message handlers ──────────────────────────────────────────────────────────
 
-function handleTreeLoaded(data: PluginTreeData): void {
+function handleTreeLoaded(data: PluginTreeData, target: PluginDetailTarget | null): void {
     treeData = data;
+    treeTarget = target;
     // Collapse all nodes on full reload
     expandedIds.clear();
     selectedNodeId = null;
@@ -2006,7 +2011,7 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
 
     switch (msg.command) {
         case 'treeLoaded':
-            handleTreeLoaded(msg.data);
+            handleTreeLoaded(msg.data, msg.target);
             break;
         case 'childrenLoaded':
             handleChildrenLoaded(msg.parentId, msg.children);

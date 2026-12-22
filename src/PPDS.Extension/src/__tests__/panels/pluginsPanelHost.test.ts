@@ -85,7 +85,7 @@ describe('PluginsPanel message types', () => {
             };
             const messages: PluginsPanelHostToWebview[] = [
                 { command: 'updateEnvironment', name: 'dev', envType: 'Sandbox', envColor: '#00ff00' },
-                { command: 'treeLoaded', data: sampleTreeData },
+                { command: 'treeLoaded', data: sampleTreeData, target: null },
                 { command: 'childrenLoaded', parentId: 'assembly:MyAssembly', children: [] },
                 { command: 'nodeUpdated', node: sampleNode },
                 { command: 'nodeRemoved', nodeId: 'step:step-1' },
