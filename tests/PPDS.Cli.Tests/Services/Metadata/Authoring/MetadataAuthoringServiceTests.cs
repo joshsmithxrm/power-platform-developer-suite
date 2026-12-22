@@ -476,8 +476,8 @@ public class MetadataAuthoringServiceTests
     }
 
     // Issue #1009: UpdateColumnAsync executes UpdateAttributeRequest but never publishes,
-    // so the change is invisible to consumers until something else publishes. Spec
-    // (metadata-authoring.md "Why no auto-publish?") forbids auto-publish, so the service
+    // so the change is invisible to consumers until something else publishes. The design
+    // (docs/design/metadata-changes.md, "Publishing is a choice") forbids auto-publish, so the service
     // success message must signal the publish requirement. The service stays UI-agnostic;
     // surface-specific guidance (CLI command string) is added by each surface.
     [Fact]

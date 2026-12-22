@@ -96,7 +96,7 @@ treat file existence, a cached result or the absence of a refusal as proof.
 ### Exercise and finish
 
 Use [surface verification](runbooks/verification.md) to compare affected
-commands, screens, panels and tools with their specifications. Check
+commands, screens, panels and tools with their documentation. Check
 successful reads and safe errors, navigation, sorting, filtering, counts
 and parity. Check registrations, reachability, logging, pool use and
 shared Application Services against [the rules in AGENTS.md](../AGENTS.md#rules-the-code-will-not-tell-you).

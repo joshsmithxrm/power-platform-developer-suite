@@ -65,23 +65,27 @@ and the table is a standard one. An elastic or virtual table can keep a part of 
 request without an answer may have been applied, so neither is sent again. Elastic tables report
 each record themselves.
 
-**Without `ContinueOnError`, the first failure stops the run.** Nothing of a refused batch is
-written, and no further batch is sent after one that failed or got no answer. Batches already sent
-finish. Records that were never sent are counted in `NotAttemptedCount`, not as failures.
+**Without `ContinueOnError`, the first failure stops the run.** No further batch is sent after one
+that failed or got no answer. Batches already sent finish. Records that were never sent are counted
+in `NotAttemptedCount`, not as failures. What the refused batch itself wrote depends on the request.
+A create, update or upsert on a standard table wrote nothing. A delete batch on a standard table
+stops at its first refused record, and the deletes before it are done. An elastic table can keep a
+part of any batch. So read the result before running a delete again.
 
 **Batches hold 100 records by default.** This was the best size in our benchmarks and is Microsoft's
 advice for elastic tables. The range is 1 to 1,000, checked before anything is sent, because
 Dataverse answers a larger batch with an error that does not say why.
 
 **All bulk operations on a pool share one limit.** An import writes several tables at once. If each
-used the full parallelism, they would queue far more batches than there are connections. Every batch
-takes a slot from the pool's `BatchParallelismCoordinator`.
+used the full parallelism, they would queue far more batches than there are connections. When a call
+sends its batches in parallel, each batch takes a slot from the pool's `BatchParallelismCoordinator`.
+A call with one batch, or with parallelism 1, needs none.
 
 ## What is retried
 
 | Failure | What happens |
 |---|---|
-| Throttled | Retried until it succeeds or the caller cancels. The server refused the request, so nothing was written. `MaxRetryAfterTolerance` can limit the wait for a connection. |
+| Throttled | Retried until it succeeds or the caller cancels. The server refused the request, so nothing was written. For a request of single writes that is an assumption: Dataverse's documentation does not say it. `MaxRetryAfterTolerance` can limit the wait for a connection. |
 | Pool exhausted | Retried until it succeeds or the caller cancels, waiting up to 32 seconds between tries. |
 | Sign-in or connection failure before the request was sent, or refused by the server | Retried on a new connection, up to `MaxConnectionRetries`, then thrown as `DataverseConnectionException`. On an elastic or virtual table a server fault is not retried, because a part of the batch may be written: its records are reported as unconfirmed. |
 | Deadlock, or a new table whose bulk support is not ready | Retried a few times with a growing delay. |
@@ -98,17 +102,23 @@ A request of single writes is a delete on a standard table, or the record-by-rec
 Each write in it is its own transaction. When the server fails the whole request, for example with
 a deadlock, the writes before the failure may be done, so none of them is sent again.
 
-**A sign-in failure is decided by type, status and code, never by words.**
+**A sign-in failure is decided by type, status and code, not by text a plug-in can write.**
 [`AuthenticationErrorDetector`](../../src/PPDS.Dataverse/Resilience/AuthenticationErrorDetector.cs)
 looks at the exception type, the HTTP status and Dataverse's sign-in error codes. A plug-in can put
 any text in an error, such as "The contract has expired". Read as a failed sign-in, that text
 failed every record of the batch.
+
+A message is read in two places only, where the type or code already says where it came from. The
+detector reads the HTTP client's own message when its exception carries no status. The executor
+tells a deadlock from a new table that is not ready by the text of Dataverse's SQL error
+(`0x80044150`).
 
 ## When you change this code
 
 - Don't write a fixed number for parallelism. Ask the pool (`GetTotalRecommendedParallelism`).
 - Don't create a `ServiceClient` per request.
 - Don't add a retry for a write without deciding what happens if the first try did succeed.
-- Don't decide what a failure is from the words in its message.
+- Don't decide what a failure is from text that a plug-in can write. Read a message only when the
+  type or code already says where it came from.
 - With `UpsertMultiple`, put an alternate key in `KeyAttributes` only. Setting it in `Attributes` too
   makes Dataverse reject the record.

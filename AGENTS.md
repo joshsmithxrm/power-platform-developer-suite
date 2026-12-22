@@ -49,7 +49,7 @@ PPDS015 and PPDS016 (CLI and MCP descriptions) do fail the build, and so does pu
 - Add or update tests, and say in the pull request what you ran and what you did not.
 - For a user-visible change, add an entry under `## [X.Y.Z] - Unreleased` in `src/<package>/CHANGELOG.md`, not under the empty `## [Unreleased]`.
 - Title the pull request `type(scope): summary`, and write `Breaking: no` or `Breaking: yes` in the template.
-- A bug fix or small change needs no issue and no spec first. Open an issue before starting a new feature.
+- A bug fix or small change needs no issue first. Open an issue before starting a new feature.
 - The required checks are `build-status` and `test-status`. The rest of the process is in [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests).
 
 ## Code Review Rules

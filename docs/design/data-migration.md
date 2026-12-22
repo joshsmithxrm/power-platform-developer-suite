@@ -24,8 +24,8 @@ closing a record can refer to a record from a later table.
 Most tables change state with one general request, and
 [`StateTransitionProcessor`](../../src/PPDS.Migration/Import/StateTransitionProcessor.cs) sends it for
 any table. Dataverse demands special messages for a few, such as `WinOpportunity`, `CloseIncident` and
-`QualifyLead`. Only those tables have their own handler, for opportunity, incident, quote, sales order
-and lead. Tables without a handler are normal, not forgotten.
+`QualifyLead`. Only those tables have their own handler: opportunity, incident, quote, sales order,
+lead and product. Tables without a handler are normal, not forgotten.
 
 The phase first reads each record and skips one that is already in the right state, so that an import
 can be run again.
@@ -57,6 +57,7 @@ written. Guessing would leave lookups that point at nothing or at the wrong reco
 lists each as a warning. A required lookup is never skipped.
 
 **Records outside the import keep their source ID.** The importer does not search the target by name.
+A lookup to a user is the exception: the user mapping replaces it.
 `EntityReferenceMapper` has code for that, but the importer does not call it, and `--resolve-lookups`
 warns that it has no effect ([#2060](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2060)).
 

@@ -44,7 +44,8 @@ MSAL cannot tell which cached account to use when a person has several, and asks
 
 **Look up environments with the `organizations` authority.** Global Discovery works across tenants.
 Creating a profile and discovery use the same authority, so discovery can reuse the token that was
-just cached. Only the connection to an environment uses the tenant's own authority.
+just cached. Only the connection to an environment uses the tenant's own authority. Device code
+sign-in with `--tenant` is the exception: it uses that tenant's authority from the start.
 
 **Service principals find environments another way.** Global Discovery accepts only signed-in people.
 [`BapEnvironmentService`](../../src/PPDS.Auth/Discovery/BapEnvironmentService.cs) asks the Power
@@ -68,7 +69,7 @@ A sign-in can wait for a person who isn't there. Several limits prevent that:
 |---|---|
 | Reading the secret and building the provider | 20 seconds |
 | Connecting to Dataverse | 60 seconds, not counting time in a sign-in prompt |
-| A sign-in prompt | 5 minutes, and one prompt per connection attempt |
+| A sign-in prompt while the pool connects | 5 minutes, and one prompt per connection attempt. `ppds auth create` is not under this limit |
 | Waiting for the token cache check of another process | 5 seconds |
 
 **A broken token cache is an error, not a reason to prompt.** If the saved sign-in cannot be read, the
