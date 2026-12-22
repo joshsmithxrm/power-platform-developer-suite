@@ -214,6 +214,20 @@ public class PluginRegistrationServiceTests
         _mockPooledClient.Verify(s => s.CreateAsync(It.Is<Entity>(e => e.LogicalName == PluginAssembly.EntityLogicalName), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // GH #2362: the assembly was created first, and only adding it to the solution failed.
+    [Fact]
+    public async Task UpsertAssemblyAsync_WritesNothing_WhenTheSolutionDoesNotExist()
+    {
+        _retrieveMultipleResult = new EntityCollection();
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _sut.UpsertAssemblyAsync(
+            "TestAssembly", PluginPackageTestFixture.CreateAssembly("TestAssembly"), "missing"));
+
+        Assert.Equal(ErrorCodes.Solution.NotFound, error.ErrorCode);
+        Assert.Contains("'missing'", error.Message);
+        _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task UpsertAssemblyAsync_UpdatesExisting_WhenAssemblyExists()
     {
@@ -2471,6 +2485,61 @@ public class PluginRegistrationServiceTests
 
     #region Unregister
 
+    // GH #2378: the first type has no step, so it was deleted before Dataverse refused the second one.
+    [Theory]
+    [InlineData("Assembly", false)]
+    [InlineData("Assembly", true)]
+    [InlineData("Type", false)]
+    [InlineData("Type", true)]
+    [InlineData("Package", true)]
+    public async Task Unregister_DeletesNothing_WhenAStepIsHidden(string target, bool force)
+    {
+        Guid packageId = Guid.NewGuid(), firstAssembly = Guid.NewGuid(), secondAssembly = Guid.NewGuid();
+        Guid plainType = Guid.NewGuid(), apiType = Guid.NewGuid();
+        Entity Assembly(Guid id) => new PluginAssembly
+        {
+            Id = id, Name = "TestAssembly", [PluginAssembly.Fields.IsManaged] = false, [PluginAssembly.Fields.IsHidden] = new BooleanManagedProperty(false)
+        };
+        Entity Type(Guid id, string name) => new PluginType { Id = id, TypeName = name, [PluginType.Fields.IsManaged] = false };
+        var hidden = new SdkMessageProcessingStep { Id = Guid.NewGuid(), Name = "CustomApi 'new_Echo' implementation" };
+        hidden[SdkMessageProcessingStep.Fields.IsHidden] = new BooleanManagedProperty(true);
+
+        static object? Filter(QueryExpression query, string column) =>
+            query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == column)?.Values[0];
+        _mockPooledClient.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase input, CancellationToken _) =>
+            {
+                var query = (QueryExpression)input;
+                IEnumerable<Entity> rows = query.EntityName switch
+                {
+                    PluginPackage.EntityLogicalName => [new PluginPackage { Id = packageId, Name = "TestPackage", [PluginPackage.Fields.IsManaged] = false }],
+                    PluginAssembly.EntityLogicalName => Filter(query, PluginAssembly.Fields.PluginAssemblyId) is Guid id
+                        ? [Assembly(id)] : [Assembly(firstAssembly), Assembly(secondAssembly)],
+                    PluginType.EntityLogicalName when Filter(query, PluginType.Fields.PluginTypeId) is Guid => [Type(apiType, "Contoso.Api")],
+                    PluginType.EntityLogicalName when target == "Package" => Filter(query, PluginType.Fields.PluginAssemblyId) is Guid id && id == firstAssembly
+                        ? [Type(plainType, "Contoso.Plain")] : [Type(apiType, "Contoso.Api")],
+                    PluginType.EntityLogicalName => [Type(plainType, "Contoso.Plain"), Type(apiType, "Contoso.Api")],
+                    // The query leaves hidden steps out unless they are asked for.
+                    SdkMessageProcessingStep.EntityLogicalName => Filter(query, SdkMessageProcessingStep.Fields.EventHandler) is Guid id && id == apiType
+                        && Filter(query, SdkMessageProcessingStep.Fields.IsHidden) is null ? [hidden] : [],
+                    _ => []
+                };
+                return new EntityCollection(rows.ToList());
+            });
+
+        var error = await Assert.ThrowsAsync<UnregisterException>(() => target switch
+        {
+            "Assembly" => _sut.UnregisterAssemblyAsync(firstAssembly, force),
+            "Type" => _sut.UnregisterPluginTypeAsync(apiType, force),
+            _ => _sut.UnregisterPackageAsync(packageId, force)
+        });
+
+        Assert.Equal(target, error.EntityType);
+        Assert.Contains("CustomApi 'new_Echo' implementation", error.Message);
+        Assert.Contains("Contoso.Api", error.Message);
+        _mockPooledClient.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task UnregisterAssemblyAsync_DeletesAssembly_WhenFound()
     {
@@ -2627,6 +2696,7 @@ public class PluginRegistrationServiceTests
         [
             packageEntities,  // GetPackageByIdAsync
             assemblyEntities, // ListAssembliesForPackageAsync
+            new EntityCollection(), // ListTypesForAssemblyAsync, to find hidden steps
             assemblyEntities, // GetAssemblyByIdAsync
             new EntityCollection() // ListTypesForAssemblyAsync
         ]);

@@ -149,6 +149,11 @@ public static class DeployCommand
             cancellationToken.ThrowIfCancellationRequested();
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
+
+            // A component is added to its solution after it is written, so every solution is checked first (GH #2362).
+            foreach (var solution in SolutionNames(config, solutionOverride))
+                await registrationService.RequireUnmanagedSolutionAsync(solution, cancellationToken);
+
             deploymentPreflights = await ResolvePackageIdentitiesAsync(registrationService,
                 deploymentPreflights, solutionOverride, cancellationToken);
             var packageResolutions = PackageResolutions(deploymentPreflights);
@@ -222,6 +227,7 @@ public static class DeployCommand
                     customApiService,
                     allCustomApis,
                     customApiPlans,
+                    api => solutionOverride ?? config.Assemblies?.FirstOrDefault(a => a.CustomApis?.Contains(api) == true)?.Solution,
                     results,
                     singleAssemblyIds,
                     DeployedTypeNames(config.Assemblies ?? [], results),
@@ -415,6 +421,10 @@ public static class DeployCommand
 
         return preflights;
     }
+
+    private static IEnumerable<string> SolutionNames(PluginRegistrationConfig config, string? solutionOverride)
+        => (solutionOverride is null ? (config.Assemblies ?? []).Select(a => a.Solution) : [solutionOverride])
+            .OfType<string>().Where(name => name.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Bind every package before the first assembly, package, or Custom API write.</summary>
     internal static async Task<IReadOnlyList<AssemblyDeploymentPreflight>> ResolvePackageIdentitiesAsync(
@@ -1092,6 +1102,7 @@ public static class DeployCommand
         ICustomApiService customApiService,
         List<(CustomApiConfig Api, Guid? AssemblyId)> customApis,
         IReadOnlyDictionary<CustomApiConfig, CustomApiDeploymentPlan> plans,
+        Func<CustomApiConfig, string?> solutionOf,
         IReadOnlyList<DeploymentResult> results,
         IReadOnlySet<Guid> singleAssemblyIds,
         IReadOnlySet<string> deployedTypeNames,
@@ -1147,6 +1158,7 @@ public static class DeployCommand
             if (plan.Existing is not { } existing)
             {
                 var apiId = await customApiService.RegisterAsync(plan.Registration with { PluginTypeId = pluginTypeId }, cancellationToken: cancellationToken);
+                await AddToSolutionAsync(apiId);
                 if (!globalOptions.IsJsonMode)
                     Console.Error.WriteLine($"  Custom API registered: {apiConfig.UniqueName} ({apiId})");
                 continue;
@@ -1159,8 +1171,16 @@ public static class DeployCommand
                 await customApiService.UpdateParameterAsync(parameterId, request, cancellationToken);
             foreach (var parameter in plan.NewParameters)
                 await customApiService.AddParameterAsync(existing.Id, parameter, cancellationToken);
+            await AddToSolutionAsync(existing.Id);
             if (!globalOptions.IsJsonMode)
                 Console.Error.WriteLine($"  Custom API {(plan.HasChanges || typeChanged ? "updated" : "unchanged")}: {apiConfig.UniqueName}");
+
+            // Also when nothing changed: an earlier deployment may have left it out (GH #2361).
+            async Task AddToSolutionAsync(Guid id)
+            {
+                if (solutionOf(apiConfig) is { Length: > 0 } solution)
+                    await customApiService.AddToSolutionAsync(id, solution, cancellationToken);
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();

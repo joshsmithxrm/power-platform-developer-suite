@@ -260,6 +260,39 @@ public class CustomApiServiceTests
         Assert.Equal(id, result!.Id);
     }
 
+    // GH #2361: each environment numbers these component types itself.
+    [Fact]
+    public async Task AddToSolutionAsync_AddsTheApiAndItsParametersWithTheirOwnTypes()
+    {
+        Guid apiId = Guid.NewGuid(), inputId = Guid.NewGuid(), outputId = Guid.NewGuid();
+        static Entity Definition(string table, int type) => new("solutioncomponentdefinition", Guid.NewGuid())
+        {
+            ["primaryentityname"] = table, ["solutioncomponenttype"] = type
+        };
+        _mockClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) => new EntityCollection(((QueryExpression)query).EntityName switch
+            {
+                "customapi" => [BuildApiEntity(apiId, "MyApi", "My API")],
+                "customapirequestparameter" => [BuildRequestParamEntity(inputId, apiId, "Input", "Input", 10)],
+                "customapiresponseproperty" => [new Entity("customapiresponseproperty", outputId)
+                {
+                    ["uniquename"] = "Output", ["type"] = new OptionSetValue(10), ["customapiid"] = new EntityReference("customapi", apiId)
+                }],
+                _ => [Definition("customapiresponseproperty", 503), Definition("customapi", 501), Definition("customapirequestparameter", 502)]
+            }));
+
+        await _sut.AddToSolutionAsync(apiId, "contoso");
+
+        var added = _mockPluginRegistrationService.Invocations.Select(call => (call.Method.Name, call.Arguments[0], call.Arguments[1], call.Arguments[2]));
+        Assert.Equal(
+        [
+            ("AddToSolutionAsync", (object)apiId, (object)501, (object)"contoso"),
+            ("AddToSolutionAsync", inputId, 502, "contoso"),
+            ("AddToSolutionAsync", outputId, 503, "contoso")
+        ], added);
+    }
+
     [Fact]
     public async Task GetAsync_IncludesRequestParameters()
     {
