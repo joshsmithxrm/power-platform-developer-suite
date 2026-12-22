@@ -13,7 +13,8 @@ import { PluginTracesPanel } from '../../panels/PluginTracesPanel.js';
 import { WebResourcesPanel } from '../../panels/WebResourcesPanel.js';
 import { showErrorWithReport } from '../../utils/errorNotify.js';
 
-// Every write of a panel, against a daemon that has the environment saved as Production (#1722, #1728). The writes of
+// Every write of a panel, against a daemon that has the environment saved as Production (#1722, #1728). The panel shows
+// another type, as it does when discovery lists the environment as a Sandbox: the question must not. The writes of
 // the Plugins panel are in pluginsPanelWrites.test.ts and pluginTreeCommands.test.ts, a save of a web resource in
 // WebResourceFileSystemProvider.test.ts.
 
@@ -70,15 +71,19 @@ const METHODS = new Set<string>(WRITES.map(([, , , method]) => method));
 let environments = 0;
 let panel: any;
 /** A panel on an environment that no other test has confirmed. */
-function open(show: (daemon: DaemonClient, url: string) => unknown, outcome?: () => unknown) {
+function open(
+    show: (daemon: DaemonClient, url: string) => unknown,
+    { savedType = 'Production', outcome }: { savedType?: string | null; outcome?: () => unknown } = {},
+) {
     const url = `https://a${environments++}.crm.dynamics.com`;
     const sent: unknown[][] = [];
     const daemon = new Proxy({}, {
         get: (_target, name: string) => name === 'onDidReconnect' ? () => ({ dispose: vi.fn() }) : async (...args: unknown[]) => {
+            if (name === 'envConfigGet') return { environmentUrl: args[0], ...(args[0] === url && savedType ? { type: savedType } : {}), resolvedType: 'Sandbox' };
             if (!METHODS.has(name)) return { references: [], variables: [], resources: [], traces: [], entities: [], optionSets: [], totalCount: 0 };
             sent.push([name, ...args]);
             if (args.at(-1) !== url || args.at(-2) !== 'p') {
-                throw new ResponseError(-32000, 'refused', { code: 'Environment.ConfirmationRequired', protectedEnvironment: { url, type: 'Production' } });
+                throw new ResponseError(-32000, 'refused', { code: 'Environment.ConfirmationRequired', protectedEnvironment: { url, type: savedType } });
             }
             if (outcome) return outcome();
             return { success: true, reference: { logicalName: 'r', isBound: true, flows: [] }, publishedCount: 2, deletedCount: 1 };
@@ -86,7 +91,7 @@ function open(show: (daemon: DaemonClient, url: string) => unknown, outcome?: ()
     });
     panel = show(daemon as DaemonClient, url);
     panel.profileName = 'p';
-    panel.environmentType = 'Production';
+    panel.environmentType = 'Sandbox';
     return { url, sent, confirmed: () => sent.filter(args => args.at(-1) === url && args.at(-2) === 'p' && args.at(-3) === url) };
 }
 
@@ -121,6 +126,13 @@ describe.each(WRITES)('%s in Production', (_what, show, message, method, questio
         expect(host.info).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Env A'));
     });
 
+    it('says so when the environment has no saved type, whatever the panel shows', async () => {
+        const { confirmed } = open(show, { savedType: null });
+        await panel.handleMessage(message);
+        expect(host.ask.mock.calls[0][1].detail).toContain('Environment: Env A (no saved type)\nProfile: p');
+        expect(confirmed()).toHaveLength(1);
+    });
+
     it('writes nothing without a yes, and is not refused for good', async () => {
         const { sent, confirmed } = open(show);
         host.ask.mockResolvedValueOnce(undefined);
@@ -147,7 +159,7 @@ describe.each(WRITES)('%s when the daemon ends before it answers', (_what, show,
     const loseIt = (): never => { throw LOST; };
 
     it('says on the page that the change may have been made, and does not send it again', async () => {
-        const { confirmed } = open(show, loseIt);
+        const { confirmed } = open(show, { outcome: loseIt });
         await panel.handleMessage(message);
         expect(confirmed()).toHaveLength(1);
         const texts = host.panels.at(-1).webview.postMessage.mock.calls.map(([sent]: any[]) => sent.message ?? sent.error).filter(Boolean);
@@ -156,11 +168,11 @@ describe.each(WRITES)('%s when the daemon ends before it answers', (_what, show,
     });
 
     it('says it in a notification with the environment when the panel has moved', async () => {
-        open(show, () => {
+        open(show, { outcome: () => {
             Object.assign(panel, { environmentUrl: 'https://b.crm.dynamics.com', environmentDisplayName: 'Env B' });
             panel.invalidateRequests();
             return loseIt();
-        });
+        } });
         await panel.handleMessage(message);
         expect(showErrorWithReport).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(lost));
         expect(showErrorWithReport).toHaveBeenCalledWith(expect.stringContaining('Env A'));
@@ -168,7 +180,7 @@ describe.each(WRITES)('%s when the daemon ends before it answers', (_what, show,
 });
 
 it('reports a variable that was not found as not saved, and does not close the dialog', async () => {
-    open(variables, () => ({ success: false }));
+    open(variables, { outcome: () => ({ success: false }) });
     await panel.handleMessage({ command: 'saveVariable', schemaName: 'v', value: '1' });
     const posted = host.panels.at(-1).webview.postMessage.mock.calls.map(([sent]: any[]) => sent);
     expect(posted).toEqual([{ command: 'variableNotSaved', schemaName: 'v', message: 'Failed to save v: it was not found. It may have been deleted.' }]);

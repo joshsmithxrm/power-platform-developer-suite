@@ -15,17 +15,13 @@ import sync_release_labels as srl  # noqa: E402
 
 MANIFEST = REPO_ROOT / "scripts" / "ci" / "release_labels.json"
 WORKFLOWS = [
-    REPO_ROOT / ".github" / "workflows" / "post-merge-release-check.yml",
     REPO_ROOT / ".github" / "workflows" / "milestone-release-check.yml",
 ]
 
 
-def test_manifest_defines_exactly_two_workflow_owned_release_labels() -> None:
+def test_manifest_defines_exactly_one_workflow_owned_release_label() -> None:
     labels = srl.load_manifest(MANIFEST)
-    assert {label.name for label in labels} == {
-        "release:minor",
-        "release:extension-corelease",
-    }
+    assert {label.name for label in labels} == {"release:minor"}
     assert all(label.description for label in labels)
 
 

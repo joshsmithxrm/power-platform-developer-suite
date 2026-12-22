@@ -404,7 +404,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
 
     private async publishAll(): Promise<void> {
         const target = this.writeTarget();
-        if (!await askToWrite(target, 'Publish all customizations? This publishes everything, not just web resources.', 'Publish All')) return;
+        if (!await askToWrite(this.daemon, target, 'Publish all customizations? This publishes everything, not just web resources.', 'Publish All')) return;
 
         try {
             this.postMessage({ command: 'loading' });

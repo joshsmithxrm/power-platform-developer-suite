@@ -10,10 +10,6 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 
-    <!-- MinVer Configuration -->
-    <MinVerTagPrefix>Migration-v</MinVerTagPrefix>
-    <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
-
     <!-- NuGet Package Metadata -->
     <PackageId>PPDS.Migration</PackageId>
     <Authors>Josh Smith</Authors>

@@ -48,7 +48,7 @@ public sealed class CsvLoadOptions
     public bool DryRun { get; init; }
 
     /// <summary>
-    /// Force loading even when auto-mapping is incomplete (unmatched columns will be skipped).
+    /// Load the file even if some columns match no column of the table, and leave those columns out.
     /// </summary>
-    public bool Force { get; init; }
+    public bool SkipUnmapped { get; init; }
 }

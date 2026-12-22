@@ -217,10 +217,11 @@ the matching full URL. The CLI refuses conflicts before connecting.
   run: ppds solutions import ./out/MySolution.zip --confirm-env "$PPDS_ENVIRONMENT_URL"
 ```
 
-Starting with CLI 2.0.0, `--confirm-env` confirms which environment the import
-may write to. It is needed for an environment saved as Production or without a
+Starting with CLI 2.0.0, `--confirm-env` confirms which environment a command
+may write to. Every command that changes Dataverse takes it, except the `data`
+commands. It is needed for an environment saved as Production or without a
 saved type, and a build machine normally has no saved types. Leave it out with
-an earlier version, which does not know the option.
+an earlier version, where most commands do not know the option.
 
 ## Library authentication (C#)
 

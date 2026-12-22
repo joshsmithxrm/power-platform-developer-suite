@@ -206,7 +206,7 @@ public sealed class DeleteCommandOlderThanTests
                         throw new InvalidOperationException("must not connect");
                     }
 
-                    var services = new ServiceCollection()
+                    var services = new ServiceCollection().AddEnvironmentConfirmation()
                         .AddSingleton(traces.Object)
                         .AddSingleton(new ResolvedConnectionInfo
                         {

@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import { ErrorCodes, ResponseError } from 'vscode-jsonrpc/node';
 
+import type { DaemonClient } from '../daemonClient.js';
+
 import { selectorLabel } from './profileSelector.js';
 
 /**
@@ -13,8 +15,6 @@ export interface WriteTarget {
     readonly environmentUrl: string | undefined;
     readonly profileName: string | undefined;
     readonly environmentName: string | undefined;
-    /** The type as the panel shows it. */
-    readonly environmentType?: string | null;
 }
 
 interface ProtectedEnvironment { url: string; type: string | null }
@@ -29,10 +29,32 @@ function confirmationNeeded(error: unknown): ProtectedEnvironment | undefined {
     return { url, type: typeof type === 'string' ? type : null };
 }
 
-/** Asks one question about a write, with the environment, its type and the profile under it. */
-export async function askToWrite(target: WriteTarget, question: string, button: string, note?: string): Promise<boolean> {
+const NO_SAVED_TYPE = 'no saved type';
+
+/**
+ * The type an environment is saved with, in words for a question. The daemon protects an environment by this type.
+ * The type a panel shows can be another one: it may come from discovery or from the address.
+ */
+export async function savedTypeOf(daemon: Pick<DaemonClient, 'envConfigGet'>, environmentUrl: string | undefined): Promise<string> {
+    if (!environmentUrl) return 'saved type unknown';
+    try {
+        const { type } = await daemon.envConfigGet(environmentUrl);
+        return type && type !== 'Unknown' ? type : NO_SAVED_TYPE;
+    } catch {
+        return 'saved type unknown';
+    }
+}
+
+/** Asks about a write that always has a question, with the environment, its saved type and the profile under it. */
+export async function askToWrite(
+    daemon: Pick<DaemonClient, 'envConfigGet'>, target: WriteTarget, question: string, button: string,
+): Promise<boolean> {
+    return ask(target, await savedTypeOf(daemon, target.environmentUrl), question, button);
+}
+
+async function ask(target: WriteTarget, savedType: string, question: string, button: string, note?: string): Promise<boolean> {
     const name = target.environmentName ?? target.environmentUrl ?? 'the profile\'s environment';
-    const lines = [`Environment: ${name}${target.environmentType ? ` (${target.environmentType})` : ''}`];
+    const lines = [`Environment: ${name} (${savedType})`];
     if (target.profileName) lines.push(`Profile: ${selectorLabel(target.profileName)}`);
     if (note) lines.push('', note);
     return await vscode.window.showWarningMessage(question, { modal: true, detail: lines.join('\n') }, button) === button;
@@ -44,15 +66,16 @@ const confirmed = new Map<string, string | null>();
 const questions = new Map<string, Promise<unknown>>();
 
 async function isConfirmed(target: WriteTarget, asked: ProtectedEnvironment, question: string, button: string, everyTime: boolean): Promise<boolean> {
-    const about = { ...target, environmentName: target.environmentName ?? asked.url, environmentType: asked.type ?? 'no saved type' };
-    if (everyTime) return askToWrite(about, question, button);
+    const about = { ...target, environmentName: target.environmentName ?? asked.url };
+    const savedType = asked.type ?? NO_SAVED_TYPE;
+    if (everyTime) return ask(about, savedType, question, button);
 
     const key = `${asked.url}\n${target.profileName ?? ''}`;
     const previous = questions.get(key);
     const answer = (async (): Promise<boolean> => {
         await previous;
         if (confirmed.has(key) && confirmed.get(key) === asked.type) return true;
-        const yes = await askToWrite(about, question, button, 'You are asked once for this environment in this window.');
+        const yes = await ask(about, savedType, question, button, 'You are asked once for this environment in this window.');
         if (yes) confirmed.set(key, asked.type);
         return yes;
     })();

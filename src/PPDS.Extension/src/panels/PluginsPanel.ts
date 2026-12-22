@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { describeWriteError } from '../utils/confirmedWrite.js';
+import { describeWriteError, savedTypeOf } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { PLUGIN_REGISTRATION_DOCS_URL } from '../constants/docsUrls.js';
 import { selectorLabel } from '../utils/profileSelector.js';
@@ -173,15 +173,16 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     }
 
     /**
-     * Asks the user to confirm a write in a modal that names the panel's environment and profile.
+     * Asks the user to confirm a write in a modal that names the environment, its saved type and the profile.
      * Returns the target captured before the question, which the write must use, or undefined when
      * the user did not confirm.
      */
     private async confirmWrite(question: string, confirmLabel: string, captured?: WriteTarget): Promise<WriteTarget | undefined> {
         const target = captured ?? this.captureWriteTarget();
         if (!target) return undefined;
+        const savedType = await savedTypeOf(this.daemon, target.environmentUrl);
         const choice = await vscode.window.showWarningMessage(
-            `${question}\n\nEnvironment: ${this.describeTarget(target)}${this.environmentType ? `, ${this.environmentType}` : ''}`,
+            `${question}\n\nEnvironment: ${this.describeTarget(target)}, ${savedType}`,
             { modal: true },
             confirmLabel,
         );

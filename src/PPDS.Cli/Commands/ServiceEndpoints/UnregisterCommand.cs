@@ -32,6 +32,7 @@ public static class UnregisterCommand
             nameOrIdArgument,
             forceOption,
             ServiceEndpointsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             ServiceEndpointsCommandGroup.EnvironmentOption
         };
 
@@ -74,6 +75,7 @@ public static class UnregisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "service-endpoints.unregister", globalOptions, cancellationToken);
 
             var endpointService = serviceProvider.GetRequiredService<IServiceEndpointService>();
 

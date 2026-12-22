@@ -80,11 +80,11 @@ that writes to one is refused with `Environment.ConfirmationRequired`, before th
 unless its `confirmEnvironment` is the environment's address. Nothing is remembered: each request
 confirms for itself. The refusal's `protectedEnvironment` has the address and the saved type, so that
 the extension can ask. It asks once for each environment and profile in a window; deleting and
-publishing ask every time, and so do the writes of the Plugins panel (`confirmedWrite.ts`).
+publishing ask every time, and so do the writes of the Plugins panel (`confirmedWrite.ts`). Every
+question shows the saved type, not the type in the panel, which may come from discovery or the address.
 
-On the command line, forms, views, flow activation, `api request`, model-driven apps and
-`solutions import` check this, and so do the MCP tools that write. The `data` commands and several
-others do not yet
+On the command line, every command that writes checks this, except the `data` commands, and so do the
+MCP tools that write. The `data` commands do not yet
 ([#1704](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1704)). A change that
 lowers an environment's protection always needs a confirmation that names the environment. This
 stops a script or an agent from lowering protection blindly: that refusal never prints a ready-made

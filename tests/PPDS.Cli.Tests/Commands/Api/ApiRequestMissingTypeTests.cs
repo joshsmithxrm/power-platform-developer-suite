@@ -18,7 +18,6 @@ namespace PPDS.Cli.Tests.Commands.Api;
 public sealed class ApiRequestMissingTypeTests : IDisposable
 {
     private const string Url = "https://a.invalid";
-    private const string Refusal = "Error: Mutating request blocked on Production environment '" + Url + "'. Add --confirm to proceed.";
 
     private sealed class WindowsOnlyTheoryAttribute : TheoryAttribute
     {
@@ -83,9 +82,9 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
         var exit = await new RootCommand { ApiRequestCommand.Create() }
             .Parse(["request", "--path", "/api/data/v9.2/accounts", "--method", "POST", "--body", "{}"]).InvokeAsync();
 
-        Assert.True(exit == ExitCodes.Failure, $"Exit code {exit}: {_error}");
-        var expected = Refusal + (explained ? " This environment has no saved type, so it is treated as Production." : "");
-        Assert.Contains(expected + Environment.NewLine, _error.ToString());
+        Assert.True(exit == ExitCodes.ConfirmationRequired, $"Exit code {exit}: {_error}");
+        Assert.Contains($"--confirm-env {Url}", _error.ToString());
+        Assert.Equal(explained, _error.ToString().Contains("This environment has no saved type, so it is treated as Production."));
 
         // A caller refused for a missing confirmation is not shown how to lower the protection (#1829).
         Assert.DoesNotContain("env config", _error.ToString());

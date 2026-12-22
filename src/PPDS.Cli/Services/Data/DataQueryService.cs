@@ -170,7 +170,7 @@ public sealed class DataQueryService : IDataQueryService
                     ids.Add(id);
                 }
 
-                // With --limit: once more than the limit is found the caller refuses, so the rest is not read. The list
+                // With --max-affected: once more than the limit is found the caller refuses, so the rest is not read. The list
                 // then holds more than the limit (up to the end of this page), not necessarily every match.
                 if (limit.HasValue && ids.Count > limit.Value)
                     return ids;

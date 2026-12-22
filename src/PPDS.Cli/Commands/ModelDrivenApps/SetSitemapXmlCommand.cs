@@ -25,7 +25,7 @@ public static class SetSitemapXmlCommand
             xmlOption,
             ModelDrivenAppCommandGroup.SolutionOption,
             ModelDrivenAppCommandGroup.PublishOption,
-            ModelDrivenAppCommandGroup.ConfirmOption,
+            EnvironmentConfirmation.Option,
             ModelDrivenAppCommandGroup.ProfileOption,
             ModelDrivenAppCommandGroup.EnvironmentOption
         };
@@ -38,11 +38,10 @@ public static class SetSitemapXmlCommand
             var xml = parseResult.GetValue(xmlOption);
             var solution = parseResult.GetValue(ModelDrivenAppCommandGroup.SolutionOption);
             var publish = parseResult.GetValue(ModelDrivenAppCommandGroup.PublishOption);
-            var confirm = parseResult.GetValue(ModelDrivenAppCommandGroup.ConfirmOption);
             var profile = parseResult.GetValue(ModelDrivenAppCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(ModelDrivenAppCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
-            return await ExecuteAsync(app, xml, solution, publish, confirm, profile, environment, globalOptions, ct);
+            return await ExecuteAsync(app, xml, solution, publish, profile, environment, globalOptions, ct);
         });
 
         return command;
@@ -53,7 +52,6 @@ public static class SetSitemapXmlCommand
         string? xmlPath,
         string? solution,
         bool publish,
-        bool confirm,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -86,6 +84,7 @@ public static class SetSitemapXmlCommand
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile, environment, globalOptions.Verbose, globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback, ct);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "model-driven-app.set-sitemap-xml", globalOptions, ct);
 
             var service = serviceProvider.GetRequiredService<IModelDrivenAppService>();
 
@@ -96,7 +95,7 @@ public static class SetSitemapXmlCommand
                 Console.Error.WriteLine();
             }
 
-            var options = new SetSitemapOptions(solution, publish, confirm);
+            var options = new SetSitemapOptions(solution, publish);
             await service.SetSitemapXmlAsync(appName, xml, options, null, ct);
 
             if (!globalOptions.IsJsonMode)

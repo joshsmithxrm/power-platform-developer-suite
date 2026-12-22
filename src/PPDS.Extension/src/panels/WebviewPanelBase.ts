@@ -157,7 +157,6 @@ export abstract class WebviewPanelBase<
             environmentUrl: this.environmentUrl,
             profileName: this.profileName,
             environmentName: this.environmentDisplayName ?? this.environmentUrl,
-            environmentType: this.environmentType,
         };
     }
 
