@@ -229,6 +229,8 @@ Options:
 - `--skip-unresolved-lookups` - Leave a deferred (self-referencing or circular) lookup unset and list it, instead of failing the record, when the record it references was not written by the import: not in the data, filtered out, in a skipped entity, or its write failed, even if it already exists in the target (default: off; also on `data copy`). Without it such a record fails and the command exits 2; with `--continue-on-error false` (the default) the run stops after the records' first write, so no deferred lookup, file upload, state or status change, duplicate rule publication or many-to-many association is applied. Fix the data or pass this option and run again: in `Upsert` mode the same records are written again by ID, without duplicates. Whatever this option, when a table's write result cannot be matched to its records (for example a failure that names no record), its records get no deferred update and each of their deferred lookups is listed as a warning
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
+- `--error-report` - Use a new report base for each run, such as `reports/run-001`. The CLI removes a final extension and adds `.errors.jsonl`, `.progress.log` and `.summary.json`. For example, `run.001` and `run.002` both select `run`. Keep reports separate from input data and mappings. Existing outputs are refused after validation. A stream write failure stops the run and prevents a new summary. If the final progress line fails, a summary may already exist. When the command reports incomplete output, check the target before retrying with a fresh report name. A partial error file may omit failed rows.
+- The command waits for the report writer and service provider to finish their cleanup attempts before it sends the final import progress event. The summary file describes the import and can exist before cleanup finishes. Cleanup can fail after writes succeed. On cancellation during import, the CLI reports available counts. When restoration reports a failure, the CLI warns that plugin steps may still be disabled, in a progress event before the final event when the import completes. When a file upload failed and a later step fails, the final error says so without file details. Check their state before retrying even if no warning appears. Check the reported counts and the target before retrying, even if the command exits with an error. In JSON mode the command lists report destinations in an initial progress event on stderr. These paths do not guarantee that files were written. Progress events are JSON objects. The CLI header and diagnostic logs can also appear on stderr as plain text.
 - `--continue-on-error` - Continue on individual record failures
 - `--output-format`, `-f` - Output format (Text or Json)
 - `--verbose`, `-v` - Verbose logging
@@ -358,13 +360,13 @@ ppds data update --entity account --id 00000000-0000-0000-0000-000000000001 --se
 ppds data update --entity account --file updates.csv --id-column accountid
 
 # Query-based update
-ppds data update --entity account --filter "statecode eq 0" --set "description=Active account"
+ppds data update --entity account --filter "statecode = 0" --set "description=Active account"
 
 # Dry-run (preview without updating)
-ppds data update --entity account --filter "statecode eq 0" --set "description=Updated" --dry-run
+ppds data update --entity account --filter "statecode = 0" --set "description=Updated" --dry-run
 
 # Non-interactive (for CI/CD)
-ppds data update --entity account --filter "statecode eq 0" --set "description=Updated" --force
+ppds data update --entity account --filter "statecode = 0" --set "description=Updated" --force
 ```
 
 Options:
@@ -780,6 +782,8 @@ Manage security roles.
 | `ppds roles show <role>` | Show role details and assigned users |
 | `ppds roles assign <role> --user <user>` | Assign a role to a user |
 | `ppds roles remove <role> --user <user>` | Remove a role from a user |
+
+A role is given by id or by exact name. `assign` looks a name up among the roles of the user's business unit when the environment assigns a user only roles of their own business unit (record ownership across business units off, the default), refusing it when another business unit holds a different role of that name, and among the roles of every business unit when it is on; `remove` looks among the roles the user holds, and `show` among root roles. `--business-unit <name or id>` narrows a name to one business unit instead (a business unit name must itself match exactly one business unit; names are unique only under one parent, so use the id otherwise). A name that matches more than one role is refused, listing the matches, and nothing is changed: name the role by id, or add `--business-unit`.
 
 ### `ppds plugin-traces`
 

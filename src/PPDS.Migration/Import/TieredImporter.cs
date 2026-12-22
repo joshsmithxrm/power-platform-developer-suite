@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -13,6 +14,7 @@ using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Security;
+using PPDS.Internal;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Constants;
 using PPDS.Migration.DependencyInjection;
@@ -169,7 +171,6 @@ namespace PPDS.Migration.Import
             var entityResults = new ConcurrentBag<EntityImportResult>();
             var errors = new ConcurrentBag<MigrationError>();
             var warnings = new WarningCollector();
-            var totalImported = 0;
 
             _logger?.LogInformation("Starting tiered import: {Tiers} tiers, {Records} records",
                 plan.TierCount, data.TotalRecordCount);
@@ -186,54 +187,148 @@ namespace PPDS.Migration.Import
                     _schemaValidator, _recordFilters, _connectionPool, cancellationToken).ConfigureAwait(false);
             }
 
+            // context.Progress is the caller's reporter itself. Only the file, state-transition and
+            // relationship notifications and Complete go through context.TrackedProgress, which records, by
+            // reference, what the observer throws. Receipts, Error and the plugin restoration notice use the
+            // caller's reporter directly; the restoration notice's exception is recorded by reference too.
+            var observers = new ObserverFailureTracker();
+            var relationshipOutcomes = new RelationshipTally();
+            var deferredOutcomes = new DeferredTally();
+
             // Create shared import context for phase processors
             var context = new ImportContext(data, plan, options, idMappings, targetFieldMetadata, progress)
             {
                 OutputManager = options.OutputManager,
                 Warnings = warnings,
-                WrittenRecords = new WrittenRecordSet()
+                WrittenRecords = new WrittenRecordSet(),
+                ObserverFailures = observers,
+                RelationshipOutcomes = relationshipOutcomes,
+                DeferredOutcomes = deferredOutcomes
             };
+
+            // Opening the report set can fail. Do it after validation and before changing the target.
+            options.OutputManager?.BeginImport();
 
             // Disable plugins on entities with disableplugins=true
             var disabledPluginSteps = await DisablePluginsForImportAsync(
                 data, options, progress, cancellationToken).ConfigureAwait(false);
 
-            // Track whether we've re-enabled plugins so the finally-block fallback
-            // doesn't double-run after the inline call on the happy/failure paths.
-            var pluginsReenabled = false;
+            // A completion callback may throw after cleanup. All exit paths must
+            // observe the same restoration attempt, including its warnings. The task yields the
+            // cancellation or I/O failure the restoration notice threw, if any, after restoration ran.
+            // Only the success path raises it, so an earlier exception or cancellation is never replaced.
+            Task<ExceptionDispatchInfo?>? restoration = null;
+            Task<ExceptionDispatchInfo?> RestoreOnceAsync() => restoration ??=
+                EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings, observers);
+
+            // Retain completed phase outcomes if a later callback or checkpoint fails.
+            var completedTiers = 0;
+            var stoppedDuringWrites = false;
+            PhaseResult? deferredResult = null;
+            PhaseResult? relationshipResult = null;
+            var fileErrors = new List<MigrationError>();
+            var fileWarningAdded = false;
+
+            // One warning per import, without file names, ids or messages. It is recorded when the
+            // file phase ends so a later summary, cancellation or cleanup failure still carries it.
+            void AddFileUploadWarning()
+            {
+                if (fileWarningAdded || fileErrors.Count == 0)
+                    return;
+                fileWarningAdded = true;
+                warnings.AddWarning(new ImportWarning
+                {
+                    Code = "FILE_UPLOAD_FAILED",
+                    Message = $"File upload failed for {fileErrors.Count} file(s). Verify the target before retrying."
+                });
+            }
+
+            ImportResult InterruptedResult(Exception exception, bool streamFailed, bool observerFailed = false)
+            {
+                // Recover the file errors when cancellation, a broken stream or an observer failure after
+                // a file rejection prevents the phase result from reaching the caller.
+                if (fileErrors.Count > 0 &&
+                    (streamFailed || observerFailed || exception is OperationCanceledException))
+                {
+                    foreach (var error in fileErrors)
+                        errors.Add(error);
+                    AddFileUploadWarning();
+                }
+
+                // Associations settled before a report write failure, an observer failure or a
+                // cancellation stopped the relationship phase keep their counts, in the phase's units.
+                // Any other failure keeps the phase's own outcome (#1945): nothing is inferred for it.
+                var relationships = relationshipResult;
+                if (relationships == null &&
+                    (streamFailed || exception is OperationCanceledException || observers.SourceOf(exception) != null))
+                {
+                    relationships = relationshipOutcomes.Snapshot();
+                }
+
+                // Deferred updates confirmed before this import's own report write failure or a cancellation
+                // stopped the deferred phase keep their count, and the unresolved lookups it had already found
+                // (with ContinueOnError) keep their errors, once. The phase never returned, so ErrorCallback was
+                // not called for them and is not called now. Once the phase has returned, its own result and
+                // the rows already added are used instead. The same snapshot is taken for the two strict stops the
+                // phase marked by reference (#2218): an ordinary client release failure after a confirmed update,
+                // whose error row is then a diagnostic rather than a failed record, and an ordinary rejection whose
+                // release was interrupted. Any other failure keeps the phase's own outcome (#1945).
+                var deferred = deferredResult;
+                var markedDeferredStop = deferred == null && deferredOutcomes.IsMarkedStop(exception);
+                if (deferred == null &&
+                    (streamFailed || exception is OperationCanceledException || markedDeferredStop))
+                {
+                    deferred = deferredOutcomes.Snapshot();
+                    foreach (var error in deferred.Errors)
+                        errors.Add(error);
+                }
+
+                return BuildFailureResult(
+                    completedTiers, stoppedDuringWrites, entityResults, errors, warnings,
+                    data.TotalRecordCount, stopwatch.Elapsed,
+                    deferred, relationships, exception, streamFailed, options, progress,
+                    observerFailed,
+                    cleanupDiagnostic: markedDeferredStop && deferredOutcomes.IsCleanupStop(exception));
+            }
 
             try
             {
                 // Phase 1: Process tiers
                 var teamReferences = new ConcurrentBag<TeamReferenceTally>();
-                TierProcessingResult tierResult;
                 try
                 {
-                    tierResult = await ProcessTiersAsync(
-                        context, entityResults, errors, warnings, teamReferences, cancellationToken).ConfigureAwait(false);
+                    await ProcessTiersAsync(
+                        context, entityResults, errors, warnings, teamReferences,
+                        () => completedTiers++, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // The failure result carries the warning too.
-                    ReportUnwrittenTeamReferences(teamReferences, context, warnings);
+                    stoppedDuringWrites = true;
+                    // The failure result carries the warning too. A progress observer failing
+                    // while this exception unwinds must not replace it.
+                    ReportUnwrittenTeamReferences(teamReferences, context, warnings, unwinding: true);
                     throw;
                 }
-                totalImported = tierResult.TotalImported;
+                var totalImported = entityResults.Sum(r => r.SuccessCount);
                 var phase1Duration = stopwatch.Elapsed;
 
                 ReportUnwrittenTeamReferences(teamReferences, context, warnings);
 
                 // Phase 2: Process deferred fields
                 context.OutputManager?.LogProgress("Starting deferred fields phase");
-                var deferredResult = await _deferredFieldProcessor.ProcessAsync(context, cancellationToken)
+                deferredResult = await _deferredFieldProcessor.ProcessAsync(context, cancellationToken)
                     .ConfigureAwait(false);
                 var phase2Duration = deferredResult.Duration;
 
                 // Records that failed because a deferred lookup could not be resolved
+                // Capture the phase outcome before any progress or error sink can fail.
                 foreach (var error in deferredResult.Errors)
-                {
                     errors.Add(error);
-                    options.ErrorCallback?.Invoke(error);
+
+                if (options.ErrorCallback is { } reportError)
+                {
+                    foreach (var error in deferredResult.Errors)
+                        reportError(error);
                 }
 
                 // Phase 2.5: Upload file column data (before state transitions —
@@ -242,8 +337,11 @@ namespace PPDS.Migration.Import
                 if (_fileColumnProcessor != null && data.FileData.Count > 0)
                 {
                     context.OutputManager?.LogProgress("Starting file column upload phase");
-                    fileColumnResult = await _fileColumnProcessor.ProcessAsync(context, cancellationToken)
+                    fileColumnResult = await _fileColumnProcessor.ProcessAsync(context, fileErrors, cancellationToken)
                         .ConfigureAwait(false);
+                    AddFileUploadWarning();
+                    if (fileErrors.Count > 0)
+                        observers.MarkFileRejectionSettled();
                 }
                 else
                 {
@@ -254,7 +352,8 @@ namespace PPDS.Migration.Import
                 PhaseResult stateTransitionResult;
                 if (_stateTransitionProcessor != null)
                 {
-                    context.OutputManager?.LogProgress("Starting state transitions phase");
+                    observers.Observe(() => context.OutputManager?.LogProgress("Starting state transitions phase"),
+                        ObserverSource.Progress);
                     stateTransitionResult = await _stateTransitionProcessor.ProcessAsync(context, cancellationToken)
                         .ConfigureAwait(false);
                 }
@@ -275,7 +374,10 @@ namespace PPDS.Migration.Import
                                 await handler.ExecuteAsync(entitySchema.LogicalName, context, cancellationToken)
                                     .ConfigureAwait(false);
                             }
-                            catch (Exception ex) when (ex is not OperationCanceledException)
+                            // This import's own report-write failure is not a handler failure. It stops
+                            // the import with the report handling, with or without a file rejection.
+                            catch (Exception ex) when (ex is not OperationCanceledException &&
+                                                       options.OutputManager?.IdentifyWriteFailure(ex) == null)
                             {
                                 _logger?.LogWarning(ex,
                                     "Post-import handler {Handler} failed for entity {Entity}",
@@ -286,29 +388,46 @@ namespace PPDS.Migration.Import
                 }
 
                 // Phase 4: Process M2M relationships
-                context.OutputManager?.LogProgress("Starting M2M relationships phase");
-                var relationshipResult = await _relationshipProcessor.ProcessAsync(context, cancellationToken)
+                observers.Observe(() => context.OutputManager?.LogProgress("Starting M2M relationships phase"),
+                    ObserverSource.Progress);
+                relationshipResult = await _relationshipProcessor.ProcessAsync(context, cancellationToken)
                     .ConfigureAwait(false);
                 var phase4Duration = relationshipResult.Duration;
 
                 stopwatch.Stop();
 
-                _logger?.LogInformation("Import complete: {Records} imported, {Deferred} deferred, {Transitions} transitions, {M2M} relationships, {Files} files in {Duration}",
+                _logger?.LogInformation("Import phases processed: {Records} imported, {Deferred} deferred, {Transitions} transitions, {M2M} relationships, {Files} files in {Duration}",
                     totalImported, deferredResult.SuccessCount, stateTransitionResult.SuccessCount, relationshipResult.SuccessCount, fileColumnResult.SuccessCount, stopwatch.Elapsed);
 
                 // D5: re-enable plugins before building the result so any re-enable
                 // warnings (PluginStepReenableException → per-step warnings) are
                 // captured in ImportResult.Warnings.
-                await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
-                pluginsReenabled = true;
+                // If the restoration notice threw a cancellation or an I/O failure, restoration still ran
+                // once. With nothing earlier propagating, that same exception object is the first one and
+                // now takes its established handling below instead of Complete: a cancellation is rethrown
+                // after the partial receipt, this import's own report failure takes the report handling, and
+                // any other I/O failure takes the error handling (an observer failure after a file rejection).
+                if (await RestoreOnceAsync().ConfigureAwait(false) is { } restorationNoticeFailure)
+                    restorationNoticeFailure.Throw();
 
+                // Complete goes through the internal tracked reporter, so a failure there is recognized
+                // like any other observer failure after a file rejection.
                 return BuildImportResult(
                     plan, entityResults, errors, warnings,
                     totalImported, data.TotalRecordCount, CountSkipTableRecords(data), deferredResult, relationshipResult,
                     stopwatch.Elapsed, phase1Duration, phase2Duration, phase4Duration,
-                    options, progress);
+                    options, context.TrackedProgress);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException cancellation)
+            {
+                stopwatch.Stop();
+                await RestoreOnceAsync().ConfigureAwait(false);
+                // Do not write an error row for cancellation or replace the original exception.
+                if (progress is IProgress<ImportResult> receiver)
+                    TryNotify(() => receiver.Report(InterruptedResult(cancellation, streamFailed: false)));
+                throw;
+            }
+            catch (Exception ex)
             {
                 stopwatch.Stop();
                 _logger?.LogError(ex, "Import failed");
@@ -316,30 +435,38 @@ namespace PPDS.Migration.Import
                 if (ex is UnresolvedLookupException unresolved)
                 {
                     foreach (var error in unresolved.Errors)
-                    {
                         errors.Add(error);
-                        options.ErrorCallback?.Invoke(error);
-                    }
                 }
 
                 // Same as happy path: re-enable before building the failure result
                 // so post-import plugin state is visible in the surfaced warnings.
-                await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
-                pluginsReenabled = true;
+                await RestoreOnceAsync().ConfigureAwait(false);
 
-                return BuildFailureResult(
-                    plan, entityResults, errors, warnings,
-                    totalImported, data.TotalRecordCount, stopwatch.Elapsed, ex, options, progress);
+                // ProcessTiersAsync can fail after completed entities have reported success.
+                // Only those entity results are available when the tier total never returned.
+                var writeFailure = options.OutputManager?.IdentifyWriteFailure(ex);
+                // Classified where it was thrown, by reference, not by its type or message, and
+                // independently of which stream (if any) the exception belongs to. Without a file
+                // rejection nothing changes.
+                var observerSource = fileErrors.Count > 0 ? observers.SourceOf(ex) : null;
+                var result = InterruptedResult(ex, writeFailure != null, observerSource != null);
+                // After a file rejection, an exception the file ErrorCallback threw is rethrown whatever it
+                // is, including this import's own progress-log failure. This import's error-stream failure
+                // is rethrown wherever it came from. Its progress-log failure from anywhere else returns
+                // the failed result, which carries REPORT_INCOMPLETE.
+                if (writeFailure is { ErrorStream: true } || observerSource == ObserverSource.ErrorCallback)
+                {
+                    // Preserve the SDK callback exception and let the CLI retain the completed work.
+                    // A failed error callback is not called again; the same exception is rethrown once.
+                    TryNotify(() => (progress as IProgress<ImportResult>)?.Report(result));
+                    throw;
+                }
+                return result;
             }
             finally
             {
-                // Fallback: only fires if the try/catch above didn't reach the inline
-                // re-enable (e.g. OperationCanceledException). Plugins must not stay
-                // silently disabled if import is cancelled mid-flight.
-                if (!pluginsReenabled)
-                {
-                    await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
-                }
+                // Also restore if failure handling itself was interrupted.
+                await RestoreOnceAsync().ConfigureAwait(false);
             }
         }
 
@@ -486,23 +613,45 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
-        /// Re-enables plugins that were disabled during import.
+        /// Re-enables plugins that were disabled during import, exactly once per call, even if the notice
+        /// before it throws. Returns the cancellation or I/O failure the restoration notice threw, if any,
+        /// after restoration has been attempted.
         /// </summary>
-        private async Task EnablePluginsAfterImportAsync(
+        private async Task<ExceptionDispatchInfo?> EnablePluginsAfterImportAsync(
             IReadOnlyList<Guid> disabledPluginSteps,
             IProgressReporter progress,
-            IWarningCollector warnings)
+            IWarningCollector warnings,
+            ObserverFailureTracker observers)
         {
             if (disabledPluginSteps.Count == 0 || _pluginStepManager == null)
             {
-                return;
+                return null;
             }
 
-            progress.Report(new ProgressEventArgs
+            // A broken progress sink must not prevent restoration or hide the original cancellation,
+            // operation failure or report failure. A cancellation or I/O failure the notice throws (this
+            // import's own report-write failure, another report's, or any other IOException) is kept, not
+            // swallowed: the caller raises the same object after restoration unless an earlier exception or
+            // cancellation is already propagating. It is recorded by reference like the other progress
+            // notifications, so after a settled file rejection it is an observer failure, not an operation
+            // failure. Any other failure of the notice is dropped, as before.
+            ExceptionDispatchInfo? noticeFailure = null;
+            try
             {
-                Phase = MigrationPhase.Complete,
-                Message = $"Re-enabling {disabledPluginSteps.Count} plugin steps..."
-            });
+                observers.Observe(() => progress.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Complete,
+                    Message = $"Re-enabling {disabledPluginSteps.Count} plugin steps..."
+                }), ObserverSource.Progress);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or System.IO.IOException)
+            {
+                noticeFailure = ExceptionDispatchInfo.Capture(ex);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogDebug(ex, "Progress observer failed on the plugin re-enable notice");
+            }
 
             try
             {
@@ -550,29 +699,46 @@ namespace PPDS.Migration.Import
                     Impact = $"{disabledPluginSteps.Count} plugin step(s) may remain disabled and must be re-enabled manually."
                 });
             }
+
+            return noticeFailure;
         }
 
         /// <summary>
         /// Processes all tiers sequentially, importing entities within each tier in parallel.
         /// </summary>
-        private async Task<TierProcessingResult> ProcessTiersAsync(
+        private async Task ProcessTiersAsync(
             ImportContext context,
             ConcurrentBag<EntityImportResult> entityResults,
             ConcurrentBag<MigrationError> errors,
             IWarningCollector warnings,
             ConcurrentBag<TeamReferenceTally> teamReferences,
+            Action tierCompleted,
             CancellationToken cancellationToken)
         {
             var totalEntities = context.Data.EntityData.Count;
             var overallTotal = context.Data.TotalRecordCount;
             long overallProcessed = 0;
-            var totalImported = 0;
+
+            void PublishResult(EntityImportResult result)
+            {
+                entityResults.Add(result);
+                // Retain every outcome before a failing stream or callback can stop delivery.
+                foreach (var error in result.Errors)
+                    errors.Add(error);
+                if (context.Options.ErrorCallback is { } reportError)
+                {
+                    foreach (var error in result.Errors)
+                        reportError(error);
+                }
+            }
 
             foreach (var tier in context.Plan.Tiers)
             {
                 var tierStopwatch = Stopwatch.StartNew();
                 var tierRecordsSuccess = 0L;
                 var tierRecordsFailed = 0L;
+                var tierRecordsNotAttempted = 0L;
+                var tierUnconfirmed = 0L;
 
                 context.OutputManager?.LogTierStart(tier.TierNumber, tier.Entities.ToArray());
 
@@ -616,25 +782,57 @@ namespace PPDS.Migration.Import
                         context.Plan.DeferredFields.TryGetValue(entityName, out var deferredFields);
                         var entityFieldMetadata = context.TargetFieldMetadata.GetFieldsForEntity(entityName);
 
-                        var result = await ImportEntityAsync(
-                            entityName,
-                            records,
-                            tier.TierNumber,
-                            deferredFields,
-                            entityFieldMetadata,
-                            context,
-                            effectiveMode,
-                            warnings,
-                            teamReferences,
-                            ct).ConfigureAwait(false);
+                        // Each parallel worker owns its result until completion or interruption.
+                        // Parallel.ForEachAsync only rethrows one failure, so retain every worker's
+                        // confirmed writes and errors here before sibling cancellation unwinds the tier.
+                        var entityStopwatch = Stopwatch.StartNew();
+                        var result = new EntityImportResult
+                        {
+                            EntityLogicalName = entityName,
+                            TierNumber = tier.TierNumber
+                        };
+                        try
+                        {
+                            await ImportEntityAsync(
+                                result, records, deferredFields, entityFieldMetadata, context,
+                                effectiveMode, warnings, teamReferences, ct).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            result.Success = false;
+                            if (ex is ImportFailureException failure)
+                            {
+                                if (failure.Error.IsRecordFailure) result.FailureCount++;
+                                result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
+                                result.Errors = result.Errors.Where(e => !e.CleanupDiagnostic)
+                                    .Append(failure.Error).Concat(result.Errors.Where(e => e.CleanupDiagnostic)).ToArray();
+                            }
+                            if (result.RecordCount > 0 || result.Errors.Count > 0)
+                            {
+                                result.Duration = entityStopwatch.Elapsed;
+                                PublishResult(result);
+                            }
+                            throw;
+                        }
 
-                        entityResults.Add(result);
-                        Interlocked.Add(ref totalImported, result.SuccessCount);
-
+                        result.Duration = entityStopwatch.Elapsed;
+                        PublishResult(result);
                         Interlocked.Add(ref tierRecordsSuccess, result.SuccessCount);
                         Interlocked.Add(ref tierRecordsFailed, result.FailureCount);
+                        Interlocked.Add(ref tierRecordsNotAttempted, result.NotAttemptedCount);
+                        Interlocked.Add(ref tierUnconfirmed, result.UnconfirmedCount);
 
                         Interlocked.Add(ref overallProcessed, result.RecordCount);
+
+                        if (result.UnconfirmedCount > 0)
+                        {
+                            var message = $"{entityName}: {result.UnconfirmedCount:N0} write(s) unconfirmed. Verify the target before retrying.";
+                            context.OutputManager?.LogProgress(message);
+                            context.TrackedProgress.Report(new ProgressEventArgs
+                            {
+                                Phase = MigrationPhase.Importing, Entity = entityName, Message = message
+                            });
+                        }
 
                         if (result.Duration.TotalSeconds > 0)
                         {
@@ -647,22 +845,24 @@ namespace PPDS.Migration.Import
                             var errorSummary = result.Errors.FirstOrDefault()?.Message ?? "Multiple errors";
                             context.OutputManager?.LogEntityError(entityName, result.FailureCount, errorSummary);
                         }
-
-                        foreach (var error in result.Errors)
-                        {
-                            errors.Add(error);
-                            context.Options.ErrorCallback?.Invoke(error);
-                        }
                     }).ConfigureAwait(false);
 
+                // All workers finished. A failure writing the tier summary cannot undo this tier.
+                tierCompleted();
                 tierStopwatch.Stop();
                 var tierDuration = tierStopwatch.Elapsed;
                 var tierRps = tierDuration.TotalSeconds > 0
                     ? tierRecordsSuccess / tierDuration.TotalSeconds
                     : 0;
 
-                var tierSummaryMessage = tierRecordsFailed > 0
-                    ? $"Tier {tier.TierNumber} completed: {tier.Entities.Count} entities, {tierRecordsSuccess:N0} records ({tierRecordsFailed:N0} failed) in {tierDuration:mm\\:ss} @ {tierRps:F0} rec/s"
+                var tierProblems = string.Join(", ", new[]
+                {
+                    tierRecordsFailed > 0 ? $"{tierRecordsFailed:N0} failed" : null,
+                    tierRecordsNotAttempted > 0 ? $"{tierRecordsNotAttempted:N0} not attempted" : null,
+                    tierUnconfirmed > 0 ? $"{tierUnconfirmed:N0} unconfirmed" : null
+                }.Where(p => p != null));
+                var tierSummaryMessage = tierProblems.Length > 0
+                    ? $"Tier {tier.TierNumber} completed: {tier.Entities.Count} entities, {tierRecordsSuccess:N0} records ({tierProblems}) in {tierDuration:mm\\:ss} @ {tierRps:F0} rec/s"
                     : $"Tier {tier.TierNumber} completed: {tier.Entities.Count} entities, {tierRecordsSuccess:N0} records in {tierDuration:mm\\:ss} @ {tierRps:F0} rec/s";
 
                 context.Progress.Report(new ProgressEventArgs
@@ -678,8 +878,6 @@ namespace PPDS.Migration.Import
                 _logger?.LogInformation("Tier {Tier} complete: {Entities} entities, {Records} records in {Duration}",
                     tier.TierNumber, tier.Entities.Count, tierRecordsSuccess, tierDuration);
             }
-
-            return new TierProcessingResult { TotalImported = totalImported };
         }
 
         /// <summary>
@@ -699,6 +897,21 @@ namespace PPDS.Migration.Import
             }
 
             return count;
+        }
+
+        // Statistics are optional. Sampling them must not replace a settled import result.
+        private PoolStatistics? TryGetPoolStatistics()
+        {
+            try { return _connectionPool.Statistics; }
+            catch (Exception) { return null; }
+        }
+
+        // A secondary notification must not interrupt cleanup or replace an import or report error.
+        // ErrorCallback itself still propagates to the SDK caller.
+        private static void TryNotify(Action notify)
+        {
+            try { notify(); }
+            catch (Exception) { /* Preserve the primary outcome. */ }
         }
 
         /// <summary>
@@ -721,16 +934,36 @@ namespace PPDS.Migration.Import
             ImportOptions options,
             IProgressReporter progress)
         {
+            var recordsNotAttempted = entityResults.Sum(r => r.NotAttemptedCount);
+            var deferredNotAttempted = deferredResult.NotAttemptedCount;
+            // Both streams are checked. A report write failure that did not stop the import (for example,
+            // one a caller's own code caught) still means the report is incomplete: the import is not
+            // reported as a success.
+            var reportIncomplete = options.OutputManager?.HasStreamFailure == true;
+            if (reportIncomplete && !warnings.GetWarnings().Any(w => w.Code == "REPORT_INCOMPLETE"))
+            {
+                warnings.AddWarning(new ImportWarning
+                {
+                    Code = "REPORT_INCOMPLETE",
+                    Message = ImportOutputManager.IncompleteMessage
+                });
+            }
+
             var result = new ImportResult
             {
-                Success = errors.IsEmpty,
+                Success = errors.IsEmpty && !reportIncomplete && entityResults.All(r => r.Success)
+                    && recordsNotAttempted == 0 && deferredNotAttempted == 0 && deferredResult.UnconfirmedCount == 0,
                 TiersProcessed = plan.TierCount,
                 SourceRecordCount = sourceRecordCount,
                 RecordsImported = totalImported,
                 RecordsUpdated = deferredResult.SuccessCount,
+                RecordsNotAttempted = recordsNotAttempted,
+                RecordsUnconfirmed = entityResults.Sum(r => r.UnconfirmedCount),
+                DeferredUpdatesUnconfirmed = deferredResult.UnconfirmedCount,
+                DeferredUpdatesNotAttempted = deferredNotAttempted,
                 RelationshipsProcessed = relationshipResult.SuccessCount,
                 RelationshipsFailed = relationshipResult.FailureCount,
-                UnresolvedLookupFailures = deferredResult.Errors.Count,
+                UnresolvedLookupFailures = deferredResult.Errors.Count(e => !e.IsUnconfirmed),
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 Phase1Duration = phase1Duration,
@@ -738,7 +971,7 @@ namespace PPDS.Migration.Import
                 Phase3Duration = phase3Duration,
                 EntityResults = entityResults.ToArray(),
                 Errors = errors.ToArray(),
-                PoolStatistics = _connectionPool.Statistics,
+                PoolStatistics = TryGetPoolStatistics(),
                 Warnings = warnings.GetWarnings()
             };
 
@@ -772,9 +1005,13 @@ namespace PPDS.Migration.Import
             {
                 Success = result.Success,
                 SourceRecordCount = sourceRecordCount,
-                RecordsProcessed = result.RecordsImported + result.RecordsUpdated + totalFailureCount + relationshipResult.SuccessCount,
+                RecordsImported = result.RecordsImported,
+                RecordsProcessed = result.RecordsImported + result.RecordsUpdated + totalFailureCount
+                    + relationshipResult.SuccessCount + result.Errors.Count(error => error.IsUnconfirmed),
                 SuccessCount = result.RecordsImported + result.RecordsUpdated + relationshipResult.SuccessCount,
                 FailureCount = totalFailureCount,
+                NotAttemptedCount = recordsNotAttempted > 0 ? recordsNotAttempted : null,
+                DeferredUpdatesNotAttempted = deferredNotAttempted > 0 ? deferredNotAttempted : null,
                 CreatedCount = totalCreated,
                 UpdatedCount = totalUpdated,
                 M2MCount = relationshipResult.SuccessCount > 0 ? relationshipResult.SuccessCount : null,
@@ -782,57 +1019,149 @@ namespace PPDS.Migration.Import
                 UnresolvedLookupFailures = result.UnresolvedLookupFailures > 0 ? result.UnresolvedLookupFailures : null,
                 UnresolvedLookupsSkipped = result.UnresolvedLookupsSkipped > 0 ? result.UnresolvedLookupsSkipped : null,
                 SkippedRecordCount = skippedRecordCount > 0 ? skippedRecordCount : null,
-                PoolStatistics = _connectionPool.Statistics,
+                RecordsUnconfirmed = result.RecordsUnconfirmed > 0 ? result.RecordsUnconfirmed : null,
+                DeferredUpdatesUnconfirmed = result.DeferredUpdatesUnconfirmed > 0 ? result.DeferredUpdatesUnconfirmed : null,
+                PoolStatistics = result.PoolStatistics,
                 Duration = result.Duration,
                 Errors = errors.ToArray()
             });
 
+            // Complete is the last notification. The observer can break this import's own report there and
+            // swallow the failure, after Complete has already seen Success = true. The returned result is
+            // authoritative: it fails with one REPORT_INCOMPLETE. Complete is not called again, no error row
+            // is added and the counts are unchanged.
+            MarkReportIncomplete(result, warnings, options);
             return result;
+        }
+
+        /// <summary>
+        /// When this import's own report manager (<see cref="ImportOptions.OutputManager"/>, either stream)
+        /// has failed, marks <paramref name="result"/> failed and adds one REPORT_INCOMPLETE warning.
+        /// Idempotent; never adds an error row or changes a count. Another manager's failure or an unrelated
+        /// exception is not seen here.
+        /// </summary>
+        private static void MarkReportIncomplete(ImportResult result, IWarningCollector warnings, ImportOptions options)
+        {
+            if (options.OutputManager?.HasStreamFailure != true)
+                return;
+
+            result.Success = false;
+            if (result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"))
+                return;
+
+            if (!warnings.GetWarnings().Any(w => w.Code == "REPORT_INCOMPLETE"))
+            {
+                warnings.AddWarning(new ImportWarning
+                {
+                    Code = "REPORT_INCOMPLETE",
+                    Message = ImportOutputManager.IncompleteMessage
+                });
+            }
+            result.Warnings = warnings.GetWarnings();
         }
 
         /// <summary>
         /// Builds the failure import result when an exception occurs.
         /// </summary>
         private ImportResult BuildFailureResult(
-            ExecutionPlan plan,
+            int completedTiers,
+            bool stoppedDuringWrites,
             ConcurrentBag<EntityImportResult> entityResults,
             ConcurrentBag<MigrationError> errors,
             IWarningCollector warnings,
-            int totalImported,
             int sourceRecordCount,
             TimeSpan duration,
+            PhaseResult? deferredResult,
+            PhaseResult? relationshipResult,
             Exception ex,
+            bool streamFailed,
             ImportOptions options,
-            IProgressReporter progress)
+            IProgressReporter progress,
+            bool observerFailed = false,
+            bool cleanupDiagnostic = false)
         {
             var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
-            progress.Error(ex, "Import failed");
 
-            var exceptionError = new MigrationError
+            var exceptionError = (ex as ImportFailureException)?.Error ?? new MigrationError
             {
                 Phase = MigrationPhase.Importing,
                 Message = safeMessage,
                 // Classify the stop explicitly: its message names the steps it skipped, and text matching
                 // would read "duplicate rule publication" as a duplicate record.
-                Pattern = ex is UnresolvedLookupException ? UnresolvedLookupException.ErrorPattern : null
+                Pattern = ex is UnresolvedLookupException ? UnresolvedLookupException.ErrorPattern : null,
+                // A strict stop on a client release failure after a confirmed deferred update (#2218): the row
+                // is kept and reported, but no record failed, so report summaries do not count it as one.
+                CleanupDiagnostic = cleanupDiagnostic
             };
 
-            options.ErrorCallback?.Invoke(exceptionError);
-
-            return new ImportResult
+            var result = new ImportResult
             {
                 Success = false,
-                TiersProcessed = plan.TierCount,
+                TiersProcessed = completedTiers,
                 SourceRecordCount = sourceRecordCount,
-                RecordsImported = totalImported,
-                UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved ? unresolved.Errors.Count : 0,
+                RecordsImported = entityResults.Sum(r => r.SuccessCount),
+                RecordsNotAttempted = entityResults.Sum(r => r.NotAttemptedCount),
+                RecordsUnconfirmed = entityResults.Sum(r => r.UnconfirmedCount),
+                DeferredUpdatesNotAttempted = deferredResult?.NotAttemptedCount ?? 0,
+                DeferredUpdatesUnconfirmed = deferredResult?.UnconfirmedCount ?? 0,
+                StoppedWriteFailureCount = stoppedDuringWrites ? entityResults.Sum(r => r.FailureCount) : null,
+                RecordsUpdated = deferredResult?.SuccessCount ?? 0,
+                RelationshipsProcessed = relationshipResult?.SuccessCount ?? 0,
+                RelationshipsFailed = relationshipResult?.FailureCount ?? 0,
+                UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved
+                    ? unresolved.Errors.Count : deferredResult?.Errors.Count(e => !e.IsUnconfirmed) ?? 0,
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 EntityResults = entityResults.ToArray(),
-                Errors = errors.Append(exceptionError).ToArray(),
-                PoolStatistics = _connectionPool.Statistics,
+                // An observer or error callback failing after a file rejection is not a record failure:
+                // the file errors are already in errors and were already reported.
+                Errors = streamFailed || observerFailed || ex is OperationCanceledException or ImportFailureException
+                    ? errors.ToArray() : errors.Append(exceptionError).ToArray(),
+                PoolStatistics = TryGetPoolStatistics(),
                 Warnings = warnings.GetWarnings()
             };
+
+            // This import's report health is checked after every notification and before every return, so a
+            // failure an observer or callback swallowed is still reported, once.
+            MarkReportIncomplete(result, warnings, options);
+            if (ex is OperationCanceledException)
+                return result;
+
+            // Keep the import failure separate from any failure delivering the report.
+            // A throwing ErrorCallback still propagates to the SDK caller.
+            // Preserve the original cleanup/observer exception and the primary row's uncertainty count.
+            var reported = ex is ImportFailureException || (stoppedDuringWrites && result.RecordsUnconfirmed > 0)
+                ? new ImportFailureException(exceptionError, result.Errors.Count(e => e.IsUnconfirmed))
+                : ex;
+            TryNotify(() => progress.Error(reported, "Import failed"));
+            // The reporter can break a report stream while being told of the failure.
+            MarkReportIncomplete(result, warnings, options);
+            if (streamFailed || observerFailed || ex is ImportFailureException)
+                return result;
+
+            try
+            {
+                if (options.ErrorCallback is { } reportError)
+                {
+                    if (ex is UnresolvedLookupException stop)
+                    {
+                        foreach (var error in stop.Errors)
+                            reportError(error);
+                    }
+                    reportError(exceptionError);
+                }
+            }
+            catch
+            {
+                // A strict stop can encounter its first stream failure while reporting the stop.
+                MarkReportIncomplete(result, warnings, options);
+                TryNotify(() => (progress as IProgress<ImportResult>)?.Report(result));
+                throw;
+            }
+
+            // The callback can break this import's report and swallow the failure. The row stays as it is.
+            MarkReportIncomplete(result, warnings, options);
+            return result;
         }
 
         private static int CountUnresolvedLookupsSkipped(IWarningCollector warnings)
@@ -840,18 +1169,9 @@ namespace PPDS.Migration.Import
             return warnings.GetWarnings().Count(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped);
         }
 
-        /// <summary>
-        /// Result of processing all tiers.
-        /// </summary>
-        private readonly struct TierProcessingResult
-        {
-            public int TotalImported { get; init; }
-        }
-
-        private async Task<EntityImportResult> ImportEntityAsync(
-            string entityName,
+        private async Task ImportEntityAsync(
+            EntityImportResult result,
             IReadOnlyList<Entity> records,
-            int tierNumber,
             IReadOnlyList<string>? deferredFields,
             IReadOnlyDictionary<string, FieldValidity> fieldMetadata,
             ImportContext context,
@@ -860,7 +1180,8 @@ namespace PPDS.Migration.Import
             ConcurrentBag<TeamReferenceTally> teamReferences,
             CancellationToken cancellationToken)
         {
-            var entityStopwatch = Stopwatch.StartNew();
+            var entityName = result.EntityLogicalName;
+            var tierNumber = result.TierNumber;
             var deferredSet = deferredFields != null
                 ? new HashSet<string>(deferredFields, StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1024,6 +1345,7 @@ namespace PPDS.Migration.Import
                 BypassPowerAutomateFlows = options.BypassPowerAutomateFlows
             };
 
+            result.PlannedWrites = preparedRecords.Count;
             BulkOperationResult bulkResult;
             if (options.UseBulkApis)
             {
@@ -1042,7 +1364,7 @@ namespace PPDS.Migration.Import
                     // Group records by mapped owner for impersonation
                     bulkResult = await ExecuteWithOwnerGroupingAsync(
                         entityName, preparedRecords, ownerMapping, operationType, bulkOptions,
-                        effectiveMode, options, progressAdapter, cancellationToken).ConfigureAwait(false);
+                        effectiveMode, options, result, progressAdapter, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
@@ -1052,9 +1374,10 @@ namespace PPDS.Migration.Import
                         operationType,
                         bulkOptions,
                         null,
-                        async (_, recs) => await ExecuteIndividualOperationsAsync(entityName, recs.ToList(), effectiveMode, options, null, cancellationToken).ConfigureAwait(false),
+                        async (_, recs) => await ExecuteIndividualOperationsAsync(entityName, recs.ToList(), effectiveMode, options, result, null, cancellationToken).ConfigureAwait(false),
                         progressAdapter,
-                        cancellationToken).ConfigureAwait(false);
+                        cancellationToken,
+                        partial => PreservePartial(result, effectiveMode, partial)).ConfigureAwait(false);
                 }
 
                 // Emit warning if bulk fallback occurred during this call (not previously known)
@@ -1078,12 +1401,12 @@ namespace PPDS.Migration.Import
                 {
                     bulkResult = await ExecuteWithOwnerGroupingAsync(
                         entityName, preparedRecords, ownerMapping, BulkOperationType.Upsert, bulkOptions,
-                        effectiveMode, options, null, cancellationToken).ConfigureAwait(false);
+                        effectiveMode, options, result, null, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
                     // UseBulkApis is false - use individual operations directly
-                    bulkResult = await ExecuteIndividualOperationsAsync(entityName, preparedRecords, effectiveMode, options, null, cancellationToken).ConfigureAwait(false);
+                    bulkResult = await ExecuteIndividualOperationsAsync(entityName, preparedRecords, effectiveMode, options, result, null, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -1098,32 +1421,107 @@ namespace PPDS.Migration.Import
             // to a record that was filtered out or whose write failed is treated as unresolved.
             context.WrittenRecords?.MarkWritten(entityName, preparedRecords, bulkResult);
 
-            // Convert BulkOperationErrors to MigrationErrors
-            var allErrors = bulkResult.Errors.Select(e => new MigrationError
+            result.RecordCount = bulkResult.TotalCount;
+            result.NotAttemptedCount = bulkResult.NotAttemptedCount;
+            result.SuccessCount = bulkResult.SuccessCount;
+            result.FailureCount = ConfirmedFailures(bulkResult);
+            result.CreatedCount = bulkResult.CreatedCount;
+            result.UpdatedCount = bulkResult.UpdatedCount;
+            if (result.Errors.Count == 0 && bulkResult.Errors.Count > 0)
+            {
+                result.Errors = WriteErrors(entityName, effectiveMode, bulkResult.Errors);
+            }
+            result.Success = bulkResult.FailureCount == 0 && bulkResult.SuccessCount == preparedRecords.Count;
+        }
+
+        // The shared SDK counts all unsuccessful operations. Only migration separates
+        // confirmed row failures from writes that still require target verification.
+        private static int ConfirmedFailures(BulkOperationResult result) =>
+            result.FailureCount - result.Errors.Count(error => error.IsUnconfirmed);
+
+        private static void PreservePartial(
+            EntityImportResult result, ImportMode mode, BulkOperationResult completed, IReadOnlyList<int>? indices = null)
+        {
+            result.RecordCount += completed.TotalCount;
+            result.NotAttemptedCount += completed.NotAttemptedCount;
+            result.SuccessCount += completed.SuccessCount;
+            result.FailureCount += ConfirmedFailures(completed);
+            if (completed.CreatedCount is int created) result.CreatedCount = (result.CreatedCount ?? 0) + created;
+            if (completed.UpdatedCount is int updated) result.UpdatedCount = (result.UpdatedCount ?? 0) + updated;
+
+            if (completed.Errors.Count > 0)
+            {
+                var errors = WriteErrors(result.EntityLogicalName, mode, completed.Errors);
+                if (indices != null)
+                {
+                    foreach (var error in errors)
+                    {
+                        if (error.RecordIndex is int index && index >= 0 && index < indices.Count)
+                        {
+                            error.RecordIndex = indices[index];
+                        }
+                    }
+                }
+                result.Errors = result.Errors.Concat(errors).ToArray();
+            }
+        }
+
+        private static List<MigrationError> WriteErrors(
+            string entityName, ImportMode effectiveMode, IReadOnlyList<BulkOperationError> errors)
+        {
+            // Only the failed request can establish that the named target was in its batch.
+            // The prepared input also contains other probes, batches and impersonated groups.
+            // Project the shared batch evidence once, before discarding unsupported advice.
+            IReadOnlyList<BatchFailureDiagnostic>? lastBatch = null;
+            IReadOnlyList<BatchFailureDiagnostic>? evidence = null;
+            HashSet<Guid>? confirmedSiblingIds = null;
+            var allErrors = new List<MigrationError>(errors.Count);
+            foreach (var error in errors)
+            {
+                if (!ReferenceEquals(lastBatch, error.Diagnostics))
+                {
+                    lastBatch = error.Diagnostics;
+                    evidence = ImportErrorClassifier.ReferenceEvidence(lastBatch);
+                    confirmedSiblingIds = lastBatch?
+                        .Where(d => d.Pattern == "SAME_BATCH_REFERENCE" &&
+                            string.Equals(d.ReferencedEntityName, entityName, StringComparison.OrdinalIgnoreCase))
+                        .Select(d => d.ReferencedId)
+                        .ToHashSet();
+                }
+
+                allErrors.Add(WriteError(entityName, effectiveMode, error, confirmedSiblingIds, evidence));
+            }
+
+            return allErrors;
+        }
+
+        private static MigrationError WriteError(
+            string entityName,
+            ImportMode mode,
+            BulkOperationError error,
+            ISet<Guid>? confirmedSiblingIds = null,
+            IReadOnlyList<BatchFailureDiagnostic>? diagnostics = null,
+            int? inputIndex = null)
+        {
+            return new MigrationError
             {
                 Phase = MigrationPhase.Importing,
                 EntityLogicalName = entityName,
-                RecordIndex = e.Index,
-                RecordId = e.RecordId,
-                ErrorCode = e.ErrorCode,
-                Message = e.Message,
-                Diagnostics = e.Diagnostics
-            }).ToList();
-
-            entityStopwatch.Stop();
-
-            return new EntityImportResult
-            {
-                EntityLogicalName = entityName,
-                TierNumber = tierNumber,
-                RecordCount = records.Count,
-                SuccessCount = bulkResult.SuccessCount,
-                FailureCount = bulkResult.FailureCount,
-                CreatedCount = bulkResult.CreatedCount,
-                UpdatedCount = bulkResult.UpdatedCount,
-                Duration = entityStopwatch.Elapsed,
-                Success = bulkResult.FailureCount == 0,
-                Errors = allErrors
+                RecordIndex = inputIndex ?? error.Index,
+                IsUnconfirmed = error.IsUnconfirmed,
+                RecordId = error.RecordId,
+                ErrorCode = error.ErrorCode,
+                Operation = mode.ToString(),
+                Message = error.Message,
+                Diagnostics = diagnostics,
+                Pattern = mode switch
+                {
+                    _ when error.IsUnconfirmed => ImportErrorClassifier.UnconfirmedWrite,
+                    ImportMode.Update => ImportErrorClassifier.MissingRecordPatternFor(
+                        error.ErrorCode, error.Message, entityName, error.RecordId, confirmedSiblingIds,
+                        error.SharedUpdateTargetCounts, diagnostics),
+                    _ => null
+                }
             };
         }
 
@@ -1132,62 +1530,137 @@ namespace PPDS.Migration.Import
             List<Entity> records,
             ImportMode effectiveMode,
             ImportOptions options,
+            EntityImportResult result,
             DataverseClientOptions? clientOptions,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            IReadOnlyList<int>? inputIndices = null)
         {
             var createdIds = new List<Guid>();
             var errors = new List<BulkOperationError>();
             var successCount = 0;
             var failureCount = 0;
 
-            await using var client = await _connectionPool.GetClientAsync(clientOptions, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var client = await _connectionPool.GetClientAsync(clientOptions, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            for (var i = 0; i < records.Count; i++)
+            // A throw bypasses the normal entity/group result merge. Keep already-settled errors
+            // at their original input positions, without counting successful writes twice.
+            void PreserveRowErrors()
             {
-                var record = records[i];
-                try
+                if (errors.Count == 0) return;
+                result.FailureCount += errors.Count(error => !error.IsUnconfirmed);
+                result.Errors = result.Errors.Concat(errors.Select(error => WriteError(
+                    entityName, effectiveMode, error, inputIndex: inputIndices?[error.Index]))).ToArray();
+            }
+
+            Exception? primary = null;
+            try
+            {
+                for (var i = 0; i < records.Count; i++)
                 {
-                    Guid newId;
-                    switch (effectiveMode)
+                    var record = records[i];
+                    var dispatched = false;
+                    try
                     {
-                        case ImportMode.Create:
-                            var createRequest = new CreateRequest { Target = record };
-                            createRequest.ApplyBypassOptions(options);
-                            var createResponse = (CreateResponse)await client.ExecuteAsync(createRequest, cancellationToken).ConfigureAwait(false);
-                            newId = createResponse.id;
-                            break;
-                        case ImportMode.Update:
-                            var updateRequest = new UpdateRequest { Target = record };
-                            updateRequest.ApplyBypassOptions(options);
-                            await client.ExecuteAsync(updateRequest, cancellationToken).ConfigureAwait(false);
-                            newId = record.Id;
-                            break;
-                        default:
-                            var upsertRequest = new UpsertRequest { Target = record };
-                            upsertRequest.ApplyBypassOptions(options);
-                            var upsertResponse = (UpsertResponse)await client.ExecuteAsync(upsertRequest, cancellationToken).ConfigureAwait(false);
-                            newId = upsertResponse.Target?.Id ?? record.Id;
-                            break;
+                        OrganizationRequest request = effectiveMode switch
+                        {
+                            ImportMode.Create => new CreateRequest { Target = record },
+                            ImportMode.Update => new UpdateRequest { Target = record },
+                            _ => new UpsertRequest { Target = record }
+                        };
+                        request.ApplyBypassOptions(options);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        dispatched = true;
+                        result.RecordCount++;
+                        var response = await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+                        var newId = effectiveMode switch
+                        {
+                            ImportMode.Create => ((CreateResponse)response).id,
+                            ImportMode.Update => record.Id,
+                            _ => ((UpsertResponse)response).Target?.Id ?? record.Id
+                        };
+
+                        createdIds.Add(newId);
+                        successCount++;
+                        result.SuccessCount++;
                     }
-
-                    createdIds.Add(newId);
-                    successCount++;
-                }
-                catch (Exception ex)
-                {
-                    failureCount++;
-                    errors.Add(new BulkOperationError
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
-                        Index = i,
-                        RecordId = record.Id != Guid.Empty ? record.Id : null,
-                        ErrorCode = -1,
-                        Message = ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
-                    });
-
-                    if (!options.ContinueOnError)
-                    {
+                        if (dispatched)
+                        {
+                            // The request may have reached Dataverse before the caller stopped waiting.
+                            errors.Add(new BulkOperationError
+                            {
+                                Index = i,
+                                IsUnconfirmed = true,
+                                RecordId = record.Id != Guid.Empty ? record.Id : null,
+                                ErrorCode = -1,
+                                Message = "Write outcome unconfirmed. Verify the target before retrying. The import was cancelled while waiting for the reply."
+                            });
+                        }
+                        result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
+                        PreserveRowErrors();
                         throw;
                     }
+                    catch (Exception ex)
+                    {
+                        var detail = (ex as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail;
+                        var message = string.IsNullOrWhiteSpace(detail?.Message) ? ex.Message : detail.Message;
+                        var unconfirmed = dispatched && WriteTransport.IsUnconfirmed(ex);
+                        if (unconfirmed)
+                        {
+                            message = $"Write outcome unconfirmed. Verify the target before retrying. {message}";
+                        }
+                        var error = new BulkOperationError
+                        {
+                            Index = i,
+                            IsUnconfirmed = unconfirmed,
+                            RecordId = record.Id != Guid.Empty ? record.Id : null,
+                            ErrorCode = detail?.ErrorCode ?? -1,
+                            Message = ConnectionStringRedactor.RedactExceptionMessage(message)
+                        };
+
+                        if (!options.ContinueOnError)
+                        {
+                            // A stopped owner group never reaches the normal index remapping step.
+                            throw new ImportFailureException(WriteError(
+                                entityName, effectiveMode, error, inputIndex: inputIndices?[i]));
+                        }
+
+                        failureCount++;
+                        errors.Add(error);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                primary = ex;
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception release)
+                {
+                    var diagnostic = new MigrationError
+                    {
+                        Phase = MigrationPhase.Importing,
+                        EntityLogicalName = entityName,
+                        Operation = "ReleaseClient",
+                        CleanupDiagnostic = true,
+                        Message = "Client release failed: " + ConnectionStringRedactor.RedactExceptionMessage(release.Message)
+                    };
+                    if (primary == null)
+                    {
+                        PreserveRowErrors();
+                        if (release is OperationCanceledException && cancellationToken.IsCancellationRequested) throw;
+                        throw new ImportFailureException(diagnostic);
+                    }
+
+                    // Retain the primary exception (including cancellation) while surfacing cleanup separately.
+                    result.Errors = result.Errors.Append(diagnostic).ToArray();
                 }
             }
 
@@ -1209,6 +1682,7 @@ namespace PPDS.Migration.Import
             BulkOperationOptions bulkOptions,
             ImportMode effectiveMode,
             ImportOptions options,
+            EntityImportResult result,
             IProgress<Dataverse.Progress.ProgressSnapshot>? progress,
             CancellationToken cancellationToken)
         {
@@ -1237,8 +1711,13 @@ namespace PPDS.Migration.Import
 
             // Execute each owner group
             var allErrors = new List<BulkOperationError>();
+            var mappedErrors = new List<MigrationError>();
+            result.Errors = mappedErrors;
+            var totalAttempted = 0;
             var totalSuccess = 0;
             var totalFailure = 0;
+            var totalNotAttempted = 0;
+            var wasCancelled = false;
             int? totalCreated = null;
             int? totalUpdated = null;
 
@@ -1259,18 +1738,22 @@ namespace PPDS.Migration.Import
                         bulkOptions,
                         clientOptions,
                         async (_, recs) => await ExecuteIndividualOperationsAsync(
-                            entityName, recs.ToList(), effectiveMode, options, clientOptions, cancellationToken).ConfigureAwait(false),
+                            entityName, recs.ToList(), effectiveMode, options, result, clientOptions, cancellationToken, indices).ConfigureAwait(false),
                         progress,
-                        cancellationToken).ConfigureAwait(false);
+                        cancellationToken,
+                        partial => PreservePartial(result, effectiveMode, partial, indices)).ConfigureAwait(false);
                 }
                 else
                 {
                     groupResult = await ExecuteIndividualOperationsAsync(
-                        entityName, groupRecords, effectiveMode, options, clientOptions, cancellationToken).ConfigureAwait(false);
+                        entityName, groupRecords, effectiveMode, options, result, clientOptions, cancellationToken, indices).ConfigureAwait(false);
                 }
 
+                totalAttempted += groupResult.TotalCount;
                 totalSuccess += groupResult.SuccessCount;
                 totalFailure += groupResult.FailureCount;
+                totalNotAttempted += groupResult.NotAttemptedCount;
+                wasCancelled |= groupResult.WasCancelled;
 
                 // Remap error indices back to original positions
                 foreach (var error in groupResult.Errors)
@@ -1278,11 +1761,13 @@ namespace PPDS.Migration.Import
                     allErrors.Add(new BulkOperationError
                     {
                         Index = error.Index < indices.Count ? indices[error.Index] : error.Index,
+                        IsUnconfirmed = error.IsUnconfirmed,
                         RecordId = error.RecordId,
                         ErrorCode = error.ErrorCode,
                         Message = error.Message,
                         FieldName = error.FieldName,
                         FieldValueDescription = error.FieldValueDescription,
+                        SharedUpdateTargetCounts = error.SharedUpdateTargetCounts,
                         Diagnostics = error.Diagnostics
                     });
                 }
@@ -1295,12 +1780,33 @@ namespace PPDS.Migration.Import
                 {
                     totalUpdated = (totalUpdated ?? 0) + groupResult.UpdatedCount.Value;
                 }
+
+                // Replace the snapshot with cumulative group totals. Individual fallback writes
+                // already updated it in flight, so adding here would count the same rows twice.
+                result.RecordCount = totalAttempted;
+                result.NotAttemptedCount = totalNotAttempted;
+                result.SuccessCount = totalSuccess;
+                result.FailureCount += ConfirmedFailures(groupResult);
+                result.CreatedCount = totalCreated;
+                result.UpdatedCount = totalUpdated;
+                if (groupResult.Errors.Count > 0)
+                {
+                    var remapped = allErrors.GetRange(allErrors.Count - groupResult.Errors.Count, groupResult.Errors.Count);
+                    mappedErrors.AddRange(WriteErrors(entityName, effectiveMode, remapped));
+                }
+                if (groupResult.WasCancelled || (!options.ContinueOnError && !groupResult.IsSuccess))
+                {
+                    totalNotAttempted = preparedRecords.Count - totalAttempted;
+                    break;
+                }
             }
 
             return new BulkOperationResult
             {
                 SuccessCount = totalSuccess,
                 FailureCount = totalFailure,
+                NotAttemptedCount = totalNotAttempted,
+                WasCancelled = wasCancelled,
                 Errors = allErrors,
                 Duration = TimeSpan.Zero,
                 CreatedCount = totalCreated,
@@ -1460,14 +1966,15 @@ namespace PPDS.Migration.Import
         private static void ReportUnwrittenTeamReferences(
             IEnumerable<TeamReferenceTally> teamReferences,
             ImportContext context,
-            IWarningCollector warnings)
+            IWarningCollector warnings,
+            bool unwinding = false)
         {
             foreach (var tally in teamReferences
                 .OrderBy(t => t.TierNumber)
                 .ThenBy(t => t.EntityName, StringComparer.Ordinal))
             {
                 tally.RemoveWrittenTeams(context);
-                ReportTeamsNotImported(tally.EntityName, tally, warnings, context.Progress);
+                ReportTeamsNotImported(tally.EntityName, tally, warnings, context.Progress, unwinding);
             }
         }
 
@@ -1480,7 +1987,8 @@ namespace PPDS.Migration.Import
             string entityName,
             TeamReferenceTally tally,
             IWarningCollector warnings,
-            IProgressReporter progress)
+            IProgressReporter progress,
+            bool unwinding)
         {
             if (tally.IsEmpty)
             {
@@ -1525,11 +2033,16 @@ namespace PPDS.Migration.Import
                 Impact = $"{recordCount} record(s) fail if the team does not exist in the target"
             });
 
-            progress.Report(new ProgressEventArgs
+            var notice = new ProgressEventArgs
             {
                 Phase = MigrationPhase.Importing,
                 Message = $"Warning: {entityName}: {message}"
-            });
+            };
+            // The warning is already recorded. While an import failure unwinds, the notice is secondary.
+            if (unwinding)
+                TryNotify(() => progress.Report(notice));
+            else
+                progress.Report(notice);
         }
 
         /// <summary>

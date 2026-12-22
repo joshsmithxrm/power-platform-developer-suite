@@ -13,6 +13,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Query.Execution;
 
 namespace PPDS.Dataverse.Query;
 
@@ -29,6 +30,11 @@ public class QueryExecutor : IQueryExecutor
     private static readonly Regex EntityLogicalNameRegex = new(
         "^[a-z][a-z0-9_]*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The most rows Dataverse returns in one page of a FetchXML query.
+    /// </summary>
+    private const int MaxPageSize = 5000;
 
     private readonly IDataverseConnectionPool _connectionPool;
     private readonly ILogger<QueryExecutor>? _logger;
@@ -267,62 +273,137 @@ public class QueryExecutor : IQueryExecutor
     }
 
     /// <inheritdoc />
+    public Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
+        string fetchXml,
+        int? maxRecords = null,
+        CancellationToken cancellationToken = default)
+        => ExecuteFetchXmlAllPagesAsync(fetchXml, maxRecords, executionOptions: null, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
         string fetchXml,
-        int maxRecords = 5000,
+        int? maxRecords,
+        QueryExecutionOptions? executionOptions,
         CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fetchXml);
+        if (maxRecords is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(maxRecords), maxRecords, "maxRecords must be greater than zero, or null to read every page.");
+        }
+
+        // A query with top is its own limit. Up to one page (5000 rows), send it once, unpaged, as written.
+        // Above that the server returns one page of 5000 and says more exist, so read it in pages
+        // (ExecuteFetchXmlAsync rewrites top as a 5000-row page size) and trim to top below.
+        // A top that is not a whole number is sent once as written and the server's answer is reported.
+        var fetchDocument = XDocument.Parse(fetchXml);
+        var topAttribute = fetchDocument.Root?.Attribute("top");
+        int? top = topAttribute != null && int.TryParse(topAttribute.Value, out var parsedTop) ? parsedTop : null;
+        var sendOnce = topAttribute != null && (top is null || top <= MaxPageSize);
+
+        // The read starts at page 1, so a paging cookie left in the query from an earlier read must not be sent: it
+        // could start the read partway through, and the result would still be reported as complete.
+        if (!sendOnce && fetchDocument.Root?.Attribute("paging-cookie") is { } leftoverCookie)
+        {
+            leftoverCookie.Remove();
+            fetchXml = fetchDocument.ToString(SaveOptions.DisableFormatting);
+        }
+
+        // The most rows to return: the caller's cap, or top when that is lower.
+        var limit = top.HasValue && (!maxRecords.HasValue || top.Value < maxRecords.Value) ? top : maxRecords;
+
         var allRecords = new List<IReadOnlyDictionary<string, QueryValue>>();
         IReadOnlyList<QueryColumn>? columns = null;
+        var columnNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var laterPageAddsColumns = false;
+        var seenCookies = new HashSet<string>(StringComparer.Ordinal);
         string? entityLogicalName = null;
         var isAggregate = false;
         string? executedFetchXml = null;
         var stopwatch = Stopwatch.StartNew();
 
+        int? pageNumber = sendOnce ? null : 1;
         string? pagingCookie = null;
-        var pageNumber = 1;
+        QueryResult lastPage;
 
-        while (allRecords.Count < maxRecords)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var result = await ExecuteFetchXmlAsync(
+            lastPage = await ExecuteFetchXmlAsync(
                 fetchXml,
                 pageNumber,
                 pagingCookie,
                 includeCount: false,
+                executionOptions,
                 cancellationToken
             ).ConfigureAwait(false);
 
-            columns ??= result.Columns;
-            entityLogicalName ??= result.EntityLogicalName;
-            isAggregate = result.IsAggregate;
-            executedFetchXml ??= result.ExecutedFetchXml;
+            // Columns named in the query are the same on every page. Columns inferred from the rows are not: Dataverse
+            // omits empty values, so a column can first appear on a later page.
+            var isFirstPage = columns is null;
+            columns ??= lastPage.Columns;
+            foreach (var column in lastPage.Columns)
+            {
+                laterPageAddsColumns |= columnNames.Add(column.Alias ?? column.LogicalName) && !isFirstPage;
+            }
 
-            allRecords.AddRange(result.Records);
+            entityLogicalName ??= lastPage.EntityLogicalName;
+            isAggregate = lastPage.IsAggregate;
+            executedFetchXml ??= lastPage.ExecutedFetchXml;
 
-            // Stop paging if we've reached the cap. Dataverse pages return up to 5000 rows,
-            // so a caller asking for e.g. 100 would otherwise receive the full first page.
-            // The final Take(maxRecords) below trims any overshoot.
-            if (allRecords.Count >= maxRecords)
+            allRecords.AddRange(lastPage.Records);
+
+            if (sendOnce || !lastPage.MoreRecords)
             {
                 break;
             }
 
-            if (!result.MoreRecords)
+            // A page that says more rows follow must make progress; otherwise a read with no cap
+            // would never end, or would collect the same rows again until memory runs out. Checked
+            // before the cap: a page that repeats rows must not fill the result up to it.
+            if (lastPage.Records.Count == 0)
+            {
+                throw new QueryExecutionException(
+                    QueryErrorCode.ExecutionFailed,
+                    $"Paging stopped: page {pageNumber} of the {entityLogicalName} query returned no rows but reported that more rows follow.");
+            }
+
+            if (!string.IsNullOrEmpty(lastPage.PagingCookie) && !seenCookies.Add(lastPage.PagingCookie))
+            {
+                throw new QueryExecutionException(
+                    QueryErrorCode.ExecutionFailed,
+                    $"Paging stopped: page {pageNumber} of the {entityLogicalName} query returned the same paging cookie as an earlier page, so the next page would repeat rows.");
+            }
+
+            // Stop at the cap: Dataverse pages hold up to 5000 rows, so a caller asking for 100
+            // would otherwise receive the whole first page. The overshoot is trimmed below.
+            if (allRecords.Count >= limit)
             {
                 break;
             }
 
-            pagingCookie = result.PagingCookie;
+            pagingCookie = lastPage.PagingCookie;
             pageNumber++;
         }
 
-        // Trim to maxRecords in case the last page overshot the cap.
-        if (allRecords.Count > maxRecords)
+        if (laterPageAddsColumns)
         {
-            allRecords = allRecords.Take(maxRecords).ToList();
+            columns = InferColumnsFromRecords(allRecords);
         }
+
+        // Trim to the cap or top when the last page overshot it.
+        var trimmed = false;
+        if (limit.HasValue && allRecords.Count > limit.Value)
+        {
+            allRecords = allRecords.Take(limit.Value).ToList();
+            trimmed = true;
+        }
+
+        // Never report a short read as complete (Constitution I4). A top query is complete once it holds
+        // top rows; short of that, rows remain if any were dropped or the server says more exist.
+        var moreRecords = (!top.HasValue || allRecords.Count < top.Value) && (trimmed || lastPage.MoreRecords);
 
         stopwatch.Stop();
 
@@ -333,9 +414,13 @@ public class QueryExecutor : IQueryExecutor
             Records = allRecords,
             Count = allRecords.Count,
             TotalCount = null,
-            MoreRecords = false,
-            PagingCookie = null,
-            PageNumber = 1,
+            MoreRecords = moreRecords,
+            // The last page's cookie continues the read only if none of its rows were dropped, and never
+            // for a top query: continuing page by page would not stop at top. An empty cookie is no cookie.
+            PagingCookie = moreRecords && !trimmed && topAttribute == null && !string.IsNullOrEmpty(lastPage.PagingCookie)
+                ? lastPage.PagingCookie
+                : null,
+            PageNumber = pageNumber ?? 1,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = executedFetchXml,
             IsAggregate = isAggregate

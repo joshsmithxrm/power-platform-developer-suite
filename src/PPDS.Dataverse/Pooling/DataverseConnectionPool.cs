@@ -1,3 +1,4 @@
+using PPDS.Internal;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -300,7 +301,7 @@ namespace PPDS.Dataverse.Pooling
                     {
                         return await GetClientFromSourceAsync(source.Name, null, cancellationToken);
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!InteractiveSignInGuard.IsFinalSignInFailure(ex))
                     {
                         _logger.LogDebug(ex, "Failed to get client from {Source}, trying next", source.Name);
                         // Continue to next source
@@ -673,6 +674,10 @@ namespace PPDS.Dataverse.Pooling
 
                         break; // Success
                     }
+                    catch (Exception ex) when (InteractiveSignInGuard.IsFinalSignInFailure(ex))
+                    {
+                        throw;
+                    }
                     catch (Exception ex) when (attempt < maxAttempts && ex is not OperationCanceledException)
                     {
                         // Don't retry on user cancellation (OperationCanceledException) - let it propagate
@@ -1011,7 +1016,7 @@ namespace PPDS.Dataverse.Pooling
                     // User cancellation - propagate to stop pool initialization
                     throw;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!InteractiveSignInGuard.IsFinalSignInFailure(ex))
                 {
                     var (reason, message) = ClassifyFailure(ex);
 
@@ -1102,7 +1107,7 @@ namespace PPDS.Dataverse.Pooling
                         // User cancellation - propagate to stop warming
                         throw;
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!InteractiveSignInGuard.IsFinalSignInFailure(ex))
                     {
                         _logger.LogWarning(ex, "Failed to warm up connection for {ConnectionName}", source.Name);
                     }
