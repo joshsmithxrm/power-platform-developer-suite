@@ -754,4 +754,71 @@ public class ConsoleProgressReporterTests : IDisposable
     }
 
     #endregion
+
+    #region Complete() — records not attempted (#1944)
+
+    [Fact]
+    public void Complete_RecordsNotAttempted_AreShownApartFromImportedAndFailed()
+    {
+        var reporter = new ConsoleProgressReporter { OperationName = "Import" };
+        var result = new MigrationResult
+        {
+            Success = false,
+            SourceRecordCount = 305,
+            SuccessCount = 205,
+            FailureCount = 0,
+            NotAttemptedCount = 100,
+            RecordsProcessed = 305,
+            Duration = TimeSpan.FromSeconds(10)
+        };
+
+        reporter.Complete(result);
+
+        var output = GetOutput();
+        output.Should().Contain("Source: 305 | Imported: 205 | Failed: 0 | Not attempted: 100");
+        output.Should().NotContain("unconfirmed");
+    }
+
+    [Fact]
+    public void Complete_DeferredUpdatesNotAttempted_AreShown()
+    {
+        var reporter = new ConsoleProgressReporter { OperationName = "Import" };
+        var result = new MigrationResult
+        {
+            Success = false,
+            SourceRecordCount = 5,
+            SuccessCount = 6,
+            DeferredUpdatesNotAttempted = 3,
+            RecordsProcessed = 9,
+            Duration = TimeSpan.FromSeconds(1)
+        };
+
+        reporter.Complete(result);
+
+        GetOutput().Should().Contain("3 deferred lookup update(s) not attempted.");
+    }
+
+    [Fact]
+    public void JsonReporter_Complete_WritesNotAttemptedCounts()
+    {
+        using var writer = new StringWriter();
+        var reporter = new JsonProgressReporter(writer) { OperationName = "Import" };
+
+        reporter.Complete(new MigrationResult
+        {
+            Success = false,
+            SuccessCount = 205,
+            NotAttemptedCount = 100,
+            DeferredUpdatesNotAttempted = 3,
+            RecordsProcessed = 308,
+            Duration = TimeSpan.FromSeconds(10)
+        });
+
+        using var json = System.Text.Json.JsonDocument.Parse(writer.ToString());
+        json.RootElement.GetProperty("notAttemptedCount").GetInt32().Should().Be(100);
+        json.RootElement.GetProperty("deferredUpdatesNotAttempted").GetInt32().Should().Be(3);
+        json.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
+    }
+
+    #endregion
 }

@@ -201,8 +201,11 @@ namespace PPDS.Migration.Progress
             // Only show when failures exist to avoid confusion from deferred field/M2M counts inflating SuccessCount
             // Also shown when tables marked skip had records, so those are not read as imported.
             var skippedCount = result.SkippedRecordCount.GetValueOrDefault();
-            var unconfirmed = result.Errors.Count(error => error.IsUnconfirmed);
-            if (result.SourceRecordCount.HasValue && (result.FailureCount > 0 || skippedCount > 0 || unconfirmed > 0))
+            var notAttempted = result.NotAttemptedCount.GetValueOrDefault();
+            var unconfirmed = result.UnconfirmedCount;
+            var unconfirmedRecords = result.RecordsUnconfirmed ??
+                result.Errors.Count(e => e.IsUnconfirmed && e.Phase != MigrationPhase.ProcessingDeferredFields);
+            if (result.SourceRecordCount.HasValue && (result.FailureCount > 0 || skippedCount > 0 || unconfirmed > 0 || notAttempted > 0))
             {
                 // Exclude M2M relationship failures — SourceRecordCount only covers entity records.
                 // Exclude unresolved-lookup failures too: those records were written, without their deferred lookups.
@@ -210,9 +213,15 @@ namespace PPDS.Migration.Progress
                     - result.RelationshipsFailed.GetValueOrDefault()
                     - result.UnresolvedLookupFailures.GetValueOrDefault();
                 var importedCount = result.RecordsImported
-                    ?? (result.SourceRecordCount.Value - entityFailureCount - skippedCount - unconfirmed);
+                    ?? (result.SourceRecordCount.Value - entityFailureCount - skippedCount - unconfirmedRecords - notAttempted);
+                var unsentPart = notAttempted > 0 ? $" | Not attempted: {notAttempted:N0}" : "";
                 var skippedPart = skippedCount > 0 ? $" | Skipped (table marked skip): {skippedCount:N0}" : "";
-                Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0}{skippedPart} | Failed: {entityFailureCount:N0}");
+                Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0}{skippedPart} | Failed: {entityFailureCount:N0}{unsentPart}");
+            }
+
+            if (result.DeferredUpdatesNotAttempted.GetValueOrDefault() > 0)
+            {
+                Console.Error.WriteLine($"    {result.DeferredUpdatesNotAttempted:N0} deferred lookup update(s) not attempted.");
             }
 
             if (unconfirmed > 0)
@@ -245,8 +254,8 @@ namespace PPDS.Migration.Progress
 
                 // Show per-entity breakdown
                 var byEntity = result.Errors
-                    .Where(e => !e.IsUnconfirmed && !string.IsNullOrEmpty(e.EntityLogicalName))
-                    .GroupBy(e => e.EntityLogicalName!)
+                    .Where(e => e.IsRecordFailure && !string.IsNullOrEmpty(e.EntityLogicalName))
+                    .GroupBy(e => e.EntityLogicalName!, StringComparer.OrdinalIgnoreCase)
                     .OrderByDescending(g => g.Count())
                     .Take(5)
                     .ToList();
