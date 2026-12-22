@@ -1,83 +1,83 @@
 ---
 name: ppds-query
-description: Query and modify Microsoft Dataverse data with PPDS — SQL (transpiled to FetchXML) with joins, CTEs, aggregates and window functions, raw FetchXML, guarded DML, execution plans, TDS endpoint routing, and query history. Use when the user wants to read, filter, join, aggregate, count, or analyze Dataverse records, run INSERT/UPDATE/DELETE statements, inspect a query plan, convert SQL to FetchXML, or recall a previous query. Read ppds-core first for auth and safety rules.
+description: Query Microsoft Dataverse data with PPDS — one read-only SQL SELECT that Dataverse runs itself (joins, subqueries, aggregates, window functions), raw FetchXML, CSV and JSON output, and query history. Use when the user wants to read, filter, join, aggregate, count, or analyze Dataverse records, find the records that need a correction, run FetchXML, or recall a previous query. SQL cannot change records; use ppds-data for that. Read ppds-core first for auth and safety rules.
 license: MIT
 metadata:
   ppds_cli_version_tested: "1.4.2"
   ppds_mcp_version_tested: "1.2.2"
 ---
 
-# PPDS Query — SQL over Dataverse, with guardrails
+# PPDS Query — read Dataverse with SQL or FetchXML
 
-`ppds query sql` parses real T-SQL and transpiles it to FetchXML (with
-client-side fallback for what FetchXML can't express). You almost never need
-to hand-write FetchXML. Exact flags for every command:
-[references/cli-query.md](references/cli-query.md). Dialect boundaries —
-what is and is not supported:
-[references/sql-dialect.md](references/sql-dialect.md).
+`ppds query sql` runs one read-only `SELECT`. Dataverse executes it itself,
+through its SQL (TDS) endpoint, and PPDS returns what Dataverse returned.
+`ppds query fetch` runs FetchXML.
+
+This skill describes CLI 2.0. The flag tables in
+[references/cli-query.md](references/cli-query.md) were captured from 1.4.2 and
+still list what 2.0 removed. For the current flags, run `ppds query sql --help`.
+If that help offers `--tds`, the CLI is older than 2.0. Its SQL can return rows
+the statement did not ask for, and can change the wrong records: tell the user
+to update, and use `ppds query fetch` until then.
 
 **Surface routing**: CLI `ppds query sql` ↔ MCP `ppds_query_sql`;
 CLI `ppds query fetch` ↔ MCP `ppds_query_fetch`. Prefer the CLI in a
-terminal; prefer MCP when the host has no shell or the session should be
-protocol-level read-only (`ppds-mcp-server --read-only`). Explain and
-history are CLI-only.
+terminal; prefer MCP when the host has no shell. History is CLI-only.
 
-## Reading data
+## SQL
 
 ```bash
-ppds query sql "SELECT TOP 10 name, revenue FROM account WHERE statecode = 0 ORDER BY revenue DESC"
+ppds query sql "SELECT TOP 10 name, revenue, statecodename FROM account WHERE statecode = 0 ORDER BY revenue DESC"
 ppds query sql "SELECT a.name, c.fullname FROM account a JOIN contact c ON c.parentcustomerid = a.accountid"
-ppds query sql "SELECT ownerid, COUNT(*) AS total FROM account GROUP BY ownerid HAVING COUNT(*) > 10"
-ppds query sql --file ./report.sql --output-format Json  # SQL from file, JSON to stdout
+ppds query sql "SELECT owneridname, COUNT(*) AS total FROM account GROUP BY owneridname HAVING COUNT(*) > 10"
+ppds query sql --file ./report.sql --output-format Json   # SQL from a file, JSON to stdout
 ```
 
-- Paging: `--top`, `--page`, `--paging-cookie`; `--count` adds total count.
-- Big SELECTs: route through the TDS endpoint with `--tds` when the query is
-  compatible; on `Query.TdsIncompatible` rerun without `--tds`.
-- Cross-environment reads: `SELECT COUNT(*) FROM [prod-org].[account]`
-  (bracket syntax, see dialect reference).
+- **Works:** joins, subqueries, `UNION`, `EXCEPT`, `GROUP BY`, `HAVING`, window
+  functions, `TOP`, and `OFFSET … FETCH`.
+- **Refused, and nothing runs:** `INSERT`, `UPDATE`, `DELETE`, `SELECT INTO`,
+  `WITH`, and more than one statement. Write a `WITH` query as a subquery.
+- **Labels:** choices and lookups hold a code or an id. The label is its own
+  column with `name` added, such as `statecodename` or `owneridname`.
+- **Row limit:** 5,000 rows, unless `--top` or the statement's own `TOP` or
+  `FETCH` says otherwise. PPDS says on stderr when the limit cut the result.
+  Never present a cut result as complete. To count, use `COUNT(*)`.
+- **More rows:** raise `--top`, or read on with a unique order:
+  `ORDER BY name, accountid OFFSET 5000 ROWS FETCH NEXT 5000 ROWS ONLY`.
+- **One environment per query.** To compare two environments, run the query in
+  each with `--environment <url>`.
+- **The endpoint can be off.** `Query.TdsConnectionFailed` says what an
+  administrator must switch on, or which privilege the account lacks. FetchXML
+  needs neither, so offer `ppds query fetch` in the meantime.
 
-## FetchXML fallback
+## FetchXML
 
-For FetchXML-specific features or verbatim reuse of existing queries:
+Use it for operators that SQL lacks (`last-x-days`, `under`, `eq-userid`), for an
+existing query, or when the SQL endpoint is off:
 
 ```bash
 ppds query fetch "<fetch top='5'><entity name='account'><attribute name='name'/></entity></fetch>"
-ppds query sql "SELECT name FROM account" --show-fetchxml   # see the transpilation
+ppds query fetch --file ./active-accounts.xml --output-format Json
 ```
 
-## DML — the safety contract
+A `distinct` or grouped FetchXML query with more than one page needs an
+`<order>`. Without one, rows can come twice or be missing.
 
-INSERT / UPDATE / DELETE work through the same command and are guarded by
-the engine (details in [references/sql-dialect.md](references/sql-dialect.md)):
-WHERE-less UPDATE/DELETE are blocked, >10,000 affected rows fail without
-`--no-limit`, and Production/Unknown environments force confirmation.
+## Changing records
 
-The agent loop for any DML:
+SQL only finds the records. The change goes through `ppds data update` or
+`ppds data delete`, which preview it first (ppds-data skill):
+
+- A condition on the table itself decides: use `--filter`.
+- A join or a subquery decides: select the ids into a CSV file and pass it with
+  `--file`. See "Correct records that a query selects" in ppds-data.
+
+## History
 
 ```bash
-ppds env who                                   # 1. name the target environment
-ppds query sql "UPDATE contact SET jobtitle = 'Senior Developer' WHERE jobtitle = 'Developer'" --dry-run   # 2. preview plan + row estimate
-# 3. show the user the preview and the environment; get approval
-ppds query sql "UPDATE contact SET jobtitle = 'Senior Developer' WHERE jobtitle = 'Developer'" --confirm   # 4. execute
+ppds query history list            # recall past queries
+ppds query history execute <id>    # run one again
 ```
-
-Exit code 11 means a confirmation prompt fired non-interactively — that is
-your cue for step 3, never a cue to retry with bypass flags. `TRUNCATE` is
-not SQL here; full-table clears route to `ppds data truncate` (ppds-data
-skill).
-
-## Explain, history, debugging
-
-```bash
-ppds query explain "SELECT name FROM account WHERE revenue > 1000000"  # plan without executing
-ppds query sql "<sql>" --explain          # same, inline
-ppds query history list                   # recall past queries
-ppds query history execute <id>           # rerun one
-```
-
-Use `--show-fetchxml` when a query behaves unexpectedly — the transpiled
-FetchXML is the ground truth of what Dataverse was asked.
 
 ## Common mistakes (do not invent these)
 
@@ -85,17 +85,18 @@ FetchXML is the ground truth of what Dataverse was asked.
 |-------|---------|
 | `LIMIT 10` | `SELECT TOP 10 ...` or `--top 10` |
 | `--limit 10` / `--max-rows 10` | `--top 10` (alias `-t`) |
-| `ppds query sql --fetchxml "<fetch>...""` | `ppds query fetch "<fetch>..."` |
+| `ppds query sql --fetchxml "<fetch>..."` | `ppds query fetch "<fetch>..."` |
 | `ppds sql "..."` | `ppds query sql "..."` |
 | `--format json` | `--output-format Json` (`Csv` also works on `query sql`, `query fetch`, `query history execute`) |
-| `BEGIN TRAN ... COMMIT` | not supported — statements run independently |
-| `--force` on `query sql` | the DML flags are `--confirm`, `--dry-run`, `--no-limit` |
+| `ppds query sql "UPDATE ..."`, with or without `--confirm` | `ppds data update` (ppds-data) |
+| `--tds`, `--show-fetchxml`, `--explain`, `--dry-run`, `--page` on `query sql`, or `ppds query explain` | removed in 2.0 |
+| `[other-org].[account]` | one query for each environment, with `--environment <url>` |
 
 ## Skill boundaries
 
 | Need | Use instead |
 |------|-------------|
-| Bulk export/import/copy between environments, CSV load, truncate | ppds-data |
+| Change or delete records, CSV load, truncate, moving data between environments | ppds-data |
 | Entity/attribute structure (what columns exist, types, option sets) | ppds-metadata (`ppds metadata attributes <entity>`) or MCP `ppds_data_schema` |
-| Why a plugin fired / failed during my DML | ppds-plugins (trace recipe) |
+| Why a plugin fired or failed | ppds-plugins (trace recipe) |
 | Auth, environment selection, error-code meanings | ppds-core |

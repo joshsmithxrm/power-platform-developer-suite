@@ -32,7 +32,7 @@ instead when either holds:
 
 1. The host has no shell (an MCP-only client), or
 2. You want protocol-level session safety the shell cannot give you —
-   `--read-only` (all DML rejected for the session) and `--allowed-env`
+   `--read-only` (every write rejected for the session) and `--allowed-env`
    (environment switching locked to an allowlist). Setup:
    [references/mcp-server.md](references/mcp-server.md).
 
@@ -82,20 +82,18 @@ These rules are not style; agents must follow them.
    `ppds_auth_who` (MCP) and state the environment to the user before the
    first write of a session. Environments have a configured
    `EnvironmentConfig.Type`: `Production`, `Sandbox`, `Development`, `Test`,
-   `Trial`, or `Unknown`. **Production gets blocked-by-default DML that
-   requires confirmation with a preview; treat `Unknown` with the same
-   suspicion.**
+   `Trial`, or `Unknown`. **Treat `Unknown` like
+   `Production`: get the user's approval for the exact change. Do not count on
+   PPDS to ask; not every command does.**
 
 2. **Multi-environment confirmation.** When a session has touched more than
    one environment, or a command carries an explicit `--environment`
    override, restate the exact target (URL, not nickname) and get the user's
-   confirmation before executing any mutation. Cross-environment DML defaults
-   to read-only (`cross_env_dml_policy: ReadOnly`); a Production target
-   always prompts even when the policy is `Allow`.
+   confirmation before executing any mutation.
 
 3. **Preview before you execute.** Most PPDS mutation surfaces have a
    `--dry-run` preview: use it, show the user the result, then execute.
-   `ppds query sql --dry-run` (DML plan), `ppds plugins deploy --dry-run`,
+   `ppds data update --dry-run`, `ppds plugins deploy --dry-run`,
    `ppds plugintraces delete --dry-run`, and friends. Only add `--confirm` /
    `--force` after a human has seen the preview. Where no `--dry-run` exists —
    notably `ppds data import`, `ppds data copy`, `ppds solutions import` —
@@ -108,7 +106,7 @@ These rules are not style; agents must follow them.
    `ppds_env_select` is disabled — that is a feature, not a bug.
 
 5. **Never bypass a refusal.** Exit code 9 (Forbidden), exit code 11
-   (ConfirmationRequired), `Query.DmlBlocked`, `Safety.ShakedownActive` —
+   (ConfirmationRequired), `Safety.ShakedownActive` —
    these are answers, not obstacles. Surface them to the user.
 
 ## Reading PPDS output
@@ -137,11 +135,11 @@ These rules are not style; agents must follow them.
 
 | Need | Skill |
 |------|-------|
-| SQL / FetchXML queries, DML, explain, history | ppds-query |
+| Read data: SQL / FetchXML queries, history | ppds-query |
 | Plugin registration, deployment, trace debugging | ppds-plugins |
 | Solutions, import jobs, env vars, connection refs | ppds-solutions-alm |
 | Tables, columns, relationships, keys, choices, views, forms | ppds-metadata |
-| Bulk data export/import/copy/load/delete | ppds-data |
+| Change data: update, delete, load, export/import/copy | ppds-data |
 | Web resources pull/push/publish | ppds-webresources |
 | Users, roles, diagnostics | [references/cli-users.md](references/cli-users.md), [references/cli-roles.md](references/cli-roles.md), [references/cli-logs.md](references/cli-logs.md) |
 | Model-driven apps, data sources/providers, flows | no dedicated skill yet — `ppds model-driven-app`, `ppds data-sources`, `ppds data-providers`, `ppds flows`, or `ppds api request` |

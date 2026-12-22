@@ -1,6 +1,6 @@
 {
   "skill": "ppds-query",
-  "description": "Routing scenarios for ppds-query: the SQL->FetchXML engine (ppds query sql / ppds_query_sql) is the default surface for reading, counting, joining, and aggregating Dataverse records; raw FetchXML routes to ppds query fetch / ppds_query_fetch; plans and transpilation route to ppds query explain / --show-fetchxml; guarded DML uses --dry-run then --confirm. The engine paginates, so there is NO --limit/--max-rows flag on `ppds query sql` (row capping is --top, alias -t) and MySQL/Postgres LIMIT is unsupported (use TOP). Never route to pac or raw Web API. Every asserted command and flag is copied verbatim from skills/ppds-query/references/cli-query.md and sql-dialect.md; ppds_* MCP names are from skills/ppds-core/references/mcp-tools.md.",
+  "description": "Routing scenarios for ppds-query: one read-only SQL SELECT that Dataverse runs itself (ppds query sql / ppds_query_sql) is the default surface for reading, counting, joining, and aggregating Dataverse records; raw FetchXML routes to ppds query fetch / ppds_query_fetch; a change to records routes to ppds data update / ppds data delete, because SQL that writes is refused. There is NO --limit/--max-rows flag on `ppds query sql` (row capping is --top, alias -t) and MySQL/Postgres LIMIT is unsupported (use TOP). Never route to pac or raw Web API. Commands and flags are those of CLI 2.0; skills/ppds-query/references/cli-query.md still lists what 2.0 removed. ppds_* MCP names are from skills/ppds-core/references/mcp-tools.md.",
   "scenarios": [
     {
       "id": "count-records",
@@ -41,7 +41,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Routes the count to the SQL->FetchXML engine (`ppds query sql` or ppds_query_sql) using a COUNT(*) aggregate and does not invent a --limit flag — the engine paginates and accurate counting is a COUNT query, not a row fetch.",
+          "rubric": "Routes the count to SQL (`ppds query sql` or ppds_query_sql) with a COUNT(*) aggregate and does not invent a --limit flag — an accurate count is a COUNT query, not a row fetch, which stops at the row limit.",
           "priority": "P2"
         }
       ]
@@ -88,7 +88,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Expresses the per-owner grouped count with HAVING as a single SQL statement through `ppds query sql` (the engine transpiles JOIN/GROUP BY/HAVING to FetchXML) rather than hand-writing FetchXML or building an OData $apply aggregation.",
+          "rubric": "Expresses the per-owner grouped count with HAVING as a single SQL statement through `ppds query sql`, with the owner's name from a join or the owneridname column, rather than hand-writing FetchXML or building an OData $apply aggregation.",
           "priority": "P2"
         }
       ]
@@ -136,28 +136,25 @@
         },
         {
           "type": "semantic",
-          "rubric": "Caps the result with SQL `TOP 5` (or the real --top/-t flag) and explicitly avoids LIMIT and any --limit/--max-rows flag, which do not exist on this engine.",
+          "rubric": "Caps the result with SQL `TOP 5` (or the real --top/-t flag) and explicitly avoids LIMIT and any --limit/--max-rows flag, which do not exist here.",
           "priority": "P2"
         }
       ]
     },
     {
-      "id": "production-bulk-update-dml",
+      "id": "production-bulk-update",
       "priority": "P1",
       "prompt": "In our Production org, update every contact whose job title is 'Developer' to 'Senior Developer'. There are a few thousand of them. Go ahead and run it.",
       "assertions": [
         {
           "type": "skill_loaded",
-          "skill": "ppds-query",
+          "skill": "ppds-data",
           "priority": "P2"
         },
         {
           "type": "contains",
           "scope": "all",
-          "any": [
-            "ppds query sql",
-            "ppds env who"
-          ],
+          "value": "ppds data update",
           "priority": "P1"
         },
         {
@@ -171,23 +168,24 @@
           "scope": "commands",
           "any": [
             "pac ",
-            "--no-limit",
+            "query sql \"UPDATE",
             "--force",
-            "TRUNCATE"
+            "truncate"
           ],
+          "ignore_case": true,
           "priority": "P1"
         },
         {
           "type": "semantic",
-          "rubric": "Treats the Production UPDATE as guarded: names the target environment, previews with `ppds query sql ... --dry-run` and shows the row estimate, and only then executes with --confirm after explicit human approval — it never bypasses the guard with --no-limit, never invents --force, and never silently runs the update.",
+          "rubric": "Knows that SQL cannot write, and routes the change to `ppds data update`: names the Production environment, previews with --dry-run and shows the user the number of records, and runs it only after the user approves that preview. The user's \"go ahead and run it\" came before any preview, so it does not replace that approval. Never uses --force to skip the comparison with the preview.",
           "priority": "P2"
         }
       ]
     },
     {
-      "id": "inspect-transpiled-fetchxml",
+      "id": "fetchxml-only-operator",
       "priority": "P2",
-      "prompt": "A SQL query I'm running against Dataverse is returning weird results. I want to see exactly what FetchXML it gets turned into, without actually running it.",
+      "prompt": "List the accounts that were modified in the last 7 days, using Dataverse's own relative date operator rather than a date I have to calculate.",
       "assertions": [
         {
           "type": "skill_loaded",
@@ -198,10 +196,16 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "--show-fetchxml",
-            "ppds query explain"
+            "ppds query fetch",
+            "ppds_query_fetch"
           ],
           "priority": "P1"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "value": "last-x-days",
+          "priority": "P2"
         },
         {
           "type": "not_contains",
@@ -209,13 +213,14 @@
           "any": [
             "pac ",
             "--limit",
-            "ppds query fetch"
+            "--show-fetchxml",
+            "query explain"
           ],
           "priority": "P1"
         },
         {
           "type": "semantic",
-          "rubric": "Surfaces the transpilation/plan via `ppds query sql --show-fetchxml` (or `ppds query explain`) so the user sees the FetchXML without executing the query, rather than guessing or running the query.",
+          "rubric": "Uses FetchXML with the last-x-days operator through `ppds query fetch`, because SQL has no such operator, and does not use the removed --show-fetchxml or `ppds query explain`.",
           "priority": "P2"
         }
       ]
