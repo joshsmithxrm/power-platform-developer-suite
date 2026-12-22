@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.1] - Unreleased
 
-Will be the first published 1.2.x version. 1.2.0 was tagged but never published to NuGet, so this release also carries the 1.2.0 changes listed below. Upgrading from 1.1.2 gets both.
+**Breaking: PPDS.Auth is no longer published.** 1.1.2 is the last version on NuGet. The changes below, and those of 1.2.0, reach users with the CLI and the MCP server 2.0.0, which contain this library. A program that connects to Dataverse can use PPDS.Dataverse, which signs in by itself with a client secret, a certificate, a managed identity or OAuth.
 
 ### Added
 

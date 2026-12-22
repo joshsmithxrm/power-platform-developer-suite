@@ -12,9 +12,11 @@ namespace PPDS.Cli.Commands.Data;
 internal static class DataWriteOutcome
 {
     /// <summary>Creates the <c>--continue-on-error</c> option, off by default.</summary>
-    internal static Option<bool> CreateContinueOnErrorOption() => new("--continue-on-error")
+    /// <param name="severalTables">Whether the command writes several tables, which all stop at the first error (#2403).</param>
+    internal static Option<bool> CreateContinueOnErrorOption(bool severalTables = false) => new("--continue-on-error")
     {
-        Description = "Go on with the other records when a record fails. By default the command stops at the first error",
+        Description = "Go on with the other records when a record fails. By default the command stops at the first error"
+            + (severalTables ? ": no further rows are sent to any table, and requests already sent finish" : ""),
         DefaultValueFactory = _ => false
     };
 
