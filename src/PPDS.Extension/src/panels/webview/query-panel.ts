@@ -985,6 +985,11 @@ function resetExecuteBtn(): void {
     executeBtn.style.display = '';
 }
 
+/** Offers Load More only where a next page can be asked for: the Dataverse SQL (TDS) endpoint has none. */
+function showLoadMore(data: QueryResultResponse): void {
+    loadMoreBar.style.display = moreRecords && data.queryMode !== 'tds' ? '' : 'none';
+}
+
 function handleQueryResult(data: QueryResultResponse): void {
     resetExecuteBtn();
     columns = data.columns || [];
@@ -997,7 +1002,7 @@ function handleQueryResult(data: QueryResultResponse): void {
     lastIsAggregate = data.isAggregate || false;
     resultsFilter.setItems(allRows);
     updateStatus(data);
-    loadMoreBar.style.display = moreRecords ? '' : 'none';
+    showLoadMore(data);
     filterBar.classList.add('visible');
 
     if (data.warnings && data.warnings.length > 0) {
@@ -1038,7 +1043,7 @@ function handleAppendResults(data: QueryResultResponse): void {
     moreRecords = data.moreRecords || false;
     resultsFilter.setItems(allRows);
     updateStatus(data);
-    loadMoreBar.style.display = moreRecords ? '' : 'none';
+    showLoadMore(data);
 }
 
 /**

@@ -36,6 +36,9 @@ Daemon ──┤
 MCP ─────┘
     │
     ▼
+SqlQueryService.TryExecuteNativeAsync() ── TDS asked for → one SELECT, sent as typed → result as returned
+    │
+    ▼ (otherwise)
 SqlQueryService.PrepareExecutionAsync()
     │
     ├─ Parse (QueryParser)
@@ -43,7 +46,6 @@ SqlQueryService.PrepareExecutionAsync()
     ├─ DML Safety (DmlSafetyGuard)
     ├─ Build plan (ExecutionPlanBuilder)
     │    ├─ Cross-env → RemoteScanNode
-    │    ├─ TDS → TdsScanNode
     │    ├─ Aggregates → partitioned plan
     │    └─ Standard → FetchXmlScanNode → ProjectNode
     ├─ Execute plan (with hint-influenced options)
@@ -133,7 +135,7 @@ The plan-based pipeline (introduced by the v2 execution plan layer) replaces the
 1. **Parse**: `SqlLexer` tokenizes input → `SqlParser` builds `ISqlStatement` AST
 2. **Extract hints**: `QueryHintParser.Parse(fragment)` extracts `-- ppds:*` hints
 3. **DML safety**: `DmlSafetyGuard.Check()` blocks unsafe DML (no-WHERE DELETE/UPDATE) and requires confirmation for execution. `--dry-run` is the side-effect-free preview path and never requires execution confirmation, while hard blocks (including cross-environment read-only policy) remain enforced.
-4. **Plan**: `ExecutionPlanBuilder` builds `IQueryPlanNode` tree (FetchXmlScanNode → ProjectNode for standard queries; RemoteScanNode for cross-env; TdsScanNode for TDS)
+4. **Plan**: `ExecutionPlanBuilder` builds `IQueryPlanNode` tree (FetchXmlScanNode → ProjectNode for standard queries; RemoteScanNode for cross-env)
 5. **Execute plan**: For dry-run, return the plan without dispatching any executor; otherwise walk the plan tree and dispatch to the appropriate executors
 6. **Expand**: `SqlQueryResultExpander` adds `*name` columns from formatted values
 7. **Return**: `SqlQueryResult` with original SQL, transpiled FetchXML, expanded `QueryResult`, `DataSources` metadata, and `ExecutionMode`
@@ -213,7 +215,7 @@ The VS Code extension surfaces query capabilities through webview panels served 
 
 **Data source banner:** When a query touches 2+ environments, a banner appears above results showing each source label styled with its environment color (e.g., "Data from: Contoso Dev (local) / QA (remote)"). Single-environment queries show no banner.
 
-**TDS Read Replica toggle:** The query panel menu includes a TDS Read Replica toggle. When enabled, queries route through the TDS Endpoint. The status text reflects the actual execution mode ("via TDS" or "via Dataverse") based on `SqlQueryResult.ExecutionMode`, not the toggle state.
+**TDS Read Replica toggle:** The query panel menu includes a TDS Read Replica toggle. When enabled, queries route through the TDS Endpoint. The request must be exactly one SELECT without INTO; anything else is refused before it is sent (`Query.TdsIncompatible`). The text is sent as typed, and the result holds the columns and rows Dataverse returned, with no `*name` columns added. The endpoint has no result pages, so Load More is not offered and a request for a later page is refused; a result cut by the row limit reports `moreRecords`. The status text reflects the actual execution mode ("via TDS" or "via Dataverse") based on `SqlQueryResult.ExecutionMode`, not the toggle state.
 
 **DML dry-run response:** A `query/sql` request with `dmlSafety.isDryRun=true` returns the side-effect-free preview through the standard response contract. The response sets `dryRun`, `plan`, `executedFetchXml`, `rowCap`, and `requiresConfirmationForExecution`; no executor is dispatched, so `queryMode` is omitted. Compound scripts recursively expose each control-flow branch and planned data statement, with per-statement FetchXML. The dry-run fields are omitted for ordinary query responses. Service-level streaming previews expose the same plan and DML safety metadata on their single completion chunk.
 
@@ -414,8 +416,9 @@ The implementation ([`QueryHistoryService.cs:52-98`](../src/PPDS.Cli/Services/Hi
 | `FileNotFoundException` | History file missing | Return empty list |
 | `PpdsException(DmlBlocked)` | DML without WHERE clause | Block execution, tell user to add WHERE or use `ppds truncate` |
 | `PpdsException(DmlConfirmationRequired)` | Actual DML was requested without confirmation | Require `--confirm` for execution (CLI exit code 11); `--dry-run` previews without confirmation |
-| `PpdsException(TdsIncompatible)` | TDS requested but query can't use TDS | Fail with reason (DML, incompatible entity, unsupported feature) |
-| `PpdsException(TdsConnectionFailed)` | TDS endpoint disabled or unreachable | Fail with clear error, suggest disabling TDS mode |
+| `PpdsException(TdsIncompatible)` | TDS requested and the text is not one read-only SELECT, or asks for a later page | Fail with the reason; nothing is sent |
+| `PpdsException(TdsConnectionFailed)` | TDS endpoint switched off or unreachable, or the user lacks the privilege | Fail with the reason and say that FetchXML still works |
+| `PpdsException(ExecutionFailed)` on TDS | Dataverse refused or stopped the statement | Show the reason Dataverse gave |
 | Unknown environment label | `[LABEL].entity` where label not in `EnvironmentConfigStore` | Error: "No environment found matching label '{label}'" |
 
 ### SqlParseException Details
@@ -569,7 +572,7 @@ public sealed class SqlParseException : Exception
 | Hint on TDS query | `-- ppds:NOLOCK` + `-- ppds:USE_TDS` | TDS wins; NOLOCK irrelevant for TDS |
 | BATCH_SIZE on SELECT | `-- ppds:BATCH_SIZE 500` on SELECT | Hint has no effect, no error |
 | Malformed hint value | `-- ppds:BATCH_SIZE abc` | Hint silently ignored, query proceeds |
-| TDS + DML | `DELETE FROM account` with `useTds=true` | Error: DML not supported via TDS |
+| TDS + DML | `DELETE FROM account` with `useTds=true` | Error: SQL is read-only here; nothing is sent |
 | Empty environment color | No color configured, type is Sandbox | Toolbar shows Brown (Sandbox default) |
 
 ### Test Coverage

@@ -308,6 +308,7 @@ public partial class RpcMethodHandler
             {
                 Sql = request.Sql,
                 TopOverride = request.Top,
+                TopIsDefault = true,
                 PageNumber = request.Page,
                 PagingCookie = request.PagingCookie,
                 IncludeCount = request.Count,

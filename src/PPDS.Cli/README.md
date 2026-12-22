@@ -557,7 +557,7 @@ Options:
 - `--stdin` - Read SQL from stdin
 - `--show-fetchxml` - Output the transpiled FetchXML instead of executing
 - `--explain` - Show the execution plan without executing
-- `--tds` - Route compatible read queries through the TDS Endpoint
+- `--tds` - Let Dataverse run the statement itself, through its SQL (TDS) endpoint: one read-only SELECT, sent as typed. Pages, plans and writes are not available with it, and the endpoint must be switched on for the environment
 - `--dry-run` - Build a DML plan without changing Dataverse; does not require `--confirm`
 - `--confirm` - Confirm actual DML execution without an interactive prompt
 - `--no-limit` - Remove the 10,000-row DML safety cap

@@ -50,7 +50,7 @@ public static class SqlCommand
 
         var tdsOption = new Option<bool>("--tds")
         {
-            Description = "Route query through the TDS Endpoint (direct SQL) instead of FetchXML"
+            Description = "Let Dataverse run the statement itself through its SQL (TDS) endpoint: one read-only SELECT, sent as typed"
         };
 
         var confirmOption = new Option<bool>("--confirm")
@@ -336,7 +336,10 @@ public static class SqlCommand
                     QueryResultFormatter.WriteTableOutput(
                         queryResult.Result,
                         globalOptions.Verbose,
-                        queryResult.TranspiledFetchXml);
+                        queryResult.TranspiledFetchXml,
+                        pagingHint: queryResult.ExecutionMode == QueryExecutionMode.Tds
+                            ? "The row limit cut this result. Raise the limit, or use ORDER BY with OFFSET and FETCH to read further."
+                            : null);
                     break;
             }
 

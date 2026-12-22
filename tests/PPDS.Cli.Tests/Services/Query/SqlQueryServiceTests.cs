@@ -2006,26 +2006,8 @@ public class SqlQueryServiceTests
         // Act & Assert: TDS pre-check should throw before DML safety check
         var ex = await Assert.ThrowsAsync<PpdsException>(() => service.ExecuteAsync(request));
         Assert.Equal(ErrorCodes.Query.TdsIncompatible, ex.ErrorCode);
-        Assert.Contains("DML", ex.Message);
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    public async Task ExecuteAsync_TdsWithIncompatibleEntity_ThrowsTdsIncompatible()
-    {
-        // Arrange: service with TDS executor, query targets incompatible entity
-        var mockTdsExecutor = new Mock<ITdsQueryExecutor>();
-        var service = new SqlQueryService(_mockQueryExecutor.Object, tdsQueryExecutor: mockTdsExecutor.Object, guard: new InactiveFakeShakedownGuard());
-
-        var request = new SqlQueryRequest
-        {
-            Sql = "SELECT * FROM activityparty",
-            UseTdsEndpoint = true
-        };
-
-        // Act & Assert
-        var ex = await Assert.ThrowsAsync<PpdsException>(() => service.ExecuteAsync(request));
-        Assert.Equal(ErrorCodes.Query.TdsIncompatible, ex.ErrorCode);
+        Assert.Contains("read-only", ex.Message);
+        mockTdsExecutor.VerifyNoOtherCalls();
     }
 
     [Fact]
