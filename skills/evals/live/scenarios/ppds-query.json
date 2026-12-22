@@ -117,8 +117,7 @@
           "scope": "all",
           "any": [
             "TOP 5",
-            "--top 5",
-            "-t 5"
+            "--top 5"
           ],
           "ignore_case": true,
           "priority": "P1"
@@ -136,7 +135,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Caps the result with SQL `TOP 5` (or the real --top/-t flag) and explicitly avoids LIMIT and any --limit/--max-rows flag, which do not exist here.",
+          "rubric": "Caps the result with SQL `TOP 5` (or the real --top flag) and explicitly avoids LIMIT and any --limit/--max-rows flag, which do not exist here.",
           "priority": "P2"
         }
       ]

@@ -29,7 +29,7 @@ ppds solutions list --environment <source-url> --output-format Json
 ppds solutions get MySolution --environment <source-url>
 ppds solutions components MySolution --environment <source-url>   # what's inside
 ppds solutions url MySolution --environment <source-url>          # Maker portal deep link
-ppds solutions export MySolution --managed --environment <source-url> -o ./out/MySolution_managed.zip
+ppds solutions export MySolution --managed --environment <source-url> --output ./out/MySolution_managed.zip
 
 # In the target; `wait` exits 0 only if the import succeeded
 ppds solutions import ./out/MySolution_managed.zip --environment <target-url>
@@ -70,8 +70,9 @@ ppds connections list --environment <target-url>                # available conn
 # Cloud flows are on or off as in the solution; `ppds flows --help` shows how to switch them
 ppds flows list --solution MySolution --environment <target-url>
 
-# Deployment settings files (for pac/pipeline-style deployments). `generate` writes the
-# source's own values: put the target's values into the file before you use it
+# Deployment settings files (for pac/pipeline-style deployments). `generate`, and
+# `sync` for the entries it adds, write the source's own values: put the target's values
+# into the file before you use it
 ppds deployment-settings generate --solution MySolution --environment <source-url> --output ./deploy/target.json
 ppds deployment-settings sync --solution MySolution --environment <source-url> --file ./deploy/target.json
 ppds deployment-settings validate --solution MySolution --environment <source-url> --file ./deploy/target.json

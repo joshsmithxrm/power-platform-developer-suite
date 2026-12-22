@@ -43,7 +43,7 @@ ppds query sql --file ./report.sql --output-format Json   # SQL from a file, JSO
   column with `name` added, such as `statecodename` or `owneridname`.
 - **Row limit:** 5,000 rows, unless `--top` or the statement's own `TOP` or
   `FETCH` says otherwise. PPDS says on stderr when the limit cut the result;
-  never present that as complete. With `-f csv` the default limit is an error
+  never present that as complete. With `--output-format Csv` the default limit is an error
   instead (`Query.ResultIncomplete`), and no rows are written. To count, use
   `COUNT(*)`.
 - **More rows:** raise `--top`, or read on with a unique order:
