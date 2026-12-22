@@ -9,7 +9,7 @@ namespace PPDS.Cli.Commands.Data;
 public static class DataCommandGroup
 {
     /// <summary>
-    /// Test seam for the typed confirmation of <c>data delete</c> and <c>data update</c>: whether stdin is redirected.
+    /// Test seam for the typed confirmation of <c>data delete</c>, <c>data update</c> and <c>data truncate</c>: whether stdin is redirected.
     /// Production always uses <see cref="Console.IsInputRedirected"/>.
     /// </summary>
     internal static Func<bool> IsInputRedirected { get; set; } = () => Console.IsInputRedirected;

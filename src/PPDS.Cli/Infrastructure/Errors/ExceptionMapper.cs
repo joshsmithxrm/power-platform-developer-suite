@@ -80,6 +80,8 @@ public static class ExceptionMapper
             PPDS.Auth.Profiles.ProfileConflictException => ExitCodes.Failure,
             PPDS.Migration.Formats.ArchiveValueFormatException => ExitCodes.InvalidArguments,
             PPDS.Migration.Formats.SchemaAttributeException => ExitCodes.InvalidArguments,
+            SchemaMismatchException => ExitCodes.InvalidArguments,
+            ImportRefusedException => ExitCodes.InvalidArguments,
             ArgumentException => ExitCodes.InvalidArguments,
             ConfigurationException => ExitCodes.InvalidArguments,
 
@@ -100,7 +102,10 @@ public static class ExceptionMapper
             PpdsValidationException => ExitCodes.InvalidArguments,
             PpdsAuthException => ExitCodes.AuthError,
             PpdsThrottleException => ExitCodes.ConnectionError,
-            PpdsException { ErrorCode: PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired } => ExitCodes.ConfirmationRequired,
+            PpdsException { ErrorCode: PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired
+                or PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.Required
+                or PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.TargetMismatch } => ExitCodes.ConfirmationRequired,
+            PpdsException { ErrorCode: PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.InvalidUrl } => ExitCodes.InvalidArguments,
             PpdsException { ErrorCode: ErrorCodes.Operation.ConfirmationRequired } => ExitCodes.ConfirmationRequired,
             PpdsException { ErrorCode: ErrorCodes.Operation.Timeout } => ExitCodes.ConnectionError,
             PpdsException { ErrorCode: var code } when code.StartsWith("Plugin.") => ExitCodes.Failure,
@@ -193,6 +198,8 @@ public static class ExceptionMapper
             // Schema exceptions
             SchemaMismatchException =>
                 (ErrorCodes.Validation.SchemaInvalid, null),
+            ImportRefusedException refused =>
+                (ErrorCodes.Validation.SchemaInvalid, refused.Reason == "SharedPluginDisable" ? "disableplugins" : null),
 
             // File system exceptions
             FileNotFoundException fileEx =>

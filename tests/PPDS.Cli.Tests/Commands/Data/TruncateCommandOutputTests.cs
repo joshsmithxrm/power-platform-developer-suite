@@ -38,7 +38,7 @@ public class TruncateCommandOutputTests
         return (exit, JsonDocument.Parse(stdout).RootElement.Clone());
     }
 
-    private async Task<(int Exit, string Stdout, string Stderr)> RunAs(int confirmedCount, DataTruncateResult result, bool json)
+    private async Task<(int Exit, string Stdout, string Stderr)> RunAs(int confirmedCount, DataTruncateResult result, bool json, params string[] options)
     {
         _service.Setup(s => s.CountRecordsAsync("account", It.IsAny<CancellationToken>())).ReturnsAsync(confirmedCount);
         _service.Setup(s => s.TruncateAsync("account", It.IsAny<DataTruncateOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
@@ -55,7 +55,7 @@ public class TruncateCommandOutputTests
             string[] args = json
                 ? ["--entity", "account", "--force", "--output-format", "json"]
                 : ["--entity", "account", "--force"];
-            var parsed = TruncateCommand.Create(Provider).Parse(args);
+            var parsed = TruncateCommand.Create(Provider).Parse([.. args, .. options]);
             Assert.Empty(parsed.Errors);
             var exit = await parsed.InvokeAsync();
             return (exit, stdout.ToString(), stderr.ToString());
@@ -147,7 +147,7 @@ public class TruncateCommandOutputTests
 
         var (exit, stdout, stderr) = await RunAs(1, result, json);
 
-        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.Equal(ExitCodes.Incomplete, exit);
         if (json)
         {
             using var output = JsonDocument.Parse(stdout);
@@ -186,5 +186,39 @@ public class TruncateCommandOutputTests
         {
             Assert.Contains("Not attempted: 999", stderr);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATruncate_StopsAtTheFirstError_UnlessToldToContinue(bool continueOnError)
+    {
+        var result = new DataTruncateResult
+        {
+            FailedCount = 1, NotAttemptedCount = 9, RemainingCount = 10, Passes = 1, StopReason = DataTruncateStopReason.StoppedOnError
+        };
+
+        var (_, _, stderr) = await RunAs(10, result, json: false, continueOnError ? ["--continue-on-error"] : []);
+
+        _service.Verify(s => s.TruncateAsync("account", It.Is<DataTruncateOptions>(o => o.ContinueOnError == continueOnError),
+            It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Contains("Stopped at the first error", stderr);
+    }
+
+    [Fact]
+    public async Task ATruncate_ThatNobodyCanConfirm_ExitsWithConfirmationRequired()
+    {
+        _service.Setup(s => s.CountRecordsAsync("account", It.IsAny<CancellationToken>())).ReturnsAsync(3);
+        var redirected = DataCommandGroup.IsInputRedirected;
+        try
+        {
+            DataCommandGroup.IsInputRedirected = () => true;
+            Assert.Equal(ExitCodes.ConfirmationRequired, await TruncateCommand.Create(Provider).Parse(["--entity", "account"]).InvokeAsync());
+        }
+        finally
+        {
+            DataCommandGroup.IsInputRedirected = redirected;
+        }
+        _service.Verify(s => s.TruncateAsync(It.IsAny<string>(), It.IsAny<DataTruncateOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

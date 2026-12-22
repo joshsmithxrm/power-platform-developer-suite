@@ -1,3 +1,5 @@
+import { columnKey } from './webview/shared/query-columns.js';
+
 /**
  * Re-exports selection and DOM utilities from shared webview modules.
  * Kept as a stable import path for host-side tests.
@@ -24,7 +26,7 @@ export function sanitizeValue(val: string): string {
 // buildTsv is host-only (used for copy/paste in test utilities)
 export function buildTsv(
     rows: Record<string, unknown>[],
-    columns: { alias: string | null; logicalName: string }[],
+    columns: { alias: string | null; logicalName: string; linkedEntityAlias?: string | null }[],
     rect: { minRow: number; maxRow: number; minCol: number; maxCol: number },
     withHeaders: boolean,
     getDisplayValue: (row: Record<string, unknown>, colIdx: number) => string,
@@ -33,7 +35,7 @@ export function buildTsv(
     if (withHeaders) {
         const headers: string[] = [];
         for (let c = rect.minCol; c <= rect.maxCol; c++) {
-            headers.push(columns[c].alias || columns[c].logicalName);
+            headers.push(columnKey(columns[c]));
         }
         text += headers.join('\t') + '\n';
     }

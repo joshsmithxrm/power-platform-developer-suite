@@ -198,7 +198,7 @@ public sealed class FormBindingRepairCommandTests
 
         var (refused, refusedExit, refusedOut, _) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct,
             transform: FormBindingRepairTests.MisCasedEverywhere, confirmation: Production()), ["--output-format", "Json"], confirm: false);
-        Assert.NotEqual(ExitCodes.Success, refusedExit);
+        Assert.Equal(ExitCodes.ConfirmationRequired, refusedExit);
         using (var doc = JsonDocument.Parse(refusedOut))
             Assert.Equal(EnvironmentConfirmationErrorCodes.Required, doc.RootElement.GetProperty("error").GetProperty("code").GetString());
         Assert.Empty(refused!.Writes);
@@ -212,7 +212,7 @@ public sealed class FormBindingRepairCommandTests
         var (mismatched, mismatchExit, mismatchOut, _) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct,
             transform: FormBindingRepairTests.MisCasedEverywhere, confirmation: Production()),
             ["--dry-run", "--confirm-env", "https://other.example.test", "--output-format", "Json"], confirm: false);
-        Assert.NotEqual(ExitCodes.Success, mismatchExit);
+        Assert.Equal(ExitCodes.ConfirmationRequired, mismatchExit);
         using (var doc = JsonDocument.Parse(mismatchOut))
             Assert.Equal(EnvironmentConfirmationErrorCodes.TargetMismatch, doc.RootElement.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal(0, mismatched!.Acquisitions);

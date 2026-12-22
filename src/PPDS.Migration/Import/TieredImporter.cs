@@ -1911,6 +1911,7 @@ namespace PPDS.Migration.Import
                 Operation = mode.ToString(),
                 Message = error.Message,
                 Diagnostics = diagnostics,
+                RefusedBatch = error.RefusedBatch,
                 Pattern = mode switch
                 {
                     _ when error.IsUnconfirmed => ImportErrorClassifier.UnconfirmedWrite,

@@ -1,4 +1,5 @@
 using FluentAssertions;
+using ModelContextProtocol;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
@@ -32,7 +33,7 @@ public sealed class PluginTracesGetToolTests
     #region Parameter Validation Tests
 
     [Fact]
-    public async Task ExecuteAsync_NullTraceId_ThrowsArgumentException()
+    public async Task ExecuteAsync_NullTraceId_IsRefusedWithAReason()
     {
         // Arrange
         var context = CreateContext();
@@ -42,12 +43,12 @@ public sealed class PluginTracesGetToolTests
         Func<Task> act = () => tool.ExecuteAsync(null!);
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
+        await act.Should().ThrowAsync<McpException>()
             .WithMessage("*Invalid*traceId*");
     }
 
     [Fact]
-    public async Task ExecuteAsync_EmptyTraceId_ThrowsArgumentException()
+    public async Task ExecuteAsync_EmptyTraceId_IsRefusedWithAReason()
     {
         // Arrange
         var context = CreateContext();
@@ -57,12 +58,12 @@ public sealed class PluginTracesGetToolTests
         Func<Task> act = () => tool.ExecuteAsync("");
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("traceId");
+        await act.Should().ThrowAsync<McpException>()
+            .WithMessage("*traceId*36 characters*");
     }
 
     [Fact]
-    public async Task ExecuteAsync_WhitespaceTraceId_ThrowsArgumentException()
+    public async Task ExecuteAsync_WhitespaceTraceId_IsRefusedWithAReason()
     {
         // Arrange
         var context = CreateContext();
@@ -72,12 +73,12 @@ public sealed class PluginTracesGetToolTests
         Func<Task> act = () => tool.ExecuteAsync("   ");
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("traceId");
+        await act.Should().ThrowAsync<McpException>()
+            .WithMessage("*traceId*36 characters*");
     }
 
     [Fact]
-    public async Task ExecuteAsync_InvalidGuidTraceId_ThrowsArgumentException()
+    public async Task ExecuteAsync_InvalidGuidTraceId_IsRefusedWithAReason()
     {
         // Arrange
         var context = CreateContext();
@@ -87,9 +88,8 @@ public sealed class PluginTracesGetToolTests
         Func<Task> act = () => tool.ExecuteAsync("not-a-guid");
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("traceId")
-            .WithMessage("*Invalid trace ID format*");
+        await act.Should().ThrowAsync<McpException>()
+            .WithMessage("*traceId*36 characters*");
     }
 
     #endregion
