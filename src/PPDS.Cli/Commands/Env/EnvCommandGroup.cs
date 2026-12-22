@@ -10,6 +10,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Environment;
+using PPDS.Cli.Services.Profile;
 using PPDS.Dataverse.Pooling;
 
 namespace PPDS.Cli.Commands.Env;
@@ -397,7 +398,7 @@ public static class EnvCommandGroup
                 {
                     if (outputFormat == OutputFormat.Json)
                     {
-                        ServiceFactory.CreateOutputWriter(outputFormat).WriteError(StructuredError.Create(ErrorCodes.Connection.EnvironmentNotFound, result.ErrorMessage ?? "Environment not found."));
+                        ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ProfileService.ResolutionFailure(result)));
                     }
                     else
                     {
