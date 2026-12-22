@@ -1,4 +1,7 @@
+using System.ServiceModel;
+using System.Xml;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Xrm.Sdk;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
@@ -22,6 +25,7 @@ public sealed class RpcSqlTests : IAsyncLifetime
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "ppds-rpc-sql-" + Guid.NewGuid().ToString("N"));
     private readonly Mock<ITdsQueryExecutor> _tds = new(MockBehavior.Strict);
+    private readonly Mock<IQueryExecutor> _fetch = new(MockBehavior.Strict);
     private ServiceProvider _queryServices = null!;
     private ServiceProvider _authServices = null!;
     private RpcMethodHandler _handler = null!;
@@ -43,6 +47,7 @@ public sealed class RpcSqlTests : IAsyncLifetime
 
         _queryServices = new ServiceCollection()
             .AddSingleton(_tds.Object)
+            .AddSingleton(_fetch.Object)
             .AddTransient<ISqlQueryService, SqlQueryService>()
             .BuildServiceProvider();
         var pools = new Mock<IDaemonConnectionPoolManager>();
@@ -60,6 +65,37 @@ public sealed class RpcSqlTests : IAsyncLifetime
         await _queryServices.DisposeAsync();
         await _authServices.DisposeAsync();
         Directory.Delete(_directory, recursive: true);
+    }
+
+    public static TheoryData<Exception, string, string?> FetchXmlFailures() => new()
+    {
+        { new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = 1 }, new FaultReason("ORDER BY items must appear in the select list")),
+            ErrorCodes.Query.ExecutionFailed, "Dataverse refused the request: ORDER BY items must appear in the select list" },
+        { new QueryExecutionException(QueryErrorCode.ExecutionFailed, "Add an 'order' element to the FetchXML."), ErrorCodes.Query.ExecutionFailed, "Add an 'order' element to the FetchXML." },
+        { new XmlException("The 'x' start tag does not match"), ErrorCodes.Query.InvalidFetchXml, "Invalid FetchXML: The 'x' start tag does not match" },
+        { new IOException("C:\\secret\\file"), ErrorCodes.Operation.Internal, null },
+    };
+
+    /// <summary>A failure that is about the query says why (#2414); any other stays in the log.</summary>
+    [Theory]
+    [MemberData(nameof(FetchXmlFailures))]
+    public async Task AFailedFetchXmlQuery_SaysWhy(Exception failure, string code, string? message)
+    {
+        const string fetchXml = "<fetch><entity name=\"account\" /></fetch>";
+        _fetch.Setup(x => x.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        _fetch.Setup(x => x.ExecuteFetchXmlAllPagesAsync(fetchXml, 100_000, It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+
+        var panel = await Assert.ThrowsAsync<RpcException>(() => _handler.QueryFetchAsync(new QueryFetchRequest { FetchXml = fetchXml, Top = 100 }));
+        var export = await Assert.ThrowsAsync<RpcException>(() => _handler.QueryExportAsync(new QueryExportRequest { FetchXml = fetchXml, Format = "csv" }));
+
+        Assert.All([panel, export], ex =>
+        {
+            Assert.Equal(code, ex.StructuredErrorCode);
+            if (message is null)
+                Assert.DoesNotContain("secret", ex.Message);
+            else
+                Assert.Equal(message, ex.Message);
+        });
     }
 
     /// <summary>The panel and the export count pages from 1, so rows would come twice or be missing.</summary>

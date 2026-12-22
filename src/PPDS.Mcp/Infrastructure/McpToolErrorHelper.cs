@@ -91,9 +91,6 @@ public static class McpToolErrorHelper
         throw new McpException(json, McpErrorCode.InternalError);
     }
 
-    /// <summary>The most characters of Dataverse's text that an answer passes on. A plug-in can write any text into it.</summary>
-    private const int MaxReasonLength = 2000;
-
     /// <summary>
     /// For a tool that only reads: says why Dataverse refused the read, so an agent can correct its request or choose
     /// another way (#2357). Dataverse's text is about the query, its tables and columns; known secret keys are redacted
@@ -112,7 +109,7 @@ public static class McpToolErrorHelper
             if (cause is not FaultException<OrganizationServiceFault> fault)
                 continue;
 
-            var reason = Reason(fault);
+            var reason = DataverseRefusal.Reason(fault);
             if (ex is PpdsException ppds)
             {
                 if (!ppds.UserMessage.Contains(reason, StringComparison.Ordinal))
@@ -134,15 +131,6 @@ public static class McpToolErrorHelper
         if (ex is PpdsException own)
             ThrowStructuredError(own);
         ThrowStructuredError(ex);
-    }
-
-    private static string Reason(FaultException<OrganizationServiceFault> fault)
-    {
-        if (string.IsNullOrWhiteSpace(fault.Message))
-            return $"Dataverse refused the request and gave no reason (error 0x{fault.Detail?.ErrorCode ?? 0:X8}).";
-
-        var text = ConnectionStringRedactor.RedactExceptionMessage(fault.Message);
-        return "Dataverse refused the request: " + (text.Length > MaxReasonLength ? text[..MaxReasonLength] + " (cut off)" : text);
     }
 
     /// <summary>
