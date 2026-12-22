@@ -219,7 +219,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
 
                     var profiles = profileSnapshots ?? profileNames.Select(name =>
                         current!.GetByNameOrIndex(name)?.Clone()
-                            ?? throw new InvalidOperationException($"Profile '{name}' not found.")).ToArray();
+                            ?? throw new PpdsException(ErrorCodes.Profile.NotFound, $"Profile '{name}' not found.")).ToArray();
                     if (verifyCurrent)
                     {
                         var matches = observed[CreateConnectionFingerprint(profiles[0])].Take(2).ToArray();

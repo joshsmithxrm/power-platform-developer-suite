@@ -372,7 +372,7 @@ internal static partial class FormXmlEditor
         if (matches.Count > 1)
         {
             var candidates = matches.Select(e => $"{DescribeElement(e, languageCode)} ({(string?)e.Attribute("id")})");
-            throw new PpdsException("Forms.AmbiguousElement",
+            throw new PpdsException(FormErrorCodes.AmbiguousElement,
                 $"More than one {kind} matches '{selector}'. Use its ID. Candidates: {string.Join(", ", candidates)}.");
         }
         return matches.SingleOrDefault();
@@ -383,7 +383,7 @@ internal static partial class FormXmlEditor
         {
             1 => matches[0],
             0 => null,
-            _ => throw new PpdsException("Forms.AmbiguousElement", $"More than one {kind} matches '{selector}'. Use its ID.")
+            _ => throw new PpdsException(FormErrorCodes.AmbiguousElement, $"More than one {kind} matches '{selector}'. Use its ID.")
         };
 
     private static bool IdMatches(XElement element, Guid id)

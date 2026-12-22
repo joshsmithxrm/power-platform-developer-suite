@@ -467,7 +467,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -672,7 +672,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -842,7 +842,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -953,7 +953,7 @@ public static class EntityCommand
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.RequiredField,
                     "Exactly one of --state or --state-code is required."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (hasState && hasStateCode)
@@ -961,7 +961,7 @@ public static class EntityCommand
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.InvalidValue,
                     "--state and --state-code are mutually exclusive; provide exactly one."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             // --state-code, when supplied directly, must be a valid state code (0 or 1).
@@ -970,7 +970,7 @@ public static class EntityCommand
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.InvalidValue,
                     "--state-code must be 0 (Active) or 1 (Inactive)."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             // Exactly one of --value / --solution required
@@ -982,7 +982,7 @@ public static class EntityCommand
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.RequiredField,
                     "Exactly one of --value or --solution is required to determine the option value."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (hasValue && hasSolution)
@@ -990,7 +990,7 @@ public static class EntityCommand
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.InvalidValue,
                     "--value and --solution are mutually exclusive; provide exactly one."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             // Resolve state code
@@ -1091,7 +1091,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1187,7 +1187,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1277,7 +1277,7 @@ public static class EntityCommand
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.RequiredField,
                     "Exactly one of --value or --label is required to identify the status reason to update."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (hasValue && hasLabel)
@@ -1285,13 +1285,13 @@ public static class EntityCommand
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.InvalidValue,
                     "--value and --label are mutually exclusive; provide exactly one to identify the target."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (newLabel == null && string.IsNullOrEmpty(color))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Nothing to update: provide --new-label or --color."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             return await ExecuteUpdateStatusReasonAsync(
@@ -1376,7 +1376,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1460,7 +1460,7 @@ public static class EntityCommand
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.RequiredField,
                     "Exactly one of --value or --label is required to identify the status reason to remove."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (hasValue && hasLabel)
@@ -1468,7 +1468,7 @@ public static class EntityCommand
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.InvalidValue,
                     "--value and --label are mutually exclusive; provide exactly one to identify the target."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             return await ExecuteRemoveStatusReasonAsync(
@@ -1582,7 +1582,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {

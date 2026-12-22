@@ -26,17 +26,19 @@ an error is a text on stderr:
 | 1 | Partial success — some records failed (a data command may have stopped at the first one), or a comparison such as `ppds plugins diff` found differences | Inspect the failures or differences in the output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
 | 2 | Failure — operation could not complete | Read the error envelope; act on the `error.code` per the table below. |
 | 3 | Invalid arguments | Nothing was written. Re-check the flags against the command's `--help` — one was probably hallucinated, mistyped or empty — or an input file was refused; the message says which. |
-| 4 | Connection error | Verify environment URL (`ppds env who`); check network; retry once. |
+| 4 | Connection error — not reached, no answer in time, or throttled | After a write, check the target environment first. Verify environment URL (`ppds env who`); check network; retry once. |
 | 5 | Authentication failed | Run `ppds auth who`; re-authenticate (`ppds auth create` / `ppds auth select`); for service principals check secret/cert expiry. |
-| 6 | Not found (profile, environment, file) | Verify the name with the matching `list` command before retrying. |
+| 6 | Not found (profile, environment, file, table, record) | Verify the name with the matching `list` command before retrying. |
 | 7 | Mapping required — auto-mapping incomplete | `ppds data load`: some CSV columns match no column of the table. Generate a mapping (`--generate-mapping`) and complete it, or leave those columns out with `--skip-unmapped` if the user agrees. |
-| 8 | Validation error — for example an incomplete mapping | Fix the input file/schema; do not force past it blindly. |
-| 9 | Forbidden — action not allowed (e.g. deleting a managed component) | Stop. Explain to the user why the platform refuses; do not look for bypasses. |
-| 10 | Precondition failed — blocked by current state (e.g. has children) | Resolve the dependency first (the message names it). |
+| 8 | The input was read and did not pass a check — a mapping file, a filter that matches nothing, more records than `--max-affected`, errors in a settings file | Correct what the message names; do not force past it blindly. |
+| 9 | Forbidden — a read-only environment, a managed component or a missing privilege | Stop. Explain to the user why the platform refuses; do not look for bypasses. |
+| 10 | Precondition failed — what is there now is in the way: dependents, a name in use, a draft or record that changed meanwhile | Resolve what the message names first; never overwrite it unseen. |
 | 11 | Confirmation required — the command needs a yes and nobody can answer | Nothing was written. `Environment.ConfirmationRequired` is about the environment (`--confirm-env <url>`), `Operation.ConfirmationRequired` about the change itself (`--force`); a command can need both. Show the user the pending change, and add the option only after they agree. |
-| 12 | Incomplete — the result is unknown: a check could not be completed, or a data write got no answer | Do not read it as success, "no differences" or "safe". Tell the user what the message says is unknown. After a write, check the target environment first, and do not retry before you know whether it happened. |
+| 12 | Incomplete — the result is unknown: a check could not be completed, or a write was not confirmed | Do not read it as success, "no differences" or "safe". Tell the user what the message says is unknown. After a write, check the target environment first, and do not retry before you know whether it happened. |
 
 ## Error codes by category (`error.code`)
+
+The error code decides the exit code: the same `error.code` always has the same exit code.
 
 Codes are `Category.Name` strings. The most actionable ones:
 
@@ -73,6 +75,8 @@ Codes are `Category.Name` strings. The most actionable ones:
 | Code | Meaning / agent action |
 |------|------------------------|
 | `Operation.PartialFailure` | Batch partially failed — report exact counts; never claim full success. |
+| `Operation.Internal` | A defect in PPDS, not a mistake in the command — report the message to the user; do not vary the command until it works. |
+| `Operation.FileAccessFailed` | A file could not be read or written — no permission, in use, or no space. |
 | `Operation.InProgress` | Conflicting operation already running — wait, don't double-submit. |
 | `Operation.ConfirmationRequired` | The command asks first and nobody can answer (redirected input); nothing was changed — show the user what it would do, and add `--force` only after they agree. |
 | `Operation.NotFound` | The named record or solution does not exist in this environment; nothing was changed — check the name and the environment. |

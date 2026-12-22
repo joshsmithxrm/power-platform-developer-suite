@@ -79,13 +79,13 @@ public static class LogsTailCommand
         if (lineCount <= 0)
         {
             Console.Error.WriteLine($"Error: --lines must be between 1 and {MaxLines} (got {lineCount}). Try --lines 50 for the default tail size.");
-            return ExitCodes.Failure;
+            return ErrorExitCodes.Of(ErrorCodes.Validation.InvalidValue);
         }
 
         if (lineCount > MaxLines)
         {
             Console.Error.WriteLine($"Error: --lines must be between 1 and {MaxLines} (got {lineCount}). Try --lines {MaxLines} if you really need the full buffer, or pipe the log file directly for larger ranges.");
-            return ExitCodes.Failure;
+            return ErrorExitCodes.Of(ErrorCodes.Validation.InvalidValue);
         }
 
         try
@@ -123,7 +123,7 @@ public static class LogsTailCommand
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 

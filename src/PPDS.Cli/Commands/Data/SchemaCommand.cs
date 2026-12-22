@@ -291,7 +291,7 @@ public static class SchemaCommand
             {
                 Console.Error.WriteLine(ex.StackTrace);
             }
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -335,9 +335,9 @@ public static class SchemaCommand
         {
             var failedEntities = string.Join(", ", entities);
             progressReporter.Error(
-                new InvalidOperationException($"No valid entities found: {failedEntities}"),
+                new PpdsException(ErrorCodes.Operation.NotFound, $"No valid entities found: {failedEntities}"),
                 $"None of the specified entities could be found or accessed: {failedEntities}");
-            return ExitCodes.Failure;
+            return ExitCodes.NotFoundError;
         }
 
         await schemaWriter.WriteAsync(schema, output.FullName, cancellationToken);

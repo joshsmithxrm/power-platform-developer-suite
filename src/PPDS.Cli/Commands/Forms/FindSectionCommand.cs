@@ -95,8 +95,8 @@ public static class FindSectionCommand
 
             if (result is null)
             {
-                Console.Error.WriteLine($"Section '{label}' not found.");
-                return ExitCodes.Failure;
+                writer.WriteError(new StructuredError(FormErrorCodes.SectionNotFound, $"Section '{label}' not found.", Target: label));
+                return ExitCodes.NotFoundError;
             }
 
             if (globalOptions.IsJsonMode)

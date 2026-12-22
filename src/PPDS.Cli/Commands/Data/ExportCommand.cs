@@ -213,7 +213,7 @@ public static class ExportCommand
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             progressReporter.Error(ImportCommand.EndedWithoutAnswer(), "Export stopped, not by the user.");
-            return ExitCodes.Failure;
+            return ExitCodes.ConnectionError;
         }
         catch (OperationCanceledException)
         {
@@ -236,7 +236,7 @@ public static class ExportCommand
             {
                 Console.Error.WriteLine(ex.StackTrace);
             }
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 

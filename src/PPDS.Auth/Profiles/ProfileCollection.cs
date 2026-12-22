@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
+using PPDS.Internal;
 
 namespace PPDS.Auth.Profiles;
 
@@ -230,7 +231,7 @@ public sealed class ProfileCollection
         var profile = GetByIndex(index);
         if (profile == null)
         {
-            throw new InvalidOperationException($"Profile with index {index} not found.");
+            throw new InvalidOperationException($"Profile with index {index} not found.") { Data = { [ErrorCodeData.Key] = "Profile.NotFound" } };
         }
 
         ActiveProfileIndex = index;
@@ -247,7 +248,7 @@ public sealed class ProfileCollection
         var profile = GetByName(name);
         if (profile == null)
         {
-            throw new InvalidOperationException($"Profile with name '{name}' not found.");
+            throw new InvalidOperationException($"Profile with name '{name}' not found.") { Data = { [ErrorCodeData.Key] = "Profile.NotFound" } };
         }
 
         ActiveProfileIndex = profile.Index;

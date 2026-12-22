@@ -162,7 +162,7 @@ public sealed partial class FormService
         OperationCanceledException => ErrorCodes.Connection.Timeout,
         FaultException<OrganizationServiceFault> fault when ServiceProtectionFaultCodes.Contains(fault.Detail?.ErrorCode ?? 0)
             => ErrorCodes.Connection.Throttled,
-        _ => ExceptionMapper.Map(ex).Code is var code && code != ErrorCodes.Operation.Internal ? code : fallback
+        _ => ExceptionMapper.Map(ex).Code is var code && code is not (ErrorCodes.Operation.Internal or ErrorCodes.External.DataverseRefused or ErrorCodes.External.MissingPrivilege) ? code : fallback
     };
 
     /// <summary>The exception's message, except that a cancellation the caller did not request is described as such.</summary>

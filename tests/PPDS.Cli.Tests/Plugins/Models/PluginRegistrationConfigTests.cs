@@ -614,7 +614,7 @@ public class PluginRegistrationConfigTests
     {
         var config = CreateConfigWithExecutionOrder(0);
 
-        var ex = Assert.Throws<InvalidOperationException>(() => config.Validate());
+        var ex = Assert.Throws<PpdsException>(() => config.Validate());
         Assert.Contains("invalid executionOrder", ex.Message);
         Assert.Contains("0", ex.Message);
     }
@@ -624,7 +624,7 @@ public class PluginRegistrationConfigTests
     {
         var config = CreateConfigWithExecutionOrder(1000000);
 
-        var ex = Assert.Throws<InvalidOperationException>(() => config.Validate());
+        var ex = Assert.Throws<PpdsException>(() => config.Validate());
         Assert.Contains("invalid executionOrder", ex.Message);
         Assert.Contains("1000000", ex.Message);
     }
@@ -655,7 +655,7 @@ public class PluginRegistrationConfigTests
             ]
         };
 
-        var ex = Assert.Throws<InvalidOperationException>(() => config.Validate());
+        var ex = Assert.Throws<PpdsException>(() => config.Validate());
         Assert.Contains("Step1", ex.Message);
         Assert.Contains("Step2", ex.Message);
     }
@@ -872,7 +872,7 @@ public class PluginRegistrationConfigTests
         var config = CreateConfigWithExecutionOrder(0);
 
         // Assert.Throws matches the exact type, so this also proves it is not a PpdsException.
-        var ex = Assert.Throws<InvalidOperationException>(() => config.Validate());
+        var ex = Assert.Throws<PpdsException>(() => config.Validate());
         Assert.Contains("invalid executionOrder", ex.Message);
     }
 

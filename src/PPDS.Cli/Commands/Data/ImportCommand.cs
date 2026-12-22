@@ -634,7 +634,10 @@ public static class ImportCommand
                 if (debug && outputFormat != OutputFormat.Json)
                     Console.Error.WriteLine(failure.StackTrace);
             }
-            return ExitCodes.Failure;
+            // Records may have been written, so no code here may say that nothing was. A request that was not answered
+            // leaves the outcome unknown.
+            return failure is OperationCanceledException && !cancellationToken.IsCancellationRequested
+                ? ExitCodes.Incomplete : ExitCodes.Failure;
         }
 
         if (cleanupFailed)

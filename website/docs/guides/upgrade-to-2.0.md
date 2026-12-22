@@ -228,3 +228,43 @@ Every error code has the form `Category.Name`. These are the ones that changed:
 | `WRITE_NOT_CONFIRMED` | `MetadataAuthoring.WriteNotConfirmed` |
 
 The names in the error report of `data import`, such as `MISSING_USER`, and the codes of its warnings are not error codes. They stay as they are.
+
+## Exit codes that match the error
+
+In PPDS 1.x two commands could end with different exit codes for the same error, and many ended with 2 whatever had happened. In 2.0 the error code decides the exit code. [Exit codes and error codes](/docs/reference/exit-codes) lists all of them. A script that only tests for 0 needs no change.
+
+| What happened | Before | Now |
+|---|---|---|
+| A write was sent and could not be confirmed: a change of a table, column or choice (`MetadataAuthoring.WriteNotConfirmed`, `MetadataAuthoring.PublishNotCompleted`), `solutions import`, `flows enable`, `flows disable`, a view, a plug-in step or image, `forms repair-bindings` | 1, 2 or 10 | 12 |
+| `import-jobs wait` stopped waiting, so the import can still be running | 2 | 12 |
+| `data copy` or `data import` was broken off, not by you, after records may have been written | 2 | 12 |
+| An `auth` or `env` command failed | 2 | The exit code of the error: 3, 4, 5, 6 or 10 |
+| `data export`, `data schema`, `data load` or `data copy` failed before it wrote anything | 2 | The exit code of the error |
+| A profile or an environment does not exist | 2, 4 or 5 | 6 |
+| An environment name fits more than one environment, or an environment URL is not valid | 4 | 3 |
+| A file you named does not exist: `solutions import`, `deployment-settings validate`, `model-driven-app set-sitemap-xml` | 3 | 6 |
+| A `metadata` command got a value or a set of options that it cannot use | 8 | 3 |
+| A `metadata` command got a table or an option that does not exist | 8 | 6 |
+| A `metadata` command got a name that is already taken | 8 | 10 |
+| `forms find-tab` or `forms find-section` found nothing | 2 | 6 |
+| A name is in use, other components depend on it, or a draft or record changed meanwhile | 2 | 10 |
+| The environment is read-only, the component is managed, or a privilege is missing | 2 | 9 |
+| The SQL or FetchXML cannot be read, or SQL is not one read-only SELECT | 2 | 3 |
+| The SQL endpoint cannot be used | 2 | 4 |
+| `deployment-settings validate` found errors in the file | 2 | 8 |
+| `solutions export` got a path outside the folder it may write to | 8 | 3 |
+
+`Operation.Internal` now means a defect in PPDS. These errors had that code before:
+
+| What happened | Error code now |
+|---|---|
+| Dataverse refused the request | `External.DataverseRefused`, or `External.MissingPrivilege` when a privilege is missing |
+| Dataverse could not be reached | `Connection.Failed` |
+| A file could not be read or written | `Operation.FileAccessFailed` |
+| A file is not valid XML or not a ZIP file | `Validation.SchemaInvalid` |
+| A profile has no stored secret or password | `Auth.InvalidCredentials` |
+| A registration file is not valid | `Validation.InvalidValue` |
+| Another publish is running in the environment | `Operation.InProgress` |
+| The components that depend on the one to delete could not all be read | `MetadataAuthoring.DependencyCheckIncomplete` |
+
+A `forms` command that fails for another reason than the form XML, such as a lost connection, has the code of that reason instead of `Forms.InvalidFormXml`.

@@ -171,7 +171,7 @@ public static class VersionCommand
             if (checkResult is null)
             {
                 Console.Error.WriteLine("Unable to check for updates (network unavailable or check failed).");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.UpdateCheck.NetworkError);
             }
 
             // Same channel decision as the startup notice and UpdateAsync
@@ -216,7 +216,7 @@ public static class VersionCommand
             Console.Error.WriteLine($"Error: {ex.UserMessage}");
             if (ex.Context?.TryGetValue("manualCommand", out var cmd) == true)
                 Console.Error.WriteLine($"  Run manually: {cmd}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 }

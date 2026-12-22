@@ -350,7 +350,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -508,7 +508,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -631,9 +631,9 @@ public static class OptionSetCommand
             // The delete is pinned to the previewed object; never send it unpinned.
             if (preview.TargetObjectId is null)
             {
-                writer.WriteError(StructuredError.Create(ErrorCodes.Operation.Internal,
+                writer.WriteError(StructuredError.Create(ErrorCodes.MetadataAuthoring.DependencyCheckIncomplete,
                     "The deletion preview did not identify the target object; nothing was deleted."));
-                return ExitCodes.Failure;
+                return ExitCodes.Incomplete;
             }
 
             // Confirmation prompt
@@ -699,7 +699,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -858,7 +858,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -949,18 +949,18 @@ public static class OptionSetCommand
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (newLabel == null && string.IsNullOrEmpty(color))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Nothing to update: provide --new-label or --color."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             return await ExecuteUpdateOptionAsync(
@@ -1041,7 +1041,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1125,12 +1125,12 @@ public static class OptionSetCommand
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             return await ExecuteRemoveOptionAsync(
@@ -1241,7 +1241,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1359,7 +1359,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {

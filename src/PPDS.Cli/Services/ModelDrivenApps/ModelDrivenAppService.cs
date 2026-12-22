@@ -1219,7 +1219,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
                 var multipleRequest = new RetrieveUnpublishedMultipleRequest { Query = query };
                 var multipleResponse = (RetrieveUnpublishedMultipleResponse)await client.ExecuteAsync(multipleRequest, ct);
                 sitemap = multipleResponse.EntityCollection.Entities.FirstOrDefault()
-                    ?? throw new InvalidOperationException($"Sitemap record {sitemapId} not found.");
+                    ?? throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, $"Sitemap record {sitemapId} not found.");
             }
             else
             {

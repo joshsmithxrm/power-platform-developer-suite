@@ -137,7 +137,7 @@ public static class LogsDumpCommand
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: Failed to create diagnostics zip: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 

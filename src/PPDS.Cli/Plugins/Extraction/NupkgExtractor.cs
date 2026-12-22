@@ -70,7 +70,8 @@ public static class NupkgExtractor
             var libDir = Path.Combine(tempDir, "lib");
             if (!Directory.Exists(libDir))
             {
-                throw new InvalidOperationException(
+                throw new PpdsException(
+                    ErrorCodes.Validation.InvalidValue,
                     $"NuGet package does not contain a 'lib' folder: {nupkgPath}");
             }
 
@@ -89,7 +90,8 @@ public static class NupkgExtractor
             var dlls = Directory.GetFiles(targetDir, "*.dll");
             if (dlls.Length == 0)
             {
-                throw new InvalidOperationException(
+                throw new PpdsException(
+                    ErrorCodes.Validation.InvalidValue,
                     $"No DLL files found in package framework folder: {targetDir}");
             }
 

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.DependencyInjection;
 using PPDS.Auth.Profiles;
@@ -145,7 +146,7 @@ public static class ServiceRegistration
             // Environment ID is required for Power Apps Admin API
             if (string.IsNullOrEmpty(connectionInfo.EnvironmentId))
             {
-                throw new InvalidOperationException(
+                throw new PpdsException(ErrorCodes.Validation.RequiredField,
                     "Environment ID is not available. Power Apps Admin API operations require an environment " +
                     "that was resolved through Global Discovery Service. Direct URL connections do not provide " +
                     "the environment ID needed for connection operations.");

@@ -1,6 +1,9 @@
+using System.ServiceModel;
+using Microsoft.Xrm.Sdk;
 using PPDS.Auth.Credentials;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.Metadata;
+using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Query.Execution;
 using PPDS.Dataverse.Resilience;
 using PPDS.Dataverse.Security;
@@ -49,72 +52,25 @@ public static class ExceptionMapper
     }
 
     /// <summary>
-    /// Maps an exception to an appropriate exit code.
+    /// Maps an exception to the exit code of its error code (<see cref="ErrorExitCodes"/>), so that the exit code and
+    /// the code in the error <see cref="Map"/> builds always agree.
     /// </summary>
     /// <param name="ex">The exception to map.</param>
-    /// <returns>The exit code for this exception type.</returns>
+    /// <returns>The exit code for this exception.</returns>
     public static int ToExitCode(Exception ex)
     {
-        return (FindSignInRefusal(ex) ?? ex) switch
+        ex = FindSignInRefusal(ex) ?? ex;
+        var code = MapExceptionToCode(ex).Code;
+        if (ErrorExitCodes.All.TryGetValue(code, out var exitCode))
+            return exitCode;
+
+        // A code without a row, such as one of PPDS.Auth that no command names.
+        return ex switch
         {
-            // Auth errors
-            DataverseAuthenticationException => ExitCodes.AuthError,
-            AuthenticationException => ExitCodes.AuthError,
-
-            // The profiles lock is a local lock held by another PPDS command, not a connection (#1828)
-            PPDS.Auth.Profiles.ProfileStoreLockException => ExitCodes.Failure,
-
-            // Connection errors
-            DataverseConnectionException => ExitCodes.ConnectionError,
-            ServiceProtectionException => ExitCodes.ConnectionError,
-            TimeoutException => ExitCodes.ConnectionError,
-
-            // Not found errors
-            FileNotFoundException => ExitCodes.NotFoundError,
-            DirectoryNotFoundException => ExitCodes.NotFoundError,
-            OptionSetNotFoundException => ExitCodes.NotFoundError,
-
-            // Validation/argument errors
-            PPDS.Auth.Profiles.EnvironmentConfigFileException => ExitCodes.InvalidArguments,
-            PPDS.Auth.Profiles.ProfilesFileException => ExitCodes.InvalidArguments,
-            PPDS.Auth.Profiles.ProfileConflictException => ExitCodes.Failure,
-            PPDS.Migration.Formats.ArchiveValueFormatException => ExitCodes.InvalidArguments,
-            PPDS.Migration.Formats.SchemaAttributeException => ExitCodes.InvalidArguments,
-            SchemaMismatchException => ExitCodes.InvalidArguments,
-            ImportRefusedException => ExitCodes.InvalidArguments,
-            ArgumentException => ExitCodes.InvalidArguments,
-            ConfigurationException => ExitCodes.InvalidArguments,
-
-            // Query execution errors
-            QueryExecutionException => ExitCodes.Failure,
-
-            // Cancellation
-            OperationCanceledException => ExitCodes.Failure,
-
-            // Preserve only the explicitly captured metadata-acquisition mapping.
-            MetadataConnectionAcquisitionException acquisition => acquisition.ExitCode,
-
-            // Schema-delete refusals keep the exit code the dependency preview reports (blocked 10, incomplete 12).
-            DeleteRefusalException refusal => refusal.ExitCode,
-
-            // PPDS exceptions - use error code category to determine exit code
+            AuthenticationException or PpdsAuthException => ExitCodes.AuthError,
             PpdsNotFoundException => ExitCodes.NotFoundError,
             PpdsValidationException => ExitCodes.InvalidArguments,
-            PpdsAuthException => ExitCodes.AuthError,
             PpdsThrottleException => ExitCodes.ConnectionError,
-            PpdsException { ErrorCode: PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired
-                or PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.Required
-                or PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.TargetMismatch } => ExitCodes.ConfirmationRequired,
-            PpdsException { ErrorCode: PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.InvalidUrl } => ExitCodes.InvalidArguments,
-            PpdsException { ErrorCode: ErrorCodes.Operation.ConfirmationRequired } => ExitCodes.ConfirmationRequired,
-            PpdsException { ErrorCode: ErrorCodes.Operation.Timeout } => ExitCodes.ConnectionError,
-            PpdsException { ErrorCode: var code } when code.StartsWith("Plugin.") => ExitCodes.Failure,
-            PpdsException { ErrorCode: var code } when code.StartsWith("Validation.") => ExitCodes.InvalidArguments,
-            PpdsException { ErrorCode: var code } when code.StartsWith("Auth.") => ExitCodes.AuthError,
-            PpdsException { ErrorCode: var code } when code.StartsWith("Connection.") => ExitCodes.ConnectionError,
-            PpdsException => ExitCodes.Failure,
-
-            // Default
             _ => ExitCodes.Failure
         };
     }
@@ -219,6 +175,10 @@ public static class ExceptionMapper
             ArgumentException argEx =>
                 (ErrorCodes.Validation.InvalidValue, argEx.ParamName),
 
+            // A metadata name or value that PPDS refused
+            MetadataValidationException metadataEx =>
+                (metadataEx.ErrorCode, metadataEx.Field),
+
             // Query execution exceptions (must be before InvalidOperationException — subclass)
             QueryExecutionException queryEx =>
                 (queryEx.ErrorCode, null),
@@ -227,6 +187,11 @@ public static class ExceptionMapper
             OperationCanceledException =>
                 (ErrorCodes.Operation.Cancelled, null),
 
+            // A library's own failure, or one that wraps what really happened. Without either it is a defect in PPDS.
+            InvalidOperationException when ex.Data[ErrorExitCodes.DataKey] is string libraryCode =>
+                (libraryCode, null),
+            InvalidOperationException { InnerException: { } cause } when MapExceptionToCode(cause) is var inner && inner.Code != ErrorCodes.Operation.Internal =>
+                inner,
             InvalidOperationException =>
                 (ErrorCodes.Operation.Internal, null),
 
@@ -236,6 +201,24 @@ public static class ExceptionMapper
             // Ambiguous match (environment resolution)
             System.Reflection.AmbiguousMatchException =>
                 (ErrorCodes.Connection.AmbiguousEnvironment, null),
+
+            // Dataverse answered and refused the request
+            FaultException<OrganizationServiceFault> fault when ServiceProtectionException.IsServiceProtectionError(fault.Detail?.ErrorCode ?? 0) =>
+                (ErrorCodes.Connection.Throttled, null),
+            FaultException<OrganizationServiceFault> fault =>
+                (DataverseRefusal.Code(fault), null),
+
+            // No answer, or no sign-in
+            HttpRequestException or HttpIOException or CommunicationException and not FaultException =>
+                (ErrorCodes.Connection.Failed, null),
+            Microsoft.Identity.Client.MsalException =>
+                (ErrorCodes.Auth.InvalidCredentials, null),
+
+            // A file that is not what the command needs, or that cannot be read or written
+            System.Xml.XmlException or InvalidDataException =>
+                (ErrorCodes.Validation.SchemaInvalid, null),
+            IOException or UnauthorizedAccessException =>
+                (ErrorCodes.Operation.FileAccessFailed, null),
 
             // PPDS exceptions - preserve the error code
             PpdsException ppdsEx => (ppdsEx.ErrorCode, null),

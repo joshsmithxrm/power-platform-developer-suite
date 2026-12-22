@@ -88,7 +88,7 @@ public static class UpdateParameterCommand
                 ErrorCodes.Validation.RequiredField,
                 "At least one of --display-name or --description must be provided.",
                 Target: "options"));
-            return ExitCodes.ValidationError;
+            return ExitCodes.InvalidArguments;
         }
 
         try

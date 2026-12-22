@@ -93,7 +93,7 @@ public static class UrlCommand
                 writer.WriteError(new StructuredError(
                     ErrorCodes.Validation.RequiredField,
                     "Environment ID is not available. Re-select the environment with 'ppds env select' to populate the environment ID."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             var makerUrl = DataverseUrlBuilder.BuildFlowUrl(connectionInfo.EnvironmentId, flow.Id, connectionInfo.Profile.Cloud);

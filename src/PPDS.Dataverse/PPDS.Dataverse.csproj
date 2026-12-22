@@ -32,6 +32,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="PPDS.Dataverse.Tests" />
     <Compile Include="..\Shared\WriteTransport.cs" Link="Shared\WriteTransport.cs" />
+    <Compile Include="..\Shared\ErrorCodeData.cs" Link="Shared\ErrorCodeData.cs" />
     <!-- Shared with PPDS.Auth: blocks interactive sign-in when a test host sets the switch. -->
     <Compile Include="..\Shared\InteractiveSignInGuard.cs" Link="Shared\InteractiveSignInGuard.cs" />
   </ItemGroup>

@@ -1,6 +1,7 @@
 using System;
 using System.Text.Json.Serialization;
 using PPDS.Auth.Cloud;
+using PPDS.Internal;
 
 namespace PPDS.Auth.Profiles;
 
@@ -243,7 +244,7 @@ public sealed class AuthProfile
                 break;
 
             default:
-                throw new InvalidOperationException($"Unknown auth method: {AuthMethod}");
+                throw new InvalidOperationException($"Unknown auth method: {AuthMethod}") { Data = { [ErrorCodeData.Key] = "Validation.ProfilesFileInvalid" } };
         }
     }
 
@@ -251,7 +252,7 @@ public sealed class AuthProfile
     {
         if (string.IsNullOrWhiteSpace(value))
         {
-            throw new InvalidOperationException($"Required field '{fieldName}' is missing or empty.");
+            throw new InvalidOperationException($"Required field '{fieldName}' is missing or empty.") { Data = { [ErrorCodeData.Key] = "Validation.ProfilesFileInvalid" } };
         }
     }
 

@@ -160,8 +160,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to set form XML for '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to set form XML for '{request.FormName}'", ex);
         }
     }
 
@@ -191,8 +190,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to add tab to form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to add tab to form '{request.FormName}'", ex);
         }
     }
 
@@ -215,8 +213,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to update tab '{request.TabLabel}' on form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to update tab '{request.TabLabel}' on form '{request.FormName}'", ex);
         }
     }
 
@@ -239,8 +236,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to remove tab '{request.TabLabel}' from form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to remove tab '{request.TabLabel}' from form '{request.FormName}'", ex);
         }
     }
 
@@ -305,8 +301,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to add section to form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to add section to form '{request.FormName}'", ex);
         }
     }
 
@@ -329,8 +324,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to update section '{request.SectionLabel}' on form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to update section '{request.SectionLabel}' on form '{request.FormName}'", ex);
         }
     }
 
@@ -353,8 +347,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to remove section '{request.SectionLabel}' from form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to remove section '{request.SectionLabel}' from form '{request.FormName}'", ex);
         }
     }
 
@@ -486,8 +479,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to add fields to form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to add fields to form '{request.FormName}'", ex);
         }
     }
 
@@ -512,8 +504,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to remove field '{request.FieldLogicalName}' from form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to remove field '{request.FieldLogicalName}' from form '{request.FormName}'", ex);
         }
     }
 
@@ -657,7 +648,7 @@ public sealed partial class FormService : IFormService
                 $"Form '{formName}' not found for entity '{entityLogicalName}'.");
 
         if (result.Entities.Count > 1)
-            throw new PpdsException("Forms.AmbiguousForm", $"More than one form matches '{formName}'. Use its form ID.");
+            throw new PpdsException(FormErrorCodes.AmbiguousForm, $"More than one form matches '{formName}'. Use its form ID.");
 
         var form = result.Entities[0];
         var formType = form.GetAttributeValue<OptionSetValue>("type")?.Value ?? 0;
@@ -740,6 +731,13 @@ public sealed partial class FormService : IFormService
             }
         }
     }
+
+    /// <summary>
+    /// What stopped a form command, with the code of that failure. <see cref="FormErrorCodes.InvalidFormXml"/> is only for
+    /// form XML that cannot be read, not for a lost connection or a refusal by Dataverse (#1672).
+    /// </summary>
+    private static PpdsException Failed(string what, Exception ex)
+        => new(ex is System.Xml.XmlException ? FormErrorCodes.InvalidFormXml : ExceptionMapper.Map(ex).Code, $"{what}: {ex.Message}", ex);
 
     private readonly record struct FormVersions(string? Published, string? Draft);
 

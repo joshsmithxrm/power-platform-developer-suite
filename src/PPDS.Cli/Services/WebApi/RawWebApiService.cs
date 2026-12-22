@@ -48,7 +48,7 @@ public sealed class RawWebApiService : IRawWebApiService, IDisposable
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new PpdsException(
-                "Api.AuthFailed",
+                ErrorCodes.Api.AuthFailed,
                 $"Failed to acquire token for '{request.EnvironmentUrl}': {ex.Message}",
                 ex);
         }

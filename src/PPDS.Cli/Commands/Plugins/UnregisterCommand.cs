@@ -142,12 +142,7 @@ public static class UnregisterCommand
                 WriteUnregisterError(ex);
             }
 
-            return ex.ErrorCode switch
-            {
-                ErrorCodes.Plugin.NotFound => ExitCodes.NotFoundError,
-                ErrorCodes.Plugin.HasChildren or ErrorCodes.Plugin.HasHiddenSteps or ErrorCodes.Plugin.InUse => ExitCodes.PreconditionFailed,
-                _ => ExitCodes.Failure
-            };
+            return ErrorExitCodes.Of(ex.ErrorCode);
         }
         catch (Exception ex)
         {

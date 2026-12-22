@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
+using PPDS.Auth.Pooling;
+using PPDS.Internal;
 
 namespace PPDS.Auth.Discovery;
 
@@ -78,7 +80,7 @@ public sealed class EnvironmentResolutionService : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(identifier))
-            return EnvironmentResolutionResult.Failed("Environment identifier is required.");
+            return EnvironmentResolutionResult.Failed("Environment identifier is required.", "Validation.RequiredField");
 
         identifier = identifier.Trim();
 
@@ -95,7 +97,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             if (!CanUseGlobalDiscovery(_profile.AuthMethod))
             {
                 return EnvironmentResolutionResult.Failed(
-                    $"Failed to connect to environment: {directResult.ErrorMessage}");
+                    $"Failed to connect to environment: {directResult.ErrorMessage}", directResult.ErrorCode);
             }
 
             // Fall through to Global Discovery for interactive profiles
@@ -109,7 +111,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             return EnvironmentResolutionResult.Failed(
                 $"Auth method '{_profile.AuthMethod}' does not support name-based environment resolution. " +
                 "Provide a full environment URL (e.g., https://org.crm.dynamics.com), or use " +
-                "ClientSecret, CertificateFile, or CertificateStore authentication.");
+                "ClientSecret, CertificateFile, or CertificateStore authentication.", "Validation.InvalidValue");
         }
 
         // Try Global Discovery (interactive auth)
@@ -142,7 +144,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             if (!client.IsReady)
             {
                 return EnvironmentResolutionResult.Failed(
-                    client.LastError ?? "Failed to connect to Dataverse");
+                    client.LastError ?? "Failed to connect to Dataverse", "Connection.Failed");
             }
 
             // Extract org metadata from ServiceClient
@@ -167,7 +169,7 @@ public sealed class EnvironmentResolutionService : IDisposable
         }
         catch (Exception ex)
         {
-            return EnvironmentResolutionResult.Failed($"Direct connection failed: {ex.Message}");
+            return EnvironmentResolutionResult.Failed($"Direct connection failed: {ex.Message}", ProfileConnectionSource.ErrorCodeOf(ex));
         }
     }
 
@@ -220,11 +222,11 @@ public sealed class EnvironmentResolutionService : IDisposable
         }
         catch (AuthenticationException ex)
         {
-            return EnvironmentResolutionResult.Failed($"Global Discovery failed: {ex.Message}", ex.ErrorCode);
+            return EnvironmentResolutionResult.Failed($"Global Discovery failed: {ex.Message}", ex.ErrorCode ?? "Auth.InvalidCredentials");
         }
         catch (Exception ex)
         {
-            return EnvironmentResolutionResult.Failed($"Global Discovery failed: {ex.Message}");
+            return EnvironmentResolutionResult.Failed($"Global Discovery failed: {ex.Message}", ex.Data[ErrorCodeData.Key] as string ?? "Connection.DiscoveryFailed");
         }
     }
 
@@ -286,11 +288,11 @@ public sealed class EnvironmentResolutionService : IDisposable
         {
             return EnvironmentResolutionResult.Failed(
                 $"BAP Environment Discovery failed: {ex.Message}",
-                ex.ErrorCode);
+                ex.ErrorCode ?? "Auth.InvalidCredentials");
         }
         catch (Exception ex)
         {
-            return EnvironmentResolutionResult.Failed($"BAP Environment Discovery failed: {ex.Message}");
+            return EnvironmentResolutionResult.Failed($"BAP Environment Discovery failed: {ex.Message}", ex.Data[ErrorCodeData.Key] as string ?? "Connection.DiscoveryFailed");
         }
     }
 
@@ -407,7 +409,7 @@ public sealed class EnvironmentResolutionResult
 
     /// <summary>
     /// Gets the structured error code carried from the underlying failure (null if successful or unknown).
-    /// Values come from <see cref="AuthErrorCodes"/>.
+    /// The values are the error codes of the CLI, such as those in <see cref="AuthErrorCodes"/>.
     /// </summary>
     public string? ErrorCode { get; private init; }
 

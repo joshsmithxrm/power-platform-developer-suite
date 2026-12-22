@@ -269,7 +269,7 @@ public static class ErrorCodes
         /// <summary>The operation was cancelled.</summary>
         public const string Cancelled = "Operation.Cancelled";
 
-        /// <summary>The operation timed out.</summary>
+        /// <summary>The command stopped waiting. What it waited for can still be running, so its outcome is unknown.</summary>
         public const string Timeout = "Operation.Timeout";
 
         /// <summary>An internal error occurred.</summary>
@@ -297,6 +297,9 @@ public static class ErrorCodes
         /// changed. Exit code 11.
         /// </summary>
         public const string ConfirmationRequired = "Operation.ConfirmationRequired";
+
+        /// <summary>A file could not be read or written: no permission, in use by another program, or no space left.</summary>
+        public const string FileAccessFailed = "Operation.FileAccessFailed";
     }
 
     /// <summary>
@@ -336,6 +339,62 @@ public static class ErrorCodes
 
         /// <summary>Dataverse refused a row.</summary>
         public const string RowRefused = "Data.RowRefused";
+    }
+
+    /// <summary>Errors of <c>flows enable</c> and <c>flows disable</c>.</summary>
+    public static class Flow
+    {
+        /// <summary>More flows were selected than <c>--max-flows</c> allows; nothing was changed.</summary>
+        public const string BatchLimitExceeded = "Flow.BatchLimitExceeded";
+
+        /// <summary>At least one selected flow cannot be changed as it is; nothing was changed.</summary>
+        public const string PreflightBlocked = "Flow.PreflightBlocked";
+
+        /// <summary>The conditions for the change could not be read; nothing was changed.</summary>
+        public const string PreflightFailed = "Flow.PreflightFailed";
+
+        /// <summary>The session is read-only.</summary>
+        public const string ReadOnly = "Flow.ReadOnly";
+
+        /// <summary>The flow is not a component of the solution, or of any solution.</summary>
+        public const string SolutionMembershipRequired = "Flow.SolutionMembershipRequired";
+
+        /// <summary>The flows are not as they were in the dry run that <c>--expected-plan-hash</c> names; nothing was changed.</summary>
+        public const string PlanChanged = "Flow.PlanChanged";
+
+        /// <summary>A flow changed after the plan was made, so its change was not sent.</summary>
+        public const string PreconditionChanged = "Flow.PreconditionChanged";
+
+        /// <summary>The flow's current state is missing or unknown.</summary>
+        public const string StateUnverified = "Flow.StateUnverified";
+
+        /// <summary>The flow's connection references could not be read.</summary>
+        public const string DependenciesUnverified = "Flow.DependenciesUnverified";
+
+        /// <summary>A connection reference of the flow is missing, inactive or has no connection.</summary>
+        public const string ConnectionReferenceBlocked = "Flow.ConnectionReferenceBlocked";
+
+        /// <summary>Dataverse refused the change, or it failed before it was sent.</summary>
+        public const string StateChangeFailed = "Flow.StateChangeFailed";
+
+        /// <summary>The change was sent and not answered, so it is not known whether it happened.</summary>
+        public const string OutcomeUnknown = "Flow.OutcomeUnknown";
+
+        /// <summary>The change was accepted, and the new state could not be seen in time.</summary>
+        public const string VerificationTimeout = "Flow.VerificationTimeout";
+
+        /// <summary>The command was cancelled at this flow. Its message says whether the change had been sent.</summary>
+        public const string Cancelled = "Flow.Cancelled";
+
+        /// <summary>Not every selected flow was changed. The result of each flow says why.</summary>
+        public const string Incomplete = "Flow.Incomplete";
+    }
+
+    /// <summary>Errors of <c>api request</c>.</summary>
+    public static class Api
+    {
+        /// <summary>No sign-in could be obtained for the request, so it was not sent.</summary>
+        public const string AuthFailed = "Api.AuthFailed";
     }
 
     /// <summary>
@@ -615,6 +674,9 @@ public static class ErrorCodes
 
         /// <summary>A --label selector matched more than one option; the target is ambiguous and must be disambiguated with --value.</summary>
         public const string AmbiguousOptionLabel = "MetadataAuthoring.AmbiguousOptionLabel";
+
+        /// <summary>The components that depend on the one to delete could not all be read, so nothing was deleted.</summary>
+        public const string DependencyCheckIncomplete = "MetadataAuthoring.DependencyCheckIncomplete";
 
         /// <summary>Schema name is invalid (must start with letter, alphanumeric + underscore only).</summary>
         public const string InvalidSchemaName = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidSchemaName;

@@ -86,7 +86,9 @@ public sealed partial class PluginRegistrationService
                     throw new PpdsException(ErrorCodes.Plugin.FieldCapabilityUnknown,
                         "Dataverse did not accept the image row-version condition. PPDS will not retry without that condition.", cause);
             }
-            throw new PpdsException(ExceptionMapper.Map(dispatchFailure).Code,
+            // An answer from Dataverse says that the image was not changed. Without one, nobody knows.
+            throw new PpdsException(dispatchFailure is FaultException<OrganizationServiceFault>
+                    ? ExceptionMapper.Map(dispatchFailure).Code : ErrorCodes.Plugin.VerificationFailed,
                 "The conditional image update failed and its outcome is unverified. No automatic mutation retry was attempted; verify the current image before another update.", cause);
         }
         if (response is not UpdateResponse)

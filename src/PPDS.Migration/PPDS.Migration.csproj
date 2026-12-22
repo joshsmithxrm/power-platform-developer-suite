@@ -38,6 +38,7 @@ dependency-aware tiered import, and CMT format compatibility for automated pipel
 
   <ItemGroup>
     <Compile Include="..\Shared\WriteTransport.cs" Link="Shared\WriteTransport.cs" />
+    <Compile Include="..\Shared\ErrorCodeData.cs" Link="Shared\ErrorCodeData.cs" />
     <ProjectReference Include="..\PPDS.Dataverse\PPDS.Dataverse.csproj" />
   </ItemGroup>
 

@@ -51,7 +51,7 @@ public sealed partial class FormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml, $"Failed to update field layout on form '{form}': {ex.Message}", ex);
+            throw Failed($"Failed to update field layout on form '{form}'", ex);
         }
     }
 }

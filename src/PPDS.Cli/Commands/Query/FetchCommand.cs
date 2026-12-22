@@ -167,7 +167,8 @@ public static class FetchCommand
         }
         catch (Exception ex)
         {
-            var error = ExceptionMapper.Map(Explain(ex), context: "executing FetchXML query", debug: globalOptions.Debug);
+            ex = Explain(ex);
+            var error = ExceptionMapper.Map(ex, context: "executing FetchXML query", debug: globalOptions.Debug);
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }
@@ -182,7 +183,7 @@ public static class FetchCommand
         if (DataverseRefusal.OfFetchXml(ex) is { } query)
             return query;
 
-        return DataverseRefusal.Find(ex) is { } fault && ExceptionMapper.Map(ex).Code == ErrorCodes.Operation.Internal
+        return DataverseRefusal.Find(ex) is { } fault && ExceptionMapper.Map(ex).Code is ErrorCodes.Operation.Internal or ErrorCodes.External.DataverseRefused or ErrorCodes.External.MissingPrivilege
             ? new PpdsException(ErrorCodes.Query.ExecutionFailed, DataverseRefusal.Reason(fault), ex)
             : ex;
     }
@@ -209,7 +210,7 @@ public static class FetchCommand
             return await reader.ReadToEndAsync(cancellationToken);
         }
 
-        throw new InvalidOperationException("No FetchXML source provided.");
+        throw new PpdsException(ErrorCodes.Validation.RequiredField, "No FetchXML source provided.");
     }
 
     /// <summary>

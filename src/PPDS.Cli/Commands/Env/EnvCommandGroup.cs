@@ -93,7 +93,7 @@ public static class EnvCommandGroup
             if (profile == null)
             {
                 ServiceFactory.CreateOutputWriter(outputFormat).WriteError(StructuredError.Create(ErrorCodes.Profile.NoActiveProfile, "No active profile. Use 'ppds auth create' first."));
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NoActiveProfile);
             }
 
             ConsoleHeader.WriteConnectedAs(profile);
@@ -129,7 +129,7 @@ public static class EnvCommandGroup
         catch (Exception ex)
         {
             ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -255,7 +255,7 @@ public static class EnvCommandGroup
             if (profile == null)
             {
                 Console.Error.WriteLine("Error: No active profile. Use 'ppds auth create' first.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NoActiveProfile);
             }
 
             ConsoleHeader.WriteConnectedAs(profile);
@@ -269,7 +269,7 @@ public static class EnvCommandGroup
             if (!result.Success)
             {
                 Console.Error.WriteLine($"Error: {result.ErrorMessage}");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(result.ErrorCode ?? ErrorCodes.Connection.EnvironmentNotFound);
             }
 
             var resolved = result.Environment!;
@@ -307,7 +307,7 @@ public static class EnvCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -372,7 +372,7 @@ public static class EnvCommandGroup
                     Console.Error.WriteLine();
                     Console.Error.WriteLine("Use 'ppds auth create' to create a profile.");
                 }
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NoActiveProfile);
             }
 
             // Resolve environment: use override if provided, otherwise profile default
@@ -397,13 +397,13 @@ public static class EnvCommandGroup
                 {
                     if (outputFormat == OutputFormat.Json)
                     {
-                        ServiceFactory.CreateOutputWriter(outputFormat).WriteError(StructuredError.Create(ErrorCodes.Connection.EnvironmentNotFound, result.ErrorMessage ?? "Environment not found."));
+                        ServiceFactory.CreateOutputWriter(outputFormat).WriteError(StructuredError.Create(result.ErrorCode ?? ErrorCodes.Connection.EnvironmentNotFound, result.ErrorMessage ?? "Environment not found."));
                     }
                     else
                     {
                         Console.Error.WriteLine($"Error: {result.ErrorMessage}");
                     }
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(result.ErrorCode ?? ErrorCodes.Connection.EnvironmentNotFound);
                 }
 
                 var resolved = result.Environment!;
@@ -431,7 +431,7 @@ public static class EnvCommandGroup
                         Console.Error.WriteLine();
                         Console.Error.WriteLine("Use 'ppds env select <environment>' to select one.");
                     }
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
                 }
 
                 environmentUrl = env.Url;
@@ -507,7 +507,7 @@ public static class EnvCommandGroup
         catch (Exception ex)
         {
             ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -597,7 +597,7 @@ public static class EnvCommandGroup
                 if (profile == null)
                 {
                     Console.Error.WriteLine("Error: No active profile. Use 'ppds auth create' first.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NoActiveProfile);
                 }
 
                 var envUrl = profile.Environment?.Url;
@@ -606,7 +606,7 @@ public static class EnvCommandGroup
                     Console.Error.WriteLine($"Profile '{profile.DisplayIdentifier}' has no environment selected.");
                     Console.Error.WriteLine("Use 'ppds env select <environment>' to select one, or");
                     Console.Error.WriteLine("use 'ppds env config <url> --label <label> --type <type> --color <color>' to configure.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
                 }
 
                 return await ExecuteConfigShowAsync(service, envUrl, cancellationToken);
@@ -851,7 +851,7 @@ public static class EnvCommandGroup
             if (name == null)
             {
                 Console.Error.WriteLine("Error: Type name is required. Use --list to see all types.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
             }
 
             if (remove)
@@ -866,7 +866,7 @@ public static class EnvCommandGroup
             if (color == null)
             {
                 Console.Error.WriteLine("Error: --color is required when defining a type.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
             }
 
             await service.SaveTypeDefaultAsync(name.Value, color.Value, cancellationToken);

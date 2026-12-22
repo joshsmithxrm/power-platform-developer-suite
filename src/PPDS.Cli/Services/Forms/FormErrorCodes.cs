@@ -11,6 +11,12 @@ public static class FormErrorCodes
     /// <summary>No form matching the given name and entity was found.</summary>
     public const string FormNotFound = "Forms.FormNotFound";
 
+    /// <summary>More than one form has the name; use the form's id.</summary>
+    public const string AmbiguousForm = "Forms.AmbiguousForm";
+
+    /// <summary>More than one tab or section has the label; use its id.</summary>
+    public const string AmbiguousElement = "Forms.AmbiguousElement";
+
     /// <summary>The draft could not be updated with its original row version.</summary>
     public const string StaleDraft = "Forms.StaleDraft";
 
