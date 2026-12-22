@@ -191,11 +191,12 @@ public partial class RpcMethodHandler
         bool enabled,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var stepId = ReadRecordId(id, nameof(id));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
@@ -221,13 +222,14 @@ public partial class RpcMethodHandler
         string? environmentUrl = null,
         string? profileName = null,
         string? id = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (id is not null)
         {
             var assemblyId = ParseUploadTargetId(id, name);
             var bytes = DecodeUploadContent(content);
-            return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+            return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
             {
                 var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
                 try
@@ -248,7 +250,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(content))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'content' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
@@ -269,10 +271,11 @@ public partial class RpcMethodHandler
         string content,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var bytes = DecodeUploadContent(content);
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
             var registered = await PassOnPpdsErrorsAsync(() => registrationService.RegisterNewAssemblyAsync(bytes, ct));
@@ -312,10 +315,11 @@ public partial class RpcMethodHandler
         string registeredName,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var bytes = DecodeUploadContent(content);
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
             var registered = await PassOnPpdsErrorsAsync(() => registrationService.RegisterNewPackageAsync(bytes, solutionName, registeredName, ct));
@@ -339,13 +343,14 @@ public partial class RpcMethodHandler
         string? environmentUrl = null,
         string? profileName = null,
         string? id = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (id is not null)
         {
             var packageId = ParseUploadTargetId(id, name);
             var bytes = DecodeUploadContent(content);
-            return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+            return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
             {
                 var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
                 try
@@ -366,7 +371,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(content))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'content' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
@@ -427,6 +432,7 @@ public partial class RpcMethodHandler
         string? solutionName = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var typeId = ReadRecordId(eventHandlerId, nameof(eventHandlerId));
@@ -438,7 +444,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(stage))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'stage' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
@@ -512,6 +518,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         string? description = null,
         string? messagePropertyName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var parsedStepId = ReadRecordId(stepId, nameof(stepId));
@@ -520,7 +527,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(imageType))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'imageType' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
@@ -579,12 +586,13 @@ public partial class RpcMethodHandler
         string? runAsUser = null,
         bool? asyncAutoDelete = null,
         string[]? resetFields = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var stepId = ReadRecordId(id, nameof(id));
         RefuseDamagedRecordId(runAsUser, nameof(runAsUser));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
@@ -638,11 +646,12 @@ public partial class RpcMethodHandler
         string? entityAlias = null,
         string? messagePropertyName = null,
         string[]? resetFields = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var imageId = ReadRecordId(id, nameof(id));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
@@ -684,13 +693,14 @@ public partial class RpcMethodHandler
         bool force = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(type))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'type' parameter is required");
         var entityId = ReadRecordId(id, nameof(id));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 

@@ -334,6 +334,10 @@ public static class LoadCommand
 
             return DataWriteOutcome.ToExitCode(result.Success, result.Cancelled, result.UnconfirmedCount);
         }
+        catch (PPDS.Dataverse.Security.DataverseConnectionException ex) when (ex.PartialResult is { } done)
+        {
+            return DataWriteOutcome.WriteBrokenOff(ex, done, "load", "Successful", outputFormat == OutputFormat.Json, debug, JsonOptions);
+        }
         catch (DataValuesRefusedException ex)
         {
             Console.Error.WriteLine();

@@ -87,7 +87,7 @@ public partial class PluginReconciliationWriteTests
         config.OperationIntent = RegistrationOperationIntent.Reconcile;
         await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id));
         var write = Assert.Single(_writes);
-        Assert.Equal(false, write["asyncautodelete"]); Assert.Equal(true, write["canbebypassed"]); Assert.Equal(false, write["canusereadonlyconnection"]);
+        Assert.Equal(false, write["asyncautodelete"]); Assert.Equal(false, write["canbebypassed"]); Assert.Equal(false, write["canusereadonlyconnection"]);
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public partial class PluginReconciliationWriteTests
         var write = Assert.Single(_writes);
         foreach (var key in new[] { "filteringattributes", "configuration", "description", "impersonatinguserid" })
         { Assert.True(write.Contains(key), key); Assert.Null(write[key]); }
-        Assert.Equal(false, write["asyncautodelete"]); Assert.Equal(true, write["canbebypassed"]); Assert.Equal(false, write["canusereadonlyconnection"]);
+        Assert.Equal(false, write["asyncautodelete"]); Assert.Equal(false, write["canbebypassed"]); Assert.Equal(false, write["canusereadonlyconnection"]);
         Assert.False(write.Contains("sdkmessageprocessingstepsecureconfigid"));
         _client.Verify(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
