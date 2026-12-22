@@ -12,7 +12,7 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 
 /// <summary>
 /// #1747: <c>plugins extract</c> writes the registration schema of the output's format major as <c>$schema</c>,
-/// on a first extract, with <c>--force</c>, in JSON output and when merging into a file that names the old
+/// on a first extract, with <c>--overwrite</c>, in JSON output and when merging into a file that names the old
 /// <c>main</c>-branch URL (that file is still read and merged). The output validates against that schema.
 /// Runs the real command against a plugin assembly compiled at test time; no Dataverse connection.
 /// </summary>
@@ -65,7 +65,7 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         var output = Path.Combine(_scratch, "registrations.json");
         if (path is "force" or "merge" || existingVersion != null) await File.WriteAllTextAsync(output, ExistingFileWithOldUrl(existingVersion));
         List<string> args = ["--input", dll, "--output", output];
-        if (path == "force") args.Add("--force");
+        if (path == "force") args.Add("--overwrite");
         if (path is "json" or "stdout") args.AddRange(["--output-format", "json"]);
         if (path == "stdout") args.Add("--stdout");
         if (requestedVersion != null) args.AddRange(["--registration-version", requestedVersion]);
@@ -99,7 +99,7 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         var dll = CompileDll();
         var output = Path.Combine(_scratch, "registrations.json");
         var existing = ExistingFileWithOldUrl("1.0");
-        string[] args = force ? ["--input", dll, "--output", output, "--force"] : ["--input", dll, "--output", output];
+        string[] args = force ? ["--input", dll, "--output", output, "--overwrite"] : ["--input", dll, "--output", output];
 
         await File.WriteAllTextAsync(output, existing);
         var text = await InvokeAsync(args);
@@ -235,10 +235,10 @@ public sealed class ExtractSchemaUrlTests : IDisposable
 
         var (exit, _, stderr) = await InvokeAsync(["--input", dll, "--output", output]);
         Assert.Equal(ExitCodes.InvalidArguments, exit);
-        Assert.Contains("--force", stderr);
+        Assert.Contains("--overwrite", stderr);
         Assert.Equal(existing, await File.ReadAllTextAsync(output));
 
-        var forced = await InvokeAsync(["--input", dll, "--output", output, "--force"]);
+        var forced = await InvokeAsync(["--input", dll, "--output", output, "--overwrite"]);
         Assert.Equal(0, forced.Exit);
         using var result = JsonDocument.Parse(await File.ReadAllTextAsync(output));
         var assembly = Assert.Single(result.RootElement.GetProperty("assemblies").EnumerateArray());

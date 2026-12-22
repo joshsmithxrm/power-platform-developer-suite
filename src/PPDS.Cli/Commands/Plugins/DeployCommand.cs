@@ -38,7 +38,7 @@ public static class DeployCommand
         {
             Description = "Version 1.0/missing: delete orphaned steps. Version 2.0: delete only owned images not listed on " +
                 "configured steps; orphaned steps are kept and reported as drift (exit 1) until removed with " +
-                "'ppds plugins unregister step <step-id>' (add --force if it has images)",
+                "'ppds plugins unregister step <step-id>' (add --cascade if it has images)",
             DefaultValueFactory = _ => false
         };
 
@@ -883,7 +883,7 @@ public static class DeployCommand
                         orphanedSteps.Select(o => reconcile ? $"{o.Name} ({o.Stage}, {o.Mode}; id {o.Id:D})" : $"{o.Name} ({o.Stage}, {o.Mode})"));
                     var guidance = reconcile
                         ? "Version 2 --clean removes owned images only; it never deletes steps. Remove each orphaned step separately with " +
-                          "'ppds plugins unregister step <step-id>' (add --force if the step has images). Until they are removed, " +
+                          "'ppds plugins unregister step <step-id>' (add --cascade if the step has images). Until they are removed, " +
                           "version 2.0 deploy verification reports drift and exits 1."
                         : clean ? "--clean deleted no steps because a step failed. Correct it, then run the deployment again."
                         : "Re-run with --clean to remove them.";

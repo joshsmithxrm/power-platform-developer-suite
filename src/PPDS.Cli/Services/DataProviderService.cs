@@ -125,7 +125,7 @@ public sealed class DataProviderService : IDataProviderService
             throw new PpdsException(
                 ErrorCodes.DataSource.HasDependents,
                 $"Data source '{existing.Name}' has {providers.Count} data provider(s). " +
-                "Use force=true to cascade delete.");
+                "Use --cascade to delete them as well.");
         }
 
         if (providers.Count > 0)

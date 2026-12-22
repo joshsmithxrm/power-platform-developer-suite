@@ -37,16 +37,16 @@ public static class DownloadCommand
             Required = true
         };
 
-        var forceOption = new Option<bool>("--force", "-f")
+        var overwriteOption = new Option<bool>("--overwrite")
         {
-            Description = "Overwrite existing file"
+            Description = "Replace the file if it exists"
         };
 
         var command = new Command("assembly", "Download a plugin assembly DLL")
         {
             nameArgument,
             outputOption,
-            forceOption,
+            overwriteOption,
             PluginsCommandGroup.ProfileOption,
             PluginsCommandGroup.EnvironmentOption
         };
@@ -57,12 +57,12 @@ public static class DownloadCommand
         {
             var nameOrId = parseResult.GetValue(nameArgument)!;
             var output = parseResult.GetValue(outputOption)!;
-            var force = parseResult.GetValue(forceOption);
+            var overwrite = parseResult.GetValue(overwriteOption);
             var profile = parseResult.GetValue(PluginsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginsCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAssemblyAsync(nameOrId, output, force, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAssemblyAsync(nameOrId, output, overwrite, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -81,16 +81,16 @@ public static class DownloadCommand
             Required = true
         };
 
-        var forceOption = new Option<bool>("--force", "-f")
+        var overwriteOption = new Option<bool>("--overwrite")
         {
-            Description = "Overwrite existing file"
+            Description = "Replace the file if it exists"
         };
 
         var command = new Command("package", "Download a plugin package (nupkg)")
         {
             nameArgument,
             outputOption,
-            forceOption,
+            overwriteOption,
             PluginsCommandGroup.ProfileOption,
             PluginsCommandGroup.EnvironmentOption
         };
@@ -101,12 +101,12 @@ public static class DownloadCommand
         {
             var nameOrId = parseResult.GetValue(nameArgument)!;
             var output = parseResult.GetValue(outputOption)!;
-            var force = parseResult.GetValue(forceOption);
+            var overwrite = parseResult.GetValue(overwriteOption);
             var profile = parseResult.GetValue(PluginsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginsCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecutePackageAsync(nameOrId, output, force, profile, environment, globalOptions, cancellationToken);
+            return await ExecutePackageAsync(nameOrId, output, overwrite, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -115,7 +115,7 @@ public static class DownloadCommand
     internal static async Task<int> ExecuteAssemblyAsync(
         string nameOrId,
         string output,
-        bool force,
+        bool overwrite,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -185,7 +185,7 @@ public static class DownloadCommand
             }
 
             // Determine output path
-            var outputPath = ResolveOutputPath(output, fileName, force, writer, out var pathError);
+            var outputPath = ResolveOutputPath(output, fileName, overwrite, writer, out var pathError);
             if (outputPath == null)
             {
                 return pathError;
@@ -234,7 +234,7 @@ public static class DownloadCommand
     internal static async Task<int> ExecutePackageAsync(
         string nameOrId,
         string output,
-        bool force,
+        bool overwrite,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -309,7 +309,7 @@ public static class DownloadCommand
             }
 
             // Determine output path
-            var outputPath = ResolveOutputPath(output, fileName, force, writer, out var pathError);
+            var outputPath = ResolveOutputPath(output, fileName, overwrite, writer, out var pathError);
             if (outputPath == null)
             {
                 return pathError;
@@ -363,7 +363,7 @@ public static class DownloadCommand
     private static string? ResolveOutputPath(
         string output,
         string defaultFileName,
-        bool force,
+        bool overwrite,
         IOutputWriter writer,
         out int errorCode)
     {
@@ -423,11 +423,11 @@ public static class DownloadCommand
             }
         }
 
-        if (File.Exists(outputPath) && !force)
+        if (File.Exists(outputPath) && !overwrite)
         {
             writer.WriteError(new StructuredError(
                 ErrorCodes.Validation.InvalidValue,
-                $"Output file already exists. Use --force to overwrite.",
+                $"Output file already exists. Use --overwrite to replace it.",
                 Target: outputPath));
             errorCode = ExitCodes.Failure;
             return null;

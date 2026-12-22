@@ -1028,7 +1028,7 @@ These options are available on all commands:
 
 | Option | Short | Description |
 |--------|-------|-------------|
-| `--output-format` | `-f` | Output format: `text` (default) or `json`. On `data load`, `-f` is `--file`, so use `-o` there. On commands where `-f` belongs to another option (`--force` on `plugins unregister`, `plugins extract`, `plugins download assembly`/`package`, `custom-apis unregister`, `service-endpoints unregister`, `query history clear`; `--file` on `deployment-settings sync`) use the long form `--output-format` |
+| `--output-format` | `-f` | Output format: `text` (default) or `json`. On `data load`, `-f` is `--file`, so use `-o` there. On commands where `-f` belongs to another option (`--force` on `query history clear`; `--file` on `deployment-settings sync`) use the long form `--output-format` |
 | `--quiet` | `-q` | Show only warnings and errors |
 | `--verbose` | `-v` | Show debug messages. On the `views` commands that take `--view` (`-v`), use the long form `--verbose` |
 | `--debug` | | Show trace-level diagnostics |
