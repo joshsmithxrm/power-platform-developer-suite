@@ -133,7 +133,10 @@ function queryResult(records: Record<string, unknown>[], columns: string[]): Rec
     };
 }
 
-/** Runs the peer on this process's stdin/stdout until stdin closes. */
+/**
+ * Runs the peer on this process's stdin/stdout until stdin closes.
+ * @public peer-fixtures.ts calls it by name from the script it starts, which knip cannot see.
+ */
 export function runPeer(stateDir: string): void {
     const logFile = path.join(stateDir, PEER_LOG_FILE);
     let seq = 0;

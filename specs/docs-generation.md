@@ -231,7 +231,7 @@ or resume, and publication remains a separately reviewed operation.
 
 ## Acceptance Criteria
 
-Test projects follow the convention `tests/PPDS.DocsGen.{Surface}.Tests/` for generators and smoke, `tests/PPDS.Analyzers.Tests/` for analyzer rules (existing project), and `tests/PPDS.DocsGen.Workflow.Tests/` for workflow orchestration logic (e.g., rollover diff assembly, app-token helper).
+Test projects follow the convention `tests/PPDS.DocsGen.{Surface}.Tests/` for generators and smoke, `tests/PPDS.Analyzers.Tests/` for analyzer rules (existing project), and `tests/PPDS.DocsGen.Workflow.Tests/` for workflow orchestration logic (e.g., rollover diff assembly).
 
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
