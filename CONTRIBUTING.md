@@ -234,8 +234,6 @@ In addition:
 
 - `BulkOperationOptions.BatchSize` defaults to 100 records and accepts values
   from 1 through 1,000.
-- For SQL value computation, use no code from other projects. Derive expected
-  results independently. Maintainers verify changes against real SQL Server.
 - In the extension, handle typed messages exhaustively with `assertNever`,
   prefer `textContent`, and use `getNonce()` for the Content Security Policy
   script nonce. For diagnostics, open **PPDS: Show Logs**, or look for
