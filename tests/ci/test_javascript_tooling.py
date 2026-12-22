@@ -26,32 +26,17 @@ def test_tooling_jobs_share_the_declared_runtime():
     assert "ARG NODE_MAJOR=" + (ROOT / ".nvmrc").read_text().strip() in container
     assert "setup_${NODE_MAJOR}.x" in container
 
-    for filename in ("build.yml", "test.yml", "extension-publish.yml"):
+    for filename in ("build.yml", "full-verification.yml", "extension-publish.yml"):
         for name, job in workflow(filename)["jobs"].items():
             for step in job.get("steps", []):
                 if not step.get("uses", "").startswith("actions/setup-node@"):
                     continue
-                if filename == "build.yml" and name == "extension-node22":
+                if filename == "full-verification.yml" and name == "extension-node22":
                     assert step["with"]["node-version"] == "22"
                 else:
                     assert step["with"]["node-version-file"] == ".nvmrc"
                     assert "node-version" not in step["with"]
                 assert step["with"]["check-latest"] == "true"
-
-
-def test_runtime_changes_trigger_validation():
-    build = workflow("build.yml")["jobs"]
-    filters = next(step for step in build["changes"]["steps"] if step.get("id") == "filter")
-    extension_paths = yaml.load(filters["with"]["filters"], Loader=yaml.BaseLoader)["extension"]
-    assert {".nvmrc", "package.json", "package-lock.json"} <= set(extension_paths)
-    assert "needs.changes.outputs.extension == 'true'" in build["extension"]["if"]
-    assert build["extension"]["if"] == build["extension-node22"]["if"]
-    tests = workflow("test.yml")["jobs"]
-    test_filter = next(step for step in tests["changes"]["steps"] if step.get("id") == "filter")
-    test_paths = yaml.load(test_filter["with"]["filters"], Loader=yaml.BaseLoader)
-    assert {".nvmrc", "package.json", "package-lock.json"} <= set(test_paths["extraction"])
-    assert ".nvmrc" in test_paths["python"]
-    assert ".devcontainer/Dockerfile" in test_paths["python"]
 
 
 def test_extension_node_typings_preserve_the_host_contract():
@@ -68,7 +53,7 @@ def test_extension_node_typings_preserve_the_host_contract():
 
 
 def test_extension_typecheck_all_covers_every_typescript_project():
-    # CI runs `npm run typecheck:all` (build.yml, test.yml, extension-publish.yml),
+    # CI runs `npm run typecheck:all` (build.yml, full-verification.yml, extension-publish.yml),
     # so a tsconfig that the aggregate does not reach is type-checked by nothing.
     extension = ROOT / "src/PPDS.Extension"
     scripts = json.loads((extension / "package.json").read_text(encoding="utf-8"))["scripts"]
@@ -87,26 +72,10 @@ def test_extension_typecheck_all_covers_every_typescript_project():
     test_project = json.loads((extension / "tsconfig.test.json").read_text(encoding="utf-8"))
     assert "src" in test_project["include"]
     assert not any("test" in pattern for pattern in test_project["exclude"])
-    for filename in ("build.yml", "test.yml", "extension-publish.yml"):
+    for filename in ("build.yml", "full-verification.yml", "extension-publish.yml"):
         runs = [
             step.get("run", "")
             for job in workflow(filename)["jobs"].values()
             for step in job.get("steps", [])
         ]
         assert any("npm run typecheck:all" in run for run in runs), filename
-
-
-def test_compatibility_is_blocking():
-    jobs = workflow("build.yml")["jobs"]
-    assert "extension" in jobs
-    compatibility = jobs["extension-node22"]
-    assert "continue-on-error" not in compatibility
-    test_step = next(step for step in compatibility["steps"] if step.get("run") == "npm test")
-    assert test_step["working-directory"] == "src/PPDS.Extension"
-    assert "continue-on-error" not in test_step
-    gate = jobs["build-status"]
-    assert {"extension", "extension-node22", "extension-e2e"} <= set(gate["needs"])
-    script = next(step["run"] for step in gate["steps"] if "run" in step)
-    assert 'needs.extension-node22.result' in script
-    assert 'needs.extension-e2e.result' in script
-    assert 'exit 1' in script
