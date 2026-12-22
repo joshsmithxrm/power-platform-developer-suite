@@ -74,6 +74,25 @@ internal sealed class FakeBulkDataverse
     /// </summary>
     public Func<OrganizationRequest, int, Task>? BeforeAnswer { get; set; }
 
+    /// <summary>
+    /// For a run of two batches at a time: answers the first write request, and cancels when the next two are under way,
+    /// which then get no answer. The third can only start once the first batch was counted.
+    /// </summary>
+    public void CancelWithTwoBatchesUnderWay(CancellationTokenSource caller)
+    {
+        var writes = 0;
+        BeforeAnswer = async (request, _) =>
+        {
+            if (request is not (CreateMultipleRequest or UpdateMultipleRequest or UpsertMultipleRequest or ExecuteMultipleRequest)) return;
+            switch (Interlocked.Increment(ref writes))
+            {
+                case 1: return;
+                case 3: await caller.CancelAsync(); break;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(20), caller.Token);
+        };
+    }
+
     /// <summary>A request whose token is cancelled during <see cref="BeforeAnswer"/> ends without an answer and is not applied.</summary>
     public bool BreaksOffOnCancel { get; set; }
 

@@ -188,6 +188,37 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         }
     }
 
+    // The default load sends batches in parallel. One batch was answered, two were under way and two were never sent (#2404).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancelledParallelLoad_AccountsForEveryRecord(bool json)
+    {
+        await File.WriteAllTextAsync(_csvPath, "name,count\n" + string.Concat(Enumerable.Range(0, 10).Select(i => $"r{i},{i}\n")));
+        var fake = Fake(2);
+        using var cts = new CancellationTokenSource();
+        fake.CancelWithTwoBatchesUnderWay(cts);
+
+        var (exit, stdout, stderr) = await RunAsync(fake, 2, json, cts.Token);
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        if (json)
+        {
+            using var output = JsonDocument.Parse(stdout);
+            var root = output.RootElement;
+            Assert.True(root.GetProperty("cancelled").GetBoolean());
+            Assert.Equal([2, 0, 4, 4], new[] { "successCount", "failureCount", "unconfirmedCount", "notAttemptedCount" }
+                .Select(name => root.GetProperty(name).GetInt32()));
+        }
+        else
+        {
+            Assert.Contains("Load cancelled.", stderr);
+            Assert.Contains("Successful: 2", stderr);
+            Assert.Contains("Unconfirmed: 4", stderr);
+            Assert.Contains("Not attempted: 4", stderr);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

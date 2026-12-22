@@ -32,7 +32,8 @@ namespace PPDS.Cli.Tests.Commands.Data;
 public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "ppds-notattempted-" + Guid.NewGuid().ToString("N"));
-    private readonly FakeBulkDataverse _fake = new();
+    private FakeBulkDataverse _fake = new();
+    private int _parallelism = 1;
     private readonly Mock<IDataQueryService> _query = new();
 
     public DeleteUpdateNotAttemptedOutputTests() => Directory.CreateDirectory(_directory);
@@ -259,6 +260,43 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.Equal(2, root.GetProperty("unconfirmedCount").GetInt32());
     }
 
+    // The default run sends batches in parallel. One batch was answered, two were under way and two were never sent (#2404).
+    [Theory]
+    [InlineData("delete", false)]
+    [InlineData("delete", true)]
+    [InlineData("update", false)]
+    [InlineData("update", true)]
+    public async Task CancelledParallelRun_AccountsForEveryRecord(string command, bool json)
+    {
+        _parallelism = 2;
+        _fake = new FakeBulkDataverse(_parallelism);
+        using var cts = new CancellationTokenSource();
+        _fake.CancelWithTwoBatchesUnderWay(cts);
+        SetUpFilter(Ids(10));
+
+        var (exit, stdout, stderr) = command == "delete"
+            ? await RunDeleteAsync(Ids(10), json, cts.Token, "--batch-size", "2")
+            : await RunUpdateAsync(json, cts.Token, "--batch-size", "2");
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        if (json)
+        {
+            using var output = JsonDocument.Parse(stdout);
+            var root = output.RootElement;
+            Assert.True(root.GetProperty("cancelled").GetBoolean());
+            Assert.False(root.GetProperty("success").GetBoolean());
+            Assert.Equal([2, 0, 4, 4], new[] { command + "dCount", "failedCount", "unconfirmedCount", "notAttemptedCount" }
+                .Select(name => root.GetProperty(name).GetInt32()));
+        }
+        else
+        {
+            Assert.Contains(command == "delete" ? "Delete cancelled." : "Update cancelled.", stderr);
+            Assert.Contains(command == "delete" ? "Deleted: 2" : "Updated: 2", stderr);
+            Assert.Contains("Unconfirmed: 4", stderr);
+            Assert.Contains("Not attempted: 4", stderr);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -369,7 +407,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             .AddSingleton<IShakedownGuard>(new InactiveFakeShakedownGuard())
             .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(
                 ColumnValueTestSupport.PoolWithColumns("account", ColumnValueTestSupport.Text("name")).Object))
-            .AddSingleton<IBulkOperationExecutor>(_fake.CreateExecutor())
+            .AddSingleton<IBulkOperationExecutor>(_fake.CreateExecutor(maxParallelBatches: _parallelism))
             .AddSingleton<IRecordIdFileService>(new RecordIdFileService(metadata.Object, NullLogger<RecordIdFileService>.Instance))
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());
