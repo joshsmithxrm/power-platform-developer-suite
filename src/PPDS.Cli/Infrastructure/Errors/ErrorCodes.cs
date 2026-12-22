@@ -284,6 +284,9 @@ public static class ErrorCodes
         /// <summary>The command stopped waiting. What it waited for can still be running, so its outcome is unknown.</summary>
         public const string Timeout = "Operation.Timeout";
 
+        /// <summary>A change was sent and Dataverse did not answer, so it may have been made.</summary>
+        public const string WriteNotConfirmed = "Operation.WriteNotConfirmed";
+
         /// <summary>An internal error occurred.</summary>
         public const string Internal = "Operation.Internal";
 

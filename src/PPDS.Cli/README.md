@@ -1066,7 +1066,7 @@ The error code decides the exit code. [Exit codes and error codes](https://joshs
 | 6 | NotFoundError | Something you named does not exist: a profile, an environment, a file, a table, a record |
 | 7 | MappingRequired | `data load` could not match every column; use `--generate-mapping` or `--skip-unmapped` |
 | 8 | ValidationError | The input was read and did not pass a check: a mapping file, a filter that matches nothing, more records than `--max-affected` |
-| 9 | Forbidden | Not allowed: a read-only environment, a managed component, a missing privilege |
+| 9 | Forbidden | Not allowed: a managed component or a missing privilege |
 | 10 | PreconditionFailed | What is there now is in the way: dependents, a name in use, a draft or record that changed meanwhile |
 | 11 | ConfirmationRequired | A confirmation is missing or names another environment, and nothing was changed. The error names the option to use: `--confirm-env <url>` for a protected environment, `--force` for a question that nobody can answer because stdin is redirected |
 | 12 | Incomplete | The command ran and cannot say how it ended: a check that was not completed (`plugins diff`, the check after `plugins deploy`, the dependencies of a schema delete), or a write that was not confirmed (data, metadata, solution import, flows). Look at the environment before you run it again |

@@ -359,7 +359,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             : await RunUpdateAsync(json, CancellationToken.None, options);
 
         var unconfirmed = secondBatchUnanswered ? 2 : 0;
-        Assert.Equal(secondBatchUnanswered ? ExitCodes.Incomplete : ExitCodes.Failure, exit);
+        Assert.Equal(secondBatchUnanswered ? ExitCodes.Incomplete : ExitCodes.AuthError, exit);
         Assert.DoesNotContain("AADSTS", stdout + stderr);
         if (json)
         {
@@ -371,6 +371,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             Assert.Equal(unconfirmed, root.GetProperty("data").GetProperty("unconfirmedCount").GetInt32());
             Assert.Equal(4 - unconfirmed, root.GetProperty("data").GetProperty("notAttemptedCount").GetInt32());
             Assert.Contains("could not be renewed", root.GetProperty("error").GetProperty("message").GetString());
+            Assert.Equal(ErrorCodes.Auth.Expired, root.GetProperty("error").GetProperty("code").GetString());
         }
         else
         {

@@ -48,6 +48,8 @@ public static class ExceptionMapper
         }
 
         var message = ex is PpdsException ppdsEx ? ppdsEx.UserMessage : ex.Message;
+        if (code == ErrorCodes.Operation.WriteNotConfirmed && (ex as PpdsException)?.ErrorCode != code)
+            message = $"{message.TrimEnd()} {WriteNotConfirmedMessage}";
         return StructuredError.Create(code, message, details, target, debug);
     }
 
@@ -105,7 +107,89 @@ public static class ExceptionMapper
         return null;
     }
 
+    /// <summary>
+    /// The error for a client that must not see the exception's own text, such as the extension or an MCP client: the
+    /// same code as in the CLI, with a message of PPDS's own. Null for a defect in PPDS.
+    /// </summary>
+    public static (string Code, string Message)? ForClient(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        return MapExceptionToCode(ex).Code switch
+        {
+            ErrorCodes.Operation.Internal => null,
+            ErrorCodes.Operation.WriteNotConfirmed => (ErrorCodes.Operation.WriteNotConfirmed, WriteNotConfirmedMessage),
+            ErrorCodes.Connection.Failed => (ErrorCodes.Connection.Failed, "Dataverse or another service could not be reached."),
+            ErrorCodes.Connection.Timeout => (ErrorCodes.Connection.Timeout, "Dataverse or another service did not answer in time."),
+            ErrorCodes.Connection.Throttled => (ErrorCodes.Connection.Throttled, "Dataverse asked PPDS to slow down. Try again later."),
+            ErrorCodes.Auth.Expired => (ErrorCodes.Auth.Expired, "The sign-in expired or was refused. Sign in again."),
+            // Clients answer an Auth code with a new sign-in, which would not help here.
+            ErrorCodes.Auth.InsufficientPermissions => (ErrorCodes.External.MissingPrivilege, "The signed-in user is not allowed to do this."),
+            ErrorCodes.Operation.FileAccessFailed => (ErrorCodes.Operation.FileAccessFailed, "A file could not be read or written."),
+            ErrorCodes.Validation.SchemaInvalid => (ErrorCodes.Validation.SchemaInvalid, "A file does not have the expected format."),
+            var code => (code, $"The request failed ({code}).")
+        };
+    }
+
+    /// <summary>
+    /// The refusal as the daemon and the MCP server pass it on: with the code and message that <see cref="Map"/> gives a
+    /// write that Dataverse did not answer. Any other refusal is returned as it is.
+    /// </summary>
+    public static PpdsException ForClient(PpdsException ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        return Map(ex) is { Code: ErrorCodes.Operation.WriteNotConfirmed } error && error.Code != ex.ErrorCode
+            ? new PpdsException(error.Code, error.Message, ex) { Context = ex.Context }
+            : ex;
+    }
+
+    private const string WriteNotConfirmedMessage =
+        "The change was sent and Dataverse did not answer, so it may have been made. Look at the environment before you try again.";
+
+    /// <summary>What a pooled client sets on such a failure; <c>ErrorCodeData.WriteNotAnswered</c> in the libraries.</summary>
+    public const string WriteNotAnsweredKey = "PPDS.WriteNotAnswered";
+
     private static (string Code, string? Target) MapExceptionToCode(Exception ex)
+    {
+        var (code, target) = CodeOf(ex);
+        // Whatever a service calls the failure, a write without an answer may have been made (#1672). A more exact code stays.
+        return ErrorExitCodes.Of(code) is ExitCodes.Failure or ExitCodes.ConnectionError && WriteWasNotAnswered(ex)
+            ? (ErrorCodes.Operation.WriteNotConfirmed, target)
+            : (code, target);
+    }
+
+    private static bool WriteWasNotAnswered(Exception ex)
+    {
+        for (Exception? cause = ex; cause is not null; cause = cause.InnerException)
+        {
+            if (cause.Data[WriteNotAnsweredKey] is true)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The sign-in service was not reached, did not answer or is busy. A certificate file that cannot be read is not this,
+    /// although <see cref="AuthenticationErrorDetector"/> takes any <see cref="IOException"/> for one of the network.
+    /// </summary>
+    private static bool IsSignInServiceOutage(Exception ex)
+        => AuthenticationErrorDetector.IsTokenFailure(ex) && !AuthenticationErrorDetector.RequiresReauthentication(ex)
+            && Chain(ex).Any(cause => cause is Microsoft.Identity.Client.MsalException or Azure.Identity.AuthenticationFailedException
+                or HttpRequestException or System.Net.Sockets.SocketException or TimeoutException or TaskCanceledException);
+
+    private static bool SignInWasRefused(Exception ex)
+        => AuthenticationErrorDetector.RequiresReauthentication(ex)
+            && (!AuthenticationErrorDetector.IsTokenFailure(ex)
+                || Chain(ex).Any(cause => cause is Microsoft.Identity.Client.MsalException or Azure.Identity.AuthenticationFailedException
+                    or AuthenticationException { ErrorCode: not null }));
+
+    private static IEnumerable<Exception> Chain(Exception ex)
+    {
+        for (Exception? cause = ex; cause is not null; cause = cause.InnerException)
+            yield return cause;
+    }
+
+    private static (string Code, string? Target) CodeOf(Exception ex)
     {
         return ex switch
         {
@@ -118,8 +202,15 @@ public static class ExceptionMapper
             // Auth exceptions from PPDS.Auth (credential issues)
             AuthenticationException authEx when authEx.ErrorCode != null =>
                 (authEx.ErrorCode, null),
+            AuthenticationException authEx when IsSignInServiceOutage(authEx) =>
+                (ErrorCodes.Connection.Failed, null),
             AuthenticationException =>
                 (ErrorCodes.Auth.InvalidCredentials, null),
+
+            // The connection failed because the sign-in was refused. Without proof of a refusal it is a failure of the
+            // connection: for some profiles the SDK hides that the network is down.
+            DataverseConnectionException { InnerException: { } signIn } connEx when SignInWasRefused(signIn) =>
+                (ErrorCodes.Auth.Expired, connEx.ConnectionName),
 
             // Connection exceptions
             DataverseConnectionException connEx =>
@@ -184,13 +275,15 @@ public static class ExceptionMapper
                 (queryEx.ErrorCode, null),
 
             // Operation exceptions
+            OperationCanceledException { InnerException: TimeoutException } =>
+                (ErrorCodes.Connection.Timeout, null),
             OperationCanceledException =>
                 (ErrorCodes.Operation.Cancelled, null),
 
             // A library's own failure, or one that wraps what really happened. Without either it is a defect in PPDS.
             InvalidOperationException when ex.Data[ErrorExitCodes.DataKey] is string libraryCode =>
                 (libraryCode, null),
-            InvalidOperationException { InnerException: { } cause } when MapExceptionToCode(cause) is var inner && inner.Code != ErrorCodes.Operation.Internal =>
+            InvalidOperationException { InnerException: { } cause } when CodeOf(cause) is var inner && inner.Code != ErrorCodes.Operation.Internal =>
                 inner,
             InvalidOperationException =>
                 (ErrorCodes.Operation.Internal, null),
@@ -214,14 +307,16 @@ public static class ExceptionMapper
             // No answer, or no sign-in
             HttpRequestException or HttpIOException or CommunicationException and not FaultException =>
                 (ErrorCodes.Connection.Failed, null),
-            Microsoft.Identity.Client.MsalException =>
+            Microsoft.Identity.Client.MsalException or Azure.Identity.AuthenticationFailedException when IsSignInServiceOutage(ex) =>
+                (ErrorCodes.Connection.Failed, null),
+            Microsoft.Identity.Client.MsalException or Azure.Identity.AuthenticationFailedException =>
                 (ErrorCodes.Auth.InvalidCredentials, null),
 
             IOException { InnerException: System.Net.Sockets.SocketException } or System.Net.Sockets.SocketException =>
                 (ErrorCodes.Connection.Failed, null),
 
             // A file that is not what the command needs, or that cannot be read or written
-            System.Xml.XmlException or InvalidDataException =>
+            System.Xml.XmlException or System.Text.Json.JsonException or InvalidDataException =>
                 (ErrorCodes.Validation.SchemaInvalid, null),
             IOException or UnauthorizedAccessException =>
                 (ErrorCodes.Operation.FileAccessFailed, null),

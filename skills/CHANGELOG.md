@@ -22,7 +22,7 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   error. The skills said that errors go to stderr, which was wrong. They also name
   the two cases without an envelope: a mistyped command line, and `ppds api request`.
 - The core skill explains more error codes of CLI 2.0, such as
-  `Data.WriteUnconfirmed`, `Operation.Timeout` and
+  `Operation.WriteNotConfirmed`, `Operation.Timeout` and
   `MetadataAuthoring.DependencyConflict`. The skills say what
   `ppds import-jobs wait` and `ppds schema compare` mean with each exit code.
 - The skills describe CLI 2.0: managed imports that keep customizations,

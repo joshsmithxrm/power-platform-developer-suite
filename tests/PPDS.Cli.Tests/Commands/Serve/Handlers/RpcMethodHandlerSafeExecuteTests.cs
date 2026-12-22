@@ -78,6 +78,41 @@ public class RpcMethodHandlerSafeExecuteTests
         Assert.Contains("CorrelationId", thrown.Message);
     }
 
+    public static TheoryData<Exception, string> KnownFailures() => new()
+    {
+        { new TimeoutException("secret"), ErrorCodes.Connection.Timeout },
+        { new TaskCanceledException("secret", new TimeoutException()), ErrorCodes.Connection.Timeout },
+        { new HttpRequestException("secret"), ErrorCodes.Connection.Failed },
+        { new IOException("secret"), ErrorCodes.Operation.FileAccessFailed },
+        { new System.Xml.XmlException("secret"), ErrorCodes.Validation.SchemaInvalid },
+        { new InvalidOperationException("secret") { Data = { [ErrorExitCodes.DataKey] = ErrorCodes.Profile.NotFound } }, ErrorCodes.Profile.NotFound },
+        { new TimeoutException("secret") { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } }, ErrorCodes.Operation.WriteNotConfirmed },
+    };
+
+    /// <summary>#1672: the code is the one the CLI gives, and the exception's own text stays in the log.</summary>
+    [Theory]
+    [MemberData(nameof(KnownFailures))]
+    public async Task SafeExecuteAsync_AFailureThatIsNoDefect_HasTheCodeOfTheCli(Exception failure, string code)
+    {
+        var thrown = await Assert.ThrowsAsync<RpcException>(() => CreateHandler().SafeExecuteAsync<int>("test/method", () => throw failure));
+
+        Assert.Equal((code, code), (thrown.StructuredErrorCode, ExceptionMapper.Map(failure).Code));
+        Assert.DoesNotContain("secret", thrown.Message);
+        Assert.Contains("CorrelationId", thrown.Message);
+    }
+
+    [Fact]
+    public async Task SafeExecuteAsync_ARefusalAfterAWriteWithoutAnAnswer_SaysThatItMayHaveBeenMade()
+    {
+        var cause = new TimeoutException("secret") { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } };
+
+        var thrown = await Assert.ThrowsAsync<RpcException>(() => CreateHandler().SafeExecuteAsync<int>("test/method",
+            () => throw new PpdsException(ErrorCodes.Plugin.SetStateFailed, "Failed to enable the step.", cause)));
+
+        Assert.Equal(ErrorCodes.Operation.WriteNotConfirmed, thrown.StructuredErrorCode);
+        Assert.StartsWith("Failed to enable the step. The change was sent", thrown.Message);
+    }
+
     [Fact]
     public async Task SafeExecuteAsync_NullReference_DoesNotCrash()
     {

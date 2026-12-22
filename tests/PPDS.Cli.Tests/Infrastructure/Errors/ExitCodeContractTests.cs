@@ -13,6 +13,7 @@ using PPDS.Cli.Services.Forms;
 using PPDS.Cli.Services.ModelDrivenApps;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Metadata.Authoring;
+using PPDS.Dataverse.Security;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Infrastructure.Errors;
@@ -32,7 +33,7 @@ public class ExitCodeContractTests
     /// </summary>
     private static readonly (string Command, string Source, string[] Areas, (string Path, int Exit, string When)[] Results)[] CommandRows =
     [
-        ("api", "Api", ["Api"], [("api request", 1, "Dataverse answered with a status other than 2xx; the answer is the output")]),
+        ("api", "Api", ["Api"], [("api request", 1, "Dataverse answered with a status other than 2xx; the answer is on stderr")]),
         ("auth", "Auth", [], []),
         ("connection-references", "ConnectionReferences", [], []),
         ("connections", "Connections", [], []),
@@ -40,6 +41,7 @@ public class ExitCodeContractTests
         ("data", "Data", ["Data", "Query"],
         [
             .. Records("data import"), .. Records("data copy"), .. Records("data load"), .. Records("data update"), .. Records("data delete"), .. Records("data truncate"),
+            .. BrokenOff("data import"), .. BrokenOff("data copy"), .. BrokenOff("data truncate"),
             ("data users", 1, "the mapping was made, and some source users have no user in the target or more than one"),
         ]),
         ("data-providers", "DataProviders", ["DataProvider"], []),
@@ -95,6 +97,9 @@ public class ExitCodeContractTests
     private static (string, int, string)[] Records(string path) =>
         [(path, 1, "some of the records failed, or the first failure stopped it"), (path, 12, "Dataverse did not answer for some of the records")];
 
+    private static (string, int, string)[] BrokenOff(string path) =>
+        [(path, 2, "something other than a record stopped it after it began to write, such as a lost connection; the counts say what was written")];
+
     private static (string, int, string)[] FlowState(string path) =>
         [(path, 1, "some of the flows were changed and some were not"), (path, 12, "the new state of a flow could not be seen")];
 
@@ -128,7 +133,7 @@ public class ExitCodeContractTests
     {
         // From an error code to the next "return ExitCodes.X", with no other code, return or method in between.
         var pair = new Regex(
-            @"(?<!Of\()\b(?<catalog>\w*ErrorCodes)\.(?<code>\w+(?:\.\w+)?)\b(?:(?!ErrorCodes\.|\breturn\b|\n    \}|\n    (?:public|internal|private)\b)[\s\S])*?\breturn ExitCodes\.(?!Success)(?<exit>\w+);");
+            @"(?<!Of\()\b(?<catalog>\w*ErrorCodes)\.(?<code>\w+(?:\.\w+)?)\b(?:(?!ErrorCodes\.|\breturn\b|\n    \}|\n    (?:public|internal|private)\b)[\s\S])*?(?:\breturn|\w+ =) ExitCodes\.(?!Success)(?<exit>\w+);");
         var wrong = new List<string>();
         var found = 0;
         foreach (var (name, text) in CommandSources())
@@ -144,6 +149,7 @@ public class ExitCodeContractTests
         }
 
         Assert.True(found > 80, $"Found only {found}.");
+        Assert.Empty(CommandSources().Where(file => Regex.IsMatch(file.Text, @"\breturn [1-9]\d*;")).Select(file => file.Name));
         Assert.True(wrong.Count == 0, string.Join('\n', wrong));
     }
 
@@ -227,6 +233,14 @@ public class ExitCodeContractTests
         { new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80072322) }, "slow down"), ErrorCodes.Connection.Throttled, 4 },
         { new InvalidOperationException("Failed.", new FaultException<OrganizationServiceFault>(new OrganizationServiceFault(), "refused")), ErrorCodes.External.DataverseRefused, 2 },
         { new HttpRequestException("no such host"), ErrorCodes.Connection.Failed, 4 },
+        { new DataverseConnectionException("a", "refused", new Microsoft.Identity.Client.MsalUiRequiredException("invalid_grant", "expired")), ErrorCodes.Auth.Expired, 5 },
+        { new DataverseConnectionException("a", "no answer", new Microsoft.Identity.Client.MsalServiceException("timeout", "no answer", new HttpRequestException("no answer"))), ErrorCodes.Connection.Failed, 4 },
+        // Offline with a certificate: the SDK hides the network error, so nothing shows that the sign-in was refused.
+        { new DataverseConnectionException("a", "no seed", new AuthenticationException("Failed to connect to Dataverse", new ArgumentNullException("authority"))), ErrorCodes.Connection.Failed, 4 },
+        { new DataverseConnectionException("a", "no seed", new AuthenticationException("No secret", ErrorCodes.Auth.InvalidCredentials)), ErrorCodes.Auth.Expired, 5 },
+        { new AuthenticationException("no token", new Azure.Identity.AuthenticationFailedException("failed", new HttpRequestException("refused"))), ErrorCodes.Connection.Failed, 4 },
+        { new AuthenticationException("no token", new Microsoft.Identity.Client.MsalServiceException("invalid_client", "expired", 401)), ErrorCodes.Auth.InvalidCredentials, 5 },
+        { new AuthenticationException("certificate file in use", new IOException("in use")), ErrorCodes.Auth.InvalidCredentials, 5 },
         { new HttpRequestException("400", null, System.Net.HttpStatusCode.BadRequest), ErrorCodes.External.DataverseRefused, 2 },
         { new HttpRequestException("401", null, System.Net.HttpStatusCode.Unauthorized), ErrorCodes.Auth.Expired, 5 },
         { new HttpRequestException("429", null, System.Net.HttpStatusCode.TooManyRequests), ErrorCodes.Connection.Throttled, 4 },
@@ -236,6 +250,9 @@ public class ExitCodeContractTests
         { new UnauthorizedAccessException("no permission"), ErrorCodes.Operation.FileAccessFailed, 2 },
         { new FileNotFoundException("missing"), ErrorCodes.Validation.FileNotFound, 6 },
         { new System.Xml.XmlException("not XML"), ErrorCodes.Validation.SchemaInvalid, 3 },
+        { new System.Text.Json.JsonException("not JSON"), ErrorCodes.Validation.SchemaInvalid, 3 },
+        { new TaskCanceledException("no answer", new TimeoutException()), ErrorCodes.Connection.Timeout, 4 },
+        { new OperationCanceledException("stopped"), ErrorCodes.Operation.Cancelled, 2 },
         { new InvalidDataException("not a ZIP"), ErrorCodes.Validation.SchemaInvalid, 3 },
         { new MetadataValidationException(MetadataErrorCodes.InvalidSchemaName, "bad", "SchemaName"), MetadataErrorCodes.InvalidSchemaName, 3 },
         { new MetadataValidationException(MetadataErrorCodes.EntityNotFound, "none", "Entity"), MetadataErrorCodes.EntityNotFound, 6 },

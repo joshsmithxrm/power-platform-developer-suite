@@ -599,6 +599,24 @@ public class ViewServiceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task SetFetchXml_WithoutAnAnswer_SaysThatItMayHaveBeenMade(bool isManaged)
+    {
+        // #1672: a managed view was reported as one that cannot be edited, and any other as not changed.
+        foreach (var failure in new Exception[] { new TimeoutException("no answer"), new HttpRequestException("broken off"), new TaskCanceledException("no answer", new TimeoutException()) })
+        {
+            var svc = BuildViewWriteService(isManaged, updateThrows: failure, fetchAfterWrite: OriginalFetch);
+
+            var ex = await FluentActions.Awaiting(() => svc.SetFetchXmlAsync("contact", ViewName, NewFetch))
+                .Should().ThrowAsync<PpdsException>();
+
+            ex.Which.ErrorCode.Should().Be(ErrorCodes.Operation.WriteNotConfirmed);
+            ExceptionMapper.ToExitCode(ex.Which).Should().Be(ExitCodes.Incomplete);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task SetFetchXml_WriteSilentlyDropped_ThrowsUpdateNotPersisted(bool isManaged)
     {
         // Update "succeeds" but the read-back still shows the original value → silent no-op (#1194).

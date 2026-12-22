@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.ServiceModel;
 using System.ServiceModel.Security;
+using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Resilience;
 using PPDS.Dataverse.Security;
 
@@ -29,7 +30,8 @@ internal static class WriteTransport
                 case HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
                     or HttpStatusCode.ServiceUnavailable or HttpStatusCode.TooManyRequests }:
                 case EndpointNotFoundException or AuthenticationException:
-                case HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError }:
+                case HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+                    or HttpRequestError.ProxyTunnelError or HttpRequestError.SecureConnectionError }:
                 case SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.ConnectionRefused }:
                     return false;
 
@@ -41,5 +43,21 @@ internal static class WriteTransport
         }
 
         return transportFailure;
+    }
+
+    /// <summary>
+    /// As <see cref="IsUnconfirmed"/>, for one request that changes data: an HTTP status below 500 is an answer too, except
+    /// 408, and without a pooled client nothing was sent.
+    /// </summary>
+    internal static bool IsUnanswered(Exception error)
+    {
+        for (Exception? cause = error; cause != null; cause = cause.InnerException)
+        {
+            if (cause is PoolExhaustedException
+                or HttpRequestException { StatusCode: < HttpStatusCode.InternalServerError and not HttpStatusCode.RequestTimeout })
+                return false;
+        }
+
+        return IsUnconfirmed(error);
     }
 }
