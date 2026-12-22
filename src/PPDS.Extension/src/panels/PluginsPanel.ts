@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { PLUGIN_REGISTRATION_DOCS_URL } from '../constants/docsUrls.js';
+import { selectorLabel } from '../utils/profileSelector.js';
 
 import { WebviewPanelBase } from './WebviewPanelBase.js';
 import { getNonce } from './webviewUtils.js';
@@ -147,7 +148,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         const name = target.displayName && target.displayName !== target.environmentUrl
             ? `${target.displayName} (${target.environmentUrl})`
             : target.environmentUrl;
-        return target.profileName ? `${name}, profile "${target.profileName}"` : name;
+        return target.profileName ? `${name}, profile "${selectorLabel(target.profileName)}"` : name;
     }
 
     /** The panel's environment and profile now, or undefined (with a message) when it has none. */

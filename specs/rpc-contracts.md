@@ -166,6 +166,20 @@ Verify consistent error response shapes across categories:
 | Auth error | `code`, `message`, `requiresReauthentication` | Methods requiring active session |
 | Parse error | `code`, `message`, `diagnostics[]` | `query/sql` with invalid SQL |
 
+### Naming a Profile
+
+A name or an index does not stay with one profile: another process can delete the profile and give either to another account (#2156). `auth/list` therefore returns `profileIdentity` for each profile, a value that contains no secret and does not change with the name or index.
+
+Every parameter that names a profile accepts:
+
+| Form | Meaning |
+|------|---------|
+| `dev`, `2`, `[2]` | The profile that has this name or index now |
+| `[2] dev` | Profile 2, only if its name is `dev` |
+| `dev#<profileIdentity>`, `[2]#<profileIdentity>` | The profile that was shown, whatever its name and index are now. The text before `#` is used in messages only |
+
+If the profile of the last form is gone or signs in as another account, the daemon refuses with `Profile.ChangedElsewhere` before it changes or connects to anything. All methods resolve the profile in `RpcMethodHandler.ResolveProfile` or `RpcProfileIdentity.Resolve`. The extension sends the last form for every profile a user chose or a panel was opened for (`profileSelector.ts`), and shows only the text before `#`.
+
 ### Protocol Version and Handshake
 
 The daemon and the extension each carry one integer, the RPC protocol version: `RpcMethodHandler.DaemonProtocolVersion` (`RpcMethodHandler.Hello.cs`) and `DAEMON_PROTOCOL_VERSION` (`src/PPDS.Extension/src/daemonProtocol.ts`). They are equal in every release and are raised together; `RpcMethodHandlerHelloTests.ProtocolVersion_EqualsTheExtensionConstant` reads the TypeScript constant and fails when they differ.

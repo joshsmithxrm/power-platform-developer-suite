@@ -1,7 +1,7 @@
 import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { profileSelector } from '../utils/profileSelector.js';
+import { profileSelector, selectorLabel, selects } from '../utils/profileSelector.js';
 import type { ProfileInfo, EnvironmentInfo } from '../types.js';
 
 /**
@@ -96,7 +96,7 @@ export async function showContextPicker(
 
         for (const env of bucket.environments) {
             const friendly = env.friendlyName || env.apiUrl;
-            const isCurrent = currentProfileName === selector && currentUrl != null && env.apiUrl === currentUrl;
+            const isCurrent = selects(currentProfileName, bucket.profile) && currentUrl != null && env.apiUrl === currentUrl;
             items.push({
                 label: isCurrent ? `$(check) ${friendly}` : friendly,
                 description: isCurrent ? 'current' : undefined,
@@ -172,8 +172,8 @@ async function loadEnvironmentsForProfiles(
 }
 
 function profileLabel(profile: ProfileInfo): string {
-    const selector = profileSelector(profile);
-    return profile.name?.trim() && selector !== profile.name ? `${selector} ${profile.name}` : selector;
+    const label = selectorLabel(profileSelector(profile));
+    return profile.name?.trim() && label !== profile.name ? `${label} ${profile.name}` : label;
 }
 
 async function promptManualUrl(

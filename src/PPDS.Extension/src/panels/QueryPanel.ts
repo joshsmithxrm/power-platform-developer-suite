@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { type CancellationToken, CancellationTokenSource, ResponseError } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { profileSelector } from '../utils/profileSelector.js';
+import { profileSelector, selectorIdentity, selectorLabel } from '../utils/profileSelector.js';
 import type { DiagnosticItem, QueryResultResponse } from '../types.js';
 import { showQueryHistory } from '../commands/queryHistoryCommand.js';
 import { handleAuthError, isAuthError } from '../utils/errorUtils.js';
@@ -325,7 +325,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                     if (!this.environmentType && config?.resolvedType) {
                         this.environmentType = config.resolvedType;
                     }
-                    this.postMessage({ command: 'updateEnvironment', name: env.displayName, url: env.url, profileName: this.profileName, envType: this.environmentType, envColor: this.environmentColor });
+                    this.postMessage({ command: 'updateEnvironment', name: env.displayName, url: env.url, profileName: selectorLabel(this.profileName), envType: this.environmentType, envColor: this.environmentColor });
                     this.updatePanelTitle(this.panelId, QueryPanel.instances.length > 1);
                 }
                 break;
@@ -407,7 +407,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             await this.loadInitialColor(this.environmentUrl, current);
             if (!current()) return;
         }
-        this.postMessage({ command: 'updateEnvironment', name: this.environmentDisplayName ?? 'No environment', url: this.environmentUrl ?? null, profileName: this.profileName, envType: this.environmentType, envColor: this.environmentColor });
+        this.postMessage({ command: 'updateEnvironment', name: this.environmentDisplayName ?? 'No environment', url: this.environmentUrl ?? null, profileName: selectorLabel(this.profileName), envType: this.environmentType, envColor: this.environmentColor });
         this.updatePanelTitle(this.panelId, QueryPanel.instances.length > 1);
     }
 
@@ -473,6 +473,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     private async pinTarget(target: CapturedQueryTarget): Promise<CapturedQueryTarget | string> {
         if (!target.environmentUrl) return 'the environment URL of this panel is not known, so the statement cannot be confirmed. Select an environment, then run it again';
         if (target.profileIdentity) return target;
+        const shown = selectorIdentity(target.profileName);
+        if (shown) return Object.freeze({ ...target, profileIdentity: shown });
         if (!target.profileName) return 'the profile of this panel is not known yet, so the statement cannot be confirmed. Wait for the panel to show its profile, then run it again';
         let who: Awaited<ReturnType<DaemonClient['authWho']>>;
         try {
@@ -685,7 +687,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         const cancellation = token.onCancellationRequested(() => abort.abort());
         let answer: DmlConfirmation;
         try {
-            answer = await confirmDmlExecution(sql, pinned, { ...options, signal: abort.signal });
+            answer = await confirmDmlExecution(sql, { ...pinned, profileName: selectorLabel(pinned.profileName) }, { ...options, signal: abort.signal });
         } finally {
             cancellation.dispose();
             this.abortSignal.removeEventListener('abort', onDispose);
@@ -936,7 +938,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             format,
             includeHeaders,
             environmentUrl: this.environmentUrl,
-            profileName: this.profileName,
+            // An export runs as the profile whose rows are shown. A notebook's profile has its identity beside its name.
+            profileName: this.profileIdentity ? `${this.profileName}#${this.profileIdentity}` : this.profileName,
         };
         if (this.lastLanguage === 'xml') {
             params.fetchXml = this.lastSql!;

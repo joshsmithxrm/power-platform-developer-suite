@@ -1,0 +1,209 @@
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using PPDS.Auth.Credentials;
+using PPDS.Auth.Profiles;
+using PPDS.Cli.Commands.Serve.Handlers;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Profile;
+using Xunit;
+using EnvironmentInfo = PPDS.Auth.Profiles.EnvironmentInfo;
+
+namespace PPDS.Cli.Tests.Services.Profile;
+
+/// <summary>
+/// #2156: a request for a profile the user was shown, named as <c>&lt;name or [N]&gt;#&lt;identity&gt;</c>, never acts on
+/// the profile that has its name or index by then. Real profile store and profile service on a file of their own; only the
+/// credential store and the connection pools are fakes.
+/// </summary>
+[Trait("Category", "Unit")]
+public sealed class DaemonShownProfileTests : IDisposable
+{
+    private const string Url = "https://dev.crm.dynamics.com";
+    private static readonly DateTimeOffset Created = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+
+    private readonly string _dir = Directory.CreateTempSubdirectory("ppds-2156-").FullName;
+    private readonly ProfileStore _store;
+    private readonly Mock<ISecureCredentialStore> _credentials = new();
+    private readonly Mock<IDaemonConnectionPoolManager> _pools = new();
+    private readonly ServiceProvider _services;
+    private readonly RpcMethodHandler _daemon;
+
+    public DaemonShownProfileTests()
+    {
+        _store = new ProfileStore(ProfilesPath);
+        _services = new ServiceCollection()
+            .AddSingleton(_store)
+            .AddSingleton<IProfileService>(new ProfileService(_store, NullLogger<ProfileService>.Instance, () => _credentials.Object))
+            .BuildServiceProvider();
+        _daemon = new RpcMethodHandler(_pools.Object, _services);
+    }
+
+    private string ProfilesPath => Path.Combine(_dir, "profiles.json");
+
+    public void Dispose()
+    {
+        _daemon.Dispose();
+        _services.Dispose();
+        _store.Dispose();
+        Directory.Delete(_dir, recursive: true);
+    }
+
+    private static AuthProfile App(string? name, string application, int minutes) => new()
+    {
+        Name = name, AuthMethod = AuthMethod.ClientSecret, TenantId = "tenant", ApplicationId = application,
+        CreatedAt = Created.AddMinutes(minutes), Environment = EnvironmentInfo.Create(Url, "Dev")
+    };
+
+    /// <summary>Another PPDS process changes the file.</summary>
+    private async Task ElsewhereAsync(Action<ProfileCollection> change)
+    {
+        using var other = new ProfileStore(ProfilesPath);
+        var profiles = await other.LoadAsync();
+        change(profiles);
+        await other.SaveAsync(profiles);
+    }
+
+    /// <summary>Saves "keep" and the second profile, and returns the second one as the extension names it.</summary>
+    private async Task<string> ShowSecondAsync(string? name)
+    {
+        await ElsewhereAsync(profiles =>
+        {
+            profiles.Add(App("keep", "app-keep", 0));
+            profiles.Add(App(name, "app-shown", 1));
+        });
+        var shown = (await _daemon.AuthListAsync(CancellationToken.None)).Profiles.Single(p => p.Index == 2);
+        return $"{shown.Name ?? "[2]"}#{shown.ProfileIdentity}";
+    }
+
+    private static void Replace(ProfileCollection profiles, string? name)
+    {
+        profiles.RemoveByIndex(2);
+        profiles.Add(App(name, "app-new", 5));
+        profiles.GetByIndex(2)!.ApplicationId.Should().Be("app-new", "the new account takes over the number");
+    }
+
+    private Task Send(string method, string profile) => method switch
+    {
+        "profiles/delete" => _daemon.ProfilesDeleteAsync(name: profile),
+        "profiles/rename" => _daemon.ProfilesRenameAsync(profile, "renamed"),
+        "profiles/invalidate" => _daemon.ProfilesInvalidateAsync(profile),
+        "auth/select" => _daemon.AuthSelectAsync(name: profile),
+        "env/list" => _daemon.EnvListAsync(profileName: profile),
+        "env/select" => _daemon.EnvSelectAsync(Url, profile),
+        "environmentVariables/set" => _daemon.EnvironmentVariablesSetAsync("ppds_setting", "value", Url, profile),
+        _ => throw new ArgumentOutOfRangeException(nameof(method)),
+    };
+
+    public static TheoryData<string, string?> MethodsAndNames()
+    {
+        var data = new TheoryData<string, string?>();
+        foreach (var method in new[]
+                 {
+                     "profiles/delete", "profiles/rename", "profiles/invalidate", "auth/select", "env/list", "env/select",
+                     "environmentVariables/set"
+                 })
+        {
+            data.Add(method, "dev");
+            data.Add(method, null);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(MethodsAndNames))]
+    public async Task AProfileReplacedElsewhere_IsNotActedOn(string method, string? name)
+    {
+        var shown = await ShowSecondAsync(name);
+        await ElsewhereAsync(profiles => Replace(profiles, name));
+        var file = await File.ReadAllBytesAsync(ProfilesPath);
+
+        var refusal = (await FluentActions.Awaiting(() => Send(method, shown)).Should().ThrowAsync<RpcException>()).Which;
+
+        refusal.StructuredErrorCode.Should().Be(ErrorCodes.Profile.ChangedElsewhere, "an authentication error would offer to sign in again");
+        refusal.Message.Should().Contain($"'{name ?? "[2]"}'").And.NotContain("#", "the identity is no text for a user");
+        (await File.ReadAllBytesAsync(ProfilesPath)).Should().Equal(file);
+        _credentials.VerifyNoOtherCalls();
+        _pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<AuthProfile>(), It.IsAny<string>(),
+            It.IsAny<Action<PPDS.Auth.Credentials.DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("dev")]
+    [InlineData(null)]
+    public async Task AProfileRenamedElsewhere_IsStillTheOneThatIsDeleted(string? name)
+    {
+        var shown = await ShowSecondAsync(name);
+        await ElsewhereAsync(profiles =>
+        {
+            profiles.GetByIndex(2)!.Name = "production";
+            profiles.Add(App(name ?? "other", "app-new", 5));
+        });
+
+        var response = await _daemon.ProfilesDeleteAsync(name: shown);
+
+        response.Deleted.Should().BeTrue();
+        response.ProfileName.Should().Be(name ?? "[2]");
+        using var file = new ProfileStore(ProfilesPath);
+        (await file.LoadAsync()).All.Select(p => p.ApplicationId).Should().BeEquivalentTo("app-keep", "app-new");
+        _pools.Verify(p => p.InvalidateProfile("production"), Times.Once);
+        _pools.Verify(p => p.InvalidateProfile("2"), Times.Once);
+    }
+
+    [Fact]
+    public async Task ARename_DropsThePoolsOfTheOldNameAndTheIndex()
+    {
+        var shown = await ShowSecondAsync("dev");
+
+        var response = await _daemon.ProfilesRenameAsync(shown, "production");
+
+        response.PreviousName.Should().Be("dev");
+        response.NewName.Should().Be("production");
+        _pools.Verify(p => p.InvalidateProfile("dev"), Times.Once);
+        _pools.Verify(p => p.InvalidateProfile("2"), Times.Once);
+    }
+
+    [Fact]
+    public async Task AWrite_RunsAsTheProfileThatWasShown_WhateverItsNameIsNow()
+    {
+        var shown = await ShowSecondAsync("dev");
+        await ElsewhereAsync(profiles =>
+        {
+            profiles.GetByIndex(2)!.Name = "production";
+            profiles.Add(App("dev", "app-new", 5));
+        });
+
+        // The fake pool gives no services, so the request ends after it has chosen its profile.
+        await FluentActions.Awaiting(() => Send("environmentVariables/set", shown)).Should().ThrowAsync<RpcException>();
+
+        _pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<AuthProfile>(used => used.ApplicationId == "app-shown"), Url,
+            It.IsAny<Action<PPDS.Auth.Credentials.DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _pools.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData("[2]")]
+    [InlineData("[2] dev")]
+    [InlineData("dev")]
+    public async Task ANameOrIndexAlone_StillSelectsItsProfile(string name)
+    {
+        await ShowSecondAsync("dev");
+
+        (await _daemon.AuthSelectAsync(name: name)).Index.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("[2] alice")]
+    [InlineData("dev#0123")]
+    public async Task ANameThatFitsNoProfile_IsNotFound(string name)
+    {
+        await ShowSecondAsync("dev");
+
+        (await FluentActions.Awaiting(() => _daemon.AuthSelectAsync(name: name)).Should().ThrowAsync<RpcException>())
+            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Auth.ProfileNotFound);
+    }
+}

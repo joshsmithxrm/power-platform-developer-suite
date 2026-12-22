@@ -1,0 +1,70 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as vscodeTypes from 'vscode';
+
+const host = vi.hoisted(() => ({ handlers: new Map<string, (item?: unknown) => Promise<void>>() }));
+vi.mock('vscode', () => ({
+    commands: {
+        registerCommand: vi.fn((id: string, run: (item?: unknown) => Promise<void>) => {
+            host.handlers.set(id, run);
+            return { dispose: vi.fn() };
+        }),
+    },
+    window: {
+        showWarningMessage: vi.fn(), showInformationMessage: vi.fn(), showErrorMessage: vi.fn(),
+        showInputBox: vi.fn(), showQuickPick: vi.fn(),
+    },
+}));
+vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
+
+import * as vscode from 'vscode';
+
+import { registerProfileCommands } from '../../commands/profileCommands.js';
+import type { DaemonClient } from '../../daemonClient.js';
+
+// #2156: the user chose one profile; another account may have its name or number by the time the daemon acts.
+const IDENTITY = 'a1'.repeat(32);
+
+describe.each([
+    ['a named profile', { index: 2, name: 'dev', profileIdentity: IDENTITY }, `dev#${IDENTITY}`],
+    ['a profile without a name', { index: 2, name: null, profileIdentity: IDENTITY }, `[2]#${IDENTITY}`],
+    ['a profile whose name is a number', { index: 2, name: '5', profileIdentity: IDENTITY }, `[2]#${IDENTITY}`],
+])('the profile commands for %s', (_what, profile, sent) => {
+    const daemon = {
+        onDeviceCode: vi.fn(), authList: vi.fn(), authSelect: vi.fn(), profilesDelete: vi.fn(), profilesRename: vi.fn(), profilesInvalidate: vi.fn(),
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        registerProfileCommands({ subscriptions: [] } as unknown as vscodeTypes.ExtensionContext, daemon as unknown as DaemonClient, vi.fn());
+    });
+
+    it('select it', async () => {
+        await host.handlers.get('ppds.selectProfile')!({ profile });
+        expect(daemon.authSelect).toHaveBeenCalledExactlyOnceWith({ name: sent });
+    });
+
+    it('select it from the list', async () => {
+        daemon.authList.mockResolvedValue({ profiles: [profile] });
+        vi.mocked(vscode.window.showQuickPick).mockImplementation(async (items: any) => items[0]);
+        await host.handlers.get('ppds.listProfiles')!();
+        expect(daemon.authSelect).toHaveBeenCalledExactlyOnceWith({ name: sent });
+    });
+
+    it('delete it', async () => {
+        vi.mocked(vscode.window.showWarningMessage).mockResolvedValue('Delete' as never);
+        await host.handlers.get('ppds.deleteProfile')!({ profile });
+        expect(daemon.profilesDelete).toHaveBeenCalledExactlyOnceWith({ name: sent });
+    });
+
+    it('rename it', async () => {
+        vi.mocked(vscode.window.showInputBox).mockResolvedValue('production');
+        await host.handlers.get('ppds.renameProfile')!({ profile });
+        expect(daemon.profilesRename).toHaveBeenCalledExactlyOnceWith(sent, 'production');
+    });
+
+    it('invalidate it', async () => {
+        vi.mocked(vscode.window.showWarningMessage).mockResolvedValue('Invalidate' as never);
+        await host.handlers.get('ppds.invalidateProfile')!({ profile });
+        expect(daemon.profilesInvalidate).toHaveBeenCalledExactlyOnceWith(sent);
+    });
+});

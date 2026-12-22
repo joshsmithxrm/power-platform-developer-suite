@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import type { ProfileInfo } from '../types.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
-import { profileSelector } from '../utils/profileSelector.js';
+import { profileSelector, selectorLabel, selects } from '../utils/profileSelector.js';
 
 import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
 
@@ -217,7 +217,7 @@ export abstract class WebviewPanelBase<
      */
     protected updatePanelTitle(panelId: number, multipleInstances: boolean): void {
         if (!this.panel) return;
-        const ctx = [this.profileName, this.environmentDisplayName].filter(Boolean).join(' \u00B7 ');
+        const ctx = [selectorLabel(this.profileName), this.environmentDisplayName].filter(Boolean).join(' \u00B7 ');
         const suffix = multipleInstances ? ` ${panelId}` : '';
         this.panel.title = ctx ? `${ctx} \u2014 ${this.panelLabel}${suffix}` : `${this.panelLabel}${suffix}`;
     }
@@ -252,7 +252,7 @@ export abstract class WebviewPanelBase<
             this.postMessage({
                 command: 'updateEnvironment',
                 name: this.environmentDisplayName ?? 'No environment',
-                profileName: this.profileName,
+                profileName: selectorLabel(this.profileName),
                 envType: this.environmentType,
                 envColor: this.environmentColor,
             } as unknown as TOutgoing);
@@ -287,7 +287,7 @@ export abstract class WebviewPanelBase<
         if (!current()) return;
         let own: ProfileInfo | undefined;
         if (this.isProfilePreset) {
-            own = list.profiles.find(p => profileSelector(p) === this.profileName);
+            own = list.profiles.find(p => selects(this.profileName, p));
         } else {
             own = list.profiles.find(p => p.isActive);
             this.profileName = own ? profileSelector(own) : list.activeProfile ?? undefined;
@@ -346,7 +346,7 @@ export abstract class WebviewPanelBase<
         this.postMessage({
             command: 'updateEnvironment',
             name: result.displayName,
-            profileName: this.profileName,
+            profileName: selectorLabel(this.profileName),
             envType: this.environmentType,
             envColor: this.environmentColor,
         } as unknown as TOutgoing);

@@ -32,7 +32,7 @@
   "env/config/remove": { "oneObject": false, "required": ["environmentUrl"], "optional": [] },
   "env/config/set": { "oneObject": false, "required": ["environmentUrl"], "optional": ["color", "confirmLowerProtection", "label", "type"] },
   "env/list": { "oneObject": false, "required": [], "optional": ["filter", "forceRefresh", "profileName"] },
-  "env/select": { "oneObject": false, "required": ["environment"], "optional": [] },
+  "env/select": { "oneObject": false, "required": ["environment"], "optional": ["profileName"] },
   "env/who": { "oneObject": false, "required": [], "optional": [] },
   "environmentVariables/get": { "oneObject": false, "required": ["schemaName"], "optional": ["environmentUrl", "profileName"] },
   "environmentVariables/list": { "oneObject": false, "required": [], "optional": ["environmentUrl", "includeInactive", "profileName", "solutionId"] },

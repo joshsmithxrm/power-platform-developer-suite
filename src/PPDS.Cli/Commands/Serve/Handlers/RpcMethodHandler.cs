@@ -280,8 +280,19 @@ public partial class RpcMethodHandler : IDisposable
     }
 
     /// <summary>
+    /// The profile a request names (see <see cref="RpcProfileIdentity.Resolve"/>), or the active one when it names none.
+    /// Every method that takes a profile resolves it here.
+    /// </summary>
+    private static AuthProfile ResolveProfile(ProfileCollection collection, string? profileName)
+        => string.IsNullOrWhiteSpace(profileName)
+            ? collection.ActiveProfile
+                ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured")
+            : RpcProfileIdentity.Resolve(collection, profileName)
+                ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
+
+    /// <summary>
     /// Executes an action with the specified (or active) profile's credentials against a specific environment.
-    /// If profileName is provided, resolves that profile by name or index; otherwise uses the active profile.
+    /// If profileName is provided, resolves that profile (see <see cref="ResolveProfile"/>); otherwise uses the active profile.
     /// If environmentUrl is provided, uses it; otherwise falls back to the resolved profile's saved environment.
     /// </summary>
     private Task<T> WithProfileAndEnvironmentAsync<T>(
@@ -299,21 +310,9 @@ public partial class RpcMethodHandler : IDisposable
             var store = _authServices.GetRequiredService<ProfileStore>();
             var collection = await store.LoadAsync(cancellationToken);
 
-            AuthProfile profile;
-            if (profileIdentity is not null)
-            {
-                profile = RpcProfileIdentity.ResolveSnapshot(collection, profileIdentity);
-            }
-            else if (!string.IsNullOrWhiteSpace(profileName))
-            {
-                profile = collection.GetByNameOrIndex(profileName)?.Clone()
-                    ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
-            }
-            else
-            {
-                profile = collection.ActiveProfile?.Clone()
-                    ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
-            }
+            var profile = profileIdentity is not null
+                ? RpcProfileIdentity.ResolveSnapshot(collection, profileIdentity)
+                : ResolveProfile(collection, profileName).Clone();
 
             // Resolve environment: explicit URL wins, else profile's saved environment
             string resolvedUrl;

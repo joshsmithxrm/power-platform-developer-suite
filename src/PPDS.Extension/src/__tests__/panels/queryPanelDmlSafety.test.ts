@@ -237,6 +237,20 @@ describe('Data Explorer DML safety', () => {
         expect(daemon.querySql.mock.calls.every((call: any[]) => call[0].page === undefined)).toBe(true);
     });
 
+    it('pins the profile the panel was opened for by its own identity, also when another one is active (#2156)', async () => {
+        const { panel, daemon } = setupPanel(false);
+        guardLike(daemon);
+        const identity = 'a1'.repeat(32);
+        panel.profileName = `dev#${identity}`;
+        daemon.authWho.mockResolvedValue({ name: 'other', index: 2, profileIdentity: 'id-o' });
+        host.warning.mockResolvedValue(CONFIRM);
+        await panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
+        expect(confirmed(daemon)).toHaveLength(1);
+        expect(daemon.querySql.mock.calls[1][0]).toMatchObject({ profileIdentity: identity, dmlSafety: { isConfirmed: true } });
+        expect(modals()[0][1].detail).toContain('Profile: dev');
+        expect(modals()[0][1].detail).not.toContain(identity);
+    });
+
     it('pins a non-captured profile by identity for the confirmed request', async () => {
         const { panel, daemon } = setupPanel(false);
         guardLike(daemon);

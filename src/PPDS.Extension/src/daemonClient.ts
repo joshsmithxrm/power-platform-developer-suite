@@ -907,13 +907,13 @@ export class DaemonClient implements vscode.Disposable {
     }
 
     /**
-     * Selects (activates) a Dataverse environment by URL or name.
+     * Selects (activates) a Dataverse environment by URL or name, for the given profile or the active one.
      */
-    async envSelect(environment: string): Promise<EnvSelectResponse> {
+    async envSelect(environment: string, profileName?: string): Promise<EnvSelectResponse> {
         await this.ensureConnected();
 
         this.log.info(`Calling env/select for "${environment}"...`);
-        const result = await this.connection!.sendRequest<EnvSelectResponse>('env/select', { environment });
+        const result = await this.connection!.sendRequest<EnvSelectResponse>('env/select', { environment, profileName });
         this.log.debug(`Selected environment: ${result.displayName} (${result.url})`);
 
         return result;
