@@ -31,7 +31,7 @@ public static class LoadCommand
     /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
     internal static Command Create(Func<string?, string?, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Target entity logical name",
             Required = true
@@ -49,7 +49,7 @@ public static class LoadCommand
             }
         });
 
-        var fileOption = new Option<FileInfo>("--file", "-f")
+        var fileOption = new Option<FileInfo>("--file")
         {
             Description = "Path to the CSV file: UTF-8, with or without a byte order mark; comma-separated, RFC 4180 quoting",
             Required = true
@@ -132,7 +132,7 @@ public static class LoadCommand
             DefaultValueFactory = _ => false
         };
 
-        var outputFormatOption = GlobalOptions.CreateOutputFormatOption(shortAlias: "-o");
+        var outputFormatOption = GlobalOptions.CreateOutputFormatOption();
 
         var verboseOption = new Option<bool>("--verbose", "-v")
         {

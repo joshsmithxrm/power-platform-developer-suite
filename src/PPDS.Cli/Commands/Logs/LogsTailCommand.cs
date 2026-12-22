@@ -24,13 +24,13 @@ public static class LogsTailCommand
     /// </summary>
     public static Command Create()
     {
-        var linesOption = new Option<int>("--lines", "-n")
+        var linesOption = new Option<int>("--lines")
         {
             Description = $"Number of lines to show from each log file (default: 50, max: {MaxLines})",
             DefaultValueFactory = _ => 50
         };
 
-        var levelOption = new Option<string?>("--level", "-l")
+        var levelOption = new Option<string?>("--level")
         {
             Description = "Filter by log level (e.g., 'error', 'warning'). Case-insensitive substring match."
         };

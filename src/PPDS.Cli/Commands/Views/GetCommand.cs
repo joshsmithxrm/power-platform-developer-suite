@@ -16,7 +16,7 @@ public static class GetCommand
 {
     public static Command Create()
     {
-        var viewOption = RecordIdValues.IdOrName(new Option<string>("--view", "-v")
+        var viewOption = RecordIdValues.IdOrName(new Option<string>("--view")
         {
             Description = "[Required] View name or ID",
             Required = true

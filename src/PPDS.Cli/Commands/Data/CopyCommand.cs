@@ -25,7 +25,7 @@ public static class CopyCommand
         Func<ServiceProvider>? targetFactory,
         Func<IServiceProvider, IExporter>? getExporter = null)
     {
-        var schemaOption = new Option<FileInfo>("--schema", "-s")
+        var schemaOption = new Option<FileInfo>("--schema")
         {
             Description = "Path to schema.xml file",
             Required = true
@@ -111,7 +111,7 @@ public static class CopyCommand
 
         var skipUnresolvedLookupsOption = ImportCommand.CreateSkipUnresolvedLookupsOption();
 
-        var userMappingOption = new Option<FileInfo?>("--user-mapping", "-u")
+        var userMappingOption = new Option<FileInfo?>("--user-mapping")
         {
             Description = "Path to user mapping XML file for remapping user references"
         };

@@ -29,7 +29,7 @@ public static class DiffCommand
     private static Command CreateCore(IPluginRegistrationService? service, TextWriter? output, TextWriter? error,
         Func<CancellationToken, Task<IPluginRegistrationService>>? connect)
     {
-        var configOption = new Option<FileInfo>("--config", "-c")
+        var configOption = new Option<FileInfo>("--config")
         {
             Description = "Path to registrations.json", Required = true
         }.AcceptExistingOnly();

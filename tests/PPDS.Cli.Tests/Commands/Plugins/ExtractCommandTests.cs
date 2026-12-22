@@ -60,7 +60,6 @@ public class ExtractCommandTests : IDisposable
         var option = _command.Options.FirstOrDefault(o => o.Name == "--input");
         Assert.NotNull(option);
         Assert.True(option.Required);
-        Assert.Contains("-i", option.Aliases);
     }
 
     [Fact]
@@ -102,7 +101,7 @@ public class ExtractCommandTests : IDisposable
     [Fact]
     public void Parse_WithShortAliases_Succeeds()
     {
-        var result = _command.Parse($"-i \"{_tempDllFile}\"");
+        var result = _command.Parse($"--input \"{_tempDllFile}\"");
         Assert.Empty(result.Errors);
     }
 
@@ -117,14 +116,14 @@ public class ExtractCommandTests : IDisposable
     public void Parse_WithOptionalOutput_Succeeds()
     {
         var outputFile = $"test-output-{Guid.NewGuid()}.json";
-        var result = _command.Parse($"-i \"{_tempDllFile}\" --output \"{outputFile}\"");
+        var result = _command.Parse($"--input \"{_tempDllFile}\" --output \"{outputFile}\"");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalJson_Succeeds()
     {
-        var result = _command.Parse($"-i \"{_tempDllFile}\" --output-format Json");
+        var result = _command.Parse($"--input \"{_tempDllFile}\" --output-format Json");
         Assert.Empty(result.Errors);
     }
 

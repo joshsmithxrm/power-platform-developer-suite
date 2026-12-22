@@ -28,7 +28,6 @@ public class UpdateCommandTests
         var option = _command.Options.FirstOrDefault(o => o.Name == "--entity");
         Assert.NotNull(option);
         Assert.True(option.Required);
-        Assert.Contains("-e", option.Aliases);
     }
 
     [Fact]
@@ -78,7 +77,6 @@ public class UpdateCommandTests
         var option = _command.Options.FirstOrDefault(o => o.Name == "--set");
         Assert.NotNull(option);
         Assert.False(option.Required);
-        Assert.Contains("-s", option.Aliases);
     }
 
     [Fact]

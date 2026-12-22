@@ -40,7 +40,7 @@ public static class KeyCommandGroup
             Required = true
         };
 
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Logical name of the entity to add the key to",
             Required = true
@@ -213,7 +213,7 @@ public static class KeyCommandGroup
             Required = true
         };
 
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Logical name of the entity containing the key",
             Required = true
@@ -389,7 +389,7 @@ public static class KeyCommandGroup
             Required = true
         };
 
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Logical name of the entity containing the key",
             Required = true

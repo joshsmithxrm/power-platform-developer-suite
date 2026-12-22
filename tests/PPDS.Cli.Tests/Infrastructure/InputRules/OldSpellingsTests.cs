@@ -112,7 +112,8 @@ public sealed partial class OldSpellingsTests
                 var now = command.Options.Concat(Root.Options).FirstOrDefault(option => option.Name == alias || option.Aliases.Contains(alias));
                 if (now is null || names.Any(name => name != alias && (now.Name == name || now.Aliases.Contains(name)))) continue;
                 var said = OldSpellings.All.Any(old => old.Command == string.Join(' ', path) && old.Names.Intersect(names).Any() &&
-                    old.Instead.Contains($"`{alias}` is now short for `{now.Name}`", StringComparison.Ordinal));
+                    old.Instead.Contains($"`{alias}` is now short for `{now.Name}`", StringComparison.Ordinal)) ||
+                    OldSpellings.ShortOptions.Any(old => old.Name == alias && names.Contains(old.Was) && old.Now == now.Name && old.Commands.Contains(string.Join(' ', path)));
                 if (!said) missing.Add($"{string.Join(' ', path)} {alias}: was {string.Join(", ", names)}, now {now.Name}");
             }
         }
@@ -157,7 +158,8 @@ public sealed partial class OldSpellingsTests
     }
 
     private static bool IsListed(string command, string name) =>
-        OldSpellings.All.Any(old => old.Command == command && old.Names.Contains(name));
+        OldSpellings.All.Any(old => old.Command == command && old.Names.Contains(name)) ||
+        OldSpellings.ShortOptions.Any(old => old.Commands.Contains(command) && old.Name == name);
 
     private static Command? Resolve(string[] path)
     {

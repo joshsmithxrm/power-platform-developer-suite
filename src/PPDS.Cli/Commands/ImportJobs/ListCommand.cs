@@ -20,7 +20,7 @@ public static class ListCommand
             Description = "Filter by solution name"
         };
 
-        var topOption = new Option<int>("--top", "-n")
+        var topOption = new Option<int>("--top")
         {
             Description = "Maximum number of results to return",
             DefaultValueFactory = _ => 50

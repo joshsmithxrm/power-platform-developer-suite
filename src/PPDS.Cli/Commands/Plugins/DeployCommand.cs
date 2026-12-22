@@ -28,7 +28,7 @@ public static class DeployCommand
 
     public static Command Create()
     {
-        var configOption = new Option<FileInfo>("--config", "-c")
+        var configOption = new Option<FileInfo>("--config")
         {
             Description = "Path to registrations.json",
             Required = true

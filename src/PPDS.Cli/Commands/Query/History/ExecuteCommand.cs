@@ -23,7 +23,7 @@ public static class ExecuteCommand
             Description = "The history entry ID to execute"
         };
 
-        var topOption = new Option<int?>("--top", "-t")
+        var topOption = new Option<int?>("--top")
         {
             Description = "Limit the number of results returned (overrides query TOP)"
         };

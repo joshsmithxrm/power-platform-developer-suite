@@ -86,3 +86,43 @@ ppds plugins extract --input MyPlugins.dll --output registrations.json --registr
 ```
 
 **To move to 2.0,** run `ppds plugins deploy --config registrations.json --dry-run` first. It lists what would change. Put each setting that you want to keep into the plug-in's attributes or into the file.
+
+## Short options with one meaning
+
+A short option such as `-e` used to stand for different options on different commands. Now each has one meaning everywhere: `-e` is always `--environment`, `-f` is always `--output-format`, `-t` is always `--type`. On the commands below it stood for something else. Write the long option there: it has not changed and also works with older versions.
+
+A command line that still uses the old meaning is refused before it connects, also where the short option now stands for something else.
+
+<!-- old-short-options:start -->
+| Short | Write | On | Now |
+|---|---|---|---|
+| `-a` | `--include-attributes` | `data schema` | refused |
+| `-c` | `--color` | `env config`, `env type`, `org config`, `org type` | refused |
+| `-c` | `--config` | `plugins clean`, `plugins deploy`, `plugins diff` | refused |
+| `-c` | `--correlation-id` | `plugin-traces related`, `plugin-traces timeline` | refused |
+| `-c` | `--count` | `query fetch`, `query sql` | refused |
+| `-e` | `--entities` | `data schema` | `--environment` |
+| `-e` | `--entity` | `data delete`, `data load`, `data truncate`, `data update`, `metadata attribute add-option`, `metadata attribute create`, `metadata attribute delete`, `metadata attribute remove-option`, `metadata attribute update`, `metadata attribute update-option`, `metadata entity add-statusreason`, `metadata entity delete`, `metadata entity list-statusreasons`, `metadata entity remove-statusreason`, `metadata entity update`, `metadata entity update-statusreason`, `metadata key create`, `metadata key delete`, `metadata key reactivate` | `--environment` |
+| `-f` | `--file` | `data load`, `deployment-settings sync` | `--output-format` |
+| `-f` | `--force` | `query history clear` | `--output-format` |
+| `-i` | `--include` | `api request` | refused |
+| `-i` | `--input` | `plugins extract` | refused |
+| `-i` | `--interval` | `import-jobs wait` | refused |
+| `-l` | `--level` | `logs tail` | refused |
+| `-l` | `--limit` | `query history list` | refused |
+| `-m` | `--include-managed` | `solutions list` | refused |
+| `-m` | `--message` | `plugin-traces list` | refused |
+| `-m` | `--mode` | `data import` | refused |
+| `-n` | `--lines` | `logs tail` | refused |
+| `-n` | `--top` | `import-jobs list`, `plugin-traces list`, `plugin-traces related` | refused |
+| `-o` | `--output-format` | `data load` | refused |
+| `-p` | `--password` | `auth create` | refused |
+| `-s` | `--schema` | `data analyze`, `data copy`, `data export` | refused |
+| `-s` | `--set` | `data update` | refused |
+| `-s` | `--show` | `env config`, `org config` | refused |
+| `-t` | `--tenant` | `auth create` | refused |
+| `-t` | `--timeout` | `import-jobs wait` | refused |
+| `-t` | `--top` | `query fetch`, `query history execute`, `query sql`, `users list` | refused |
+| `-u` | `--user-mapping` | `data copy`, `data import` | refused |
+| `-v` | `--view` | `views add-column`, `views clear-filter`, `views clear-sort`, `views get`, `views remove-column`, `views reorder-columns`, `views set-fetchxml`, `views set-filter`, `views set-sort`, `views update-column` | `--verbose` |
+<!-- old-short-options:end -->

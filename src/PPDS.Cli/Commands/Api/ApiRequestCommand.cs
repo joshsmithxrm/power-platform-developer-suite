@@ -36,11 +36,11 @@ public static class ApiRequestCommand
             AllowMultipleArgumentsPerToken = false
         };
         headerOption.Arity = ArgumentArity.ZeroOrMore;
-        var includeOption = new Option<bool>("--include", "-i")
+        var includeOption = new Option<bool>("--include")
         {
             Description = "Include HTTP status line and response headers in output"
         };
-        var environmentOption = new Option<string?>("--environment", "-env")
+        var environmentOption = new Option<string?>("--environment", "-e", "-env")
         {
             Description = "Target environment URL (default: active profile)"
         };

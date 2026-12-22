@@ -110,8 +110,6 @@ public static class Program
         {
             var parseResult = Parse(rootCommand, args);
 
-            EnvironmentAliasPolicy.WarnIfDeprecatedEntityAliasUsed(parseResult);
-
             return await InvokeAsync(parseResult);
         }
         catch (OperationCanceledException)
@@ -156,15 +154,8 @@ public static class Program
         => OptionValueRules.Refusal(parseResult) ?? await parseResult.InvokeAsync();
 
     /// <summary>Constructs the command tree without invoking startup or command actions.</summary>
-    internal static RootCommand CreateRootCommand(bool includeInternal) =>
-        CreateRootCommand(includeInternal, shadowShortAliases: true);
-
     /// <param name="includeInternal">Whether to register the internal command group.</param>
-    /// <param name="shadowShortAliases">
-    /// Whether to apply <see cref="ShortAliasShadowPolicy"/>. <c>false</c> yields the pre-policy tree so tests can
-    /// compare parsing before and after the policy (#1536); production always passes <c>true</c>.
-    /// </param>
-    internal static RootCommand CreateRootCommand(bool includeInternal, bool shadowShortAliases)
+    internal static RootCommand CreateRootCommand(bool includeInternal)
     {
         var rootCommand = new RootCommand(
             "PPDS CLI - Power Platform Developer Suite command-line tool" + Environment.NewLine +
@@ -209,12 +200,6 @@ public static class Program
         if (includeInternal)
         {
             rootCommand.Subcommands.Add(InternalCommandGroup.Create());
-        }
-
-        EnvironmentAliasPolicy.Apply(rootCommand);
-        if (shadowShortAliases)
-        {
-            ShortAliasShadowPolicy.Apply(rootCommand);
         }
 
         // Prepend [Required] to required option descriptions for scannability
