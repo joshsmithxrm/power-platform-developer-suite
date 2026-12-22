@@ -181,7 +181,7 @@ public class RegisterNewAssemblyTests
             {
                 ErrorCode = unchecked((int)0x8004416C),
                 Message = "Public assembly must have public key token."
-            }));
+            }, new FaultReason("Public assembly must have public key token.")));
 
         var ex = await Assert.ThrowsAsync<PpdsException>(() => Service().RegisterNewAssemblyAsync(
             PluginPackageTestFixture.CreateAssembly("Contoso.New", TwoPluginsAndOthers)));
@@ -195,7 +195,7 @@ public class RegisterNewAssemblyTests
     public async Task SaysNothingAboutSigning_WhenASignedFileIsRefused()
     {
         _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = 1, Message = "No." }));
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = 1, Message = "No." }, new FaultReason("No.")));
 
         var ex = await Assert.ThrowsAsync<PpdsException>(() => Service().RegisterNewAssemblyAsync(
             PluginPackageTestFixture.CreateAssembly("Contoso.New", TwoPluginsAndOthers, signed: true)));

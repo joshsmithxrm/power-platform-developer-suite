@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using System.ServiceModel;
+using Microsoft.Xrm.Sdk;
 using Moq;
 using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure.Errors;
@@ -155,5 +157,25 @@ public partial class PluginReconciliationWriteTests
 
         Assert.Equal(ErrorCodes.Plugin.UploadRefused, ex.StructuredErrorCode);
         Assert.Contains("Handler is missing", ex.Message);
+    }
+
+    // #2418: a handler that passes the error on itself gives the same cleaned reason as the shared error handling.
+    [Theory]
+    [InlineData("The upload failed.", "The upload failed. Dataverse refused the request: Handler (id) is missing; Password=***REDACTED***")]
+    [InlineData("Refused: {0}", "Refused: Handler (id) is missing; Password=***REDACTED***")]
+    public async Task Rpc_RegisterUpload_CleansTheReasonDataverseGave(string message, string expected)
+    {
+        var text = $"Handler {Guid.NewGuid()} is missing; Password=hunter2\r\n   at Microsoft.Crm.Upload.Run(String name)";
+        var fault = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = text }, new FaultReason(text));
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+        registration.Setup(s => s.UpsertAssemblyAsync("Contoso.Plugins", It.IsAny<byte[]>(), null, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PpdsException(ErrorCodes.Plugin.UploadRefused, string.Format(message, text), fault));
+        using var fixture = await RpcFixture.CreateAsync(registration.Object);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() =>
+            fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String(UploadBytes)));
+
+        Assert.Equal(ErrorCodes.Plugin.UploadRefused, ex.StructuredErrorCode);
+        Assert.Equal(expected, ex.Message);
     }
 }
