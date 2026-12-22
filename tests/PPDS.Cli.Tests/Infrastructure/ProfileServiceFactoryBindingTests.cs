@@ -248,7 +248,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Assert.Contains("PPDS_ENVIRONMENT_URL", message);
         Assert.Contains(A, message);
         Assert.Contains(B, message);
-        Assert.DoesNotContain(SecretMarker, stdout.ToString() + stderr.ToString());
+        Assert.DoesNotContain(SecretMarker, $"{stdout}{stderr}");
     }
 
     private static async Task AssertBindingAsync(ServiceProvider provider, string target, params string[] actors)
