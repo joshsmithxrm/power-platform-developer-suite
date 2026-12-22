@@ -116,8 +116,8 @@ maintainer. See [Phase 0](docs/SAFE-SHAKEDOWN.md#phase-0) before any live read.
 ### Live and integration tests
 
 Leave tests marked `[Trait("Category", "Integration")]` to maintainers. Many
-require a real environment and skip when credentials are missing. PR workflows
-use no Dataverse credentials and the `Integration Tests` workflow is on hold.
+require a real environment and skip when credentials are missing. No workflow
+runs them or uses Dataverse credentials.
 A skip provides no live evidence. Describe the expected behaviour and gaps in
 your PR. A change that affects what PPDS reads from or writes to Dataverse is tested against
 a real development environment before it merges. If you have one, say what you ran and what

@@ -218,6 +218,8 @@ Options:
 ppds data import --data data.zip --mode Upsert
 ```
 
+Import and copy refuse the whole data, before anything is written, if the target would round a decimal, floating point or currency value in it. The message names the table, column and record. For a currency column whose places come from the record's currency (`transactioncurrencyid`), the fewest decimal places of any currency count if that currency is missing from the data or from the target, if the import sets it only after the amount, or if `--skip-unresolved-lookups` may leave it out. The message says which, and what to do.
+
 If import or copy returns exit code 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 
 Options:
@@ -233,7 +235,7 @@ Options:
 - `--bypass-flows` - Bypass Power Automate flows
 - `--error-report` - Use a new report base for each run, such as `reports/run-001`. The CLI removes a final extension and adds `.errors.jsonl`, `.progress.log` and `.summary.json`. For example, `run.001` and `run.002` both select `run`. Keep reports separate from input data and mappings. Existing outputs are refused after validation. A stream write failure stops the run and prevents a new summary. If the final progress line fails, a summary may already exist. When the command reports incomplete output, check the target before retrying with a fresh report name. A partial error file may omit failed rows.
 - The command waits for the report writer and service provider to finish their cleanup attempts before it sends the final import progress event. The summary file describes the import and can exist before cleanup finishes. Cleanup can fail after writes succeed. On cancellation during import, the CLI reports available counts. When restoration reports a failure, the CLI warns that plugin steps may still be disabled, in a progress event before the final event when the import completes. When a file upload failed and a later step fails, the final error says so without file details. Check their state before retrying even if no warning appears. Check the reported counts and the target before retrying, even if the command exits with an error. In JSON mode the command lists report destinations in an initial progress event on stderr. These paths do not guarantee that files were written. Progress events are JSON objects. The CLI header and diagnostic logs can also appear on stderr as plain text.
-- `--continue-on-error` - Continue on individual record failures
+- `--continue-on-error` - Continue on individual record failures. Without it, the import starts no further table after a rejected or unconfirmed row, and names the tables it did not write
 - `--output-format`, `-f` - Output format (Text or Json)
 - `--verbose`, `-v` - Verbose logging
 - `--debug` - Diagnostic logging
