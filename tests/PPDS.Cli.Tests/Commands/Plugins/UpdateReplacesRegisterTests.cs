@@ -5,7 +5,9 @@ using PPDS.Cli.Commands.Plugins;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
+using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
+using PPDS.Cli.Services.Plugins;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Plugins;
@@ -87,6 +89,34 @@ public class UpdateReplacesRegisterTests
         const string line = "image x --name pre --type pre";
         Assert.Empty(RegisterCommand.Create().Parse(line).Errors);
         Assert.NotEmpty(RegisterCommand.Create().Parse(line + " --solution s").Errors);
+    }
+
+    // Registering again is refused, so an error after the step was created has to say that it is there.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RegisterStep_ThatFailsAfterCreatingTheStep_SaysSo(bool created)
+    {
+        var journal = new PluginMutationJournal();
+        var failure = new PpdsException(ErrorCodes.Solution.NotFound, "The solution refused it.");
+        await journal.RunAsync("sdkmessageprocessingstepsecureconfig", "create", "secureConfiguration", null, () => Task.FromResult(Guid.NewGuid()), default);
+        if (created) await journal.RunAsync("sdkmessageprocessingstep", "create", "row", null, () => Task.FromResult(Id), default);
+        journal.Attach(failure);
+        var registration = new Mock<IPluginRegistrationService>();
+        registration.Setup(s => s.GetPluginTypeByNameOrIdAsync("T", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginTypeInfo { Id = Guid.NewGuid(), TypeName = "T" });
+        registration.Setup(s => s.GetSdkMessageIdAsync("Update", It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+        registration.Setup(s => s.UpsertStepAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<PluginStepConfig>(), It.IsAny<Guid>(), It.IsAny<Guid?>(),
+                "sol", It.IsAny<StepIdentityResolution?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+        using var output = new StringWriter();
+
+        var exit = await RegisterCommand.ExecuteStepAsync("T", "Update", "none", "PostOperation", "sync", 1, null, null, null, "pluginType",
+            null, null, "sol", Json, CancellationToken.None, Provider(registration), new JsonOutputWriter(output));
+
+        Assert.NotEqual(ExitCodes.Success, exit);
+        Assert.Contains("The solution refused it.", output.ToString());
+        Assert.Equal(created, output.ToString().Contains($"The step itself was created ({Id})."));
     }
 
     private static Func<CancellationToken, Task<ServiceProvider>> Provider(Mock<IPluginRegistrationService> registration) =>

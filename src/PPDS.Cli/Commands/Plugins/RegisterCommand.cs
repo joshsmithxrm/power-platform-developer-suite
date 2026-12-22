@@ -9,6 +9,7 @@ using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Plugins;
+using PPDS.Dataverse.Generated;
 
 namespace PPDS.Cli.Commands.Plugins;
 
@@ -644,6 +645,11 @@ public static class RegisterCommand
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "registering step", debug: globalOptions.Debug);
+            // Registering again is refused, so the first error has to say that the step is there.
+            var created = PluginMutationJournal.Read(ex).FirstOrDefault(o => o is
+                { Entity: SdkMessageProcessingStep.EntityLogicalName, Operation: "create", Outcome: "acknowledged" });
+            if (created is not null)
+                error = error with { Message = $"{error.Message} The step itself was created ({created.RecordId})." };
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }

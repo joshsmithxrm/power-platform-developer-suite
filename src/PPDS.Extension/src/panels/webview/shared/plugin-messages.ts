@@ -126,6 +126,7 @@ export type PluginWrite =
     | { command: 'updateStep'; id: string; currentName: string; changes: StepChanges }
     | { command: 'registerImage'; stepId: string; image: ImageRegistration }
     | { command: 'updateImage'; id: string; currentName: string; changes: ImageChanges }
+    | { command: 'registerAssembly'; fileName: string; content: string }
     | { command: 'updateAssemblyContent'; id: string; fileName: string; content: string }
     | { command: 'updatePackageContent'; id: string; fileName: string; content: string }
     | { command: 'registerServiceEndpoint'; endpoint: EndpointRegistration }
