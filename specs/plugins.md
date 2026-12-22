@@ -1021,13 +1021,15 @@ including when another assembly has the same name. A root-level API searches eve
 
 `plugins register type` looks for the type by name inside its assembly, and `plugins register step` and the
 daemon's `plugins/registerStep` look for an existing step by name on its plug-in type. A name two existing
-records share there is refused the same way instead of updating the first. `deploy` is unchanged here: it
+records share there is refused the same way instead of updating the first. When no step name was given, the
+generated name leaves out the stage, mode and rank, so an existing step that has it is not updated: the call is
+refused with `Operation.Duplicate` and nothing is written (#2267). `deploy` is unchanged here: it
 already refused a type name its assembly holds twice (`Operation.Duplicate`) and matches steps by identity,
 not by name.
 
 `deploy`, `diff`, `clean`, `register assembly` and `update assembly` select the registered assembly by
 name only: no match creates it (`deploy`, `register assembly`) or reports it missing, one match is the
-assembly updated or compared, and more than one is refused before the upload. The version in the file is
+assembly updated or compared, and more than one is refused before the upload. An update writes only the new content. The version in the file is
 not used to choose between them, so while two versions of one assembly are registered side by side these
 commands always refuse that name; a single version can still be read, downloaded or unregistered by its id
 (`plugins get|download|unregister assembly <id>`). `deploy` reports the refusal for that assembly
