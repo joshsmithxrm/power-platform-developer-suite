@@ -247,25 +247,15 @@ internal sealed class NativeSqlStatement
 
     private static Task<TSqlFragment> ParseAsync(string sql) => OnParserThreadAsync(() =>
     {
-        TSqlFragment fragment;
         try
         {
-            fragment = new QueryParser().Parse(sql);
+            // The whole text is sent, so it matters that QueryParser refuses text the parser did not read to its end.
+            return new QueryParser().Parse(sql);
         }
         catch (QueryParseException ex)
         {
             throw new PpdsException(ErrorCodes.Query.ParseError, ex.Message, ex);
         }
-
-        // The parser takes some characters (U+FFFF) for the end of the text and reports no error, while the whole
-        // text would be sent. What was not read was not checked, so it is refused.
-        var read = fragment.ScriptTokenStream.Sum(token => token.Text?.Length ?? 0);
-        if (read != sql.Length)
-        {
-            throw Refuse($"The SQL text holds a character that cannot be read, at position {read + 1:N0}. Nothing was run.");
-        }
-
-        return fragment;
     });
 
     private static Task<T> OnParserThreadAsync<T>(Func<T> read)

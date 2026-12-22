@@ -151,8 +151,8 @@ public class NativeSqlTests
     {
         var ex = await Assert.ThrowsAsync<PpdsException>(() => CreateService().ExecuteAsync(Native(sql)));
 
-        Assert.Equal(ErrorCodes.Query.TdsIncompatible, ex.ErrorCode);
-        Assert.Contains("cannot be read", ex.UserMessage);
+        Assert.Equal(ErrorCodes.Query.ParseError, ex.ErrorCode);
+        Assert.Contains("cannot be read past the character U+FFFF", ex.UserMessage);
         _tds.VerifyNoOtherCalls();
     }
 

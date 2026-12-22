@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ppds_query_sql` refuses SQL text with the character U+FFFF, which the parser took for the end of the text: the conditions after it were left out, so more rows were returned (#1955).
 - Set `PPDS_NO_INTERACTIVE_SIGN_IN=1` to keep the MCP server from prompting for sign-in. (#2265)
 - **Breaking:** `ppds_plugin_traces_delete` refuses unrestricted filters, undeclared argument names, and invalid record IDs before connecting. Supply exactly one deletion mode, omit unused text filters, and use nonzero hyphenated IDs, optionally in braces. Tool validation errors reach the client with a code and message. Protected targets still require `confirmEnvironment` on every call (#1823, #1939).
 - **Breaking for `olderThanDays` outside 1 to 36500:** `ppds_plugin_traces_delete` with `olderThanDays` deletes only traces created strictly before the cut-off (now in UTC less the age, floored to the whole second), compared with `lt` on the full date and time instead of `on-or-before`, which Microsoft documents as comparing with a date. A value outside 1 to 36500 is refused with the structured `Validation.InvalidValue` error before the tool connects; a value below 1 used to be refused with a plain argument error, and one above the range was accepted, or failed with an unhandled error when too large to convert (#1920).
