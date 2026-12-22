@@ -481,14 +481,13 @@ PPDS 2.0 keeps the net8.0 and net9.0 assets; they are dropped in a later release
 [VERSIONING.md](VERSIONING.md#3-what-may-change-in-a-patch-a-minor-and-a-major):
 in a minor release only if the release before it announced the drop, otherwise in a major.
 
-Distribution builders pin SDK 10.0.115 in the existing feature band, and candidate
-validation requires runtime 10.0.15 or a later stable 10.0 patch. This addresses
-[CVE-2026-109475](https://github.com/dotnet/runtime/security/advisories/GHSA-3g4v-f5gv-c7xf),
-the Linux/macOS managed HttpListener denial of service. The
-[servicing release](https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.15/10.0.15.md)
-maps that SDK to runtime 10.0.15. Rebuild and verify the self-contained artifacts;
+Distribution builders pin SDK 10.0.116 in the existing feature band, and candidate
+validation requires runtime 10.0.16 or a later stable 10.0 patch. SDK 10.0.116 carries
+runtime 10.0.16, which fixes the denial-of-service advisories
+[CVE-2026-128145](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
+[CVE-2026-136570](https://github.com/advisories/GHSA-mr7c-36pq-2g89). Rebuild and verify the self-contained artifacts;
 updating a user's installed runtime does not update their bundled runtime.
-Earlier artifact results using 10.0.14 do not qualify the rebuilt candidates.
+Earlier artifact results using 10.0.15 or older do not qualify the rebuilt candidates.
 
 The Linux native ABI floor changes from glibc 2.23 to2.27. VS Code already requires
 2.28. An ABI-compatible system is not necessarily a supported distro. The current
