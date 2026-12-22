@@ -144,6 +144,7 @@ Task DeleteColumnAsync(DeleteColumnRequest request, IProgressReporter? reporter 
   - Integer: `MinValue`, `MaxValue`, `Format` (None, Duration, Language, Timezone)
   - Decimal/Double: `MinValue`, `MaxValue`, `Precision`
   - Money: `MinValue`, `MaxValue`, `Precision`, `ImeMode`
+  - A bound outside the range the SDK gives for the type, a fractional Integer bound, a minimum above the maximum or a bound on any other type is refused with `INVALID_CONSTRAINT` and nothing is written: on create before any read, on update once the column's type is read (#1948)
   - DateTime: `DateTimeBehavior` (UserLocal, DateOnly, TimeZoneIndependent), `Format` (DateAndTime, DateOnly)
   - Choice: `OptionSetName` (existing global) or `Options[]` (new local), `DefaultValue`
   - Choices: same as Choice (multi-select)
@@ -173,7 +174,7 @@ Task DeleteRelationshipAsync(DeleteRelationshipRequest request, IProgressReporte
 - Lookup column definition: `LookupSchemaName`, `LookupDisplayName`
 - `CascadeConfiguration` — individual control over each action:
   - `Assign`, `Delete`, `Merge`, `Reparent`, `Share`, `Unshare`
-  - Each accepts: `Cascade`, `Active`, `NoCascade`, `UserOwned`, `RemoveLink`, `Restrict`
+  - Each accepts the values documented for that action (`CascadeActionRules`). One not given gets its default: `RemoveLink` for `Delete`, `NoCascade` for the others. Any other value is refused before anything is read, and the result lists all six (`CascadeSettings`) (#1942)
 - `IsHierarchical` (bool)
 - `MenuBehavior` — associated menu configuration
 - `DryRun` (bool)

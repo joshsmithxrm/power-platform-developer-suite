@@ -80,15 +80,9 @@ public static class RelationshipCommandGroup
             Description = "Schema name of the intersect entity (many-to-many only). Defaults to --name."
         };
 
-        var cascadeDeleteOption = new Option<CascadeBehavior?>("--cascade-delete")
-        {
-            Description = "Cascade behavior for delete: Cascade, Active, NoCascade, RemoveLink, Restrict"
-        };
+        var cascadeDeleteOption = CreateCascadeOption("Delete");
 
-        var cascadeAssignOption = new Option<CascadeBehavior?>("--cascade-assign")
-        {
-            Description = "Cascade behavior for assign: Cascade, Active, NoCascade, UserOwned"
-        };
+        var cascadeAssignOption = CreateCascadeOption("Assign");
 
         var dryRunOption = new Option<bool>("--dry-run")
         {
@@ -151,8 +145,8 @@ public static class RelationshipCommandGroup
         string? lookupName,
         string? lookupDisplayName,
         string? intersectEntity,
-        CascadeBehavior? cascadeDelete,
-        CascadeBehavior? cascadeAssign,
+        string? cascadeDelete,
+        string? cascadeAssign,
         bool dryRun,
         string? profile,
         string? environment,
@@ -164,6 +158,13 @@ public static class RelationshipCommandGroup
 
         try
         {
+            // Settings not given stay null: the service sends the default for each of them and reports all six.
+            var cascade = new CascadeConfigurationDto
+            {
+                Delete = ParseCascade("Delete", cascadeDelete),
+                Assign = ParseCascade("Assign", cascadeAssign)
+            };
+
             await using var serviceProvider = serviceProviderFactory is null
                 ? await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile, environment,
@@ -184,23 +185,13 @@ public static class RelationshipCommandGroup
                     : $"Creating {type} relationship '{name}'...");
             }
 
-            CascadeConfigurationDto? cascade = null;
-            if (cascadeDelete.HasValue || cascadeAssign.HasValue)
-            {
-                cascade = new CascadeConfigurationDto
-                {
-                    Delete = cascadeDelete,
-                    Assign = cascadeAssign
-                };
-            }
-
             CreateRelationshipResult result;
 
             if (type == "many-to-many")
             {
                 if (!globalOptions.IsJsonMode &&
                     (lookupName is not null || lookupDisplayName is not null ||
-                     cascadeDelete.HasValue || cascadeAssign.HasValue))
+                     cascadeDelete is not null || cascadeAssign is not null))
                 {
                     Console.Error.WriteLine("Warning: --lookup-name, --lookup-display-name, --cascade-delete, and --cascade-assign apply to one-to-many only and are ignored for many-to-many.");
                 }
@@ -254,6 +245,9 @@ public static class RelationshipCommandGroup
                     Console.Error.WriteLine($"Relationship '{result.SchemaName}' created successfully.");
                 }
 
+                if (result.CascadeSettings.Count > 0)
+                    Console.Error.WriteLine($"Cascade settings{(dryRun ? " (nothing sent)" : "")}: {string.Join(", ", result.CascadeSettings.Select(s => $"{s.Key} {s.Value}"))}");
+
                 foreach (var msg in result.ValidationMessages)
                 {
                     Console.Error.WriteLine($"  [{msg.Rule}] {msg.Field}: {msg.Message}");
@@ -287,6 +281,23 @@ public static class RelationshipCommandGroup
         Description = $"New cascade behavior for {action.ToLowerInvariant()}: {CascadeActionRules.Describe(action)}. Not given: kept as it is"
     };
 
+    /// <summary>A cascade option of the create command, parsed like <see cref="CascadeOption"/> (#1942).</summary>
+    private static Option<string?> CreateCascadeOption(string action) => new($"--cascade-{action.ToLowerInvariant()}")
+    {
+        Description = $"Cascade behavior for {action.ToLowerInvariant()} (one-to-many only): {CascadeActionRules.Describe(action)}. Default: {CascadeActionRules.DefaultFor(action)}"
+    };
+
+    private static CascadeBehavior? ParseCascade(string action, string? text)
+    {
+        if (text == null)
+            return null;
+        return CascadeActionRules.TryParse(action, text, out var value)
+            ? value
+            : throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
+                $"--cascade-{action.ToLowerInvariant()}: {CascadeActionRules.InvalidValueMessage(action)} Give one name. Nothing was changed.",
+                $"CascadeConfiguration.{action}");
+    }
+
     /// <summary>
     /// Parses the update command's cascade options. Text that does not name a value valid for its action is refused
     /// before anything is read, listing that action's values; so is a request with no cascade option.
@@ -304,26 +315,14 @@ public static class RelationshipCommandGroup
                 "Nothing to update: give at least one of --cascade-assign, --cascade-delete, --cascade-merge, --cascade-reparent, --cascade-share or --cascade-unshare.",
                 "CascadeConfiguration");
 
-        CascadeBehavior? Parse(string action)
-        {
-            var text = given.Single(g => g.Action == action).Text;
-            if (text == null)
-                return null;
-            return CascadeActionRules.TryParse(action, text, out var value)
-                ? value
-                : throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
-                    $"--cascade-{action.ToLowerInvariant()}: {CascadeActionRules.InvalidValueMessage(action)} Give one name. Nothing was changed.",
-                    $"CascadeConfiguration.{action}");
-        }
-
         return new CascadeConfigurationDto
         {
-            Delete = Parse("Delete"),
-            Assign = Parse("Assign"),
-            Merge = Parse("Merge"),
-            Reparent = Parse("Reparent"),
-            Share = Parse("Share"),
-            Unshare = Parse("Unshare")
+            Delete = ParseCascade("Delete", delete),
+            Assign = ParseCascade("Assign", assign),
+            Merge = ParseCascade("Merge", merge),
+            Reparent = ParseCascade("Reparent", reparent),
+            Share = ParseCascade("Share", share),
+            Unshare = ParseCascade("Unshare", unshare)
         };
     }
 

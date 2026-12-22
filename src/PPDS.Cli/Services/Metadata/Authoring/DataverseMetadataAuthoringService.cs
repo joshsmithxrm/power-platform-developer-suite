@@ -381,6 +381,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         // Text that names no required level or format is refused before anything is read (#1919).
         ValidateCreateColumnText(request);
+        ValidateGivenBounds(request.MinValue, request.MaxValue);
+        ValidateBoundsForType(request.MinValue, request.MaxValue, request.ColumnType, request.ColumnType.ToString());
 
         reporter?.ReportPhase("Resolving publisher prefix");
         var prefix = await ResolvePublisherPrefixAsync(request.SolutionUniqueName, ct).ConfigureAwait(false);
@@ -473,6 +475,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         // Text that names no required level or format is refused before anything is read, dry run included (#1919).
         AttributeRequiredLevel? requestedLevel = request.RequiredLevel == null ? null : ParseNamedRequiredLevel(request.RequiredLevel);
         ValidateGivenFormat(request.Format);
+        ValidateGivenBounds(request.MinValue, request.MaxValue);
 
         // A dry-run is input-only (MetadataDryRunScope.Inputs): it reads nothing and computes no notices.
         var columnLabelsRequested = request.DisplayName != null || request.Description != null;
@@ -515,6 +518,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             && existingAttr.IsPrimaryId == true;
         if (primaryIdLabels)
             await ValidatePrimaryIdLabelUpdateAsync(request, existingAttr, ct).ConfigureAwait(false);
+        ValidateBoundsForType(request.MinValue, request.MaxValue, NumericColumnType(existingAttr), existingAttr.AttributeType?.ToString() ?? "unknown");
 
         reporter?.ReportPhase("Updating column", request.ColumnLogicalName);
 
@@ -621,6 +625,9 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         ArgumentNullException.ThrowIfNull(request);
         _guard.EnsureCanMutate("metadata.relationship.createOneToMany");
 
+        // #1942: checked before anything is read, dry run included.
+        var cascade = CascadeSettingsForCreate(request.CascadeConfiguration);
+
         reporter?.ReportPhase("Resolving publisher prefix");
         var prefix = await ResolvePublisherPrefixAsync(request.SolutionUniqueName, ct).ConfigureAwait(false);
 
@@ -634,6 +641,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             {
                 SchemaName = request.SchemaName,
                 WasDryRun = true,
+                CascadeSettings = CascadeSettingNames(cascade),
                 ValidationMessages = []
             };
         }
@@ -645,8 +653,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SchemaName = request.SchemaName,
             ReferencedEntity = request.ReferencedEntity,
             ReferencingEntity = request.ReferencingEntity,
-            CascadeConfiguration = MapCascadeConfiguration(request.CascadeConfiguration)
+            CascadeConfiguration = new CascadeConfiguration()
         };
+        foreach (var (name, _, write) in CascadeSettingAccessors)
+            write(relationship.CascadeConfiguration, ToSdkCascadeType(cascade[name]));
 
         if (request.IsHierarchical.HasValue)
             relationship.IsHierarchical = request.IsHierarchical.Value;
@@ -688,6 +698,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SchemaName = request.SchemaName,
             MetadataId = response.RelationshipId,
             WasDryRun = false,
+            CascadeSettings = CascadeSettingNames(cascade),
             ValidationMessages = []
         };
     }
@@ -998,6 +1009,20 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         return given;
     }
+
+    /// <summary>
+    /// All six cascade settings of a new relationship: the ones given, and the documented defaults for the others.
+    /// </summary>
+    private static Dictionary<string, CascadeBehavior> CascadeSettingsForCreate(CascadeConfigurationDto? dto)
+    {
+        var settings = GivenCascadeSettings(dto);
+        foreach (var name in CascadeActionRules.Actions)
+            settings.TryAdd(name, CascadeActionRules.DefaultFor(name));
+        return settings;
+    }
+
+    private static Dictionary<string, string> CascadeSettingNames(Dictionary<string, CascadeBehavior> settings)
+        => CascadeActionRules.Actions.ToDictionary(name => name, name => settings[name].ToString(), StringComparer.Ordinal);
 
     /// <summary>
     /// Maps a cascade value to the SDK's. A value that is not a defined member is refused, never written as a
@@ -2483,8 +2508,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SchemaColumnType.BigInt => new BigIntAttributeMetadata(),
             SchemaColumnType.Decimal => new DecimalAttributeMetadata
             {
-                MinValue = request.MinValue.HasValue ? (decimal)request.MinValue.Value : null,
-                MaxValue = request.MaxValue.HasValue ? (decimal)request.MaxValue.Value : null,
+                MinValue = request.MinValue.HasValue ? ToDecimalBound(request.MinValue.Value) : null,
+                MaxValue = request.MaxValue.HasValue ? ToDecimalBound(request.MaxValue.Value) : null,
                 Precision = request.Precision
             },
             SchemaColumnType.Double => new DoubleAttributeMetadata
@@ -3002,8 +3027,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                 if (request.Format != null) intAttr.Format = ParseIntegerFormat(request.Format);
                 break;
             case DecimalAttributeMetadata decAttr:
-                if (request.MinValue.HasValue) decAttr.MinValue = (decimal)request.MinValue.Value;
-                if (request.MaxValue.HasValue) decAttr.MaxValue = (decimal)request.MaxValue.Value;
+                if (request.MinValue.HasValue) decAttr.MinValue = ToDecimalBound(request.MinValue.Value);
+                if (request.MaxValue.HasValue) decAttr.MaxValue = ToDecimalBound(request.MaxValue.Value);
                 if (request.Precision.HasValue) decAttr.Precision = request.Precision.Value;
                 break;
             case DoubleAttributeMetadata dblAttr:
@@ -3021,36 +3046,6 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                 break;
         }
     }
-
-    private static CascadeConfiguration MapCascadeConfiguration(CascadeConfigurationDto? dto)
-    {
-        if (dto == null)
-        {
-            return new CascadeConfiguration
-            {
-                Assign = SdkCascadeType.NoCascade,
-                Delete = SdkCascadeType.RemoveLink,
-                Merge = SdkCascadeType.NoCascade,
-                Reparent = SdkCascadeType.NoCascade,
-                Share = SdkCascadeType.NoCascade,
-                Unshare = SdkCascadeType.NoCascade
-            };
-        }
-
-        return new CascadeConfiguration
-        {
-            Assign = MapCascadeType(dto.Assign),
-            Delete = MapCascadeType(dto.Delete),
-            Merge = MapCascadeType(dto.Merge),
-            Reparent = MapCascadeType(dto.Reparent),
-            Share = MapCascadeType(dto.Share),
-            Unshare = MapCascadeType(dto.Unshare)
-        };
-    }
-
-    // Create: a setting not given is NoCascade (a separate issue); an undefined value is refused.
-    private static SdkCascadeType MapCascadeType(CascadeBehavior? behavior)
-        => behavior is { } value ? ToSdkCascadeType(value) : SdkCascadeType.NoCascade;
 
     // #1919: the text given for a required level or a format must name one of these (any letter case, surrounding
     // white space ignored). Unknown text is refused, never read as a default: a typo must not make a required column

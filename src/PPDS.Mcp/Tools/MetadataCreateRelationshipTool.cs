@@ -108,7 +108,8 @@ public sealed class MetadataCreateRelationshipTool : McpToolBase
             {
                 SchemaName = result.SchemaName,
                 MetadataId = result.MetadataId == Guid.Empty ? null : result.MetadataId.ToString(),
-                WasDryRun = result.WasDryRun
+                WasDryRun = result.WasDryRun,
+                CascadeSettings = result.CascadeSettings.Count == 0 ? null : result.CascadeSettings
             };
         }
         catch (PpdsException ex)
@@ -141,4 +142,9 @@ public sealed class MetadataCreateRelationshipResult
     /// <summary>Whether the operation was a dry run.</summary>
     [JsonPropertyName("wasDryRun")]
     public bool WasDryRun { get; set; }
+
+    /// <summary>The six cascade settings sent, or that a dry run would send, by action name. Absent for manyToMany.</summary>
+    [JsonPropertyName("cascadeSettings")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? CascadeSettings { get; set; }
 }

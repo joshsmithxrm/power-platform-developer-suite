@@ -78,12 +78,12 @@ public static class ColumnCommandGroup
 
         var minValueOption = new Option<double?>("--min-value")
         {
-            Description = "Minimum value for numeric columns"
+            Description = "Minimum value for Integer, Decimal, Double and Money columns; refused when the type cannot hold it"
         };
 
         var maxValueOption = new Option<double?>("--max-value")
         {
-            Description = "Maximum value for numeric columns"
+            Description = "Maximum value for Integer, Decimal, Double and Money columns; refused when the type cannot hold it"
         };
 
         var precisionOption = new Option<int?>("--precision")

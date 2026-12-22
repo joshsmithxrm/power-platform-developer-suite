@@ -42,6 +42,15 @@ public static class CascadeActionRules
             ? values
             : throw new ArgumentOutOfRangeException(nameof(action), action, "Not a cascade action.");
 
+    /// <summary>
+    /// Gets the value a new relationship gets for <paramref name="action"/> when none is given: RemoveLink for Delete,
+    /// which does not take NoCascade, and NoCascade for every other action.
+    /// </summary>
+    /// <param name="action">One of <see cref="Actions"/>.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="action"/> is not one of <see cref="Actions"/>.</exception>
+    public static CascadeBehavior DefaultFor(string action)
+        => ValidFor(action).Contains(CascadeBehavior.NoCascade) ? CascadeBehavior.NoCascade : CascadeBehavior.RemoveLink;
+
     /// <summary>Gets whether <paramref name="value"/> is documented as valid for <paramref name="action"/>.</summary>
     /// <param name="action">One of <see cref="Actions"/>.</param>
     /// <param name="value">The cascade behaviour.</param>
