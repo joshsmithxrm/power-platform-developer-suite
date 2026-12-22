@@ -31,17 +31,20 @@ ppds solutions get MySolution
 ppds solutions components MySolution            # what's inside
 ppds solutions export MySolution --managed -o ./out/MySolution_managed.zip
 ppds solutions import ./out/MySolution_managed.zip --environment <target-url>
-ppds import-jobs wait <job-id> --timeout 30      # poll to completion
+ppds import-jobs wait <job-id> --timeout 30     # exits 0 only if the import succeeded
 ppds solutions publish                          # publish-all after unmanaged changes
 ppds solutions url MySolution                   # Maker portal deep link
 ```
 
 - Import is a **mutation against the target** — safety model rules apply:
   state the target URL, get confirmation (especially Production), then run.
+- A managed import keeps unmanaged customizations in the target. Add
+  `--overwrite` only if the user wants them replaced. An unmanaged import always
+  replaces the components it contains. (CLI 1.x overwrites by default.)
 - `export` defaults unmanaged; `--managed` for the deployable artifact.
   `--allow-outside-workspace` is required to write outside the working dir.
-- Import failed? `ppds import-jobs list`, then `ppds import-jobs get <id>`
-  (and `ppds import-jobs data <id>` for the raw result XML).
+- Import failed? `ppds import-jobs list`, then `ppds import-jobs get <id>` for
+  the reason (and `ppds import-jobs data <id>` for the raw result XML).
 
 ## Target-environment configuration
 
@@ -54,6 +57,9 @@ ppds environment-variables set <schema-name> "<value>"
 ppds connection-references list --unbound
 ppds connection-references analyze               # flow ↔ connection-reference map
 ppds connections list                           # available connections to bind
+
+# Cloud flows are on or off as in the solution; `ppds flows --help` shows how to switch them
+ppds flows list --solution MySolution
 
 # Deployment settings files (for pac/pipeline-style deployments)
 ppds deployment-settings generate --solution MySolution --output ./deploy/dev.json

@@ -1,7 +1,6 @@
 # View form and app editing
 
-This guidance describes CLI 1.4.2. Check the installed version and captured
-provenance before relying on fixes that need 1.4.2. Apply
+This guidance describes CLI 2.0. Check the installed version first. Apply
 ppds-core's environment and mutation controls; these examples do not authorize
 a write or publication.
 
@@ -20,8 +19,11 @@ ppds api request --path /api/data/v9.2/WhoAmI --profile <profile> --environment 
 ppds views get --entity account --view <view-id> --unpublished --profile <profile> --environment <environment-url>
 ```
 
-Save the original draft before mutation. In CLI 1.4.2, adding a direct
-column synchronizes its layout cell and FetchXML projection, repairing a
+In an environment whose type is Production or not configured, `ppds views` and
+`ppds forms` refuse to write without `--confirm-env <environment-url>`. Add it only after the user has approved the
+change for that environment.
+
+Save the original draft before mutation. Adding a direct column synchronizes its layout cell and FetchXML projection, repairing a
 missing projection when needed. Related cells use `alias.attribute`:
 
 ```text
@@ -30,7 +32,8 @@ ppds views update-column --entity account --view <view-id> --column parentaccoun
 ```
 
 Use that qualified identity for updates/removal/reordering; base and related
-`name` cells are distinct. Removing a display cell preserves query projections
+`name` cells are distinct. Reordering needs every existing column exactly once.
+Removing a display cell preserves query projections
 that filters or other query logic may use.
 
 ## Raw view creation
@@ -59,7 +62,7 @@ by `--include`. A cell without its FetchXML projection can render empty.
 
 ## Draft verification and publication
 
-CLI 1.4.2 verifies every written view XML field against intended normalized
+PPDS verifies every written view XML field against intended normalized
 draft state, including equivalent no-ops. Formatting and the platform-maintained
 root annotation can differ; query attributes, aliases, filters and order matter.
 `View.UpdateNotPersisted` means different XML or a missing read-back record;
@@ -72,14 +75,19 @@ After review and authorization, publish only the intended table:
 ppds publish --type entity account --profile <profile> --environment <environment-url>
 ```
 
-View mutations' `--publish` performs the same table-scoped publish. Read-back
-cannot prevent a later concurrent edit. Verify the saved query's returned
+View mutations' `--publish` performs the same table-scoped publish. If someone
+else saved the view, form or sitemap after PPDS read it, the save is refused with
+`View.StaleDraft`, `Forms.StaleDraft` or `ModelDrivenApp.StaleDraft` and nothing
+is written: look at the new draft, then run the command again. Commands that
+replace a whole document, such as `ppds views set-fetchxml` and
+`ppds forms set-xml`, cannot see a change saved after you exported your copy, so
+export just before you write. Verify the saved query's returned
 values after publication; ordinary reads show published state unless requested
 with `--unpublished`.
 
 ## App selections and Timeline forms
 
-CLI 1.4.2 resolves the entire requested app form/view/chart set before
+PPDS resolves the entire requested app form/view/chart set before
 writing; ambiguous names require a returned candidate ID. It retains existing
 selections and adds before removing. A later server failure can leave partial
 state: inspect the app draft before retry/publish. `--all` removes explicit

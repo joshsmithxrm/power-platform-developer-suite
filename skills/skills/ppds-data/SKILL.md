@@ -41,13 +41,16 @@ one step; same schema-driven model — see reference for flags).
 
 Import facts worth knowing (all real flags, see reference):
 
-- `--mode Create|Update|Upsert|Skip` (default Upsert).
+- `--mode Create|Update|Upsert` (default Upsert). To leave a table out, set
+  `importMode="skip"` on it in the schema.
 - `--bypass-plugins <sync|async|all>` (needs `prvBypassCustomBusinessLogic`)
   and `--bypass-flows` — for clean reference-data loads; leave off otherwise.
-- `--resolve-lookups` + `--skip-unresolved-lookups`, `--skip-missing-columns`,
-  `--strip-owner-fields`, `--impersonate-owners` (needs `--user-mapping`).
+- `--skip-unresolved-lookups` leaves out optional lookups it cannot resolve and
+  reports each one. `--resolve-lookups` has no effect.
+- `--skip-missing-columns`, `--strip-owner-fields`, `--impersonate-owners` (needs `--user-mapping`).
 - `--continue-on-error` + `--error-report <path>` stream per-record failures
-  to `.errors.jsonl` — exit code 1 means partial success; report "X of Y".
+  to `.errors.jsonl` — exit code 1 means partial success; report "X of Y". Give
+  each run a new path: existing reports are never overwritten.
 - Export format: `--format Cmt` (default, CMT-compatible) or `Json`.
 - Throughput: multiple app-user profiles multiply API quota. `import` and
   `export` take `-p app1,app2,app3`; `copy` takes `--target-profile app1,app2`
@@ -81,6 +84,9 @@ For a criteria-based bulk field change, use `ppds data update --filter --set`.
 "wipe this table" asks — never run it without naming the
 entity, the record count (`ppds query sql "SELECT COUNT(*) FROM <entity>"`),
 and the environment to the user, then getting explicit confirmation.
+
+A filter that PPDS cannot express exactly is refused before any record is read;
+select the records with a query instead, as below.
 
 ## Correct records that a query selects
 

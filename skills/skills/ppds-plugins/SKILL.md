@@ -44,9 +44,8 @@ ppds plugins list --assembly MyPlugins
 ```
 
 For NuGet package framework selection, identity validation, and reference-cache
-troubleshooting in CLI 1.4.2, read
-[references/plugin-packages.md](references/plugin-packages.md). Check the
-installed version first; older releases lack some of these fixes.
+troubleshooting, read
+[references/plugin-packages.md](references/plugin-packages.md).
 
 Key facts:
 
@@ -55,9 +54,12 @@ Key facts:
 - `deploy --clean` also removes registrations in the environment that are
   missing from the config (orphans). Run `--dry-run` with `--clean` first —
   it deletes.
+- `diff` exits 0 when all matches, 1 when something differs, and 12 when it could
+  not compare everything: then the result is unknown, not "no differences".
 - `--solution <unique-name>` on extract/deploy adds components to a solution.
 - Step-level management: `ppds plugins enable` / `ppds plugins disable` /
-  `ppds plugins unregister`, `ppds plugins update` (swap assembly bytes),
+  `ppds plugins unregister`, `ppds plugins update` (assembly bytes, or one step
+  or image),
   `ppds plugins download`, `ppds plugins clean` (orphan removal),
   `ppds plugins get`.
 - Custom APIs declared via `[CustomApi]` deploy in the same loop; manual
@@ -108,7 +110,7 @@ list, `plugin-traces list` takes `--output-format Json` or `Csv`.
 |-------|---------|
 | `ppds plugins deploy --assembly My.dll` | `extract --input My.dll` first, then `deploy --config registrations.json` |
 | `ppds plugins deploy --file registrations.json` | the flag is `--config` (alias `-c`) |
-| `ppds plugins register --assembly ...` for updates | `register` is first-time direct registration; the maintained loop is extract → diff → deploy |
+| `ppds plugins register --assembly ...` for updates | `register` is first-time direct registration, and refuses a step or image that exists; the maintained loop is extract → diff → deploy |
 | `ppds plugin-traces list --query "..."` / `--filter-xml` | `--filter <json-file>`, or the typed flags (`--entity`, `--message`, `--errors-only`, ...) |
 | `ppds traces ...` | the group is `ppds plugin-traces` |
 | Leaving trace level at `all` | `ppds plugin-traces settings set exception` after debugging |

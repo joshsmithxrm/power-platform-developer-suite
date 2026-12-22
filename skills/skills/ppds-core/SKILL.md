@@ -9,9 +9,8 @@ metadata:
 
 # PPDS Core — connect, select, stay safe
 
-PPDS (Power Platform Developer Suite) is a single .NET global tool giving you
-a typed CLI, an MCP server, a TUI, and NuGet libraries over Microsoft
-Dataverse. One install, no Python, no PAC CLI dependency. Docs:
+PPDS (Power Platform Developer Suite) is a typed CLI, an MCP server, a VS Code
+extension and NuGet libraries over Microsoft Dataverse. Docs:
 https://joshsmithxrm.github.io/ppds-docs/
 
 ```bash
@@ -19,11 +18,10 @@ dotnet tool install -g PPDS.Cli   # CLI: `ppds`   (update: dotnet tool update -g
 dotnet tool install -g PPDS.Mcp   # MCP server: `ppds-mcp-server`
 ```
 
-Verify: `ppds --version`. These skills capture published CLI **1.4.2**
-and MCP **1.2.2** from independently verified public NuGet packages.
-If the installed version differs, prefer live `--help`. See
-[public capture provenance](references/candidate-provenance.json) for package
-URLs, hashes, the release commit, and the offline capture procedure.
+Verify: `ppds --version`. These skills describe PPDS **2.0**. The flag tables
+in `references/cli-*.md` were captured from published CLI **1.4.2** and MCP
+**1.2.2** ([provenance](references/candidate-provenance.json)): where they differ
+from the installed `--help`, the help is right.
 
 ## Surface routing (applies to every ppds-* skill)
 
@@ -44,7 +42,7 @@ anything without an MCP tool routes to the CLI.
 
 ## Authentication profiles
 
-Profiles are stored per-machine and shared by CLI, MCP server, and TUI.
+Profiles are stored per machine; the CLI, MCP server and VS Code extension share them.
 All methods and exact flags: [references/cli-auth.md](references/cli-auth.md).
 
 ```bash
@@ -56,6 +54,9 @@ ppds auth create --name ci --applicationId <app-id> --clientSecret <secret> --te
 Also supported: certificate file/store (`--certificateDiskPath` /
 `--certificateThumbprint`), `--managedIdentity`, and workload identity
 federation (`--githubFederated`, `--azureDevOpsFederated`).
+
+**CI jobs** need no profile: set all of `PPDS_CLIENT_ID`, `PPDS_CLIENT_SECRET`,
+`PPDS_TENANT_ID` and `PPDS_ENVIRONMENT_URL`. They win over the active profile.
 
 Manage: `ppds auth list`, `ppds auth select --index <n>` (or `--name <n>`),
 `ppds auth who`, `ppds auth update`, `ppds auth delete`, `ppds auth clear`.
@@ -73,6 +74,7 @@ ppds env who                            # identity + selected environment
 
 Per-call override on most commands: `--environment <url>` and `--profile <name>`.
 Spell them out (short aliases vary). `ppds org ...` is an alias for `ppds env ...`.
+A mistyped option or an empty target is refused with exit code 3; nothing is sent.
 
 ## The safety model — hard rules
 
@@ -84,7 +86,8 @@ These rules are not style; agents must follow them.
    `EnvironmentConfig.Type`: `Production`, `Sandbox`, `Development`, `Test`,
    `Trial`, or `Unknown`. **Treat `Unknown` like
    `Production`: get the user's approval for the exact change. Do not count on
-   PPDS to ask; not every command does.**
+   PPDS to ask; not every command does.** Writes to views, forms and flows
+   refuse such an environment without `--confirm-env <url>`: add it only then.
 
 2. **Multi-environment confirmation.** When a session has touched more than
    one environment, or a command carries an explicit `--environment`
@@ -114,10 +117,11 @@ These rules are not style; agents must follow them.
 - **stdout is data, stderr is status.** Pipe-safe by design. Parse stdout;
   show stderr to humans.
 - Machine-readable: `--output-format Json` on commands that return data, spelled
-  out (`-f` can be `--file`).
+  out (`-f` can be `--file`). It changes only the output: the command still
+  writes its files and still asks before it deletes.
 - Quiet/verbose: `-q` warnings+errors only; `-v` debug; `--debug` trace.
 - Non-zero exits carry a structured JSON error envelope on stderr with an
-  `error.code` like `Connection.Throttled`. Exit codes 0–11 and per-code
+  `error.code` like `Connection.Throttled`. Exit codes 0–12 and per-code
   agent actions: [references/error-codes.md](references/error-codes.md).
 
 ## Common mistakes (do not invent these)
