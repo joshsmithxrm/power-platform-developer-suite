@@ -6,6 +6,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
+using PPDS.Query.Parsing;
 
 namespace PPDS.Cli.Services.Data;
 
@@ -322,6 +323,12 @@ public static class FilterTranspiler
             throw new PpdsException(
                 ErrorCodes.Query.ParseError,
                 $"Failed to parse the filter for '{entityName}': {detail}. The filter must be one SQL condition, with nothing after it.");
+        }
+
+        // The parser can stop before the end without an error; the conditions after that point would be left out (#1955).
+        if (UnreadText.Find(expression, condition.ScriptTokenStream) is { } unread)
+        {
+            throw new PpdsException(ErrorCodes.Query.ParseError, $"Failed to parse the filter for '{entityName}'. {unread.Message}");
         }
 
         // The parser drops comments, so text inside one would be ignored without a word.
