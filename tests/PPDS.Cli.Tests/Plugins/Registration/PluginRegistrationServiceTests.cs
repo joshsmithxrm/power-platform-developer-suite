@@ -2177,6 +2177,22 @@ public class PluginRegistrationServiceTests
         _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // The older row with a dotless i was chosen, and the image refused, although the step has the right row too.
+    [Fact]
+    public async Task UpsertImageAsync_PrefersTheSameNameToAnOlderOneThatOnlyDataverseTreatsAsEqual()
+    {
+        var sameId = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(
+        [
+            StoredImage(Guid.NewGuid(), "p\u0131c", new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc)),
+            StoredImage(sameId, "PIC", new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+        ]);
+
+        Assert.Equal(sameId, await _sut.UpsertImageAsync(Guid.NewGuid(), new PluginImageConfig { Name = "pic", ImageType = "PreImage" }, "Update"));
+
+        _mockPooledClient.Verify(s => s.UpdateAsync(It.Is<Entity>(e => e.Id == sameId), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Theory]
     [InlineData("pr\u00e9image")]
     [InlineData("PreImage ")]
