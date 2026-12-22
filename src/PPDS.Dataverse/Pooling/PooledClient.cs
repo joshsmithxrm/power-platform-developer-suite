@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Xrm.Sdk;
@@ -163,6 +165,11 @@ namespace PPDS.Dataverse.Pooling
         /// <inheritdoc />
         public Task<string?> GetRawWebApiAsync(string queryString, CancellationToken ct)
             => _client.GetRawWebApiAsync(queryString, ct);
+
+        /// <inheritdoc />
+        public Task<string> SendWebApiAsync(HttpMethod method, string path, string? body,
+            IReadOnlyDictionary<string, string>? headers, CancellationToken ct)
+            => _throttleDetector.ExecuteAsync(() => _client.SendWebApiAsync(method, path, body, headers, ct));
 
         /// <summary>
         /// Updates the last used timestamp.
