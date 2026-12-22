@@ -77,21 +77,21 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
     }
 
     [Fact]
-    public async Task Rpc_UpdateColumnAndUpdateTable_ReportTheConfirmationThatDidNotRun()
+    public async Task Rpc_CreateColumnAndCreateTable_ReportTheConfirmationThatDidNotRun()
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict);
-        service.Setup(s => s.UpdateColumnAsync(It.IsAny<UpdateColumnRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
+        service.Setup(s => s.CreateColumnAsync(It.IsAny<CreateColumnRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(ConfirmationNotRun);
-        service.Setup(s => s.UpdateTableAsync(It.IsAny<UpdateTableRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
+        service.Setup(s => s.CreateTableAsync(It.IsAny<CreateTableRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(ConfirmationNotRun);
         using var rpc = await RpcFixture.CreateAsync(service.Object);
 
-        var column = (await ((Func<Task>)(() => rpc.Handler.MetadataUpdateColumnAsync("Sol", "new_table", "statuscode", displayName: "Renamed")))
+        var column = (await ((Func<Task>)(() => rpc.Handler.MetadataCreateColumnAsync("Sol", "new_table", "new_column", "Column", "", "String")))
             .Should().ThrowAsync<RpcException>()).Which;
         column.StructuredErrorCode.Should().Be(MetadataErrorCodes.WriteNotConfirmed);
         column.Message.Should().Contain("the operation was cancelled before the confirmation read was sent");
 
-        var table = (await ((Func<Task>)(() => rpc.Handler.MetadataUpdateTableAsync("Sol", "new_table", displayName: "Renamed")))
+        var table = (await ((Func<Task>)(() => rpc.Handler.MetadataCreateTableAsync("Sol", "new_table", "Table", "Tables", "", "UserOwned")))
             .Should().ThrowAsync<RpcException>()).Which;
         table.StructuredErrorCode.Should().Be(MetadataErrorCodes.WriteNotConfirmed);
         table.Message.Should().Contain("Table 'new_table' was updated.");
