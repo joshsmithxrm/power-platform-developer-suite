@@ -3,6 +3,10 @@ namespace PPDS.Dataverse.Configuration
     /// <summary>
     /// Authentication type for Dataverse connections.
     /// </summary>
+    /// <remarks>
+    /// For any other way to sign in, such as a managed identity, create a <c>ServiceClient</c> with your own token
+    /// and give it to the pool in a <see cref="PPDS.Dataverse.Pooling.ServiceClientSource"/>.
+    /// </remarks>
     public enum DataverseAuthType
     {
         /// <summary>
@@ -21,13 +25,6 @@ namespace PPDS.Dataverse.Configuration
         /// OAuth interactive authentication.
         /// For development and user-context scenarios.
         /// </summary>
-        OAuth,
-
-        /// <summary>
-        /// Azure Managed Identity authentication.
-        /// For Azure-hosted workloads (VMs, App Service, AKS, etc.).
-        /// No credentials needed - identity is provided by Azure.
-        /// </summary>
-        ManagedIdentity
+        OAuth
     }
 }

@@ -507,6 +507,7 @@ Version 1.5.0 was prepared but never released, so these changes are new in 2.0.0
 
 - **Breaking:** the parts of the SQL engine: everything in `PPDS.Dataverse.Query.Planning`, `PPDS.Dataverse.Query.Execution.Functions` and `PPDS.Dataverse.Sql.Transpilation`, and `PlanExecutor`, `VariableScope`, `CompiledExpression`, `DmlValueCoercer`, `TdsCompatibilityChecker`, `IMetadataQueryExecutor` and `MetadataQueryExecutor`. Dataverse runs SQL itself (#2301). Use `TdsQueryExecutor` for a SELECT, `QueryExecutor` for FetchXML and `BulkOperationExecutor` to write.
 - **Breaking:** `ISourceTokenizer`, `SourceToken` and `SourceTokenType`, which coloured SQL in the retired terminal UI (#2301).
+- **Breaking:** `DataverseAuthType.ManagedIdentity`, which never worked: the Dataverse client has no such sign-in, so a connection with it failed with "AuthType is invalid" (#2500). To use a managed identity, create a `ServiceClient` with your own token and give it to the pool in a `ServiceClientSource`; the [authentication guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/authentication#sign-in-from-c) has an example. The managed identity profiles of the CLI and the MCP server are not affected.
 - **Breaking:** the `QueryErrorCode` values that only the engine used: `ParseError`, `AggregateLimitExceeded`, `PlanTimeout`, `TypeMismatch`, `MemoryLimitExceeded`, `DmlBlocked`, `DmlRowCapExceeded` and `SubqueryMultipleRows`. `TdsQueryExecutor` refuses text that starts with a statement that writes, before it asks for a token; Dataverse refuses the rest.
 
 #### Fixed
