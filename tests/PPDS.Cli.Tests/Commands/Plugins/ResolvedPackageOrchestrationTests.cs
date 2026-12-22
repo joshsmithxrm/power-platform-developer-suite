@@ -46,6 +46,7 @@ public sealed class ResolvedPackageOrchestrationTests
             var solutionId = Guid.NewGuid();
             var publisherId = Guid.NewGuid();
             var service = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+            service.Setup(s => s.RequireUnmanagedSolutionAsync("FixtureSolution", CancellationToken.None)).Returns(Task.CompletedTask);
             var writes = new List<string>();
             foreach (var item in new[] { (firstPath, "Thing", "FirstAssembly"), (secondPath, "ppds_Thing", "SecondAssembly") })
             {
@@ -199,6 +200,7 @@ public sealed class ResolvedPackageOrchestrationTests
             var resolution = PluginPackageResolutionTestFactory.Create("CapabilityPackage", packageId,
                 "ppds_CapabilityPackage", "ppds_CapabilityPackage", bytes);
             var service = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+            service.Setup(s => s.RequireUnmanagedSolutionAsync("FixtureSolution", CancellationToken.None)).Returns(Task.CompletedTask);
             service.Setup(s => s.ResolvePackageAsync(It.Is<byte[]>(b => b.SequenceEqual(bytes)), "FixtureSolution", null,
                     CancellationToken.None, null)).ReturnsAsync(resolution);
             service.Setup(s => s.GetAssemblyIdForPackageAsync(packageId, "CapabilityAssembly", CancellationToken.None))

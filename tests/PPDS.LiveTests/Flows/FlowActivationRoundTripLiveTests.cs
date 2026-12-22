@@ -63,8 +63,7 @@ public sealed class FlowActivationRoundTripLiveTests(ITestOutputHelper output)
         var ct = timeout.Token;
         using var store = new ProfileStore();
         using var credentials = new NativeCredentialStore();
-        await using var pools = new McpConnectionPoolManager(profileStore: store);
-        using var context = new McpToolContext(pools, store, credentials, new() { Profile = profile, Environment = url });
+        using var context = new McpToolContext(store, credentials, new() { Profile = profile, Environment = url });
         await context.InitializeAsync(ct);
         await using var provider = await context.CreateServiceProviderAsync(ct);
         await provider.GetRequiredService<IEnvironmentConfirmationService>().EnsureConfirmedAsync("provision isolated flow activation fixtures", url, ct);

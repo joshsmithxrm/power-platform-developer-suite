@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.ServiceModel;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
@@ -59,6 +60,8 @@ internal sealed class FakeFetchXmlDataverse
             .ReturnsAsync((QueryBase q, CancellationToken _) => Answer(q));
         client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>()))
             .ReturnsAsync((QueryBase q) => Answer(q));
+        client.Setup(c => c.RetrieveAsync(_entity, It.IsAny<Guid>(), It.IsAny<ColumnSet>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Guid id, ColumnSet columns, CancellationToken _) => Retrieve(id, columns));
 
         var pool = new Mock<IDataverseConnectionPool>();
         pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -68,6 +71,31 @@ internal sealed class FakeFetchXmlDataverse
                 return client.Object;
             });
         return pool.Object;
+    }
+
+    /// <summary>The ids of the records read one at a time, in order.</summary>
+    public List<Guid> Retrieved { get; } = new();
+
+    /// <summary>When set, reading a single record fails with it.</summary>
+    public Exception? RetrieveFailure { get; set; }
+
+    // Like Dataverse: only the columns asked for, a column without a value left out, and a fault for an unknown record.
+    private Entity Retrieve(Guid id, ColumnSet columns)
+    {
+        if (RetrieveFailure != null) throw RetrieveFailure;
+        Retrieved.Add(id);
+        var row = _rows.FirstOrDefault(r => r.Id == id);
+        if (row.Values == null)
+        {
+            var fault = new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217), Message = "Does Not Exist" };
+            throw new FaultException<OrganizationServiceFault>(fault, new FaultReason(fault.Message));
+        }
+
+        var entity = new Entity(_entity, id);
+        foreach (var column in columns.Columns)
+            if (row.Values.TryGetValue(column, out var value) && value != null)
+                entity[column] = value;
+        return entity;
     }
 
     /// <summary>The conditions of the last FetchXML sent, as "attribute operator value[,value]" strings.</summary>

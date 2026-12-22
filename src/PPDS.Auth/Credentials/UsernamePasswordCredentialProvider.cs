@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Azure.Core;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Client.Extensions.Msal;
 using Microsoft.PowerPlatform.Dataverse.Client;
@@ -101,8 +103,13 @@ public sealed class UsernamePasswordCredentialProvider : ICredentialProvider
 
     private async Task<string> GetTokenAsync(string environmentUrl, CancellationToken cancellationToken)
     {
-        var scopes = new[] { $"{environmentUrl}/.default" };
+        _cachedResult = await SignInAsync([$"{environmentUrl}/.default"], cancellationToken).ConfigureAwait(false);
+        _cachedResultUrl = environmentUrl;
+        return _cachedResult.AccessToken;
+    }
 
+    private async Task<AuthenticationResult> SignInAsync(string[] scopes, CancellationToken cancellationToken)
+    {
         try
         {
             // ROPC flow is deprecated but still functional. PPDS intentionally supports
@@ -110,12 +117,11 @@ public sealed class UsernamePasswordCredentialProvider : ICredentialProvider
             // Revisit if Microsoft announces removal: https://aka.ms/msal-ropc-migration
 #pragma warning disable CS0618 // AcquireTokenByUsernamePassword is obsolete
             // CodeQL [cs/call-to-obsolete-method] ROPC is the only auth flow for non-interactive username/password scenarios
-            _cachedResult = await _msalClient!
+            return await _msalClient!
                 .AcquireTokenByUsernamePassword(scopes, _username, _password)
                 .ExecuteAsync(cancellationToken)
                 .ConfigureAwait(false);
 #pragma warning restore CS0618
-            _cachedResultUrl = environmentUrl;
         }
         catch (MsalUiRequiredException ex)
         {
@@ -127,8 +133,32 @@ public sealed class UsernamePasswordCredentialProvider : ICredentialProvider
             throw new AuthenticationException(
                 $"Authentication failed: {SensitiveValueRedactor.Redact(ex.Message)}", ex);
         }
+    }
 
-        return _cachedResult.AccessToken;
+    /// <summary>The user's sign-in as a credential, for callers that need a token for another resource.</summary>
+    internal TokenCredential Credential => new PasswordCredential(async (scopes, cancellationToken) =>
+    {
+        await EnsureMsalClientInitializedAsync().ConfigureAwait(false);
+        var result = await SignInAsync(scopes, cancellationToken).ConfigureAwait(false);
+        return new AccessToken(result.AccessToken, result.ExpiresOn);
+    });
+
+    /// <summary>Signs in again only when the token for the requested scopes has less than five minutes left.</summary>
+    internal sealed class PasswordCredential(Func<string[], CancellationToken, Task<AccessToken>> signIn) : TokenCredential
+    {
+        private readonly ConcurrentDictionary<string, AccessToken> _tokens = new(StringComparer.OrdinalIgnoreCase);
+
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("Use GetTokenAsync.");
+
+        public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        {
+            var key = string.Join(' ', requestContext.Scopes);
+            if (_tokens.TryGetValue(key, out var token) && token.ExpiresOn > DateTimeOffset.UtcNow.AddMinutes(5))
+                return token;
+
+            return _tokens[key] = await signIn(requestContext.Scopes, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private async Task EnsureMsalClientInitializedAsync()

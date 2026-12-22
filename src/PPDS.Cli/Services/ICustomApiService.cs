@@ -94,6 +94,15 @@ public interface ICustomApiService
         string? pluginTypeName,
         string? assemblyName,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Adds a Custom API, its request parameters and its response properties to an unmanaged solution. What is
+    /// already in the solution stays there.
+    /// </summary>
+    /// <param name="id">The Custom API ID.</param>
+    /// <param name="solutionName">The solution unique name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task AddToSolutionAsync(Guid id, string solutionName, CancellationToken cancellationToken = default);
 }
 
 /// <summary>

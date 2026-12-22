@@ -12,7 +12,6 @@ using PPDS.Cli.Services.Data;
 using PPDS.Cli.Services.DeploymentSettings;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.EnvironmentVariables;
-using PPDS.Cli.Services.Export;
 using PPDS.Cli.Services.Flows;
 using PPDS.Cli.Services.History;
 using PPDS.Cli.Services.ImportJobs;
@@ -73,7 +72,6 @@ public static class ServiceRegistration
 
         // Profile management services
         services.AddTransient<IProfileService, ProfileService>();
-        services.AddTransient<IEnvironmentService, EnvironmentService>();
 
         services.AddTransient<ISqlQueryService, SqlQueryService>();
 
@@ -85,13 +83,11 @@ public static class ServiceRegistration
                 connectionInfo.Profile,
                 connectionInfo.EnvironmentUrl,
                 sp.GetRequiredService<ISecureCredentialStore>(),
-                sp.GetService<ILogger<TdsQueryExecutor>>());
+                sp.GetService<ILogger<TdsQueryExecutor>>(),
+                connectionInfo.ClientSecret);
         });
 
         services.AddSingleton<IQueryHistoryService, QueryHistoryService>();
-
-        // Export services
-        services.AddTransient<IExportService, ExportService>();
 
         // Schema comparison — pure, stateless service (no Dataverse dependencies).
         services.AddSingleton<ISchemaComparisonService, SchemaComparisonService>();
@@ -169,7 +165,7 @@ public static class ServiceRegistration
             // DI factory delegates are synchronous; this reads the local credential store, not the network.
 #pragma warning disable PPDS012 // Sync-over-async: DI factory cannot be async
             IPowerPlatformTokenProvider tokenProvider =
-                PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore).GetAwaiter().GetResult();
+                PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore, connectionInfo.ClientSecret).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
 
             return new ConnectionService(
@@ -191,7 +187,7 @@ public static class ServiceRegistration
             // DI factory delegates are synchronous; this reads the local credential store, not the network.
 #pragma warning disable PPDS012 // Sync-over-async: DI factory cannot be async
             IPowerPlatformTokenProvider tokenProvider =
-                PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore).GetAwaiter().GetResult();
+                PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore, connectionInfo.ClientSecret).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
 
             return new RawWebApiService(sp.GetRequiredService<IShakedownGuard>(), tokenProvider, new HttpClient(), logger);

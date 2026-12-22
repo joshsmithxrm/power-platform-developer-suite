@@ -102,7 +102,7 @@ public sealed class MetadataColumnTextRefusalTests
                 ActiveProfileIndex = 1,
                 Profiles = [new AuthProfile { Index = 1, Name = "fixture", Environment = new() { Url = "https://fixture.example.test" } }]
             });
-            Context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
+            Context = new McpToolContext(_store,
                 new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (_, _, _, _) => new ServiceCollection()
