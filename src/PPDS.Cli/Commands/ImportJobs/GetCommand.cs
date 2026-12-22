@@ -86,34 +86,7 @@ public static class GetCommand
 
             var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(connectionInfo.EnvironmentUrl, importJobId);
 
-            if (globalOptions.IsJsonMode)
-            {
-                var output = new ImportJobDetailOutput
-                {
-                    Id = job.Id,
-                    Name = job.Name,
-                    SolutionName = job.SolutionName,
-                    SolutionId = job.SolutionId,
-                    Progress = job.Progress,
-                    IsComplete = job.IsComplete,
-                    StartedOn = job.StartedOn,
-                    CompletedOn = job.CompletedOn,
-                    CreatedOn = job.CreatedOn,
-                    MakerUrl = makerUrl
-                };
-                writer.WriteSuccess(output);
-            }
-            else
-            {
-                Console.Error.WriteLine($"Import Job: {job.Id}");
-                Console.Error.WriteLine($"  Name:         {job.Name ?? "-"}");
-                Console.Error.WriteLine($"  Solution:     {job.SolutionName ?? "-"}");
-                Console.Error.WriteLine($"  Progress:     {job.Progress:F0}%");
-                Console.Error.WriteLine($"  Status:       {(job.IsComplete ? "Complete" : "In Progress")}");
-                Console.Error.WriteLine($"  Started:      {job.StartedOn?.ToString("g") ?? "-"}");
-                Console.Error.WriteLine($"  Completed:    {job.CompletedOn?.ToString("g") ?? "-"}");
-                Console.Error.WriteLine($"  Created:      {job.CreatedOn?.ToString("g") ?? "-"}");
-            }
+            WriteJob(job, makerUrl, globalOptions.IsJsonMode, writer);
 
             return ExitCodes.Success;
         }
@@ -122,6 +95,39 @@ public static class GetCommand
             var error = ExceptionMapper.Map(ex, context: $"getting import job '{importJobId}'", debug: globalOptions.Debug);
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
+        }
+    }
+
+    internal static void WriteJob(ImportJobInfo job, string makerUrl, bool json, IOutputWriter writer)
+    {
+        if (json)
+        {
+            var output = new ImportJobDetailOutput
+            {
+                Id = job.Id,
+                Name = job.Name,
+                SolutionName = job.SolutionName,
+                SolutionId = job.SolutionId,
+                Progress = job.Progress,
+                IsComplete = job.IsComplete,
+                Status = job.Status,
+                StartedOn = job.StartedOn,
+                CompletedOn = job.CompletedOn,
+                CreatedOn = job.CreatedOn,
+                MakerUrl = makerUrl
+            };
+            writer.WriteSuccess(output);
+        }
+        else
+        {
+            Console.Error.WriteLine($"Import Job: {job.Id}");
+            Console.Error.WriteLine($"  Name:         {job.Name ?? "-"}");
+            Console.Error.WriteLine($"  Solution:     {job.SolutionName ?? "-"}");
+            Console.Error.WriteLine($"  Progress:     {job.Progress:F0}%");
+            Console.Error.WriteLine($"  Status:       {job.Status}");
+            Console.Error.WriteLine($"  Started:      {job.StartedOn?.ToString("g") ?? "-"}");
+            Console.Error.WriteLine($"  Completed:    {job.CompletedOn?.ToString("g") ?? "-"}");
+            Console.Error.WriteLine($"  Created:      {job.CreatedOn?.ToString("g") ?? "-"}");
         }
     }
 
@@ -146,6 +152,10 @@ public static class GetCommand
 
         [JsonPropertyName("isComplete")]
         public bool IsComplete { get; set; }
+
+        /// <summary>Succeeded, Failed or In Progress. A failed import is complete too.</summary>
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
 
         [JsonPropertyName("startedOn")]
         public DateTime? StartedOn { get; set; }

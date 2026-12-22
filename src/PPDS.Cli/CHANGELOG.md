@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `import-jobs get` and `import-jobs list` say whether an import succeeded or failed. A failed import read "Complete". The JSON has a new `status`: `Succeeded`, `Failed` or `In Progress` (#2244).
 - `query sql`, `api request` and the `connections` commands accept a profile that signs in with a certificate. They refused it, although the same profile could connect (#2350).
 - `auth who` and `env who` take `--profile`. They always reported on the active profile (#2352).
 - **Breaking: `data import` and `data copy` refuse data with a number that the target would round.** Before, Dataverse rounded decimal, floating point and currency values and the import reported success: 31.25 became 31 for a currency without decimal places, and 1.23456 became 1.235 in a decimal column with three. Nothing is written, and the message names the table, column and record. Round the numbers in the source, raise the precision in the target, or do what the message says about the record's currency, such as including `transactioncurrencyid` in the export (#2330).
