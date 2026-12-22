@@ -32,13 +32,13 @@ export class SolutionsPanel extends WebviewPanelBase<SolutionsPanelWebviewToHost
         return SolutionsPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string): SolutionsPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): SolutionsPanel {
         if (SolutionsPanel.instances.length >= SolutionsPanel.MAX_PANELS) {
             const oldest = SolutionsPanel.instances[0];
             oldest.panel?.reveal();
             return oldest;
         }
-        const panel = new SolutionsPanel(extensionUri, daemon, envUrl, envDisplayName);
+        const panel = new SolutionsPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;
     }
 
@@ -47,6 +47,7 @@ export class SolutionsPanel extends WebviewPanelBase<SolutionsPanelWebviewToHost
         private readonly daemon: DaemonClient,
         initialEnvUrl?: string,
         initialEnvDisplayName?: string,
+        initialProfileName?: string,
     ) {
         super();
 
@@ -54,6 +55,7 @@ export class SolutionsPanel extends WebviewPanelBase<SolutionsPanelWebviewToHost
             this.environmentUrl = initialEnvUrl;
             this.environmentDisplayName = initialEnvDisplayName ?? initialEnvUrl;
         }
+        this.presetProfile(initialProfileName);
 
         this.panelId = SolutionsPanel.nextId++;
         SolutionsPanel.instances.push(this);

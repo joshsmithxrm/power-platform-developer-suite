@@ -63,6 +63,7 @@ export async function announceSave(
     parsed: ParsedWebResourceUri,
     envUrl: string,
     outcome: VerificationOutcome,
+    profileName?: string,
 ): Promise<void> {
     try {
         if (outcome === 'unverified') {
@@ -84,7 +85,7 @@ export async function announceSave(
         if (action !== 'Publish') return;
 
         try {
-            await daemon.webResourcesPublish([parsed.webResourceId], envUrl);
+            await daemon.webResourcesPublish([parsed.webResourceId], envUrl, profileName);
         } catch (error) {
             void vscode.window.showErrorMessage(
                 `Saved "${parsed.filename}", but publishing failed: ${describeError(error)}`,

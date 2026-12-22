@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import { RpcTimeoutError, withRpcTimeout } from '../daemonClient.js';
 import type { ProfileInfo } from '../types.js';
+import { profileSelector } from '../utils/profileSelector.js';
 
 type ProfileTreeElement = ProfileTreeItem | EnvironmentTreeItem | ManualUrlTreeItem | ErrorTreeItem;
 
@@ -53,6 +54,11 @@ export class EnvironmentTreeItem extends vscode.TreeItem {
         public readonly envEnvironmentId: string | null,
         public readonly isActive: boolean,
         public readonly source: string,
+        /**
+         * The profile this node is listed under, as the daemon resolves it (`profileSelector`).
+         * Panels opened from the node use this profile, not whichever profile is active (#1727).
+         */
+        public readonly profileName?: string,
     ) {
         super(envDisplayName, vscode.TreeItemCollapsibleState.None);
 
@@ -111,6 +117,19 @@ function buildTooltip(profile: ProfileInfo): string {
         lines.push('Status: Active');
     }
     return lines.join('\n');
+}
+
+/** The node for a profile's saved environment, owned by that profile, or undefined when it has none. */
+function savedEnvironmentItem(profile: ProfileInfo, owner: string): EnvironmentTreeItem | undefined {
+    if (!profile.environment) return undefined;
+    return new EnvironmentTreeItem(
+        profile.environment.url,
+        profile.environment.displayName,
+        profile.environment.environmentId ?? null,
+        true,
+        'saved',
+        owner,
+    );
 }
 
 export function getProfileId(profile: ProfileInfo): string {
@@ -226,6 +245,7 @@ export class ProfileTreeDataProvider
     private async getEnvironments(profile: ProfileInfo): Promise<ProfileTreeElement[]> {
         const items: ProfileTreeElement[] = [];
         const savedUrl = profile.environment?.url?.replace(/\/+$/, '').toLowerCase();
+        const owner = profileSelector(profile);
 
         // For the active profile, env/list returns discovered + configured (merged by daemon).
         // For non-active profiles, we can only show the saved environment.
@@ -245,47 +265,29 @@ export class ProfileTreeDataProvider
                         env.environmentId,
                         isDefault,
                         env.source,
+                        owner,
                     ));
                 }
 
                 // If the saved env wasn't in the list (shouldn't happen but defensive), add it
-                if (savedUrl && !items.some(i => i instanceof EnvironmentTreeItem && i.isActive)) {
-                    items.unshift(new EnvironmentTreeItem(
-                        profile.environment!.url,
-                        profile.environment!.displayName,
-                        profile.environment!.environmentId ?? null,
-                        true,
-                        'saved',
-                    ));
+                const saved = savedEnvironmentItem(profile, owner);
+                if (saved && !items.some(i => i instanceof EnvironmentTreeItem && i.isActive)) {
+                    items.unshift(saved);
                 }
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
                 this.log.warn(`Failed to list environments: ${msg}`);
 
                 // Fallback: show saved environment only
-                if (profile.environment) {
-                    items.push(new EnvironmentTreeItem(
-                        profile.environment.url,
-                        profile.environment.displayName,
-                        profile.environment.environmentId ?? null,
-                        true,
-                        'saved',
-                    ));
-                }
+                const saved = savedEnvironmentItem(profile, owner);
+                if (saved) items.push(saved);
             }
 
             items.push(new ManualUrlTreeItem());
         } else {
             // Non-active profile: show saved environment only
-            if (profile.environment) {
-                items.push(new EnvironmentTreeItem(
-                    profile.environment.url,
-                    profile.environment.displayName,
-                    profile.environment.environmentId ?? null,
-                    true,
-                    'saved',
-                ));
-            }
+            const saved = savedEnvironmentItem(profile, owner);
+            if (saved) items.push(saved);
             items.push(new ManualUrlTreeItem());
         }
 
