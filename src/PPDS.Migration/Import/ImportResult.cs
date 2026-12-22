@@ -67,6 +67,9 @@ namespace PPDS.Migration.Import
         /// </summary>
         public int RelationshipsFailed { get; set; }
 
+        /// <summary>All withheld links, including expected skips for filtered sources and skipped source tables.</summary>
+        public int RelationshipsSkipped { get; set; }
+
         /// <summary>
         /// Gets or sets the import duration.
         /// </summary>
@@ -134,6 +137,29 @@ namespace PPDS.Migration.Import
     /// </summary>
     public class EntityImportResult
     {
+        /// <summary>Rows excluded by table mode or a record filter, never counted as attempts.</summary>
+        public int SkippedCount { get; set; }
+
+        /// <summary>An explicit per-table skip, even when the source contains no rows.</summary>
+        public bool TableSkipped { get; set; }
+
+        /// <summary>
+        /// Later writes were withheld for at least one row, because its first write is uncertain or because only the
+        /// number of rows that never ran is known, not which ones.
+        /// </summary>
+        public bool LaterPhasesSkipped { get; set; }
+
+        /// <summary>
+        /// At least one row may or may not have been written. Rows that were rejected or never ran do not set this.
+        /// </summary>
+        public bool OutcomeUncertain
+        {
+            get => _outcomeUncertain || UnconfirmedCount > 0;
+            set => _outcomeUncertain = value;
+        }
+
+        private bool _outcomeUncertain;
+
         /// <summary>
         /// Gets or sets the entity logical name.
         /// </summary>
@@ -149,7 +175,8 @@ namespace PPDS.Migration.Import
         /// </summary>
         public int RecordCount { get; set; }
 
-        // After input filtering, before dispatch. Only used for known abandoned work on a strict stop.
+        internal List<MigrationError> RejectedBeforeWrite { get; } = new();
+
         internal int PlannedWrites { get; set; }
 
         /// <summary>
@@ -166,7 +193,9 @@ namespace PPDS.Migration.Import
         public int NotAttemptedCount { get; set; }
 
         /// <summary>Submitted entity writes awaiting target verification.</summary>
-        public int UnconfirmedCount => Errors.Count(error => error.IsUnconfirmed);
+        public int UnconfirmedCount => UnansweredCount + Errors.Count(error => error.IsUnconfirmed);
+
+        internal int UnansweredCount { get; set; }
 
         /// <summary>
         /// Gets or sets the number of records created (for upsert operations).

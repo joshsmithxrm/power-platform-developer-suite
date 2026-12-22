@@ -42,6 +42,21 @@ public static class CascadeActionRules
             ? values
             : throw new ArgumentOutOfRangeException(nameof(action), action, "Not a cascade action.");
 
+    // The tables whose rows can be merged ("Merge table rows using the Web API").
+    private static readonly HashSet<string> MergeableTables = new(StringComparer.OrdinalIgnoreCase) { "account", "contact", "lead", "incident" };
+
+    /// <summary>
+    /// Gets the value a new relationship gets for <paramref name="action"/> when none is given: RemoveLink for Delete,
+    /// Cascade for Merge when rows of the referenced table can be merged, and NoCascade otherwise.
+    /// </summary>
+    /// <param name="action">One of <see cref="Actions"/>.</param>
+    /// <param name="referencedTable">The logical name of the referenced (parent) table.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="action"/> is not one of <see cref="Actions"/>.</exception>
+    public static CascadeBehavior DefaultFor(string action, string referencedTable)
+        => !ValidFor(action).Contains(CascadeBehavior.NoCascade) ? CascadeBehavior.RemoveLink
+            : action == "Merge" && MergeableTables.Contains(referencedTable) ? CascadeBehavior.Cascade
+            : CascadeBehavior.NoCascade;
+
     /// <summary>Gets whether <paramref name="value"/> is documented as valid for <paramref name="action"/>.</summary>
     /// <param name="action">One of <see cref="Actions"/>.</param>
     /// <param name="value">The cascade behaviour.</param>

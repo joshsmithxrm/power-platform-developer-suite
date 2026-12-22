@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
@@ -181,6 +182,11 @@ public sealed class SqlQueryService : ISqlQueryService
         SqlQueryRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (await TryExecuteNativeAsync(request, cancellationToken).ConfigureAwait(false) is { } native)
+        {
+            return native;
+        }
+
         var (fragment, planResult, safetyResult, executionOptions, hints) =
             await PrepareExecutionAsync(request, cancellationToken).ConfigureAwait(false);
 
@@ -219,24 +225,7 @@ public sealed class SqlQueryService : ISqlQueryService
             executionOptions: executionOptions,
             metadataProvider: _metadataProvider);
 
-        QueryResult result;
-        try
-        {
-            result = await _planExecutor.ExecuteAsync(planResult, context, cancellationToken);
-        }
-        catch (Exception ex) when (
-            request.UseTdsEndpoint
-            && ContainsTdsScanNode(planResult.RootNode)
-            && ex is not OperationCanceledException
-            && ex is not PpdsException)
-        {
-            throw new PpdsException(
-                ErrorCodes.Query.TdsConnectionFailed,
-                $"TDS Endpoint connection failed: {ex.Message}. The TDS Endpoint may be disabled " +
-                "on this environment. Disable TDS mode to query via Dataverse, or ask your Power " +
-                "Platform admin to enable the TDS Endpoint.",
-                ex);
-        }
+        var result = await _planExecutor.ExecuteAsync(planResult, context, cancellationToken);
 
         // Expand lookup, optionset, and boolean columns to include *name variants.
         // Virtual column expansion stays in the service layer because it depends on
@@ -325,6 +314,34 @@ public sealed class SqlQueryService : ISqlQueryService
     {
         if (chunkSize <= 0) chunkSize = 100;
 
+        if (await TryExecuteNativeAsync(request, cancellationToken).ConfigureAwait(false) is { } native)
+        {
+            var rows = native.Result.Records;
+            var sent = 0;
+            do
+            {
+                var chunk = rows.Skip(sent).Take(chunkSize).ToList();
+                var first = sent == 0;
+                sent += chunk.Count;
+                var complete = sent >= rows.Count;
+
+                yield return new SqlQueryStreamChunk
+                {
+                    Rows = chunk,
+                    Columns = first ? native.Result.Columns : null,
+                    EntityLogicalName = first ? native.Result.EntityLogicalName : null,
+                    TotalRowsSoFar = sent,
+                    IsComplete = complete,
+                    DataSources = complete ? native.DataSources : null,
+                    AppliedHints = complete ? native.AppliedHints : null,
+                    ExecutionMode = complete ? native.ExecutionMode : null,
+                    ResultKind = complete ? SqlQueryResultKind.Rows : null
+                };
+            } while (sent < rows.Count);
+
+            yield break;
+        }
+
         var (fragment, planResult, safetyResult, executionOptions, hints) =
             await PrepareExecutionAsync(request, cancellationToken).ConfigureAwait(false);
 
@@ -372,9 +389,6 @@ public sealed class SqlQueryService : ISqlQueryService
         var isFirstChunk = true;
         var streamIsAggregate = HasAggregatesInFragment(fragment);
 
-        // Wrap streaming enumeration in TDS connection failure catch.
-        // Cannot use try/catch around yield return, so we use a helper that
-        // catches during MoveNextAsync and rethrows as PpdsException.
         var streamEnumerator = _planExecutor
             .ExecuteStreamingAsync(planResult, context, cancellationToken)
             .GetAsyncEnumerator(cancellationToken);
@@ -383,26 +397,9 @@ public sealed class SqlQueryService : ISqlQueryService
         {
             while (true)
             {
-                QueryRow row;
-                try
-                {
-                    if (!await streamEnumerator.MoveNextAsync().ConfigureAwait(false))
-                        break;
-                    row = streamEnumerator.Current;
-                }
-                catch (Exception ex) when (
-                    request.UseTdsEndpoint
-                    && ContainsTdsScanNode(planResult.RootNode)
-                    && ex is not OperationCanceledException
-                    && ex is not PpdsException)
-                {
-                    throw new PpdsException(
-                        ErrorCodes.Query.TdsConnectionFailed,
-                        $"TDS Endpoint connection failed: {ex.Message}. The TDS Endpoint may be disabled " +
-                        "on this environment. Disable TDS mode to query via Dataverse, or ask your Power " +
-                        "Platform admin to enable the TDS Endpoint.",
-                        ex);
-                }
+                if (!await streamEnumerator.MoveNextAsync().ConfigureAwait(false))
+                    break;
+                var row = streamEnumerator.Current;
 
                 // Infer columns from first row
                 if (columns == null)
@@ -466,6 +463,100 @@ public sealed class SqlQueryService : ISqlQueryService
     };
 
     // ═══════════════════════════════════════════════════════════════════
+    //  Native SQL: Dataverse runs the statement as it was typed
+    // ═══════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// Runs the request on the Dataverse SQL (TDS) endpoint when the caller or the text's own USE_TDS hint asks for
+    /// it; returns null when neither does. The statement is not translated, planned or evaluated here, and the
+    /// result holds the columns and rows Dataverse returned.
+    /// </summary>
+    private async Task<SqlQueryResult?> TryExecuteNativeAsync(
+        SqlQueryRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Sql);
+
+        if (!request.UseTdsEndpoint && !await NativeSqlStatement.HasHintAsync(request.Sql).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var statement = await NativeSqlStatement.ReadAsync(request.Sql).ConfigureAwait(false);
+        var hints = QueryHintParser.Parse(statement.Fragment);
+
+        if (request.DmlSafety?.IsDryRun == true)
+        {
+            await NativeSqlStatement.RefuseIfAskedForAsync(useTds: true, request.Sql, "A dry run").ConfigureAwait(false);
+        }
+
+        if (request.PageNumber > 1 || !string.IsNullOrEmpty(request.PagingCookie))
+        {
+            throw new PpdsException(
+                ErrorCodes.Query.TdsIncompatible,
+                "The Dataverse SQL (TDS) endpoint has no result pages. Use ORDER BY with OFFSET and FETCH in the " +
+                "statement to read a later part of the result.");
+        }
+
+        if (_tdsQueryExecutor == null)
+        {
+            throw new PpdsException(
+                ErrorCodes.Query.TdsConnectionFailed,
+                "The Dataverse SQL (TDS) endpoint is not available for this connection. FetchXML queries still work.");
+        }
+
+        var defaultGivesWay = request.TopIsDefault && statement.LimitsItsRows;
+        var maxRows = hints.MaxResultRows ?? (defaultGivesWay ? null : request.TopOverride);
+
+        // One row more than the limit, so that a cut result can be told from a complete one.
+        var sql = maxRows is >= 0 and < int.MaxValue ? statement.WithServerRowLimit(maxRows.Value + 1) ?? request.Sql : request.Sql;
+
+        // Only these two hints mean anything here; the others steer PPDS's own planner, so they are not reported.
+        var appliedHints = new List<string>();
+        if (hints.UseTdsEndpoint == true) appliedHints.Add("USE_TDS");
+        if (hints.MaxResultRows.HasValue) appliedHints.Add("MAX_ROWS");
+
+        QueryResult result;
+        try
+        {
+            result = await _tdsQueryExecutor.ExecuteSqlAsync(sql, maxRows, cancellationToken).ConfigureAwait(false);
+        }
+        catch (QueryExecutionException ex)
+        {
+            throw new PpdsException(ex.ErrorCode, ex.Message, ex);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException and not AuthenticationException)
+        {
+            throw new PpdsException(
+                ErrorCodes.Query.TdsConnectionFailed,
+                $"TDS Endpoint connection failed: {ex.Message}. FetchXML queries still work.",
+                ex);
+        }
+
+        return new SqlQueryResult
+        {
+            OriginalSql = request.Sql,
+            TranspiledFetchXml = null,
+            Result = request.IncludeCount && !result.MoreRecords ? WithTotalCount(result) : result,
+            DataSources = [new QueryDataSource { Label = "Local" }],
+            AppliedHints = appliedHints.Count > 0 ? appliedHints : null,
+            ExecutionMode = QueryExecutionMode.Tds
+        };
+    }
+
+    private static QueryResult WithTotalCount(QueryResult result) => new()
+    {
+        EntityLogicalName = result.EntityLogicalName,
+        Columns = result.Columns,
+        Records = result.Records,
+        Count = result.Count,
+        TotalCount = result.Count,
+        MoreRecords = false,
+        ExecutionTimeMs = result.ExecutionTimeMs
+    };
+
+    // ═══════════════════════════════════════════════════════════════════
     //  Shared execution pipeline
     // ═══════════════════════════════════════════════════════════════════
 
@@ -493,39 +584,9 @@ public sealed class SqlQueryService : ISqlQueryService
         var hints = QueryHintParser.Parse(fragment);
 
         // Apply plan-level overrides: hints win over caller settings
-        if (hints.UseTdsEndpoint == true)
-        {
-            request = request with { UseTdsEndpoint = true };
-        }
         if (hints.MaxResultRows.HasValue)
         {
             request = request with { TopOverride = hints.MaxResultRows.Value };
-        }
-
-        // TDS compatibility pre-check — fail fast before planning.
-        // When the user explicitly requests TDS, they get TDS or an error,
-        // never a silent substitution to Dataverse.
-        if (request.UseTdsEndpoint)
-        {
-            var querySpec = ExtractQuerySpecification(fragment);
-            var entityName = querySpec != null ? ExtractEntityName(querySpec) : null;
-            var tdsCompatibility = TdsCompatibilityChecker.CheckCompatibility(
-                request.Sql, entityName);
-
-            if (tdsCompatibility != TdsCompatibility.Compatible)
-            {
-                var reason = tdsCompatibility switch
-                {
-                    TdsCompatibility.IncompatibleDml =>
-                        "Cannot execute via TDS: DML statements (DELETE, UPDATE, INSERT) are not supported by the TDS Endpoint. Disable TDS mode to execute this query against Dataverse.",
-                    TdsCompatibility.IncompatibleEntity =>
-                        $"Cannot execute via TDS: The target entity is not available via the TDS Endpoint (elastic/virtual table). Disable TDS mode to query via Dataverse.",
-                    _ =>
-                        "Cannot execute via TDS: This query uses features not supported by the TDS Endpoint. Disable TDS mode to execute via Dataverse."
-                };
-
-                throw new PpdsException(ErrorCodes.Query.TdsIncompatible, reason);
-            }
         }
 
         // DML safety check

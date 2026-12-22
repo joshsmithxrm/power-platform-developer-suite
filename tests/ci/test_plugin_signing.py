@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import zipfile
 
 import pytest
-import yaml
 
 from scripts.ci import verify_nuget_handoff as h
 from scripts.ci import verify_plugin_signing as p
@@ -69,7 +68,7 @@ def service_fixture():
     jobs = [
         {"id": 91, "name": h.JOB_NAME, "started_at": "2026-11-10T01:00:00Z", "completed_at": "2026-11-10T01:01:00Z"},
         {"id": 92, "name": "Sign Plugins assembly", "started_at": "2026-11-10T01:02:00Z", "completed_at": "2026-11-10T01:03:00Z"},
-        {"id": 93, "name": h.PLUGIN_JOB, "started_at": "2026-11-10T01:04:00Z", "completed_at": "2026-11-10T01:05:00Z"},
+        {"id": 93, "name": "Verify signed Plugins package", "started_at": "2026-11-10T01:04:00Z", "completed_at": "2026-11-10T01:05:00Z"},
     ]
     for job in jobs:
         job.update(head_sha=SOURCE, run_id=17, run_attempt=1, status="completed", conclusion="success")
@@ -152,30 +151,6 @@ def test_incomplete_policy_refuses_before_artifact_or_tool(prepared, field):
     assert not calls and not prepared.calls and not (prepared.root / "out").exists()
 
 
-def test_workflow_secret_boundary():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/publish-nuget.yml").read_text())
-    jobs = workflow["jobs"]
-    build = str(jobs["build-package"])
-    assert "secrets." not in build and "PublicSign=false" in build and "DelaySign=true" in build
-    assert "--no-build" in build and "AssemblyOriginatorKeyFile" not in build
-    signer = jobs["sign-plugins"]
-    steps = signer["steps"]
-    secret = [i for i, step in enumerate(steps) if "secrets." in str(step)]
-    assert len(secret) == 1
-    assert next(i for i, step in enumerate(steps) if step.get("run", "").endswith("verify_plugin_signing.py policy")) < secret[0]
-    assert next(i for i, step in enumerate(steps) if "verify_plugin_signing.py admit" in step.get("run", "")) < secret[0]
-    assert all("dotnet " not in str(step) for step in steps)
-    assert "GITHUB_WORKSPACE" in steps[secret[0]]["run"]
-    verify = jobs["verify-signed-plugins"]
-    assert verify["needs"] == ["build-package", "sign-plugins"] and "secrets." not in str(verify)
-    assert "verify_release_inputs.py nuget" in str(verify) and "-D" not in str(jobs["publish"])
-    assert jobs["publish"]["needs"] == ["build-package", "verify-signed-plugins"]
-    condition = jobs["publish"]["if"]
-    assert "always()" in condition and "needs.verify-signed-plugins.result == 'success'" in condition
-    assert "needs.verify-signed-plugins.result == 'skipped'" in condition
-    assert "!startsWith" in str(jobs["publish"]["steps"])  # Failed Plugins cannot select keyless output.
-
-
 def test_admit_checks_actual_bytes_and_source_before_request(prepared):
     out = prepared.root / "admitted"
     p.admit(prepared.directory, out, TAG, SOURCE, "17", "1", "71", "a" * 64, prepared.manifest,
@@ -185,7 +160,7 @@ def test_admit_checks_actual_bytes_and_source_before_request(prepared):
     assert prepared.calls[0][-1] == "-DelaySignedInput"
 
 
-def test_repackage_preserves_other_members(prepared, monkeypatch):
+def test_repackage_preserves_other_members(prepared):
     signed, build, sign = signed_fixture(prepared)
     out, chain_path = prepared.root / "final", prepared.root / "chain.json"
     p.verify_signed(prepared.directory, signed, out, chain_path, TAG, SOURCE, "17", "1", build, sign,
@@ -195,11 +170,7 @@ def test_repackage_preserves_other_members(prepared, monkeypatch):
     assert before.keys() == after.keys() and {key for key in before if before[key] != after[key]} == {p.DLL}
     assert (out / "PPDS.Plugins.3.1.1.snupkg").read_bytes() == (prepared.directory / "PPDS.Plugins.3.1.1.snupkg").read_bytes()
     assert [command[1] for command in prepared.calls if command[0] != "pwsh"] == ["-vf", "-D"]
-    chain = json.loads(chain_path.read_bytes())
-    manifest = h.create(out, TAG, SOURCE, "17", "1", chain=chain)
-    original_policy = h.signing_policy
-    monkeypatch.setattr(h, "signing_policy", lambda ignored: original_policy(prepared.policy_path))
-    assert h.verify(out, TAG, SOURCE, "17", "1", "73", "a" * 64, manifest, fetch=prepared.fetch)["producer_job_id"] == 93
+    assert set(json.loads(chain_path.read_bytes())) >= {"build", "sign", "signed_dll_sha256"}
 
 
 @pytest.mark.parametrize("area", ["input", "signed", "receipt", "extra"])

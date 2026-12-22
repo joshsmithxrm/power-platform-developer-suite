@@ -1,9 +1,8 @@
 """PreToolUse hook: block Edit/Write on any *.snk file.
 
-Strong-name keypairs (.snk) are decoded from CI secrets at publish time and
-must NEVER be tracked in the repo. Regenerating one would change the assembly
-PublicKeyToken and break consumers (PPDS.Plugins is the most visible victim,
-but PPDS.Dataverse and PPDS.Migration are equally affected).
+src/PPDS.Plugins/PPDS.Plugins.snk is committed on purpose and must never be
+replaced. Regenerating it would change the assembly PublicKeyToken and break
+every consumer of PPDS.Plugins, the only strong-named library here.
 
 This hook is a deterministic alternative to the previous CLAUDE.md NEVER rule,
 which only mentioned PPDS.Plugins.snk and could be ignored.
@@ -61,8 +60,8 @@ def main() -> None:
         file=sys.stderr,
     )
     print(
-        "  .snk files are decoded from CI secrets at publish time and must "
-        "never be tracked in the repo.",
+        "  src/PPDS.Plugins/PPDS.Plugins.snk is committed on purpose and must "
+        "never be replaced.",
         file=sys.stderr,
     )
     print(
@@ -71,7 +70,7 @@ def main() -> None:
         file=sys.stderr,
     )
     print(
-        "  See docs/RELEASE.md > Strong-name rotation for the rare valid case.",
+        "  See docs/RELEASE.md > Strong-Name Keys.",
         file=sys.stderr,
     )
     sys.exit(2)
