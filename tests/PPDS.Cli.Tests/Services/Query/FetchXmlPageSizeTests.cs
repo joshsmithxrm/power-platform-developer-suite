@@ -15,6 +15,14 @@ public class FetchXmlPageSizeTests
     public void AQueryWithoutItsOwnLimit_GetsAPageSize(string fetchXml, string expected)
         => Assert.Equal(expected, FetchXmlPageSize.ApplyDefault(fetchXml, 100));
 
+    [Theory]
+    [InlineData("<fetch page='2'><entity name='a' /></fetch>", true)]
+    [InlineData("<fetch count='5' paging-cookie='x'><entity name='a' /></fetch>", true)]
+    [InlineData("<!-- <fetch page='2'> --><fetch count='5'><entity name='a'><attribute name='page' /></entity></fetch>", false)]
+    [InlineData("not FetchXML", false)]
+    public void AQueryThatNamesItsPage_IsRecognised(string fetchXml, bool expected)
+        => Assert.Equal(expected, FetchXmlPageSize.NamesItsOwnPage(fetchXml));
+
     /// <summary>Dataverse refuses <c>top</c> together with <c>count</c>.</summary>
     [Theory]
     [InlineData("<fetch top=\"5\"><entity name=\"a\" /></fetch>")]

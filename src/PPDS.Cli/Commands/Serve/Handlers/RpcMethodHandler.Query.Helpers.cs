@@ -171,11 +171,6 @@ public partial class RpcMethodHandler
         return value;
     }
 
-    /// <summary>
-    /// Injects a top="N" attribute into generated FetchXML.
-    /// Uses string manipulation (not XML parsing) because the FetchXML
-    /// comes from our generator and always has a predictable format.
-    /// </summary>
     private static QueryResultResponse MapToResponse(QueryResult result, string? fetchXml)
     {
         return new QueryResultResponse

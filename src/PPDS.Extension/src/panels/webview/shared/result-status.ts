@@ -4,6 +4,14 @@ export interface SentTopN {
     language: string;
 }
 
+/**
+ * True when Load More can read the next page: only FetchXML has pages. Dataverse sends no paging cookie for distinct and
+ * grouped queries, and answers the next page number without one.
+ */
+export function hasNextPage(data: { moreRecords?: boolean; queryMode?: string | null }): boolean {
+    return data.moreRecords === true && data.queryMode === 'dataverse';
+}
+
 /** Says what the menu's Top N did to a result; empty when it was off. */
 export function topNNote(sent: SentTopN | undefined, rows: number): string {
     if (!sent) return '';

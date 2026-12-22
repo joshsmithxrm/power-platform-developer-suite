@@ -6,7 +6,7 @@ import { escapeHtml, escapeAttr, sanitizeValue } from './shared/dom-utils.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './shared/message-types.js';
 import type { QueryResultResponse, QueryColumnInfo } from '../../types.js';
 import { applyQueryModifiers } from './shared/query-modifiers.js';
-import { rowCountText, type SentTopN } from './shared/result-status.js';
+import { hasNextPage, rowCountText, type SentTopN } from './shared/result-status.js';
 import { assertNever } from './shared/assert-never.js';
 import { escapeCancels, setCancelling as setCancelControl } from './shared/cancel-control.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
@@ -118,6 +118,7 @@ let columns: QueryColumnInfo[] = [];
 let pagingCookie: string | null = null;
 let currentPage = 1;
 let moreRecords = false;
+let nextPage = false;
 let sortColumn = -1;
 let sortAsc = true;
 let isExecuting = false;
@@ -492,6 +493,7 @@ clearBtn.addEventListener('click', () => {
     pagingCookie = null;
     currentPage = 1;
     moreRecords = false;
+    nextPage = false;
     sortColumn = -1;
     lastEntityName = null;
     lastIsAggregate = false;
@@ -626,7 +628,7 @@ function updateEnvironmentDisplay(profileName: string | undefined, name: string 
 }
 
 loadMoreBtn.addEventListener('click', () => {
-    if (pagingCookie) {
+    if (nextPage) {
         vscode.postMessage({ command: 'loadMore', pagingCookie, page: currentPage + 1 });
     }
 });
@@ -815,6 +817,7 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
             handleResultsCleared(msg.message);
             break;
         case 'loadMoreCancelled':
+            if (msg.atLimit) nextPage = false;
             handleLoadMoreCancelled(msg.message);
             break;
         case 'queryError':
@@ -939,7 +942,7 @@ function resetExecuteBtn(): void {
 
 /** Offers Load More only where a next page can be asked for: SQL has no result pages. */
 function showLoadMore(): void {
-    loadMoreBar.style.display = moreRecords && pagingCookie ? '' : 'none';
+    loadMoreBar.style.display = nextPage ? '' : 'none';
 }
 
 function handleQueryResult(data: QueryResultResponse): void {
@@ -949,6 +952,7 @@ function handleQueryResult(data: QueryResultResponse): void {
     pagingCookie = data.pagingCookie || null;
     currentPage = 1;
     moreRecords = data.moreRecords || false;
+    nextPage = hasNextPage(data);
     sortColumn = -1;
     lastEntityName = data.entityName || null;
     lastIsAggregate = data.isAggregate || false;
@@ -982,6 +986,7 @@ function handleAppendResults(data: QueryResultResponse): void {
     pagingCookie = data.pagingCookie || null;
     currentPage++;
     moreRecords = data.moreRecords || false;
+    nextPage = hasNextPage(data);
     resultsFilter.setItems(allRows);
     updateStatus(data);
     showLoadMore();
@@ -999,6 +1004,7 @@ function handleResultsCleared(message: string): void {
     pagingCookie = null;
     currentPage = 1;
     moreRecords = false;
+    nextPage = false;
     sortColumn = -1;
     lastEntityName = null;
     lastIsAggregate = false;
@@ -1021,11 +1027,11 @@ function handleResultsCleared(message: string): void {
     executionTimeEl.textContent = '';
 }
 
-/** Cancel stopped a Load More page request: show the rows already loaded again and offer Load More. */
+/** Load More ended without a page, by Cancel or at the row limit: show the rows already loaded again. */
 function handleLoadMoreCancelled(message: string): void {
     resetExecuteBtn();
     resultsFilter.setItems(allRows);
-    loadMoreBar.style.display = moreRecords && pagingCookie ? '' : 'none';
+    loadMoreBar.style.display = nextPage ? '' : 'none';
     statusText.textContent = message;
     rowCountEl.textContent = rowCountText(allRows.length, moreRecords, sentTopN);
 }

@@ -14,7 +14,7 @@ import type { SentTopN } from './result-status.js';
 export type QueryPanelWebviewToHost =
     | { command: 'ready' }
     | { command: 'executeQuery'; sql: string; language?: string; topN?: number | null }
-    | { command: 'loadMore'; pagingCookie: string; page: number }
+    | { command: 'loadMore'; pagingCookie: string | null; page: number }
     | { command: 'exportResults'; format?: string }
     | { command: 'saveQuery'; sql: string; language: string }
     | { command: 'loadQueryFromFile' }
@@ -49,7 +49,7 @@ export type QueryPanelHostToWebview =
     /** The panel's environment or profile changed: the previous target's rows and paging state are dropped; message says why. */
     | { command: 'resultsCleared'; message: string }
     /** Cancel stopped a Load More page request: the rows already loaded stay and Load More is offered again. */
-    | { command: 'loadMoreCancelled'; message: string }
+    | { command: 'loadMoreCancelled'; message: string; atLimit?: boolean }
     | { command: 'clipboardContent'; text: string }
     /** The Top N row limit the user entered; null switches it off. */
     | { command: 'topNEntered'; topN: number | null }

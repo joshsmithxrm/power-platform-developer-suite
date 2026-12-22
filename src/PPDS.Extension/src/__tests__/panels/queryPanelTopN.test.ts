@@ -6,9 +6,9 @@ import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../../daemonClient.js';
 import { QueryPanel } from '../../panels/QueryPanel.js';
-import { rowCountText } from '../../panels/webview/shared/result-status.js';
+import { hasNextPage, rowCountText } from '../../panels/webview/shared/result-status.js';
 
-const host = vi.hoisted(() => ({ inputBox: vi.fn(), postMessage: vi.fn(), info: vi.fn(), copy: vi.fn() }));
+const host = vi.hoisted(() => ({ inputBox: vi.fn(), postMessage: vi.fn(), info: vi.fn(), copy: vi.fn(), authError: vi.fn() }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1, Beside: 2 },
     CancellationTokenSource: class {
@@ -29,6 +29,7 @@ vi.mock('vscode', () => ({
     },
 }));
 vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../utils/errorUtils.js', () => ({ isAuthError: () => false, handleAuthError: host.authError }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 vi.mock('../../commands/queryHistoryCommand.js', () => ({ showQueryHistory: vi.fn() }));
 
@@ -119,6 +120,40 @@ describe('a limited result', () => {
         expect(host.info).toHaveBeenCalledWith('Copied 10 rows from A to clipboard');
     });
 
+    it('keeps the Top N of a query that is retried after a new sign-in', async () => {
+        const expired = Object.assign(new Error('Session expired'), { data: { code: 'Auth.Expired' } });
+        let retry: (() => Promise<void>) | undefined;
+        host.authError.mockImplementationOnce(async (_daemon: unknown, _error: unknown, _isRetry: boolean, again: () => Promise<void>) => { retry = again; return true; });
+        daemon.querySql.mockRejectedValueOnce(expired);
+        await run({ command: 'executeQuery', sql: 'SELECT TOP 10 name FROM account', language: 'sql', topN: 10 });
+
+        // Another query runs while the question to sign in again is open.
+        await run({ command: 'executeQuery', sql: 'SELECT TOP 3 name FROM contact', language: 'sql', topN: 3 });
+        host.postMessage.mockClear();
+        await retry!();
+
+        expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: 'queryResult', sentTopN: { topN: 10, language: 'sql' } }));
+    });
+
+    it('reads the next page of a grouped query without a paging cookie', async () => {
+        await run({ command: 'executeQuery', sql: '<fetch aggregate="true" />', language: 'xml', topN: null });
+        await run({ command: 'loadMore', pagingCookie: null, page: 2 });
+
+        expect(daemon.queryFetch).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pagingCookie: undefined }), expect.anything());
+        expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: 'appendResults' }));
+    });
+
+    it('keeps the loaded rows when the next page would pass the limit of the panel', async () => {
+        const page = { ...answer, records: Array.from({ length: 5000 }, () => ({ name: 'a' })), moreRecords: true, pagingCookie: 'cookie' };
+        daemon.queryFetch.mockResolvedValue(page);
+        await run({ command: 'executeQuery', sql: '<fetch count="5000" />', language: 'xml', topN: null });
+        await run({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
+
+        expect(host.postMessage).toHaveBeenLastCalledWith({ command: 'loadMoreCancelled', atLimit: true, message: expect.stringContaining('at most 5,000 rows') });
+        await panel.exportResults('clipboard');
+        expect(daemon.queryExport).toHaveBeenCalledOnce();
+    });
+
     it('asks for every FetchXML page with the size of the first', async () => {
         const fetchXml = '<fetch><entity name="account" /></fetch>';
         await run({ command: 'executeQuery', sql: fetchXml, language: 'xml', topN: null });
@@ -126,6 +161,17 @@ describe('a limited result', () => {
 
         expect(daemon.queryFetch).toHaveBeenNthCalledWith(1, expect.objectContaining({ fetchXml, top: 100 }), expect.anything());
         expect(daemon.queryFetch).toHaveBeenNthCalledWith(2, expect.objectContaining({ fetchXml, top: 100, page: 2, pagingCookie: 'cookie' }), expect.anything());
+    });
+});
+
+describe('Load More', () => {
+    it.each([
+        [{ moreRecords: true, queryMode: 'dataverse' }, true],
+        [{ moreRecords: true, queryMode: 'dataverse', pagingCookie: null }, true],
+        [{ moreRecords: false, queryMode: 'dataverse', pagingCookie: 'cookie' }, false],
+        [{ moreRecords: true, queryMode: 'tds' }, false],
+    ])('for %j is offered: %s', (data, offered) => {
+        expect(hasNextPage(data)).toBe(offered);
     });
 });
 

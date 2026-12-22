@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace PPDS.Cli.Services.Query;
 
@@ -20,6 +22,20 @@ public static partial class FetchXmlPageSize
         }
 
         return fetchXml.Insert(start + "<fetch".Length, $" count=\"{rows}\"");
+    }
+
+    /// <summary>True when the query itself says which page to read. Text that is not XML does not: Dataverse is never asked for it.</summary>
+    public static bool NamesItsOwnPage(string fetchXml)
+    {
+        try
+        {
+            var fetch = XDocument.Parse(fetchXml).Root;
+            return fetch?.Attribute("page") != null || fetch?.Attribute("paging-cookie") != null;
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
     }
 
     [GeneratedRegex(@"\s(top|count)\s*=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

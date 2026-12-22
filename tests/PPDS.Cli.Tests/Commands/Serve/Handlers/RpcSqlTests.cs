@@ -62,6 +62,22 @@ public sealed class RpcSqlTests : IAsyncLifetime
         Directory.Delete(_directory, recursive: true);
     }
 
+    /// <summary>The panel and the export count pages from 1, so rows would come twice or be missing.</summary>
+    [Theory]
+    [InlineData("<fetch page=\"2\"><entity name=\"account\" /></fetch>")]
+    [InlineData("<fetch count=\"5\" paging-cookie=\"x\"><entity name=\"account\" /></fetch>")]
+    public async Task FetchXmlWithItsOwnPage_IsRefusedByThePanelAndTheExport(string fetchXml)
+    {
+        var panel = await Assert.ThrowsAsync<RpcException>(() => _handler.QueryFetchAsync(new QueryFetchRequest { FetchXml = fetchXml, Top = 100 }));
+        var export = await Assert.ThrowsAsync<RpcException>(() => _handler.QueryExportAsync(new QueryExportRequest { FetchXml = fetchXml, Format = "csv" }));
+
+        Assert.All([panel, export], ex =>
+        {
+            Assert.Equal(ErrorCodes.Validation.InvalidArguments, ex.StructuredErrorCode);
+            Assert.Contains("Load More reads the next pages", ex.Message);
+        });
+    }
+
     private void Returns(int rows, bool more) => _tds
         .Setup(x => x.ExecuteSqlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
         .ReturnsAsync(new QueryResult
