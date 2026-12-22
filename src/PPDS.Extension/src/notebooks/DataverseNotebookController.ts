@@ -172,7 +172,6 @@ export class DataverseNotebookController implements vscode.Disposable {
     async resolveNotebookContext(notebook: vscode.NotebookDocument, promptIfMissing = false): Promise<NotebookExecutionContext> {
         let requestedUrl = bindingUrl(notebook);
         const profile = await this.daemon.authWho();
-        const profileName = profile.name ?? String(profile.index);
         if (!profile.profileIdentity) throw new Error('Notebook isolation requires an updated PPDS daemon. Restart the daemon with this release before running.');
         const sessionDefault = profile.environment?.url
             ? { url: profile.environment.url, name: profile.environment.displayName || profile.environment.url }
@@ -195,7 +194,9 @@ export class DataverseNotebookController implements vscode.Disposable {
             || (defaultMatches ? profile.environment?.displayName : undefined) || environmentUrl;
         this.environmentTypes.set(environmentUrl, environmentType);
         return Object.freeze({
-            environmentUrl, environmentName, environmentType, profileName,
+            environmentUrl, environmentName, environmentType,
+            // Its identity goes in a field of its own.
+            profileName: profileSelector({ name: profile.name, index: profile.index }),
             profileIdentity: profile.profileIdentity,
         });
     }

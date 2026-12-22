@@ -389,6 +389,18 @@ public class BulkOperationProberTests
         BulkOperationProber.IsBulkNotSupportedFailure(result, 1).Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("The 'UpdateMultiple' method does not support entities of type 'task'. MessageProcessorCache returned MessageProcessor.Empty.", true)]
+    [InlineData("UpsertMultiple is not supported for Activity entity 'phonecall' with service class 'Microsoft.Crm.Common.ObjectModel.PhoneCallService'.", true)]
+    [InlineData("Operation not supported: The property 'unlinkedby' in chat has a metadata inconsistency that prevents CreateMultiple or UpdateMultiple operations.", true)]
+    [InlineData("The currency is not supported for this account.", false)]
+    public void IsBulkNotSupportedFailure_KnowsDataversesWordingForActivities(string message, bool expected)
+    {
+        var result = new BulkOperationResult { FailureCount = 1, Errors = new[] { new BulkOperationError { Message = message } } };
+
+        BulkOperationProber.IsBulkNotSupportedFailure(result, 1).Should().Be(expected);
+    }
+
     [Fact]
     public void IsBulkNotSupportedFailure_ReturnsTrue_WhenDoesNotSupportEntitiesOfType()
     {

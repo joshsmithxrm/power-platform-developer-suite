@@ -36,7 +36,7 @@ Seven skills map onto PPDS's noun groups:
 | Area | Skill |
 |------|-------|
 | connect/auth + environment management | `ppds-core` |
-| query (SQL / FetchXML) + DML | `ppds-query` |
+| query (SQL / FetchXML), read-only | `ppds-query` |
 | plugin work + plugin traces | `ppds-plugins` |
 | solutions / ALM | `ppds-solutions-alm` |
 | metadata authoring | `ppds-metadata` |
@@ -46,7 +46,7 @@ Seven skills map onto PPDS's noun groups:
 `ppds-core` is the cross-cutting router and the home of the safety model; the
 other six are domain skills, each ending in a `## Skill boundaries` routing
 table. Because skill loading is the host's discretion, the highest-blast-radius
-operations (DML, truncate/delete, solution import) restate their confirmation
+operations (update/delete/truncate, solution import) restate their confirmation
 contract inline rather than relying on `ppds-core` being in context.
 
 ## Scope
