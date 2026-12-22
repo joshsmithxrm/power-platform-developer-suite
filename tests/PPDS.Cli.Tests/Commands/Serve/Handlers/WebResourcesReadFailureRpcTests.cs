@@ -346,7 +346,7 @@ public sealed class WebResourcesReadFailureRpcTests
             _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
             _services = new ServiceCollection().AddSingleton(service).BuildServiceProvider();
             var daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
-            daemon.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), Url,
+            daemon.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<AuthProfile>(profile => profile.Name == "offline"), Url,
                 It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_services);
             Handler = new RpcMethodHandler(daemon.Object, _auth);
         }
