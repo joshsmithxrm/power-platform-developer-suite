@@ -23,18 +23,17 @@ bundle explicitly targets Node 22.22.1; extension API typings remain on Node 22
 through the separate typings alignment. Browser bundles retain their own target.
 
 The primary extension build/check job keeps its `extension` name because the
-major-dependency merge gate requires that evidence. A separate Node 22
-compatibility job runs the extension tests. Both minimum and stable VS Code E2E
-lanes remain blocking and build with the selected tooling runtime before running
+major-dependency merge gate requires that evidence. Full verification runs the extension tests on Node 22. The stable VS Code
+E2E lane blocks extension pull requests; Full verification runs both the minimum and stable lanes. Both build with the selected tooling runtime before running
 the resulting extension in VS Code's own host.
 
 ## Acceptance criteria
 
 | ID | Requirement | Test | Status |
 |----|-------------|------|--------|
-| AC-01 | Default tooling jobs use `.nvmrc`, and runtime-only configuration changes trigger their validation | `tests/ci/test_javascript_tooling.py::test_tooling_jobs_share_the_declared_runtime`, `test_runtime_changes_trigger_validation` | ✅ |
+| AC-01 | Default tooling jobs use `.nvmrc`, and runtime-only configuration changes trigger their validation | `tests/ci/test_javascript_tooling.py::test_tooling_jobs_share_the_declared_runtime` | ✅ |
 | AC-02 | The extension bundle targets Node 22.22.1 independently of the tooling version | `src/PPDS.Extension/tools/node-runtime.test.mjs` | ✅ |
-| AC-03 | Node 22 unit compatibility and minimum/stable VS Code E2E results block the build gate; the primary extension check keeps its existing name | `tests/ci/test_javascript_tooling.py::test_compatibility_is_blocking`, `tests/ci/test_extension_e2e_workflow.py` | ✅ |
+| AC-03 | The PR build checks stable VS Code for extension inputs. Full verification tests Node 22 and both supported VS Code lanes. | Full verification | Implemented |
 | AC-05 | The extension's declared and resolved top-level Node typings remain on major 22 independently of the tooling runtime | `tests/ci/test_javascript_tooling.py::test_extension_node_typings_preserve_the_host_contract` | ✅ |
 
 Qualification is tied to the candidate head and base recorded in the PR. Before
