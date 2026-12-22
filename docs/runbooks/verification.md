@@ -50,7 +50,7 @@ use forward slashes or a raw string for Windows paths. Otherwise `\t`
 becomes a tab and `\U` can start a Unicode escape.
 
 ```bash
-python -c "from pathlib import Path; print(Path('specs/README.md').is_file())"
+python -c "from pathlib import Path; print(Path('AGENTS.md').is_file())"
 ```
 
 ## Recording evidence

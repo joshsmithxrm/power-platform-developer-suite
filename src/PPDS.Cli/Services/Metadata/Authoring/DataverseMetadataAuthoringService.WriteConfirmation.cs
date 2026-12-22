@@ -141,7 +141,7 @@ public partial class DataverseMetadataAuthoringService
     /// not store can therefore never be reported as applied (#1234), and a caller can tell "written but not confirmed" from
     /// <c>SDK_OPERATION_FAILED</c> (the request itself failed). When the read failed because the sign-in expired,
     /// <c>Context["requiresReauthentication"]</c> is true. The colour rides on the write as the message's <c>Color</c>
-    /// parameter (see <see cref="WithColor"/>; specs/metadata-authoring.md "Option colours").
+    /// parameter (see <see cref="WithColor"/>; docs/design/metadata-changes.md, "Check what was stored").
     /// </summary>
     private async Task ConfirmOptionWriteAsync(
         string? optionSetName, string? entityLogicalName, string? attributeLogicalName, int value, int baseLanguage,

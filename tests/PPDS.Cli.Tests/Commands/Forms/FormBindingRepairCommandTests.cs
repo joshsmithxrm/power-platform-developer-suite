@@ -21,7 +21,6 @@ public sealed class FormBindingRepairCommandTests
     private const string Target = "https://forms.example.test";
 
     [Fact]
-    [Trait("AC", "AC-78")]
     public async Task Json_ListsRepairedAndUnchangedControls_WithLocations()
     {
         var (h, exit, stdout, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, transform: form =>
@@ -64,7 +63,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-78")]
     public async Task Json_OmitsNullControlIdAndSectionId()
     {
         var (_, exit, stdout, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, transform: FormBindingRepairTests.MisCasedHeaderWithoutId),
@@ -78,7 +76,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-78")]
     public async Task Text_WritesStatusToStderrOnly()
     {
         var (_, exit, stdout, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, transform: FormBindingRepairTests.MisCasedIdAndUnknownBinding), []);
@@ -93,7 +90,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public async Task Text_DoesNotClaimAFullRepair_WhileCaseVariantReferencesRemain()
     {
         var (h, exit, stdout, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, transform: form =>
@@ -108,7 +104,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-76")]
     public async Task DryRun_Text_SaysWouldRepair_AndNothingWritten()
     {
         var (h, exit, stdout, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, transform: FormBindingRepairTests.MisCasedEverywhere),
@@ -122,7 +117,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-75")]
     public async Task NothingToRepair_ExitsSuccessWithoutUpdate()
     {
         var (h, exit, stdout, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct), ["--output-format", "Json"]);
@@ -137,7 +131,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-76")]
     public async Task DryRun_NeedsNoAcknowledgement_AndWritesNothing()
     {
         var (h, exit, stdout, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, transform: FormBindingRepairTests.MisCasedEverywhere)
@@ -154,7 +147,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Theory]
-    [Trait("AC", "AC-76")]
     [InlineData(false, "--publish")]
     [InlineData(false, "--solution", "fixture_solution")]
     [InlineData(true, "--publish")]
@@ -183,7 +175,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task DeniedConfirmation_FailsWithoutWriting()
     {
         var (h, exit, _, _) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, transform: FormBindingRepairTests.MisCasedEverywhere)
@@ -194,7 +185,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task RealConfirmationService_RefusesWithoutConfirmEnv_AndAcceptsTheForwardedValue()
     {
         static EnvironmentConfirmationService Production()
@@ -229,7 +219,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-78")]
     public void Help_DescribesBindingOnlyRepair_AndOptions()
     {
         var command = RepairBindingsCommand.Create();
@@ -244,7 +233,6 @@ public sealed class FormBindingRepairCommandTests
 
     // #2194: an export without --unpublished lacks pending edits, and set-xml would then discard them.
     [Fact]
-    [Trait("AC", "AC-74")]
     public async Task Text_ManualEditAdvice_KeepsUnpublishedEdits()
     {
         var raw = ContributorFormFixture.Build("base").Replace("datafieldname=\"name\"", "datafieldname=\"&#78;ame\"");
@@ -261,7 +249,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-79")]
     public async Task CaseVariantWarning_FromAddField_PointsToRepairBindings()
     {
         static void CaseVariant(XDocument doc) =>
@@ -279,7 +266,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-78")]
     public async Task Text_ReportsAmbiguousAndOutsideLayoutEntries()
     {
         var (h, exit, stdout, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, extraColumns: ["NAME"], transform: form =>
@@ -296,7 +282,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-78")]
     public async Task ReadBackRepairable_IsListedInTextAndJson()
     {
         var raw = ContributorFormFixture.Build("base")
@@ -322,7 +307,6 @@ public sealed class FormBindingRepairCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public async Task Text_SaysWhenARewrittenControlsParameterNowDiffersInCase()
     {
         var (_, exit, _, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, transform: form =>

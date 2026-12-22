@@ -28,7 +28,6 @@ public sealed class FormBindingRepairConvergenceTests
     // ── S1: read-back that is empty or unparsable ──
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBack_EmptyFormXml_IsNotVerified_WithoutClaimingNothingWasWritten()
     {
         using var cts = new CancellationTokenSource();
@@ -44,7 +43,6 @@ public sealed class FormBindingRepairConvergenceTests
     // ── S2: identity-based verification ──
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBack_WithAnUnrelatedControlAddedBefore_IsVerifiedById()
     {
         using var cts = new CancellationTokenSource();
@@ -65,7 +63,6 @@ public sealed class FormBindingRepairConvergenceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBack_ControlWithUniqueIdMovedToAnotherContainer_IsNotVerified()
     {
         using var cts = new CancellationTokenSource();
@@ -86,7 +83,6 @@ public sealed class FormBindingRepairConvergenceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task IdlessAndDuplicatedIds_AreVerifiedByPosition_AndAShiftIsReportedAsNotAtItsPosition()
     {
         static void Transform(XDocument doc)
@@ -121,7 +117,6 @@ public sealed class FormBindingRepairConvergenceTests
     // ── S3: side effects report what completed, and unknown outcomes ──
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task PublicationFailure_SaysTheAssociationCompleted()
     {
         using var cts = new CancellationTokenSource();
@@ -135,7 +130,6 @@ public sealed class FormBindingRepairConvergenceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task PublicationTimeout_IsAnUnknownOutcome()
     {
         using var cts = new CancellationTokenSource();
@@ -147,7 +141,6 @@ public sealed class FormBindingRepairConvergenceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task CancellationDuringAssociation_IsUnknown_AndBeforePublication_IsNotSent()
     {
         using var during = new CancellationTokenSource();
@@ -192,7 +185,6 @@ public sealed class FormBindingRepairConvergenceTests
     };
 
     [Theory]
-    [Trait("AC", "AC-77")]
     [MemberData(nameof(UpdateFailures))]
     public async Task UpdateFailure_IsClassified_AndRejectedOrUnknown(string shape, Func<CancellationTokenSource, Exception> failure, string code, string text)
     {
@@ -209,7 +201,6 @@ public sealed class FormBindingRepairConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-77")]
     [InlineData("generic", FormErrorCodes.RepairFailed)]
     [InlineData("throttle", ErrorCodes.Connection.Throttled)]
     [InlineData("auth", ErrorCodes.Auth.Expired)]
@@ -233,7 +224,6 @@ public sealed class FormBindingRepairConvergenceTests
     // ── S5: references that belong to a rewritten control ──
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public async Task ParameterAndEventOfARewrittenControl_AreMarkedOwnerRewritten()
     {
         using var cts = new CancellationTokenSource();

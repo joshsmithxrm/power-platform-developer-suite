@@ -64,7 +64,6 @@ public sealed class FormAuthoringTests
     }
 
     [Fact]
-    [Trait("AC", "AC-72")]
     public async Task AddField_SecondSectionPlacement_GetsSuffixedControlId_AndRetryIsUnchanged()
     {
         using var h = new Harness { Draft = WithOtherSection() };
@@ -90,7 +89,6 @@ public sealed class FormAuthoringTests
     }
 
     [Theory]
-    [Trait("AC", "AC-72")]
     [InlineData("header")]
     [InlineData("footer")]
     public async Task AddField_ColumnInHeaderOrFooterWithBareId_GetsSuffix_AndSkipsOtherColumnNames(string area)
@@ -199,7 +197,6 @@ public sealed class FormAuthoringTests
     }
 
     [Theory]
-    [Trait("AC", "AC-72")]
     [InlineData("failed")]
     [InlineData("unknown")]
     [InlineData("verification-failed")]
@@ -320,7 +317,6 @@ public sealed class FormAuthoringTests
     }
 
     [Fact]
-    [Trait("AC", "AC-80")]
     public async Task PublicationPreparationFailure_HasItsOwnCode_AndNothingIsWrittenOrPublished()
     {
         // #1654: a failure before the publish request is sent is not Forms.PublicationFailed, which means
@@ -340,7 +336,6 @@ public sealed class FormAuthoringTests
     }
 
     [Fact]
-    [Trait("AC", "AC-80")]
     public async Task DraftSolutionThatDoesNotResolve_IsInvalidSolution_BeforeAnyWrite()
     {
         // #1654: the MCP draft path checks the solution before writing; an unknown name is Forms.InvalidSolution, never Solution.NotFound.

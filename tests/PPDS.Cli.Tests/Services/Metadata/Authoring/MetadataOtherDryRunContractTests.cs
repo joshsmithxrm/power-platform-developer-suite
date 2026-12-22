@@ -25,7 +25,6 @@ public sealed class MetadataOtherDryRunContractTests
 
     [Theory]
     [MemberData(nameof(Operations))]
-    [Trait("AC", "AC-122")]
     public async Task EveryBranch_OnlyPerformsItsDocumentedReads_NoCacheOrWrite(string operation)
     {
         using var f = new Fixture(operation);
@@ -49,7 +48,6 @@ public sealed class MetadataOtherDryRunContractTests
     [InlineData("local-add")]
     [InlineData("local-update")]
     [InlineData("local-remove")]
-    [Trait("AC", "AC-118")]
     public async Task ReadCancellation_PreservesExactCauseTokenAndReleasesLease(string operation)
     {
         using var f = new Fixture(operation, cancel: true);
@@ -62,7 +60,6 @@ public sealed class MetadataOtherDryRunContractTests
     [InlineData(null, null)]
     [InlineData("", "")]
     [InlineData(" \t ", " \t ")]
-    [Trait("AC", "AC-122")]
     public async Task ColumnCreate_BlankRequiredLevelAndFormat_AreTreatedAsOmitted(string? requiredLevel, string? format)
     {
         using var f = new Fixture("column-create");

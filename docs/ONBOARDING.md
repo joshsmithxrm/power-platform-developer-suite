@@ -12,7 +12,7 @@ A new-contributor walkthrough of the **core libraries** of the Power Platform De
 
 **PPDS (Power Platform Developer Suite)** is a multi-surface .NET platform for Microsoft Power Platform and Dataverse. It ships a CLI, a a VS Code extension, an MCP server, and NuGet libraries — each surface independently consumable.
 
-The [constitution](../specs/CONSTITUTION.md) and [contribution guide](../CONTRIBUTING.md#code-standards) share this rule.
+The rules for working in this code are in [AGENTS.md](../AGENTS.md#rules-the-code-will-not-tell-you) and the [contribution guide](../CONTRIBUTING.md#code-standards).
 
 > **All business logic lives in Application Services — never in UI code.**
 
@@ -105,7 +105,7 @@ The biggest, densest files — approach these with care, and don't expect to rea
 
 ## 6. First-Day Checklist
 
-1. Read the [contribution guide](../CONTRIBUTING.md#code-standards) and Part 1 of `specs/CONSTITUTION.md` (the architecture principles).
+1. Read [AGENTS.md](../AGENTS.md), the [contribution guide](../CONTRIBUTING.md#code-standards) and the [design notes](design).
 2. Read `PPDS.Mcp/README.md` and `PPDS.Dataverse/README.md`.
 3. Walk tour stops 1–7 in code; skim 8–14.
 4. Internalize the pool-parallelism rule and the `PpdsException` convention — reviewers will hold you to them, and the analyzers only suggest.

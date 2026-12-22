@@ -254,7 +254,6 @@ public class MetadataStatusReasonServiceTests
     // Observed live: an existing status reason's colour persists only through UpdateOptionValue's Color
     // parameter; StatusOptionMetadata.Color re-sent through UpdateAttribute is accepted and ignored.
     [Fact]
-    [Trait("AC", "AC-146")]
     public async Task UpdateStatusReasonAsync_ColorOnly_SendsOneRequestWithNoLabel()
     {
         SetupListStatusReasons("account", [(1, "Active", 0), (2, "Inactive", 1)]);

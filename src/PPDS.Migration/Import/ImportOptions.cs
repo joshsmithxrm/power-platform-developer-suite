@@ -220,7 +220,9 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Gets or sets whether to impersonate record owners during import.
-        /// When true, records are created/updated as the original owner using caller-object-id impersonation.
+        /// When true, each record is written as its mapped owner in the target, by setting <c>CallerId</c>
+        /// (the owner's <c>systemuserid</c>) on the pooled client. Records without a mapped owner are written
+        /// as the signed-in user.
         /// Default: false
         /// </summary>
         public bool ImpersonateOwners { get; set; } = false;

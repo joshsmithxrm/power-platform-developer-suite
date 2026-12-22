@@ -34,7 +34,6 @@ public sealed class AssemblyExtractorCacheTests : IDisposable
     [InlineData("System.Linq.dll")]
     [InlineData("System.dll")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-52")]
     public void GetNet462ReferenceAssemblyDirectory_MissingNonCoreAssembly_RestoresExactContent(string fileName)
     {
         var cache = AssemblyExtractor.GetNet462ReferenceAssemblyDirectory(_baseDir);
@@ -60,7 +59,6 @@ public sealed class AssemblyExtractorCacheTests : IDisposable
     [InlineData(0)]
     [InlineData(1)]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-52")]
     public void GetNet462ReferenceAssemblyDirectory_TruncatedFacade_RestoresExactContent(int length)
     {
         var cache = AssemblyExtractor.GetNet462ReferenceAssemblyDirectory(_baseDir);
@@ -77,7 +75,6 @@ public sealed class AssemblyExtractorCacheTests : IDisposable
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-53")]
     public void GetNet462ReferenceAssemblyDirectory_ValidCache_PreservesExistingFiles()
     {
         var cache = AssemblyExtractor.GetNet462ReferenceAssemblyDirectory(_baseDir);
@@ -102,7 +99,6 @@ public sealed class AssemblyExtractorCacheTests : IDisposable
     [InlineData("../outside.dll")]
     [InlineData("../cache-sibling/outside.dll")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-52")]
     public void IsPopulated_EntryOutsideCache_RejectsEvenWhenFileExists(string entryName)
     {
         var cache = Path.Combine(_baseDir, "cache");
@@ -130,7 +126,6 @@ public sealed class AssemblyExtractorCacheTests : IDisposable
     [InlineData(false)]
     [InlineData(true)]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-54")]
     public async Task GetNet462ReferenceAssemblyDirectory_ConcurrentCalls_ReturnCompleteCache(bool corruptExistingCache)
     {
         var cache = AssemblyExtractor.GetNet462ReferenceAssemblyDirectory(_baseDir);
@@ -160,7 +155,6 @@ public sealed class AssemblyExtractorCacheTests : IDisposable
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-54")]
     public void GetNet462ReferenceAssemblyDirectory_StaleCacheMiss_PreservesConcurrentWinner()
     {
         var cache = AssemblyExtractor.GetNet462ReferenceAssemblyDirectory(_baseDir);
@@ -192,7 +186,6 @@ public sealed class AssemblyExtractorCacheTests : IDisposable
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-55")]
     public void GetNet462ReferenceAssemblyDirectory_BlockedPublication_CleansStagingAndCanRetry()
     {
         var cache = AssemblyExtractor.GetNet462ReferenceAssemblyDirectory(_baseDir);

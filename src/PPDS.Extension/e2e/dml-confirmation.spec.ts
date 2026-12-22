@@ -18,7 +18,7 @@ import { resetWorkbench } from './workbench-reset.js';
  * `$/cancelRequest` and error response crosses the real vscode-jsonrpc stdio transport. The peer
  * logs each message; dispatch counts and the positive control are read from that log.
  *
- * Button order and defaults (specs/data-explorer.md, "Buttons"). The product lists Show Full
+ * Button order and defaults. The product lists Show Full
  * Statement first so that VS Code makes it the primary action. What is asserted is the rendered
  * consequence on four of the nine DML modals in cases 1+5 and 1+2, on each surface: case 1+5's
  * first dialog of the Enter run and of the Escape run, and case 1+2's first (long statement,
@@ -52,8 +52,7 @@ import { resetWorkbench } from './workbench-reset.js';
  *   Cancel button was reachable and was clicked; in the narrower default local window VS Code
  *   places the prompt over it and the fallback runs. The `[finding]` line the fallback writes
  *   is an observation about VS Code's prompt placement at that width, not a product defect.
- * - Cases 4a/4b/4c check what specs/data-explorer.md ("Cancelling a request the daemon has not
- *   answered") states: while the peer holds its answer after `$/cancelRequest`, the surface says
+ * - Cases 4a/4b/4c check the rule for cancelling a request the daemon has not answered: while the peer holds its answer after `$/cancelRequest`, the surface says
  *   "Cancelling… waiting for the daemon" and states no outcome; the final text appears only after
  *   the peer's error is delivered. Cases 4b and 4c show the error data is read: 4b shows the
  *   peer's code and message next to "records may already have been changed", 4c (a
@@ -282,7 +281,7 @@ function recordButtonOrder(dialog: DialogSnapshot, testInfo: TestInfo, mustRevie
 }
 
 /**
- * The policy in specs/data-explorer.md ("Buttons"): the product lists Show Full Statement first so
+ * The button policy: the product lists Show Full Statement first so
  * that VS Code makes it the primary (default) action, and Escape or close never executes. This
  * asserts the rendered consequence, whatever the physical order: Show Full Statement is the only
  * primary button and holds keyboard focus, and Execute Anyway (when offered) is neither.
@@ -483,7 +482,7 @@ const notebook: Surface = {
     },
 };
 
-/** What every surface shows at once after a cancel, before the daemon answers (specs/data-explorer.md). */
+/** What every surface shows at once after a cancel, before the daemon answers. */
 const CANCEL_PENDING_TEXT = 'Cancelling… waiting for the daemon';
 /** Message the peer sends with a structured error that is not a confirmation request (dml-confirmation-host.ts). */
 const PEER_FAILURE_MESSAGE = 'E2E peer: the statement failed while the request was being cancelled.';

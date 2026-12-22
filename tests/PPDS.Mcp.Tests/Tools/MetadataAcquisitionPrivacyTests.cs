@@ -20,7 +20,7 @@ namespace PPDS.Mcp.Tests.Tools;
 [Trait("Category", "Unit")]
 public sealed class MetadataAcquisitionPrivacyTests
 {
-    [Theory, Trait("AC", "AC-102")]
+    [Theory]
     [InlineData("credential", ErrorCodes.Auth.InvalidCredentials, false)]
     [InlineData("custom-credential", "Synthetic.ProviderCode", false)]
     [InlineData("expired", ErrorCodes.Auth.Expired, true)]

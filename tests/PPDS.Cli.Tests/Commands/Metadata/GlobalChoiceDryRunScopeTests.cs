@@ -32,7 +32,6 @@ public sealed class GlobalChoiceDryRunScopeTests
 
     [Theory]
     [MemberData(nameof(GlobalChoiceDryRuns))]
-    [Trait("AC", "AC-143")]
     public async Task Json_PreviewSaysTheGlobalChoiceNameWasNotLookedUp(string command)
     {
         var (exit, stdout, _) = await Invoke(command + " --output-format json");
@@ -44,7 +43,6 @@ public sealed class GlobalChoiceDryRunScopeTests
 
     [Theory]
     [MemberData(nameof(GlobalChoiceDryRuns))]
-    [Trait("AC", "AC-143")]
     public async Task Text_DiagnosticSaysTheGlobalChoiceNameWasNotLookedUp(string command)
     {
         var (exit, _, stderr) = await Invoke(command);
@@ -55,7 +53,6 @@ public sealed class GlobalChoiceDryRunScopeTests
     [Theory]
     [InlineData("attribute create --solution Sol --entity new_table --name new_choice --display-name Choice --type Choice --options A,B --dry-run")]
     [InlineData("attribute create --solution Sol --entity new_table --name new_text --display-name Text --type String --dry-run")]
-    [Trait("AC", "AC-143")]
     public async Task OtherDryRuns_DoNotReportAGlobalChoiceName(string command)
     {
         var (exit, stdout, _) = await Invoke(command + " --output-format json");

@@ -7,9 +7,6 @@ namespace PPDS.Cli.Tests.Services.Forms;
 
 // These tests use only pre-existing APIs so the exact bytes can run before and after.
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-59")]
-[Trait("AC", "AC-60")]
-[Trait("AC", "AC-63")]
 public sealed class FormContributorRegressionTests
 {
     [Fact]

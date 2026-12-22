@@ -100,7 +100,7 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         return client.Object;
     }
 
-    [Theory, Trait("AC", "AC-74"), Trait("AC", "AC-77")]
+    [Theory]
     [InlineData(true, false)]
     [InlineData(true, true)]
     [InlineData(false, true)]
@@ -119,7 +119,7 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         AssertSingleSlotOrder(expected);
     }
 
-    [Theory, Trait("AC", "AC-77")]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task SingleSlot_FailedOperationReturnsClient(bool cancelLookup)
@@ -138,7 +138,7 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         _cache.VerifyNoOtherCalls();
     }
 
-    [Theory, Trait("AC", "AC-77")]
+    [Theory]
     [InlineData(2)] // Authoritative table read.
     [InlineData(3)] // Update.
     public async Task SingleSlot_CheckoutFailureLeavesSlotFree(int checkout)

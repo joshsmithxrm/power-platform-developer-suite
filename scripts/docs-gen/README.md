@@ -1,6 +1,6 @@
 # scripts/docs-gen
 
-Documentation generators for the PPDS platform. Reflect over product source and emit Markdown for review. See [`specs/docs-generation.md`](../../specs/docs-generation.md) for the full design.
+Documentation generators for the PPDS platform. Reflect over product source and emit Markdown for review.
 
 ## Generators
 
@@ -179,9 +179,3 @@ A new `Command`/`AsyncCommand` subclass was added without setting `Description`.
 ### PPDS016: "MCP tool requires Name/Description"
 
 A `[McpServerTool]` method is missing metadata. Set `Name` via the attribute's named argument, then supply a description via a sibling `[System.ComponentModel.Description("...")]` attribute on the same method (the PPDS codebase convention).
-
-## Design references
-
-- [`specs/docs-generation.md`](../../specs/docs-generation.md) — the full spec with 30 ACs
-- [`specs/CONSTITUTION.md`](../../specs/CONSTITUTION.md) — architecture principles and spec process
-- [`specs/analyzers.md`](../../specs/analyzers.md) — PPDS.Analyzers project conventions (extended by PPDS015/016)

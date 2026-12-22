@@ -44,7 +44,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("Principal", "Ventes")]
     [InlineData("area_main", "group_sales")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-35")]
     public async Task LocalizedSitemap_InspectAndMatchPreserveTranslations(string area, string group)
     {
         var h = new Harness();
@@ -196,7 +195,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-33")]
     public async Task Replacement_InvalidInput_DoesNotWrite(string kind)
     {
         var h = SelectionHarness(kind);
@@ -211,7 +209,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-34")]
     public async Task Replacement_AmbiguousName_ListsCandidates(string kind)
     {
         var h = SelectionHarness(kind, duplicateNames: true);
@@ -227,7 +224,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-34")]
     public async Task Replacement_ExplicitId_SelectsCandidate(string kind)
     {
         var h = SelectionHarness(kind, duplicateNames: true);
@@ -270,7 +266,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-33")]
     public async Task Replacement_AddFailure_DoesNotRemove(string kind)
     {
         var h = SelectionHarness(kind);

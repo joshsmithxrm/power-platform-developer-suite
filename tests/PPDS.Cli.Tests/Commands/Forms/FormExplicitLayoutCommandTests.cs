@@ -11,7 +11,6 @@ namespace PPDS.Cli.Tests.Commands.Forms;
 
 [Collection(nameof(ConsoleCaptureCollection))]
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-65")]
 public sealed class FormExplicitLayoutCommandTests
 {
     [Theory]

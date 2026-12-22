@@ -418,7 +418,6 @@ public class PluginRegistrationServiceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-60")]
     [InlineData("netstandard2.0")]
     [InlineData("net8.0")]
     public async Task UpsertPackageAsync_UnsupportedModernFramework_ExplainsRequirementsBeforeConnecting(string framework)
@@ -2117,7 +2116,6 @@ public class PluginRegistrationServiceTests
         };
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task UpsertImageAsync_SeveralCaseInsensitiveMatches_UpdatesTheExactCaseRowWhateverTheServerOrder()
     {
         var exactId = Guid.NewGuid();
@@ -2165,7 +2163,6 @@ public class PluginRegistrationServiceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task UpsertImageAsync_SeveralMatchesWithoutExactCase_UpdatesTheEarliestCreatedAndWritesTheConfiguredName()
     {
         var newerId = Guid.NewGuid();
@@ -2185,7 +2182,6 @@ public class PluginRegistrationServiceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task UpsertImageAsync_SeveralMatchesWithoutExactCaseOrCreatedOn_UpdatesTheLowestId()
     {
         var lowId = Guid.Parse("00000000-0000-0000-0000-000000000001");
