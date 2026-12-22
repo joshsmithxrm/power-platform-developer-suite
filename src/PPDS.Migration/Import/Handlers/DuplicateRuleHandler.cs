@@ -61,9 +61,10 @@ namespace PPDS.Migration.Import.Handlers
                     continue;
                 cancellationToken.ThrowIfCancellationRequested();
                 var started = false;
+                IPooledClient? client = null;
                 try
                 {
-                    await using var client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
                     var request = new OrganizationRequest("PublishDuplicateRule")
                     {
                         ["DuplicateRuleId"] = targetId
@@ -86,6 +87,11 @@ namespace PPDS.Migration.Import.Handlers
                         RecordId = sourceId,
                         Message = "Duplicate rule was not published: " + ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
                     });
+                }
+                finally
+                {
+                    if (client != null)
+                        await ClientRelease.ReleaseAsync(client, _logger).ConfigureAwait(false);
                 }
             }
         }

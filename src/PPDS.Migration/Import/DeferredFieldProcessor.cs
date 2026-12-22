@@ -226,54 +226,54 @@ namespace PPDS.Migration.Import
             }
 
             // Pass 2: write the deferred lookups.
-            for (var group = 0; group < pending.Count; group++)
+            outcomes.Planned = pending.Sum(item => item.Updates.Count);
+            try
             {
-                var (entityName, fieldList, updates, sourceIds) = pending[group];
-                _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
-                    updates.Count, entityName, fieldList);
-
-                // Report initial progress
-                context.Progress.Report(new ProgressEventArgs
+                for (var group = 0; group < pending.Count; group++)
                 {
-                    Phase = MigrationPhase.ProcessingDeferredFields,
-                    Entity = entityName,
-                    Field = fieldList,
-                    Current = 0,
-                    Total = updates.Count,
-                    Message = $"Updating deferred fields: {fieldList}"
-                });
+                    var (entityName, fieldList, updates, sourceIds) = pending[group];
+                    _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
+                        updates.Count, entityName, fieldList);
 
-                BulkOperationResult result;
-                try
-                {
-                    result = await ExecuteUpdatesAsync(
-                        entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (outcomes.IsMarkedStop(ex) && !outcomes.IsCleanupStop(ex))
-                {
-                    outcomes.AddNotAttempted(pending.Skip(group + 1).Sum(item => item.Updates.Count));
-                    throw;
-                }
-
-                if (result.WasCancelled)
-                    throw new OperationCanceledException(cancellationToken);
-
-                var unconfirmed = result.Errors.Count(error => error.IsUnconfirmed);
-                if (unconfirmed > 0 || result.NotAttemptedCount > 0)
-                {
+                    // Report initial progress
                     context.Progress.Report(new ProgressEventArgs
                     {
                         Phase = MigrationPhase.ProcessingDeferredFields,
                         Entity = entityName,
-                        Message = $"{result.NotAttemptedCount:N0} deferred lookup update(s) not attempted. " +
-                                  $"{unconfirmed:N0} unconfirmed. Verify unconfirmed updates before retrying."
+                        Field = fieldList,
+                        Current = 0,
+                        Total = updates.Count,
+                        Message = $"Updating deferred fields: {fieldList}"
                     });
+
+                    var result = await ExecuteUpdatesAsync(
+                        entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
+
+                    if (result.WasCancelled)
+                        throw new OperationCanceledException(cancellationToken);
+
+                    var unconfirmed = result.Errors.Count(error => error.IsUnconfirmed);
+                    if (unconfirmed > 0 || result.NotAttemptedCount > 0)
+                    {
+                        context.Progress.Report(new ProgressEventArgs
+                        {
+                            Phase = MigrationPhase.ProcessingDeferredFields,
+                            Entity = entityName,
+                            Message = $"{result.NotAttemptedCount:N0} deferred lookup update(s) not attempted. " +
+                                      $"{unconfirmed:N0} unconfirmed. Verify unconfirmed updates before retrying."
+                        });
+                    }
+                    if (!result.IsSuccess && !context.Options.ContinueOnError)
+                    {
+                        outcomes.AddNotAttempted(pending.Skip(group + 1).Sum(item => item.Updates.Count));
+                        break;
+                    }
                 }
-                if (!result.IsSuccess && !context.Options.ContinueOnError)
-                {
-                    outcomes.AddNotAttempted(pending.Skip(group + 1).Sum(item => item.Updates.Count));
-                    break;
-                }
+            }
+            catch
+            {
+                outcomes.Stop();
+                throw;
             }
 
             stopwatch.Stop();
@@ -344,8 +344,11 @@ namespace PPDS.Migration.Import
             // A bulk call's outcomes are confirmed when it returns. The fallback counts each of its own
             // updates as it settles, and its result is never passed here, so nothing is counted twice.
             var offset = 0;
+            var returnedCalls = 0;
+            var oneByOne = false;
             void CaptureBulkResult(BulkOperationResult returned)
             {
+                returnedCalls++;
                 outcomes.AddUpdated(returned.SuccessCount);
                 outcomes.AddNotAttempted(returned.NotAttemptedCount);
                 var unconfirmed = 0;
@@ -375,14 +378,25 @@ namespace PPDS.Migration.Import
                     BulkOperationType.Update,
                     bulkOptions,
                     null, // clientOptions
-                    (_, recs) => ExecuteIndividualUpdatesAsync(
-                        entityName, recs.ToList(), sourceIds, fieldList, context, outcomes, cancellationToken),
+                    (_, recs) =>
+                    {
+                        oneByOne = true;
+                        return ExecuteIndividualUpdatesAsync(
+                            entityName, recs.ToList(), sourceIds, fieldList, context, outcomes, cancellationToken);
+                    },
                     progressAdapter,
                     bulkResultReturned: CaptureBulkResult,
                     cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (offset != 0 && !IsInterruption(context, ex))
+            catch (Exception ex)
             {
+                // The probe is the first call. An executor that stops with an exception publishes what it sent, and
+                // that is then the second one. Without it, nobody knows how far the call got.
+                if (!oneByOne && returnedCalls < 2)
+                    outcomes.AddUnknown(updates.Count - returnedCalls);
+                if (offset == 0 || IsInterruption(context, ex))
+                    throw;
+
                 // The probe settled. A later exception is a run diagnostic, not a second row rejection.
                 // Preserve all observed batches and let the caller see the original exception.
                 outcomes.MarkStop(ex, cleanupDiagnostic: true);
@@ -446,6 +460,10 @@ namespace PPDS.Migration.Import
                             Message = "Deferred update is unconfirmed. Verify the target before retrying."
                         });
                     }
+
+                    // The report failed while the request was out, so its answer is not known either.
+                    else if (client != null && IsInterruption(context, ex))
+                        outcomes.AddUnknown(1);
 
                     if (IsInterruption(context, ex))
                         interruption = ExceptionDispatchInfo.Capture(ex);
@@ -514,7 +532,6 @@ namespace PPDS.Migration.Import
                                 entityName, updates[i].Id);
                         }
 
-                        outcomes.AddNotAttempted(updates.Count - i - 1);
                         outcomes.MarkStop(rejection, cleanupDiagnostic: false);
                         ExceptionDispatchInfo.Throw(rejection);
                     }

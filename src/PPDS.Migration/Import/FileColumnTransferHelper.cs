@@ -99,7 +99,19 @@ namespace PPDS.Migration.Import
             // D2 exception: FileContinuationToken is session-bound; must use same client for all chunks.
             await using var client = await _connectionPool.GetClientAsync(
                 cancellationToken: cancellationToken).ConfigureAwait(false);
+            await UploadAsync(client, entityName, recordId, fieldName, data, fileName, mimeType, cancellationToken)
+                .ConfigureAwait(false);
+        }
 
+        // For a caller that releases the client itself, after it recorded the outcome.
+        internal Task<IPooledClient> GetClientAsync(CancellationToken cancellationToken) =>
+            _connectionPool.GetClientAsync(cancellationToken: cancellationToken);
+
+        internal static async Task UploadAsync(
+            IPooledClient client, string entityName, Guid recordId, string fieldName,
+            byte[] data, string fileName, string mimeType,
+            CancellationToken cancellationToken)
+        {
             // Step 1: Initialize the upload
             var initRequest = new OrganizationRequest("InitializeFileBlocksUpload")
             {

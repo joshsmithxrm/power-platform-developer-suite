@@ -19,6 +19,8 @@ namespace PPDS.Migration.Import
         private int _updated;
         private int _rejected;
         private int _unresolved;
+        private int _planned = -1;
+        private int _unknown;
         private StopMark? _stop;
 
         /// <summary>Records whose deferred update was confirmed.</summary>
@@ -60,6 +62,20 @@ namespace PPDS.Migration.Import
                 Interlocked.Add(ref _notAttempted, records);
         }
 
+        /// <summary>The updates to send, once they are known. Null while the phase still works them out.</summary>
+        internal int? Planned
+        {
+            get => Volatile.Read(ref _planned) is var planned and >= 0 ? planned : null;
+            set => Volatile.Write(ref _planned, value ?? -1);
+        }
+
+        /// <summary>Counts updates of a bulk call that threw without saying what it had sent.</summary>
+        internal void AddUnknown(int records) => Interlocked.Add(ref _unknown, records);
+
+        /// <summary>The phase stopped by an exception: every planned update without an outcome was not attempted.</summary>
+        internal void Stop() => Volatile.Write(ref _notAttempted, Math.Max(0,
+            (Planned ?? 0) - Updated - Volatile.Read(ref _rejected) - Volatile.Read(ref _unknown) - _errors.Count(error => error.IsUnconfirmed)));
+
         // The retry manifest uses source IDs. A deferred target may have a remapped ID.
         internal void AddUnconfirmed(string entityName, Guid sourceId) => _errors.Enqueue(new MigrationError
         {
@@ -98,7 +114,7 @@ namespace PPDS.Migration.Import
         {
             var updated = Updated;
             var errors = _errors.ToArray();
-            var unconfirmed = errors.Count(error => error.IsUnconfirmed);
+            var unconfirmed = errors.Count(error => error.IsUnconfirmed) + Volatile.Read(ref _unknown);
             var unresolved = Volatile.Read(ref _unresolved);
             var failures = Volatile.Read(ref _rejected) + unresolved;
             var notAttempted = Volatile.Read(ref _notAttempted);

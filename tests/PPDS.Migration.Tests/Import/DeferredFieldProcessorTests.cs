@@ -414,7 +414,7 @@ public class DeferredFieldProcessorTests
         var snapshot = tally.Snapshot();
         snapshot.SuccessCount.Should().Be(stopped ? 1 : 2);
         snapshot.FailureCount.Should().Be(1);
-        snapshot.NotAttemptedCount.Should().Be(continueOnError ? 0 : 1);
+        snapshot.NotAttemptedCount.Should().Be(stopped ? 1 : 0, "the third update was not sent when the phase stopped");
         snapshot.Errors.Should().ContainSingle(e => e.RecordId == context.Data.EntityData["team"][1].Id)
             .Which.Message.Should().EndWith("update rejected");
     }

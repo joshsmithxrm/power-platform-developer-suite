@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Security;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
@@ -114,10 +115,15 @@ namespace PPDS.Migration.Import
                         throw stop;
                     }
 
-                    context.FileUploads.Start();
+                    var started = false;
+                    IPooledClient? client = null;
                     try
                     {
-                        await _transferHelper.UploadAsync(
+                        client = await _transferHelper.GetClientAsync(cancellationToken).ConfigureAwait(false);
+                        started = true;
+                        context.FileUploads.Start();
+                        await FileColumnTransferHelper.UploadAsync(
+                            client,
                             entityName,
                             targetRecordId,
                             fileData.FieldName,
@@ -139,6 +145,8 @@ namespace PPDS.Migration.Import
                             "Failed to upload file column {Field} for {Entity}/{RecordId}",
                             fileData.FieldName, entityName, targetRecordId);
 
+                        if (!started)
+                            context.FileUploads.Start();
                         context.FileUploads.Settle();
                         failureCount++;
                         var error = new MigrationError
@@ -157,6 +165,11 @@ namespace PPDS.Migration.Import
                             context.RejectionStop = ex;
                             throw;
                         }
+                    }
+                    finally
+                    {
+                        if (client != null)
+                            await ClientRelease.ReleaseAsync(client, _logger).ConfigureAwait(false);
                     }
                 }
             }

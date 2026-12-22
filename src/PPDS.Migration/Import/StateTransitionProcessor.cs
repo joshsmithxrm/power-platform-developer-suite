@@ -78,6 +78,7 @@ namespace PPDS.Migration.Import
                     cancellationToken.ThrowIfCancellationRequested();
                     processed++;
                     var started = false;
+                    IPooledClient? client = null;
 
                     try
                     {
@@ -90,7 +91,7 @@ namespace PPDS.Migration.Import
                             targetId = mappedId;
                         }
 
-                        await using var client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                        client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
 
                         // Check if record is already in target state (AC-16)
                         if (await IsAlreadyInTargetStateAsync(client, entityName, targetId, transition, cancellationToken).ConfigureAwait(false))
@@ -149,6 +150,11 @@ namespace PPDS.Migration.Import
                         };
                         errors.Add(error);
                         tally.AddError(error);
+                    }
+                    finally
+                    {
+                        if (client != null)
+                            await ClientRelease.ReleaseAsync(client, _logger).ConfigureAwait(false);
                     }
 
                     if (processed % 50 == 0)

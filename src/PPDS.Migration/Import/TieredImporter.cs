@@ -348,18 +348,15 @@ namespace PPDS.Migration.Import
                         rejections = relationships.Errors;
                 }
 
-                // Deferred updates confirmed before this import's own report write failure or a cancellation
-                // stopped the deferred phase keep their count, and the unresolved lookups it had already found
-                // (with ContinueOnError) keep their errors, once. The phase never returned, so ErrorCallback was
-                // not called for them and is not called now. Once the phase has returned, its own result and
-                // the rows already added are used instead. The same snapshot is taken for the two strict stops the
-                // phase marked by reference (#2218): an ordinary client release failure after a confirmed update,
-                // whose error row is then a diagnostic rather than a failed record, and an ordinary rejection whose
-                // stopped the phase (#1945). Any other failure keeps the phase's own outcome.
+                // Deferred updates confirmed before the deferred phase stopped keep their count, whatever stopped it,
+                // and the unresolved lookups it had already found (with ContinueOnError) keep their errors, once.
+                // The phase never returned, so ErrorCallback was not called for them and is not called now. Once the
+                // phase has returned, its own result and the rows already added are used instead. The phase marks two
+                // strict stops by reference: an ordinary client release failure after a confirmed update, whose error
+                // row is then a diagnostic rather than a failed record (#2218), and an ordinary rejection (#1945).
                 var deferred = deferredResult;
                 var markedDeferredStop = deferred == null && deferredOutcomes.IsMarkedStop(exception);
-                if (deferred == null &&
-                    (streamFailed || exception is OperationCanceledException || markedDeferredStop))
+                if (deferred == null && step == LaterStep.DeferredLookups)
                 {
                     deferred = deferredOutcomes.Snapshot();
                     foreach (var error in deferred.Errors)
@@ -1134,7 +1131,12 @@ namespace PPDS.Migration.Import
 
             var data = context.Data;
             if (stoppedAt == LaterStep.DeferredLookups)
-                Add(context.DeferredOutcomes?.Snapshot().NotAttemptedCount ?? 0, "deferred lookup update(s)");
+            {
+                if (context.DeferredOutcomes is { Planned: not null } deferred)
+                    Add(deferred.Snapshot().NotAttemptedCount, "deferred lookup update(s)", deferred.Snapshot().UnconfirmedCount);
+                else if (context.Plan.DeferredFieldCount > 0)
+                    left.Add("all deferred lookup updates"); // the phase stopped before it counted them
+            }
             if (stoppedAt <= LaterStep.Files)
                 AddStep(data.FileData.Sum(table => table.Value.Count(file => context.TryGetWrittenId(table.Key, file.RecordId, out _))),
                     context.FileUploads, "file upload(s)");

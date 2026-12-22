@@ -2402,12 +2402,13 @@ public class TieredImporterTests
                 break;
 
             case DeferredInterruption.OrdinaryObserverFailure:
-                // Negative control (#1945): no count is inferred for a phase stopped by any other failure.
+                // Any other failure keeps the same counts and the found lookup failure, and has its own row (#1945).
                 Assert.Same(observerFailure, Assert.Single(outcome.Reported));
-                Assert.Equal(0, result.RecordsUpdated);
-                Assert.Equal(0, result.UnresolvedLookupFailures);
-                var row = Assert.Single(result.Errors);
-                Assert.Equal(observerFailure.Message, row.Message);
+                Assert.Equal(1, result.RecordsUpdated);
+                Assert.Equal(1, result.UnresolvedLookupFailures);
+                Assert.Equal(2, result.Errors.Count);
+                Assert.Single(result.Errors, e => unresolvedRow(e));
+                var row = Assert.Single(result.Errors, e => e.Message == observerFailure.Message);
                 Assert.Same(row, Assert.Single(logged));
                 Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
                 break;
@@ -2695,7 +2696,9 @@ public class TieredImporterTests
         var confirmed = executed - (step == DeferredRowStep.Execute ? 1 : 0);
         var cleanupStop = stopped && !interrupted && step == DeferredRowStep.Release;
         Assert.Equal(confirmed, result.RecordsUpdated);
-        Assert.Equal(stopped && rejected ? 1 : 0, result.DeferredUpdatesNotAttempted);
+        // The rows after the fault were not sent, and neither was the row whose client was never acquired (#1945).
+        Assert.Equal(!stopped ? 0 : ids.Length - faultRow - (interrupted && step == DeferredRowStep.Acquire ? 0 : 1),
+            result.DeferredUpdatesNotAttempted);
         if (cleanupStop) Assert.Equal(2, result.RecordsUpdated);
         Assert.Equal(3, result.RecordsImported);
         var final = notices.Where(e => e.Current > 0).ToList();
@@ -2978,10 +2981,10 @@ public class TieredImporterTests
         }
     }
 
-    // ---- #2218 control: an observer failure after confirmed updates is not a marked stop ----
+    // ---- #2218 control: an observer failure after confirmed updates is not a marked stop, and keeps the counts ----
 
     [Fact]
-    public async Task DeferredFallback_StrictObserverFailureAfterConfirmedUpdates_KeepsExistingOutcome()
+    public async Task DeferredFallback_StrictObserverFailureAfterConfirmedUpdates_IsAnErrorAndKeepsTheCounts()
     {
         SetupSchemaValidatorNoMismatches();
         var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
@@ -3032,11 +3035,12 @@ public class TieredImporterTests
 
         var result = await _sut.ImportAsync(data, plan, options, progress.Object);
 
-        // Unchanged (#1945): the observer failure is not a marked stop, so nothing is inferred for the phase.
+        // The observer failure is not a marked stop, so it has an ordinary row. All three updates were confirmed (#1945).
         Assert.Same(observerFailure, Assert.Single(outcome.Reported));
         Assert.Null(outcome.Receipt);
         Assert.False(result.Success);
-        Assert.Equal(0, result.RecordsUpdated);
+        Assert.Equal(3, result.RecordsUpdated);
+        Assert.Equal(0, result.DeferredUpdatesNotAttempted);
         var row = Assert.Single(result.Errors);
         Assert.Equal(observerFailure.Message, row.Message);
         Assert.False(row.CleanupDiagnostic);

@@ -1001,6 +1001,127 @@ public class TieredImporterLaterPhaseTests
             $"The import stopped after the records were written. {expected}import all of the data again in Upsert mode.");
     }
 
+    public enum LookupStop { BulkReturnsCancelled, BulkThrowsWithPartial, BulkThrowsWithoutPartial, OneByOneCancelled, ReporterFails }
+
+    [Theory]
+    [InlineData(LookupStop.BulkReturnsCancelled, 2, 5, 1)]
+    [InlineData(LookupStop.BulkThrowsWithPartial, 2, 5, 1)]
+    [InlineData(LookupStop.BulkThrowsWithoutPartial, 1, 4, 3)]
+    [InlineData(LookupStop.OneByOneCancelled, 1, 6, 1)]
+    [InlineData(LookupStop.ReporterFails, 4, 4, 0)]
+    public async Task StoppedDuringTheDeferredLookups_CountsTheRestOfTheTableAndTheTablesNotReached(
+        LookupStop how, int updated, int notAttempted, int unconfirmed)
+    {
+        // Four accounts and four contacts have a deferred lookup each. The import stops while the accounts get theirs.
+        Entity[] Four(string table, string lookup) => Enumerable.Range(0, 4).Select(_ => new Entity(table, Guid.NewGuid()) { ["name"] = "N", [lookup] = null }).ToArray();
+        var (accounts, contacts) = (Four("account", "parentaccountid"), Four("contact", "managerid"));
+        foreach (var row in accounts) row["parentaccountid"] = accounts[0].ToEntityReference();
+        foreach (var row in contacts) row["managerid"] = contacts[0].ToEntityReference();
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new[] { "account", "contact" }.Select(t => new EntitySchema { LogicalName = t, PrimaryIdField = t + "id" }).ToList() },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { ["account"] = accounts, ["contact"] = contacts }
+        };
+        var plan = Plan(new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "parentaccountid" }, ["contact"] = new[] { "managerid" } }, "account", "contact");
+        using var stop = new CancellationTokenSource();
+        var partial = new BulkOperationResult
+        {
+            SuccessCount = 1, FailureCount = 1, NotAttemptedCount = 1, WasCancelled = true,
+            Errors = new[] { new BulkOperationError { Index = 1, IsUnconfirmed = true, Message = "No answer" } }
+        };
+        _bulk.Setup(x => x.UpdateMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string e, IEnumerable<Entity> r, BulkOperationOptions _, DataverseClientOptions _, IProgress<ProgressSnapshot> p, CancellationToken _) =>
+            {
+                var rows = r.ToList();
+                if (how == LookupStop.OneByOneCancelled)
+                    return new BulkOperationResult { FailureCount = 1, Errors = new[] { new BulkOperationError { Message = "UpdateMultiple is not enabled on the entity account" } } };
+                if (rows.Count == 1 || how == LookupStop.ReporterFails)
+                    return BulkSucceed("UpdateMultiple " + e, rows);
+                stop.Cancel();
+                if (how == LookupStop.BulkReturnsCancelled)
+                    return partial;
+                if (how == LookupStop.BulkThrowsWithPartial)
+                    ((IProgress<BulkOperationResult>)p).Report(partial);
+                throw new OperationCanceledException(stop.Token);
+            });
+        var singles = 0;
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>())).Returns(() =>
+        {
+            if (++singles < 2)
+                return Task.FromResult(new OrganizationResponse());
+            stop.Cancel();
+            throw new OperationCanceledException(stop.Token);
+        });
+        ImportResult? receipt = null;
+        var progress = new Mock<IProgressReporter>();
+        if (how == LookupStop.ReporterFails)
+            progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.ProcessingDeferredFields && e.Entity == "contact")))
+                .Throws(new InvalidOperationException("reporter failed"));
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(r => receipt = r);
+
+        try
+        {
+            receipt = await CreateImporter().ImportAsync(data, plan, new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true }, progress.Object, stop.Token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        receipt!.Success.Should().BeFalse();
+        receipt.RecordsImported.Should().Be(8);
+        receipt.RecordsUpdated.Should().Be(updated);
+        receipt.DeferredUpdatesNotAttempted.Should().Be(notAttempted);
+        receipt.DeferredUpdatesUnconfirmed.Should().Be(unconfirmed);
+        const string what = "deferred lookup update(s)";
+        receipt.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped).Which.Message.Should().StartWith(
+            $"The import stopped after the records were written. Not attempted: {notAttempted} {what}. " +
+            (unconfirmed > 0 ? $"Sent, but not confirmed: {unconfirmed} {what}. " : "") +
+            (how == LookupStop.ReporterFails ? "Correct the error" : "To finish"));
+    }
+
+    [Theory]
+    [InlineData(FailingStep.File)]
+    [InlineData(FailingStep.State)]
+    [InlineData(FailingStep.Publication)]
+    public async Task ReleaseFailsAfterAnAnswer_IsNoFailureAndDoesNotHideALaterItemWithoutAnAnswer(FailingStep step)
+    {
+        // The first of four is answered, and giving its connection back fails. The second gets no answer.
+        var answered = false;
+        var released = 0;
+        _client.Setup(c => c.DisposeAsync()).Returns(() =>
+        {
+            if (!answered)
+                return ValueTask.CompletedTask;
+            answered = false;
+            released++;
+            throw new InvalidOperationException("release failed");
+        });
+        using var stop = new CancellationTokenSource();
+        _onRequest = (name, number) =>
+        {
+            if (name != RequestOf(step))
+                return;
+            answered = number == 1;
+            if (number == 1)
+                return;
+            stop.Cancel();
+            throw new OperationCanceledException(stop.Token);
+        };
+        ImportResult? receipt = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(r => receipt = r);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter(probe: new DuplicateRuleHandler(_pool.Object)).ImportAsync(
+            FourOfEverything(), EveryStepPlan(), new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true }, progress.Object, stop.Token));
+
+        released.Should().Be(1);
+        receipt!.Errors.Should().BeEmpty("the first item was made");
+        receipt.RecordsIncomplete.Should().Be(0);
+        var what = step switch { FailingStep.File => Files, FailingStep.State => States, _ => Rules };
+        receipt.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped).Which.Message.Should()
+            .Contain($"Not attempted: 2 {what}").And.Contain($"Sent, but not confirmed: 1 {what}.");
+    }
+
     [Fact]
     public async Task CancelledWhileLinksAreSentOneByOne_CountsTheOnesNotSent()
     {
