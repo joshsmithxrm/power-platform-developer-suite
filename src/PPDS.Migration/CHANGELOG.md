@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With `ImportOptions.ContinueOnError`, a record that the target refuses no longer keeps up to 99 others from being imported, and each error names its own record instead of `MISSING_RECORD_IN_BATCH` or `UNATTRIBUTED_BATCH_FAULT` (#2356).
 - **Breaking: `TieredImporter` refuses data with a number that the target would round.** Dataverse rounds a decimal, floating point or currency value with more decimal places than the target keeps, and reports success, so the import stored another number without saying so. It now throws `ImportRefusedException` (`NumberWouldBeRounded`) before anything is written and names the table, column and record. If the write that carries an amount may not have the record's currency, the fewest places of any currency count, and the message says why (#2330).
 - **Breaking: `TieredImporter` refuses `ImportMode.Skip`, and any undefined mode, for a whole import.** Skip upserted every record. It throws the new `ImportRefusedException` before anything is written. Per-table `importMode="skip"` is unchanged (#1914).
 - **Breaking: an import never disables or re-enables shared plug-in steps.** A table to be imported with `disableplugins="true"` is refused with `ImportRefusedException`, naming the tables, before anything is written. Set `ImportOptions.RespectDisablePluginsSetting` to false to ignore the setting and run normal plug-in logic (#1921).

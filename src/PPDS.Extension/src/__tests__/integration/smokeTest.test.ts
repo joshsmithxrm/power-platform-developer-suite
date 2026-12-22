@@ -471,7 +471,7 @@ describe('Extension Smoke Tests', () => {
                 const restart = extension.runCommand('ppds.restartDaemon');
                 expect(daemons).toHaveLength(2);
                 daemons[0].proc.emit('error', new Error('early error of the replaced daemon'));
-                daemons[1].answerHello({ protocolVersion: 1, capabilities: [], daemonVersion: '9.9.9-test' });
+                daemons[1].answerHello({ protocolVersion: 2, capabilities: [], daemonVersion: '9.9.9-test' });
                 await restart;
                 await extension.outcome();
                 daemons[0].proc.emit('error', new Error('late error of the replaced daemon'));
@@ -485,7 +485,7 @@ describe('Extension Smoke Tests', () => {
             });
         });
 
-        const HELLO_OK = { protocolVersion: 1, capabilities: [], daemonVersion: '9.9.9-test' };
+        const HELLO_OK = { protocolVersion: 2, capabilities: [], daemonVersion: '9.9.9-test' };
         const restartFailures = [
             {
                 failure: 'a failed handshake',
@@ -892,7 +892,7 @@ describe('Extension Smoke Tests', () => {
 
         // Test Connection reads with the node's profile too.
         const { DaemonClient } = await import('../../daemonClient.js');
-        const query = vi.spyOn(DaemonClient.prototype, 'querySql').mockResolvedValue({ records: [{ name: 'org' }], executionTimeMs: 1 } as never);
+        const query = vi.spyOn(DaemonClient.prototype, 'queryFetch').mockResolvedValue({ records: [{ name: 'org' }], executionTimeMs: 1 } as never);
         await handlers.get('ppds.testConnection')!(node);
         expect(query.mock.calls.at(-1)![0]).toMatchObject({ environmentUrl: 'https://b.crm.dynamics.com', profileName: 'Profile B' });
     });

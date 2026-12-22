@@ -26,7 +26,7 @@ public class ImportRecordIndexTests
     {
         // The probe sends record 0 alone; the other seven go in batches of two: [1,2] [3,4] [5,6] [7].
         // Records r2 (first batch), r5 (third) and r7 (the last) fail, failing their whole request.
-        var fake = new FakeBulkDataverse();
+        var fake = new FakeBulkDataverse { TableType = null }; // a refused batch is not sent again
         fake.FailingNames.UnionWith(["r2", "r5", "r7"]);
         var prober = new BulkOperationProber(fake.CreateExecutor());
 
@@ -48,7 +48,7 @@ public class ImportRecordIndexTests
     {
         // The import sends batches of 100. With 305 records the probe sends record 0 and the rest go as
         // [1-100] [101-200] [201-300] [301-304]. r50 (first), r250 (third) and r302 (last) fail their batch.
-        var fake = new FakeBulkDataverse();
+        var fake = new FakeBulkDataverse { TableType = null }; // a refused batch is not sent again
         fake.FailingNames.UnionWith(["r50", "r250", "r302"]);
         var importer = CreateImporter(fake);
 
@@ -71,7 +71,7 @@ public class ImportRecordIndexTests
             records[i]["ownerid"] = new EntityReference("systemuser", i % 2 == 0 ? ownerA : ownerB);
         }
 
-        var fake = new FakeBulkDataverse();
+        var fake = new FakeBulkDataverse { TableType = null }; // a refused batch is not sent again
         fake.FailingNames.UnionWith(["r100", "r500", "r604"]);
         var importer = CreateImporter(fake);
 
