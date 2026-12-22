@@ -120,12 +120,10 @@ after the release PR merges.
 
 ### 2. Generate and Review the Release Scope Advisory
 
-Reconcile every included `develop` PR and its breaking declaration with the
-reviewed promotion PR, its actual diff and its landed commit. A squash can
-remove the original commit IDs from the release range. Carry required
-breaking labels, changelogs, migration instructions and contributor credit
-through promotion. Stop if the mapping is incomplete or a declaration is
-missing. A list of PRs into `main` alone cannot prove completeness.
+Reconcile every PR merged into `main` since the last release tag, and its
+breaking declaration, with its landed commit. Check the breaking labels,
+changelogs, migration instructions and contributor credit. Stop if a
+declaration is missing.
 
 Run the read-only release model against the exact release range.
 
@@ -283,8 +281,8 @@ strong-name key change forces a major. Both rules are in the
 The pull request to `main` runs Full verification. To run it separately, dispatch it on a branch or tag that points at
 the release commit; this works once `full-verification.yml` is on `main`. Confirm the resolved SHA and check every job.
 
-Run every gate below locally. Build and Test check PRs and pushes on both
-`develop` and `main`. A push of a short-lived release branch alone does not
+Run every gate below locally. Build and Test check PRs and pushes on
+`main`. A push of a short-lived release branch alone does not
 exercise those gates. For a PR to `main` the [test gates](../../specs/test-gates.md)
 require Full verification alongside the fast checks. Verify every
 affected job on the exact commit. Local verification remains required.
@@ -733,7 +731,7 @@ approved new commit each time. Stop on a conflict, failure or unexpected
 ref. Never force an update.
 
 A push to `release/X.Y` does not trigger the Build and Test workflows
-for `main` and `develop`. Run Step 6 and Full verification on the actual branch commit before
+for `main`. Run Step 6 and Full verification on the actual branch commit before
 tagging. A draft PR to `main` can also exercise the full comparison gates.
 Check which tree those jobs verified. Keep the PR unmerged until the
 post-release comparison below.

@@ -127,11 +127,11 @@ def test_actual_refusal_bash_fails_and_reports_no_live_tests(workflow, tmp_path)
     ("reference-cache-trust.yml", ("pull_request",)),
     ("marketplace-listing-gate.yml", ("push",)),
 ])
-def test_path_scoped_checks_cover_both_branches(name, events):
+def test_path_scoped_checks_run_on_main(name, events):
     workflow = load_workflow(name)
     triggers = workflow[event_key(workflow)]
     for event in events:
-        assert triggers[event]["branches"] == ["main", "develop"]
+        assert triggers[event]["branches"] == ["main"]
         assert triggers[event]["paths"], "preserve the existing scope for this specialized lane"
     if name == "marketplace-listing-gate.yml":
         assert set(triggers["pull_request"]) == {"paths"}, "listing PRs already run on all bases"
