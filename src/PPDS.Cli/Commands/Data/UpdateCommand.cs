@@ -78,7 +78,7 @@ public static class UpdateCommand
 
         var filterOption = new Option<string?>("--filter")
         {
-            Description = "SQL-like filter expression to match records for update (e.g., \"statecode eq 0\")"
+            Description = "SQL condition selecting the records to update (e.g., \"statecode = 0 AND name like 'Contoso%'\"): a column compared with a literal, IN, LIKE, IS NULL or BETWEEN, joined by AND and OR; a choice or status column by its number, a yes/no column by 0 or 1; anything else is refused before any record is read"
         };
 
         var setOption = new Option<string?>("--set", "-s")
@@ -101,7 +101,7 @@ public static class UpdateCommand
 
         var forceOption = new Option<bool>("--force")
         {
-            Description = "Skip confirmation prompt (required for non-interactive execution)",
+            Description = "Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs and are not compared with an earlier --dry-run. To update exactly the records you reviewed, pass a CSV of their ids (from the --dry-run JSON output) and the new values with --file.",
             DefaultValueFactory = _ => false
         };
 
@@ -113,7 +113,7 @@ public static class UpdateCommand
 
         var limitOption = new Option<int?>("--limit")
         {
-            Description = "Maximum number of records to update (fails if query returns more)"
+            Description = "Maximum number of records to update: if more match, nothing is updated"
         };
         limitOption.Validators.Add(result =>
         {
@@ -267,6 +267,12 @@ public static class UpdateCommand
     {
         try
         {
+            // A filter FetchXML cannot express exactly is refused before signing in or reading anything (#1705).
+            if (!string.IsNullOrEmpty(filter))
+            {
+                DataFilter.Translate(entity, filter);
+            }
+
             // Connect to Dataverse
             if (!globalOptions.IsJsonMode)
             {
@@ -360,8 +366,10 @@ public static class UpdateCommand
             // Check limit
             if (limit.HasValue && entitiesToUpdate.Count > limit.Value)
             {
-                WriteError(globalOptions, "LIMIT_EXCEEDED",
-                    $"Query returned {entitiesToUpdate.Count} records, exceeds --limit {limit.Value}");
+                // With --filter, reading stops once the limit is passed, so the count is a lower bound.
+                WriteError(globalOptions, "LIMIT_EXCEEDED", string.IsNullOrEmpty(filter)
+                    ? $"{entitiesToUpdate.Count} records were given, more than --limit {limit.Value}. Nothing was updated."
+                    : $"At least {entitiesToUpdate.Count} records match the filter, more than --limit {limit.Value}. Nothing was updated.");
                 return ExitCodes.ValidationError;
             }
 
@@ -420,7 +428,7 @@ public static class UpdateCommand
             // Confirmation prompt (unless --force)
             if (!force)
             {
-                if (!Console.IsInputRedirected)
+                if (!DataCommandGroup.IsInputRedirected())
                 {
                     Console.Error.Write($"Type 'update {entitiesToUpdate.Count}' to confirm, or Ctrl+C to cancel: ");
                     var confirmation = Console.ReadLine();
@@ -431,6 +439,13 @@ public static class UpdateCommand
                         return ExitCodes.Success;
                     }
                     Console.Error.WriteLine();
+
+                    // Records can start or stop matching while the confirmation waits.
+                    if (!string.IsNullOrEmpty(filter))
+                    {
+                        await dataQueryService.EnsureFilterSelectionUnchangedAsync(
+                            entity, filter, limit, entitiesToUpdate.Select(e => e.Id).ToList(), cancellationToken);
+                    }
                 }
                 else
                 {

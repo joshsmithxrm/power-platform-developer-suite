@@ -1164,6 +1164,7 @@ namespace PPDS.Migration.Import
             total.NotAttemptedCount += part.NotAttemptedCount;
             total.UnansweredCount += part.UnansweredCount;
             total.LaterPhasesSkipped |= part.LaterPhasesSkipped;
+            total.OutcomeUncertain |= part.OutcomeUncertain;
             total.Success &= part.Success;
             total.RejectedBeforeWrite.AddRange(part.RejectedBeforeWrite);
             if (part.Errors.Count > 0) total.Errors = total.Errors.Concat(part.Errors).ToArray();
@@ -1444,14 +1445,16 @@ namespace PPDS.Migration.Import
 
             // A source ID is not a receipt. Only confirmed entity writes can own later effects.
             var written = context.WrittenRecords!;
-            written.MarkWritten(entityName, preparedRecords, bulkResult);
+            var accountedFor = written.MarkWritten(entityName, preparedRecords, bulkResult);
+            result.OutcomeUncertain = !accountedFor || bulkResult.Errors.Any(error => error.IsUnconfirmed);
             foreach (var row in preparedRecords)
             {
                 if (written.Contains(entityName, row.Id))
                     idMappings.AddMapping(entityName, row.Id, row.Id);
-                else if (written.IsUnknown(entityName, row.Id) || written.IsFiltered(entityName, row.Id) ||
-                    written.HasConfirmedOccurrence(entityName, row.Id))
+                else if (written.IsUnknown(entityName, row.Id))
                     result.LaterPhasesSkipped = true;
+                else if (written.IsFiltered(entityName, row.Id) || written.HasConfirmedOccurrence(entityName, row.Id))
+                    result.LaterPhasesSkipped = result.OutcomeUncertain = true;
             }
             foreach (var (id, transition) in pendingStates)
             {
@@ -1462,7 +1465,9 @@ namespace PPDS.Migration.Import
                 warnings.AddWarning(new ImportWarning
                 {
                     Code = ImportWarningCodes.LaterPhasesSkipped, Entity = entityName,
-                    Message = $"Later writes were withheld for unconfirmed or ambiguous {entityName} records. Verify the target before retrying."
+                    Message = result.OutcomeUncertain
+                        ? $"Later writes were withheld for unconfirmed or ambiguous {entityName} records. Verify the target before retrying."
+                        : $"Later writes were withheld for {entityName}: some of its rows never ran, and which ones is not known."
                 });
 
             // A short bulk response proves a count, never the identity of the missing row.

@@ -1174,6 +1174,7 @@ public class CycleImportTests
             .Should().Equal(p.Id, q.Id);
         var table = result.EntityResults.Should().ContainSingle().Which;
         (table.SuccessCount, table.FailureCount, table.NotAttemptedCount, table.UnconfirmedCount).Should().Be((1, 1, 2, 0));
+        table.OutcomeUncertain.Should().BeFalse();
         result.Errors.Should().ContainSingle(e => e.RecordId == q.Id).Which.RecordIndex.Should().Be(2);
         result.RecordsNotAttempted.Should().Be(2);
         result.Success.Should().BeFalse();

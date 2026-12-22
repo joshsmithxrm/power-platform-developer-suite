@@ -473,7 +473,11 @@ public class ImportCommandTests : IDisposable
         Assert.Equal(2, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult
         {
             Success = false, RecordsNotAttempted = 2,
-            EntityResults = new[] { new PPDS.Migration.Import.EntityImportResult { FailureCount = 1 } }
+            EntityResults = new[] { new PPDS.Migration.Import.EntityImportResult { FailureCount = 1, LaterPhasesSkipped = true } }
+        }));
+        Assert.Equal(12, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult
+        {
+            Success = false, EntityResults = new[] { new PPDS.Migration.Import.EntityImportResult { OutcomeUncertain = true } }
         }));
         Assert.Equal(0, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = true, RelationshipsSkipped = 1 }));
     }

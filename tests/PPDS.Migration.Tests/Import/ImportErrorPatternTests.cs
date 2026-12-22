@@ -733,6 +733,7 @@ public class ImportErrorPatternTests : IDisposable
         var row = result.EntityResults.Should().ContainSingle().Which;
         row.NotAttemptedCount.Should().Be(3 - attempts);
         row.UnconfirmedCount.Should().Be(timeout ? 1 : 0);
+        row.OutcomeUncertain.Should().Be(timeout, "a rejected row and a row that never ran are not uncertain");
         row.RecordCount.Should().Be(attempts);
         row.SuccessCount.Should().Be(successes);
         row.FailureCount.Should().Be(timeout ? 0 : 1);

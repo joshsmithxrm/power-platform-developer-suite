@@ -361,7 +361,9 @@ namespace PPDS.Migration.Formats
                 var schemaField = entitySchema?.Fields.FirstOrDefault(f =>
                     f.LogicalName.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
 
-                var columnType = fieldType ?? schemaField?.Type;
+                // A field's own type must not replace a schema type that has a fixed format, or the format check
+                // could be skipped (#2281).
+                var columnType = CmtValueFormat.HasFixedFormat(schemaField?.Type) ? schemaField!.Type : fieldType ?? schemaField?.Type;
                 // Use the same inferred type for parsing and for redacted error messages.
                 if (string.IsNullOrEmpty(columnType) && fieldElement.Attribute("lookupentity") != null)
                 {
@@ -375,7 +377,8 @@ namespace PPDS.Migration.Formats
                 }
                 catch (FormatException)
                 {
-                    throw CreateValueException(entityName, fieldName, columnType ?? string.Empty, recordPosition, fieldValue);
+                    throw CreateValueException(entityName, fieldName, columnType ?? string.Empty, recordPosition, fieldValue,
+                        markedAsLookup: fieldElement.Attribute("lookupentity") != null || IsLookupType(fieldType));
                 }
 
                 if (parsedValue != null)
@@ -406,7 +409,9 @@ namespace PPDS.Migration.Formats
                 "string" or "memo" or "nvarchar" => value,
                 "int" or "integer" or "number" => CmtValueFormat.ParseInt32(value!),
                 "bigint" => CmtValueFormat.ParseInt64(value!),
-                "decimal" or "money" => CmtValueFormat.ParseDecimal(value!),
+                "decimal" => CmtValueFormat.ParseDecimal(value!),
+                // Dataverse accepts a bare decimal for a money column and stores nothing (#2114).
+                "money" => new Money(CmtValueFormat.ParseDecimal(value!)),
                 "float" or "double" => CmtValueFormat.ParseDouble(value!),
                 "bool" or "boolean" => CmtValueFormat.ParseBoolean(value!),
                 "datetime" => CmtValueFormat.ParseDateTime(value!),
@@ -421,10 +426,10 @@ namespace PPDS.Migration.Formats
         }
 
         private static ArchiveValueFormatException CreateValueException(
-            string entityName, string fieldName, string columnType, int recordPosition, string value)
+            string entityName, string fieldName, string columnType, int recordPosition, string value, bool markedAsLookup)
         {
             var type = columnType.ToLowerInvariant();
-            var isId = type is "guid" or "uniqueidentifier" or "lookup" or "customer" or "owner" or "entityreference"
+            var isId = type is "guid" or "uniqueidentifier" || IsLookupType(type) || markedAsLookup
                 || LooksLikeId.IsMatch(value);
 
             // Ids stay out of the message; a long value is cut so the message stays readable.
@@ -449,6 +454,9 @@ namespace PPDS.Migration.Formats
 
             return new ArchiveValueFormatException(message, entityName, fieldName, columnType, recordPosition);
         }
+
+        private static bool IsLookupType(string? type) =>
+            type?.ToLowerInvariant() is "lookup" or "customer" or "owner" or "entityreference" or "partylist";
 
         private const int MaxShownValueLength = 40;
 
@@ -491,7 +499,7 @@ namespace PPDS.Migration.Formats
 
             if (strict)
             {
-                if (string.IsNullOrEmpty(idValue) || string.IsNullOrEmpty(entityName))
+                if (string.IsNullOrEmpty(idValue) || string.IsNullOrWhiteSpace(entityName))
                 {
                     throw new FormatException();
                 }

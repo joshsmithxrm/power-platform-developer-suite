@@ -227,7 +227,7 @@ public static class ImportCommand
     internal static int ToExitCode(ImportResult result)
     {
         if (result.RecordsUnconfirmed > 0 || result.DeferredUpdatesUnconfirmed > 0 ||
-            result.Errors.Any(error => error.IsUnconfirmed) || result.EntityResults.Any(entity => entity.UnconfirmedCount > 0 || entity.LaterPhasesSkipped))
+            result.Errors.Any(error => error.IsUnconfirmed) || result.EntityResults.Any(entity => entity.OutcomeUncertain))
             return ExitCodes.Incomplete;
 
         return result.Success ? ExitCodes.Success : ExitCodes.Failure;

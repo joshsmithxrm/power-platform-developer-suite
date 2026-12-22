@@ -362,13 +362,13 @@ ppds data update --entity account --id 00000000-0000-0000-0000-000000000001 --se
 ppds data update --entity account --file updates.csv --id-column accountid
 
 # Query-based update
-ppds data update --entity account --filter "statecode eq 0" --set "description=Active account"
+ppds data update --entity account --filter "statecode = 0" --set "description=Active account"
 
 # Dry-run (preview without updating)
-ppds data update --entity account --filter "statecode eq 0" --set "description=Updated" --dry-run
+ppds data update --entity account --filter "statecode = 0" --set "description=Updated" --dry-run
 
 # Non-interactive (for CI/CD)
-ppds data update --entity account --filter "statecode eq 0" --set "description=Updated" --force
+ppds data update --entity account --filter "statecode = 0" --set "description=Updated" --force
 ```
 
 Options:
@@ -784,6 +784,8 @@ Manage security roles.
 | `ppds roles show <role>` | Show role details and assigned users |
 | `ppds roles assign <role> --user <user>` | Assign a role to a user |
 | `ppds roles remove <role> --user <user>` | Remove a role from a user |
+
+A role is given by id or by exact name. `assign` looks a name up among the roles of the user's business unit when the environment assigns a user only roles of their own business unit (record ownership across business units off, the default), refusing it when another business unit holds a different role of that name, and among the roles of every business unit when it is on; `remove` looks among the roles the user holds, and `show` among root roles. `--business-unit <name or id>` narrows a name to one business unit instead (a business unit name must itself match exactly one business unit; names are unique only under one parent, so use the id otherwise). A name that matches more than one role is refused, listing the matches, and nothing is changed: name the role by id, or add `--business-unit`.
 
 ### `ppds plugin-traces`
 
