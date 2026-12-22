@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
@@ -108,7 +109,7 @@ public static class UpdateCommand
 
         var dryRunOption = new Option<bool>("--dry-run")
         {
-            Description = "Preview records that would be updated without actually updating",
+            Description = "Show the number of records and, for up to 10 of them, the current and new values, without updating",
             DefaultValueFactory = _ => false
         };
 
@@ -388,6 +389,13 @@ public static class UpdateCommand
                 return ExitCodes.ValidationError;
             }
 
+            // A person judges the change by the current and the new values of a few records. With --force nobody is
+            // asked, so nothing is read.
+            var sample = entitiesToUpdate.Count <= 10 ? entitiesToUpdate : entitiesToUpdate.Take(5).ToList();
+            var preview = dryRun || (!force && !globalOptions.IsJsonMode)
+                ? await dataQueryService.PreviewUpdateAsync(entity, sample, cancellationToken)
+                : null;
+
             // Show preview and get confirmation
             if (!globalOptions.IsJsonMode)
             {
@@ -398,22 +406,29 @@ public static class UpdateCommand
                 var fieldsToUpdate = sampleEntity.Attributes.Keys.ToList();
                 Console.Error.WriteLine($"Fields to update: {string.Join(", ", fieldsToUpdate)}");
 
-                if (entitiesToUpdate.Count <= 10)
+                Console.Error.WriteLine();
+                if (sample.Count < entitiesToUpdate.Count)
                 {
-                    Console.Error.WriteLine();
-                    foreach (var updateEntity in entitiesToUpdate)
+                    Console.Error.WriteLine($"  (showing first {sample.Count} of {entitiesToUpdate.Count})");
+                }
+
+                if (preview != null)
+                {
+                    foreach (var record in preview)
                     {
-                        Console.Error.WriteLine($"  {updateEntity.Id}");
+                        WritePreview(record);
                     }
                 }
                 else
                 {
-                    Console.Error.WriteLine();
-                    Console.Error.WriteLine($"  (showing first 5 of {entitiesToUpdate.Count})");
-                    foreach (var updateEntity in entitiesToUpdate.Take(5))
+                    foreach (var updateEntity in sample)
                     {
                         Console.Error.WriteLine($"  {updateEntity.Id}");
                     }
+                }
+
+                if (sample.Count < entitiesToUpdate.Count)
+                {
                     Console.Error.WriteLine("  ...");
                 }
 
@@ -430,7 +445,8 @@ public static class UpdateCommand
                         Success = true,
                         DryRun = true,
                         RecordCount = entitiesToUpdate.Count,
-                        RecordIds = entitiesToUpdate.Select(e => e.Id).ToList()
+                        RecordIds = entitiesToUpdate.Select(e => e.Id).ToList(),
+                        Sample = preview!.Select(ToSampleRecord).ToList()
                     });
                 }
                 else
@@ -585,6 +601,65 @@ public static class UpdateCommand
         }
     }
 
+    private static void WritePreview(UpdatePreviewRecord record)
+    {
+        Console.Error.WriteLine(string.IsNullOrEmpty(record.Name)
+            ? $"  {record.Id}"
+            : $"  {Shorten(record.Name)} ({record.Id})");
+        if (!record.Found)
+        {
+            Console.Error.WriteLine("    This record does not exist. Its update will fail.");
+            return;
+        }
+
+        foreach (var change in record.Changes)
+        {
+            var current = change.CurrentUnknown ? "(not readable)" : Describe(change.Current);
+            Console.Error.WriteLine(change.IsUnchanged
+                ? $"    {change.Field}: {current} (unchanged)"
+                : $"    {change.Field}: {current} -> {Describe(change.New)}");
+        }
+    }
+
+    private static string Describe(UpdatePreviewValue value) => value switch
+    {
+        { Value: null } => "(empty)",
+        { IsText: true } => $"\"{Shorten(value.Value)}\"",
+        { Label: { Length: > 0 } label } => $"{Shorten(label)} ({value.Value})",
+        _ => value.Value
+    };
+
+    /// <summary>One line of at most 100 characters: a stored text can hold line breaks, and characters that change what a terminal shows.</summary>
+    private static string Shorten(string text)
+    {
+        const int maxLength = 100;
+        var line = string.Concat(text.Take(maxLength).Select(c => c switch
+        {
+            '\r' => "\\r",
+            '\n' => "\\n",
+            '\t' => "\\t",
+            _ when char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format => $"\\u{(int)c:X4}",
+            _ => c.ToString()
+        }));
+        return text.Length > maxLength ? $"{line}... ({text.Length:N0} characters)" : line;
+    }
+
+    private static UpdateSampleRecord ToSampleRecord(UpdatePreviewRecord record) => new()
+    {
+        RecordId = record.Id,
+        Name = record.Name,
+        Found = record.Found,
+        Changes = record.Changes.Select(c => new UpdateSampleChange
+        {
+            Field = c.Field,
+            CurrentValue = c.Current.Value,
+            CurrentLabel = c.Current.Label,
+            CurrentValueUnknown = c.CurrentUnknown,
+            NewValue = c.New.Value,
+            NewLabel = c.New.Label
+        }).ToList()
+    };
+
     private static void WriteTextResult(BulkOperationResult result, bool cancelled, int unconfirmed)
     {
         Console.Error.WriteLine(cancelled ? "Update cancelled." : "Update complete");
@@ -672,7 +747,26 @@ public static class UpdateCommand
         public int UnconfirmedCount { get; init; }
         public double DurationMs { get; init; }
         public List<Guid>? RecordIds { get; init; }
+        public List<UpdateSampleRecord>? Sample { get; init; }
         public List<UpdateErrorInfo>? Errors { get; init; }
+    }
+
+    private sealed class UpdateSampleRecord
+    {
+        public Guid RecordId { get; init; }
+        public string? Name { get; init; }
+        public bool Found { get; init; }
+        public required List<UpdateSampleChange> Changes { get; init; }
+    }
+
+    private sealed class UpdateSampleChange
+    {
+        public required string Field { get; init; }
+        public string? CurrentValue { get; init; }
+        public string? CurrentLabel { get; init; }
+        public bool CurrentValueUnknown { get; init; }
+        public string? NewValue { get; init; }
+        public string? NewLabel { get; init; }
     }
 
     private sealed class UpdateErrorInfo
