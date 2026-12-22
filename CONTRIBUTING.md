@@ -2,8 +2,12 @@
 
 PPDS provides a CLI, RPC daemon, MCP server, VS Code extension and .NET
 libraries for Microsoft Dataverse. You can build, test and submit a fix using
-your own tools without a Dataverse account. Start with the [project
-structure](#project-structure) or jump to [build and test](#build-and-test).
+your own tools without a Dataverse account.
+
+The build and test commands and the rules the code will not tell you are in
+[AGENTS.md](AGENTS.md). It is one page, written for people and for coding
+agents, and agents load it by themselves. This guide covers the rest: setup,
+writing tests and sending a pull request.
 
 **Report vulnerabilities privately** using [the security policy](SECURITY.md).
 If a change risks wrong results, data loss or a write to the wrong environment,
@@ -16,7 +20,7 @@ Install only what the surface you are changing needs:
 
 | You are changing | You need |
 |------------------|----------|
-| CLI, MCP server or a NuGet library | .NET SDK 10.0.115 or a later 10.0.1xx patch (selected by `global.json`), plus the .NET 8 and 9 runtimes to run the test commands below |
+| CLI, MCP server or a NuGet library | .NET SDK 10.0.115 or a later 10.0.1xx patch (selected by `global.json`), plus the .NET 8 and 9 runtimes to run the full test command |
 | VS Code extension | The .NET SDK above, Node.js 26 (the version in `.nvmrc`) and VS Code |
 | Python scripts under `scripts/` or `tests/` | Python 3 with `pytest` and `pyyaml` |
 | PowerShell scripts under `scripts/` | PowerShell 7 |
@@ -25,8 +29,7 @@ Building a CLI fix needs only the .NET SDK and Git. Running the tests needs the
 .NET 8 and 9 runtimes as well: most test projects target `net8.0;net9.0;net10.0`
 and the `PPDS.DocsGen.*` test projects target `net8.0` only, so `dotnet test
 PPDS.sln` runs on all three. With only the SDK, test one multi-targeted project
-on .NET 10, for example
-`dotnet test tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj -f net10.0 --filter "Category!=Integration"`.
+on .NET 10 with `-f net10.0`.
 
 The Node version above is for repository tooling. The extension itself runs on
 the Node bundled with VS Code and must stay compatible with Node 22 and the
@@ -43,8 +46,6 @@ Opening `ppds.code-workspace` in VS Code gives you solution navigation and the
 debug configurations below. You can also open the root folder for .NET-only work,
 or `src/PPDS.Extension/` for extension-only work.
 
-### Debugging in VS Code
-
 | Debug configuration (F5) | Purpose |
 |--------------------------|---------|
 | `.NET: Debug CLI` | Debug the CLI with custom arguments |
@@ -54,57 +55,26 @@ or `src/PPDS.Extension/` for extension-only work.
 
 ## Build and test
 
-After restoring dependencies, start with a local test for the surface you changed.
-Unit tests need no Dataverse environment or credentials. Isolate temporary test
-homes and configuration so a test cannot change the user's real settings.
+The commands for each surface are in [AGENTS.md](AGENTS.md#build-and-test).
+Start with a local test for the surface you changed. Unit tests need no
+Dataverse environment or credentials. Isolate temporary test homes and
+configuration so a test cannot change the user's real settings.
 
-### .NET (CLI, MCP, libraries)
-
-```bash
-dotnet build PPDS.sln -v q
-dotnet test PPDS.sln --filter "Category!=Integration" -v q
-
-# One test project, which is much faster
-dotnet test tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj --filter "Category!=Integration"
-```
-
-To try your build as the installed `ppds` tool, run `pwsh scripts/Install-LocalCli.ps1`.
-It packs the CLI and reinstalls it as a global tool.
-
-If a Windows build fails with "used by another process", something (often a
-running `ppds` daemon, or VS Code window) holds files under `bin/`. Close it,
-or build only the projects you changed, for example
-`dotnet build src/PPDS.Cli/PPDS.Cli.csproj -v q`.
-
-### VS Code extension
-
-```bash
-npm install --prefix src/PPDS.Extension
-npm run typecheck:all --prefix src/PPDS.Extension
-npm run ext:lint
-npm run ext:test
-npm run ext:compile
-```
-
-`npm run ext:lint` checks command metadata and runs ESLint. PPDS no longer
-configures Git hooks during extension setup. See [older installations](#older-installations)
-if an earlier install enabled a hook in your clone.
-
-`npm run ext:compile` runs esbuild, which does not type-check. Run
-`typecheck:all` too, or type errors reach CI (and users) unnoticed. CI also runs
-the end-to-end suite (`npm run ext:test:e2e`, which downloads VS Code) and an
-advisory dead-code check (`npm run dead-code --prefix src/PPDS.Extension`).
-To install a dev-versioned build into your own VS Code, run `npm run ext:local`.
-
-See [src/PPDS.Extension/DEVELOPMENT.md](src/PPDS.Extension/DEVELOPMENT.md) for how
-the extension is put together and how to add panels and daemon methods.
-
-### Python scripts and CI policy
-
-```bash
-pip install pytest pyyaml
-python -m pytest tests/ -q
-```
+- **Try your build as the installed tool.** `pwsh scripts/Install-LocalCli.ps1`
+  packs the CLI and reinstalls it as the global `ppds` tool.
+- **"Used by another process" on Windows.** Something, often a running `ppds`
+  daemon or a VS Code window, holds files under `bin/`. Close it, or build only
+  the projects you changed, for example `dotnet build src/PPDS.Cli/PPDS.Cli.csproj -v q`.
+- **Extension.** `npm run ext:lint` checks command metadata and runs ESLint.
+  CI also runs an advisory dead-code check (`npm run dead-code --prefix src/PPDS.Extension`).
+  To install a dev-versioned build into your own VS Code, run `npm run ext:local`.
+  [src/PPDS.Extension/DEVELOPMENT.md](src/PPDS.Extension/DEVELOPMENT.md) explains
+  how the extension is put together and how to add panels and daemon methods.
+- **Plugin extraction.** The `single-file-extraction` job in
+  `.github/workflows/full-verification.yml` checks it against the real
+  single-file CLI. The job's steps are the commands to reproduce it locally.
+  Its smoke script needs the account's reference-assembly cache to be absent
+  and never removes one; `--allow-existing-cache` gives a warm-cache check only.
 
 ### Checking a running surface
 
@@ -117,22 +87,13 @@ maintainer. See [Phase 0](docs/SAFE-SHAKEDOWN.md#phase-0) before any live read.
 
 Leave tests marked `[Trait("Category", "Integration")]` to maintainers. Many
 require a real environment and skip when credentials are missing. No workflow
-runs them or uses Dataverse credentials.
-A skip provides no live evidence. Describe the expected behaviour and gaps in
-your PR. A change that affects what PPDS reads from or writes to Dataverse is tested against
-a real development environment before it merges. If you have one, say what you ran and what
-you saw. If you don't, say so and a maintainer will [run it](specs/test-gates.md#live-proof)
-after reviewing your code. Never share credentials.
+runs them or uses Dataverse credentials. A skip provides no live evidence.
 
-### Single-file plugin extraction
-
-Changes to plugin extraction are checked by the `single-file-extraction` job in
-`.github/workflows/full-verification.yml`, which publishes the real single-file CLI for every
-shipped runtime and runs `scripts/ci/smoke_single_file_extraction.py` against it.
-The job's steps are the commands to reproduce it locally. The smoke script requires
-the account's reference-assembly cache to be absent and never removes an existing
-one: use `--allow-existing-cache` for an explicitly reported local warm-cache
-check, which does not prove cold creation.
+A change that affects what PPDS reads from or writes to Dataverse is tested
+against a real development environment before it merges. If you have one, say
+what you ran and what you saw. If you don't, say so and a maintainer will
+[run it](specs/test-gates.md#live-proof) after reviewing your code. Never share
+credentials.
 
 ## Writing tests
 
@@ -156,44 +117,19 @@ tests/PPDS.Cli.Tests/Services/ConnectionServiceTests.cs
 When a test covers an acceptance criterion from a spec in `specs/`, tag it with
 `[Trait("AC", "AC-12")]` and reference the test from the spec's AC table.
 
-`codecov.yml` configures a non-informational patch-coverage status for new code
-with an 80% target and a 5% threshold, so Codecov reports it as pass or fail. GitHub requires
-`build-status` and `test-status`. Review Codecov results alongside them.
-`scripts/Test-NewCodeCoverage.ps1` gives a similar local view.
-
-## Older installations
-
-The repository no longer ships a pre-commit hook. Run the [build and test
-commands](#build-and-test) for the components you change. If your team used
-the old helper to launch local scripts in `scripts/hooks/pre-commit.d`, arrange
-to run those scripts separately. Review them first.
-
-Older extension installs could set the repository's `core.hooksPath` to
-`scripts/hooks`, replacing a custom local path or masking inherited hooks.
-An old setting can still mask other hooks even after the helper is gone.
-Updating leaves existing settings in place. Installing from an older branch
-can set the path again. Check the values and their sources in the affected
-worktree with
-`git config --show-origin --show-scope --get-all core.hooksPath`. An unset key
-returns no value and exit status 1. Git can still use its default hooks directory.
-
-Keep intentional settings. If you recognize an unwanted entry from an old
-install in the repository config, back up that file first. Restore the prior
-path from a trusted record, or remove only that exact entry if you know there
-was no previous local value. Review the hooks that would take effect first.
-Local config can affect all linked worktrees. If the origin or prior path is
-unclear, check with whoever manages the hooks before editing anything.
+Codecov reports patch coverage for new code as pass or fail, with an 80% target
+and a 5% threshold (`codecov.yml`). `scripts/Test-NewCodeCoverage.ps1` gives a
+similar local view.
 
 ## Making changes
 
 Create a branch from `main` (`feat/...`, `fix/...` or `chore/...`), keep commits
 focused, follow the patterns in the surrounding code, and add or update tests.
 
-Maintainers follow the shared [contributor lifecycle](docs/CONTRIBUTOR-LIFECYCLE.md)
-when choosing where work lands, verifying actual squash credit, and assigning
-post-landing communication and source-PR disposition. Whatever tools you use,
-you are responsible for understanding the change, having the right to contribute
-it and reporting what you actually verified.
+Whatever tools you use, you are responsible for understanding the change, having
+the right to contribute it and reporting what you actually verified. Maintainers
+follow the [contributor lifecycle](docs/CONTRIBUTOR-LIFECYCLE.md) so that your
+work lands with your credit.
 
 ### Changes that cross surfaces
 
@@ -265,18 +201,18 @@ The [operating rules](docs/MERGE-POLICY.md) cover the rest. The maintainer decid
 
 1. Open the PR against `main` and fill in the template with a summary, what you
    ran to test it, and any breaking changes. Put `Closes #N` on its own line for
-   each issue the PR resolves, and GitHub closes it on merge. Write `Refs #N` if
-   work remains. Use conventional-commit form, `type(scope): summary` (for example `fix(cli): ...` or
-   `docs: ...`), for the PR title and for your commit subjects. PRs are
-   squash-merged, and the squash commit on `main` takes its subject from the PR
-   title, or from the commit subject when the PR has a single commit.
+   each issue the PR resolves, or `Refs #N` if work remains. Use
+   conventional-commit form, `type(scope): summary` (for example `fix(cli): ...`
+   or `docs: ...`), for the PR title and your commit subjects. PRs are
+   squash-merged, and the squash commit takes its subject from the PR title, or
+   from the commit subject when the PR has a single commit.
 2. For each package with a user-visible change, add an entry to its
    `src/<package>/CHANGELOG.md` under the right heading (Added, Changed, Fixed and
    so on) of the `## [X.Y.Z] - Unreleased` section near the top, citing the PR or
-   issue as `(#NNN)`. Leave the empty `## [Unreleased]` heading above it as it is;
-   the release process keeps it empty. Leave version changes to the release process. NuGet
-   package versions come from git tags (MinVer). What counts as a breaking change, and which
-   release may contain one, is in [docs/VERSIONING.md](docs/VERSIONING.md).
+   issue as `(#NNN)`. Leave the empty `## [Unreleased]` heading above it as it is.
+   Leave version changes to the release process; NuGet package versions come
+   from git tags (MinVer). What counts as a breaking
+   change, and which release may contain one, is in [docs/VERSIONING.md](docs/VERSIONING.md).
 3. In **Breaking changes**, put only `Breaking: no` if nothing breaks. Otherwise
    write `Breaking: yes` followed by the impact and migration steps. Start each
    affected breaking entry with `**Breaking:**`. Ask a maintainer to apply
@@ -291,46 +227,24 @@ Never commit secrets (`.env` files, credentials, certificates or key files).
 
 ## Code standards
 
-Follow the [architecture principles](specs/CONSTITUTION.md). Trace a request
-from its surface through the shared Application Service and back.
+The rules are in [AGENTS.md](AGENTS.md#rules-the-code-will-not-tell-you), and
+the reasons behind them are in the [architecture principles](specs/CONSTITUTION.md).
+Trace a request from its surface through the shared Application Service and back.
+In addition:
 
-- Keep business logic and persistent state in Application Services. Let
-  services and libraries handle file I/O and SDK calls. CLI commands, RPC handlers, MCP tools and
-  extension panels share that path. Check for duplicated logic and races.
-- Use `IDataverseConnectionPool`. Acquire and dispose a client per operation
-  inside each parallel branch. Never share a checkout across requests or
-  construct `ServiceClient` directly. Prefer `CreateMultiple` and
-  `UpdateMultiple` on supported tables. Use FetchXML aggregates for counts.
-  `BulkOperationOptions.BatchSize` defaults to 100 records and accepts
-  values from 1 through 1,000.
-- Pass `CancellationToken` through each async call. Avoid blocking on async
-  code and dispose subscriptions and other resources. Services take
-  `IProgressReporter` for operations expected to exceed a second. Keep console
-  and UI frameworks out of services. CLI stdout carries only data. Send
-  diagnostics, progress and status to stderr.
-- Throw coded `PpdsException` errors from services. Keep technical details,
-  GUIDs and stack traces out of `UserMessage`. Redact secrets before logging.
-- Regenerate `src/PPDS.Dataverse/Generated/` with
-  `scripts/Generate-EarlyBoundModels.ps1` after authorized schema access.
-  Never hand-edit generated entities.
+- `BulkOperationOptions.BatchSize` defaults to 100 records and accepts values
+  from 1 through 1,000.
 - For SQL value computation, use no code from other projects. Derive expected
   results independently. Maintainers verify changes against real SQL Server.
-- In the [extension](src/PPDS.Extension/DEVELOPMENT.md), use `daemonClient.ts`
-  with the panel's `environmentUrl` and `profileName` on every call. Handle
-  typed messages exhaustively with `assertNever`. Prefer `textContent`, escape
-  untrusted HTML and attributes with `escapeHtml` and `escapeAttr`, and use
-  `getNonce()` for the Content Security Policy script nonce.
-  Open **PPDS: Show Logs** for diagnostics. In the VS Code logs directory,
-  look for `exthost/<extensionId>/PPDS.log`. Redact private details before
-  sharing excerpts.
-
-For C# in addition:
-
-- Use file-scoped namespaces.
-- Use the early-bound entity classes with their `EntityLogicalName` and `Fields.*`
-  constants, not late-bound `Entity` and magic strings.
-- Add XML documentation to public APIs.
-- Avoid hardcoded paths and GUIDs.
+- In the extension, handle typed messages exhaustively with `assertNever`,
+  prefer `textContent`, and use `getNonce()` for the Content Security Policy
+  script nonce. For diagnostics, open **PPDS: Show Logs**, or look for
+  `exthost/<extensionId>/PPDS.log` in the VS Code logs directory. Redact private
+  details before sharing excerpts.
+- In C#, use file-scoped namespaces, add XML documentation to public APIs,
+  avoid hardcoded paths and GUIDs, and use the early-bound entity classes with
+  their `EntityLogicalName` and `Fields.*` constants, not late-bound `Entity`
+  and magic strings.
 
 The analyzers in `src/PPDS.Analyzers` run on PPDS.Cli and PPDS.Mcp. PPDS001 to
 PPDS013 are at suggestion severity, so they show in the IDE but do not fail the
@@ -364,15 +278,16 @@ power-platform-developer-suite/
 │   └── PPDS.Extension/    # VS Code extension
 ├── tests/                 # Test projects, Python CI tests
 ├── scripts/               # Build, install and CI helper scripts
+├── skills/                # PPDS Skills for coding agents
+├── website/               # The documentation site
 ├── specs/                 # Feature specifications and the constitution
 └── docs/                  # Maintainer and process documentation
 ```
 
 Each package has its own README: [Plugins](src/PPDS.Plugins/README.md),
 [Dataverse](src/PPDS.Dataverse/README.md), [Migration](src/PPDS.Migration/README.md),
-[Auth](src/PPDS.Auth/README.md),
-[Cli](src/PPDS.Cli/README.md), [Mcp](src/PPDS.Mcp/README.md) and
-[Extension](src/PPDS.Extension/README.md).
+[Auth](src/PPDS.Auth/README.md), [Cli](src/PPDS.Cli/README.md),
+[Mcp](src/PPDS.Mcp/README.md) and [Extension](src/PPDS.Extension/README.md).
 
 ## Getting help
 
