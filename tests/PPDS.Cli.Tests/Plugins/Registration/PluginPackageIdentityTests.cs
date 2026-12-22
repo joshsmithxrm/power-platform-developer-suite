@@ -24,6 +24,8 @@ public sealed class PluginPackageIdentityTests
     private readonly List<OrganizationRequest> _writes = [];
     private readonly List<QueryExpression> _queries = [];
     private readonly List<Entity> _assemblies = [];
+    private readonly List<Entity> _types = [];
+    private Action<Guid>? _onCreated;
     private readonly Guid _solutionId = Guid.NewGuid();
     private readonly Guid _publisherId = Guid.NewGuid();
     private readonly PluginRegistrationService _service;
@@ -71,6 +73,7 @@ public sealed class PluginPackageIdentityTests
                         _packages.Add(create.Target);
                         _stored[id] = Convert.FromBase64String(create.Target.GetAttributeValue<string>(PluginPackage.Fields.Content));
                     }
+                    _onCreated?.Invoke(id);
                     var response = new CreateResponse();
                     response.Results["id"] = id;
                     return response;
@@ -90,6 +93,7 @@ public sealed class PluginPackageIdentityTests
         {
             "pluginpackage" => _packages,
             "pluginassembly" => _assemblies,
+            "plugintype" => _types,
             "solution" => _solutionPresent ? [new Entity("solution", _solutionId)
             {
                 ["uniquename"] = "TestSolution", ["ismanaged"] = _solutionManaged,
@@ -187,6 +191,99 @@ public sealed class PluginPackageIdentityTests
 
         Assert.IsType<UpdateRequest>(Assert.Single(_writes));
         Assert.Equal("ppds_ppds_Example.Plugin", (await _service.VerifyUploadedPackageAsync(plan, id)).RegisteredUniqueName);
+    }
+
+    [Fact]
+    public async Task RegisterNew_CreatesThePackageInTheSolution_AndCountsItsTypes()
+    {
+        var bytes = Package();
+        Assert.Equal("ppds_Example.Plugin", (await _service.ResolveNewPackageAsync(bytes, "TestSolution")).RegisteredName);
+        Assert.Empty(_writes);
+        // Dataverse makes the assembly and its types from the package.
+        _onCreated = packageId =>
+        {
+            var assembly = new Entity("pluginassembly", Guid.NewGuid()) { ["name"] = "Plugin", ["packageid"] = new EntityReference("pluginpackage", packageId) };
+            _assemblies.Add(assembly);
+            foreach (var name in new[] { "Example.First", "Example.Second" })
+                _types.Add(new Entity("plugintype", Guid.NewGuid()) { ["typename"] = name, ["pluginassemblyid"] = assembly.ToEntityReference() });
+        };
+
+        var registered = await _service.RegisterNewPackageAsync(bytes, "TestSolution", "ppds_Example.Plugin");
+
+        var write = Assert.IsType<CreateRequest>(Assert.Single(_writes));
+        Assert.Equal("ppds_Example.Plugin", write.Target.GetAttributeValue<string>("uniquename"));
+        Assert.Equal("TestSolution", write.Parameters["SolutionUniqueName"]);
+        Assert.Equal(new NewPackageRegistration(write.Target.Id, 2, null), registered);
+    }
+
+    // plugins/registerPackage would have replaced the content of each of these.
+    [Theory]
+    [InlineData("ppds_Example.Plugin", false)]
+    [InlineData("Example.Plugin", false)]
+    [InlineData("ppds_Example.Plugin", true)]
+    public async Task RegisterNew_NeverUpdatesAPackageThatIsRegistered(string uniqueName, bool managed)
+    {
+        AddPackage(uniqueName, uniqueName, Package(), managed);
+        var bytes = Package(version: "2.0.0");
+
+        foreach (var call in new Func<Task>[]
+            { () => _service.ResolveNewPackageAsync(bytes, "TestSolution"), () => _service.RegisterNewPackageAsync(bytes, "TestSolution", "ppds_Example.Plugin") })
+        {
+            var error = await Assert.ThrowsAsync<PpdsException>(call);
+            Assert.Equal(ErrorCodes.Operation.Duplicate, error.ErrorCode);
+            Assert.Contains($"already registered as '{uniqueName}'", error.UserMessage);
+        }
+        Assert.Empty(_writes);
+    }
+
+    [Fact]
+    public async Task RegisterNew_UploadsNothing_WhenTheNameIsNotTheConfirmedOne()
+    {
+        var bytes = Package();
+        var confirmed = (await _service.ResolveNewPackageAsync(bytes, "TestSolution")).RegisteredName;
+        _prefix = "other";
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _service.RegisterNewPackageAsync(bytes, "TestSolution", confirmed));
+
+        Assert.Equal(ErrorCodes.Plugin.PackageIdentityChanged, error.ErrorCode);
+        Assert.Contains("'other_Example.Plugin', not 'ppds_Example.Plugin'", error.UserMessage);
+        Assert.Empty(_writes);
+    }
+
+    [Fact]
+    public async Task RegisterNew_ReportsAPackageThatWasCreatedButNotReadBack()
+    {
+        _applyWrites = false; // Dataverse acknowledges the create, and the package is not there.
+
+        var registered = await _service.RegisterNewPackageAsync(Package(), "TestSolution", "ppds_Example.Plugin");
+
+        Assert.Single(_writes);
+        Assert.NotEqual(Guid.Empty, registered.Id);
+        Assert.Null(registered.PluginTypeCount);
+        Assert.Equal("Dataverse did not return it. Refresh the list to see whether it is there.", registered.ReadBackProblem);
+    }
+
+    [Fact]
+    public async Task ResolveNew_NamesTheSamePackageUnderAnotherPublisher()
+    {
+        AddPackage("other_Plugin", "OTHER_plugin", Package("Plugin"));
+        AddPackage("dev_Contoso_Plugin", "dev_Contoso_Plugin", Package("Contoso_Plugin"));
+        AddPackage("other_Plugin2", "other_Plugin2", Package("Plugin2"));
+
+        var plan = await _service.ResolveNewPackageAsync(Package("Plugin"), "TestSolution");
+
+        Assert.Equal("ppds_Plugin", plan.RegisteredName);
+        Assert.Equal(["OTHER_plugin"], plan.UnderOtherPublishers);
+        Assert.Equal(0, _downloads);
+        Assert.Empty(_writes);
+    }
+
+    [Fact]
+    public async Task RegisterNew_NeedsASolution()
+    {
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _service.ResolveNewPackageAsync(Package(), " "));
+        Assert.Equal(ErrorCodes.Validation.RequiredField, error.ErrorCode);
+        Assert.Empty(_queries);
     }
 
     [Fact]
