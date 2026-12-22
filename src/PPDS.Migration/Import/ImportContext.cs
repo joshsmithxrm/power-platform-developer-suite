@@ -38,6 +38,9 @@ namespace PPDS.Migration.Import
             TrackedProgress = Progress;
         }
 
+        /// <summary>How far relative dates move, the same for every table (<see cref="DateShiftPlan"/>).</summary>
+        internal TimeSpan DateShift { get; set; }
+
         /// <summary>
         /// Gets the migration data containing records to import.
         /// </summary>

@@ -93,7 +93,8 @@ namespace PPDS.Migration.Formats
             var schemaEntry = archive.CreateEntry("data_schema.xml", CompressionLevel.Optimal);
             using (var schemaStream = schemaEntry.Open())
             {
-                await WriteSchemaXmlAsync(data.Schema, schemaStream, cancellationToken).ConfigureAwait(false);
+                // The same writer as for a schema file, so that no setting is lost between the two (#2082).
+                await new CmtSchemaWriter().WriteAsync(data.Schema, schemaStream, cancellationToken).ConfigureAwait(false);
             }
 
             // Write file column data to files/ directory in ZIP
@@ -166,7 +167,9 @@ namespace PPDS.Migration.Formats
             await writer.WriteStartElementAsync(null, "entities", null).ConfigureAwait(false);
             await writer.WriteAttributeStringAsync("xmlns", "xsd", null, "http://www.w3.org/2001/XMLSchema").ConfigureAwait(false);
             await writer.WriteAttributeStringAsync("xmlns", "xsi", null, "http://www.w3.org/2001/XMLSchema-instance").ConfigureAwait(false);
-            await writer.WriteAttributeStringAsync(null, "timestamp", null, DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture)).ConfigureAwait(false);
+            // An import shifts relative dates by the time since this moment.
+            var exportedAt = data.ExportedAt == default ? DateTime.UtcNow : ArchiveDateTime.ToUtc(data.ExportedAt);
+            await writer.WriteAttributeStringAsync(null, "timestamp", null, exportedAt.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture)).ConfigureAwait(false);
 
             foreach (var (entityName, records) in data.EntityData)
             {
@@ -313,118 +316,6 @@ namespace PPDS.Migration.Formats
             await writer.WriteEndElementAsync().ConfigureAwait(false); // targetids
 
             await writer.WriteEndElementAsync().ConfigureAwait(false); // m2mrelationship
-        }
-
-        private async Task WriteSchemaXmlAsync(MigrationSchema schema, Stream stream, CancellationToken cancellationToken)
-        {
-            var settings = new XmlWriterSettings
-            {
-                Async = true,
-                Indent = true,
-                Encoding = new UTF8Encoding(false)
-            };
-
-#if NET8_0_OR_GREATER
-            await using var writer = XmlWriter.Create(stream, settings);
-#else
-            using var writer = XmlWriter.Create(stream, settings);
-#endif
-
-            await writer.WriteStartDocumentAsync().ConfigureAwait(false);
-            await writer.WriteStartElementAsync(null, "entities", null).ConfigureAwait(false);
-
-            foreach (var entity in schema.Entities)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                await writer.WriteStartElementAsync(null, "entity", null).ConfigureAwait(false);
-                await writer.WriteAttributeStringAsync(null, "name", null, entity.LogicalName).ConfigureAwait(false);
-                await writer.WriteAttributeStringAsync(null, "displayname", null, entity.DisplayName).ConfigureAwait(false);
-                await writer.WriteAttributeStringAsync(null, "etc", null, (entity.ObjectTypeCode ?? 0).ToString()).ConfigureAwait(false);
-                await writer.WriteAttributeStringAsync(null, "primaryidfield", null, entity.PrimaryIdField).ConfigureAwait(false);
-                await writer.WriteAttributeStringAsync(null, "primarynamefield", null, entity.PrimaryNameField).ConfigureAwait(false);
-                await writer.WriteAttributeStringAsync(null, "disableplugins", null, entity.DisablePlugins.ToString().ToLowerInvariant()).ConfigureAwait(false);
-
-                // Write importMode if set
-                var importModeStr = CmtSchemaWriter.ToImportModeAttributeValue(entity.ImportMode);
-                if (importModeStr != null)
-                {
-                    await writer.WriteAttributeStringAsync(null, "importMode", null, importModeStr).ConfigureAwait(false);
-                }
-
-                // Write fields
-                await writer.WriteStartElementAsync(null, "fields", null).ConfigureAwait(false);
-                foreach (var field in entity.Fields)
-                {
-                    await writer.WriteStartElementAsync(null, "field", null).ConfigureAwait(false);
-                    await writer.WriteAttributeStringAsync(null, "displayname", null, field.DisplayName).ConfigureAwait(false);
-                    await writer.WriteAttributeStringAsync(null, "name", null, field.LogicalName).ConfigureAwait(false);
-                    await writer.WriteAttributeStringAsync(null, "type", null, field.Type).ConfigureAwait(false);
-                    if (field.IsPrimaryKey)
-                    {
-                        await writer.WriteAttributeStringAsync(null, "primaryKey", null, "true").ConfigureAwait(false);
-                    }
-                    if (!string.IsNullOrEmpty(field.LookupEntity))
-                    {
-                        await writer.WriteAttributeStringAsync(null, "lookupType", null, field.LookupEntity).ConfigureAwait(false);
-                    }
-                    if (field.MaxFileSizeKB.HasValue)
-                    {
-                        await writer.WriteAttributeStringAsync(null, "maxFileSizeKB", null, field.MaxFileSizeKB.Value.ToString()).ConfigureAwait(false);
-                    }
-                    await writer.WriteEndElementAsync().ConfigureAwait(false); // field
-                }
-                await writer.WriteEndElementAsync().ConfigureAwait(false); // fields
-
-                // Write relationships if present (CMT format)
-                if (entity.Relationships.Count > 0)
-                {
-                    await writer.WriteStartElementAsync(null, "relationships", null).ConfigureAwait(false);
-                    foreach (var rel in entity.Relationships)
-                    {
-                        await writer.WriteStartElementAsync(null, "relationship", null).ConfigureAwait(false);
-                        await writer.WriteAttributeStringAsync(null, "name", null, rel.Name).ConfigureAwait(false);
-                        await writer.WriteAttributeStringAsync(null, "manyToMany", null, rel.IsManyToMany.ToString().ToLowerInvariant()).ConfigureAwait(false);
-                        if (rel.IsReflexive)
-                        {
-                            await writer.WriteAttributeStringAsync(null, "isreflexive", null, "true").ConfigureAwait(false);
-                        }
-                        if (rel.IsManyToMany)
-                        {
-                            if (!string.IsNullOrEmpty(rel.Entity2))
-                            {
-                                await writer.WriteAttributeStringAsync(null, "m2mTargetEntity", null, rel.Entity2).ConfigureAwait(false);
-                            }
-                            if (!string.IsNullOrEmpty(rel.TargetEntityPrimaryKey))
-                            {
-                                await writer.WriteAttributeStringAsync(null, "m2mTargetEntityPrimaryKey", null, rel.TargetEntityPrimaryKey).ConfigureAwait(false);
-                            }
-                        }
-                        else
-                        {
-                            // One-to-Many relationship attributes
-                            if (!string.IsNullOrEmpty(rel.Entity2))
-                            {
-                                await writer.WriteAttributeStringAsync(null, "relatedEntityName", null, rel.Entity2).ConfigureAwait(false);
-                            }
-                        }
-                        await writer.WriteEndElementAsync().ConfigureAwait(false); // relationship
-                    }
-                    await writer.WriteEndElementAsync().ConfigureAwait(false); // relationships
-                }
-
-                // Write filter if present (HTML-encoded)
-                if (!string.IsNullOrEmpty(entity.FetchXmlFilter))
-                {
-                    await writer.WriteElementStringAsync(null, "filter", null, entity.FetchXmlFilter).ConfigureAwait(false);
-                }
-
-                await writer.WriteEndElementAsync().ConfigureAwait(false); // entity
-            }
-
-            await writer.WriteEndElementAsync().ConfigureAwait(false); // entities
-            await writer.WriteEndDocumentAsync().ConfigureAwait(false);
-            await writer.FlushAsync().ConfigureAwait(false);
         }
     }
 
