@@ -156,7 +156,7 @@ namespace PPDS.Migration.Import
             return places.ByCurrency.ContainsKey(currency.Id)
                 ? (currency.Id, null)
                 : (null, ("the target does not have the record's currency",
-                    $"Where the target does not have the currency, create it there with the same ID, or include the {CurrencyTable} records in the data."));
+                    $"Where the target does not have the currency, include the {CurrencyTable} records in the data. If the target has the same currency under another ID, use that ID in the data."));
         }
 
         private static ImportMode? ModeOf(MigrationData data, ImportOptions options, string table)

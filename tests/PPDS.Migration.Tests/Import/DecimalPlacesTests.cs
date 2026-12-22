@@ -31,6 +31,7 @@ public class DecimalPlacesTests
     private readonly Mock<IPooledClient> _client = new();
     private readonly Mock<IBulkOperationExecutor> _bulk = new();
     private readonly List<Entity> _written = [];
+    private int? _organizationPlaces = 2;
 
     public DecimalPlacesTests()
     {
@@ -41,7 +42,7 @@ public class DecimalPlacesTests
             .ReturnsAsync((OrganizationRequest r, CancellationToken _) => Metadata(((RetrieveEntityRequest)r).LogicalName));
         _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryBase q, CancellationToken _) => new EntityCollection(((QueryExpression)q).EntityName == "organization"
-                ? [new Entity("organization", Guid.NewGuid()) { ["pricingdecimalprecision"] = 2 }]
+                ? [new Entity("organization", Guid.NewGuid()) { ["pricingdecimalprecision"] = _organizationPlaces }]
                 : [Currency(Dollar, 2), Currency(Yen, 0)]));
 
         BulkOperationResult Write(string _, IEnumerable<Entity> records)
@@ -145,6 +146,17 @@ public class DecimalPlacesTests
             var returned = double.Parse(sent.ToString("F" + places, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture);
             Assert.True(DecimalPlacesGuard.Fits(returned, places), returned.ToString("R"));
         }
+    }
+
+    [Fact]
+    public async Task OrganizationThatDoesNotSayItsPlaces_KeepsNoneForCertain()
+    {
+        _organizationPlaces = null;
+
+        var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() => ImportAsync(Data(("order", null, [Order(("org", "10.5", null))]))));
+
+        Assert.Contains("the target keeps 0 decimal place(s)", refusal.Message);
+        Assert.Empty(_written);
     }
 
     [Fact]
@@ -265,6 +277,7 @@ public class DecimalPlacesTests
         var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() => ImportAsync(Data(("order", null, [Order(("cur", "31.25", Dinar))]))));
 
         Assert.Contains("the target does not have the record's currency", refusal.Message);
+        Assert.Contains("under another ID, use that ID", refusal.Message);
         Assert.DoesNotContain("in the export", refusal.Message);
     }
 

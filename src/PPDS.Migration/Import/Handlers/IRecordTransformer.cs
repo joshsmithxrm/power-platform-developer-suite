@@ -3,7 +3,8 @@ using Microsoft.Xrm.Sdk;
 namespace PPDS.Migration.Import.Handlers
 {
     /// <summary>
-    /// Transforms records before they are imported.
+    /// Transforms records before they are imported. The import checks beforehand that the target keeps all decimal places of
+    /// the data's numbers, so a number that a transformer sets is not checked, and Dataverse may round it.
     /// </summary>
     public interface IRecordTransformer
     {
