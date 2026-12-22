@@ -107,7 +107,7 @@ Releases follow events, not a calendar:
 **Trunk-based development with optional stabilization branches:**
 
 1. **Default path** (used for all patch releases and most minor releases):
-   - Ordinary contributions target `develop` under [CONTRIBUTING](../CONTRIBUTING.md). The maintainer reviews the release scope before promotion to `main`. Use the verified landed release commit for publication.
+   - Contributions target `main` under [CONTRIBUTING](../CONTRIBUTING.md). The maintainer reviews the release scope and tags the verified commit.
    - No release branch needed. This is the current model and it works.
 
 2. **Stabilization branch** (rare, manual procedure — documented in the release runbook per AC-07):
