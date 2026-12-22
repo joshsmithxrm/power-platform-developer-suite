@@ -51,7 +51,7 @@ public static class AddParameterCommand
 
         var descriptionOption = new Option<string?>("--description")
         {
-            Description = "Optional description"
+            Description = "Description (defaults to the display name)"
         };
 
         var displayNameOption = new Option<string?>("--display-name")
