@@ -152,6 +152,7 @@ public sealed class PluginPackageIdentityTests
     [Theory]
     [InlineData("Example.Plugin", "ppds_Example.Plugin")]
     [InlineData("ppds_Example.Plugin", "ppds_Example.Plugin")]
+    [InlineData("PPDS_Example.Plugin", "ppds_Example.Plugin")]
     [InlineData("ppdsExample.Plugin", "ppds_ppdsExample.Plugin")]
     public async Task CanonicalCreate_AddsThePublisherPrefixOnlyWhenItIsMissing(string artifact, string canonical)
     {
