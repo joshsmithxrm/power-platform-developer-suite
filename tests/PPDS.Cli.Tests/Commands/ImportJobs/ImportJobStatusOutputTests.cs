@@ -32,12 +32,13 @@ public class ImportJobStatusOutputTests
         var job = Job(progress, ended);
         status = await ReadStatusAsync(job, $"<importexportxml succeeded=\"{(progress < 100 ? "failure" : "success")}\" />", status);
 
-        Capture(() => GetCommand.WriteJob(job, status, "https://example.test", false, new TextOutputWriter())).Should()
-            .MatchRegex($@"Status: +{status}\r?\n").And.NotContain("Complete\n").And.NotContain("Complete\r");
+        Capture(() => GetCommand.WriteJob(job, status, "Why", "https://example.test", false, new TextOutputWriter())).Should()
+            .MatchRegex($@"Status: +{status}\r?\n +Reason: +Why\r?\n").And.NotContain("Complete\n").And.NotContain("Complete\r");
 
-        using var json = JsonDocument.Parse(Capture(() => GetCommand.WriteJob(job, status, "https://example.test", true, new JsonOutputWriter())));
+        using var json = JsonDocument.Parse(Capture(() => GetCommand.WriteJob(job, status, "Why", "https://example.test", true, new JsonOutputWriter())));
         var data = json.RootElement.GetProperty("data");
         data.GetProperty("status").GetString().Should().Be(status);
+        data.GetProperty("reason").GetString().Should().Be("Why");
         data.GetProperty("isComplete").GetBoolean().Should().Be(ended);
     }
 
@@ -90,8 +91,9 @@ public class ImportJobStatusOutputTests
     {
         var service = new Mock<IImportJobService>();
         service.Setup(s => s.GetDataAsync(job.Id, It.IsAny<CancellationToken>())).ReturnsAsync(data);
-        var status = await GetCommand.ReadStatusAsync(service.Object, job, CancellationToken.None);
+        var (status, reason) = await GetCommand.ReadStatusAsync(service.Object, job, CancellationToken.None);
         status.Should().Be(expected);
+        (reason != null).Should().Be(expected == "Failed", "only a failure has a reason");
         return status;
     }
 

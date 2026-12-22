@@ -19,6 +19,7 @@ using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Resilience;
 
 namespace PPDS.Cli.Services.Solutions;
 
@@ -447,7 +448,7 @@ public class SolutionService : ISolutionService
     {
         _guard.EnsureCanMutate("solutions.import");
 
-        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
 
         var importJobId = Guid.NewGuid();
 
@@ -461,54 +462,101 @@ public class SolutionService : ISolutionService
             PublishWorkflows = publishWorkflows
         };
 
+        var sent = false;
+        Task? execution = null;
         try
         {
-            await client.ExecuteAsync(request, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            sent = true;
+            execution = client.ExecuteAsync(request, cancellationToken);
+            // Dataverse's client does not stop waiting when the caller cancels.
+            await execution.WaitAsync(cancellationToken);
         }
-        catch (FaultException<OrganizationServiceFault> ex)
+        catch (OperationCanceledException ex) when (sent && cancellationToken.IsCancellationRequested)
         {
-            throw new PpdsException(
-                ErrorCodes.Solution.ImportFailed,
-                $"Dataverse did not import the solution. {await ReadImportFailureAsync(client, importJobId, ex, cancellationToken)}",
-                ex);
+            throw new OperationCanceledException(
+                $"Stopped waiting for the solution import. It may still run in Dataverse. {HowToCheck(importJobId)}", ex, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ServerFault(ex) is { } fault)
+        {
+            throw await DescribeRefusalAsync(client, importJobId, fault, ex, cancellationToken);
+        }
+        catch (DataverseAuthenticationException ex)
+        {
+            throw new PpdsException(ErrorCodes.Solution.ImportFailed, $"Dataverse did not import the solution. {ex.Message}", ex);
+        }
+        catch (Exception ex) when (sent)
         {
             // Without an answer from Dataverse the import may still run, or be done.
             throw new PpdsException(
-                ErrorCodes.Solution.ImportFailed,
-                $"The solution import got no answer, so it is not known whether it ran: {ex.Message} " +
-                $"Check it with: ppds import-jobs get {importJobId}",
+                ErrorCodes.Solution.ImportUnconfirmed,
+                $"The solution import got no answer, so it is not known whether it ran: {ex.Message} {HowToCheck(importJobId)}",
                 ex);
+        }
+        finally
+        {
+            if (execution is { IsCompleted: false })
+            {
+                _ = ReleaseAfterAsync(execution, client);
+            }
+            else
+            {
+                await client.DisposeAsync();
+            }
         }
 
         return importJobId;
     }
 
-    /// <summary>
-    /// Why Dataverse refused an import: the reason in the import job when there is one, because the fault can be more
-    /// general, else the fault's own message.
-    /// </summary>
-    private async Task<string> ReadImportFailureAsync(
-        IPooledClient client, Guid importJobId, FaultException<OrganizationServiceFault> fault, CancellationToken cancellationToken)
+    private static string HowToCheck(Guid importJobId) =>
+        $"Check it with: ppds import-jobs get {importJobId} (\"not found\" means that Dataverse has no record of this import)";
+
+    /// <summary>The server's fault, also when the pooled client took it for a sign-in failure; null for any other exception.</summary>
+    private static FaultException<OrganizationServiceFault>? ServerFault(Exception ex) =>
+        (ex is DataverseAuthenticationException ? ex.InnerException : ex) as FaultException<OrganizationServiceFault>;
+
+    /// <summary>Releases a client whose request the caller no longer waits for, once the request has ended.</summary>
+    private static async Task ReleaseAfterAsync(Task execution, IPooledClient client)
     {
+        await execution.ContinueWith(ended => ended.Exception, TaskScheduler.Default);
+        await client.DisposeAsync();
+    }
+
+    /// <summary>
+    /// What to say when Dataverse refuses an import: the reason that the import job states, because the fault can be more
+    /// general, else the fault's own message. When the job says that the import succeeded, the outcome is not known.
+    /// </summary>
+    private async Task<PpdsException> DescribeRefusalAsync(
+        IPooledClient client, Guid importJobId, FaultException<OrganizationServiceFault> fault, Exception cause, CancellationToken cancellationToken)
+    {
+        var message = string.IsNullOrWhiteSpace(fault.Detail?.Message) ? fault.Message : fault.Detail.Message;
         try
         {
             var query = new QueryExpression(ImportJob.EntityLogicalName) { ColumnSet = new ColumnSet(ImportJob.Fields.Data), TopCount = 1 };
             query.Criteria.AddCondition(ImportJob.Fields.ImportJobId, ConditionOperator.Equal, importJobId);
             var job = (await client.RetrieveMultipleAsync(query, cancellationToken)).Entities.FirstOrDefault();
-            var data = job?.GetAttributeValue<string>(ImportJob.Fields.Data);
-            if (!string.IsNullOrWhiteSpace(data) && ImportJobOutcome.Read(data) is { Succeeded: false, Reason: { } reason })
+            var outcome = ImportJobOutcome.Read(job?.GetAttributeValue<string>(ImportJob.Fields.Data));
+            if (outcome.Succeeded)
             {
-                return $"{reason} Full result: ppds import-jobs data {importJobId}";
+                return new PpdsException(
+                    ErrorCodes.Solution.ImportUnconfirmed,
+                    $"Dataverse answered the import with an error, but its import job says that the import succeeded. The error: {message} " +
+                    $"Check the solution, and the job's result: ppds import-jobs data {importJobId}",
+                    cause);
+            }
+
+            if (outcome.StatesReason)
+            {
+                message = $"{outcome.Reason} Full result: ppds import-jobs data {importJobId}";
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
+            // The refusal is known. Not being able to read more about it, or a cancellation meanwhile, must not hide it.
             _logger.LogWarning(ex, "Could not read import job {ImportJobId} for the reason of the failure", importJobId);
         }
 
-        return string.IsNullOrWhiteSpace(fault.Detail?.Message) ? fault.Message : fault.Detail.Message;
+        return new PpdsException(ErrorCodes.Solution.ImportFailed, $"Dataverse did not import the solution. {message}", cause);
     }
 
     /// <inheritdoc />
