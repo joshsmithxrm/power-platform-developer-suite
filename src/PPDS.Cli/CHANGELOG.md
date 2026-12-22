@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `data import` and `data copy` can write activities, such as tasks and emails, and other tables whose key is not named after the table. Before, Dataverse refused every such record, because the ID was sent as `taskid` instead of `activityid` (#2447).
 - **Breaking:** the daemon's `query/export` refuses a `distinct` or grouped FetchXML query without an `order` that has more than one page, and `query fetch` asks for an `order` where it suggested `--page`. Without one, rows could come twice or be missing while the total was right. Add an `order` to the FetchXML (#2413).
 - `plugins extract` keeps the other assemblies, and the `customApis` at the root, of a `registrations.json` it merges into (#1707). It wrote only the extracted assembly, so the rest of the file was lost. When `--registration-version 2.0` changes the version of such a file, the command names the other assemblies whose left-out values the next deploy resets. When a Custom API of the extracted code is also elsewhere in the file, the command says which entry to delete, and `plugins deploy` says where both are. An assembly that no longer exists stays in the file until you remove it.
 - When a FetchXML query cannot be read or Dataverse refuses it, the daemon says why, instead of "Internal error in QueryFetchAsync" (#2414).
