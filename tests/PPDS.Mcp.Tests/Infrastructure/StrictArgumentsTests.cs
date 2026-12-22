@@ -106,6 +106,43 @@ public sealed class StrictArgumentsTests
         fixture.ScopesCreated.Should().Be(1);
     }
 
+    /// <summary>JavaScript sends half an emoji when it cuts a text in the middle of one. It ended the whole server.</summary>
+    [Theory]
+    [InlineData("""{"name":"ppds_plugins_list","arguments":{"nameFilter":"A \ud83d"}}""")]
+    [InlineData("""{"name":"ppds_plugins_list","arguments":{"\ud83d":"A"}}""")]
+    [InlineData("""{"name":"ppds_plugins_list\ud83d","arguments":{}}""")]
+    [InlineData("""{"name":"ppds_plugins_list","arguments":{},"\ud83d":1}""")]
+    [InlineData("""{"name":"ppds_plugins_list","arguments":{},"_meta":{"a":"\ud83d"}}""")]
+    public async Task ACallThatCannotBeRead_IsRefusedAlone_AndTheNextOneRuns(string call)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+
+        var (isError, text) = await fixture.Server.CallWithParamsAsync(call);
+
+        isError.Should().BeTrue();
+        text.Should().Contain("Validation.InvalidValue").And.Contain("This call could not be read; nothing was run.");
+        fixture.ScopesCreated.Should().Be(0);
+        await fixture.Server.CallAsync("ppds_plugins_list", """{"nameFilter":"A \ud83d\ude00"}""");
+        fixture.ScopesCreated.Should().Be(1);
+    }
+
+    /// <summary>The SDK runs the last of two tool names, so the first must not decide what is checked.</summary>
+    [Theory]
+    [InlineData("""{"name":"ppds_nothing","name":"ppds_plugins_list","arguments":{"nope":1}}""", "name")]
+    [InlineData("""{"name":null,"Name":"ppds_plugins_list","arguments":{"nope":1}}""", "Name")]
+    public async Task ASecondToolName_IsRefused_WhateverTheFirstIs(string call, string field)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+
+        var (isError, text) = await fixture.Server.CallWithParamsAsync(call);
+
+        isError.Should().BeTrue();
+        using var payload = JsonDocument.Parse(text[text.IndexOf('{')..]);
+        payload.RootElement.GetProperty("userMessage").GetString().Should().Be($"'{field}' is given more than once; nothing was run. Give it once.");
+        payload.RootElement.GetProperty("context").GetProperty("field").GetString().Should().Be(field);
+        fixture.ScopesCreated.Should().Be(0);
+    }
+
     [Fact]
     public async Task AnUnknownTool_IsLeftToTheSdk()
     {

@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -20,6 +22,7 @@ namespace PPDS.Mcp.Infrastructure;
 internal sealed class StrictArgumentsTransport : ITransport
 {
     private readonly ITransport _inner;
+    private readonly ILogger _logger;
     private readonly Dictionary<string, HashSet<string>> _declared;
     private readonly Channel<JsonRpcMessage> _accepted = Channel.CreateUnbounded<JsonRpcMessage>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
@@ -28,9 +31,11 @@ internal sealed class StrictArgumentsTransport : ITransport
     /// <summary>Starts checking the messages of <paramref name="inner"/> against <paramref name="tools"/>.</summary>
     /// <param name="inner">The transport to read from and answer on. It is disposed with this one.</param>
     /// <param name="tools">Every tool the server offers. Their input schemas name the accepted arguments.</param>
-    public StrictArgumentsTransport(ITransport inner, IEnumerable<McpServerTool> tools)
+    /// <param name="logger">Records a call that could not be read or answered.</param>
+    public StrictArgumentsTransport(ITransport inner, IEnumerable<McpServerTool> tools, ILogger? logger = null)
     {
         _inner = inner;
+        _logger = logger ?? NullLogger.Instance;
         _declared = tools.ToDictionary(t => t.ProtocolTool.Name, t => ArgumentNames(t.ProtocolTool.InputSchema), StringComparer.Ordinal);
         _pump = PumpAsync();
     }
@@ -58,7 +63,7 @@ internal sealed class StrictArgumentsTransport : ITransport
             {
                 if (message is JsonRpcRequest { Method: RequestMethods.ToolsCall } request && Refusal(request) is { } refusal)
                 {
-                    await _inner.SendMessageAsync(refusal).ConfigureAwait(false);
+                    await AnswerAsync(refusal).ConfigureAwait(false);
                     continue;
                 }
 
@@ -76,8 +81,38 @@ internal sealed class StrictArgumentsTransport : ITransport
         }
     }
 
-    /// <summary>The answer to a call that is refused, in the shape the SDK gives a tool's own error; null when it may run.</summary>
+    private async Task AnswerAsync(JsonRpcResponse refusal)
+    {
+        try
+        {
+            await _inner.SendMessageAsync(refusal).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // As in the SDK, an answer that cannot be sent does not end the server.
+            _logger.LogError(ex, "The refusal of a tool call could not be sent.");
+        }
+    }
+
+    /// <summary>
+    /// The answer to a call that is refused; null when it may run. A call that the check cannot read is refused too: one
+    /// call must never end the server, and must not run unchecked.
+    /// </summary>
     private JsonRpcResponse? Refusal(JsonRpcRequest request)
+    {
+        try
+        {
+            return Check(request);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "A tool call could not be read and was refused.");
+            return Answer(request, null, new PpdsException(ErrorCodes.Validation.InvalidValue,
+                "This call could not be read; nothing was run. A text in it may be cut in the middle of a character, such as an emoji.", ex));
+        }
+    }
+
+    private JsonRpcResponse? Check(JsonRpcRequest request)
     {
         if (request.Params is null)
             return null;
@@ -104,11 +139,15 @@ internal sealed class StrictArgumentsTransport : ITransport
                 arguments = part.Value;
         }
 
+        // Before the tool is looked up: of two tool names, the SDK runs the last.
+        if (message is not null)
+            return Invalid(request, tool, field!, message);
+
         // A tool the server does not have is the SDK's to answer.
         if (tool is null || !_declared.TryGetValue(tool, out var declared))
             return null;
 
-        if (message is null && arguments.ValueKind == JsonValueKind.Object)
+        if (arguments.ValueKind == JsonValueKind.Object)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var argument in arguments.EnumerateObject())
@@ -123,14 +162,19 @@ internal sealed class StrictArgumentsTransport : ITransport
             }
         }
 
-        if (message is null)
-            return null;
+        return message is null ? null : Invalid(request, tool, field!, message);
+    }
 
-        var error = new PpdsValidationException(field!, message) { Context = new Dictionary<string, object> { ["field"] = field! } };
+    private static JsonRpcResponse Invalid(JsonRpcRequest request, string? tool, string field, string message)
+        => Answer(request, tool, new PpdsValidationException(field, message) { Context = new Dictionary<string, object> { ["field"] = field } });
+
+    /// <summary>An answer in the shape the SDK gives a tool's own error.</summary>
+    private static JsonRpcResponse Answer(JsonRpcRequest request, string? tool, PpdsException error)
+    {
         var result = new CallToolResponse
         {
             IsError = true,
-            Content = [new Content { Type = "text", Text = $"An error occurred invoking '{tool}': {McpToolErrorHelper.StructuredError(error)}" }],
+            Content = [new Content { Type = "text", Text = $"An error occurred invoking {(tool is null ? "the tool" : $"'{tool}'")}: {McpToolErrorHelper.StructuredError(error)}" }],
         };
         return new JsonRpcResponse
         {

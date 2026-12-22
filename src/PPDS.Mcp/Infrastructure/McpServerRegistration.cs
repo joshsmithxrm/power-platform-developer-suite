@@ -35,7 +35,8 @@ internal static class McpServerRegistration
         transport ??= provider => new StdioServerTransport(
             provider.GetRequiredService<IOptions<McpServerOptions>>().Value, provider.GetService<ILoggerFactory>());
         services.AddSingleton<ITransport>(provider =>
-            new StrictArgumentsTransport(transport(provider), provider.GetServices<McpServerTool>()));
+            new StrictArgumentsTransport(transport(provider), provider.GetServices<McpServerTool>(),
+                provider.GetService<ILogger<StrictArgumentsTransport>>()));
         return services;
     }
 }
