@@ -73,8 +73,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Operation.PartialFailure` | Batch partially failed — report exact counts; never claim full success. |
 | `Operation.InProgress` | Conflicting operation already running — wait, don't double-submit. |
 | `Plugin.HasChildren` | Unregistering something with children — remove children first (message lists them). |
-| `Solution.ImportFailed` | Dataverse refused the import. The message has the reason; `ppds import-jobs data <id>` has the full result. |
-| `Solution.ImportUnconfirmed` | It is not known whether the solution was imported. Check `ppds import-jobs get <id>` (the message has the id) before importing again. |
+| `Solution.ImportFailed` | Check `ppds importjobs list` / `ppds importjobs get` for the job detail. |
 | `WebResource.Conflict` | Server copy changed since pull — re-pull, merge, then push. |
 | `View.ManagedComponentNotEditable` | Managed component — edits belong in the source (unmanaged) environment. |
 | `Safety.ShakedownActive` | A PPDS safety session has mutations locked — do not work around it. |
