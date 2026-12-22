@@ -501,6 +501,12 @@ public static class UpdateCommand
                 progress: progress,
                 cancellationToken: cancellationToken);
 
+            // A run of one batch at a time returns its partial counts when cancelled (a parallel run throws). Report it
+            // as a cancellation, with the counts so far, when the cancellation cut a batch short; a run whose every
+            // batch was answered before the cancellation arrived finished, and is reported as such.
+            var cancelled = result.WasCancelled;
+            var unconfirmed = result.Errors.Count(e => e.IsUnconfirmed);
+
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine();
@@ -512,13 +518,17 @@ public static class UpdateCommand
             {
                 WriteJsonResult(new UpdateResult
                 {
-                    Success = result.IsSuccess,
+                    Success = result.IsSuccess && !cancelled,
+                    Cancelled = cancelled,
                     UpdatedCount = result.SuccessCount,
-                    FailedCount = result.FailureCount,
+                    FailedCount = result.FailureCount - unconfirmed,
+                    UnconfirmedCount = unconfirmed,
+                    NotAttemptedCount = result.NotAttemptedCount,
                     DurationMs = result.Duration.TotalMilliseconds,
                     Errors = result.Errors.Select(e => new UpdateErrorInfo
                     {
                         RecordId = e.RecordId,
+                        IsUnconfirmed = e.IsUnconfirmed,
                         ErrorCode = e.ErrorCode.ToString(),
                         Message = e.Message
                     }).ToList()
@@ -526,7 +536,12 @@ public static class UpdateCommand
             }
             else
             {
-                WriteTextResult(result);
+                WriteTextResult(result, cancelled, unconfirmed);
+            }
+
+            if (cancelled)
+            {
+                return ExitCodes.Failure;
             }
 
             return result.IsSuccess ? ExitCodes.Success : ExitCodes.PartialSuccess;
@@ -567,15 +582,26 @@ public static class UpdateCommand
         }
     }
 
-    private static void WriteTextResult(BulkOperationResult result)
+    private static void WriteTextResult(BulkOperationResult result, bool cancelled, int unconfirmed)
     {
-        Console.Error.WriteLine("Update complete");
+        Console.Error.WriteLine(cancelled ? "Update cancelled." : "Update complete");
         Console.Error.WriteLine();
         Console.Error.WriteLine($"  Updated: {result.SuccessCount:N0}");
 
-        if (result.FailureCount > 0)
+        var rejected = result.FailureCount - unconfirmed;
+        if (rejected > 0)
         {
-            Console.Error.WriteLine($"  Failed: {result.FailureCount:N0}");
+            Console.Error.WriteLine($"  Failed: {rejected:N0}");
+        }
+
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  Not attempted: {result.NotAttemptedCount:N0}");
+        }
+
+        if (unconfirmed > 0)
+        {
+            Console.Error.WriteLine($"  Unconfirmed: {unconfirmed:N0} (verify the target before retrying)");
         }
 
         Console.Error.WriteLine($"  Duration: {result.Duration:mm\\:ss\\.fff}");
@@ -634,10 +660,13 @@ public static class UpdateCommand
     private sealed class UpdateResult
     {
         public bool Success { get; init; }
+        public bool Cancelled { get; init; }
         public bool DryRun { get; init; }
         public int RecordCount { get; init; }
         public int UpdatedCount { get; init; }
         public int FailedCount { get; init; }
+        public int NotAttemptedCount { get; init; }
+        public int UnconfirmedCount { get; init; }
         public double DurationMs { get; init; }
         public List<Guid>? RecordIds { get; init; }
         public List<UpdateErrorInfo>? Errors { get; init; }
@@ -646,6 +675,7 @@ public static class UpdateCommand
     private sealed class UpdateErrorInfo
     {
         public Guid? RecordId { get; init; }
+        public bool IsUnconfirmed { get; init; }
         public string? ErrorCode { get; init; }
         public string? Message { get; init; }
     }

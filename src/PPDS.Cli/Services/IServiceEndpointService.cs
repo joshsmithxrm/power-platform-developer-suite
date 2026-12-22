@@ -20,6 +20,10 @@ public interface IServiceEndpointService
     /// <summary>
     /// Gets a service endpoint by name.
     /// </summary>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when the name matches more than one service endpoint; the message lists the
+    /// candidate ids.
+    /// </exception>
     Task<ServiceEndpointInfo?> GetByNameAsync(string name, CancellationToken cancellationToken = default);
 
     /// <summary>

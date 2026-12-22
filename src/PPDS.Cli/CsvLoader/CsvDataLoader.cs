@@ -398,12 +398,14 @@ public sealed class CsvDataLoader
 
         // 10. Map bulk operation errors. Every row became one entity (a row with a problem refuses the whole file), so the
         // error index is the row's position in the file.
+        var unconfirmed = bulkResult.Errors.Count(e => e.IsUnconfirmed);
         var errors = bulkResult.Errors.Select(bulkError => new LoadError
         {
             RowNumber = bulkError.Index >= 0 && bulkError.Index < entities.Count
                 ? bulkError.Index + 1 // 1-based row number, excluding the header
                 : 0, // Position unknown: LoadError treats 0 as "no row"
-            ErrorCode = LoadErrorCodes.DataverseError,
+            ErrorCode = bulkError.IsUnconfirmed ? LoadErrorCodes.UnconfirmedWrite : LoadErrorCodes.DataverseError,
+            IsUnconfirmed = bulkError.IsUnconfirmed,
             Message = bulkError.Message
         }).ToList();
 
@@ -413,7 +415,10 @@ public sealed class CsvDataLoader
         {
             TotalRows = entities.Count,
             SuccessCount = bulkResult.SuccessCount,
-            FailureCount = bulkResult.FailureCount,
+            FailureCount = bulkResult.FailureCount - unconfirmed,
+            UnconfirmedCount = unconfirmed,
+            NotAttemptedCount = bulkResult.NotAttemptedCount,
+            Cancelled = bulkResult.WasCancelled,
             CreatedCount = bulkResult.CreatedCount,
             UpdatedCount = bulkResult.UpdatedCount,
             SkippedCount = 0,
