@@ -9,6 +9,7 @@
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { assertNever } from './shared/assert-never.js';
+import { ChoiceLoader, type LoadChoices } from './shared/plugin-choices.js';
 import type {
     EditableRecord, FormResult, PluginDetailTarget, PluginsPanelHostToWebview, PluginsPanelWebviewToHost,
     PluginTreeData, PluginTreeNode, RecordRead,
@@ -51,6 +52,7 @@ const expandedIds = new Set<string>();
 const statusText = byId('status-text');
 const toolbar = document.querySelector('.toolbar') as HTMLElement;
 const forms = new PluginForms(message => vscode.postMessage(message));
+const choices = new ChoiceLoader(request => vscode.postMessage({ command: 'loadChoices', ...request }));
 const detailPane = new DetailPane(byId('detail-panel'));
 const treePane = new TreePane(byId('tree-container'), {
     onToggle: node => {
@@ -121,12 +123,23 @@ function contractOfStep(stepId: string): string | undefined {
     return treeData?.serviceEndpoints.find(endpoint => endpoint.children?.some(step => step.id === stepId))?.contractType;
 }
 
+/** The table of the step an image is on. */
+function tableOfImage(imageId: string): string | undefined {
+    const stepId = treeData ? ancestorsOf(viewRoots(treeData, 'assembly'), imageId)?.at(-1) : undefined;
+    return findNode(treeData, stepId ?? null)?.step?.entity;
+}
+
+function loadFrom(target: PluginDetailTarget): LoadChoices {
+    return query => choices.load(target, query);
+}
+
 function openUpdateForm(read: RecordRead<EditableRecord>): void {
     const { record } = read;
+    const load = loadFrom(read.target);
     let form: FormDefinition | undefined;
     switch (record.kind) {
-        case 'step': form = updateStepForm(read, record.detail, { contractType: contractOfStep(read.nodeId) }); break;
-        case 'image': form = updateImageForm(read, record.detail); break;
+        case 'step': form = updateStepForm(read, record.detail, { contractType: contractOfStep(read.nodeId), load }); break;
+        case 'image': form = updateImageForm(read, record.detail, { table: tableOfImage(read.nodeId), load }); break;
         case 'serviceEndpoint': form = updateEndpointForm(read, record.detail); break;
         default: assertNever(record);
     }
@@ -140,13 +153,14 @@ function openRegisterForm(action: RegisterAction, node: PluginTreeNode | undefin
         case 'serviceEndpoint': return forms.show(registerServiceBusForm(treeTarget));
     }
     if (!node) return;
+    const load = loadFrom(treeTarget);
     switch (action) {
         case 'step': {
             const handler = stepHandlerOf(node);
-            if (handler) forms.show(registerStepForm(handler, node.name, treeTarget, { contractType: node.contractType }));
+            if (handler) forms.show(registerStepForm(handler, node.name, treeTarget, { contractType: node.contractType, load }));
             return;
         }
-        case 'image': return forms.show(registerImageForm(recordIdOf(node.id), node.name, treeTarget));
+        case 'image': return forms.show(registerImageForm(recordIdOf(node.id), node.name, treeTarget, { table: node.step?.entity, load }));
         case 'assemblyContent': return forms.show(binaryUpdateForm('assembly', recordIdOf(node.id), node.name, treeTarget));
         case 'packageContent': return forms.show(binaryUpdateForm('package', recordIdOf(node.id), node.name, treeTarget));
         default: assertNever(action);
@@ -204,6 +218,7 @@ function handleLoading(target: PluginDetailTarget | null): void {
 function handleTreeLoaded(data: PluginTreeData, target: PluginDetailTarget | null, selectNodeId: string | undefined): void {
     treeData = data;
     treeTarget = target;
+    choices.clear();
     statusText.textContent = data.statusSummary ?? '';
     const wanted = findNode(data, selectNodeId ?? null) ?? findNode(data, selectedId);
     select(wanted?.id ?? null);
@@ -338,6 +353,7 @@ onHostMessage<PluginsPanelHostToWebview>(msg => {
         case 'error': return handleTreeError(msg.message);
         case 'actionError': return showActionError(msg.message);
         case 'formResult': return handleFormResult(msg);
+        case 'choicesLoaded': return choices.settle(msg);
         case 'stepToggled': return handleStepToggled(msg.nodeId, msg.isEnabled);
         case 'nodeRemoved': return handleNodeRemoved(msg.nodeId);
         case 'detailLoaded': return handleDetailLoaded(msg);

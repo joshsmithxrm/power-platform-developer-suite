@@ -232,7 +232,8 @@ public record CustomApiUpdateRequest(
     bool? IsFunction = null,
     bool? IsPrivate = null,
     string? ExecutePrivilegeName = null,
-    string? AllowedProcessingStepType = null);
+    string? AllowedProcessingStepType = null,
+    string? Name = null);
 
 /// <summary>
 /// Parameters for registering a request parameter or response property.
@@ -264,4 +265,5 @@ public record CustomApiParameterRegistration(
 /// </summary>
 public record CustomApiParameterUpdateRequest(
     string? DisplayName = null,
-    string? Description = null);
+    string? Description = null,
+    string? Name = null);
