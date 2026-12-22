@@ -2,11 +2,9 @@
 
 Authentication profile management for Power Platform with encrypted credential storage and multi-cloud support.
 
-## Installation
-
-```bash
-dotnet add package PPDS.Auth
-```
+PPDS.Auth is a part of the PPDS CLI and the MCP server. Since PPDS 2.0 it is not published as a package of its own; 1.1.2 is
+the last version on NuGet. A program that connects to Dataverse uses [PPDS.Dataverse](../PPDS.Dataverse/README.md), which
+signs in by itself. This page is for people who work on PPDS.
 
 ## Quick Start
 

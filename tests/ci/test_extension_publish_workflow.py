@@ -75,7 +75,7 @@ def test_channel_inference_from_tag_version(workflow: dict) -> None:
 
 
 def test_publish_checkout_fetches_full_history_and_tags(workflow: dict) -> None:
-    """MinVer must be able to see the Cli-v* co-release tag."""
+    """MinVer must be able to see the shared v* tag."""
     steps = workflow["jobs"]["package"]["steps"]
     checkout = next(step for step in steps if step.get("name") == "Checkout code")
     checkout_with = checkout.get("with", {})
@@ -88,7 +88,7 @@ def test_publish_checkout_fetches_full_history_and_tags(workflow: dict) -> None:
 
 
 def test_bundle_is_pinned_to_co_release_cli_version(workflow: dict) -> None:
-    """The release must resolve an exact Cli-v* co-tag and verify the bundle."""
+    """The release must find the shared v* tag on its commit and verify the bundle."""
     steps = workflow["jobs"]["package"]["steps"]
     resolve_cli = next(step for step in steps if step.get("id") == "resolve-cli")
     resolve_run = resolve_cli.get("run", "")

@@ -53,7 +53,7 @@ jobs:
       - name: Run marketplace-listing AC tests
         run: pytest tests/extension_listing/ -v
 
-      - name: Require a passing Full verification run on this commit
+      - name: Require a commit on main with a passing Full verification run
         if: github.event_name == 'push' || !inputs.dry_run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,7 +91,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ github.ref }}
-          fetch-depth: 0  # Required for MinVer to find the co-release Cli-v* tag
+          fetch-depth: 0  # Required for MinVer to find the shared v* tag on this commit
           fetch-tags: true
 
       - name: Resolve release tag SHA

@@ -67,13 +67,11 @@ dotnet add package PPDS.Dataverse
 
 Connection pooling, bulk operations, and resilience for Dataverse.
 
-### Authentication
+### Signing in
 
-```bash
-dotnet add package PPDS.Auth
-```
+PPDS.Dataverse signs in by itself, with a client secret, a certificate, a managed identity or OAuth. You need no other package.
 
-Profile storage, credential providers, and Global Discovery Service integration.
+PPDS.Auth is no longer published. Version 1.1.2 is the last one and stays on NuGet, without further fixes once PPDS 2.0 is out. If you use it, set the sign-in on the `DataverseConnection` of PPDS.Dataverse instead.
 
 ### Package References
 

@@ -10,6 +10,11 @@
          .github/dependabot.yml (NuGet ecosystem, weekly). If you're considering
          removing or weakening that file, flip this back to 'all' first. -->
     <NuGetAuditMode>direct</NuGetAuditMode>
+    <!-- One version, from the tag vX.Y.Z, for every PPDS assembly except PPDS.Plugins, which sets its own prefix.
+         MinVer reads these properties; projects without MinVer ignore them. -->
+    <MinVerTagPrefix>v</MinVerTagPrefix>
+    <MinVerMinimumMajorMinor>2.0</MinVerMinimumMajorMinor>
+    <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
     <!-- FluentAssertions otherwise copies an AI skill file into the repository on every local build. -->
     <FluentAssertionsSkill>false</FluentAssertionsSkill>
   </PropertyGroup>
