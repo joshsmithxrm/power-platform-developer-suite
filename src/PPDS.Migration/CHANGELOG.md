@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking: an import stops when the sign-in cannot be renewed, also with `ContinueOnError`.** Every record left was sent in vain and listed as failed or unconfirmed, one at a time in tables without bulk support. The records that were not sent are counted in `NotAttemptedCount` (#2395).
 - Activities, such as tasks and emails, and other tables whose key is not named after the table, can be imported. The importer sent the ID as `taskid` instead of `activityid`, and Dataverse refused every record. It now uses the schema's `primaryidfield`. An import also falls back to single requests on the two other wordings that Dataverse uses when an activity takes no bulk requests (#2447).
 - With `ImportOptions.ContinueOnError`, a record that the target refuses no longer keeps up to 99 others from being imported, and each error names its own record instead of `MISSING_RECORD_IN_BATCH` or `UNATTRIBUTED_BATCH_FAULT` (#2356).
 - **Breaking: `TieredImporter` refuses data with a number that the target would round.** Dataverse rounds a decimal, floating point or currency value with more decimal places than the target keeps, and reports success, so the import stored another number without saying so. It now throws `ImportRefusedException` (`NumberWouldBeRounded`) before anything is written and names the table, column and record. If the write that carries an amount may not have the record's currency, the fewest places of any currency count, and the message says why (#2330).

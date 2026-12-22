@@ -950,7 +950,8 @@ namespace PPDS.Migration.Import
                                     .Append(failure.Error).Concat(result.Errors.Where(e => e.CleanupDiagnostic)).ToArray();
                             }
                             // Without a sign-in, the rows left were not sent or were turned away. The others are counted.
-                            else if (AuthenticationErrorDetector.IsAuthenticationFailure((ex as DataverseConnectionException)?.InnerException ?? ex))
+                            else if (((ex as DataverseConnectionException)?.InnerException ?? ex) is var cause &&
+                                     (AuthenticationErrorDetector.IsAuthenticationFailure(cause) || AuthenticationErrorDetector.IsTokenFailure(cause)))
                             {
                                 result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
                             }

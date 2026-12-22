@@ -276,6 +276,21 @@ public sealed class StopOnErrorTests
         result.Errors.Should().ContainSingle().Which.Message.Should().Contain("The sign-in could not be renewed");
     }
 
+    [Fact]
+    public async Task SignInServiceThatDoesNotAnswer_StopsTheImport_AndCountsWhatWasNotSent()
+    {
+        var writes = 0;
+        _fake.BeforeAnswer = (request, _) => request is UpsertMultipleRequest && ++writes > 2
+            ? throw new MsalServiceException("service_not_available", "Down", 503) { IsRetryable = true }
+            : Task.CompletedTask;
+
+        var result = await ImportAsync(true, [["queue"]], Rows("queue", Enumerable.Range(0, 450).Select(i => $"q{i}").ToArray()));
+
+        (result.RecordsImported, result.RecordsUnconfirmed, result.RecordsNotAttempted).Should().Be((101, 0, 349));
+        Table(result, "queue").FailureCount.Should().Be(0);
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("Connection failure");
+    }
+
     // Two accounts, the second waiting for the first, then a queue, then a contact, through a real reporter.
     private async Task<(ImportResult Result, string Text)> ImportWithOutputAsync(bool json, bool continueOnError)
     {
