@@ -16,9 +16,12 @@ namespace PPDS.Cli.Commands.Data;
 /// </summary>
 public static class CopyCommand
 {
-    public static Command Create() => Create(provider => provider.GetRequiredService<IExporter>());
+    public static Command Create() => Create(null, null);
 
-    internal static Command Create(Func<IServiceProvider, IExporter> getExporter)
+    internal static Command Create(
+        Func<ServiceProvider>? sourceFactory,
+        Func<ServiceProvider>? targetFactory,
+        Func<IServiceProvider, IExporter>? getExporter = null)
     {
         var schemaOption = new Option<FileInfo>("--schema", "-s")
         {
@@ -186,7 +189,7 @@ public static class CopyCommand
                 schema, tempDir, parallel, batchSize,
                 bypassPlugins, bypassFlows, skipMissingColumns,
                 continueOnError, stripOwnerFields, skipUnresolvedLookups, userMappingFile,
-                outputFormat, verbose, debug, getExporter, cancellationToken);
+                outputFormat, verbose, debug, sourceFactory, targetFactory, getExporter, cancellationToken);
         });
 
         return command;
@@ -226,7 +229,9 @@ public static class CopyCommand
         OutputFormat outputFormat,
         bool verbose,
         bool debug,
-        Func<IServiceProvider, IExporter> getExporter,
+        Func<ServiceProvider>? sourceFactory,
+        Func<ServiceProvider>? targetFactory,
+        Func<IServiceProvider, IExporter>? getExporter,
         CancellationToken cancellationToken)
     {
         string? tempDataFile = null;
@@ -242,12 +247,13 @@ public static class CopyCommand
             }
 
             // Refuse a schema setting PPDS cannot read before signing in to either environment (#2081)
-            await SchemaAttributeRefusal.CheckSchemaFileAsync(schema.FullName, cancellationToken);
+            var importSchema = await SchemaAttributeRefusal.CheckSchemaFileAsync(schema.FullName, cancellationToken);
+            ImportPlanGuard.ValidateSchema(importSchema, new ImportOptions());
 
             tempDataFile = Path.Combine(tempDirectory, $"ppds-copy-{Guid.NewGuid():N}.zip");
 
             // Create source service provider - factory handles environment resolution
-            await using var sourceProvider = await ProfileServiceFactory.CreateBoundProviderAsync(
+            await using var sourceProvider = sourceFactory?.Invoke() ?? await ProfileServiceFactory.CreateBoundProviderAsync(
                 sourceProfileName, allowList: false,
                 sourceEnv,
                 verbose,
@@ -257,7 +263,7 @@ public static class CopyCommand
                 cancellationToken, "--source-profile", "--source-env");
 
             // Target supports comma-separated profiles for parallel import scaling
-            await using var targetProvider = await ProfileServiceFactory.CreateBoundProviderAsync(
+            await using var targetProvider = targetFactory?.Invoke() ?? await ProfileServiceFactory.CreateBoundProviderAsync(
                 targetProfileName, allowList: true,
                 targetEnv,
                 verbose,
@@ -271,7 +277,7 @@ public static class CopyCommand
                 ConsoleHeader.WriteConnectedAsLabeled("Source", sourceConnectionInfo);
             }
 
-            var exporter = getExporter(sourceProvider);
+            var exporter = getExporter?.Invoke(sourceProvider) ?? sourceProvider.GetRequiredService<IExporter>();
 
             var exportOptions = new ExportOptions
             {
@@ -370,6 +376,10 @@ public static class CopyCommand
         {
             return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
         }
+        catch (ImportRefusedException ex)
+        {
+            return SchemaAttributeRefusal.Report(ex, outputFormat);
+        }
         catch (SchemaAttributeException ex)
         {
             // The schema holds a setting PPDS cannot read; nothing was exported or imported (#2081)
@@ -391,12 +401,8 @@ public static class CopyCommand
             {
                 try
                 {
+                    // Do not emit a second completion event after the import result.
                     File.Delete(tempDataFile);
-                    progressReporter.Report(new ProgressEventArgs
-                    {
-                        Phase = MigrationPhase.Complete,
-                        Message = "Cleaned up temporary file."
-                    });
                 }
                 catch
                 {

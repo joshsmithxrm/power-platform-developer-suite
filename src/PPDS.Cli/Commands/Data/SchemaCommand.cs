@@ -45,7 +45,7 @@ public static class SchemaCommand
 
         var disablePluginsOption = new Option<bool>("--disable-plugins")
         {
-            Description = "Set disableplugins=true on all entities",
+            Description = "Emit legacy disableplugins=true for other tools. PPDS refuses active tables with this setting.",
             DefaultValueFactory = _ => false
         };
 

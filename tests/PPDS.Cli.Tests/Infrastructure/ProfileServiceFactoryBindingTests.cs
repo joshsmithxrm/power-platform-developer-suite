@@ -210,7 +210,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         var schema = Path.Combine(_directory.FullName, "schema.xml");
         await File.WriteAllTextAsync(schema, "<entities/>");
         var exporterRequests = 0;
-        var command = CopyCommand.Create(_ =>
+        var command = CopyCommand.Create(null, null, _ =>
         {
             exporterRequests++;
             throw new InvalidOperationException("Unexpected export");
