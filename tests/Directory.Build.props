@@ -14,8 +14,7 @@
       even if product code caught the exception, and checks that the switch is on.
     No test opts out. The integration and live tests never prompt: they use service principals or an
     already signed-in profile, and refuse when a prompt would be needed.
-    Child processes the tests start (for example the ppds CLI) use their own runtime configuration and are
-    not covered.
+    The tripwire sets PPDS_NO_INTERACTIVE_SIGN_IN so child processes inherit the same block.
   -->
   <ItemGroup Condition="'$(IsTestProject)' == 'true'">
     <RuntimeHostConfigurationOption Include="PPDS.BlockInteractiveSignIn" Value="true" />

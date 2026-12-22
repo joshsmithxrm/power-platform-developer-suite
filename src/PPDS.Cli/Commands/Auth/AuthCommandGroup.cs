@@ -469,6 +469,11 @@ public static class AuthCommandGroup
             catch (AuthenticationException ex)
             {
                 await CleanupCredentialsAsync();
+                if (ex.ErrorCode is ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable)
+                {
+                    Console.Error.WriteLine($"Error: {ex.ErrorCode}: {ex.Message}");
+                    return ExitCodes.AuthError;
+                }
                 Console.Error.WriteLine($"Error: Authentication failed: {ex.Message}");
                 return ExitCodes.Failure;
             }

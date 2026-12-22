@@ -114,6 +114,12 @@ public static class ErrorCodes
         /// <summary>Invalid credentials were provided.</summary>
         public const string InvalidCredentials = "Auth.InvalidCredentials";
 
+        /// <summary>Interactive sign-in was blocked by the host or environment.</summary>
+        public const string InteractiveSignInBlocked = "Auth.InteractiveSignInBlocked";
+
+        /// <summary>The saved token cache could not be read.</summary>
+        public const string TokenCacheUnavailable = "Auth.TokenCacheUnavailable";
+
         /// <summary>User lacks required permissions.</summary>
         public const string InsufficientPermissions = "Auth.InsufficientPermissions";
 

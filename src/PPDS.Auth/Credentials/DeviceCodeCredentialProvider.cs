@@ -111,7 +111,7 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
         environmentUrl = environmentUrl.TrimEnd('/');
 
         // Ensure MSAL client is initialized
-        await EnsureMsalClientInitializedAsync().ConfigureAwait(false);
+        await EnsureMsalClientInitializedAsync(forceInteractive).ConfigureAwait(false);
 
         // Get token and prime the cache (may prompt user for device code auth)
         await GetTokenAsync(environmentUrl, forceInteractive, cancellationToken).ConfigureAwait(false);
@@ -201,11 +201,13 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
             }
             else
             {
+                MsalClientBuilder.CheckSavedCache(_cacheHelper);
                 AuthDebugLog.WriteLine("  No account found for silent auth - skipping to device code");
             }
         }
 
         // Fall back to device code flow
+        using var prompt = Pooling.ConnectionAttempt.BeginPrompt();
         InteractiveSignInGuard.ThrowIfBlocked("device code");
         AuthDebugLog.WriteLine("  Starting device code authentication...");
         _cachedResult = await _msalClient!
@@ -257,13 +259,14 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
     /// <summary>
     /// Ensures the MSAL client is initialized with token cache.
     /// </summary>
-    private async Task EnsureMsalClientInitializedAsync()
+    private async Task EnsureMsalClientInitializedAsync(bool forceInteractive = false)
     {
         if (_msalClient != null)
             return;
 
-        _msalClient = MsalClientBuilder.CreateClient(_cloud, _tenantId, MsalClientBuilder.RedirectUriOption.Default);
-        _cacheHelper = await MsalClientBuilder.CreateAndRegisterCacheAsync(_msalClient).ConfigureAwait(false);
+        var client = MsalClientBuilder.CreateClient(_cloud, _tenantId, MsalClientBuilder.RedirectUriOption.Default);
+        _cacheHelper = await MsalClientBuilder.CreateAndRegisterCacheAsync(client, forceInteractive: forceInteractive).ConfigureAwait(false);
+        _msalClient = client;
     }
 
     /// <inheritdoc />
