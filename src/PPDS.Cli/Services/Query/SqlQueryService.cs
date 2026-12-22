@@ -177,6 +177,13 @@ public sealed class SqlQueryService : ISqlQueryService
         throw new PpdsException(ErrorCodes.Query.ParseError, "SQL text does not contain any statements.");
     }
 
+    /// <summary>
+    /// Whether the SQL holds an INSERT, UPDATE, DELETE or MERGE. This reads the statement, because a request may carry
+    /// no safety options and then has no safety result.
+    /// </summary>
+    private bool ContainsDml(TSqlFragment fragment)
+        => _dmlSafetyGuard.Check(ExtractPlannedStatement(fragment), new DmlSafetyOptions { IsConfirmed = true }).ContainsDml;
+
     /// <inheritdoc />
     public async Task<SqlQueryResult> ExecuteAsync(
         SqlQueryRequest request,
@@ -211,7 +218,7 @@ public sealed class SqlQueryService : ISqlQueryService
         }
 
         // Shakedown guard fires only when DML will actually execute (not dry-run, not SELECT).
-        if (safetyResult is { ContainsDml: true, IsDryRun: false })
+        if (ContainsDml(fragment))
         {
             _guard.EnsureCanMutate("query.dml");
         }
@@ -369,7 +376,7 @@ public sealed class SqlQueryService : ISqlQueryService
         }
 
         // Match the non-streaming safety boundary: only an executing DML plan is a mutation.
-        if (safetyResult is { ContainsDml: true, IsDryRun: false })
+        if (ContainsDml(fragment))
         {
             _guard.EnsureCanMutate("query.dml");
         }

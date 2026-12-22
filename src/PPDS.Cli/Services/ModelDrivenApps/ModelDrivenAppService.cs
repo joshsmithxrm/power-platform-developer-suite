@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.WebApi;
 using PPDS.Dataverse.Metadata;
@@ -19,6 +20,7 @@ namespace PPDS.Cli.Services.ModelDrivenApps;
 /// </summary>
 public sealed class ModelDrivenAppService : IModelDrivenAppService
 {
+    private readonly IShakedownGuard _shakedown;
     private readonly IDataverseConnectionPool _pool;
     private readonly ICachedMetadataProvider _metadata;
     private readonly SitemapXmlValidator _validator;
@@ -40,6 +42,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
     /// Initializes a new instance of the <see cref="ModelDrivenAppService"/> class.
     /// </summary>
     public ModelDrivenAppService(
+        IShakedownGuard shakedown,
         IDataverseConnectionPool pool,
         ICachedMetadataProvider metadata,
         SitemapXmlValidator validator,
@@ -47,6 +50,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         IEnvironmentConfigService envConfig,
         ResolvedConnectionInfo connectionInfo)
     {
+        _shakedown = shakedown ?? throw new ArgumentNullException(nameof(shakedown));
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
         _validator = validator ?? throw new ArgumentNullException(nameof(validator));
@@ -64,6 +68,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
     /// </summary>
     private async Task EnsureWriteAllowedAsync(bool confirm, CancellationToken ct)
     {
+        _shakedown.EnsureCanMutate("modeldrivenapps.modify");
         var level = await WriteProtectionResolver.ResolveAsync(_envConfig, _connectionInfo.EnvironmentUrl, ct);
         if (WebApiWriteGuard.IsBlocked(level, confirm))
         {
