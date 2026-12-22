@@ -29,7 +29,7 @@ public static class QueryCommandGroup
     /// </summary>
     public static readonly Option<int?> TopOption = new("--top", "-t")
     {
-        Description = "Limit the number of results returned"
+        Description = "Limit the number of results returned (at most 5000 per request; use --page to read further)"
     };
 
     /// <summary>
@@ -65,7 +65,6 @@ public static class QueryCommandGroup
 
         command.Subcommands.Add(FetchCommand.Create());
         command.Subcommands.Add(SqlCommand.Create());
-        command.Subcommands.Add(ExplainCommand.Create());
         command.Subcommands.Add(HistoryCommandGroup.Create());
 
         return command;

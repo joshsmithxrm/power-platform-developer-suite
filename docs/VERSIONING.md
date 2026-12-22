@@ -11,7 +11,7 @@ Each package has its own version line and its own tag prefix. Versions follow Se
 | PPDS.Cli (CLI, daemon) | `Cli-v` | |
 | PPDS.Mcp | `Mcp-v` | |
 | VS Code extension | `Extension-v` | Bundles exactly one CLI |
-| PPDS.Query | `Query-v` | |
+| PPDS.Query | `Query-v` | Retired: 1.x on NuGet is the last line, and nothing publishes the tag any more |
 | PPDS.Dataverse | `Dataverse-v` | |
 | PPDS.Migration | `Migration-v` | Follows a PPDS.Dataverse major |
 | PPDS.Auth | `Auth-v` | |
@@ -19,7 +19,7 @@ Each package has its own version line and its own tag prefix. Versions follow Se
 
 1.1 A package takes a new major version when its own contract breaks. Packages do not change major together unless section 1.2 requires it.
 
-1.2 PPDS.Query and PPDS.Migration expose PPDS.Dataverse types. When PPDS.Dataverse takes a major, they take a major in the same release.
+1.2 PPDS.Migration exposes PPDS.Dataverse types. When PPDS.Dataverse takes a major, PPDS.Migration takes a major in the same release.
 
 1.3 A version number that has been tagged is never used again, whether or not it was published.
 
@@ -37,7 +37,7 @@ Each package has its own version line and its own tag prefix. Versions follow Se
 | MCP server | Tool names; input schemas; result field names and types; error codes; server arguments | Tool descriptions |
 | Extension | Command identifiers; settings keys; the notebook file format; the URI scheme of its editors | Panel layout |
 | Daemon protocol | None. It is private to an extension and the CLI it bundles, and carries a protocol version that both sides check | |
-| Libraries | The public API recorded in each package's API baseline files | Anything not in the baseline. The query planner's nodes, the executor and the function library are internal |
+| Libraries | The public API recorded in each package's API baseline files | Anything not in the baseline |
 | CLI and MCP assemblies | None. They are tools, not libraries | |
 | Files | The `version` field and schema of the plugin registration file and the CSV mapping file; the JSON envelope version | |
 | SQL | A statement returns or changes what its text says, or fails with a clear error | A result that was silently wrong |
@@ -56,7 +56,7 @@ Rules 3.1 to 3.3 are applied to every pull request: its description carries the 
 
 Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved profiles, such as keeping an unreadable `profiles.json` unchanged when all profiles are cleared. They are a data-safety fix and need an advisory at release ([maintainer decision](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2001#issuecomment-7651924258)).
 
-3.5 Raising a floor (dropping a target framework, raising the minimum VS Code version or the minimum C library version) is a breaking change, with one exception: a target framework that its vendor no longer supports may be dropped in a minor release, if the release before it announced the drop. Adding a target framework is a minor change. PPDS.Auth, PPDS.Dataverse, PPDS.Query, PPDS.Migration, PPDS.Cli and PPDS.Mcp keep net8.0 and net9.0 beside net10.0 in PPDS 2.0 and drop them in a later release under this rule ([maintainer decision](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1739#issuecomment-7020932723): "Keep in 2.0; drop later").
+3.5 Raising a floor (dropping a target framework, raising the minimum VS Code version or the minimum C library version) is a breaking change, with one exception: a target framework that its vendor no longer supports may be dropped in a minor release, if the release before it announced the drop. Adding a target framework is a minor change. PPDS.Auth, PPDS.Dataverse, PPDS.Migration, PPDS.Cli and PPDS.Mcp keep net8.0 and net9.0 beside net10.0 in PPDS 2.0 and drop them in a later release under this rule ([maintainer decision](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1739#issuecomment-7020932723): "Keep in 2.0; drop later").
 
 3.6 Exit codes and error codes are append-only within a major. Changing which code a command returns for an existing outcome is a breaking change, unless it moves a user error out of the internal-error code.
 
@@ -112,7 +112,7 @@ The rules above are the policy. The checks below are not built yet; until one is
 
 | Rule | Not built yet | Issue |
 |---|---|---|
-| 1.2 | The release verifier does not check that PPDS.Query and PPDS.Migration take a major in the same release as PPDS.Dataverse | None yet |
+| 1.2 | The release verifier does not check that PPDS.Migration takes a major in the same release as PPDS.Dataverse | None yet |
 | 1.6 | The release-input verifier expects exactly one tag per package on the release commit, so it refuses a stable tag that shares a commit with its candidate tags | None yet |
 | 3.1 to 3.3 | The Changelog Check reads the "Breaking" statement and the `breaking-change` label, and the release plan refuses a patch or minor plan for a package a labelled pull request changed ([RELEASE.md](RELEASE.md#breaking-changes-refuse-a-non-major-plan)); the Changelog Check is not yet a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
 | 3.6 | The values of the exit codes are pinned by a test; the table of the codes each command returns, and the test that checks it, are not built | [#1672](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1672) |
@@ -120,4 +120,4 @@ The rules above are the policy. The checks below are not built yet; until one is
 | 5.3 | The release-input verifier checks that each internal package dependency matches that package's tag on the same commit; it does not check that the version is published | None yet |
 | 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |
 | 7.2 | The security policy states no targets for releasing a merged fix, and nothing opens the check-in issue | [#1791](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1791) |
-| Section 2 (Libraries), 8.1, 8.2 | Only PPDS.Auth has API baseline files and the analyzer; PPDS.Dataverse, PPDS.Query, PPDS.Migration and PPDS.Plugins have none | [#1219](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1219) |
+| Section 2 (Libraries), 8.1, 8.2 | Only PPDS.Auth has API baseline files and the analyzer; PPDS.Dataverse, PPDS.Migration and PPDS.Plugins have none | [#1219](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1219) |

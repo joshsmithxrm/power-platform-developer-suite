@@ -104,16 +104,8 @@ internal sealed class ConnectionTargetResolver
         ILogger<ConnectionService> logger,
         CancellationToken cancellationToken)
     {
-        IPowerPlatformTokenProvider tokenProvider;
-        if (profile.AuthMethod == AuthMethod.ClientSecret && !string.IsNullOrEmpty(profile.ApplicationId))
-        {
-            var stored = await credentialStore.GetAsync(profile.ApplicationId, cancellationToken).ConfigureAwait(false);
-            tokenProvider = PowerPlatformTokenProvider.FromProfileWithSecret(profile, stored?.ClientSecret ?? "");
-        }
-        else
-        {
-            tokenProvider = PowerPlatformTokenProvider.FromProfile(profile);
-        }
+        var tokenProvider = await PowerPlatformTokenProvider
+            .FromProfileAsync(profile, credentialStore, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return new ConnectionService(tokenProvider, profile.Cloud, environmentId, logger);
     }

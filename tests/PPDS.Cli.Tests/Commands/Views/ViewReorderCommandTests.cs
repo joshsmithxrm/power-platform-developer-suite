@@ -16,7 +16,6 @@ public sealed class ViewReorderCommandTests
     [InlineData("name,  ,parentaccountid.name")]
     [InlineData("name,NAME")]
     [InlineData("name, name ")]
-    [Trait("AC", "AC-39")]
     public void Columns_InvalidSyntax_IsParseError(string columns)
     {
         var parsed = ReorderColumnsCommand.Create().Parse(["--entity", "account", "--view", "Example", "--columns", columns]);
@@ -24,7 +23,6 @@ public sealed class ViewReorderCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-39")]
     public void Columns_CompleteSyntax_Parses()
     {
         var parsed = ReorderColumnsCommand.Create().Parse(
@@ -33,7 +31,6 @@ public sealed class ViewReorderCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-39")]
     public void Help_ExplainsLosslessReorder()
     {
         var command = ReorderColumnsCommand.Create();

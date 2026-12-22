@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.WebApi;
 using PPDS.Dataverse.Metadata;
@@ -19,6 +20,7 @@ namespace PPDS.Cli.Services.ModelDrivenApps;
 /// </summary>
 public sealed class ModelDrivenAppService : IModelDrivenAppService
 {
+    private readonly IShakedownGuard _shakedown;
     private readonly IDataverseConnectionPool _pool;
     private readonly ICachedMetadataProvider _metadata;
     private readonly SitemapXmlValidator _validator;
@@ -40,6 +42,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
     /// Initializes a new instance of the <see cref="ModelDrivenAppService"/> class.
     /// </summary>
     public ModelDrivenAppService(
+        IShakedownGuard shakedown,
         IDataverseConnectionPool pool,
         ICachedMetadataProvider metadata,
         SitemapXmlValidator validator,
@@ -47,6 +50,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         IEnvironmentConfigService envConfig,
         ResolvedConnectionInfo connectionInfo)
     {
+        _shakedown = shakedown ?? throw new ArgumentNullException(nameof(shakedown));
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
         _validator = validator ?? throw new ArgumentNullException(nameof(validator));
@@ -64,12 +68,13 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
     /// </summary>
     private async Task EnsureWriteAllowedAsync(bool confirm, CancellationToken ct)
     {
-        var level = await WriteProtectionResolver.ResolveAsync(_envConfig, _connectionInfo.EnvironmentUrl, ct);
-        if (WebApiWriteGuard.IsBlocked(level, confirm))
+        _shakedown.EnsureCanMutate("modeldrivenapps.modify");
+        var config = await _envConfig.GetConfigAsync(_connectionInfo.EnvironmentUrl, ct);
+        if (WebApiWriteGuard.IsBlocked(WriteProtectionResolver.ResolveForConfirmation(config), confirm))
         {
             throw new PpdsException(
                 ModelDrivenAppErrorCodes.WriteBlockedOnProduction,
-                $"Mutating request blocked on Production environment '{_connectionInfo.EnvironmentUrl}'. Add --confirm to proceed.");
+                WebApiWriteGuard.DescribeBlocked(_connectionInfo.EnvironmentUrl, WriteProtectionResolver.ExplainMissingType(config)));
         }
     }
 
@@ -209,12 +214,12 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         progress?.ReportPhase("Updating sitemap", appName);
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
-        var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
+        var (appModuleId, displayName, uniqueName) = await ResolveAppRecordAsync(appName, client, ct);
         await EnsureWriteAllowedAsync(options.Confirm, ct);
         var sitemapId = await GetSitemapIdAsync(client, appModuleId, ct);
 
-        var (_, rowVersion) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
-        await PatchSitemapAsync(client, sitemapId, xml, rowVersion, ct);
+        var (_, rowVersion, hasName) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
+        await PatchSitemapAsync(client, sitemapId, xml, rowVersion, hasName ? null : SitemapName(displayName, uniqueName), ct);
 
         if (options.Solution != null)
         {
@@ -236,12 +241,12 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var entityLookup = entitySummaries.ToDictionary(e => e.LogicalName, StringComparer.OrdinalIgnoreCase);
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
-        var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
+        var (appModuleId, displayName, uniqueName) = await ResolveAppRecordAsync(appName, client, ct);
         await EnsureWriteAllowedAsync(options.Confirm, ct);
         var existingSitemapId = await TryGetSitemapIdAsync(client, appModuleId, ct);
-        var (sitemapXml, rowVersion) = existingSitemapId.HasValue
+        var (sitemapXml, rowVersion, hasName) = existingSitemapId.HasValue
             ? await ReadSitemapForWriteAsync(client, existingSitemapId.Value, ct)
-            : ("<SiteMap />", null);
+            : ("<SiteMap />", null, false);
 
         var doc = XDocument.Parse(sitemapXml);
         var siteMapEl = doc.Root!;
@@ -343,13 +348,14 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         if (existingSitemapId.HasValue)
         {
             progress?.ReportPhase("Updating sitemap");
-            await PatchSitemapAsync(client, existingSitemapId.Value, updatedXml, rowVersion, ct);
+            await PatchSitemapAsync(client, existingSitemapId.Value, updatedXml, rowVersion,
+                hasName ? null : SitemapName(displayName, uniqueName), ct);
             sitemapId = existingSitemapId.Value;
         }
         else
         {
             progress?.ReportPhase("Creating sitemap");
-            sitemapId = await CreateSitemapForAppAsync(client, appModuleId, uniqueName, updatedXml, ct);
+            sitemapId = await CreateSitemapForAppAsync(client, appModuleId, displayName, uniqueName, updatedXml, ct);
         }
 
         if (entityComponents.Count > 0)
@@ -375,10 +381,10 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         progress?.ReportPhase("Loading app", appName);
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
-        var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
+        var (appModuleId, displayName, uniqueName) = await ResolveAppRecordAsync(appName, client, ct);
         await EnsureWriteAllowedAsync(options.Confirm, ct);
         var sitemapId = await GetSitemapIdAsync(client, appModuleId, ct);
-        var (sitemapXml, rowVersion) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
+        var (sitemapXml, rowVersion, hasName) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
 
         var doc = XDocument.Parse(sitemapXml);
         var subAreaEl = doc.Descendants("SubArea")
@@ -391,7 +397,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             _validator.Validate(XDocument.Parse(updatedXml));
 
             progress?.ReportPhase("Updating sitemap");
-            await PatchSitemapAsync(client, sitemapId, updatedXml, rowVersion, ct);
+            await PatchSitemapAsync(client, sitemapId, updatedXml, rowVersion, hasName ? null : SitemapName(displayName, uniqueName), ct);
         }
 
         progress?.ReportPhase("Removing components");
@@ -1156,7 +1162,10 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         }
     }
 
-    private async Task<Guid> CreateSitemapForAppAsync(IPooledClient client, Guid appModuleId, string appUniqueName, string sitemapXml, CancellationToken ct)
+    private static string SitemapName(string appName, string appUniqueName) =>
+        string.IsNullOrWhiteSpace(appName) ? appUniqueName : appName;
+
+    private async Task<Guid> CreateSitemapForAppAsync(IPooledClient client, Guid appModuleId, string appName, string appUniqueName, string sitemapXml, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(appUniqueName))
         {
@@ -1170,6 +1179,8 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             // it this way means a subsequent run finds it via Tier 2 instead of creating a second
             // sitemap, which Dataverse rejects with "App can't have multiple site maps" (0x80050111).
             ["sitemapnameunique"] = appUniqueName,
+            // Dataverse accepts and exports a sitemap without a name, but refuses to import it (GH #2406).
+            ["sitemapname"] = SitemapName(appName, appUniqueName),
             ["sitemapxml"] = sitemapXml
         };
 
@@ -1193,7 +1204,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         return (await FetchSitemapXmlByIdAsync(client, sitemapId, ct, unpublished)).Xml;
     }
 
-    private async Task<(string Xml, string? RowVersion)> ReadSitemapForWriteAsync(IPooledClient client, Guid sitemapId, CancellationToken ct)
+    private async Task<(string Xml, string? RowVersion, bool HasName)> ReadSitemapForWriteAsync(IPooledClient client, Guid sitemapId, CancellationToken ct)
     {
         Entity? version;
         try
@@ -1206,10 +1217,10 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         }
 
         var draft = await FetchSitemapXmlByIdAsync(client, sitemapId, ct, unpublished: true);
-        return (draft.Xml, version is null ? draft.RowVersion : version.RowVersion);
+        return (draft.Xml, version is null ? draft.RowVersion : version.RowVersion, draft.HasName);
     }
 
-    private async Task<(string Xml, string? RowVersion)> FetchSitemapXmlByIdAsync(IPooledClient client, Guid sitemapId, CancellationToken ct, bool unpublished = false)
+    private async Task<(string Xml, string? RowVersion, bool HasName)> FetchSitemapXmlByIdAsync(IPooledClient client, Guid sitemapId, CancellationToken ct, bool unpublished = false)
     {
         Entity sitemap;
         try
@@ -1219,7 +1230,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
                 // RetrieveUnpublished is not supported for sitemap entities; use RetrieveUnpublishedMultiple instead.
                 var query = new QueryExpression("sitemap")
                 {
-                    ColumnSet = new ColumnSet("sitemapxml", "versionnumber"),
+                    ColumnSet = new ColumnSet("sitemapxml", "sitemapname", "versionnumber"),
                     TopCount = 1
                 };
                 query.Criteria.AddCondition("sitemapid", ConditionOperator.Equal, sitemapId);
@@ -1231,7 +1242,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             }
             else
             {
-                sitemap = await client.RetrieveAsync("sitemap", sitemapId, new ColumnSet("sitemapxml"), ct);
+                sitemap = await client.RetrieveAsync("sitemap", sitemapId, new ColumnSet("sitemapxml", "sitemapname"), ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1239,15 +1250,19 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, "Failed to retrieve sitemap XML.", ex);
         }
 
-        return (sitemap.GetAttributeValue<string>("sitemapxml") ?? "<SiteMap />", sitemap.RowVersion);
+        return (sitemap.GetAttributeValue<string>("sitemapxml") ?? "<SiteMap />", sitemap.RowVersion,
+            !string.IsNullOrWhiteSpace(sitemap.GetAttributeValue<string>("sitemapname")));
     }
 
-    private async Task PatchSitemapAsync(IPooledClient client, Guid sitemapId, string xml, string? rowVersion, CancellationToken ct)
+    private async Task PatchSitemapAsync(IPooledClient client, Guid sitemapId, string xml, string? rowVersion, string? missingName, CancellationToken ct)
     {
         var update = new Entity("sitemap", sitemapId)
         {
             ["sitemapxml"] = xml
         };
+        // PPDS once created sitemaps without a name. A solution with one cannot be imported (GH #2406).
+        if (missingName is not null)
+            update["sitemapname"] = missingName;
         try
         {
             await ConditionalUpdate.SendAsync(client, update, rowVersion, "sitemap", ModelDrivenAppErrorCodes.StaleDraft, ct);

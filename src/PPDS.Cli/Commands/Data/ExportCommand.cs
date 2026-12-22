@@ -210,10 +210,19 @@ public static class ExportCommand
             return await RunExportStageAsync(exporter, schema.FullName, output.FullName, exportOptions,
                 progressReporter, outputFormat, cancellationToken);
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            progressReporter.Error(ImportCommand.EndedWithoutAnswer(), "Export stopped, not by the user.");
+            return ExitCodes.Failure;
+        }
         catch (OperationCanceledException)
         {
             progressReporter.Error(new OperationCanceledException(), "Export cancelled by user.");
             return ExitCodes.Failure;
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
         }
         catch (SchemaAttributeException ex)
         {

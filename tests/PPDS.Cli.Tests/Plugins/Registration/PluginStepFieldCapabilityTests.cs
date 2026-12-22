@@ -505,7 +505,7 @@ public sealed class PluginStepFieldCapabilityTests
         }
 
         public Task<Guid> Upsert(PluginStepConfig config) => Service.UpsertStepAsync(
-            TypeId, "pluginType", config, MessageId, null);
+            TypeId, "pluginType", config, MessageId, null, identity: new StepIdentityResolution(_exists ? StepId : null));
 
         private void SetMetadataFlag(string property, bool? value) =>
             typeof(AttributeMetadata).GetProperty(property)!.SetValue(_metadata, value);

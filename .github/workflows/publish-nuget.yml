@@ -8,7 +8,6 @@ on:
       - 'Migration-v*'
       - 'Auth-v*'
       - 'Cli-v*'
-      - 'Query-v*'
       - 'Mcp-v*'
 
 permissions:
@@ -43,7 +42,6 @@ jobs:
        startsWith(github.ref, 'refs/tags/Migration-v') ||
        startsWith(github.ref, 'refs/tags/Auth-v') ||
        startsWith(github.ref, 'refs/tags/Cli-v') ||
-       startsWith(github.ref, 'refs/tags/Query-v') ||
        startsWith(github.ref, 'refs/tags/Mcp-v'))
     runs-on: windows-latest
     permissions:
@@ -92,9 +90,6 @@ jobs:
         elif [[ $TAG == Cli-v* ]]; then
           echo "package=PPDS.Cli" >> $GITHUB_OUTPUT
           echo "projects=src/PPDS.Cli/PPDS.Cli.csproj" >> $GITHUB_OUTPUT
-        elif [[ $TAG == Query-v* ]]; then
-          echo "package=PPDS.Query" >> $GITHUB_OUTPUT
-          echo "projects=src/PPDS.Query/PPDS.Query.csproj" >> $GITHUB_OUTPUT
         elif [[ $TAG == Mcp-v* ]]; then
           echo "package=PPDS.Mcp" >> $GITHUB_OUTPUT
           echo "projects=src/PPDS.Mcp/PPDS.Mcp.csproj" >> $GITHUB_OUTPUT
@@ -168,9 +163,9 @@ jobs:
        startsWith(github.ref, 'refs/tags/Migration-v') ||
        startsWith(github.ref, 'refs/tags/Auth-v') ||
        startsWith(github.ref, 'refs/tags/Cli-v') ||
-       startsWith(github.ref, 'refs/tags/Query-v') ||
        startsWith(github.ref, 'refs/tags/Mcp-v'))
     runs-on: windows-latest
+    environment: release
     permissions:
       contents: read
       actions: read
@@ -219,9 +214,9 @@ jobs:
     - name: Validate trusted publishing identity
       shell: bash
       env:
-        NUGET_PUBLISH_USER: JoshSmithMSFT
+        NUGET_PUBLISH_USER: joshsmithxrm
       run: |
-        # This must be the individual policy creator, not its package owner.
+        # This must be the account that created the policy. Here it owns the packages too.
         if [[ -z "${NUGET_PUBLISH_USER:-}" || ! "$NUGET_PUBLISH_USER" =~ ^[A-Za-z0-9_.-]+$ ]]; then
           echo "::error::The publishing identity must be the confirmed individual NuGet policy creator."
           exit 1
@@ -231,7 +226,7 @@ jobs:
       id: nuget-login
       uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
       with:
-        user: JoshSmithMSFT
+        user: joshsmithxrm
 
     - name: Push packages to NuGet
       working-directory: ${{ runner.temp }}

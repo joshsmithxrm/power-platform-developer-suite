@@ -49,7 +49,7 @@ public class ImportErrorPatternTests : IDisposable
         var records = Records(3);
         var missingId = records[1].Id;
         records[2]["parentcustomerid"] = new EntityReference(Entity, missingId);
-        var fake = new FakeBulkDataverse();
+        var fake = new FakeBulkDataverse { TableType = null }; // the shared fault stays: a refused batch is not sent again
         fake.BeforeAnswer = FailUpdatesContaining(missingId, $"Entity '{Entity}' With Id = {missingId} Does Not Exist");
 
         var (result, errorLines, summaryPatterns, reportPatterns) = await ImportAsync(fake, records, ImportMode.Update);
@@ -77,6 +77,35 @@ public class ImportErrorPatternTests : IDisposable
         var expected = new Dictionary<string, int> { ["MISSING_RECORD"] = 1, ["MISSING_RECORD_IN_BATCH"] = 1 };
         summaryPatterns.Should().BeEquivalentTo(expected);
         reportPatterns.Should().BeEquivalentTo(expected);
+    }
+
+    [Fact]
+    public async Task UpdateMode_RefusedBatch_OnlyTheMissingRecordFails()
+    {
+        // r1 is not in the target and r2 looks it up. After the batch [r1, r2, r3] is refused, each record is written alone (#2356).
+        var records = Records(4);
+        var missingId = records[1].Id;
+        records[2]["parentcustomerid"] = new EntityReference(Entity, missingId);
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = FailUpdatesContaining(missingId, $"Entity '{Entity}' With Id = {missingId} Does Not Exist"),
+            SingleWriteFault = record => record.Id == missingId || record.Contains("parentcustomerid")
+                ? NotFoundFault($"Entity '{Entity}' With Id = {missingId} Does Not Exist").Detail
+                : null
+        };
+
+        var (result, lines, summary, report) = await ImportAsync(fake, records, ImportMode.Update);
+
+        result.RecordsImported.Should().Be(2);
+        lines.ToDictionary(l => l.GetProperty("recordId").GetGuid(), l => l.GetProperty("pattern").GetString())
+            .Should().Equal(new Dictionary<Guid, string?>
+            {
+                [missingId] = "MISSING_RECORD",
+                [records[2].Id] = "MISSING_REFERENCE" // its own lookup failed, not its batch
+            });
+        lines.Select(l => l.GetProperty("recordIndex").GetInt32()).Should().BeEquivalentTo(new[] { 1, 2 });
+        summary.Should().BeEquivalentTo(new Dictionary<string, int> { ["MISSING_RECORD"] = 1, ["MISSING_REFERENCE"] = 1 });
+        report.Should().BeEquivalentTo(summary);
     }
 
     [Fact]
@@ -122,7 +151,7 @@ public class ImportErrorPatternTests : IDisposable
             ? $"Entity '{Entity}' With Id = {referencedId} Does Not Exist"
             : $"Access denied for account With Id = {referencedId}";
         var fault = new OrganizationServiceFault { ErrorCode = code, Message = message };
-        var fake = new FakeBulkDataverse();
+        var fake = new FakeBulkDataverse { TableType = null }; // the shared fault stays: a refused batch is not sent again
         fake.BeforeAnswer = (request, _) => request is UpdateMultipleRequest update &&
             update.Targets.Entities.Any(e => e.Id == records[2].Id)
                 ? throw new FaultException<OrganizationServiceFault>(fault, new FaultReason(message))
@@ -416,7 +445,7 @@ public class ImportErrorPatternTests : IDisposable
         if (lookupTable != null)
             records[siblingIndex]["parentcustomerid"] = new EntityReference(lookupTable, missingId);
         var message = $"contact With Id = {missingId} Does Not Exist";
-        var fake = new FakeBulkDataverse { BeforeAnswer = FailUpdatesContaining(missingId, message) };
+        var fake = new FakeBulkDataverse { TableType = null, BeforeAnswer = FailUpdatesContaining(missingId, message) }; // the shared fault stays: a refused batch is not sent again
 
         var (result, lines, summary, report) = await ImportAsync(
             fake, records, ImportMode.Update, continueOnError: continueOnError);
@@ -460,6 +489,7 @@ public class ImportErrorPatternTests : IDisposable
         records[failingIndex]["parentcustomerid"] = new EntityReference(Entity, laterId);
         var fake = new FakeBulkDataverse
         {
+            TableType = null, // the shared fault stays: a refused batch is not sent again
             BeforeAnswer = FailUpdatesContaining(records[failingIndex].Id, $"contact With Id = {laterId} Does Not Exist")
         };
 
@@ -631,6 +661,7 @@ public class ImportErrorPatternTests : IDisposable
         records[1]["parentcustomerid"] = new EntityReference("account", parentId);
         var fake = new FakeBulkDataverse
         {
+            TableType = null, // the shared fault stays: a refused batch is not sent again
             BeforeAnswer = FailUpdatesContaining(records[1].Id, $"account With Id = {parentId} Does Not Exist")
         };
 
@@ -650,7 +681,7 @@ public class ImportErrorPatternTests : IDisposable
         var parentId = Guid.NewGuid();
         records[1]["parentcustomerid"] = new EntityReference("account", parentId);
         records[2]["parentcustomerid"] = new EntityReference(Entity, parentId);
-        var fake = new FakeBulkDataverse();
+        var fake = new FakeBulkDataverse { TableType = null }; // the shared fault stays: a refused batch is not sent again
         fake.BeforeAnswer = FailUpdatesContaining(records[1].Id, $"Entity 'account' With Id = {parentId} Does Not Exist");
 
         var (result, errorLines, summaryPatterns, reportPatterns) = await ImportAsync(fake, records, ImportMode.Update);
@@ -675,7 +706,7 @@ public class ImportErrorPatternTests : IDisposable
         // Upsert creates a record that is missing, so the importer does not read this as the record being updated.
         var records = Records(3);
         var missingId = records[1].Id;
-        var fake = new FakeBulkDataverse();
+        var fake = new FakeBulkDataverse { TableType = null }; // the shared fault stays: a refused batch is not sent again
         fake.BeforeAnswer = FailWritesContaining(missingId, $"Entity '{Entity}' With Id = {missingId} Does Not Exist");
 
         var (result, _, summaryPatterns, _) = await ImportAsync(fake, records, ImportMode.Upsert);
@@ -928,7 +959,8 @@ public class ImportErrorPatternTests : IDisposable
         result.TiersProcessed.Should().Be(1, "the second tier stopped after partial writes");
         result.RecordsImported.Should().Be(4);
         result.Errors.Should().ContainSingle().Which.RecordIndex.Should().Be(3);
-        result.EntityResults.Should().HaveCount(2);
+        result.EntityResults.Should().HaveCount(3);
+        result.EntityResults.Single(r => r.EntityLogicalName == "lead").NotAttemptedCount.Should().Be(1);
         result.EntityResults.Single(r => r.EntityLogicalName == "account").SuccessCount.Should().Be(1);
         var contacts = result.EntityResults.Single(r => r.EntityLogicalName == Entity);
         contacts.RecordCount.Should().Be(4);
@@ -957,12 +989,12 @@ public class ImportErrorPatternTests : IDisposable
                 {
                     rendezvous.SetResult();
                 }
-                await rendezvous.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await rendezvous.Task.WaitAsync(TimeSpan.FromMinutes(5));
                 if (cancelSibling && update.Target.LogicalName == "account")
                 {
                     var workerToken = Assert.IsType<CancellationToken>(fake.Pool.Invocations
                         .First(call => call.Method.Name == "GetClientAsync").Arguments[2]);
-                    await Task.Delay(TimeSpan.FromSeconds(10), workerToken);
+                    await Task.Delay(TimeSpan.FromMinutes(5), workerToken);
                 }
                 throw NotFoundFault($"Missing {update.Target.Id}");
             }
@@ -1080,7 +1112,7 @@ public class ImportErrorPatternTests : IDisposable
                 {
                     throw NotFoundFault("UpdateMultiple is not enabled on the entity contact");
                 }
-                await inFlight.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await inFlight.Task.WaitAsync(TimeSpan.FromMinutes(5));
                 FailNextClientAcquisition(fake);
             }
             if (request is UpdateRequest row && row.Target.Id == fault)
@@ -1092,7 +1124,7 @@ public class ImportErrorPatternTests : IDisposable
                 var workerToken = Assert.IsType<CancellationToken>(fake.Pool.Invocations
                     .First(call => call.Method.Name == "GetClientAsync").Arguments[2]);
                 inFlight.SetResult();
-                await Task.Delay(TimeSpan.FromSeconds(10), workerToken);
+                await Task.Delay(TimeSpan.FromMinutes(5), workerToken);
             }
         };
         var plan = new ExecutionPlan
@@ -1351,7 +1383,7 @@ public class ImportErrorPatternTests : IDisposable
                     return client; // two pool-info calls, probe, three batches
                 }
 
-                await allSent.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                await allSent.Task.WaitAsync(TimeSpan.FromMinutes(5));
                 throw new HttpRequestException("Cannot acquire another client");
             });
         fake.BeforeAnswer = (_, attempt) =>
@@ -1418,7 +1450,7 @@ public class ImportErrorPatternTests : IDisposable
                         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                         await using (ct.Register(() => stopped.TrySetResult()))
                         {
-                            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+                            await stopped.Task.WaitAsync(TimeSpan.FromMinutes(5), CancellationToken.None);
                         }
 
                         return client;

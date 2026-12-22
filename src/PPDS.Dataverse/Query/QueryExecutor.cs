@@ -384,6 +384,17 @@ public class QueryExecutor : IQueryExecutor
                 break;
             }
 
+            // Dataverse sends no cookie for distinct and grouped queries, and then reads the next page by its number
+            // alone. Without an order, such pages were seen to repeat rows and miss others, with the right total (#2413).
+            if (string.IsNullOrEmpty(lastPage.PagingCookie)
+                && (IsTrue(fetchDocument.Root?.Attribute("distinct")) || IsTrue(fetchDocument.Root?.Attribute("aggregate")))
+                && fetchDocument.Descendants("order").FirstOrDefault() == null)
+            {
+                throw new QueryExecutionException(
+                    QueryErrorCode.ExecutionFailed,
+                    $"The {entityLogicalName} query has more than one page of rows. A distinct or grouped query needs an order for that: without one, rows can come twice or be missing. {OrderToAdd(fetchDocument)}");
+            }
+
             pagingCookie = lastPage.PagingCookie;
             pageNumber++;
         }
@@ -514,6 +525,32 @@ public class QueryExecutor : IQueryExecutor
 
         return (min, max);
     }
+
+    /// <summary>
+    /// Names the element that orders the rows: by a column, or by the alias of a grouped column. Rows that are equal in
+    /// one column still have no order between them, so the other columns need one too.
+    /// </summary>
+    private static string OrderToAdd(XDocument fetch)
+    {
+        var isAggregate = IsTrue(fetch.Root?.Attribute("aggregate"));
+        var columns = fetch.Descendants("attribute").Where(a => !isAggregate || IsTrue(a.Attribute("groupby"))).ToList();
+        // Dataverse refuses an order on a column that holds a table's name, such as returnedtypecode.
+        var column = columns.FirstOrDefault(a => a.Attribute("name")?.Value.EndsWith("typecode", StringComparison.OrdinalIgnoreCase) != true)
+            ?? columns.FirstOrDefault();
+        var by = isAggregate ? "alias" : "attribute";
+        var name = column?.Attribute(isAggregate ? "alias" : "name")?.Value;
+
+        var add = name is null
+            ? $"Add <order {by}=\"...\" /> to the FetchXML for each column."
+            : $"Add <order {by}=\"{name}\" /> after <attribute name=\"{column!.Attribute("name")?.Value}\" ... /> in the FetchXML, and one for each other column that rows with the same '{name}' can differ in.";
+
+        return int.TryParse(fetch.Root?.Attribute("count")?.Value, out var pageSize) && pageSize < 5000
+            ? $"{add} Or remove count=\"{pageSize}\", if all the rows fit on one page of 5,000."
+            : add;
+    }
+
+    private static bool IsTrue(XAttribute? attribute)
+        => attribute?.Value.Trim() is { } value && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Extracts column metadata from the FetchXML entity element.

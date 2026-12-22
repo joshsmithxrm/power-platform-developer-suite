@@ -101,7 +101,6 @@ public class PluginVersionedOutputTests
     // is excluded and never makes a comparison incomplete (AC-81); an unknown property does (1.0 only,
     // because 2.0 rejects unknown fields before connecting).
     [Theory]
-    [Trait("AC", "AC-93")]
     [InlineData("1.0", "plain", 1)]
     [InlineData("2.0", "plain", 1)]
     [InlineData("1.0", "secret", 1)]

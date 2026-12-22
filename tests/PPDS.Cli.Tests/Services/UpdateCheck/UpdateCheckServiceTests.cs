@@ -173,7 +173,7 @@ public class UpdateCheckServiceTests : IDisposable
     public async Task CheckAsync_CachesResult_GetCachedResultReturnsIt()
     {
         var handler = BuildHandler(MakeVersionsJson("0.4.0", "0.5.0"));
-        var svc = new UpdateCheckService(handler: handler, cachePath: _cacheFile);
+        var svc = new UpdateCheckService(handler: handler, cachePath: _cacheFile) { RunningVersion = "0.4.0" };
 
         var checkResult = await svc.CheckAsync("0.4.0");
         var cachedResult = svc.GetCachedResult();
@@ -269,7 +269,7 @@ public class UpdateCheckServiceTests : IDisposable
     public async Task GetCachedResult_ReturnsCachedResult_WhenCacheIsFresh()
     {
         var handler = BuildHandler(MakeVersionsJson("1.0.0", "2.0.0"));
-        var svc = new UpdateCheckService(handler: handler, cachePath: _cacheFile);
+        var svc = new UpdateCheckService(handler: handler, cachePath: _cacheFile) { RunningVersion = "1.0.0" };
         await svc.CheckAsync("1.0.0");
 
         var cached = svc.GetCachedResult();
@@ -566,12 +566,12 @@ public class UpdateCheckServiceTests : IDisposable
     [InlineData("not-a-version", "1.4.0,2.0.0-rc.1", false, "1.4.0")]
     // Up to date.
     [InlineData("1.4.0", "1.4.0", null, null)]
-    [Trait("AC", "AC-28")]
     public async Task SelectUpdateTargetAsync_CurrentChannel_FollowsSemVerLabel(
         string installed, string feed, bool? expectedPreRelease, string? expectedVersion)
     {
         var svc = new UpdateCheckService(
-            handler: BuildHandler(MakeVersionsJson(feed.Split(','))), cachePath: _cacheFile);
+            handler: BuildHandler(MakeVersionsJson(feed.Split(','))), cachePath: _cacheFile)
+        { RunningVersion = installed };
         await svc.CheckAsync(installed);
 
         var (check, target) = await svc.SelectUpdateTargetAsync(UpdateChannel.Current, CancellationToken.None);
@@ -591,21 +591,60 @@ public class UpdateCheckServiceTests : IDisposable
     // Explicit --prerelease from a stable install still switches to the release candidate.
     [InlineData("1.4.0", "1.4.0,2.0.0-rc.1", UpdateChannel.PreRelease, true, "2.0.0-rc.1")]
     [InlineData("1.3.0", "1.3.0,1.4.0,2.0.0-rc.1", UpdateChannel.PreRelease, true, "2.0.0-rc.1")]
+    // The latest pre-release is older than the stable version, which is what --prerelease installs then.
+    [InlineData("1.3.0", "1.2.0-rc.6,1.3.0,1.4.2", UpdateChannel.PreRelease, true, "1.4.2")]
     // Explicit --stable from a pre-release install still switches to the latest stable.
     [InlineData("2.0.0-rc.1", "1.4.0,2.0.0-rc.1,2.0.0-rc.2", UpdateChannel.Stable, false, "1.4.0")]
     [InlineData("1.5.0-rc.1", "1.4.0,1.5.0-rc.1,1.6.0", UpdateChannel.Stable, false, "1.6.0")]
-    [Trait("AC", "AC-29")]
-    [Trait("AC", "AC-30")]
     public async Task SelectUpdateTargetAsync_ExplicitChannel_Unchanged(
         string installed, string feed, UpdateChannel channel, bool expectedPreRelease, string expectedVersion)
     {
         var svc = new UpdateCheckService(
-            handler: BuildHandler(MakeVersionsJson(feed.Split(','))), cachePath: _cacheFile);
+            handler: BuildHandler(MakeVersionsJson(feed.Split(','))), cachePath: _cacheFile)
+        { RunningVersion = installed };
         await svc.CheckAsync(installed);
 
         var (_, target) = await svc.SelectUpdateTargetAsync(channel, CancellationToken.None);
 
         target.Should().Be(new UpdateTarget(expectedPreRelease, expectedVersion));
+    }
+
+    /// <summary>
+    /// #2358: a check that another version stored is compared with the running version, for the hint and for the update.
+    /// </summary>
+    [Theory]
+    // The reported case: the check was stored by a build for which everything is newer.
+    [InlineData("0.0.0-alpha.0", "1.4.3-alpha.0.156", "1.2.0-rc.6,1.4.2", null)]
+    // Updated another way since the check: the running version is not offered again.
+    [InlineData("1.4.1", "1.4.2", "1.2.0-rc.6,1.4.2", null)]
+    // The track is the running version's: stored by a pre-release, running stable, and the reverse.
+    [InlineData("1.5.0-rc.1", "1.4.0", "1.4.0,1.5.0-rc.2", null)]
+    [InlineData("1.4.0", "1.5.0-rc.1", "1.4.0,1.5.0-rc.2", "1.5.0-rc.2")]
+    // Stored as up to date by a newer version: the older running one is still offered the update.
+    [InlineData("1.4.2", "1.4.1", "1.4.2", "1.4.2")]
+    // A pre-release older than the stable version is not offered beside it.
+    [InlineData("1.4.1-rc.1", "1.4.1-rc.1", "1.4.1-rc.2,1.4.2", "1.4.2")]
+    public async Task StoredCheck_IsComparedWithTheRunningVersion(
+        string storedBy, string running, string feed, string? offered)
+    {
+        await new UpdateCheckService(
+            handler: BuildHandler(MakeVersionsJson(feed.Split(','))), cachePath: _cacheFile).CheckAsync(storedBy);
+        var svc = new UpdateCheckService(cachePath: _cacheFile) { RunningVersion = running };
+
+        var hint = PPDS.Cli.Infrastructure.StartupUpdateNotifier.FormatNotification(svc.GetCachedResult());
+        var (_, target) = await svc.SelectUpdateTargetAsync(UpdateChannel.Current, CancellationToken.None);
+
+        target?.Version.Should().Be(offered);
+        if (offered is null)
+        {
+            hint.Should().BeNull();
+            target.Should().BeNull();
+        }
+        else
+        {
+            hint.Should().StartWith($"Update available: {offered} ").And.NotContain("\n");
+            target.Should().NotBeNull();
+        }
     }
 
     [Theory]
@@ -616,7 +655,6 @@ public class UpdateCheckServiceTests : IDisposable
     [InlineData("2.0.0-beta", true)]
     [InlineData("not-a-version", false)]
     [InlineData(null, false)]
-    [Trait("AC", "AC-28")]
     public void IsPreReleaseTrack_UsesSemVerLabelNotMinorParity(string? installed, bool expected)
     {
         UpdateTrack.IsPreReleaseTrack(installed).Should().Be(expected);

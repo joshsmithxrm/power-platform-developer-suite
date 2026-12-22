@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
+import { profileSelector } from '../utils/profileSelector.js';
 
 /**
  * Changing the default environment (#1726).
@@ -39,7 +40,7 @@ function describeEnvironment(displayName: string | null | undefined, url: string
 }
 
 /** Shows the modal warning used by both commands. */
-export async function confirmDefaultChange(message: string, detail: string): Promise<boolean> {
+async function confirmDefaultChange(message: string, detail: string): Promise<boolean> {
     const choice = await vscode.window.showWarningMessage(message, { modal: true, detail }, CHANGE_DEFAULT_BUTTON);
     return choice === CHANGE_DEFAULT_BUTTON;
 }
@@ -84,7 +85,7 @@ export async function setDefaultEnvironment(
     }
 
     await beforeSelect?.();
-    const result = await daemonClient.envSelect(target.envUrl);
+    const result = await daemonClient.envSelect(target.envUrl, profileSelector(active));
     const resultLabel = describeEnvironment(result.displayName, result.url);
     void vscode.window.showInformationMessage(
         `Default environment for profile "${profileName}" changed from ${currentLabel} to ${resultLabel}.`);

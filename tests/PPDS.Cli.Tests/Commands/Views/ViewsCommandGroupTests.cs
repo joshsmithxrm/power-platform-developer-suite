@@ -9,6 +9,7 @@ using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Views;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Cli.Commands.Views;
+using PPDS.Cli.Tests.Services.Shared;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Views;
@@ -226,6 +227,7 @@ public class ViewsCommandGroupTests
         config.Setup(c => c.GetConfigAsync(target, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EnvironmentConfig { Type = EnvironmentType.Production });
         var confirmation = new EnvironmentConfirmationService(
+            new InactiveFakeShakedownGuard(),
             new EnvironmentConfirmationContext("command-session", "command-profile", target, mode == "read-only"),
             config.Object, new EnvironmentAcknowledgementStore());
         var service = new Mock<IViewService>();
@@ -300,7 +302,7 @@ public class ViewsCommandGroupTests
             }
             else
             {
-                Assert.Equal(ExitCodes.Failure, exit);
+                Assert.Equal(mode is "missing" or "mismatch" ? ExitCodes.ConfirmationRequired : ExitCodes.Failure, exit);
                 Assert.False(json.RootElement.GetProperty("success").GetBoolean());
                 var expectedCode = mode switch
                 {

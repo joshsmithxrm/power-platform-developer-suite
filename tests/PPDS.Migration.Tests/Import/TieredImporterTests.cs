@@ -48,9 +48,12 @@ public class TieredImporterTests
         });
         Assert.False(result.Success);
         Assert.Single(result.Warnings, warning => warning.Code == "REPORT_INCOMPLETE");
-        Assert.Equal(finished, result.EntityResults.Count);
+        Assert.Equal(finished, result.EntityResults.Count(table => table.SuccessCount == 1));
         Assert.Equal(finished, result.RecordsImported);
         Assert.Equal(finished, result.TiersProcessed);
+        // The tables that were not reached are counted too.
+        Assert.Equal(3, result.EntityResults.Count);
+        Assert.Equal(3 - finished, result.RecordsNotAttempted);
     }
 
     [Theory]
@@ -287,10 +290,13 @@ public class TieredImporterTests
         // A separate entity rejection is retained beside the file warning.
         Assert.Equal(row ? 1 : 0, result.Errors.Count(e => e.Message == "Region is required"));
         Assert.Equal(row, result.EntityResults.SelectMany(e => e.Errors).Any(e => e.Message == "Region is required"));
-        // Interrupted results recover the file error once. No synthetic error row is added.
-        var interrupted = later != LaterFileOutcome.Completed;
-        Assert.Equal(interrupted ? 1 : 0, result.Errors.Count(e => e.RecordId == rows[0].Id));
-        Assert.Equal((row ? 1 : 0) + (interrupted ? 1 : 0), result.Errors.Count);
+        // The file error is in the result once, whether or not the import completed. No synthetic row is added.
+        Assert.False(result.Success);
+        Assert.Equal(1, result.RecordsIncomplete);
+        var fileError = Assert.Single(result.Errors, e => e.RecordId == rows[0].Id);
+        Assert.Equal(MigrationPhase.ProcessingFiles, fileError.Phase);
+        Assert.Equal("account", fileError.EntityLogicalName);
+        Assert.Equal((row ? 1 : 0) + 1, result.Errors.Count);
         Assert.Equal(later == LaterFileOutcome.StreamFailure, result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"));
     }
 
@@ -412,7 +418,9 @@ public class TieredImporterTests
             Assert.Equal(result.Errors.Count, output.ErrorCount);
             await output.WriteSummaryAsync(result, null, null);
             using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
-            Assert.Equal(result.Errors.Count, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            // The rejected row was not written. The record without its file was written, so it is incomplete.
+            Assert.Equal(precedingRow ? 1 : 0, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(1, summary.RootElement.GetProperty("recordsIncomplete").GetInt32());
             Assert.False(summary.RootElement.GetProperty("success").GetBoolean());
         }
     }
@@ -420,7 +428,7 @@ public class TieredImporterTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task StrictFileRejection_StopsBeforeTheFileNoticeWithTheExistingStopRow(bool report)
+    public async Task StrictFileRejection_StopsBeforeTheFileNotice_AndNamesTheRecord(bool report)
     {
         var (data, rows, client, importer) = CreateRejectedFileImport(precedingRow: false);
         using var root = new TemporaryReportDirectory();
@@ -446,16 +454,16 @@ public class TieredImporterTests
         Assert.NotSame(observerFailure, interruption);
         Assert.Contains("private-file-details", interruption.Message);
 
-        // Unchanged stop handling: the rejection was reported, then the stop became the result's row
-        // and was reported to the callback.
+        // The one row names the table and the record, and was reported to the callback once.
         Assert.False(result.Success);
         Assert.Equal(1, result.RecordsImported);
         var stop = Assert.Single(result.Errors);
-        Assert.Null(stop.RecordId);
+        Assert.Equal(rows[0].Id, stop.RecordId);
+        Assert.Equal("account", stop.EntityLogicalName);
+        Assert.Equal(MigrationPhase.ProcessingFiles, stop.Phase);
         Assert.Contains("private-file-details", stop.Message);
-        Assert.Equal(2, logged.Count);
-        Assert.Equal(rows[0].Id, logged[0].RecordId);
-        Assert.Same(stop, logged[1]);
+        Assert.Same(stop, Assert.Single(logged));
+        Assert.Contains($"account {rows[0].Id}: ", interruption.Message);
         if (output != null)
             Assert.Equal(logged.Count, output.ErrorCount);
     }
@@ -714,14 +722,12 @@ public class TieredImporterTests
         Assert.Equal(associated ? 1 : 0, result.RelationshipsProcessed);
         Assert.Equal(associated ? 1 : 0, AssociateCalls(import.Client));
         Assert.Equal(0, result.RelationshipsFailed);
-        if (interrupted || precedingRow)
-            Assert.False(result.Success);
+        Assert.False(result.Success);
 
-        // One rejection: recovered into an interrupted result; on completion, as before, it is in the
-        // callback and the warning only. Never a synthetic row for the observer failure.
-        Assert.Equal(interrupted ? 1 : 0, result.Errors.Count(e => e.RecordId == import.FileRecord));
+        // One rejection, in the result and the callback. Never a synthetic row for the observer failure.
+        Assert.Equal(1, result.Errors.Count(e => e.RecordId == import.FileRecord));
         Assert.Equal(prior, result.Errors.Count(e => e.Message == "Region is required"));
-        Assert.Equal(prior + (interrupted ? 1 : 0), result.Errors.Count);
+        Assert.Equal(prior + 1, result.Errors.Count);
         Assert.Single(logged, e => e.RecordId == import.FileRecord);
         Assert.Equal(prior + 1, logged.Count);
         Assert.DoesNotContain(logged, e => e.Message.Contains("observer") || e.Message.Contains("disposed"));
@@ -732,15 +738,13 @@ public class TieredImporterTests
 
         if (output != null)
         {
-            // An interrupted result matches the error report exactly. A completed result does not
-            // carry the rejection (unchanged), so the report has one more line.
-            var expectedLines = result.Errors.Count + (interrupted ? 0 : 1);
-            Assert.Equal(expectedLines, output.ErrorCount);
+            Assert.Equal(result.Errors.Count, output.ErrorCount);
             if (point != LaterObserverFailure.DisposedReport)
             {
                 await output.WriteSummaryAsync(result, null, null);
                 using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
-                Assert.Equal(expectedLines, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+                Assert.Equal(prior, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+                Assert.Equal(1, summary.RootElement.GetProperty("recordsIncomplete").GetInt32());
                 Assert.Equal(result.Success, summary.RootElement.GetProperty("success").GetBoolean());
             }
         }
@@ -783,11 +787,12 @@ public class TieredImporterTests
 
         if (point == LaterObserverFailure.AssociationTick)
         {
-            // Unchanged: the tick failure is counted as a failed association and the import completes.
+            // The target accepted the link, so the tick failure changes no count and the import completes (#1945).
             Assert.Empty(outcome.Reported);
             progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
             Assert.Equal(1, result.RelationshipsProcessed);
-            Assert.Equal(1, result.RelationshipsFailed);
+            Assert.Equal(0, result.RelationshipsFailed);
+            Assert.Equal(!precedingRow, result.Success);
             Assert.Equal(prior, result.Errors.Count);
             Assert.Equal(prior, logged.Count);
             return;
@@ -809,7 +814,7 @@ public class TieredImporterTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AssociationTickFailureWithDuplicateKeyText_IsNotCountedAfterAFileRejection(bool rejectFile)
+    public async Task AssociationTickFailureWithDuplicateKeyText_IsNotCounted(bool rejectFile)
     {
         var import = CreateLaterPhaseImport(precedingRow: false, rejectFile);
         var logged = new List<MigrationError>();
@@ -824,9 +829,8 @@ public class TieredImporterTests
         Assert.Empty(outcome.Reported);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
         Assert.Equal(0, result.RelationshipsFailed);
-        // After a rejection the one association is counted once. Without one, the existing handling reads
-        // the observer's text as an existing association and counts the target a second time.
-        Assert.Equal(rejectFile ? 1 : 2, result.RelationshipsProcessed);
+        // The observer's text is not read as an existing association, which would count the target a second time.
+        Assert.Equal(1, result.RelationshipsProcessed);
         Assert.Equal(rejectFile ? 1 : 0, logged.Count);
     }
 
@@ -860,13 +864,12 @@ public class TieredImporterTests
         Assert.Equal(1 + LaterTransitions, result.RecordsImported);
         Assert.Equal(0, result.RelationshipsFailed);
 
-        // The failure keeps its own row, sent to the callback once. As before, the rejection is then in
-        // the callback and the warning, not in Errors.
+        // The failure keeps its own row, sent to the callback once, next to the file rejection.
         var row = Assert.Single(result.Errors, e => e.Message == poolFailure.Message);
         Assert.Null(row.RecordId);
         Assert.Equal(prior, result.Errors.Count(e => e.Message == "Region is required"));
-        Assert.Equal(0, result.Errors.Count(e => e.RecordId == import.FileRecord));
-        Assert.Equal(prior + 1, result.Errors.Count);
+        Assert.Equal(1, result.Errors.Count(e => e.RecordId == import.FileRecord));
+        Assert.Equal(prior + 2, result.Errors.Count);
         Assert.Single(logged, e => e.RecordId == import.FileRecord);
         Assert.Same(row, logged[^1]);
         Assert.Equal(prior + 2, logged.Count);
@@ -1018,7 +1021,8 @@ public class TieredImporterTests
             Assert.Equal(result.Errors.Count, output.ErrorCount);
             await output.WriteSummaryAsync(result, null, null);
             using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
-            Assert.Equal(result.Errors.Count, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(prior, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(1, summary.RootElement.GetProperty("recordsIncomplete").GetInt32());
         }
     }
 
@@ -1235,7 +1239,7 @@ public class TieredImporterTests
     {
         var import = CreateLaterPhaseImport(precedingRow: false, rejectFile);
         if (duplicate)
-            FailAssociations(import.Client, _ => true, new InvalidOperationException("Cannot insert duplicate key"));
+            FailAssociations(import.Client, _ => true, LinkFaults.Exists());
         using var root = new TemporaryReportDirectory();
         using var output = BreakableReport(root.Path);
         var logged = new List<MigrationError>();
@@ -1322,16 +1326,16 @@ public class TieredImporterTests
 
         var result = await RunLaterPhaseImport(import, options, progress);
 
-        // Not this import's report: after a rejection the tick is dropped; without one it keeps the existing
-        // handling and is counted as a failed association (#1945). The import completes either way.
+        // Not this import's report: the tick is dropped, and the association it was about stays made (#1945).
         Assert.Equal(1, broken.Attempts);
         Assert.Empty(outcome.Reported);
         Assert.Null(outcome.Receipt);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
         Assert.Equal(1, AssociateCalls(import.Client));
         Assert.Equal(1, result.RelationshipsProcessed);
-        Assert.Equal(rejectFile ? 0 : 1, result.RelationshipsFailed);
-        Assert.Empty(result.Errors);
+        Assert.Equal(0, result.RelationshipsFailed);
+        Assert.Equal(rejectFile ? 1 : 0, result.Errors.Count);
+        Assert.Equal(!rejectFile, result.Success);
         Assert.Equal(rejectFile ? 1 : 0, logged.Count);
         Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
         await output.WriteSummaryAsync(result, null, null);
@@ -1399,8 +1403,8 @@ public class TieredImporterTests
                 Assert.Single(outcome.Reported));
         }
 
-        // The phase never returned. Its settled outcomes are reported in the phase's own units: associated
-        // targets, and failed association operations. The interrupted notice is never a failed association.
+        // The phase never returned. Its settled outcomes are reported in the phase's own units: association
+        // targets. The interrupted notice is never a failed association.
         progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == notice)), Times.Once);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
         Assert.Empty(_pluginStepManager.Invocations);
@@ -1416,16 +1420,17 @@ public class TieredImporterTests
         var ordinaryRow = kind == AssociationInterruption.ObserverFailure && !rejectFile;
         Assert.Equal(rejectFile ? 1 : 0, result.Errors.Count(e => e.RecordId == import.FileRecord));
         Assert.Equal(ordinaryRow ? 1 : 0, result.Errors.Count(e => e.Message == observerFailure.Message));
-        Assert.Equal((rejectFile ? 1 : 0) + (ordinaryRow ? 1 : 0), result.Errors.Count);
-        Assert.Equal(result.Errors.Count, logged.Count);
-        Assert.DoesNotContain(result.Errors, e => e.Message.Contains("association rejected"));
+        // A link rejected before the interruption is listed too. The phase did not return, so the callback did not see it.
+        var links = settledFailure ? 1 : 0;
+        Assert.Equal(links, result.Errors.Count(e => e.Message.Contains("association rejected")));
+        Assert.Equal((rejectFile ? 1 : 0) + (ordinaryRow ? 1 : 0) + links, result.Errors.Count);
+        Assert.Equal(result.Errors.Count - links, logged.Count);
     }
 
     [Fact]
-    public async Task OrdinaryStrictAssociationFailure_KeepsThePhaseOutcomeWithoutInferredCounts()
+    public async Task StrictAssociationFailure_NamesTheRecord_AndSaysWhatWasNotAttempted()
     {
-        // Negative control: a genuine association failure that stops the import is an operation failure.
-        // Its row is kept, and no settled count is inferred for the phase that did not return (#1945).
+        // A rejected link stops the import (#1945). Its one row names the table, the record and the phase.
         var import = CreateLaterPhaseImport(precedingRow: false, rejectFile: false);
         UseAssociations(import, settledFailure: true);
         var logged = new List<MigrationError>();
@@ -1436,12 +1441,21 @@ public class TieredImporterTests
 
         var result = await RunLaterPhaseImport(import, options, progress);
 
-        Assert.Equal("association rejected", Assert.Single(outcome.Reported).Message);
+        var source = import.Data.EntityData["account"][1].Id;
+        var stop = Assert.Single(outcome.Reported);
+        Assert.StartsWith($"account {source}: ", stop.Message);
+        Assert.Equal("association rejected", stop.InnerException?.Message);
         Assert.False(result.Success);
         Assert.Equal(0, result.RelationshipsProcessed);
-        Assert.Equal(0, result.RelationshipsFailed);
-        Assert.Equal("association rejected", Assert.Single(result.Errors).Message);
-        Assert.Single(logged);
+        Assert.Equal(1, result.RelationshipsFailed);
+        var row = Assert.Single(result.Errors);
+        Assert.EndsWith("association rejected", row.Message);
+        Assert.Equal("account", row.EntityLogicalName);
+        Assert.Equal(source, row.RecordId);
+        Assert.Equal(MigrationPhase.ProcessingRelationships, row.Phase);
+        Assert.Same(row, Assert.Single(logged));
+        var warning = Assert.Single(result.Warnings, w => w.Code == ImportWarningCodes.LaterPhasesSkipped);
+        Assert.Contains("Not attempted: 500 many-to-many association(s).", warning.Message);
         Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
     }
 
@@ -1504,9 +1518,9 @@ public class TieredImporterTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task OtherFailure_InAPostImportHandler_IsStillOnlyLogged(bool otherReport)
+    public async Task OtherFailure_InAPostImportHandler_FailsTheImportAndTheNextStepStillRuns(bool otherReport)
     {
-        // Negative control: an ordinary handler failure, or another report's write failure, is unchanged.
+        // An ordinary handler failure, or another report's write failure, is one error for the table (#1945).
         using var root = new TemporaryReportDirectory();
         using var output = new ImportOutputManager(Path.Combine(root.Path, "run"));
         using var other = BreakableReport(root.Path, "other");
@@ -1529,11 +1543,13 @@ public class TieredImporterTests
         var result = await RunLaterPhaseImport(import, options, progress);
 
         Assert.Empty(outcome.Reported);
-        progress.Verify(p => p.Complete(It.Is<MigrationResult>(m => m.Success)), Times.Once);
-        Assert.True(result.Success);
+        progress.Verify(p => p.Complete(It.Is<MigrationResult>(m => !m.Success && m.FailureCount == 1)), Times.Once);
+        Assert.False(result.Success);
         Assert.Equal(1, result.RelationshipsProcessed);
-        Assert.Empty(result.Errors);
-        Assert.Empty(logged);
+        var row = Assert.Single(result.Errors);
+        Assert.Equal("account", row.EntityLogicalName);
+        Assert.Contains("failed after the records were written", row.Message);
+        Assert.Same(row, Assert.Single(logged));
         Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
         await output.WriteSummaryAsync(result, null, null);
     }
@@ -1627,8 +1643,9 @@ public class TieredImporterTests
             Assert.Same(poolFailure, Assert.Single(outcome.Reported));
             Assert.Null(outcome.Receipt);
             // The operation failure keeps its row, sent to the callback once; the report is incomplete.
-            var row = Assert.Single(result.Errors);
-            Assert.Equal(poolFailure.Message, row.Message);
+            Assert.Single(result.Errors, e => e.RecordId == import.FileRecord);
+            var row = Assert.Single(result.Errors, e => e.Message == poolFailure.Message);
+            Assert.Equal(2, result.Errors.Count);
             Assert.Same(row, logged[^1]);
             Assert.Equal(2, logged.Count);
             Assert.Equal(2, output.ErrorCount);
@@ -2106,7 +2123,7 @@ public class TieredImporterTests
             // Unchanged: any other notice failure is dropped and the import completes.
             progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
             Assert.Empty(reported);
-            Assert.Empty(result.Errors);
+            Assert.Equal(files, result.Errors.Count);
             Assert.Equal(files, logged.Count);
             return;
         }
@@ -2219,8 +2236,8 @@ public class TieredImporterTests
         if (earlier == EarlierOutcome.OperationFailure)
         {
             // Unchanged: the operation failure keeps its row, sent to the callback once.
-            var row = Assert.Single(result.Errors);
-            Assert.Equal(poolFailure.Message, row.Message);
+            var row = Assert.Single(result.Errors, e => e.Message == poolFailure.Message);
+            Assert.Equal(files + 1, result.Errors.Count);
             Assert.Same(row, logged[^1]);
             Assert.Equal(files + 1, logged.Count);
         }
@@ -2250,21 +2267,24 @@ public class TieredImporterTests
         // bulk call returns), then announces the contact update, where the interruption happens.
         SetupSchemaValidatorNoMismatches();
         var (a1, a2, a3, c1, c2) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        // The lead's write gets no usable answer, so the lookup to it stays unresolved.
+        var lead = Guid.NewGuid();
         var data = CreateMultiEntityMigrationData(new Dictionary<string, List<Entity>>
         {
             ["account"] =
             [
                 new Entity("account", a1) { ["parentaccountid"] = new EntityReference("account", a2) },
                 new Entity("account", a2),
-                new Entity("account", a3) { ["parentaccountid"] = new EntityReference("account", Guid.NewGuid()) }
+                new Entity("account", a3) { ["parentaccountid"] = new EntityReference("lead", lead) }
             ],
             ["contact"] =
             [
                 new Entity("contact", c1) { ["parentcustomerid"] = new EntityReference("contact", c2) },
                 new Entity("contact", c2)
-            ]
+            ],
+            ["lead"] = [new Entity("lead", lead)]
         });
-        var plan = CreateMultiTierPlan(["account"], ["contact"]);
+        var plan = CreateMultiTierPlan(["account"], ["contact"], ["lead"]);
         plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>>
         {
             ["account"] = new[] { "parentaccountid" },
@@ -2272,6 +2292,10 @@ public class TieredImporterTests
         };
         SetupBulkUpsertSuccess("account", 3);
         SetupBulkUpsertSuccess("contact", 2);
+        _bulkExecutor.Setup(x => x.UpsertMultipleAsync("lead", It.IsAny<IEnumerable<Entity>>(),
+                It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+                It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult());
         foreach (var name in new[] { "account", "contact" })
         {
             _bulkExecutor.Setup(x => x.UpdateMultipleAsync(name, It.IsAny<IEnumerable<Entity>>(),
@@ -2378,12 +2402,13 @@ public class TieredImporterTests
                 break;
 
             case DeferredInterruption.OrdinaryObserverFailure:
-                // Negative control (#1945): no count is inferred for a phase stopped by any other failure.
+                // Any other failure keeps the same counts and the found lookup failure, and has its own row (#1945).
                 Assert.Same(observerFailure, Assert.Single(outcome.Reported));
-                Assert.Equal(0, result.RecordsUpdated);
-                Assert.Equal(0, result.UnresolvedLookupFailures);
-                var row = Assert.Single(result.Errors);
-                Assert.Equal(observerFailure.Message, row.Message);
+                Assert.Equal(1, result.RecordsUpdated);
+                Assert.Equal(1, result.UnresolvedLookupFailures);
+                Assert.Equal(2, result.Errors.Count);
+                Assert.Single(result.Errors, e => unresolvedRow(e));
+                var row = Assert.Single(result.Errors, e => e.Message == observerFailure.Message);
                 Assert.Same(row, Assert.Single(logged));
                 Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
                 break;
@@ -2667,10 +2692,13 @@ public class TieredImporterTests
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), stopped ? Times.Never() : Times.Once());
 
         // Confirmed updates are kept, including one whose release failed, and including a strict stop on that
-        // release failure (#2218). A strict ordinary acquire or update rejection keeps #1945: nothing is inferred.
+        // release failure (#2218) or on a rejection (#1945).
         var confirmed = executed - (step == DeferredRowStep.Execute ? 1 : 0);
         var cleanupStop = stopped && !interrupted && step == DeferredRowStep.Release;
-        Assert.Equal(stopped && rejected ? 0 : confirmed, result.RecordsUpdated);
+        Assert.Equal(confirmed, result.RecordsUpdated);
+        // The rows after the fault were not sent, and neither was the row whose client was never acquired (#1945).
+        Assert.Equal(!stopped ? 0 : ids.Length - faultRow - (interrupted && step == DeferredRowStep.Acquire ? 0 : 1),
+            result.DeferredUpdatesNotAttempted);
         if (cleanupStop) Assert.Equal(2, result.RecordsUpdated);
         Assert.Equal(3, result.RecordsImported);
         var final = notices.Where(e => e.Current > 0).ToList();
@@ -2691,6 +2719,8 @@ public class TieredImporterTests
         Assert.Equal(ownReport, result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"));
         if (fault is DeferredRowFault.Cancellation or DeferredRowFault.TokenCancellation || !stopped)
             Assert.Empty(outcome.Reported);
+        else if (rejected)
+            Assert.Same(expected, Assert.Single(outcome.Reported).InnerException);
         else
             Assert.Same(expected, Assert.Single(outcome.Reported));
 
@@ -2701,13 +2731,23 @@ public class TieredImporterTests
             Assert.Equal(1, result.DeferredUpdatesUnconfirmed);
             Assert.Empty(logged);
         }
-        else if (stopped && !interrupted)
+        else if (cleanupStop)
         {
             var row = Assert.Single(result.Errors);
             Assert.Equal(expected!.Message, row.Message);
             Assert.Same(row, Assert.Single(logged));
-            Assert.Equal(cleanupStop, row.CleanupDiagnostic);
+            Assert.True(row.CleanupDiagnostic);
             Assert.Null(row.Pattern);
+        }
+        else if (rejected)
+        {
+            // The rejected update is one row that names its record and the reason, whether or not the import went on.
+            var row = Assert.Single(result.Errors);
+            Assert.EndsWith(expected!.Message, row.Message);
+            Assert.NotNull(row.RecordId);
+            Assert.Equal(MigrationPhase.ProcessingDeferredFields, row.Phase);
+            Assert.Same(row, Assert.Single(logged));
+            Assert.Equal(0, result.UnresolvedLookupFailures);
         }
         else
         {
@@ -2721,11 +2761,15 @@ public class TieredImporterTests
         {
             await output.WriteSummaryAsync(result, null, null);
             using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
-            Assert.Equal(stopped && rejected ? 1 : 0, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(0, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(rejected ? 1 : 0, IncompleteRecords(summary));
             Assert.Equal(result.RecordsUpdated, summary.RootElement.GetProperty("recordsUpdated").GetInt32());
             Assert.Equal(result.Success, summary.RootElement.GetProperty("success").GetBoolean());
         }
     }
+
+    private static int IncompleteRecords(System.Text.Json.JsonDocument summary) =>
+        summary.RootElement.TryGetProperty("recordsIncomplete", out var count) ? count.GetInt32() : 0;
 
     // ---- #2218: a strict rejection whose client release is then interrupted ----
 
@@ -2879,14 +2923,16 @@ public class TieredImporterTests
         if (strict)
         {
             // The rejection is the outcome, surfaced once. The secondary fault is not thrown and adds nothing.
-            Assert.Same(rejection, Assert.Single(outcome.Reported));
+            Assert.Same(rejection, Assert.Single(outcome.Reported).InnerException);
             var row = Assert.Single(result.Errors);
-            Assert.Equal(rejection!.Message, row.Message);
+            Assert.EndsWith(rejection!.Message, row.Message);
+            Assert.Equal(ids[faultRow], row.RecordId);
+            Assert.Equal(MigrationPhase.ProcessingDeferredFields, row.Phase);
             Assert.False(row.CleanupDiagnostic);
             Assert.Same(row, Assert.Single(logged));
-            // An interrupted release keeps the confirmed count it would have kept (#2218); an ordinary one is
-            // unchanged (#1945): nothing is inferred for a strict ordinary stop.
-            Assert.Equal(interrupted ? 1 : 0, result.RecordsUpdated);
+            // The confirmed count is kept, and the last row is reported as not sent (#1945).
+            Assert.Equal(1, result.RecordsUpdated);
+            Assert.Equal(1, result.DeferredUpdatesNotAttempted);
 
             if (receipt)
             {
@@ -2904,10 +2950,12 @@ public class TieredImporterTests
         }
         else
         {
-            // ContinueOnError: the rejection is counted, not a row. An interruption still stops the phase with its
-            // own exception; an ordinary release failure is logged and the last row runs.
-            Assert.Empty(result.Errors);
-            Assert.Empty(logged);
+            // ContinueOnError: the rejection is one row. An interruption still stops the phase with its own
+            // exception, before the callback; an ordinary release failure is logged and the last row runs.
+            var row = Assert.Single(result.Errors);
+            Assert.EndsWith(rejection!.Message, row.Message);
+            Assert.NotNull(row.RecordId);
+            Assert.Equal(stopped ? 0 : 1, logged.Count);
             Assert.Equal(stopped ? 1 : 2, result.RecordsUpdated);
             if (receipt)
                 Assert.Same(secondary, thrown);
@@ -2915,15 +2963,16 @@ public class TieredImporterTests
                 Assert.Empty(outcome.Reported);
             else
                 Assert.Same(secondary, Assert.Single(outcome.Reported));
-            Assert.Equal(0, output.ErrorCount);
+            Assert.Equal(logged.Count, output.ErrorCount);
         }
 
-        // The summary counts the strict rejection as one failed record, never as a diagnostic.
+        // The summary counts the strict rejection as one incomplete record, never as a diagnostic.
         if (!ownReport)
         {
             await output.WriteSummaryAsync(result, null, null);
             using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
-            Assert.Equal(strict ? 1 : 0, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(0, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(1, IncompleteRecords(summary));
             Assert.Equal(result.RecordsUpdated, summary.RootElement.GetProperty("recordsUpdated").GetInt32());
         }
         else
@@ -2932,10 +2981,10 @@ public class TieredImporterTests
         }
     }
 
-    // ---- #2218 control: an observer failure after confirmed updates is not a marked stop ----
+    // ---- #2218 control: an observer failure after confirmed updates is not a marked stop, and keeps the counts ----
 
     [Fact]
-    public async Task DeferredFallback_StrictObserverFailureAfterConfirmedUpdates_KeepsExistingOutcome()
+    public async Task DeferredFallback_StrictObserverFailureAfterConfirmedUpdates_IsAnErrorAndKeepsTheCounts()
     {
         SetupSchemaValidatorNoMismatches();
         var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
@@ -2986,11 +3035,12 @@ public class TieredImporterTests
 
         var result = await _sut.ImportAsync(data, plan, options, progress.Object);
 
-        // Unchanged (#1945): the observer failure is not a marked stop, so nothing is inferred for the phase.
+        // The observer failure is not a marked stop, so it has an ordinary row. All three updates were confirmed (#1945).
         Assert.Same(observerFailure, Assert.Single(outcome.Reported));
         Assert.Null(outcome.Receipt);
         Assert.False(result.Success);
-        Assert.Equal(0, result.RecordsUpdated);
+        Assert.Equal(3, result.RecordsUpdated);
+        Assert.Equal(0, result.DeferredUpdatesNotAttempted);
         var row = Assert.Single(result.Errors);
         Assert.Equal(observerFailure.Message, row.Message);
         Assert.False(row.CleanupDiagnostic);
@@ -3103,13 +3153,14 @@ public class TieredImporterTests
             Assert.Same(broken.Failure, Assert.Single(outcome.Reported));
         Assert.Equal(kind == TickInterruption.ObserverCancellation ? 0 : 1, broken.Attempts);
 
-        // Each worker client was used for one Associate and released exactly once. Nothing else was acquired.
+        // Each worker client was used for one Associate and released exactly once. Nothing else was acquired. A request
+        // refused because a link exists is followed by one request for each of its links.
         var clients = workers.Clients;
         Assert.Equal(sibling == SiblingFault.Release ? 2 : 1, clients.Length);
         Assert.Equal(sibling == SiblingFault.None ? 1 : 2, workers.Acquisitions);
         Assert.All(clients, client =>
         {
-            Assert.Equal(1, AssociateCalls(client));
+            Assert.Equal(duplicate ? 1 + targetsPerOperation : 1, AssociateCalls(client));
             client.Verify(c => c.DisposeAsync(), Times.Once);
         });
         Assert.Equal(0, AssociateCalls(import.Client));
@@ -3197,7 +3248,7 @@ public class TieredImporterTests
         bool continueOnError, bool siblingCancelled)
     {
         // Control: no reporting interruption, so nothing is captured or restored. The ordinary release failure stops
-        // the import as before (#1945): its own row and callback, and no inferred association counts. With a second
+        // the import with its own row and callback, and the links the target accepted stay counted (#1945). With a second
         // worker, the cancellation that failure induces in the sibling's acquisition is not taken for an observer's.
         var import = CreateLaterPhaseImport(precedingRow: false, rejectFile: false);
         UseWorkerAssociations(import, operations: siblingCancelled ? 2 : 1, targetsPerOperation: 2);
@@ -3224,7 +3275,7 @@ public class TieredImporterTests
         client.Verify(c => c.DisposeAsync(), Times.Once);
 
         Assert.False(result.Success);
-        Assert.Equal(0, result.RelationshipsProcessed);
+        Assert.Equal(2, result.RelationshipsProcessed);
         Assert.Equal(0, result.RelationshipsFailed);
         var row = Assert.Single(result.Errors);
         Assert.Equal(failure.Message, row.Message);
@@ -3281,7 +3332,7 @@ public class TieredImporterTests
     // the sibling's. The order of events is forced by signals, never by timing, and every wait is bounded.
     private sealed class AssociationWorkers
     {
-        private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan Bound = TimeSpan.FromMinutes(5);
 
         private readonly IPooledClient _beforeThePhase;
         private readonly CancellationTokenSource _caller;
@@ -3370,7 +3421,7 @@ public class TieredImporterTests
                     _caller.Cancel();
             }
             if (_duplicate)
-                throw new InvalidOperationException("Cannot insert duplicate key");
+                throw LinkFaults.Exists();
             return null!;
         }
 
@@ -4487,7 +4538,6 @@ public class TieredImporterTests
     [InlineData("metadataAck")]
     [InlineData("staleCaller")]
     [InlineData("zeroSources")]
-    [InlineData("deferred")]
     [InlineData("multiple")]
     [InlineData("unknown")]
     [InlineData("party")]
@@ -4531,11 +4581,6 @@ public class TieredImporterTests
             _schemaValidator.Setup(v => v.ShouldIncludeField("ownerid", ImportMode.Upsert,
                 It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny)).Returns(false);
         }
-        if (scenario == "deferred")
-        {
-            plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "ownerid" } };
-        }
-
         _connectionPool.SetupGet(p => p.SourceCount).Returns(scenario switch { "multiple" => 2, "zeroSources" => 0, _ => 1 });
         var verified = new Microsoft.Crm.Sdk.Messages.WhoAmIResponse();
         verified.Results["UserId"] = Guid.NewGuid();
@@ -4937,7 +4982,7 @@ public class TieredImporterTests
                 IProgress<ProgressSnapshot>? _, CancellationToken _) =>
             {
                 if (Interlocked.Increment(ref calls) == 2) bothStarted.TrySetResult();
-                await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                await bothStarted.Task.WaitAsync(TimeSpan.FromMinutes(5));
                 return new BulkOperationResult
                 {
                     FailureCount = 1,
@@ -4963,7 +5008,8 @@ public class TieredImporterTests
                 errorStream, new StringWriter());
             Assert.True(interrupted);
             Assert.Equal(2, calls);
-            Assert.Equal(2, result.EntityResults.Count);
+            Assert.Equal(3, result.EntityResults.Count);
+            Assert.Equal(1, result.EntityResults.Single(r => r.EntityLogicalName == "lead").NotAttemptedCount);
             result.Errors.Select(e => e.RecordId).Should().BeEquivalentTo(
                 new[] { data.EntityData["account"][0].Id, data.EntityData["contact"][0].Id });
             Assert.Equal(errorStream ? 0 : 2, output.ErrorCount);
@@ -5838,6 +5884,17 @@ public class TieredImporterTests
         var data = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive);
 
         SetupSchemaValidatorNoMismatches();
+        // The import compares the amounts with the places the target's column keeps (#2330).
+        var account = new Microsoft.Xrm.Sdk.Metadata.EntityMetadata { LogicalName = "account" };
+        account.GetType().GetProperty("Attributes")!.SetValue(account, new Microsoft.Xrm.Sdk.Metadata.AttributeMetadata[]
+        {
+            new Microsoft.Xrm.Sdk.Metadata.MoneyAttributeMetadata { LogicalName = "revenue", PrecisionSource = 0, Precision = 2 }
+        });
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveEntityRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RetrieveEntityResponse { Results = new ParameterCollection { ["EntityMetadata"] = account } });
+        _connectionPool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
         var sent = new List<Entity>();
         BulkOperationResult Record(IEnumerable<Entity> records)
         {

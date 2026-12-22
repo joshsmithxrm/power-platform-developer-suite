@@ -17,7 +17,7 @@ namespace PPDS.Cli.Tests.Plugins.Registration;
 /// that every mutation method calls
 /// <see cref="PPDS.Cli.Infrastructure.Safety.IShakedownGuard.EnsureCanMutate"/>
 /// and propagates the resulting <see cref="PpdsException"/>. Covers AC-28.
-/// The theory row count MUST equal the 20-method mutation inventory.
+/// The theory row count MUST equal the 22-method mutation inventory.
 /// </summary>
 [Trait("Category", "Unit")]
 public class PluginRegistrationServiceGuardTests
@@ -43,6 +43,8 @@ public class PluginRegistrationServiceGuardTests
     [InlineData("AddToSolutionAsync")]
     [InlineData("UpdateAssemblyContentAsync")]
     [InlineData("UpdatePackageAsync")]
+    [InlineData("RegisterNewAssemblyAsync")]
+    [InlineData("RegisterNewPackageAsync")]
     public async Task EveryMutationMethod_Blocks(string methodName)
     {
         // Arrange — guard is active, so every mutation method must throw.
@@ -60,7 +62,7 @@ public class PluginRegistrationServiceGuardTests
     {
         "UpsertAssemblyAsync" => svc.UpsertAssemblyAsync("asm", new byte[] { 0x00 }, null, CancellationToken.None),
         "UpsertPackageAsync" => svc.UpsertPackageAsync("pkg", new byte[] { 0x00 }, null, CancellationToken.None),
-        "UpsertPluginTypeAsync" => svc.UpsertPluginTypeAsync(Guid.NewGuid(), "TypeName", null, CancellationToken.None),
+        "UpsertPluginTypeAsync" => svc.UpsertPluginTypeAsync(Guid.NewGuid(), "TypeName", CancellationToken.None),
         "UpsertStepAsync" => svc.UpsertStepAsync(
             Guid.NewGuid(),
             "pluginType",
@@ -73,7 +75,7 @@ public class PluginRegistrationServiceGuardTests
             Guid.NewGuid(),
             new PluginImageConfig { Name = "img", ImageType = "PostImage" },
             "Create",
-            CancellationToken.None),
+            cancellationToken: CancellationToken.None),
         "DeleteImageAsync" => svc.DeleteImageAsync(Guid.NewGuid(), CancellationToken.None),
         "DeleteStepAsync" => svc.DeleteStepAsync(Guid.NewGuid(), CancellationToken.None),
         "DeletePluginTypeAsync" => svc.DeletePluginTypeAsync(Guid.NewGuid(), CancellationToken.None),
@@ -89,6 +91,8 @@ public class PluginRegistrationServiceGuardTests
         "AddToSolutionAsync" => svc.AddToSolutionAsync(Guid.NewGuid(), 91, "solution", CancellationToken.None),
         "UpdateAssemblyContentAsync" => svc.UpdateAssemblyContentAsync(Guid.NewGuid(), new byte[] { 0x00 }, null, CancellationToken.None),
         "UpdatePackageAsync" => svc.UpdatePackageAsync(Guid.NewGuid().ToString(), new byte[] { 0x00 }, null, CancellationToken.None),
+        "RegisterNewAssemblyAsync" => svc.RegisterNewAssemblyAsync(new byte[] { 0x00 }, CancellationToken.None),
+        "RegisterNewPackageAsync" => svc.RegisterNewPackageAsync(new byte[] { 0x00 }, "Any", "any_Any", CancellationToken.None),
         _ => throw new ArgumentOutOfRangeException(nameof(methodName), methodName, null),
     };
 }

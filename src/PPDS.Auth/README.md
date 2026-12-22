@@ -111,7 +111,8 @@ var profile = new AuthProfile("github")
     TenantId = "your-tenant-id"
 };
 
-// Azure DevOps OIDC
+// Azure DevOps OIDC. The pipeline step must map SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+// and have the service connection's ID in AZURESUBSCRIPTION_SERVICE_CONNECTION_ID.
 var profile = new AuthProfile("azdo")
 {
     AuthMethod = AuthMethod.AzureDevOpsFederated,
@@ -223,11 +224,18 @@ public class CustomCredentialProvider : ICredentialProvider
 
 ## Security
 
-### Credential Encryption
+### Credential storage
 
-Secrets (client secrets, passwords, etc.) are encrypted at rest:
-- **Windows**: DPAPI (user-scoped encryption)
-- **Linux/macOS**: Base64 encoding (use OS-level file permissions)
+Secrets (client secrets, certificate passwords and user passwords) are not kept in
+`profiles.json`. `NativeCredentialStore` puts them in the credential store of the
+operating system:
+- **Windows**: Windows Credential Manager
+- **macOS**: Keychain
+- **Linux**: libsecret (GNOME Keyring or KWallet)
+
+On Linux, a caller can pass `allowCleartextFallback: true` to store secrets in a
+plain-text file instead, for build servers without a keyring. Plain text is never
+chosen automatically because libsecret is missing.
 
 ### Token Caching
 

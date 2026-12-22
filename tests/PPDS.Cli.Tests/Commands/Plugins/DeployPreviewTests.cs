@@ -20,7 +20,6 @@ public sealed class DeployPreviewTests
     [InlineData(false)]
     [InlineData(true)]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-71")]
     public async Task DryRun_ExistingAndNewImages_ReportsAccurateCountsWithoutWrites(bool package)
     {
         using var fixture = new PreviewFixture(package, existingType: true, existingStep: true);
@@ -45,7 +44,6 @@ public sealed class DeployPreviewTests
     [InlineData(false)]
     [InlineData(true)]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-71")]
     public async Task DryRun_NewSteps_DoesNotReadImagesForPlaceholderIds(bool package)
     {
         using var fixture = new PreviewFixture(package, existingType: true, existingStep: false);
@@ -65,7 +63,6 @@ public sealed class DeployPreviewTests
     [InlineData(false, "register")]
     [InlineData(true, "reuse")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-72")]
     public async Task DryRun_TypePreview_DistinguishesNewAndExistingTypes(bool existingType, string action)
     {
         using var fixture = new PreviewFixture(package: false, existingType, existingStep: false);
@@ -89,7 +86,6 @@ public sealed class DeployPreviewTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-71")]
     public async Task DryRun_ImageLookupFailure_DoesNotReportSuccessfulPlan()
     {
         using var fixture = new PreviewFixture(package: false, existingType: true, existingStep: true);
@@ -110,7 +106,6 @@ public sealed class DeployPreviewTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-71")]
     public async Task DryRun_ImageLookupCancellation_StopsPreview()
     {
         using var cancellation = new CancellationTokenSource();
@@ -174,7 +169,7 @@ public sealed class DeployPreviewTests
             else
             {
                 _artifact = Path.Combine(Path.GetTempPath(), $"preview-{Guid.NewGuid():N}.dll");
-                File.WriteAllBytes(_artifact, [0x4d, 0x5a]);
+                File.WriteAllBytes(_artifact, PluginPackageTestFixture.CreateAssembly("Contoso.RuntimePlugins"));
                 Service.Setup(s => s.GetAssemblyByNameAsync("Contoso.RuntimePlugins", token))
                     .ReturnsAsync(new PluginAssemblyInfo { Id = assemblyId, Name = "Contoso.RuntimePlugins" });
             }

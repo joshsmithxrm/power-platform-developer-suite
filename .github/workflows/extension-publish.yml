@@ -63,13 +63,16 @@ jobs:
         if: github.event_name == 'push' || !inputs.dry_run
         run: python scripts/ci/verify_release_inputs.py marketplace-vacant --tag "$GITHUB_REF_NAME"
 
-  publish:
+  package:
     needs: preflight
     runs-on: ubuntu-latest
     # Only run on Extension-v* tags or manual dispatch
     if: |
       github.event_name == 'workflow_dispatch' ||
       startsWith(github.ref, 'refs/tags/Extension-v')
+
+    outputs:
+      is_prerelease: ${{ steps.channel.outputs.is_prerelease }}
 
     strategy:
       matrix:
@@ -119,15 +122,14 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.115'
+          dotnet-version: '10.0.116'
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           check-latest: true
-          cache: 'npm'
-          cache-dependency-path: src/PPDS.Extension/package-lock.json
+          package-manager-cache: false
 
       - name: Install dependencies
         working-directory: src/PPDS.Extension
@@ -194,10 +196,6 @@ jobs:
           --extension-root src/PPDS.Extension
           --path src/PPDS.Extension/ppds-${{ matrix.target }}.vsix
 
-      - name: Recheck target vacancy before upload
-        if: github.event_name == 'push' || !inputs.dry_run
-        run: python scripts/ci/verify_release_inputs.py marketplace-vacant --tag "$GITHUB_REF_NAME" --target "${{ matrix.target }}"
-
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v7
         with:
@@ -205,23 +203,47 @@ jobs:
           path: src/PPDS.Extension/ppds-${{ matrix.target }}.vsix
           retention-days: 30
 
-      - name: Publish to VS Code Marketplace (pre-release)
-        if: |
-          steps.channel.outputs.is_prerelease == 'true' &&
-          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run))
+  # The only job that can publish. It uses the `release` environment, which accepts release tags only, and it runs no
+  # package scripts, build or tests while it can request a publishing identity.
+  publish:
+    needs: package
+    if: github.event_name == 'push' || !inputs.dry_run
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      # One failed upload must not cancel the others halfway.
+      fail-fast: false
+      matrix:
+        target: [win32-x64, linux-x64, darwin-x64, darwin-arm64]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          check-latest: true
+          package-manager-cache: false
+      - name: Install the publishing tool from the lock file
         working-directory: src/PPDS.Extension
-        run: npx vsce publish --packagePath ppds-${{ matrix.target }}.vsix --pre-release
-        env:
-          VSCE_PAT: ${{ secrets.ADO_MARKETPLACE_PAT }}
-
-      - name: Publish to VS Code Marketplace (stable)
-        if: |
-          steps.channel.outputs.is_prerelease != 'true' &&
-          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run))
+        run: npm ci --ignore-scripts
+      - name: Download the validated VSIX
+        uses: actions/download-artifact@v8
+        with:
+          name: extension-vsix-${{ matrix.target }}
+          path: src/PPDS.Extension
+      - name: Recheck target vacancy before upload
+        run: python scripts/ci/verify_release_inputs.py marketplace-vacant --tag "$GITHUB_REF_NAME" --target "${{ matrix.target }}"
+      - name: Publish to VS Code Marketplace
         working-directory: src/PPDS.Extension
-        run: npx vsce publish --packagePath ppds-${{ matrix.target }}.vsix
-        env:
-          VSCE_PAT: ${{ secrets.ADO_MARKETPLACE_PAT }}
+        run: npx --no-install vsce publish --oidc --packagePath ppds-${{ matrix.target }}.vsix ${{ needs.package.outputs.is_prerelease == 'true' && '--pre-release' || '' }}
 
   verify-public-artifacts:
     name: Verify public Marketplace artifacts

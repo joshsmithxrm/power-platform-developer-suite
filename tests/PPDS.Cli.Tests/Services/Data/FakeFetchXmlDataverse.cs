@@ -13,7 +13,7 @@ namespace PPDS.Cli.Tests.Services.Data;
 /// A recording fake of Dataverse for the data commands' filter path: it records every client taken from the pool and
 /// every FetchXML sent, and answers FetchXML from in-memory rows with Dataverse's own semantics, not SQL's:
 /// <c>ne</c>, <c>not-in</c>, <c>not-like</c>, <c>not-begin-with</c> and <c>not-end-with</c> match rows whose column is
-/// NULL (observed live, specs/query.md on the SQL write-safety work), <c>not-between</c> does not, a date and time value
+/// NULL (observed live), <c>not-between</c> does not, a date and time value
 /// without a zone is read in the calling user's time zone (here UTC-05:00), a date alone is compared as written (a
 /// date-only column), text compares ignoring case and trailing
 /// spaces, and results come in pages (the <c>count</c> attribute, 5,000 by default, with <c>MoreRecords</c> and a paging
@@ -27,7 +27,16 @@ internal sealed class FakeFetchXmlDataverse
     private readonly string _entity;
     private readonly List<(string Label, Guid Id, Dictionary<string, object?> Values)> _rows = new();
 
+    private readonly Dictionary<Guid, long> _versions = [];
+    private long _lastVersion = 0x1000;
+
     public FakeFetchXmlDataverse(string entity) => _entity = entity;
+
+    /// <summary>The environment that answers.</summary>
+    public Guid OrganizationId { get; set; } = Guid.NewGuid();
+
+    /// <summary>False for a table whose rows come without a row version.</summary>
+    public bool GivesVersions { get; set; } = true;
 
     /// <summary>Every FetchXML text the code under test sent, in order.</summary>
     public List<string> FetchXmls { get; } = new();
@@ -42,11 +51,27 @@ internal sealed class FakeFetchXmlDataverse
     {
         var id = Guid.NewGuid();
         _rows.Add((label, id, values.ToDictionary(v => v.Column, v => v.Value, StringComparer.OrdinalIgnoreCase)));
+        _versions[id] = ++_lastVersion;
         return id;
     }
 
     /// <summary>Changes a value of a row, as another user would between two reads.</summary>
-    public void Set(string label, string column, object? value) => _rows.Single(r => r.Label == label).Values[column] = value;
+    public void Set(string label, string column, object? value)
+    {
+        var row = _rows.Single(r => r.Label == label);
+        row.Values[column] = value;
+        _versions[row.Id] = ++_lastVersion;
+    }
+
+    /// <summary>
+    /// Changes a value of a row whose row version stays, as Dataverse does for a value it keeps in another table: the
+    /// city of an account is written in the table of addresses.
+    /// </summary>
+    public void SetInRelatedTable(string label, string column, object? value) =>
+        _rows.Single(r => r.Label == label).Values[column] = value;
+
+    /// <summary>Deletes a row, as another user would between two reads.</summary>
+    public void Remove(string label) => _rows.RemoveAll(r => r.Label == label);
 
     public Guid IdOf(string label) => _rows.Single(r => r.Label == label).Id;
 
@@ -59,6 +84,7 @@ internal sealed class FakeFetchXmlDataverse
             .ReturnsAsync((QueryBase q, CancellationToken _) => Answer(q));
         client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>()))
             .ReturnsAsync((QueryBase q) => Answer(q));
+        client.Setup(c => c.ConnectedOrgId).Returns(() => OrganizationId);
 
         var pool = new Mock<IDataverseConnectionPool>();
         pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -68,6 +94,39 @@ internal sealed class FakeFetchXmlDataverse
                 return client.Object;
             });
         return pool.Object;
+    }
+
+    /// <summary>The ids asked for in each read by id, in order.</summary>
+    public List<IReadOnlyList<Guid>> ReadsById { get; } = new();
+
+    /// <summary>When set, reading records by id fails with it.</summary>
+    public Exception? ReadByIdFailure { get; set; }
+
+    // Like Dataverse: in its own order, only the columns asked for, a column without a value left out, and an unknown
+    // record left out without a word.
+    private EntityCollection ReadById(QueryExpression query)
+    {
+        if (ReadByIdFailure != null) throw ReadByIdFailure;
+        var condition = query.Criteria.Conditions.Single();
+        if (query.EntityName != _entity || condition.AttributeName != $"{_entity}id" || condition.Operator != ConditionOperator.In)
+            throw new InvalidOperationException("Unexpected query.");
+        var ids = condition.Values.Cast<Guid>().ToList();
+        ReadsById.Add(ids);
+
+        var result = new EntityCollection { EntityName = _entity };
+        foreach (var row in _rows.Where(r => ids.Contains(r.Id)).Reverse())
+        {
+            var entity = new Entity(_entity, row.Id);
+            foreach (var column in query.ColumnSet.Columns)
+            {
+                var value = column == "versionnumber" ? GivesVersions ? _versions[row.Id] : null : row.Values.GetValueOrDefault(column);
+                if (value != null) entity[column] = value;
+            }
+
+            result.Entities.Add(entity);
+        }
+
+        return result;
     }
 
     /// <summary>The conditions of the last FetchXML sent, as "attribute operator value[,value]" strings.</summary>
@@ -86,8 +145,10 @@ internal sealed class FakeFetchXmlDataverse
 
     private EntityCollection Answer(QueryBase query)
     {
+        if (query is QueryExpression byId)
+            return ReadById(byId);
         if (query is not FetchExpression fetch)
-            throw new InvalidOperationException("The fake answers FetchXML only.");
+            throw new InvalidOperationException("The fake answers FetchXML and reads by id only.");
 
         FetchXmls.Add(fetch.Query);
         var doc = XDocument.Parse(fetch.Query);

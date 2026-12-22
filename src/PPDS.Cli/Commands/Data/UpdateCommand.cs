@@ -1,10 +1,12 @@
 using System.CommandLine;
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Progress;
@@ -101,13 +103,15 @@ public static class UpdateCommand
 
         var forceOption = new Option<bool>("--force")
         {
-            Description = "Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs and are not compared with an earlier --dry-run. To update exactly the records you reviewed, pass a CSV of their ids (from the --dry-run JSON output) and the new values with --file.",
+            Description = "Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs. Nothing is compared with an earlier --dry-run: for that, use --reviewed instead.",
             DefaultValueFactory = _ => false
         };
 
+        var reviewedOption = ReviewedChange.CreateOption("update");
+
         var dryRunOption = new Option<bool>("--dry-run")
         {
-            Description = "Preview records that would be updated without actually updating",
+            Description = "Show the number of records, the current and new values (of up to 10 records; of every record with -f json) and a review code for --reviewed, without updating",
             DefaultValueFactory = _ => false
         };
 
@@ -168,6 +172,7 @@ public static class UpdateCommand
             mappingOption,
             forceOption,
             dryRunOption,
+            reviewedOption,
             limitOption,
             batchSizeOption,
             bypassPluginsOption,
@@ -193,6 +198,11 @@ public static class UpdateCommand
                            (!string.IsNullOrEmpty(key) ? 1 : 0) +
                            (file != null ? 1 : 0) +
                            (!string.IsNullOrEmpty(filter) ? 1 : 0);
+
+            if (result.GetValue(dryRunOption) && result.GetResult(reviewedOption) is not null)
+            {
+                result.AddError("--reviewed cannot be combined with --dry-run: a dry run gives a new review code.");
+            }
 
             if (modeCount == 0)
             {
@@ -228,6 +238,7 @@ public static class UpdateCommand
             var mapping = parseResult.GetValue(mappingOption);
             var force = parseResult.GetValue(forceOption);
             var dryRun = parseResult.GetValue(dryRunOption);
+            var reviewed = parseResult.GetValue(reviewedOption);
             var limit = parseResult.GetValue(limitOption);
             var batchSize = parseResult.GetValue(batchSizeOption);
             var bypassPluginsValue = parseResult.GetValue(bypassPluginsOption);
@@ -241,7 +252,7 @@ public static class UpdateCommand
 
             return await ExecuteAsync(
                 entity, id, key, file, idColumn, filter, set, mapping,
-                force, dryRun, limit, batchSize,
+                force, dryRun, reviewed, limit, batchSize,
                 bypassPlugins, bypassFlows, continueOnError,
                 profile, environment, globalOptions,
                 cancellationToken, providerFactory);
@@ -261,6 +272,7 @@ public static class UpdateCommand
         FileInfo? mapping,
         bool force,
         bool dryRun,
+        string? reviewed,
         int? limit,
         int batchSize,
         CustomLogicBypass bypassPlugins,
@@ -352,6 +364,13 @@ public static class UpdateCommand
                 var ids = await dataQueryService.QueryIdsByFilterAsync(entity, filter, limit, cancellationToken);
                 if (ids.Count == 0)
                 {
+                    // The reviewed records no longer match: that is a refusal, not a run with nothing to do.
+                    if (reviewed != null)
+                    {
+                        await dataQueryService.EnsureReviewedAsync(
+                            new DataChange(DataChangeKind.Update, entity, []), reviewed, cancellationToken);
+                    }
+
                     if (!globalOptions.IsJsonMode)
                     {
                         Console.Error.WriteLine("No records match the filter.");
@@ -387,6 +406,14 @@ public static class UpdateCommand
                 return ExitCodes.ValidationError;
             }
 
+            // A person judges the change by the current and the new values, and the preview is what the records are
+            // compared with before the update. With --force or --reviewed nobody is asked, so there is no preview.
+            var change = new DataChange(DataChangeKind.Update, entity, entitiesToUpdate);
+            var preview = dryRun || (!force && reviewed == null)
+                ? await dataQueryService.PreviewChangeAsync(change, cancellationToken)
+                : null;
+            var shown = entitiesToUpdate.Count <= 10 ? entitiesToUpdate.Count : 5;
+
             // Show preview and get confirmation
             if (!globalOptions.IsJsonMode)
             {
@@ -397,22 +424,29 @@ public static class UpdateCommand
                 var fieldsToUpdate = sampleEntity.Attributes.Keys.ToList();
                 Console.Error.WriteLine($"Fields to update: {string.Join(", ", fieldsToUpdate)}");
 
-                if (entitiesToUpdate.Count <= 10)
+                Console.Error.WriteLine();
+                if (shown < entitiesToUpdate.Count)
                 {
-                    Console.Error.WriteLine();
-                    foreach (var updateEntity in entitiesToUpdate)
+                    Console.Error.WriteLine($"  (showing first {shown} of {entitiesToUpdate.Count})");
+                }
+
+                if (preview != null)
+                {
+                    foreach (var record in preview.Records.Take(shown))
                     {
-                        Console.Error.WriteLine($"  {updateEntity.Id}");
+                        WritePreview(record);
                     }
                 }
                 else
                 {
-                    Console.Error.WriteLine();
-                    Console.Error.WriteLine($"  (showing first 5 of {entitiesToUpdate.Count})");
-                    foreach (var updateEntity in entitiesToUpdate.Take(5))
+                    foreach (var updateEntity in entitiesToUpdate.Take(shown))
                     {
                         Console.Error.WriteLine($"  {updateEntity.Id}");
                     }
+                }
+
+                if (shown < entitiesToUpdate.Count)
+                {
                     Console.Error.WriteLine("  ...");
                 }
 
@@ -429,21 +463,32 @@ public static class UpdateCommand
                         Success = true,
                         DryRun = true,
                         RecordCount = entitiesToUpdate.Count,
-                        RecordIds = entitiesToUpdate.Select(e => e.Id).ToList()
+                        RecordIds = entitiesToUpdate.Select(e => e.Id).ToList(),
+                        Records = preview!.Records.Select(ToRecordInfo).ToList(),
+                        ReviewCode = preview.ReviewCode,
+                        NoReviewCodeReason = preview.NoReviewCodeReason
                     });
                 }
                 else
                 {
+                    ReviewedChange.WriteCode(preview!, shown);
                     Console.Error.WriteLine("[Dry-Run] No records updated.");
                 }
                 return ExitCodes.Success;
             }
 
-            // Confirmation prompt (unless --force)
-            if (!force)
+            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.update");
+
+            // Confirmation prompt (unless --force or --reviewed)
+            if (reviewed != null)
+            {
+                await dataQueryService.EnsureReviewedAsync(change, reviewed, cancellationToken);
+            }
+            else if (!force)
             {
                 if (!DataCommandGroup.IsInputRedirected())
                 {
+                    ReviewedChange.WriteMissingCode(preview!);
                     Console.Error.Write($"Type 'update {entitiesToUpdate.Count}' to confirm, or Ctrl+C to cancel: ");
                     var confirmation = Console.ReadLine();
 
@@ -460,11 +505,13 @@ public static class UpdateCommand
                         await dataQueryService.EnsureFilterSelectionUnchangedAsync(
                             entity, filter, limit, entitiesToUpdate.Select(e => e.Id).ToList(), cancellationToken);
                     }
+
+                    await dataQueryService.EnsureUnchangedAsync(preview!, cancellationToken);
                 }
                 else
                 {
                     WriteError(globalOptions, "CONFIRMATION_REQUIRED",
-                        "Use --force to skip confirmation in non-interactive mode");
+                        "Use --reviewed with the review code of a --dry-run, or --force to skip confirmation, in non-interactive mode");
                     return ExitCodes.InvalidArguments;
                 }
             }
@@ -555,6 +602,10 @@ public static class UpdateCommand
             }
             return ExitCodes.Failure;
         }
+        catch (RecordsChangedException ex)
+        {
+            return ReviewedChange.WriteRefusal(ex, globalOptions.IsJsonMode, globalOptions.Debug, JsonOptions);
+        }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "updating records", debug: globalOptions.Debug);
@@ -581,6 +632,59 @@ public static class UpdateCommand
             entity[field] = value;
         }
     }
+
+    private static void WritePreview(UpdatePreviewRecord record)
+    {
+        Console.Error.WriteLine($"  {ReviewedChange.RecordLine(record.Id, record.Name)}");
+        if (!record.Found)
+        {
+            Console.Error.WriteLine("    This record does not exist or cannot be read. Its update will fail.");
+            return;
+        }
+
+        foreach (var change in record.Changes)
+        {
+            var start = FirstShownCharacter(change.Current, change.New);
+            var current = change.CurrentUnknown && !change.Current.IsNotShown ? "(empty or not readable)" : Describe(change.Current, start);
+            Console.Error.WriteLine(change.IsUnchanged
+                ? $"    {change.Field}: {current} (unchanged)"
+                : $"    {change.Field}: {current} -> {Describe(change.New, start)}");
+        }
+    }
+
+    /// <summary>Two long texts that start alike are shown from just before their first difference, so that it can be seen.</summary>
+    private static int FirstShownCharacter(UpdatePreviewValue current, UpdatePreviewValue next)
+    {
+        const int before = 20;
+        if (current is not { IsText: true, Value: { } a } || next is not { IsText: true, Value: { } b } || a == b) return 0;
+        var same = a.AsSpan().CommonPrefixLength(b);
+        return same <= 100 - before ? 0 : same - before;
+    }
+
+    private static string Describe(UpdatePreviewValue value, int start) => value switch
+    {
+        { IsNotShown: true } => "(a value that cannot be shown here)",
+        { Value: null } => "(empty)",
+        { IsText: true } => $"\"{ReviewedChange.Shorten(value.Value, start)}\"",
+        { Label: { Length: > 0 } label } => $"{ReviewedChange.Shorten(label)} ({value.Value})",
+        _ => value.Value
+    };
+
+    private static UpdateRecordInfo ToRecordInfo(UpdatePreviewRecord record) => new()
+    {
+        RecordId = record.Id,
+        Name = record.Name,
+        Found = record.Found,
+        Changes = record.Changes.Select(c => new UpdateChangeInfo
+        {
+            Field = c.Field,
+            CurrentValue = c.Current.Value,
+            CurrentLabel = c.Current.Label,
+            CurrentValueUnknown = c.CurrentUnknown,
+            NewValue = c.New.Value,
+            NewLabel = c.New.Label
+        }).ToList()
+    };
 
     private static void WriteTextResult(BulkOperationResult result, bool cancelled, int unconfirmed)
     {
@@ -669,7 +773,28 @@ public static class UpdateCommand
         public int UnconfirmedCount { get; init; }
         public double DurationMs { get; init; }
         public List<Guid>? RecordIds { get; init; }
+        public List<UpdateRecordInfo>? Records { get; init; }
+        public string? ReviewCode { get; init; }
+        public string? NoReviewCodeReason { get; init; }
         public List<UpdateErrorInfo>? Errors { get; init; }
+    }
+
+    private sealed class UpdateRecordInfo
+    {
+        public Guid RecordId { get; init; }
+        public string? Name { get; init; }
+        public bool Found { get; init; }
+        public required List<UpdateChangeInfo> Changes { get; init; }
+    }
+
+    private sealed class UpdateChangeInfo
+    {
+        public required string Field { get; init; }
+        public string? CurrentValue { get; init; }
+        public string? CurrentLabel { get; init; }
+        public bool CurrentValueUnknown { get; init; }
+        public string? NewValue { get; init; }
+        public string? NewLabel { get; init; }
     }
 
     private sealed class UpdateErrorInfo

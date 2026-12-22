@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -63,7 +63,7 @@ public partial class RpcMethodHandler
     /// Called by VS Code extension after auth profile changes.
     /// </summary>
     [JsonRpcMethod("profiles/invalidate")]
-    public ProfilesInvalidateResponse ProfilesInvalidate(string profileName)
+    public async Task<ProfilesInvalidateResponse> ProfilesInvalidateAsync(string profileName, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(profileName))
         {
@@ -72,14 +72,33 @@ public partial class RpcMethodHandler
                 "The 'profileName' parameter is required");
         }
 
-        _poolManager.InvalidateProfile(profileName);
+        var label = RpcProfileIdentity.Label(profileName);
+        _poolManager.InvalidateProfile(label);
+        if (label != profileName)
+        {
+            // The profile that was shown may have another name now; its pools are found under that one too.
+            var store = _authServices.GetRequiredService<ProfileStore>();
+            var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
+            InvalidatePools(ResolveProfile(collection, profileName));
+        }
 
         return new ProfilesInvalidateResponse
         {
-            ProfileName = profileName,
+            ProfileName = label,
             Invalidated = true
         };
     }
+
+    /// <summary>Disposes the pools of <paramref name="profile"/>, which are found under its name and its index.</summary>
+    private void InvalidatePools(AuthProfile profile)
+    {
+        _poolManager.InvalidateProfile(profile.Name ?? profile.DisplayIdentifier);
+        _poolManager.InvalidateProfile(profile.Index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Changes a profile only when it is still the one that was resolved.</summary>
+    private IConfirmedProfileService ConfirmedProfiles
+        => (IConfirmedProfileService)_authServices.GetRequiredService<IProfileService>();
 
     #endregion
 
@@ -123,7 +142,7 @@ public partial class RpcMethodHandler
                 "The 'authMethod' parameter is required");
         }
 
-        if (!Enum.TryParse<AuthMethod>(authMethod, ignoreCase: true, out var parsedMethod))
+        if (!EnumMemberName.TryParse<AuthMethod>(authMethod, out var parsedMethod))
         {
             throw new RpcException(
                 ErrorCodes.Validation.InvalidArguments,
@@ -159,6 +178,7 @@ public partial class RpcMethodHandler
                 Index = result.Index,
                 Name = result.Name,
                 Identity = result.Identity,
+                ProfileIdentity = result.ProfileIdentity,
                 AuthMethod = result.AuthMethod.ToString(),
                 Environment = result.EnvironmentUrl,
             };
@@ -174,7 +194,7 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Deletes an authentication profile by index or name.
+    /// Deletes an authentication profile by index or name (see <see cref="RpcProfileIdentity.Resolve"/>).
     /// Maps to: ppds auth delete --json
     /// </summary>
     [JsonRpcMethod("profiles/delete")]
@@ -200,21 +220,22 @@ public partial class RpcMethodHandler
         var nameOrIndex = index != null ? index.Value.ToString() : name!;
         try
         {
-            var profileService = _authServices.GetRequiredService<IProfileService>();
-            var deleted = await profileService.DeleteProfileAsync(nameOrIndex, cancellationToken);
-
-            // The name or index may next be given to another identity; dispose this profile's pools
-            // now. (A name-addressed request also re-checks identity, which covers deletes made by
-            // another process.)
-            if (deleted)
+            var store = _authServices.GetRequiredService<ProfileStore>();
+            var profile = RpcProfileIdentity.Resolve(await store.LoadAsync(cancellationToken), nameOrIndex);
+            if (profile != null)
             {
-                _poolManager.InvalidateProfile(nameOrIndex);
+                await ConfirmedProfiles.DeleteProfileAsync(ProfileSummary.FromAuthProfile(profile, isActive: false), cancellationToken);
+
+                // The name or index may next be given to another identity; dispose this profile's pools
+                // now. (A name-addressed request also re-checks identity, which covers deletes made by
+                // another process.)
+                InvalidatePools(profile);
             }
 
             return new ProfileDeleteResponse
             {
-                Deleted = deleted,
-                ProfileName = nameOrIndex,
+                Deleted = profile != null,
+                ProfileName = RpcProfileIdentity.Label(nameOrIndex),
             };
         }
         catch (PpdsException ex)
@@ -253,21 +274,19 @@ public partial class RpcMethodHandler
 
         try
         {
-            var profileService = _authServices.GetRequiredService<IProfileService>();
-            var result = await profileService.UpdateProfileAsync(
-                currentName,
-                newName: newName,
-                cancellationToken: cancellationToken);
+            var store = _authServices.GetRequiredService<ProfileStore>();
+            var profile = ResolveProfile(await store.LoadAsync(cancellationToken), currentName).Clone();
+            var result = await ConfirmedProfiles.RenameProfileAsync(
+                ProfileSummary.FromAuthProfile(profile, isActive: false), newName, cancellationToken);
 
             // The old name is free for another identity; dispose the pools found under it and under
             // the profile's index so the next request builds a pool for the profile as it is now.
-            _poolManager.InvalidateProfile(currentName);
-            _poolManager.InvalidateProfile(result.Index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            InvalidatePools(profile);
 
             return new ProfileRenameResponse
             {
                 Index = result.Index,
-                PreviousName = currentName,
+                PreviousName = RpcProfileIdentity.Label(currentName),
                 NewName = result.Name ?? newName,
             };
         }
@@ -314,6 +333,11 @@ public class ProfileCreateResponse
     public string? Name { get; set; }
 
     [JsonPropertyName("identity")] public string Identity { get; set; } = "";
+
+    /// <summary>The new profile's identity, as in <see cref="ProfileInfo.ProfileIdentity"/>.</summary>
+    [JsonPropertyName("profileIdentity")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileIdentity { get; set; }
 
     [JsonPropertyName("authMethod")] public string AuthMethod { get; set; } = "";
 

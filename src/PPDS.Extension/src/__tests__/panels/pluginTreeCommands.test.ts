@@ -53,6 +53,7 @@ const PANEL_ENV = 'https://panel-env.crm.dynamics.com';
 const OTHER_ENV = 'https://other-env.crm.dynamics.com';
 const STEP_ID = '11111111-1111-1111-1111-111111111111';
 const ASM_ID = '22222222-2222-2222-2222-222222222222';
+const PKG_ID = '55555555-5555-5555-5555-555555555555';
 const SE_ID = '33333333-3333-3333-3333-333333333333';
 const API_ID = '44444444-4444-4444-4444-444444444444';
 
@@ -191,6 +192,17 @@ describe('plugin tree context-menu commands', () => {
         expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('step', STEP_ID, false, PANEL_ENV, 'panel-profile');
     });
 
+    it('Unregister on a package says what goes with it, and never cascades to steps', async () => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: PKG_ID, nodeType: 'package', nodeName: 'Contoso' });
+
+        expect(lastQuestion()).toContain('Unregister package "Contoso" with its assemblies and their plug-in types? This cannot be undone.');
+        expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('package', PKG_ID, false, PANEL_ENV, 'panel-profile');
+    });
+
     it('Unregister on an assembly says its plug-in types go with it, never cascades, and removes the node', async () => {
         const daemon = fakeDaemon();
         const panel = openPanel(daemon);
@@ -240,6 +252,7 @@ describe('plugin tree context-menu commands', () => {
 
     it.each([
         ['step', STEP_ID, 'Plugin.HasChildren', 'step "S": it has images. Unregister those images first.'],
+        ['package', PKG_ID, 'Plugin.HasChildren', 'package "S": steps are registered on its plug-in types. Unregister those steps first.'],
         ['assembly', ASM_ID, 'Plugin.HasChildren', 'assembly "S": steps are registered on its plug-in types. Unregister those steps first.'],
         ['serviceEndpoint', `serviceendpoint:${SE_ID}`, 'ServiceEndpoint.HasDependents', 'service endpoint "S": steps are registered on it. Unregister those steps first.'],
         ['customApi', `customapi:${API_ID}`, 'CustomApi.HasDependents', 'custom API "S": it has request parameters or response properties, which the panel does not delete with it.'],
@@ -253,6 +266,44 @@ describe('plugin tree context-menu commands', () => {
 
         expect(posted()).toContainEqual({ command: 'actionError', message: `Failed to unregister ${expected}` });
         expect(JSON.stringify(posted())).not.toContain('--force');
+    });
+
+    it.each([['package', PKG_ID], ['assembly', ASM_ID], ['type', STEP_ID]])('names the custom API whose hidden step is in the way of a %s', async (nodeType, nodeId) => {
+        const error = Object.assign(new Error(`Hidden steps are in the way (${STEP_ID}). Remove it with 'ppds custom-apis unregister'.`), {
+            data: { code: 'Plugin.HasHiddenSteps', target: '"CustomApi \'new_Echo\' implementation" of Contoso.Api' },
+        });
+        const panel = openPanel(fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(error) }));
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
+
+        expect(posted().find((m: any) => m.command === 'actionError').message).toContain(
+            '"S": a hidden step is in the way: "CustomApi \'new_Echo\' implementation" of Contoso.Api. Dataverse makes such a step for each custom API. Unregister that custom API first.');
+        expect(posted().filter((m: any) => m.command === 'nodeRemoved')).toEqual([]);
+    });
+
+    it.each([['package', PKG_ID, 'one of its plug-in types'], ['type', STEP_ID, 'it']])('names the data provider that uses a %s', async (nodeType, nodeId, used) => {
+        const error = Object.assign(new Error('Try \'ppds data-providers unregister\'. --force does not help.'), { data: { code: 'Plugin.InUse', target: '"Contoso data" uses Contoso.Plugin' } });
+        const panel = openPanel(fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(error) }));
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
+
+        expect(posted().find((m: any) => m.command === 'actionError').message).toContain(
+            `"S": a data provider still uses ${used}: "Contoso data" uses Contoso.Plugin. Nothing was deleted. Remove or change that data provider first.`);
+    });
+
+    it.each([
+        ['package', PKG_ID, 'it or one of its plug-in types'], ['assembly', ASM_ID, 'it or one of its plug-in types'], ['type', STEP_ID, 'it'],
+    ])('says that nothing was deleted when something else uses a %s', async (nodeType, nodeId, used) => {
+        const panel = openPanel(fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(refusal('Plugin.InUse', `Dataverse said: PluginType(${STEP_ID})`)) }));
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
+
+        expect(posted().find((m: any) => m.command === 'actionError').message).toContain(
+            `"S": something else still uses ${used}, for example a workflow. Nothing was deleted. Remove or change that first.`);
+        expect(posted().filter((m: any) => m.command === 'nodeRemoved')).toEqual([]);
     });
 
     it.each([
@@ -273,7 +324,6 @@ describe('plugin tree context-menu commands', () => {
         });
     });
 
-    const PKG_ID = '55555555-5555-5555-5555-555555555555';
     const packageOwned = `Cannot unregister assembly: Contoso.Plugins. Assembly is owned by plugin package ${PKG_ID}. `
         + `Unregister the owning package instead: ppds plugins unregister package ${PKG_ID} --force.`;
 

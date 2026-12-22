@@ -182,7 +182,7 @@ public sealed class McpSessionOptionsValueTests
 
     public static IEnumerable<object?[]> GoodLaunches()
     {
-        // README, specs/mcp.md examples, docs/SAFE-SHAKEDOWN.md. Read-only unless --allow-writes is given (#1786).
+        // README and docs/SAFE-SHAKEDOWN.md. Read-only unless --allow-writes is given (#1786).
         yield return new object?[] { new string[0], null, null, new string[0], true };
         yield return new object?[] { new[] { "--profile", "Dev" }, "Dev", null, new string[0], true };
         yield return new object?[] { new[] { "--profile", "Dev", "--allow-writes" }, "Dev", null, new string[0], false };

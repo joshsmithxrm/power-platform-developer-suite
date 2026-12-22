@@ -8,6 +8,8 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Data;
 using PPDS.Cli.Tests.Services.Data;
+using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Client;
@@ -29,6 +31,7 @@ public sealed class DataFilterRecheckCommandTests
 
     private readonly FakeFetchXmlDataverse _fake = new("account");
     private readonly List<Guid> _written = [];
+    private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
 
     public DataFilterRecheckCommandTests()
     {
@@ -58,6 +61,7 @@ public sealed class DataFilterRecheckCommandTests
             .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(
                 ColumnValueTestSupport.PoolWithColumns("account", ColumnValueTestSupport.Text("name")).Object))
             .AddSingleton(bulk.Object)
+            .AddSingleton(_shakedown)
             .BuildServiceProvider());
     }
 
@@ -156,6 +160,20 @@ public sealed class DataFilterRecheckCommandTests
         var (exit, _) = await RunAsync(verb, whileWaiting: null, "--dry-run");
 
         exit.Should().Be(ExitCodes.Success);
+        _written.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("update")]
+    public async Task DuringAShakedown_IsRefused_AndNothingIsWritten(string verb)
+    {
+        _shakedown = new ActiveFakeShakedownGuard();
+
+        var (exit, stdout) = await RunAsync(verb, whileWaiting: null, "--force");
+
+        exit.Should().NotBe(ExitCodes.Success);
+        stdout.Should().Contain(ErrorCodes.Safety.ShakedownActive);
         _written.Should().BeEmpty();
     }
 }

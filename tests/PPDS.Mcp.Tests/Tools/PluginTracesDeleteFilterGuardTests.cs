@@ -56,14 +56,15 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
     [Theory]
     [InlineData("%")]
     [InlineData("_")]
-    public async Task Delete_ATypeNameOfOnlyWildcards_IsRefusedByTheService_AndNothingIsDeleted(string typeName)
+    [InlineData("\u0421\u0447\u0435\u0442")]
+    public async Task Delete_ATypeNameWithoutALetterFromAToZOrADigit_IsRefused_AndNothingIsDeleted(string typeName)
     {
         using var fixture = await ToolFixture.CreateAsync();
 
         Func<Task> act = () => fixture.Tool.ExecuteAsync(typeName: typeName);
 
         var message = (await act.Should().ThrowAsync<Exception>()).Which.Message;
-        message.Should().Contain("Validation.InvalidValue");
+        message.Should().Contain("Validation.InvalidValue").And.Contain("typeName").And.Contain("needs at least one letter from A to Z or a digit");
         fixture.ScopesCreated.Should().Be(0);
         fixture.Table.AssertUntouched();
     }
@@ -73,11 +74,22 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
     {
         using var fixture = await ToolFixture.CreateAsync();
 
+        var result = await fixture.Tool.ExecuteAsync(typeName: "Contoso.Plugins.AccountCreate");
+
+        result.DeletedCount.Should().Be(1);
+        fixture.Table.RemainingTypeNames.Should().BeEquivalentTo("Contoso.Plugins.ContactUpdate", "Fabrikam.Audit", "Fabrikam.Sync");
+        fixture.Table.DeleteRequests.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Delete_APartOfATypeName_DeletesNothing()
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
         var result = await fixture.Tool.ExecuteAsync(typeName: "Contoso");
 
-        result.DeletedCount.Should().Be(2);
-        fixture.Table.RemainingTypeNames.Should().BeEquivalentTo("Fabrikam.Audit", "Fabrikam.Sync");
-        fixture.Table.DeleteRequests.Should().Be(2);
+        result.DeletedCount.Should().Be(0);
+        fixture.Table.DeleteRequests.Should().Be(0);
     }
 
     /// <summary>
@@ -179,7 +191,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
     {
         using var fixture = await ToolFixture.CreateAsync();
 
-        var result = await fixture.Tool.ExecuteAsync(typeName: "Contoso", errorsOnly: true);
+        var result = await fixture.Tool.ExecuteAsync(typeName: "Contoso.Plugins.ContactUpdate", errorsOnly: true);
 
         result.DeletedCount.Should().Be(1);
         fixture.Table.RemainingTypeNames.Should().BeEquivalentTo("Contoso.Plugins.AccountCreate", "Fabrikam.Audit", "Fabrikam.Sync");
@@ -205,7 +217,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
         {
             [Guid.NewGuid()] = ("Contoso.Plugins.AccountCreate", null),
             [Guid.NewGuid()] = ("Contoso.Plugins.ContactUpdate", "boom"),
-            [Guid.NewGuid()] = ("Fabrikam.Audit", null),
+            [Guid.NewGuid()] = ("Fabrikam.Audit", ""), // what Dataverse stores for a successful run (#2364)
             [Guid.NewGuid()] = ("Fabrikam.Sync", "err"),
         };
         private readonly Mock<IPooledClient> _client = new(MockBehavior.Loose);
@@ -257,11 +269,14 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
                 throw new NotSupportedException("count");
             }
 
-            var conditions = ((QueryExpression)query).Criteria.Conditions.ToList();
+            var criteria = ((QueryExpression)query).Criteria;
+            var conditions = criteria.Conditions.ToList();
+            criteria.Filters.Should().OnlyContain(f => f.FilterOperator == LogicalOperator.Or && f.Filters.Count == 0);
             lock (_gate)
             {
                 return new EntityCollection(_rows
                     .Where(r => conditions.All(c => Matches(r.Value, c)))
+                    .Where(r => criteria.Filters.All(f => f.Conditions.Any(c => Matches(r.Value, c))))
                     .Select(r => new Entity("plugintracelog", r.Key) { ["typename"] = r.Value.TypeName })
                     .ToList());
             }
@@ -269,10 +284,12 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
 
         private static bool Matches((string TypeName, string? Exception) row, ConditionExpression c) => (c.AttributeName, c.Operator) switch
         {
+            ("typename", ConditionOperator.Equal) => string.Equals(row.TypeName, (string)c.Values[0], StringComparison.OrdinalIgnoreCase),
             ("typename", ConditionOperator.Like) => System.Text.RegularExpressions.Regex.IsMatch(row.TypeName,
                 "^" + System.Text.RegularExpressions.Regex.Escape((string)c.Values[0]).Replace("%", ".*").Replace("_", ".") + "$",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase),
             ("exceptiondetails", ConditionOperator.NotNull) => row.Exception != null,
+            ("exceptiondetails", ConditionOperator.NotEqual) => row.Exception != (string)c.Values[0],
             _ => throw new NotSupportedException($"{c.AttributeName} {c.Operator}"),
         };
     }
@@ -295,7 +312,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
             Directory.CreateDirectory(_directory);
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
             _service = Table.CreateService();
-            _context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
+            _context = new McpToolContext(_store,
                 new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (_, target, acknowledgements, _) =>
@@ -306,7 +323,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
                         .ReturnsAsync(new EnvironmentConfig { Url = "https://fixture.example.test", Type = EnvironmentType.Development });
                     return new ServiceCollection()
                         .AddSingleton(config.Object)
-                        .AddSingleton<IEnvironmentConfirmationService>(new EnvironmentConfirmationService(target, config.Object, acknowledgements))
+                        .AddSingleton<IEnvironmentConfirmationService>(new EnvironmentConfirmationService(Mock.Of<IShakedownGuard>(), target, config.Object, acknowledgements))
                         .AddSingleton(_service)
                         .BuildServiceProvider();
                 }

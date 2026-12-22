@@ -3,6 +3,7 @@ import { CancellationTokenSource } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
 import { handleAuthError } from '../utils/errorUtils.js';
+import { showErrorWithReport } from '../utils/errorNotify.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 
 import { WebviewPanelBase } from './WebviewPanelBase.js';
@@ -40,11 +41,9 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
         return ConnectionReferencesPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): ConnectionReferencesPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): ConnectionReferencesPanel | undefined {
         if (ConnectionReferencesPanel.instances.length >= ConnectionReferencesPanel.MAX_PANELS) {
-            const oldest = ConnectionReferencesPanel.instances[0];
-            oldest.panel?.reveal();
-            return oldest;
+            return ConnectionReferencesPanel.showOpenPanel(ConnectionReferencesPanel.instances, envUrl, envDisplayName, profileName);
         }
         const panel = new ConnectionReferencesPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;
@@ -409,6 +408,8 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     }
 
     private async bindConnection(logicalName: string, connectionId: string | null): Promise<void> {
+        const sameEnvironment = this.captureEnvironment();
+        const environment = this.environmentDisplayName ?? this.environmentUrl;
         try {
             const result = await this.daemon.connectionReferencesBind(
                 logicalName,
@@ -417,6 +418,11 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                 this.profileName,
             );
             const ref = result.reference;
+            if (!sameEnvironment()) {
+                // The page shows another environment, which may have a reference with this name too.
+                void vscode.window.showInformationMessage(`Connection ${ref.isBound ? 'bound to' : 'cleared on'} ${ref.logicalName} in ${environment}.`);
+                return;
+            }
             this.postMessage({
                 command: 'connectionBound',
                 environmentId: this.environmentId,
@@ -446,6 +452,10 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
             });
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (!sameEnvironment()) {
+                void showErrorWithReport(`Failed to bind a connection to ${logicalName} in ${environment}: ${msg}`);
+                return;
+            }
             this.postMessage({ command: 'error', message: `Failed to bind connection: ${msg}` });
         }
     }

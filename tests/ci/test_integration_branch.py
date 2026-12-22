@@ -15,7 +15,6 @@ DEPENDABOT_CONFIG = REPO_ROOT / ".github" / "dependabot.yml"
         ("github-actions", "/"),
         ("npm", "/src/PPDS.Extension"),
         ("npm", "/website"),
-        ("npm", "/scripts/ci/hosted-signing-artifacts"),
     ],
 )
 def test_version_updates_target_the_default_branch(ecosystem, directory):

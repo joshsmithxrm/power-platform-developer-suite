@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { PluginsPanel, type PluginTreeAction, type PluginTreeNodeContext } from '../panels/PluginsPanel.js';
 
 /** Context-menu commands on a node of the Plugin Registration tree, and the action each runs. */
-export const PLUGIN_TREE_COMMANDS: Readonly<Record<string, PluginTreeAction>> = {
+const PLUGIN_TREE_COMMANDS: Readonly<Record<string, PluginTreeAction>> = {
     'ppds.pluginTreeRegisterStep': 'registerStep',
     'ppds.pluginTreeRegisterImage': 'registerImage',
     'ppds.pluginTreeUpdate': 'update',

@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.Plugins;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,7 +25,6 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 public sealed class DeployReconciliationVerificationTests
 {
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task Version2_SuppliedSecureConfiguration_DeploySucceedsAndVerificationIsComplete()
     {
         using var fixture = new CommandFixture("2.0");
@@ -46,7 +46,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-136")]
     public async Task Version2_DryRunCleanText_ListsPlannedImageDeletionsWithPlannedCount()
     {
         using var fixture = new CommandFixture("2.0");
@@ -65,7 +64,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public async Task Version1_AdvisoryFailure_NeverChangesWritesSuccessOrExit()
     {
         using var fixture = new CommandFixture("1.0");
@@ -73,7 +71,7 @@ public sealed class DeployReconciliationVerificationTests
         fixture.SetStepProperty("images", new JsonArray(new JsonObject { ["name"] = "Before", ["imageType"] = "PreImage" }));
         // A null stored image name cannot come from the real reader; it makes the advisory computation throw.
         fixture.StoredImages.Add(new PluginImageInfo { Id = Guid.NewGuid(), Name = null! });
-        fixture.Service.Setup(s => s.UpsertImageAsync(fixture.StoredStep.Id, It.IsAny<PluginImageConfig>(), "Update", CancellationToken.None))
+        fixture.Service.Setup(s => s.UpsertImageAsync(fixture.StoredStep.Id, It.IsAny<PluginImageConfig>(), "Update", false, CancellationToken.None))
             .Callback(() => fixture.Events.Add("write-image")).ReturnsAsync(Guid.NewGuid());
 
         Assert.Equal(0, await fixture.RunAsync());
@@ -96,7 +94,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public async Task Version1_TextAndJson_ReportPreservedValuesThatVersion2WouldChange()
     {
         using var fixture = new CommandFixture("1.0");
@@ -121,7 +118,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
     public async Task Version1_Notice_ListsDiffComparedValuesUnderTheirOwnHeadingWithoutChangingExit()
     {
         using var fixture = new CommandFixture("1.0");
@@ -203,10 +199,41 @@ public sealed class DeployReconciliationVerificationTests
         Assert.DoesNotContain("verify", fixture.Events);
     }
 
+    // GH #1519: Dataverse stores Child on a new step whatever is sent, so a file that does not set the
+    // invocation source must still verify as a match.
+    [Fact]
+    public async Task Version2_OmittedInvocationSource_IsNotDriftWhenDataverseStoresChild()
+    {
+        using var fixture = new CommandFixture("2.0");
+        fixture.StoredStep.InvocationSource = "Child";
+
+        Assert.Equal(ExitCodes.Success, await fixture.RunAsync());
+
+        using var json = JsonDocument.Parse(fixture.Output.ToString());
+        Assert.Equal("match", SingleDeployment(json.RootElement).GetProperty("reconciliationStatus").GetString());
+    }
+
+    // GH #1519: the main-operation step Dataverse adds for a Custom API is not in the file and is not orphaned.
+    [Theory]
+    [InlineData("MainOperation", ExitCodes.Success)]
+    [InlineData("PreOperation", 1)]
+    public async Task Version2_OnlyAStepDataverseAddedIsNotOrphaned(string stage, int expectedExit)
+    {
+        using var fixture = new CommandFixture("2.0");
+        fixture.AdditionalStoredSteps.Add(new PluginStepInfo
+        {
+            Id = Guid.NewGuid(), Name = "CustomApi 'contoso_Api' implementation", Message = "contoso_Api",
+            PrimaryEntity = "none", Stage = stage, Mode = "Synchronous", IsEnabled = true, IsHidden = true
+        });
+
+        Assert.Equal(expectedExit, await fixture.RunAsync());
+    }
+
     [Fact]
     public async Task Version2_AcknowledgedParentWriteRetainingChildIsDriftWithoutRetry()
     {
         using var fixture = new CommandFixture("2.0");
+        fixture.SetStepProperty("invocationSource", "Parent");
         fixture.StoredStep.InvocationSource = "Child";
 
         Assert.Equal(1, await fixture.RunAsync());
@@ -232,7 +259,7 @@ public sealed class DeployReconciliationVerificationTests
             call => call.Method.Name == nameof(IPluginRegistrationService.UpsertStepAsync));
         var requestedStep = Assert.IsType<PluginStepConfig>(write.Arguments[2]);
         Assert.Equal(RegistrationOperationIntent.Reconcile, requestedStep.OperationIntent);
-        Assert.Null(requestedStep.InvocationSource); // v2 omission requests the declared Parent default.
+        Assert.Equal("Parent", requestedStep.InvocationSource);
         Assert.Equal(fixture.StoredStep.Id, Assert.IsType<StepIdentityResolution>(write.Arguments[6]).ExistingStepId);
         fixture.VerifyNoDeletes();
     }
@@ -315,7 +342,6 @@ public sealed class DeployReconciliationVerificationTests
     [InlineData("2.0", "empty-steps")]
     [InlineData("2.0", "empty-types")]
     [InlineData("1.0", "configured-step")]
-    [Trait("AC", "AC-137")]
     public async Task OrphanStepWarning_UsesCleanupGuidanceForTheSelectedFileVersion(string version, string shape)
     {
         using var fixture = new CommandFixture(version);
@@ -435,7 +461,7 @@ public sealed class DeployReconciliationVerificationTests
             Directory.CreateDirectory(_directory);
             // Existing DeployPreviewTests uses this local artifact seam: bytes are buffered,
             // passed to the mock, and never loaded or uploaded by these tests.
-            File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), [0x4d, 0x5a]);
+            File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), PluginPackageTestFixture.CreateAssembly("LocalFixture"));
             File.WriteAllText(Path.Combine(_directory, "registrations.json"), $$"""
                 {"version":"{{version}}","assemblies":[{"name":"LocalFixture","type":"Assembly","path":"fixture.dll",
                   "types":[{"typeName":"Contoso.Handler","steps":[{"name":"Update account","message":"Update",
@@ -469,9 +495,9 @@ public sealed class DeployReconciliationVerificationTests
             Service.Setup(s => s.ResolveRunAsUserAsync(null, CancellationToken.None)).ReturnsAsync(callingUserId);
             Service.Setup(s => s.ValidateStepFieldCapabilitiesAsync(It.IsAny<PluginStepConfig>(),
                     It.IsAny<Guid?>(), CancellationToken.None, null)).Returns(Task.CompletedTask);
-            Service.Setup(s => s.UpsertAssemblyAsync("LocalFixture", It.Is<byte[]>(b => b.SequenceEqual(new byte[] { 0x4d, 0x5a })), null, CancellationToken.None))
+            Service.Setup(s => s.UpsertAssemblyAsync("LocalFixture", It.Is<byte[]>(b => b.SequenceEqual(PluginPackageTestFixture.CreateAssembly("LocalFixture"))), null, CancellationToken.None))
                 .Callback(() => Events.Add("write-assembly")).ReturnsAsync(_assemblyId);
-            Service.Setup(s => s.UpsertPluginTypeAsync(_assemblyId, "Contoso.Handler", null, CancellationToken.None))
+            Service.Setup(s => s.UpsertPluginTypeAsync(_assemblyId, "Contoso.Handler", CancellationToken.None))
                 .Callback(() => Events.Add("write-type")).ReturnsAsync(_typeId);
             Service.Setup(s => s.UpsertStepAsync(_typeId, "pluginType", It.IsAny<PluginStepConfig>(),
                     _messageId, _filterId, null, It.IsAny<StepIdentityResolution?>(), CancellationToken.None))

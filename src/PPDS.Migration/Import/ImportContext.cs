@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
@@ -36,6 +37,9 @@ namespace PPDS.Migration.Import
             Progress = progress ?? IProgressReporter.Silent;
             TrackedProgress = Progress;
         }
+
+        /// <summary>How far relative dates move, the same for every table (<see cref="DateShiftPlan"/>).</summary>
+        internal TimeSpan DateShift { get; set; }
 
         /// <summary>
         /// Gets the migration data containing records to import.
@@ -94,6 +98,8 @@ namespace PPDS.Migration.Import
         // without an entity phase), a deferred lookup is resolved by the ID mappings alone.
         internal WrittenRecordSet? WrittenRecords { get; set; }
 
+        internal LookupSchedule? Lookups { get; set; }
+
         // The one rule for "written in this run", used by the deferred lookups and the team-reference
         // warning: the record has an ID mapping and, when the entity phase recorded its writes, its write
         // did not fail and its outcome is known. A record a filter skipped or whose write failed is not.
@@ -131,6 +137,21 @@ namespace PPDS.Migration.Import
         // outside the importer.
         internal DeferredTally? DeferredOutcomes { get; set; }
 
+        // What each later step has done so far, so an interrupted import can say what it did not do.
+        internal StepTally FileUploads { get; } = new();
+        internal StepTally StateChanges { get; } = new();
+        internal StepTally Links { get; } = new();
+
+        // The same for the table that a post-import handler is working on. The importer starts a new one for each table.
+        internal StepTally Publications { get; set; } = new();
+
+        // The exception the file or relationship phase stopped with, after it recorded the rejection as an error that
+        // names the record. Matched by reference.
+        internal Exception? RejectionStop { get; set; }
+
+        // Failures of a post-import handler that do not stop it. The importer adds them to its errors.
+        internal ConcurrentQueue<MigrationError> HandlerErrors { get; } = new();
+
         /// <summary>
         /// Gets or sets the warning collector shared across the import pipeline.
         /// Phase processors write non-fatal warnings here (e.g., skipped role mappings)
@@ -138,19 +159,5 @@ namespace PPDS.Migration.Import
         /// Defaults to a local <see cref="WarningCollector"/> so phase tests do not need to wire it.
         /// </summary>
         public IWarningCollector Warnings { get; set; } = new WarningCollector();
-
-        /// <summary>
-        /// Gets or sets the source Entity Type Code to logical name mapping.
-        /// Used by DuplicateRuleHandler to remap baseentitytypecode and matchingentitytypecode fields.
-        /// Key is the source ETC (int), value is the entity logical name.
-        /// </summary>
-        public Dictionary<int, string>? SourceEntityTypeCodes { get; set; }
-
-        /// <summary>
-        /// Gets or sets the target logical name to Entity Type Code mapping.
-        /// Used by DuplicateRuleHandler to remap baseentitytypecode and matchingentitytypecode fields.
-        /// Key is the entity logical name, value is the target ETC (int).
-        /// </summary>
-        public Dictionary<string, int>? TargetEntityTypeCodes { get; set; }
     }
 }

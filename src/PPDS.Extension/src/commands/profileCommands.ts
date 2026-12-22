@@ -3,6 +3,10 @@ import * as vscode from 'vscode';
 import type { DaemonClient, AuthWhoResponse } from '../daemonClient.js';
 import type { ProfileInfo } from '../types.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
+import { profileSelector } from '../utils/profileSelector.js';
+
+/** What a command needs of the profile the user chose in the tree. */
+type ShownProfile = Pick<ProfileInfo, 'index' | 'name' | 'profileIdentity'>;
 
 /**
  * Registers all profile management commands and returns the disposables.
@@ -52,13 +56,13 @@ export function registerProfileCommands(
     // ── Select Profile (tree context menu / inline button) ──────────────
     context.subscriptions.push(
         vscode.commands.registerCommand('ppds.selectProfile', async (item: unknown) => {
-            const profileItem = item as { profile?: { index: number; name: string | null } } | undefined;
+            const profileItem = item as { profile?: ShownProfile } | undefined;
             if (!profileItem?.profile) {
                 return;
             }
             try {
                 const { index, name } = profileItem.profile;
-                await daemonClient.authSelect(name ? { name } : { index });
+                await daemonClient.authSelect({ name: profileSelector(profileItem.profile) });
                 refreshProfiles();
                 vscode.window.showInformationMessage(`Switched to profile: ${name ?? `Profile ${index}`}`);
             } catch (error) {
@@ -107,7 +111,7 @@ export function registerProfileCommands(
                 if (selected) {
                     try {
                         const p = selected.profile;
-                        await daemonClient.authSelect(p.name ? { name: p.name } : { index: p.index });
+                        await daemonClient.authSelect({ name: profileSelector(p) });
                         refreshProfiles();
                         const switchedTo = p.name ?? `Profile ${p.index}`;
                         vscode.window.showInformationMessage(`Switched to profile: ${switchedTo}`);
@@ -176,7 +180,7 @@ export function registerProfileCommands(
     context.subscriptions.push(
         vscode.commands.registerCommand('ppds.invalidateProfile', async (item: unknown) => {
             try {
-                const profileItem = item as { profile?: { index: number; name: string | null } } | undefined;
+                const profileItem = item as { profile?: ShownProfile } | undefined;
                 if (!profileItem?.profile) {
                     vscode.window.showWarningMessage('No profile selected.');
                     return;
@@ -184,7 +188,6 @@ export function registerProfileCommands(
 
                 const { name, index } = profileItem.profile;
                 const displayName = name ?? `Profile ${index}`;
-                const profileName = name ?? index.toString();
 
                 const confirm = await vscode.window.showWarningMessage(
                     `Invalidate cached tokens for "${displayName}"? You will need to re-authenticate.`,
@@ -196,7 +199,7 @@ export function registerProfileCommands(
                     return;
                 }
 
-                await daemonClient.profilesInvalidate(profileName);
+                await daemonClient.profilesInvalidate(profileSelector(profileItem.profile));
                 refreshProfiles();
                 vscode.window.showInformationMessage(`Tokens invalidated for "${displayName}".`);
             } catch (error) {
@@ -429,14 +432,14 @@ async function runCreateProfileWizard(
     }
 
     // Create the profile via daemon with progress indicator
-    await vscode.window.withProgress(
+    const created = await vscode.window.withProgress(
         {
             location: vscode.ProgressLocation.Notification,
             title: 'Creating authentication profile...',
             cancellable: false,
         },
         async () => {
-            await daemonClient.profilesCreate({
+            return daemonClient.profilesCreate({
                 name: profileName || undefined,
                 authMethod: selectedMethod.authMethodId,
                 ...params,
@@ -461,7 +464,7 @@ async function runCreateProfileWizard(
                     title: 'Discovering environments...',
                     cancellable: false,
                 },
-                () => daemonClient.envList(),
+                () => daemonClient.envList(undefined, undefined, profileSelector(created)),
             );
 
             if (envResult.environments.length > 0) {
@@ -479,7 +482,7 @@ async function runCreateProfileWizard(
                 });
 
                 if (selectedEnv) {
-                    await daemonClient.envSelect(selectedEnv.apiUrl);
+                    await daemonClient.envSelect(selectedEnv.apiUrl, profileSelector(created));
                     refreshProfiles();
                 }
             }
@@ -683,7 +686,7 @@ async function runDeleteProfile(
     daemonClient: DaemonClient,
     refreshProfiles: () => void,
 ): Promise<void> {
-    const profileItem = item as { profile?: { index: number; name: string | null; isActive?: boolean } } | undefined;
+    const profileItem = item as { profile?: ShownProfile & { isActive?: boolean } } | undefined;
     if (!profileItem?.profile) {
         vscode.window.showWarningMessage('No profile selected. Use the context menu on a profile to delete it.');
         return;
@@ -706,7 +709,7 @@ async function runDeleteProfile(
         return;
     }
 
-    await daemonClient.profilesDelete(name ? { name } : { index });
+    await daemonClient.profilesDelete({ name: profileSelector(profileItem.profile) });
     refreshProfiles();
 
     vscode.window.showInformationMessage(`Profile "${displayName}" deleted.`);
@@ -719,7 +722,7 @@ async function runRenameProfile(
     daemonClient: DaemonClient,
     refreshProfiles: () => void,
 ): Promise<void> {
-    const profileItem = item as { profile?: { index: number; name: string | null } } | undefined;
+    const profileItem = item as { profile?: ShownProfile } | undefined;
     if (!profileItem?.profile) {
         vscode.window.showWarningMessage('No profile selected. Use the context menu on a profile to rename it.');
         return;
@@ -749,12 +752,7 @@ async function runRenameProfile(
         return; // User cancelled
     }
 
-    // The daemon's profiles/rename RPC only accepts currentName as a string.
-    // ProfileStore.GetByNameOrIndex supports plain index strings (e.g. "0"),
-    // so passing index.toString() for unnamed profiles resolves correctly on
-    // the C# side. Long-term, the daemon should expose an index-based overload.
-    const currentName = name ?? index.toString();
-    await daemonClient.profilesRename(currentName, newName.trim());
+    await daemonClient.profilesRename(profileSelector(profileItem.profile), newName.trim());
     refreshProfiles();
 
     vscode.window.showInformationMessage(`Profile renamed: "${displayName}" -> "${newName.trim()}"`);

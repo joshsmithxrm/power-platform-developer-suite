@@ -22,14 +22,14 @@ workflow; there is no single `v`-prefix-for-everything scheme.
 
 | Tag | Versions | Workflow | Output |
 |---|---|---|---|
-| `Auth-v*`, `Dataverse-v*`, `Migration-v*`, `Query-v*`, `Mcp-v*`, `Plugins-v*` | That NuGet package, via MinVer | `publish-nuget.yml` | nuget.org package |
+| `Auth-v*`, `Dataverse-v*`, `Migration-v*`, `Mcp-v*`, `Plugins-v*` | That NuGet package, via MinVer | `publish-nuget.yml` | nuget.org package |
 | `Cli-v*` | PPDS.Cli, via MinVer | `publish-nuget.yml` and `release-cli.yml` | NuGet tool package; five native binaries (win-x64, win-arm64, osx-x64, osx-arm64, linux-x64) plus `checksums.sha256` on a workflow-owned GitHub release |
 | `Extension-v*` | Nothing; the version is in `src/PPDS.Extension/package.json` | `extension-publish.yml` (tag push or manual dispatch with a matching channel) | VS Code Marketplace, four targets (win32-x64, linux-x64, darwin-x64, darwin-arm64) |
 | `v<X.Y.Z>` (unified, on hold) | Nothing | None for docs preview | Manual review only |
 
-- **Per-package tags are the source of truth for versions.** The seven NuGet
+- **Per-package tags are the source of truth for versions.** The six NuGet
   packages version from their own `<MinVerTagPrefix>` (`Auth-v`, `Cli-v`,
-  `Dataverse-v`, `Mcp-v`, `Migration-v`, `Plugins-v`, `Query-v`), so no csproj
+  `Dataverse-v`, `Mcp-v`, `Migration-v`, `Plugins-v`), so no csproj
   carries a `<Version>`.
 - **The unified tag is on hold.** It does not version any package. Older refs may
   still write to the frozen repository. Follow the [manual preview and separate
@@ -65,7 +65,7 @@ Lineage:
 ## Publishing pipeline
 
 NuGet restore, build and pack run in `build-package` without secrets or OIDC
-permission, followed by full release-input validation. All seven packages take
+permission, followed by full release-input validation. All six packages take
 this one route: PPDS.Plugins is signed during the build with its committed
 [strong-name key](#strong-name-keys), and the validation compares the packaged
 assembly's whole public key and forces `sn.exe -vf`. A fresh `publish` job
@@ -84,29 +84,25 @@ A valid strong-name signature shows which library an assembly is. It does not pr
 Since #1564 (merged 2026-11-09) `publish-nuget.yml` on `main` uses pinned
 official NuGet/login and a temporary key for both package and symbol uploads.
 It has not yet run in a real publish; see the runbook's
-[first-publish note](runbooks/release.md#first-nuget-publish-through-trusted-publishing). The login user is **JoshSmithMSFT**, confirmed
-by Josh as the **individual policy creator** profile. The step-local nonsecret
+[first-publish note](runbooks/release.md#first-nuget-publish-through-trusted-publishing). The login user is **joshsmithxrm**, the
+nuget.org account that owns all six packages. The step-local nonsecret
 `NUGET_PUBLISH_USER` guard uses that same identity; no repository variable is needed.
-NuGet's token service searches policies by their creator; a package owner may
-be an organization and is not necessarily the login user. Missing or malformed
+NuGet's token service searches policies by their creator, so the login user must be the
+**individual policy creator**. Missing or malformed
 identity fails before login. There is no stored-key fallback.
 
-On November 2, 2026 Josh supplied **user-reported** evidence of an active
-`PPDS-GitHub-Actions` policy with package owner **JoshSmithMSFT**, new-version-only
-push scope, and these exact package IDs: PPDS.Auth, PPDS.Cli, PPDS.Dataverse,
-PPDS.Mcp, PPDS.Migration, PPDS.Plugins and PPDS.Query. Its GitHub tuple is
-`joshsmithxrm/power-platform-developer-suite`, workflow `publish-nuget.yml`.
-This is not an independent policy inspection or a tested token exchange.
-Josh subsequently confirmed the individual creator username as JoshSmithMSFT.
-Earlier public package-owner metadata named joshsmithxrm; that does not establish
-the newer policy owner's package authorization. That ownership/authorization
-discrepancy and actual login/upload remain unverified; an Active policy with
-matching subjects alone is not proof it can publish these packages. Keep the
-exact seven IDs; do not broaden them.
+A policy [covers only the packages its owner owns](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing).
+Create it while signed in as joshsmithxrm, and choose joshsmithxrm as its owner. Use repository owner `joshsmithxrm`,
+repository `power-platform-developer-suite`, workflow `publish-nuget.yml` and environment `release`.
+If nuget.org offers a package list, limit it to PPDS.Auth, PPDS.Cli, PPDS.Dataverse,
+PPDS.Mcp, PPDS.Migration and PPDS.Plugins, new versions only.
+The first policy, `PPDS-GitHub-Actions`, was created under the account JoshSmithMSFT, which was seen in December 2026
+to own no packages, so it could not have published any of them. A policy that nuget.org shows as active is not proof
+that it can publish: the token exchange and the upload stay unverified until the first real publish.
 
-The workflow currently has no GitHub environment. Keep the matching policy's
-environment blank unless a separately reviewed coordinated environment change
-is approved. Only the upload-only `publish` job requests `id-token: write`; public
+The publishing job uses the GitHub environment `release`, which accepts release tags only. nuget.org checks
+the repository, the workflow file name and, when the policy names one, the environment. It does not check the branch, so
+the policy must name `release`. Only the upload-only `publish` job requests `id-token: write`; public
 verification remains read-only. The permission is available to every step in
 that job, so it remains upload-only: no restore/build/pack or signing runs there.
 The artifact-integrity handoff checks the producer and its output before login.
@@ -128,10 +124,10 @@ and [official login action](https://github.com/NuGet/login).
 
 | Surface | Signing or publishing credential | Workflow |
 |---|---|---|
-| NuGet packages and symbols | Temporary API key from NuGet trusted publishing (OIDC via `NuGet/login`, [above](#nuget-trusted-publishing)). The current workflow reads no stored NuGet key; tags cut before this workflow still carry the historical publisher that used the `NUGET_API_KEY` secret, so a rerun of such a tag uses that secret | `.github/workflows/publish-nuget.yml` |
+| NuGet packages and symbols | Temporary API key from NuGet trusted publishing (OIDC via `NuGet/login`, [above](#nuget-trusted-publishing)). The current workflow reads no stored NuGet key; tags cut before this workflow still carry the historical publisher that used the `NUGET_API_KEY` secret, so a rerun of such a tag uses that secret and fails once it is deleted | `.github/workflows/publish-nuget.yml` |
 | PPDS.Plugins assembly strong name | No secret: the committed `src/PPDS.Plugins/PPDS.Plugins.snk`, public on purpose ([Strong-Name Keys](#strong-name-keys)) | Every build |
 | Other .NET assemblies | Not strong-name signed | n/a |
-| VS Code Extension | `ADO_MARKETPLACE_PAT` secret, passed to `vsce` as `VSCE_PAT` | `.github/workflows/extension-publish.yml` |
+| VS Code Extension | Short-lived credential from [Marketplace trusted publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) (`vsce publish --oidc`). The Marketplace policy names this repository, `extension-publish.yml` and the `release` environment. The workflow uses no stored token. Tags cut before this workflow use the `ADO_MARKETPLACE_PAT` secret, so a rerun of such a tag fails once it is deleted; release a new version instead | `.github/workflows/extension-publish.yml` |
 | CLI GitHub release and binaries | The workflow's `GITHUB_TOKEN` | `.github/workflows/release-cli.yml` |
 | Windows code signing of CLI `.exe` files | **Not implemented.** `release-cli.yml` ships unsigned executables, so users may see SmartScreen warnings. There is no `signtool` step and no signing-certificate secret; adding Authenticode signing is a follow-up. | n/a |
 | macOS notarization | Not implemented. If added, it would run as a post-sign step in `release-cli.yml`, which builds the macOS binaries. | n/a |
@@ -430,122 +426,38 @@ procedure, and the key being public is not a reason to make one.
   live-test fixtures use it, and `tests/ci/test_plugins_strong_name_key.py`
   checks that the two files match.
 - `.gitignore` still ignores every other `.snk` file.
-- `.claude/hooks/snk-protect.py` blocks agents from writing or editing any `.snk`
-  file, so the key cannot be regenerated by accident.
 
-## Isolated Plugins signing preparation
+## PPDS.Plugins lock file
 
-**Retired.** Plugins is signed during the build with the committed key, and no
-publishing workflow uses this route. The manual `plugin-signing-compatibility.yml`
-workflow still runs the old scripts, but a full run now always refuses, because it
-does not accept a source tree that contains a `.snk` file. The workflow, the scripts and this
-section are kept only until a follow-up pull request deletes them.
+`src/PPDS.Plugins/packages.lock.json` is committed (#1669). When the `CI`
+environment variable is `true` (GitHub Actions sets it in every job), restore
+fails with NU1004 if the lock file does not match the project. That includes the
+publish workflow, which builds the released package.
 
-`plugin-signing-policy.json` starts inactive. The workflow must not be activated
-by changing a boolean without the recorded acceptance and key-use authorization.
-The implemented assurance mode is a reviewed controlled producer; requiring an
-independent reference rebuild would need a real additional lane and its evidence.
+Outside CI, restore updates the lock file instead of failing. After changing the
+version of a package PPDS.Plugins uses (`MinVer`, `Microsoft.SourceLink.GitHub`
+or the central `Microsoft.NETFramework.ReferenceAssemblies.net462` pin in
+`Directory.Packages.props`, or the literal
+`Microsoft.NETFramework.ReferenceAssemblies` version in the project), regenerate
+the lock file and commit it with the change:
 
-The signer checks the exact admitted source/run/attempt, public key and tool bytes.
-Only its signing step receives `PLUGINS_SNK_BASE64`; the value is never exported to
-`GITHUB_ENV`. It signs the already-built single-module net462 DLL with Microsoft's
-`sn.exe -R`, removes its fresh temporary key file, then checks `-vf` and `-D` before
-writing a receipt. No MSBuild, restore, pack or package code runs in that worker.
-
-A separate worker verifies the actual signature again, checks the signature-only
-assembly change and full public key, and replaces only the nupkg's exact Plugins
-DLL member. Other member bytes and the snupkg remain unchanged. The original
-full release-input guard runs before a schema-2 handoff binds the build, signer
-and verifier artifacts/jobs, exact bytes and chronological ordering. Failed
-Plugins verification cannot fall back to publishing the keyless build artifact.
-
-Offline tests exercise real ZIP and PE-header handling with controlled byte
-fixtures and mocked metadata/tool calls. They are not real cryptographic or
-hosted runner evidence. AC-64 remains pending until a separately authorized
-representative delay-sign/sign/verify/package check passes. The initial tool
-identity and compatibility receipt are unset, and no production key is needed
-to prepare or review this source.
-
-### Opt-in candidate compatibility driver
-
-`tests/compatibility/plugin_signing_compatibility.py` prepares a candidate-only
-experiment for [AC-64](../specs/release-cycle.md#candidate-signing-compatibility-experiment-ac-64).
-It does not run during ordinary test discovery. Run `--help` to inspect its
-arguments; a missing explicit execution opt-in refuses before experiment input
-reads or tool execution. Do not run the experiment until its concrete source,
-public inputs, tool identities and disposable-key use have been separately
-authorized. No production key or signing-policy change belongs in this path.
-
-The stages are separate:
-
-| Stage | Inputs and result |
-|---|---|
-| `prepare` | Exact source and public experiment plan; build the actual net462 project with a test-public-key/source overlay in an owned copy, letting MinVer derive the version properties from `MinVerVersionOverride`, verify each restored package's repository signature and source (the signature must be valid and its signer must name nuget.org's service index; the signing certificate is recorded but not pinned), record which .NET Framework reference assemblies were used, preserve delay-signed and public-signed controls, and produce a bound public handoff. No private-key argument is accepted. |
-| `sign` | The public handoff plus a later-authorized disposable key and owner approval reference; use only pinned `sn.exe`, remove the owned key copy, and retain the signed DLL and receipt. No restore, build, pack or source command runs. |
-| `verify` | The prepared and signed public handoffs; independently verify the signature and signature-only transform, run negative controls, repack, and apply the existing local package rules. No private key is accepted. |
-
-The JSON plan has exactly these fields:
-
-| Field | Required value |
-|---|---|
-| `schema`, `kind` | `2`, `ppds-signing-compatibility-plan` |
-| `experiment` | Owner-selected identifier, letters/digits/underscore/hyphen, at most 80 characters |
-| `source`, `tree` | The reviewed driver checkout's full Git commit and tree IDs |
-| `version` | Candidate SemVer without build metadata; no Git tag is created |
-| `public_key_sha256` | Accepted disposable public input's hash, distinct from production |
-| `windows_directory` | Explicit Windows installation directory, for example `C:/Windows` |
-| `windows_common_data_directory` | Explicit Windows common application-data directory (`PROGRAMDATA`/`ALLUSERSPROFILE`), for example `C:/ProgramData` |
-| `tools` | Exactly `git`, `dotnet`, `pwsh`, `sn`, each with absolute `path`, SHA-256 `sha256`, and observed file product `version` |
-
-The accepted `sn` path is
-`C:/Program Files (x86)/Microsoft SDKs/Windows/v10.0A/bin/NETFX 4.8 Tools/sn.exe`.
-Do not guess missing hashes or versions. The representative test public input
-uses the existing 1024-bit RSA/strong-name algorithm shape; this experiment is
-not key rotation. Record the exact plan-file SHA-256 and pass it to every stage.
-The source checkout must be clean and must contain the reviewed driver and
-helpers. Output directories must be fresh absolute paths outside that checkout.
-
-After separate execution authorization, the invocation shape is:
-
-```powershell
-$Driver = 'tests/compatibility/plugin_signing_compatibility.py'
-python $Driver prepare --execute-candidate --plan $Plan --plan-sha256 $PlanSha --source-root $ReviewedCheckout --public-key $ApprovedPublicInput --output $Prepared
-# Run only in the separately accepted signing context with approved disposable-key use:
-python $Driver sign --execute-candidate --plan $Plan --plan-sha256 $PlanSha --prepared $Prepared --disposable-key $ApprovedDisposableKey --key-use-authorization $ApprovalReference --output $Signed
-# Use a fresh keyless verification context:
-python $Driver verify --execute-candidate --plan $Plan --plan-sha256 $PlanSha --source-root $ReviewedCheckout --prepared $Prepared --signed $Signed --output $Verified
+```bash
+dotnet restore src/PPDS.Plugins/PPDS.Plugins.csproj --force-evaluate
 ```
 
-There is no combined command or key generator. An execution flag and recorded
-approval reference do not grant permission. The operator must supply the
-accepted execution context; clearing a subprocess environment and separating
-local stages do not establish fresh-host or network isolation. The existing
-metadata inspector's fixed Windows SDK `sn.exe` must be the same accepted binary
-as the pinned experiment tool. Missing tools or mismatched identities fail;
-there is no installation, PATH fallback or verification-skipping remedy.
+To check it the way CI does, use `--locked-mode` instead of `--force-evaluate`.
 
-Retain the full per-case receipt and its source, toolchain, public-input,
-DLL/package/member and PDB/debug bindings. All six actual cases must pass; a
-process mock, missing call, failed cleanup or incomplete receipt is insufficient.
-The raw ZIP container may differ after repack, but every unchanged member's
-uncompressed bytes and the complete symbol package must match. Microsoft's
-[Strong Name tool reference](https://learn.microsoft.com/en-us/dotnet/framework/tools/sn-exe-strong-name-tool)
-documents `-R`, forced `-vf`, and the `-D` signature-only comparison.
-
-The offline tests in `tests/ci/test_plugin_signing_compatibility.py` qualify
-driver guards and orchestration only. Real compatibility, accepted hosted tool
-identity, production producer assurance, key custody, activation and release
-authorization remain separate. The production entrypoint cannot bootstrap this
-experiment because it already requires the completed compatibility receipt.
+A restore with a runtime identifier is not locked, because the committed file has
+no runtime sections. The single-file CLI publish does such a restore, so the
+`PPDS.Plugins.dll` inside the released CLI binaries and the extension's bundled CLI
+comes from an unlocked restore.
 
 ## Related
 
 - Release procedure: [docs/runbooks/release.md](runbooks/release.md)
 - Docs-site release: [docs/runbooks/docs-release.md](runbooks/docs-release.md)
-- Hook implementation: `.claude/hooks/snk-protect.py`
 - CI workflow: `.github/workflows/publish-nuget.yml`
 - Public artifact verifier: `scripts/ci/verify_public_release.py`
-- Hook tests: `tests/test_snk_protect.py`
 
 ## Distributed native runtime
 
@@ -561,14 +473,13 @@ PPDS 2.0 keeps the net8.0 and net9.0 assets; they are dropped in a later release
 [VERSIONING.md](VERSIONING.md#3-what-may-change-in-a-patch-a-minor-and-a-major):
 in a minor release only if the release before it announced the drop, otherwise in a major.
 
-Distribution builders pin SDK 10.0.115 in the existing feature band, and candidate
-validation requires runtime 10.0.15 or a later stable 10.0 patch. This addresses
-[CVE-2026-109475](https://github.com/dotnet/runtime/security/advisories/GHSA-3g4v-f5gv-c7xf),
-the Linux/macOS managed HttpListener denial of service. The
-[servicing release](https://github.com/dotnet/core/blob/main/release-notes/10.0/10.0.15/10.0.15.md)
-maps that SDK to runtime 10.0.15. Rebuild and verify the self-contained artifacts;
+Distribution builders pin SDK 10.0.116 in the existing feature band, and candidate
+validation requires runtime 10.0.16 or a later stable 10.0 patch. SDK 10.0.116 carries
+runtime 10.0.16, which fixes the denial-of-service advisories
+[CVE-2026-128145](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
+[CVE-2026-136570](https://github.com/advisories/GHSA-mr7c-36pq-2g89). Rebuild and verify the self-contained artifacts;
 updating a user's installed runtime does not update their bundled runtime.
-Earlier artifact results using 10.0.14 do not qualify the rebuilt candidates.
+Earlier artifact results using 10.0.15 or older do not qualify the rebuilt candidates.
 
 The Linux native ABI floor changes from glibc 2.23 to2.27. VS Code already requires
 2.28. An ABI-compatible system is not necessarily a supported distro. The current

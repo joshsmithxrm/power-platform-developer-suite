@@ -1,4 +1,5 @@
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Services.Environment;
 
 namespace PPDS.Cli.Services.WebApi;
 
@@ -17,4 +18,10 @@ public static class WebApiWriteGuard
     /// </summary>
     public static bool IsBlocked(ProtectionLevel level, bool isConfirmed)
         => (level == ProtectionLevel.Production || !Enum.IsDefined(level)) && !isConfirmed;
+
+    /// <summary>The refusal text.</summary>
+    /// <param name="environmentUrl">The environment the write would have reached.</param>
+    /// <param name="missingTypeNote">The result of <see cref="WriteProtectionResolver.ExplainMissingType"/>.</param>
+    internal static string DescribeBlocked(string environmentUrl, string missingTypeNote)
+        => $"Mutating request blocked on Production environment '{environmentUrl}'. Add --confirm to proceed.{missingTypeNote}";
 }

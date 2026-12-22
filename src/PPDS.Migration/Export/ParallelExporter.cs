@@ -4,7 +4,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.Versioning;
 using System.Security;
+using System.Security.AccessControl;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -423,8 +425,9 @@ namespace PPDS.Migration.Export
         /// </summary>
         /// <remarks>
         /// A symbolic link at the output path is followed: the temporary file is written beside the link's final
-        /// target and replaces that target, so the link stays. On Unix the temporary file gets the existing file's
-        /// mode before any data is written. On Windows <see cref="File.Replace(string, string, string)"/> carries
+        /// target and replaces that target, so the link stays. The temporary file gets the existing file's permissions
+        /// before any data is written: its mode on Unix, and its access rules on Windows. If those cannot be read or
+        /// applied, nothing is written. On Windows <see cref="File.Replace(string, string, string)"/> carries
         /// forward the existing DACL and folder inheritance can produce duplicate access rules. A new file is
         /// created as before, with the process's default permissions. Errors name the output path or its folder,
         /// never the temporary file.
@@ -460,9 +463,16 @@ namespace PPDS.Migration.Export
                     streamOptions.UnixCreateMode = targetMode.Value;
                 }
 
+                FileSecurity? targetSecurity = null;
+                if (OperatingSystem.IsWindows() && targetExists)
+                    targetSecurity = GetTemporaryFileSecurity(targetPath);
+
                 try
                 {
-                    using (new FileStream(tempPath, streamOptions))
+                    using (OperatingSystem.IsWindows() && targetSecurity != null
+                        ? new FileInfo(tempPath).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None,
+                            bufferSize: 4096, FileOptions.None, targetSecurity)
+                        : new FileStream(tempPath, streamOptions))
                     {
                     }
                 }
@@ -528,6 +538,33 @@ namespace PPDS.Migration.Export
                 : base(message, innerException)
             {
             }
+        }
+
+        /// <summary>
+        /// The access rules of the file at <paramref name="path"/>, without owner or audit details, for creating a
+        /// file that inherits nothing from its folder.
+        /// </summary>
+        /// <remarks>
+        /// Inherited rules are made explicit, in their original order: Windows may drop rules still marked as
+        /// inherited when a file is created, and SetAccessRuleProtection leaves that mark in place.
+        /// </remarks>
+        [SupportedOSPlatform("windows")]
+        private static FileSecurity GetTemporaryFileSecurity(string path)
+        {
+            var existing = new FileInfo(path).GetAccessControl(AccessControlSections.Access);
+            var descriptor = new RawSecurityDescriptor(existing.GetSecurityDescriptorBinaryForm(), 0);
+            if (descriptor.DiscretionaryAcl != null)
+            {
+                foreach (GenericAce rule in descriptor.DiscretionaryAcl)
+                    rule.AceFlags &= ~AceFlags.Inherited;
+            }
+            descriptor.SetFlags(descriptor.ControlFlags | ControlFlags.DiscretionaryAclProtected);
+
+            var binaryForm = new byte[descriptor.BinaryLength];
+            descriptor.GetBinaryForm(binaryForm, 0);
+            var security = new FileSecurity();
+            security.SetSecurityDescriptorBinaryForm(binaryForm, AccessControlSections.Access);
+            return security;
         }
 
         /// <summary>The final target of a symbolic link at <paramref name="path"/>, or the path itself.</summary>
@@ -615,7 +652,7 @@ namespace PPDS.Migration.Export
                             throw new InvalidOperationException("Bounded export requires a nonempty paging cookie before continuation; simple paging is not supported.");
                     }
 
-                    records.AddRange(response.Entities);
+                    records.AddRange(WithoutUnrequestedParties(response.Entities, entitySchema));
 
                     // Report progress at intervals
                     if (records.Count - lastReportedCount >= options.ProgressInterval || !response.MoreRecords)
@@ -800,7 +837,7 @@ namespace PPDS.Migration.Export
                     response = await client.RetrieveMultipleAsync(new FetchExpression(pagedFetchXml)).ConfigureAwait(false);
                 }
 
-                records.AddRange(response.Entities);
+                records.AddRange(WithoutUnrequestedParties(response.Entities, entitySchema));
 
                 if (!response.MoreRecords)
                 {
@@ -1234,6 +1271,21 @@ namespace PPDS.Migration.Export
             fetch.Element("entity")!.Add(SchemaFilter.Read(entitySchema));
 
             return fetch.ToString(SaveOptions.DisableFormatting);
+        }
+
+        /// <summary>
+        /// Asked for one party column of an activity, Dataverse returns all of them. Those the schema does not name
+        /// are not part of the export.
+        /// </summary>
+        private static IEnumerable<Entity> WithoutUnrequestedParties(IEnumerable<Entity> records, EntitySchema entitySchema)
+        {
+            var requested = entitySchema.Fields.Select(f => f.LogicalName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var record in records)
+            {
+                foreach (var name in record.Attributes.Where(a => a.Value is EntityCollection && !requested.Contains(a.Key)).Select(a => a.Key).ToList())
+                    record.Attributes.Remove(name);
+                yield return record;
+            }
         }
 
         internal const string NoConditionsSummary = "(filter — no conditions)";

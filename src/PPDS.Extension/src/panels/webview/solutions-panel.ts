@@ -5,7 +5,7 @@
 import { escapeHtml, escapeAttr, cssEscape, formatDateTime } from './shared/dom-utils.js';
 import type { SolutionsPanelWebviewToHost, SolutionsPanelHostToWebview, SolutionViewDto, ComponentGroupDto } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { FilterBar } from './shared/filter-bar.js';
 import { installErrorHandler } from './shared/error-handler.js';
 
@@ -19,8 +19,8 @@ const makerPortalBtn = document.getElementById('maker-portal-btn') as HTMLElemen
 const includeManagedCb = document.getElementById('include-managed-cb') as HTMLInputElement;
 const sortSelect = document.getElementById('sort-select') as HTMLSelectElement;
 
-/** All solutions as received from host (unfiltered). */
-let allSolutions: SolutionViewDto[] = [];
+/** All solutions as received from host (unfiltered); `null` until they have arrived. */
+let allSolutions: SolutionViewDto[] | null = null;
 /** Currently displayed solutions (after managed filter + sort). */
 let solutions: SolutionViewDto[] = [];
 /** Total count from the server (before any client-side filtering). */
@@ -96,6 +96,7 @@ function sortSolutions(sols: SolutionViewDto[]): SolutionViewDto[] {
 }
 
 function applyManagedFilterAndSort(): void {
+    if (!allSolutions) return;
     const includeManaged = includeManagedCb.checked;
     let filtered = allSolutions;
     if (!includeManaged) {
@@ -256,11 +257,19 @@ function updateStatusBar(sols: SolutionViewDto[]): void {
     }
 }
 
+// ── Environment change ──
+/** Drops everything the page holds of the previous environment. */
+function forgetEnvironment(): void {
+    allSolutions = null;
+    solutions = [];
+    serverTotalCount = 0;
+    expandedSolutions.clear();
+    expandedGroups.clear();
+    solutionsFilter.forget();
+}
+
 // ── Message handling ──
-window.addEventListener('message', (event: MessageEvent<SolutionsPanelHostToWebview>) => {
-    const msg = event.data;
-    // VS Code sends internal messages (e.g., vscodeScheduleAsyncWork) that lack 'command' — ignore them
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<SolutionsPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'updateEnvironment':
             updateEnvironmentDisplay(msg.profileName, msg.name);
@@ -297,6 +306,7 @@ window.addEventListener('message', (event: MessageEvent<SolutionsPanelHostToWebv
             renderComponents(msg.uniqueName, msg.groups);
             break;
         case 'loading':
+            if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading solutions...</div></div>';
             statusText.textContent = 'Loading...';
             break;
@@ -331,7 +341,7 @@ function renderSolutions(sols: SolutionViewDto[]): void {
 /** Renders the current `solutions` array into the DOM. */
 function renderSolutionsList(): void {
     if (solutions.length === 0) {
-        if (allSolutions.length > 0 && !includeManagedCb.checked) {
+        if (allSolutions?.length && !includeManagedCb.checked) {
             content.innerHTML = '<div class="empty-state">No unmanaged solutions found. Check "Include Managed" to see all.</div>';
         } else {
             content.innerHTML = '<div class="empty-state">No solutions found</div>';

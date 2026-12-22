@@ -33,11 +33,11 @@ public sealed class PluginTracesListTool : McpToolBase
     [McpServerTool(Name = "ppds_plugin_traces_list")]
     [Description("List plugin trace logs from Dataverse. Use this to find plugin execution logs, identify errors, and debug plugin behavior. Requires trace logging to be enabled in the environment.")]
     public async Task<PluginTracesListResult> ExecuteAsync(
-        [Description("Filter by entity logical name (e.g., 'account')")]
+        [Description("Filter by entity logical name, or a part of it (e.g., 'account' also lists 'accountleads')")]
         string? entity = null,
-        [Description("Filter by message name (e.g., 'Create', 'Update')")]
+        [Description("Filter by message name, or a part of it (e.g., 'Create', 'Update')")]
         string? message = null,
-        [Description("Filter by plugin type name")]
+        [Description("Filter by plugin type name, or a part of it")]
         string? typeName = null,
         [Description("Show only traces with exceptions")]
         bool errorsOnly = false,
@@ -83,13 +83,13 @@ public sealed class PluginTracesListTool : McpToolBase
         }
         catch (PpdsException ex)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not ArgumentException)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
     }
 }

@@ -22,7 +22,7 @@ public sealed class UseBulkOperationsAnalyzer : DiagnosticAnalyzer
         isEnabledByDefault: true,
         description: "Individual Create/Update/Delete calls inside loops should be replaced " +
                      "with CreateMultipleAsync/UpdateMultipleAsync/DeleteMultipleAsync from " +
-                     "IBulkOperationExecutor for 5x better performance. See Constitution D3.");
+                     "IBulkOperationExecutor for 5x better performance. See AGENTS.md.");
 
     private static readonly IReadOnlyDictionary<string, string> MethodToBulk =
         new Dictionary<string, string>

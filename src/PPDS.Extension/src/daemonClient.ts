@@ -32,7 +32,6 @@ import type {
     QueryHistoryListResponse,
     QueryHistoryDeleteResponse,
     QueryExportResponse,
-    QueryExplainResponse,
     ProfileCreateResponse,
     ProfileDeleteResponse,
     ProfileRenameResponse,
@@ -121,8 +120,16 @@ interface PluginsGetResponse {
     step?: PluginStepDetail;
     image?: PluginImageDetail;
 }
+interface PluginsMessagesResponse { messages: string[] }
+interface PluginsEntityAttributesResponse { attributes: { logicalName: string; displayName: string; attributeType: string }[] }
 interface PluginsToggleStepResponse { id: string; enabled: boolean }
 interface PluginsRegisterResponse { id: string }
+/** `unclassifiedTypeNames`: classes left out because their base class is in an assembly that is not in the file. */
+interface PluginsRegisterNewAssemblyResponse extends PluginsRegisterResponse { unclassifiedTypeNames: string[] }
+/** The name a new package would get, which cannot be changed later. `underOtherPublishers`: the same package, already registered under another prefix. */
+interface PluginsResolveNewPackageResponse { registeredName: string; underOtherPublishers: string[] }
+/** `readBackProblem`: why the package could not be read back, and so not counted. It was created all the same. */
+interface PluginsRegisterNewPackageResponse extends PluginsRegisterResponse { pluginTypeCount?: number | null; readBackProblem?: string | null }
 interface PluginsUpdateResponse { success: boolean }
 interface PluginsUnregisterResponse { entityName: string; entityType: string; totalDeleted: number }
 interface PluginsDownloadResponse { content: string; fileName: string }
@@ -256,7 +263,6 @@ const RPC_QUERY_VALIDATE = new RequestType<Record<string, unknown>, QueryValidat
 const RPC_QUERY_HISTORY_LIST = new RequestType<Record<string, unknown>, QueryHistoryListResponse, void>('query/history/list', ParameterStructures.byPosition);
 const RPC_QUERY_HISTORY_DELETE = new RequestType<Record<string, unknown>, QueryHistoryDeleteResponse, void>('query/history/delete', ParameterStructures.byPosition);
 const RPC_QUERY_EXPORT = new RequestType<Record<string, unknown>, QueryExportResponse, void>('query/export', ParameterStructures.byPosition);
-const RPC_QUERY_EXPLAIN = new RequestType<Record<string, unknown>, QueryExplainResponse, void>('query/explain', ParameterStructures.byPosition);
 
 /** File name of the ppds CLI binary on this platform. */
 const PPDS_BINARY_NAME = `ppds${process.platform === 'win32' ? '.exe' : ''}`;
@@ -905,13 +911,13 @@ export class DaemonClient implements vscode.Disposable {
     }
 
     /**
-     * Selects (activates) a Dataverse environment by URL or name.
+     * Selects (activates) a Dataverse environment by URL or name, for the given profile or the active one.
      */
-    async envSelect(environment: string): Promise<EnvSelectResponse> {
+    async envSelect(environment: string, profileName?: string): Promise<EnvSelectResponse> {
         await this.ensureConnected();
 
         this.log.info(`Calling env/select for "${environment}"...`);
-        const result = await this.connection!.sendRequest<EnvSelectResponse>('env/select', { environment });
+        const result = await this.connection!.sendRequest<EnvSelectResponse>('env/select', { environment, profileName });
         this.log.debug(`Selected environment: ${result.displayName} (${result.url})`);
 
         return result;
@@ -984,7 +990,7 @@ export class DaemonClient implements vscode.Disposable {
     // ── Query methods ───────────────────────────────────────────────────────
 
     /**
-     * Executes a SQL query against the active Dataverse environment.
+     * Runs one read-only SQL SELECT, which Dataverse executes itself.
      */
     async querySql(params: {
         sql: string;
@@ -992,12 +998,7 @@ export class DaemonClient implements vscode.Disposable {
         environmentUrl?: string;
         profileName?: string;
         top?: number;
-        page?: number;
-        pagingCookie?: string;
         count?: boolean;
-        showFetchXml?: boolean;
-        useTds?: boolean;
-        dmlSafety?: { isConfirmed?: boolean; isDryRun?: boolean; noLimit?: boolean; rowCap?: number };
     }, token?: CancellationToken): Promise<QueryResultResponse> {
         await this.ensureConnected();
 
@@ -1075,7 +1076,7 @@ export class DaemonClient implements vscode.Disposable {
         return result;
     }
 
-    // ── Query Export & Explain ──────────────────────────────────────────────
+    // ── Query Export ──────────────────────────────────────────────
 
     /**
      * Exports query results in the specified format (CSV, TSV, or JSON).
@@ -1094,19 +1095,6 @@ export class DaemonClient implements vscode.Disposable {
         this.log.info(`Calling query/export...`);
         const result = await this.connection!.sendRequest(RPC_QUERY_EXPORT, params);
         this.log.debug(`Exported ${result.rowCount} rows as ${result.format}`);
-        return result;
-    }
-
-    /**
-     * Returns the execution plan (FetchXML) for a SQL query.
-     * Since Dataverse SQL is transpiled to FetchXML, the transpiled FetchXML
-     * serves as the execution plan.
-     */
-    async queryExplain(params: { sql: string; environmentUrl?: string; profileName?: string; profileIdentity?: string }): Promise<QueryExplainResponse> {
-        await this.ensureConnected();
-        this.log.debug('Calling query/explain...');
-        const result = await this.connection!.sendRequest(RPC_QUERY_EXPLAIN, params);
-        this.log.debug(`Got explain plan (${result.format})`);
         return result;
     }
 
@@ -1711,6 +1699,24 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsGetResponse>('plugins/get', params);
     }
 
+    async pluginsMessages(environmentUrl?: string, profileName?: string): Promise<PluginsMessagesResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = {};
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info('Calling plugins/messages...');
+        return await this.connection!.sendRequest<PluginsMessagesResponse>('plugins/messages', params);
+    }
+
+    async pluginsEntityAttributes(entityLogicalName: string, environmentUrl?: string, profileName?: string): Promise<PluginsEntityAttributesResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = { entityLogicalName };
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info(`Calling plugins/entityAttributes for ${entityLogicalName}...`);
+        return await this.connection!.sendRequest<PluginsEntityAttributesResponse>('plugins/entityAttributes', params);
+    }
+
     async pluginsToggleStep(id: string, enabled: boolean, environmentUrl?: string, profileName?: string): Promise<PluginsToggleStepResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { id, enabled };
@@ -1728,6 +1734,36 @@ export class DaemonClient implements vscode.Disposable {
         if (profileName !== undefined) params.profileName = profileName;
         this.log.info('Calling plugins/registerAssembly...');
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerAssembly', params);
+    }
+
+    /** Registers an assembly for the first time, with its plug-in classes. A name that is taken is refused. */
+    async pluginsRegisterNewAssembly(content: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterNewAssemblyResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = { content };
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info('Calling plugins/registerNewAssembly...');
+        return await this.connection!.sendRequest<PluginsRegisterNewAssemblyResponse>('plugins/registerNewAssembly', params);
+    }
+
+    /** Works out the name a package would be registered with for the first time. Writes nothing; one that is registered is refused. */
+    async pluginsResolveNewPackage(content: string, solutionName: string, environmentUrl?: string, profileName?: string): Promise<PluginsResolveNewPackageResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = { content, solutionName };
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info('Calling plugins/resolveNewPackage...');
+        return await this.connection!.sendRequest<PluginsResolveNewPackageResponse>('plugins/resolveNewPackage', params);
+    }
+
+    /** Registers a package for the first time, under the name `pluginsResolveNewPackage` gave. One that is registered is refused. */
+    async pluginsRegisterNewPackage(content: string, solutionName: string, registeredName: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterNewPackageResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = { content, solutionName, registeredName };
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info('Calling plugins/registerNewPackage...');
+        return await this.connection!.sendRequest<PluginsRegisterNewPackageResponse>('plugins/registerNewPackage', params);
     }
 
     async pluginsRegisterPackage(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {

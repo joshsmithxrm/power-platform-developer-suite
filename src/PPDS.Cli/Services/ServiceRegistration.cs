@@ -12,7 +12,6 @@ using PPDS.Cli.Services.Data;
 using PPDS.Cli.Services.DeploymentSettings;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.EnvironmentVariables;
-using PPDS.Cli.Services.Export;
 using PPDS.Cli.Services.Flows;
 using PPDS.Cli.Services.History;
 using PPDS.Cli.Services.ImportJobs;
@@ -67,33 +66,14 @@ public static class ServiceRegistration
             var connection = sp.GetService<ResolvedConnectionInfo>();
             return connection is null
                 ? new EnvironmentConfirmationContext("", "", "")
-                : EnvironmentConfirmationContext.FromProfile(connection.Profile, connection.EnvironmentUrl);
+                : connection.CreateConfirmationContext();
         });
         services.TryAddSingleton<IEnvironmentConfirmationService, EnvironmentConfirmationService>();
 
         // Profile management services
         services.AddTransient<IProfileService, ProfileService>();
-        services.AddTransient<IEnvironmentService, EnvironmentService>();
 
-        // Query services — factory delegate provides pool capacity for aggregate partitioning
-        services.AddTransient<ISqlQueryService>(sp =>
-        {
-            var queryExecutor = sp.GetRequiredService<IQueryExecutor>();
-            var tdsExecutor = sp.GetService<ITdsQueryExecutor>();
-            var bulkExecutor = sp.GetService<IBulkOperationExecutor>();
-            var metadataExecutor = sp.GetService<IMetadataQueryExecutor>();
-            var metadataProvider = sp.GetService<ICachedMetadataProvider>();
-            var pool = sp.GetRequiredService<IDataverseConnectionPool>();
-            var guard = sp.GetRequiredService<IShakedownGuard>();
-            return new SqlQueryService(
-                queryExecutor,
-                guard,
-                tdsExecutor,
-                bulkExecutor,
-                metadataExecutor,
-                pool.GetTotalRecommendedParallelism(),
-                metadataProvider);
-        });
+        services.AddTransient<ISqlQueryService, SqlQueryService>();
 
         // TDS Endpoint executor — per-environment, uses same auth pattern as IConnectionService
         services.AddTransient<ITdsQueryExecutor>(sp =>
@@ -103,13 +83,11 @@ public static class ServiceRegistration
                 connectionInfo.Profile,
                 connectionInfo.EnvironmentUrl,
                 sp.GetRequiredService<ISecureCredentialStore>(),
-                sp.GetService<ILogger<TdsQueryExecutor>>());
+                sp.GetService<ILogger<TdsQueryExecutor>>(),
+                connectionInfo.ClientSecret);
         });
 
         services.AddSingleton<IQueryHistoryService, QueryHistoryService>();
-
-        // Export services
-        services.AddTransient<IExportService, ExportService>();
 
         // Schema comparison — pure, stateless service (no Dataverse dependencies).
         services.AddSingleton<ISchemaComparisonService, SchemaComparisonService>();
@@ -151,13 +129,6 @@ public static class ServiceRegistration
             return new DataProviderService(pool, guard, logger);
         });
 
-        // SQL language service - uses ICachedMetadataProvider when available
-        services.AddTransient<ISqlLanguageService>(sp =>
-        {
-            var metadataProvider = sp.GetService<ICachedMetadataProvider>();
-            return new SqlLanguageService(metadataProvider);
-        });
-
         // Environment configuration
         // A host that must never lower protection (the MCP server) registers ProtectionLoweringPolicy.Refuse.
         services.AddSingleton<IEnvironmentConfigService>(sp =>
@@ -184,29 +155,11 @@ public static class ServiceRegistration
 
             // Create token provider from profile
             var profile = connectionInfo.Profile;
-            IPowerPlatformTokenProvider tokenProvider;
-
-            if (profile.AuthMethod == AuthMethod.ClientSecret)
-            {
-                if (string.IsNullOrEmpty(profile.ApplicationId))
-                {
-                    throw new AuthenticationException(
-                        $"Profile '{profile.DisplayIdentifier}' is configured for ClientSecret auth but has no ApplicationId.",
-                        "Auth.InvalidCredentials");
-                }
-
-                // DI factory delegates are synchronous; GetAsync is safe here because
-                // credential store uses file I/O, not network calls that would benefit from async.
+            // DI factory delegates are synchronous; this reads the local credential store, not the network.
 #pragma warning disable PPDS012 // Sync-over-async: DI factory cannot be async
-                var storedCredential = credentialStore.GetAsync(profile.ApplicationId).GetAwaiter().GetResult();
+            IPowerPlatformTokenProvider tokenProvider =
+                PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore, connectionInfo.ClientSecret).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
-                tokenProvider = PowerPlatformTokenProvider.FromProfileWithSecret(profile, storedCredential?.ClientSecret ?? "");
-            }
-            else
-            {
-                // User-delegated auth
-                tokenProvider = PowerPlatformTokenProvider.FromProfile(profile);
-            }
 
             return new ConnectionService(
                 tokenProvider,
@@ -224,25 +177,13 @@ public static class ServiceRegistration
             var logger = sp.GetRequiredService<ILogger<RawWebApiService>>();
             var profile = connectionInfo.Profile;
 
-            IPowerPlatformTokenProvider tokenProvider;
-            if (profile.AuthMethod == AuthMethod.ClientSecret)
-            {
-                if (string.IsNullOrEmpty(profile.ApplicationId))
-                    throw new AuthenticationException(
-                        $"Profile '{profile.DisplayIdentifier}' is configured for ClientSecret auth but has no ApplicationId.",
-                        "Auth.InvalidCredentials");
-
+            // DI factory delegates are synchronous; this reads the local credential store, not the network.
 #pragma warning disable PPDS012 // Sync-over-async: DI factory cannot be async
-                var storedCredential = credentialStore.GetAsync(profile.ApplicationId).GetAwaiter().GetResult();
+            IPowerPlatformTokenProvider tokenProvider =
+                PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore, connectionInfo.ClientSecret).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
-                tokenProvider = PowerPlatformTokenProvider.FromProfileWithSecret(profile, storedCredential?.ClientSecret ?? "");
-            }
-            else
-            {
-                tokenProvider = PowerPlatformTokenProvider.FromProfile(profile);
-            }
 
-            return new RawWebApiService(tokenProvider, new HttpClient(), logger);
+            return new RawWebApiService(sp.GetRequiredService<IShakedownGuard>(), tokenProvider, new HttpClient(), logger);
         });
 
         // Update check service — singleton, manages its own cache file
@@ -293,7 +234,8 @@ public static class ServiceRegistration
             sp.GetRequiredService<ILogger<SolutionService>>(),
             sp.GetRequiredService<IMetadataQueryService>(),
             sp.GetRequiredService<IComponentNameResolver>(),
-            sp.GetRequiredService<ICachedMetadataProvider>()));
+            sp.GetRequiredService<ICachedMetadataProvider>(),
+            sp.GetRequiredService<IEnvironmentConfirmationService>()));
 
         // One base-language provider per service provider, i.e. per environment's connection pool: the language is read
         // once (organization.languagecode) and shared by every authoring service resolved for that environment.
@@ -327,6 +269,7 @@ public static class ServiceRegistration
         services.AddSingleton<SitemapXmlValidator>(sp =>
             new SitemapXmlValidator(sp.GetRequiredService<SitemapSchemaResources>()));
         services.AddTransient<IModelDrivenAppService>(sp => new ModelDrivenAppService(
+            sp.GetRequiredService<IShakedownGuard>(),
             sp.GetRequiredService<IDataverseConnectionPool>(),
             sp.GetRequiredService<ICachedMetadataProvider>(),
             sp.GetRequiredService<SitemapXmlValidator>(),

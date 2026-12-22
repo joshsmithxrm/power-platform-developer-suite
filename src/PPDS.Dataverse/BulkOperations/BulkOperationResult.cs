@@ -20,8 +20,9 @@ namespace PPDS.Dataverse.BulkOperations
         public int FailureCount { get; init; }
 
         /// <summary>
-        /// Gets the number of records known not to have run, including the tail of a standard
-        /// delete batch stopped at the first fault. Dispatched writes without confirmation
+        /// Gets the number of records known not to have run: the tail of a standard delete batch stopped at the first
+        /// fault, and, with <see cref="BulkOperationOptions.ContinueOnError"/> off, the batches not sent after a failed one.
+        /// A request that timed out is not counted here, because Dataverse may have applied it. Dispatched writes without confirmation
         /// are included in <see cref="FailureCount"/> and marked <see cref="BulkOperationError.IsUnconfirmed"/>.
         /// </summary>
         public int NotAttemptedCount { get; init; }

@@ -5,9 +5,11 @@
 import { escapeHtml, escapeAttr, sanitizeValue } from './shared/dom-utils.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './shared/message-types.js';
 import type { QueryResultResponse, QueryColumnInfo } from '../../types.js';
+import { applyQueryModifiers } from './shared/query-modifiers.js';
+import { hasNextPage, rowCountText, type PagingState, type SentTopN } from './shared/result-status.js';
 import { assertNever } from './shared/assert-never.js';
 import { escapeCancels, setCancelling as setCancelControl } from './shared/cancel-control.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { FilterBar } from './shared/filter-bar.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { getSelectionRect as computeSelectionRect, isSingleCell as checkSingleCell } from './shared/selection-utils.js';
@@ -103,8 +105,6 @@ const filterBar = document.getElementById('filter-bar') as HTMLElement;
 const filterInput = document.getElementById('filter-input') as HTMLInputElement;
 const filterCount = document.getElementById('filter-count') as HTMLElement;
 const transpileWarningBanner = document.getElementById('transpile-warning-banner') as HTMLElement;
-const dataSourceBanner = document.getElementById('data-source-banner') as HTMLElement;
-const dmlFailureBanner = document.getElementById('dml-failure-banner') as HTMLElement;
 const resultsWrapper = document.getElementById('results-wrapper') as HTMLElement;
 const loadMoreBar = document.getElementById('load-more-bar') as HTMLElement;
 const loadMoreBtn = document.getElementById('load-more-btn') as HTMLElement;
@@ -116,12 +116,14 @@ let allRows: Record<string, unknown>[] = [];
 let columns: QueryColumnInfo[] = [];
 let pagingCookie: string | null = null;
 let currentPage = 1;
-let moreRecords = false;
+let paging: PagingState = {};
+let nextPage = false;
 let sortColumn = -1;
 let sortAsc = true;
-let useTds = false;
 let isExecuting = false;
 let topN: number | null = null;
+/** The Top N that the result on screen was sent with. */
+let sentTopN: SentTopN | undefined;
 let useDistinct = false;
 
 // ── Record URL state ──
@@ -271,31 +273,16 @@ function updateSelectionVisuals(): void {
     updateCopyHint();
 }
 
-// ── Top N / DISTINCT query modifier ──
-function applyQueryModifiers(sql: string): string {
-    if (!sql || currentLanguage === 'xml') return sql;
-    let modified = sql;
-    // Strip any existing modifier injected by this function (idempotent re-run)
-    modified = modified.replace(/^SELECT\s+DISTINCT\s+TOP\s+\d+\s+/i, 'SELECT ');
-    modified = modified.replace(/^SELECT\s+DISTINCT\s+/i, 'SELECT ');
-    modified = modified.replace(/^SELECT\s+TOP\s+\d+\s+/i, 'SELECT ');
-
-    const hasDistinct = useDistinct;
-    const hasTopN = topN !== null && topN > 0;
-
-    if (!hasDistinct && !hasTopN) return modified;
-
-    // Rebuild SELECT prefix
-    let prefix = 'SELECT ';
-    if (hasDistinct && hasTopN) {
-        prefix += 'DISTINCT TOP ' + topN + ' ';
-    } else if (hasDistinct) {
-        prefix += 'DISTINCT ';
-    } else {
-        prefix += 'TOP ' + topN + ' ';
+/** Runs the editor's text; Top N and DISTINCT apply to SQL only, and the reason shows when they cannot. */
+function runEditorText(): void {
+    const text = editor ? editor.getValue().trim() : '';
+    if (!text) return;
+    const query = currentLanguage === 'xml' ? { sql: text } : applyQueryModifiers(text, { topN, distinct: useDistinct });
+    if ('problem' in query) {
+        showError(query.problem);
+        return;
     }
-
-    return modified.replace(/^SELECT\s+/i, prefix);
+    vscode.postMessage({ command: 'executeQuery', sql: query.sql, language: currentLanguage, topN });
 }
 
 // ── Language auto-detection ──
@@ -347,7 +334,7 @@ if (editor) editor.onDidChangeModelContent(() => {
     }
 });
 
-// Language toggle pill — triggers conversion
+// Language toggle pill: converts FetchXML to SQL; the host says why SQL is not converted
 langToggle.addEventListener('click', (e) => {
     const target = e.target;
     if (!(target instanceof Element)) return;
@@ -365,7 +352,6 @@ langToggle.addEventListener('click', (e) => {
     vscode.postMessage({
         command: 'convertQuery',
         sql: content,
-        fromLanguage: currentLanguage,
         toLanguage: targetLang,
     });
 });
@@ -425,10 +411,7 @@ if (editor) editor.addAction({
     id: 'ppds.executeQuery',
     label: 'Execute Query',
     keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
-    run: () => {
-        const sql = editor.getValue().trim();
-        if (sql) vscode.postMessage({ command: 'executeQuery', sql: applyQueryModifiers(sql), useTds, language: currentLanguage });
-    },
+    run: runEditorText,
 });
 
 // ── Completion provider bridge ──
@@ -494,10 +477,7 @@ if (typeof monaco !== 'undefined') {
 }
 
 // ── Button handlers ──
-executeBtn.addEventListener('click', () => {
-    const sql = editor ? editor.getValue().trim() : '';
-    if (sql) vscode.postMessage({ command: 'executeQuery', sql: applyQueryModifiers(sql), useTds, language: currentLanguage });
-});
+executeBtn.addEventListener('click', runEditorText);
 historyBtn.addEventListener('click', () => {
     vscode.postMessage({ command: 'showHistory' });
 });
@@ -511,7 +491,8 @@ clearBtn.addEventListener('click', () => {
     displayedRows = [];
     pagingCookie = null;
     currentPage = 1;
-    moreRecords = false;
+    paging = {};
+    nextPage = false;
     sortColumn = -1;
     lastEntityName = null;
     lastIsAggregate = false;
@@ -521,8 +502,6 @@ clearBtn.addEventListener('click', () => {
     loadMoreBar.style.display = 'none';
     filterBar.classList.remove('visible');
     transpileWarningBanner.style.display = 'none';
-    dataSourceBanner.style.display = 'none';
-    showDmlFailure(undefined);
     statusText.textContent = 'Ready';
     rowCountEl.textContent = '';
     executionTimeEl.textContent = '';
@@ -592,13 +571,6 @@ moreBtn.addEventListener('click', (e) => {
     showDropdown(moreBtn, [
         { label: 'Load Query\u2026', action: 'loadQuery' },
         { label: 'Open in Notebook', action: 'openInNotebook' },
-        // Dataverse runs a TDS query itself, so there is no plan to show.
-        ...(useTds ? [] : [
-            { label: '', action: 'separator' },
-            { label: 'Explain Query', action: 'explain' },
-        ]),
-        { label: '', action: 'separator' },
-        { label: 'TDS Read Replica', action: 'toggleTds', checked: useTds },
         { label: '', action: 'separator' },
         { label: 'DISTINCT', action: 'toggleDistinct', checked: useDistinct },
         { label: topN !== null ? 'Top N: ' + topN + '\u2026' : 'Top N\u2026', action: 'setTopN', checked: topN !== null },
@@ -630,29 +602,13 @@ document.addEventListener('click', (e) => {
         case 'openInNotebook':
             if (sql) vscode.postMessage({ command: 'openInNotebook', sql });
             break;
-        case 'explain':
-            if (sql) vscode.postMessage({ command: 'explainQuery', sql });
-            break;
-        case 'toggleTds':
-            useTds = !useTds;
-            break;
         case 'toggleDistinct':
             useDistinct = !useDistinct;
             break;
-        case 'setTopN': {
-            const input = prompt(topN !== null ? 'Top N rows (leave blank to clear):' : 'Top N rows:', topN !== null ? String(topN) : '');
-            if (input === null) break; // cancelled
-            const trimmed = input.trim();
-            if (trimmed === '') {
-                topN = null;
-            } else {
-                const parsed = parseInt(trimmed, 10);
-                if (!isNaN(parsed) && parsed > 0) {
-                    topN = parsed;
-                }
-            }
+        case 'setTopN':
+            // VS Code blocks prompt() in a webview, so the extension asks.
+            vscode.postMessage({ command: 'requestTopN', current: topN });
             break;
-        }
     }
 });
 
@@ -670,7 +626,7 @@ function updateEnvironmentDisplay(profileName: string | undefined, name: string 
 }
 
 loadMoreBtn.addEventListener('click', () => {
-    if (pagingCookie) {
+    if (nextPage) {
         vscode.postMessage({ command: 'loadMore', pagingCookie, page: currentPage + 1 });
     }
 });
@@ -808,14 +764,6 @@ document.addEventListener('keydown', (e) => {
         return;
     }
 
-    // Ctrl+Shift+F: FetchXML preview
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'F') {
-        e.preventDefault();
-        const sql = editor ? editor.getValue().trim() : '';
-        if (sql) vscode.postMessage({ command: 'showFetchXml', sql });
-        return;
-    }
-
     // Ctrl+E: Export
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 'e') {
         e.preventDefault();
@@ -852,15 +800,12 @@ function hideFilter(): void {
 }
 
 // ── Message handling ──
-window.addEventListener('message', (event: MessageEvent<QueryPanelHostToWebview>) => {
-    const msg = event.data;
-    // VS Code sends internal messages (e.g., vscodeScheduleAsyncWork) that lack 'command' — ignore them
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<QueryPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'queryResult':
             if (editor) monaco.editor.setModelMarkers(editor.getModel()!, 'ppds', []);
+            sentTopN = msg.sentTopN;
             handleQueryResult(msg.data);
-            showDmlFailure(msg.dmlFailure);
             break;
         case 'appendResults':
             handleAppendResults(msg.data);
@@ -869,6 +814,7 @@ window.addEventListener('message', (event: MessageEvent<QueryPanelHostToWebview>
             handleResultsCleared(msg.message);
             break;
         case 'loadMoreCancelled':
+            if (msg.atLimit) nextPage = false;
             handleLoadMoreCancelled(msg.message);
             break;
         case 'queryError':
@@ -883,7 +829,6 @@ window.addEventListener('message', (event: MessageEvent<QueryPanelHostToWebview>
             resultsWrapper.innerHTML = '<div class="empty-state"><div class="spinner" style="width:24px;height:24px;margin:0 auto 12px;"></div><div>Executing query...</div></div>';
             statusText.innerHTML = '<span class="spinner"></span> Executing...';
             loadMoreBar.style.display = 'none';
-            dmlFailureBanner.style.display = 'none';
             rowCountEl.textContent = '';
             executionTimeEl.textContent = '';
             break;
@@ -915,14 +860,16 @@ window.addEventListener('message', (event: MessageEvent<QueryPanelHostToWebview>
                 editor.trigger('clipboard', 'type', { text: msg.text });
             }
             break;
+        case 'topNEntered':
+            topN = msg.topN;
+            break;
         case 'queryCancelled':
             isExecuting = false;
             setCancelling(false);
             cancelBtn.style.display = 'none';
             executeBtn.style.display = '';
-            showDmlFailure(undefined);
             statusText.textContent = 'Query cancelled';
-            resultsWrapper.innerHTML = '<div class="empty-state">' + escapeHtml(msg.message ?? 'Query cancelled') + '</div>';
+            resultsWrapper.innerHTML = '<div class="empty-state">Query cancelled</div>';
             break;
         case 'queryCancelling':
             // Still executing: the final text comes with the daemon's answer.
@@ -988,9 +935,9 @@ function resetExecuteBtn(): void {
     executeBtn.style.display = '';
 }
 
-/** Offers Load More only where a next page can be asked for: the Dataverse SQL (TDS) endpoint has none. */
-function showLoadMore(data: QueryResultResponse): void {
-    loadMoreBar.style.display = moreRecords && data.queryMode !== 'tds' ? '' : 'none';
+/** Offers Load More only where a next page can be asked for: SQL has no result pages. */
+function showLoadMore(): void {
+    loadMoreBar.style.display = nextPage ? '' : 'none';
 }
 
 function handleQueryResult(data: QueryResultResponse): void {
@@ -999,13 +946,14 @@ function handleQueryResult(data: QueryResultResponse): void {
     allRows = data.records || [];
     pagingCookie = data.pagingCookie || null;
     currentPage = 1;
-    moreRecords = data.moreRecords || false;
+    paging = data;
+    nextPage = hasNextPage(data);
     sortColumn = -1;
     lastEntityName = data.entityName || null;
     lastIsAggregate = data.isAggregate || false;
     resultsFilter.setItems(allRows);
     updateStatus(data);
-    showLoadMore(data);
+    showLoadMore();
     filterBar.classList.add('visible');
 
     if (data.warnings && data.warnings.length > 0) {
@@ -1024,17 +972,6 @@ function handleQueryResult(data: QueryResultResponse): void {
     } else {
         transpileWarningBanner.style.display = 'none';
     }
-
-    if (data.dataSources && data.dataSources.length > 1) {
-        const parts = data.dataSources.map(ds => {
-            const tag = ds.isRemote ? 'remote' : 'local';
-            return `<span class="data-source-label">${escapeHtml(ds.label)}</span> <span class="data-source-tag">(${tag})</span>`;
-        });
-        dataSourceBanner.innerHTML = 'Data from: ' + parts.join(' &middot; ');
-        dataSourceBanner.style.display = '';
-    } else {
-        dataSourceBanner.style.display = 'none';
-    }
 }
 
 function handleAppendResults(data: QueryResultResponse): void {
@@ -1043,10 +980,11 @@ function handleAppendResults(data: QueryResultResponse): void {
     allRows = allRows.concat(newRecords);
     pagingCookie = data.pagingCookie || null;
     currentPage++;
-    moreRecords = data.moreRecords || false;
+    paging = data;
+    nextPage = hasNextPage(data);
     resultsFilter.setItems(allRows);
     updateStatus(data);
-    showLoadMore(data);
+    showLoadMore();
 }
 
 /**
@@ -1060,7 +998,8 @@ function handleResultsCleared(message: string): void {
     displayedRows = [];
     pagingCookie = null;
     currentPage = 1;
-    moreRecords = false;
+    paging = {};
+    nextPage = false;
     sortColumn = -1;
     lastEntityName = null;
     lastIsAggregate = false;
@@ -1072,25 +1011,23 @@ function handleResultsCleared(message: string): void {
     loadMoreBar.style.display = 'none';
     filterBar.classList.remove('visible');
     transpileWarningBanner.style.display = 'none';
-    dataSourceBanner.style.display = 'none';
     if (executingView !== undefined) {
         resultsWrapper.innerHTML = executingView;
         return;
     }
-    showDmlFailure(undefined);
     resultsWrapper.innerHTML = '<div class="empty-state">' + escapeHtml(message) + '</div>';
     statusText.textContent = 'Ready';
     rowCountEl.textContent = '';
     executionTimeEl.textContent = '';
 }
 
-/** Cancel stopped a Load More page request: show the rows already loaded again and offer Load More. */
+/** Load More ended without a page, by Cancel or at the row limit: show the rows already loaded again. */
 function handleLoadMoreCancelled(message: string): void {
     resetExecuteBtn();
     resultsFilter.setItems(allRows);
-    loadMoreBar.style.display = moreRecords && pagingCookie ? '' : 'none';
+    loadMoreBar.style.display = nextPage ? '' : 'none';
     statusText.textContent = message;
-    rowCountEl.textContent = allRows.length + ' row' + (allRows.length !== 1 ? 's' : '') + (moreRecords ? ' (more available)' : '');
+    rowCountEl.textContent = rowCountText(allRows.length, paging, sentTopN);
 }
 
 function setDiagnosticMarkers(diagnostics: Array<{ start: number; length: number; severity: string; message: string }>): void {
@@ -1115,21 +1052,8 @@ function setDiagnosticMarkers(diagnostics: Array<{ start: number; length: number
     monaco.editor.setModelMarkers(model, 'ppds', markers);
 }
 
-/** Failed DML rows are an error, not a normal result: show counts and reason above the summary row. */
-function showDmlFailure(message: string | undefined): void {
-    if (!message) {
-        dmlFailureBanner.style.display = 'none';
-        dmlFailureBanner.textContent = '';
-        return;
-    }
-    dmlFailureBanner.textContent = message;
-    dmlFailureBanner.style.display = '';
-    statusText.textContent = 'DML failed';
-}
-
 function showError(error: string): void {
     resetExecuteBtn();
-    showDmlFailure(undefined);
     resultsWrapper.innerHTML = '<div class="error-state">' + escapeHtml(error) + '</div>';
     statusText.textContent = 'Error';
     loadMoreBar.style.display = 'none';
@@ -1137,7 +1061,7 @@ function showError(error: string): void {
 
 function updateStatus(data: QueryResultResponse): void {
     statusText.textContent = 'Ready';
-    rowCountEl.textContent = allRows.length + ' row' + (allRows.length !== 1 ? 's' : '') + (moreRecords ? ' (more available)' : '');
+    rowCountEl.textContent = rowCountText(allRows.length, paging, sentTopN);
     const timeText = data.executionTimeMs ? 'in ' + data.executionTimeMs + 'ms' : '';
     const modeText = data.queryMode === 'tds' ? ' via TDS' : data.queryMode === 'dataverse' ? ' via Dataverse' : '';
     executionTimeEl.textContent = timeText + modeText;

@@ -119,21 +119,28 @@ public class PluginTraceServiceTests : FakeXrmEasyTestsBase
         result.Items[0].TypeName.Should().Contain("Account");
     }
 
-    [Fact]
-    public async Task ListAsync_WithHasExceptionFilter_ReturnsOnlyErrors()
+    // #2364: Dataverse stores an empty string, not null, for a successful run.
+    [Theory]
+    [InlineData(true, "MyPlugin.Failed")]
+    [InlineData(false, "MyPlugin.Succeeded", "MyPlugin.NoValue")]
+    public async Task HasExceptionFilter_ListsAndCountsOnlyThoseTraces(bool hasException, params string[] expected)
     {
         // Arrange
         InitializeWith(
-            CreatePluginTrace("MyPlugin.AccountPlugin", "Create", "account", exceptionDetails: "Error occurred"),
-            CreatePluginTrace("MyPlugin.ContactPlugin", "Update", "contact", exceptionDetails: null)
+            CreatePluginTrace("MyPlugin.Failed", "Create", "account", exceptionDetails: "Error occurred"),
+            CreatePluginTrace("MyPlugin.Succeeded", "Update", "contact", exceptionDetails: ""),
+            CreatePluginTrace("MyPlugin.NoValue", "Update", "contact", exceptionDetails: null)
         );
+        var filter = new PluginTraceFilter { HasException = hasException };
 
         // Act
-        var result = await _service.ListAsync(new PluginTraceFilter { HasException = true });
+        var result = await _service.ListAsync(filter);
+        var count = await _service.CountAsync(filter);
 
         // Assert
-        result.Items.Should().ContainSingle();
-        result.Items[0].HasException.Should().BeTrue();
+        result.Items.Select(t => t.TypeName).Should().BeEquivalentTo(expected);
+        result.Items.Should().OnlyContain(t => t.HasException == hasException);
+        count.Should().Be(expected.Length);
     }
 
     [Fact]
@@ -196,17 +203,16 @@ public class PluginTraceServiceTests : FakeXrmEasyTestsBase
     }
 
     [Fact]
-    public async Task GetAsync_WithInvalidId_Throws()
+    public async Task GetAsync_WithUnknownId_ReturnsNull()
     {
         // Arrange
         InitializeWith(CreatePluginTrace("MyPlugin.AccountPlugin", "Create", "account"));
 
-        // Act & Assert
-        // FakeXrmEasy throws an exception when retrieving non-existent entities.
-        // The actual service catches "does not exist" exceptions and returns null,
-        // but in this FakeXrmEasy-based integration test we assert the thrown exception behavior.
-        var act = () => _service.GetAsync(Guid.NewGuid());
-        await act.Should().ThrowAsync<Exception>();
+        // Act: FakeXrmEasy answers a retrieve of an unknown id with Dataverse's fault code.
+        var result = await _service.GetAsync(Guid.NewGuid());
+
+        // Assert
+        result.Should().BeNull();
     }
 
     #endregion
@@ -281,15 +287,14 @@ public class PluginTraceServiceTests : FakeXrmEasyTestsBase
     }
 
     [Fact]
-    public async Task DeleteAsync_WithInvalidId_Throws()
+    public async Task DeleteAsync_WithUnknownIdButNoFaultCode_Throws()
     {
         // Arrange
         InitializeWith(CreatePluginTrace("MyPlugin.AccountPlugin", "Create", "account"));
 
         // Act & Assert
-        // FakeXrmEasy throws an exception when deleting non-existent entities.
-        // The actual service catches "does not exist" exceptions and returns false,
-        // but in this FakeXrmEasy-based integration test we assert the thrown exception behavior.
+        // Dataverse answers a delete of an unknown id with a fault code, and the service then returns false.
+        // FakeXrmEasy answers with the same words but no code, and words alone must not count as "missing".
         var act = () => _service.DeleteAsync(Guid.NewGuid());
         await act.Should().ThrowAsync<Exception>();
     }

@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -171,54 +171,6 @@ public partial class RpcMethodHandler
         return value;
     }
 
-    /// <summary>
-    /// Injects a top="N" attribute into generated FetchXML.
-    /// Uses string manipulation (not XML parsing) because the FetchXML
-    /// comes from our generator and always has a predictable format.
-    /// </summary>
-    private static string InjectTopAttribute(string fetchXml, int top)
-    {
-        var fetchIndex = fetchXml.IndexOf("<fetch", StringComparison.OrdinalIgnoreCase);
-        if (fetchIndex < 0) return fetchXml;
-
-        var endOfFetch = fetchXml.IndexOf('>', fetchIndex);
-        if (endOfFetch < 0) return fetchXml;
-
-        var fetchElement = fetchXml.Substring(fetchIndex, endOfFetch - fetchIndex);
-
-        if (fetchElement.Contains("top=", StringComparison.OrdinalIgnoreCase))
-        {
-            return fetchXml; // Already has top, don't override
-        }
-
-        var insertPoint = fetchIndex + "<fetch".Length;
-        return fetchXml.Substring(0, insertPoint) + $" top=\"{top}\"" + fetchXml.Substring(insertPoint);
-    }
-
-    internal static QueryResultResponse MapToResponse(SqlQueryResult result)
-    {
-        var response = MapToResponse(result.Result, result.TranspiledFetchXml);
-        var safety = result.DmlSafetyResult;
-        response.QueryMode = result.ExecutionMode switch
-        {
-            QueryExecutionMode.Dataverse => "dataverse",
-            QueryExecutionMode.Tds => "tds",
-            _ => null
-        };
-
-        if (safety?.IsDryRun == true)
-        {
-            response.DryRun = true;
-            response.Plan = result.DryRunPlan == null
-                ? null
-                : QueryPlanDescriptionDto.FromDescription(result.DryRunPlan);
-            response.RowCap = safety.RowCap;
-            response.RequiresConfirmationForExecution = safety.RequiresConfirmation;
-        }
-
-        return response;
-    }
-
     private static QueryResultResponse MapToResponse(QueryResult result, string? fetchXml)
     {
         return new QueryResultResponse
@@ -316,7 +268,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Converts 1-based line/column to a 0-based character offset in the SQL text.
-    /// Mirrors <see cref="PPDS.Query.Intellisense.SqlValidator.CalculateOffset"/>.
+    /// Mirrors <see cref="PPDS.Cli.Services.Query.Intellisense.SqlValidator.CalculateOffset"/>.
     /// </summary>
     private static int CalculateOffset(string sql, int line, int column)
     {

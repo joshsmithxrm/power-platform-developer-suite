@@ -126,6 +126,8 @@ export type PluginWrite =
     | { command: 'updateStep'; id: string; currentName: string; changes: StepChanges }
     | { command: 'registerImage'; stepId: string; image: ImageRegistration }
     | { command: 'updateImage'; id: string; currentName: string; changes: ImageChanges }
+    | { command: 'registerAssembly'; fileName: string; content: string }
+    | { command: 'registerPackage'; fileName: string; content: string; solutionName: string }
     | { command: 'updateAssemblyContent'; id: string; fileName: string; content: string }
     | { command: 'updatePackageContent'; id: string; fileName: string; content: string }
     | { command: 'registerServiceEndpoint'; endpoint: EndpointRegistration }
@@ -133,6 +135,19 @@ export type PluginWrite =
 
 /** `requestId` pairs the write with its `formResult`; `target` is where the form's data was read from. */
 export type PluginWriteMessage = PluginWrite & { requestId: number; target: PluginDetailTarget };
+
+// ── What the forms' pickers offer ───────────────────────────────────────────
+
+/** A list a form can offer: every message, every table, every unmanaged solution, or one table's columns. */
+export type ChoiceQuery = { list: 'messages' } | { list: 'tables' } | { list: 'solutions' } | { list: 'columns'; table: string };
+
+/** A name to choose. `label`: its display name, where it has another one. */
+export interface Choice { value: string; label?: string }
+
+/** `requestId` pairs the request with its result; `target` is where the form's data was read from. */
+export interface ChoiceRequest { requestId: number; target: PluginDetailTarget; query: ChoiceQuery }
+
+export type ChoiceResult = { requestId: number } & ({ choices: Choice[] } | { error: string });
 
 // ── Records shown in the detail pane ─────────────────────────────────────────
 
@@ -201,6 +216,7 @@ export type PluginsPanelWebviewToHost =
     // Enable, disable, unregister and download are tree context-menu commands
     // (`ppds.pluginTree*`), run by PluginsPanel.runTreeCommand, not webview messages.
     | PluginWriteMessage
+    | ({ command: 'loadChoices' } & ChoiceRequest)
     | { command: 'requestEnvironmentList' }
     | { command: 'openHelp' }
     | { command: 'webviewError'; error: string; stack?: string }
@@ -226,6 +242,7 @@ export type PluginsPanelHostToWebview =
     | { command: 'error'; message: string }
     | { command: 'actionError'; message: string }
     | ({ command: 'formResult' } & FormResult)
+    | ({ command: 'choicesLoaded' } & ChoiceResult)
     | { command: 'stepToggled'; nodeId: string; isEnabled: boolean }
     | { command: 'nodeRemoved'; nodeId: string }
     | ({ command: 'detailLoaded' } & RecordRead)

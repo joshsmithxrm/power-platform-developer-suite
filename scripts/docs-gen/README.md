@@ -1,6 +1,6 @@
 # scripts/docs-gen
 
-Documentation generators for the PPDS platform. Reflect over product source and emit Markdown for review. See [`specs/docs-generation.md`](../../specs/docs-generation.md) for the full design.
+Documentation generators for the PPDS platform. Reflect over product source and emit Markdown for review.
 
 ## Generators
 
@@ -18,9 +18,8 @@ All four emit deterministic, byte-identical output on repeat runs (AC-19). All t
 | Tool | Purpose |
 |---|---|
 | [`PPDS.DocsGen.Common/`](./PPDS.DocsGen.Common/) | Shared C# library: `IReferenceGenerator`, `MdxEscape`, `BannerHelper` |
-| [`smoke/`](./smoke/) | CI tool — extracts fenced `csharp` blocks from ppds-docs guides, wraps in one of three forms (complete file / top-level statements / method body), compiles via Roslyn |
+| [`smoke/`](./smoke/) | Extracts fenced `csharp` blocks from guides, wraps in one of three forms (complete file / top-level statements / method body), compiles via Roslyn |
 | [`lint-extension-contributions.js`](./lint-extension-contributions.js) | Checks `command`, `title` and `category` on each `contributes.commands` entry. Run `npm run ext:lint` from the repository root. |
-| [`app-token/`](./app-token/) | Legacy helper, unused by the preview |
 | [`compute-rollover-diff.sh`](./compute-rollover-diff.sh) | Moves `PublicAPI.Unshipped.txt` entries to `PublicAPI.Shipped.txt` at release time |
 | [`check-open-rollover.sh`](./check-open-rollover.sh) | Aborts a release when a prior rollover PR is still open |
 | [`compute-surface-summary.sh`](./compute-surface-summary.sh) | Produces the release-PR body listing added/removed/modified public API |
@@ -56,15 +55,15 @@ Each generator writes diagnostics to stderr and a deterministic file list to std
 
 ### Complete library coverage for a companion refresh
 
-The ordinary `--assemblies` command reflects one directory. It includes Query in
-the default package list, but it does not establish coverage of every target
+The ordinary `--assemblies` command reflects one directory with
+the default package list, and it does not establish coverage of every target
 framework. The existing `docs-release.yml` builds CLI/MCP at net10.0; its ordinary
-library output alone is not the five-library, thirteen-framework stable handoff.
+library output alone is not the four-library, ten-framework stable handoff.
 The workflow's activation and publishing behavior are unchanged by this route.
 
 For a complete refresh, prepare a schema-1 input manifest using
 [`library-coverage-manifest.example.json`](library-coverage-manifest.example.json).
-Supply all thirteen pairs: Auth, Dataverse, Migration and Query at net8.0/net9.0/net10.0,
+Supply all ten pairs: Auth, Dataverse and Migration at net8.0/net9.0/net10.0,
 and Plugins at net462. Each entry names its package, TFM, relative DLL path,
 actual DLL SHA-256 and adjacent XML-doc SHA-256. Replace every example hash;
 examples are not execution evidence. Preserve the source/package provenance and
@@ -123,7 +122,7 @@ The Phase 0 triage decides per type whether it's **customer-facing** (annotate f
 ## Release preview
 
 Follow the [manual preview and separate baseline review](../../docs/runbooks/docs-release.md).
-The workflow generates artifacts only. Leave legacy App and PR helpers unused.
+The workflow generates artifacts only.
 
 ## Recovering a broken `PublicAPI.Shipped.txt` baseline
 
@@ -180,9 +179,3 @@ A new `Command`/`AsyncCommand` subclass was added without setting `Description`.
 ### PPDS016: "MCP tool requires Name/Description"
 
 A `[McpServerTool]` method is missing metadata. Set `Name` via the attribute's named argument, then supply a description via a sibling `[System.ComponentModel.Description("...")]` attribute on the same method (the PPDS codebase convention).
-
-## Design references
-
-- [`specs/docs-generation.md`](../../specs/docs-generation.md) — the full spec with 30 ACs
-- [`specs/CONSTITUTION.md`](../../specs/CONSTITUTION.md) — architecture principles and spec process
-- [`specs/analyzers.md`](../../specs/analyzers.md) — PPDS.Analyzers project conventions (extended by PPDS015/016)

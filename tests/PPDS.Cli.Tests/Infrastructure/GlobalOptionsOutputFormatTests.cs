@@ -7,6 +7,7 @@ using PPDS.Cli.Commands.Query;
 using PPDS.Cli.Commands.Schema;
 using PPDS.Cli.Commands.Solutions;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Query;
@@ -141,29 +142,6 @@ public class GlobalOptionsOutputFormatTests
 
         Assert.Empty(result.Errors);
         Assert.Equal(OutputFormat.Csv, GlobalOptions.GetValues(result).OutputFormat);
-    }
-
-    [Theory]
-    [InlineData("--explain")]
-    [InlineData("--show-fetchxml")]
-    public void Csv_OnQuerySql_WithExplainOrShowFetchXml_IsRejected(string subMode)
-    {
-        // These sub-modes render a plan / FetchXML blob, not a result set, so Csv must be
-        // rejected rather than silently falling back to Text (#1078).
-        var result = QueryCommandGroup.Create().Parse($"sql \"SELECT name FROM account\" {subMode} --output-format Csv");
-
-        Assert.Contains(
-            "CSV output is not supported with --explain or --show-fetchxml. Use --output-format Json or Text.",
-            JoinedErrors(result));
-    }
-
-    [Fact]
-    public void InvalidValue_OnQuerySql_WithExplain_StillReportsCleanMessage_NoCrash()
-    {
-        // The sub-mode validator must not throw when --output-format itself failed to parse.
-        var result = QueryCommandGroup.Create().Parse("sql \"SELECT name FROM account\" --explain --output-format Yaml");
-
-        Assert.Contains("Invalid value 'Yaml' for --output-format", JoinedErrors(result));
     }
 
     [Fact]
@@ -334,7 +312,7 @@ public class GlobalOptionsOutputFormatTests
             MoreRecords = false
         };
 
-        var csv = CaptureStdout(() => QueryResultFormatter.WriteCsvOutput(queryResult));
+        var csv = CaptureStdout(() => QueryResultFormatter.WriteCsvOutput(queryResult, partRequested: false));
 
         Assert.Contains("name,total", csv);
         Assert.Contains("\"Contoso, Ltd \"\"HQ\"\"\"", csv);
@@ -346,17 +324,103 @@ public class GlobalOptionsOutputFormatTests
     [Fact]
     public void QueryResultFormatter_WriteCsvOutput_EmptyResult_EmitsHeaderNotZeroBytes()
     {
-        var csv = CaptureStdout(() => QueryResultFormatter.WriteCsvOutput(EmptyResultWithColumns()));
+        var csv = CaptureStdout(() => QueryResultFormatter.WriteCsvOutput(EmptyResultWithColumns(), partRequested: false));
 
         Assert.Equal("name,total", csv.TrimEnd('\r', '\n'));
     }
 
-    [Fact]
-    public void FetchCommand_WriteCsvOutput_EmptyResult_EmitsHeaderNotZeroBytes()
-    {
-        var csv = CaptureStdout(() => FetchCommand.WriteCsvOutput(EmptyResultWithColumns()));
+    // ---- A cut CSV looks complete, so it is an error unless the user asked for a part (#1705) ----
 
-        Assert.Equal("name,total", csv.TrimEnd('\r', '\n'));
+    [Fact]
+    public void WriteCsvOutput_WhenTheUserAskedForAllRows_RefusesACutResult_AndWritesNothing()
+    {
+        var result = new QueryResult
+        {
+            EntityLogicalName = "account",
+            Columns = [new QueryColumn { LogicalName = "name" }],
+            Records = [new Dictionary<string, QueryValue> { ["name"] = QueryValue.Simple("Contoso") }],
+            Count = 5000,
+            MoreRecords = true
+        };
+
+        foreach (var (write, hint) in new (Action, string)[]
+        {
+            (() => QueryResultFormatter.WriteCsvOutput(result, partRequested: false, SqlCommand.RowLimitHint), SqlCommand.RowLimitHint),
+            (() => QueryResultFormatter.WriteCsvOutput(result, partRequested: false), QueryResultFormatter.MoreRecordsHint)
+        })
+        {
+            PpdsException? refusal = null;
+            var csv = CaptureStdout(() => refusal = Assert.Throws<PpdsException>(write));
+
+            Assert.Equal("", csv);
+            Assert.Equal(ErrorCodes.Query.ResultIncomplete, refusal!.ErrorCode);
+            Assert.Equal(ExitCodes.Failure, ExceptionMapper.ToExitCode(refusal));
+            Assert.Contains("more than the 5,000 rows", refusal.Message);
+            Assert.Contains(hint, refusal.Message);
+            Assert.EndsWith("use --top 5000.", refusal.Message);
+            Assert.Equal(hint == QueryResultFormatter.MoreRecordsHint, refusal.Message.Contains("so a higher --top may not help"));
+        }
+    }
+
+    [Theory]
+    [InlineData("<fetch><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch distinct='true'><entity name='account'><attribute name='count'/></entity></fetch>", null, null, false)]
+    [InlineData("<!-- was <fetch count='10'> --><fetch><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch count='5000'><entity name='account'/></fetch>", null, null, true)]
+    [InlineData("<fetch top='5000'><entity name='account'/></fetch>", null, null, true)]
+    [InlineData("<fetch count='0'><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch count='-1'><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch count='5001'><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch top='10000'><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch count='10000' page='2'><entity name='account'/></fetch>", null, null, true)]
+    [InlineData("<fetch page='2'><entity name='account'/></fetch>", null, null, true)]
+    [InlineData("<fetch top='10000'><entity name='account'/></fetch>", 1, null, true)]
+    [InlineData("<fetch><entity name='account'/></fetch>", null, "<cookie/>", true)]
+    public void Fetch_KnowsWhetherTheUserGotThePartTheyAskedFor(string fetchXml, int? page, string? cookie, bool expected)
+    {
+        var fullPage = new QueryResult { EntityLogicalName = "account", Columns = [], Records = [], Count = 5000, MoreRecords = true };
+
+        Assert.Equal(expected, FetchCommand.IsTheRequestedPart(fullPage, fetchXml, page, cookie));
+    }
+
+    // ---- A part the user asked for is never silent: CSV holds only rows, so stderr says so (#2301) ----
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WriteCsvOutput_SaysOnStderrThatRowsWereLeftOut(bool moreRecords)
+    {
+        var result = new QueryResult
+        {
+            EntityLogicalName = "account",
+            Columns = [new QueryColumn { LogicalName = "name" }],
+            Records = [new Dictionary<string, QueryValue> { ["name"] = QueryValue.Simple("Contoso") }],
+            Count = 1,
+            MoreRecords = moreRecords
+        };
+
+        foreach (var (write, hint) in new (Action, string)[]
+        {
+            (() => QueryResultFormatter.WriteCsvOutput(result, partRequested: true), QueryResultFormatter.MoreRecordsHint),
+            (() => QueryResultFormatter.WriteCsvOutput(result, partRequested: true, SqlCommand.RowLimitHint), SqlCommand.RowLimitHint)
+        })
+        {
+            var original = Console.Error;
+            using var stderr = new StringWriter();
+            string csv;
+            Console.SetError(stderr);
+            try
+            {
+                csv = CaptureStdout(write);
+            }
+            finally
+            {
+                Console.SetError(original);
+            }
+
+            Assert.Equal(moreRecords ? hint : "", stderr.ToString().Trim());
+            Assert.Equal(["name", "Contoso"], csv.Split([(char)13, (char)10], StringSplitOptions.RemoveEmptyEntries));
+        }
     }
 
     private static QueryResult EmptyResultWithColumns() => new()

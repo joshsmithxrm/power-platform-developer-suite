@@ -28,3 +28,55 @@ PPDS.Auth.Profiles.ProfileStoreLockException
 override PPDS.Auth.Profiles.ProfileStoreLockException.ErrorCode.get -> string!
 const PPDS.Auth.Profiles.ProfileStoreLockException.Code = "Profile.Locked" -> string!
 PPDS.Auth.Profiles.ProfileStore.UpdateProfileAsync(PPDS.Auth.Profiles.AuthProfile! expected, System.Action<PPDS.Auth.Profiles.AuthProfile!>! updateAction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+static PPDS.Auth.Credentials.PowerPlatformTokenProvider.FromProfileAsync(PPDS.Auth.Profiles.AuthProfile! profile, PPDS.Auth.Credentials.ISecureCredentialStore! credentialStore, string? clientSecretOverride = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Auth.Credentials.PowerPlatformTokenProvider!>!
+*REMOVED*PPDS.Auth.Profiles.BypassPluginMode
+*REMOVED*PPDS.Auth.Profiles.BypassPluginMode.All = 3 -> PPDS.Auth.Profiles.BypassPluginMode
+*REMOVED*PPDS.Auth.Profiles.BypassPluginMode.Asynchronous = 2 -> PPDS.Auth.Profiles.BypassPluginMode
+*REMOVED*PPDS.Auth.Profiles.BypassPluginMode.None = 0 -> PPDS.Auth.Profiles.BypassPluginMode
+*REMOVED*PPDS.Auth.Profiles.BypassPluginMode.Synchronous = 1 -> PPDS.Auth.Profiles.BypassPluginMode
+*REMOVED*PPDS.Auth.Profiles.CrossEnvironmentDmlPolicy
+*REMOVED*PPDS.Auth.Profiles.CrossEnvironmentDmlPolicy.Allow = 2 -> PPDS.Auth.Profiles.CrossEnvironmentDmlPolicy
+*REMOVED*PPDS.Auth.Profiles.CrossEnvironmentDmlPolicy.Prompt = 1 -> PPDS.Auth.Profiles.CrossEnvironmentDmlPolicy
+*REMOVED*PPDS.Auth.Profiles.CrossEnvironmentDmlPolicy.ReadOnly = 0 -> PPDS.Auth.Profiles.CrossEnvironmentDmlPolicy
+*REMOVED*PPDS.Auth.Profiles.DateTimeMode
+*REMOVED*PPDS.Auth.Profiles.DateTimeMode.EnvironmentTimezone = 2 -> PPDS.Auth.Profiles.DateTimeMode
+*REMOVED*PPDS.Auth.Profiles.DateTimeMode.Local = 1 -> PPDS.Auth.Profiles.DateTimeMode
+*REMOVED*PPDS.Auth.Profiles.DateTimeMode.Utc = 0 -> PPDS.Auth.Profiles.DateTimeMode
+*REMOVED*PPDS.Auth.Profiles.EnvironmentConfig.SafetySettings.get -> PPDS.Auth.Profiles.QuerySafetySettings?
+*REMOVED*PPDS.Auth.Profiles.EnvironmentConfig.SafetySettings.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.BypassCustomPlugins.get -> PPDS.Auth.Profiles.BypassPluginMode
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.BypassCustomPlugins.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.BypassPowerAutomateFlows.get -> bool
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.BypassPowerAutomateFlows.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.CrossEnvironmentDmlPolicy.get -> PPDS.Auth.Profiles.CrossEnvironmentDmlPolicy
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.CrossEnvironmentDmlPolicy.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.DateTimeMode.get -> PPDS.Auth.Profiles.DateTimeMode
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.DateTimeMode.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.DmlBatchSize.get -> int?
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.DmlBatchSize.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.MaxPageRetrievals.get -> int?
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.MaxPageRetrievals.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.MaxParallelism.get -> int?
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.MaxParallelism.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.MaxResultRows.get -> int?
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.MaxResultRows.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.PreventDeleteWithoutWhere.get -> bool
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.PreventDeleteWithoutWhere.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.PreventUpdateWithoutWhere.get -> bool
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.PreventUpdateWithoutWhere.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.QuerySafetySettings() -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.QueryTimeoutSeconds.get -> int?
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.QueryTimeoutSeconds.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.ShowFetchXmlInExplain.get -> bool
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.ShowFetchXmlInExplain.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.UseBulkDelete.get -> bool
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.UseBulkDelete.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.UseTdsEndpoint.get -> bool
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.UseTdsEndpoint.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnDeleteThreshold.get -> int?
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnDeleteThreshold.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnInsertThreshold.get -> int?
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnInsertThreshold.set -> void
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnUpdateThreshold.get -> int?
+*REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnUpdateThreshold.set -> void

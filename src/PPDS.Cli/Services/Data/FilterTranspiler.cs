@@ -6,6 +6,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
+using PPDS.Cli.Services.Query.Parsing;
 
 namespace PPDS.Cli.Services.Data;
 
@@ -67,6 +68,12 @@ public static class FilterTranspiler
                 $"The filter for '{entityName}' is empty. Give a condition, or leave out --filter for this table to export all its records.");
         }
 
+        return SqlTextThread.Run(expression, $"The filter for '{entityName}'", ErrorCodes.Validation.InvalidValue,
+            () => TranspileCore(entityName, expression), "Split the work into several commands.");
+    }
+
+    private static string TranspileCore(string entityName, string expression)
+    {
         var condition = Parse(entityName, expression);
         var translated = new Translator(entityName).Translate(condition, negate: false);
 
@@ -322,6 +329,12 @@ public static class FilterTranspiler
             throw new PpdsException(
                 ErrorCodes.Query.ParseError,
                 $"Failed to parse the filter for '{entityName}': {detail}. The filter must be one SQL condition, with nothing after it.");
+        }
+
+        // The parser can stop before the end without an error; the conditions after that point would be left out (#1955).
+        if (UnreadText.Find(expression, condition.ScriptTokenStream) is { } unread)
+        {
+            throw new PpdsException(ErrorCodes.Query.ParseError, $"Failed to parse the filter for '{entityName}'. {unread.Message}");
         }
 
         // The parser drops comments, so text inside one would be ignored without a word.
@@ -641,8 +654,13 @@ public static class FilterTranspiler
         /// <summary>Builds a filter of <paramref name="type"/>, merging child filters of the same type.</summary>
         private static XElement Group(string type, params XElement[] parts)
         {
-            var filter = new XElement("filter", new XAttribute("type", type));
-            foreach (var part in parts)
+            // A chain of ANDs or ORs has all its earlier conditions in the first part: they stay where they are, so a
+            // long chain is not copied once per condition.
+            var first = parts[0];
+            var filter = first.Name == "filter" && (string?)first.Attribute("type") == type
+                ? first
+                : new XElement("filter", new XAttribute("type", type), first);
+            foreach (var part in parts.Skip(1))
             {
                 if (part.Name == "filter" && (string?)part.Attribute("type") == type)
                     filter.Add(part.Elements());

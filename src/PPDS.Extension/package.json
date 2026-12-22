@@ -662,7 +662,7 @@
           "default": 100,
           "minimum": 1,
           "maximum": 5000,
-          "description": "Default TOP value for SQL queries when none specified"
+          "description": "Rows that the Data Explorer loads when a query sets no limit of its own. The status line says when there are more."
         },
         "ppds.autoStartDaemon": {
           "type": "boolean",
@@ -732,7 +732,7 @@
     "vscode-jsonrpc": "^10.0.2"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "22.20.5",
     "@types/vscode": "^1.116.0",
     "@vscode/test-electron": "^3.1.0",
@@ -744,7 +744,7 @@
     "stylelint": "^17.16.0",
     "stylelint-config-standard": "^40.0.0",
     "typescript": ">=6.0.2 <6.1.0",
-    "typescript-eslint": "^8.73.0",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2"
   },
   "repository": {

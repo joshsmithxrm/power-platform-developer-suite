@@ -8,8 +8,7 @@ import { showContextPicker } from '../../panels/environmentPicker.js';
 import type { QueryResultResponse } from '../../types.js';
 
 // #1662: the answer to an earlier Data Explorer execution never posts over a newer execution or
-// onto another environment or profile, and the late answer to a confirmed write still says what
-// happened to the statement.
+// onto another environment or profile.
 
 const host = vi.hoisted(() => ({
     panels: [] as any[], warning: vi.fn(), error: vi.fn(), quickPick: vi.fn(), info: vi.fn(), saveDialog: vi.fn(), clipboard: vi.fn(), writeFile: vi.fn(),
@@ -37,10 +36,10 @@ vi.mock('../../commands/queryHistoryCommand.js', () => ({ showQueryHistory: vi.f
 
 const ENV = 'https://target.crm.dynamics.com';
 const OTHER = 'https://other.crm.dynamics.com';
-const CONFIRM = 'Execute Anyway';
-const DML = 'DELETE FROM account WHERE name = 1';
 const FIRST = 'SELECT name FROM account';
 const SECOND = 'SELECT fullname FROM contact';
+// Only FetchXML has result pages.
+const FETCH = '<fetch><entity name="account"/></fetch>';
 const NOT_SHOWN = 'Not shown: the panel\'s environment or profile changed while this query was running. Run it again for the current environment.';
 
 function response(overrides: Partial<QueryResultResponse> = {}): QueryResultResponse {
@@ -50,10 +49,6 @@ function response(overrides: Partial<QueryResultResponse> = {}): QueryResultResp
         ...overrides,
     };
 }
-
-const confirmationRequired = () => new ResponseError(-32000, 'DML operations require --confirm to execute.', {
-    code: 'Query.DmlConfirmationRequired', message: 'DML operations require --confirm to execute.', dmlConfirmationRequired: true,
-});
 
 interface Held { resolve: (value: QueryResultResponse) => void; reject: (error: unknown) => void }
 
@@ -77,15 +72,11 @@ function setupPanel(captured = true): { panel: any; daemon: any; posted: () => a
     return { panel, daemon, posted: () => webview.postMessage.mock.calls.map((call: any[]) => call[0]) };
 }
 
-/**
- * The daemon answers `sql` (or the confirmed request of a DML statement) only when the test says
- * so; every other statement is answered at once.
- */
+/** The daemon answers `held` only when the test says so; every other statement is answered at once. */
 function holdAnswer(daemon: any, held: string, other: () => QueryResultResponse = () => response({ records: [{ fullname: 'Newer' }] })): { answer: () => Held; sent: () => boolean } {
     let pending: Held | undefined;
     daemon.querySql.mockImplementation((params: any) => {
         if (params.sql === held) {
-            if (/^\s*delete/i.test(params.sql) && params.dmlSafety?.isConfirmed !== true) return Promise.reject(confirmationRequired());
             return new Promise<QueryResultResponse>((resolve, reject) => { pending = { resolve, reject }; });
         }
         return Promise.resolve(other());
@@ -159,45 +150,14 @@ describe('Data Explorer: an answer that arrives after a newer execution started'
         expect(posted().at(-1).command).toBe('queryResult');
     });
 
-    it('the late success of a confirmed DML statement is not posted, and a notification says it completed', async () => {
-        const { panel, daemon, posted } = setupPanel();
-        const held = holdAnswer(daemon, DML);
-        host.warning.mockResolvedValue(CONFIRM);
-        const first = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
-        await vi.waitFor(() => expect(held.sent()).toBe(true));
-        await panel.handleMessage({ command: 'executeQuery', sql: SECOND, language: 'sql' });
-        const afterSecond = posted().length;
-        held.answer().resolve(response({ records: [{ affected_rows: 3, failed_rows: 0 }] }));
-        await first;
-        expect(posted().slice(afterSecond)).toEqual([]);
-        expect(panel.lastSql).toBe(SECOND);
-        expect(panel.lastWasConfirmedDml).toBe(false);
-        expect(host.warning).toHaveBeenLastCalledWith(
-            'Data Explorer: The confirmed statement completed: 3 row(s) affected. It ran on Target Env; a newer execution replaced it, so its result is not shown.');
-    });
-
-    it('the late result of a confirmed DML statement with failed rows says so in the notification', async () => {
-        const { panel, daemon } = setupPanel();
-        const held = holdAnswer(daemon, DML);
-        host.warning.mockResolvedValue(CONFIRM);
-        const first = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
-        await vi.waitFor(() => expect(held.sent()).toBe(true));
-        await panel.handleMessage({ command: 'executeQuery', sql: SECOND, language: 'sql' });
-        held.answer().resolve(response({ success: false, records: [], affectedRows: 1, failedRows: 2, dmlError: 'Record is locked.' }));
-        await first;
-        const notice: string = host.warning.mock.calls.at(-1)![0];
-        expect(notice).toContain('The confirmed statement ran with failures. It ran on Target Env; a newer execution replaced it, so its result is not shown.');
-        expect(notice).toContain('DML failed: 2 row(s) failed, 1 row(s) succeeded.\nRecord is locked.');
-        expect(notice).toContain('Check the data before running it again.');
-    });
-
     it('a late page of Load More is not appended to the newer result', async () => {
         const { panel, daemon, posted } = setupPanel();
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
         let page!: Held;
-        daemon.querySql.mockImplementation((params: any) => params.page
+        daemon.queryFetch.mockImplementation((params: any) => params.page
             ? new Promise((resolve, reject) => { page = { resolve, reject }; })
-            : Promise.resolve(response({ records: [{ fullname: 'Newer' }] })));
+            : Promise.resolve(response()));
+        daemon.querySql.mockResolvedValue(response({ records: [{ fullname: 'Newer' }] }));
         const loading = panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
         await vi.waitFor(() => expect(page).toBeDefined());
         await panel.handleMessage({ command: 'executeQuery', sql: SECOND, language: 'sql' });
@@ -274,21 +234,6 @@ describe('Data Explorer: an answer that arrives after the panel switched environ
         expect(posted().at(-1)).toEqual({ command: 'queryError', error: NOT_SHOWN });
     });
 
-    it('a late "confirmation required" answer opens no confirmation for the previous environment', async () => {
-        const { panel, daemon, posted } = setupPanel();
-        let reject!: (error: unknown) => void;
-        daemon.querySql.mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
-        host.warning.mockResolvedValue(CONFIRM);
-        const first = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
-        await vi.waitFor(() => expect(daemon.querySql).toHaveBeenCalledTimes(1));
-        await switchTo(panel, OTHER_ENV);
-        reject(confirmationRequired());
-        await first;
-        expect(host.warning.mock.calls.filter(call => call[1]?.modal === true)).toHaveLength(0);
-        expect(daemon.querySql).toHaveBeenCalledTimes(1);
-        expect(posted().at(-1)).toEqual({ command: 'queryError', error: NOT_SHOWN });
-    });
-
     it('a late cancel answer still ends the execution as cancelled', async () => {
         const { panel, daemon, posted } = setupPanel();
         const held = holdAnswer(daemon, FIRST);
@@ -302,23 +247,6 @@ describe('Data Explorer: an answer that arrives after the panel switched environ
         expect(panel.lastSql).toBeUndefined();
     });
 
-    it('a cancelled confirmed DML statement answered after the switch names the environment it was sent to', async () => {
-        const { panel, daemon, posted } = setupPanel();
-        const held = holdAnswer(daemon, DML);
-        host.warning.mockResolvedValue(CONFIRM);
-        const first = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
-        await vi.waitFor(() => expect(held.sent()).toBe(true));
-        await panel.handleMessage({ command: 'cancelQuery' });
-        await switchTo(panel, OTHER_ENV);
-        held.answer().reject(new ResponseError(-32800, 'The request was cancelled.'));
-        await first;
-        const final = posted().at(-1);
-        expect(final.command).toBe('queryError');
-        expect(final.error).toContain('Cancelled after the confirmed statement was submitted: records may already have been changed.');
-        expect(final.error).toContain('Daemon: The request was cancelled.');
-        expect(final.error).toMatch(/\nThis answer is for Target Env: the panel's environment or profile changed while the confirmed statement ran\.$/);
-    });
-
     it('in a panel opened from a notebook, picking the same environment and profile releases the pinned profile, so the answer is not shown', async () => {
         const { panel, daemon, posted } = setupPanel(true);
         const held = holdAnswer(daemon, FIRST);
@@ -330,45 +258,11 @@ describe('Data Explorer: an answer that arrives after the panel switched environ
         expect(posted().at(-1)).toEqual({ command: 'queryError', error: NOT_SHOWN });
     });
 
-    it('the late success of a confirmed DML statement says it completed on the previous environment, without its result', async () => {
-        const { panel, daemon, posted } = setupPanel();
-        const held = holdAnswer(daemon, DML);
-        host.warning.mockResolvedValue(CONFIRM);
-        const first = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
-        await vi.waitFor(() => expect(held.sent()).toBe(true));
-        await switchTo(panel, OTHER_ENV);
-        held.answer().resolve(response({ records: [{ affected_rows: 1, failed_rows: 0 }] }));
-        await first;
-        expect(commands(posted())).not.toContain('queryResult');
-        expect(posted().at(-1)).toEqual({
-            command: 'queryError',
-            error: 'The confirmed statement completed: 1 row(s) affected. It ran on Target Env; its result is not shown because the panel\'s environment or profile changed while it ran.',
-        });
-        expect(panel.lastSql).toBeUndefined();
-    });
-
-    it('the late error of a confirmed DML statement says it may have partly applied on the previous environment, without retrying', async () => {
-        const { panel, daemon, posted } = setupPanel();
-        const held = holdAnswer(daemon, DML);
-        host.warning.mockResolvedValue(CONFIRM);
-        const first = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
-        await vi.waitFor(() => expect(held.sent()).toBe(true));
-        await switchTo(panel, OTHER_ENV);
-        held.answer().reject(new ResponseError(-32000, 'The statement failed.', { code: 'Query.ExecutionFailed', diagnostics: [{ message: 'x' }] }));
-        await first;
-        expect(posted().at(-1)).toEqual({
-            command: 'queryError',
-            error: 'The statement failed.\nThe confirmed statement had been submitted, so it may have partly applied. Check the data before running it again.\n'
-                + 'This answer is for Target Env: the panel\'s environment or profile changed while the confirmed statement ran.',
-        });
-        expect(daemon.querySql).toHaveBeenCalledTimes(2);
-    });
-
     it('a late page of Load More is not appended after the switch', async () => {
         const { panel, daemon, posted } = setupPanel();
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
         let page!: Held;
-        daemon.querySql.mockImplementation(() => new Promise((resolve, reject) => { page = { resolve, reject }; }));
+        daemon.queryFetch.mockImplementation(() => new Promise((resolve, reject) => { page = { resolve, reject }; }));
         const loading = panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
         await vi.waitFor(() => expect(page).toBeDefined());
         await switchTo(panel, OTHER_ENV);
@@ -387,8 +281,8 @@ const CLEARED = 'The environment or profile changed. Run a query to see results 
 
 describe('Data Explorer: Load More and Export after the panel switched environment or profile', () => {
     async function runPagedQuery(panel: any, daemon: any): Promise<void> {
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'From Target' }], moreRecords: true, pagingCookie: 'target-cookie' }));
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'From Target' }], moreRecords: true, pagingCookie: 'target-cookie' }));
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
     }
 
     it('a switch clears the last result and tells the webview to drop its rows and paging state', async () => {
@@ -437,11 +331,11 @@ describe('Data Explorer: Load More and Export after the panel switched environme
         const { panel, daemon, posted } = setupPanel();
         await runPagedQuery(panel, daemon);
         await switchTo(panel, OTHER_ENV);
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'From Other' }], moreRecords: true, pagingCookie: 'other-cookie' }));
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'From Other, page 2' }] }));
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'From Other' }], moreRecords: true, pagingCookie: 'other-cookie' }));
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'From Other, page 2' }] }));
         await panel.handleMessage({ command: 'loadMore', pagingCookie: 'other-cookie', page: 2 });
-        expect(daemon.querySql).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pagingCookie: 'other-cookie', environmentUrl: OTHER }), expect.anything());
+        expect(daemon.queryFetch).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pagingCookie: 'other-cookie', environmentUrl: OTHER }), expect.anything());
         expect(panel.allRecords).toEqual([{ name: 'From Other' }, { name: 'From Other, page 2' }]);
         const rows = posted().filter(message => message.command === 'queryResult' || message.command === 'appendResults')
             .flatMap(message => message.data.records.map((record: any) => record.name));
@@ -468,8 +362,22 @@ describe('Data Explorer: Load More and Export after the panel switched environme
         host.saveDialog.mockResolvedValue({ fsPath: 'query_results.csv' });
         await panel.handleMessage({ command: 'exportResults' });
         expect(host.quickPick.mock.calls[0][1].title).toBe('Export 1 rows from Target Env');
-        expect(daemon.queryExport).toHaveBeenCalledWith(expect.objectContaining({ sql: FIRST, environmentUrl: ENV, profileName: 'p' }));
+        expect(daemon.queryExport).toHaveBeenCalledWith(expect.objectContaining({ fetchXml: FETCH, environmentUrl: ENV, profileName: 'p' }));
         expect(host.info).toHaveBeenLastCalledWith('Exported 1 rows from Target Env to query_results.csv');
+    });
+
+    it.each([
+        ['opened from a notebook', true, 'p#id'],
+        ['opened for a profile', false, `dev#${'a1'.repeat(32)}`],
+    ])('Load More and Export name the profile the rows came from, by identity, in a panel %s (#2075)', async (_how, captured, sent) => {
+        const { panel, daemon } = setupPanel(captured);
+        if (!captured) panel.profileName = sent;
+        await runPagedQuery(panel, daemon);
+        await panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
+        const more = daemon.queryFetch.mock.calls.at(-1)[0];
+        expect(more).toMatchObject(captured ? { page: 2, profileIdentity: 'id' } : { page: 2, profileName: sent });
+        await panel.handleMessage({ command: 'exportResults', format: 'clipboard' });
+        expect(daemon.queryExport).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ profileName: sent }));
     });
 
     it('Copy to clipboard names the environment of the result', async () => {
@@ -495,11 +403,11 @@ describe('Data Explorer: Load More and Export after the panel switched environme
 
 describe('Data Explorer: Cancel during Load More', () => {
     async function holdPage(panel: any, daemon: any): Promise<{ page: () => Held; token: () => any; loading: Promise<void> }> {
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'Page 1' }], moreRecords: true, pagingCookie: 'cookie' }));
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'Page 1' }], moreRecords: true, pagingCookie: 'cookie' }));
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
         let page: Held | undefined;
         let token: any;
-        daemon.querySql.mockImplementation((_params: any, cancellation: any) => {
+        daemon.queryFetch.mockImplementation((_params: any, cancellation: any) => {
             token = cancellation;
             return new Promise((resolve, reject) => { page = { resolve, reject }; });
         });
@@ -565,8 +473,10 @@ describe('Data Explorer: two quick environment picks whose config answers arrive
         const first = panel.handleMessage({ command: 'requestEnvironmentList' });
         await vi.waitFor(() => expect(daemon.envConfigGet).toHaveBeenCalledWith(B.url));
         await panel.handleMessage({ command: 'requestEnvironmentList' });
+        const afterC = host.panels.at(-1).webview.postMessage.mock.calls.length;
         releaseB({ resolvedColor: 'Red', resolvedType: 'Development' });
         await first;
+        expect(host.panels.at(-1).webview.postMessage.mock.calls).toHaveLength(afterC);
     }
 
     it('the toolbar and the panel state stay on the second pick', async () => {
@@ -577,23 +487,7 @@ describe('Data Explorer: two quick environment picks whose config answers arrive
         expect(panel.environmentColor).toBe('Blue');
         const toolbar = posted().filter(message => message.command === 'updateEnvironment');
         expect(toolbar.at(-1)).toEqual({ command: 'updateEnvironment', name: 'Env C', url: C.url, profileName: 'p', envType: null, envColor: 'Blue' });
-        expect(toolbar.map(message => message.name)).not.toContain('Env B');
         expect(host.panels.at(-1).title).toContain('Env C');
-    });
-
-    it('the write confirmation shows the second environment with its own (unknown) type, and the statement goes there', async () => {
-        const { panel, daemon } = setupPanel(false);
-        await pickBThenC(panel, daemon);
-        daemon.querySql.mockRejectedValueOnce(confirmationRequired());
-        host.warning.mockResolvedValue(undefined);
-        await panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
-        expect(daemon.querySql).toHaveBeenCalledWith(expect.objectContaining({ environmentUrl: C.url }), expect.anything());
-        const modals = host.warning.mock.calls.filter(call => call[1]?.modal === true);
-        expect(modals).toHaveLength(1);
-        const detail: string = modals[0][1].detail;
-        expect(detail).toContain('Environment: Env C (type unknown)');
-        expect(detail).toContain(`URL: ${C.url}`);
-        expect(detail).not.toContain('Development');
     });
 
     it('picks whose config answers arrive in order still show the latest pick', async () => {
@@ -603,7 +497,7 @@ describe('Data Explorer: two quick environment picks whose config answers arrive
         await panel.handleMessage({ command: 'requestEnvironmentList' });
         await panel.handleMessage({ command: 'requestEnvironmentList' });
         expect(posted().filter(message => message.command === 'updateEnvironment').map(message => [message.name, message.envType, message.envColor]))
-            .toEqual([['Env B', 'Development', 'Red'], ['Env C', null, 'Blue']]);
+            .toEqual([['Env B', null, null], ['Env B', 'Development', 'Red'], ['Env C', null, null], ['Env C', null, 'Blue']]);
         expect(panel.environmentType).toBeNull();
     });
 });
@@ -612,6 +506,8 @@ describe('Data Explorer: two quick environment picks whose config answers arrive
 // config answer of an earlier pick of that target stale.
 describe('Data Explorer: the same environment picked twice in quick succession', () => {
     const SAME = { url: ENV, profileName: 'p', displayName: 'Target Env', type: null };
+    /** Each pick is named at once, without the colour and type that the daemon still has to send. */
+    const pickedTwice = [[null, null], [null, null]];
     interface HeldConfig { resolve: (config: unknown) => void; reject: (error: unknown) => void }
 
     /** Picks the panel's own target twice; both config answers are held until the test releases them. */
@@ -628,23 +524,16 @@ describe('Data Explorer: the same environment picked twice in quick succession',
     const toolbar = (messages: any[]): any[] => messages.filter(message => message.command === 'updateEnvironment')
         .map(message => [message.envType, message.envColor]);
 
-    it('a late success of the first pick changes neither the toolbar, the panel state nor the write confirmation', async () => {
+    it('a late success of the first pick changes neither the toolbar nor the panel state', async () => {
         const { panel, daemon, posted } = setupPanel(false);
         const { configs, first, second } = await pickTwice(panel, daemon);
         configs[1].resolve({ resolvedColor: 'Blue' });
         await second;
         configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
         await first;
-        expect(toolbar(posted())).toEqual([[null, 'Blue']]);
+        expect(toolbar(posted())).toEqual([...pickedTwice, [null, 'Blue']]);
         expect(panel.environmentType).toBeNull();
         expect(panel.environmentColor).toBe('Blue');
-
-        daemon.querySql.mockRejectedValueOnce(confirmationRequired());
-        host.warning.mockResolvedValue(undefined);
-        await panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
-        const modals = host.warning.mock.calls.filter(call => call[1]?.modal === true);
-        expect(modals).toHaveLength(1);
-        expect(modals[0][1].detail).toContain('Environment: Target Env (type unknown)');
     });
 
     it('a late rejection of the first pick does not clear the second pick\'s colour or type', async () => {
@@ -654,7 +543,7 @@ describe('Data Explorer: the same environment picked twice in quick succession',
         await second;
         configs[0].reject(new Error('late failure'));
         await first;
-        expect(toolbar(posted())).toEqual([['Production', 'Blue']]);
+        expect(toolbar(posted())).toEqual([...pickedTwice, ['Production', 'Blue']]);
         expect(panel.environmentType).toBe('Production');
         expect(panel.environmentColor).toBe('Blue');
     });
@@ -665,18 +554,18 @@ describe('Data Explorer: the same environment picked twice in quick succession',
         const { configs, first, second } = await pickTwice(panel, daemon);
         configs[1].reject(new Error('current failure'));
         await second;
-        expect(toolbar(posted())).toEqual([[null, null]]);
+        expect(toolbar(posted())).toEqual([...pickedTwice, [null, null]]);
         configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
         await first;
-        expect(toolbar(posted())).toEqual([[null, null]]);
+        expect(toolbar(posted())).toEqual([...pickedTwice, [null, null]]);
         expect(panel.environmentType).toBeNull();
         expect(panel.environmentColor).toBeNull();
     });
 
     it('the result on screen is kept and Load More still pages it', async () => {
         const { panel, daemon, posted } = setupPanel(false);
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'Page 1' }], moreRecords: true, pagingCookie: 'cookie' }));
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'Page 1' }], moreRecords: true, pagingCookie: 'cookie' }));
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
         const { configs, first, second } = await pickTwice(panel, daemon);
         configs[1].resolve({ resolvedColor: 'Blue' });
         await second;
@@ -684,7 +573,7 @@ describe('Data Explorer: the same environment picked twice in quick succession',
         await first;
         expect(commands(posted())).not.toContain('resultsCleared');
         expect(panel.allRecords).toEqual([{ name: 'Page 1' }]);
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'Page 2' }] }));
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'Page 2' }] }));
         await panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
         expect(posted().at(-1)).toMatchObject({ command: 'appendResults' });
         expect(panel.allRecords).toEqual([{ name: 'Page 1' }, { name: 'Page 2' }]);
@@ -704,34 +593,5 @@ describe('Data Explorer: the same environment picked twice in quick succession',
         await query;
         expect(posted().at(-1)).toMatchObject({ command: 'queryResult', data: { records: [{ name: 'Contoso' }] } });
         expect(panel.lastSql).toBe(FIRST);
-    });
-});
-
-describe('Data Explorer: an answer that arrives after the panel was closed', () => {
-    it('the late success of a confirmed DML statement still says it completed', async () => {
-        const { panel, daemon } = setupPanel();
-        const held = holdAnswer(daemon, DML);
-        host.warning.mockResolvedValue(CONFIRM);
-        const first = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
-        await vi.waitFor(() => expect(held.sent()).toBe(true));
-        panel.dispose();
-        held.answer().resolve(response({ records: [{ affected_rows: 2, failed_rows: 0 }] }));
-        await first;
-        expect(host.warning).toHaveBeenLastCalledWith(
-            'Data Explorer: The confirmed statement completed: 2 row(s) affected. It ran on Target Env; the Data Explorer panel was closed, so its result is not shown.');
-    });
-
-    it('the late error of a confirmed DML statement still says records may have changed', async () => {
-        const { panel, daemon } = setupPanel();
-        const held = holdAnswer(daemon, DML);
-        host.warning.mockResolvedValue(CONFIRM);
-        const first = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
-        await vi.waitFor(() => expect(held.sent()).toBe(true));
-        panel.dispose();
-        held.answer().reject(new ResponseError(-32800, 'The request was cancelled.'));
-        await first;
-        const notice: string = host.warning.mock.calls.at(-1)![0];
-        expect(notice).toContain('Data Explorer: Cancelled after the confirmed statement was submitted: records may already have been changed. It was sent to Target Env; the Data Explorer panel was closed.');
-        expect(notice).toContain('Daemon: The request was cancelled.');
     });
 });

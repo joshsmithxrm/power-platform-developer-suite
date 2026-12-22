@@ -1,5 +1,6 @@
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 
 namespace PPDS.Cli.Services.Environment;
 
@@ -31,16 +32,19 @@ public sealed class EnvironmentAcknowledgementStore
 /// <summary>Enforces the effective write protection for a captured operation target.</summary>
 public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationService
 {
+    private readonly IShakedownGuard _shakedown;
     private readonly IEnvironmentConfigService _configuration;
     private readonly EnvironmentAcknowledgementStore _acknowledgements;
 
     public IEnvironmentConfirmationContext Context { get; }
 
     public EnvironmentConfirmationService(
+        IShakedownGuard shakedown,
         IEnvironmentConfirmationContext context,
         IEnvironmentConfigService configuration,
         EnvironmentAcknowledgementStore acknowledgements)
     {
+        _shakedown = shakedown ?? throw new ArgumentNullException(nameof(shakedown));
         Context = context ?? throw new ArgumentNullException(nameof(context));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _acknowledgements = acknowledgements ?? throw new ArgumentNullException(nameof(acknowledgements));
@@ -52,6 +56,8 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // Every caller is about to write, so a shakedown refuses here even when the environment is confirmed.
+        _shakedown.EnsureCanMutate(operation);
         if (Context.IsReadOnly)
             throw new PpdsException(EnvironmentConfirmationErrorCodes.ReadOnly,
                 $"'{operation}' is disabled because this session is read-only.");
@@ -64,10 +70,30 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
 
         var target = NormalizeUrl(Context.EnvironmentUrl);
         var supplied = confirmedEnvironment is not null;
-        if (supplied && !string.Equals(target, NormalizeUrl(confirmedEnvironment!), StringComparison.Ordinal))
+        var confirmedTarget = !supplied ? null : NormalizeOrganizationUrl(confirmedEnvironment!)
+            ?? throw new PpdsException(EnvironmentConfirmationErrorCodes.InvalidUrl,
+                "The environment to confirm (--confirm-env or confirmEnvironment) must be its full URL, starting with https:// " +
+                "and without credentials, query or fragment. No write was performed.");
+        if (supplied && !string.Equals(target, confirmedTarget, StringComparison.Ordinal))
             throw new PpdsException(EnvironmentConfirmationErrorCodes.TargetMismatch,
                 $"The acknowledgement does not match the resolved target '{target}'. No write was performed.");
 
+        var state = await ReadProtectionAsync(target, cancellationToken).ConfigureAwait(false);
+        var policy = $"{state.Type}|{state.Protection}";
+        var key = $"{Context.SessionId}\n{Context.ProfileIdentity}\n{target}";
+        var acknowledged = _acknowledgements.Check(key, policy, supplied);
+        if (state.NeedsConfirmation && !acknowledged)
+            throw new PpdsException(EnvironmentConfirmationErrorCodes.Required,
+                $"Confirm '{operation}' against '{target}' {state.Describe()} " +
+                $"with --confirm-env {target} or confirmEnvironment before writing.{state.MissingTypeNote}");
+    }
+
+    /// <inheritdoc />
+    public Task<EnvironmentWriteProtection> GetProtectionAsync(CancellationToken cancellationToken = default)
+        => ReadProtectionAsync(NormalizeUrl(Context.EnvironmentUrl), cancellationToken);
+
+    private async Task<EnvironmentWriteProtection> ReadProtectionAsync(string target, CancellationToken cancellationToken)
+    {
         EnvironmentConfig? config;
         try
         {
@@ -88,22 +114,8 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
         }
 
         var type = config?.Type ?? EnvironmentType.Unknown;
-        var protection = WriteProtectionResolver.Resolve(type, config?.Protection);
-        var policy = $"{type}|{protection}";
-        var key = $"{Context.SessionId}\n{Context.ProfileIdentity}\n{target}";
-        var acknowledged = _acknowledgements.Check(key, policy, supplied);
-        // Anything but Development needs the acknowledgement, so a level that is not a defined member can never pass
-        // unconfirmed (#1829). Defence in depth: Resolve already turns such a level into Production, so this line
-        // cannot be reached with one through the resolver, and no test reaches it (Resolve is static, not replaceable).
-        if (protection is not ProtectionLevel.Development && !acknowledged)
-            throw new PpdsException(EnvironmentConfirmationErrorCodes.Required,
-                $"Confirm '{operation}' against '{target}' (type: {type}, protection: {protection}) " +
-                $"with --confirm-env {target} or confirmEnvironment before writing." +
-                // No command that changes the saved type is named here: a caller refused for a missing
-                // confirmation must not be shown how to switch the protection off (#1829).
-                (type == EnvironmentType.Unknown && config?.Protection is null
-                    ? " This environment has no saved type, so it is treated as Production."
-                    : string.Empty));
+        return new EnvironmentWriteProtection(target, type, WriteProtectionResolver.Resolve(type, config?.Protection),
+            WriteProtectionResolver.ExplainMissingType(config));
     }
 
     /// <summary>Canonicalizes only harmless URL variations, without fuzzy environment matching.</summary>
@@ -138,8 +150,13 @@ internal sealed class MissingEnvironmentConfirmationService : IEnvironmentConfir
     public Task EnsureConfirmedAsync(string operation, string? confirmedEnvironment = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        throw new PpdsException(EnvironmentConfirmationErrorCodes.Unresolved,
-            "A resolved environment confirmation context is required before writing.");
+        throw Unresolved();
     }
+
+    public Task<EnvironmentWriteProtection> GetProtectionAsync(CancellationToken cancellationToken = default)
+        => throw Unresolved();
+
+    private static PpdsException Unresolved() => new(EnvironmentConfirmationErrorCodes.Unresolved,
+        "A resolved environment confirmation context is required before writing.");
 }
 

@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using System.ServiceModel;
+using Microsoft.Xrm.Sdk;
 using Moq;
 using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure.Errors;
@@ -134,5 +136,63 @@ public partial class PluginReconciliationWriteTests
         Assert.Equal(assemblyId.ToString(), result.Id);
         registration.VerifyAll();
         Assert.Single(registration.Invocations);
+    }
+
+    // GH #2162: a refused upload by name reaches the caller with its reason, not as a redacted internal error.
+    [Theory]
+    [InlineData("assembly")]
+    [InlineData("package")]
+    public async Task Rpc_RegisterUpload_ByName_PassesTheReasonDataverseGaveOn(string kind)
+    {
+        var refusal = new PpdsException(ErrorCodes.Plugin.UploadRefused, "Dataverse refused the upload: Handler is missing.");
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+        registration.Setup(s => s.UpsertAssemblyAsync("Contoso.Plugins", It.IsAny<byte[]>(), null, It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        registration.Setup(s => s.UpsertPackageAsync("Contoso.Plugins", It.IsAny<byte[]>(), null, It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        using var fixture = await RpcFixture.CreateAsync(registration.Object);
+        var content = Convert.ToBase64String(UploadBytes);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => kind == "assembly"
+            ? fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", content)
+            : fixture.Handler.PluginsRegisterPackageAsync("Contoso.Plugins", content));
+
+        Assert.Equal(ErrorCodes.Plugin.UploadRefused, ex.StructuredErrorCode);
+        Assert.Contains("Handler is missing", ex.Message);
+    }
+
+    // The full name of an assembly holds a PublicKeyToken, which is not a secret. The reason comes after it.
+    [Fact]
+    public async Task Rpc_RegisterUpload_KeepsTheReasonAfterAnAssemblyName()
+    {
+        const string text = "Could not load 'Contoso.Shared, Version=1.0.0.0, PublicKeyToken=31bf3856ad364e35' or one of its dependencies. The system cannot find the file specified.";
+        var fault = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = text }, new FaultReason(text));
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+        registration.Setup(s => s.UpsertAssemblyAsync("Contoso.Plugins", It.IsAny<byte[]>(), null, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PpdsException(ErrorCodes.Plugin.UploadRefused, "Dataverse refused the assembly: " + text, fault));
+        using var fixture = await RpcFixture.CreateAsync(registration.Object);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() =>
+            fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String(UploadBytes)));
+
+        Assert.Equal("Dataverse refused the assembly: " + text, ex.Message);
+    }
+
+    // #2418: a handler that passes the error on itself gives the same cleaned reason as the shared error handling.
+    [Theory]
+    [InlineData("The upload failed.", "The upload failed. Dataverse refused the request: Handler (id) is missing; Password=***REDACTED***")]
+    [InlineData("Refused: {0}", "Refused: Handler (id) is missing; Password=***REDACTED***")]
+    public async Task Rpc_RegisterUpload_CleansTheReasonDataverseGave(string message, string expected)
+    {
+        var text = $"Handler {Guid.NewGuid()} is missing; Password=hunter2\r\n   at Microsoft.Crm.Upload.Run(String name)";
+        var fault = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = text }, new FaultReason(text));
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+        registration.Setup(s => s.UpsertAssemblyAsync("Contoso.Plugins", It.IsAny<byte[]>(), null, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PpdsException(ErrorCodes.Plugin.UploadRefused, string.Format(message, text), fault));
+        using var fixture = await RpcFixture.CreateAsync(registration.Object);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() =>
+            fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String(UploadBytes)));
+
+        Assert.Equal(ErrorCodes.Plugin.UploadRefused, ex.StructuredErrorCode);
+        Assert.Equal(expected, ex.Message);
     }
 }

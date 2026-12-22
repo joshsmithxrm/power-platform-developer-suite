@@ -10,6 +10,7 @@ using ModelContextProtocol.Server;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Forms;
 using PPDS.Cli.Services.Metadata.Authoring;
@@ -115,9 +116,8 @@ public sealed class WriteToolEnvironmentConfirmationTests
             .ToList();
 
         Assert.Equal(Writers.Values.OrderBy(n => n, StringComparer.Ordinal), withParameter);
-        // The server-wide classification (every tool is a writer or a reader, ReadOnlyAndNotFoundErrorTests) lists one
-        // more writer: ppds_query_sql, which sends no INSERT, UPDATE or DELETE in any mode (#2085; pinned below).
-        Assert.Equal(ReadOnlyAndNotFoundErrorTests.WritingTools.Except(["ppds_query_sql"]).OrderBy(n => n, StringComparer.Ordinal),
+        // The server-wide classification (every tool is a writer or a reader, ReadOnlyAndNotFoundErrorTests) agrees.
+        Assert.Equal(ReadOnlyAndNotFoundErrorTests.WritingTools.OrderBy(n => n, StringComparer.Ordinal),
             withParameter);
     }
 
@@ -311,18 +311,6 @@ public sealed class WriteToolEnvironmentConfirmationTests
     }
 
     [Fact]
-    public async Task QuerySql_InAWritableSession_NeverSendsDml()
-    {
-        // ppds_query_sql takes no confirmEnvironment because it sends no INSERT, UPDATE or DELETE in any mode (#2085).
-        using var fixture = await Fixture.CreateAsync(Protection("production"));
-
-        await Record(() => new QuerySqlTool(fixture.Context).ExecuteAsync("DELETE FROM account WHERE name = 'x'"));
-
-        fixture.Query.VerifyNoOtherCalls();
-        Assert.Equal(0, fixture.ServiceCalls);
-    }
-
-    [Fact]
     public async Task OverTheProtocol_EveryWriterAdvertisesConfirmEnvironment_AndAnUnconfirmedWriteIsRefused()
     {
         // The real MCP JSON-RPC transport over every tool in the server assembly, as a client sees them.
@@ -401,7 +389,6 @@ public sealed class WriteToolEnvironmentConfirmationTests
         private readonly string _tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);
         private readonly string _directory;
         private readonly ProfileStore _store;
-        private readonly Mock<IMcpConnectionPoolManager> _pools = new(MockBehavior.Strict);
         private readonly Mock<IMetadataAuthoringService> _metadata = new();
         private readonly Mock<IEnvironmentVariableService> _variables = new();
         private readonly Mock<IPluginTraceService> _traces = new();
@@ -425,12 +412,12 @@ public sealed class WriteToolEnvironmentConfirmationTests
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
             Config.Setup(c => c.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string url, CancellationToken _) => configs.TryGetValue(url, out var config) ? config : null);
-            Context = new McpToolContext(_pools.Object, _store, new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object,
+            Context = new McpToolContext(_store, new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object,
                 new McpSessionOptions { ReadOnly = false, AllowedEnvironments = allowedEnvironments })
             {
                 ServiceProviderFactory = (_, target, acknowledgements, mutations) =>
                 {
-                    var confirmation = new EnvironmentConfirmationService(target, Config.Object, acknowledgements);
+                    var confirmation = new EnvironmentConfirmationService(Mock.Of<IShakedownGuard>(), target, Config.Object, acknowledgements);
                     return new ServiceCollection()
                         .AddSingleton<IEnvironmentConfirmationService>(confirmation)
                         .AddSingleton(Config.Object)
@@ -469,7 +456,6 @@ public sealed class WriteToolEnvironmentConfirmationTests
         public void AssertRefusedBeforeAnythingWasSent(bool policyRead)
         {
             Assert.Equal(0, ServiceCalls);
-            Assert.Empty(_pools.Invocations);
             // The gate reads the saved protection from the local configuration only after the URL check passes.
             Config.Verify(c => c.GetConfigAsync(Target, It.IsAny<CancellationToken>()), policyRead ? Times.Once() : Times.Never());
         }

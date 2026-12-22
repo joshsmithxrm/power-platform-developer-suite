@@ -120,6 +120,9 @@ public static class ErrorCodes
         /// <summary>The saved token cache could not be read.</summary>
         public const string TokenCacheUnavailable = "Auth.TokenCacheUnavailable";
 
+        /// <summary>The user signed in with another account than the profile's.</summary>
+        public const string WrongAccount = "Auth.WrongAccount";
+
         /// <summary>User lacks required permissions.</summary>
         public const string InsufficientPermissions = "Auth.InsufficientPermissions";
 
@@ -288,6 +291,12 @@ public static class ErrorCodes
         /// The records a <c>--filter</c> matches changed between the preview and the write, so nothing was written.
         /// </summary>
         public const string SelectionChanged = "Operation.SelectionChanged";
+
+        /// <summary>
+        /// The command asks before it goes on, and standard input is redirected, so nobody can answer. Nothing was
+        /// changed. Exit code 11.
+        /// </summary>
+        public const string ConfirmationRequired = "Operation.ConfirmationRequired";
     }
 
     /// <summary>
@@ -316,47 +325,26 @@ public static class ErrorCodes
         /// <summary>Query execution failed.</summary>
         public const string ExecutionFailed = "Query.ExecutionFailed";
 
-        /// <summary>Aggregate query exceeded the Dataverse 50,000-record limit.</summary>
-        public const string AggregateLimitExceeded = "Query.AggregateLimitExceeded";
-
-        /// <summary>DML statement blocked by safety guard (e.g., DELETE/UPDATE without WHERE).</summary>
-        public const string DmlBlocked = "Query.DmlBlocked";
-
-        /// <summary>DML operation would affect more rows than the configured cap.</summary>
-        public const string DmlRowCapExceeded = "Query.DmlRowCapExceeded";
-
-        /// <summary>Query plan generation timed out.</summary>
-        public const string PlanTimeout = "Query.PlanTimeout";
-
-        /// <summary>Expression type mismatch (e.g., comparing string to int).</summary>
-        public const string TypeMismatch = "Query.TypeMismatch";
-
-        /// <summary>Query exceeded the in-memory working set limit.</summary>
-        public const string MemoryLimitExceeded = "Query.MemoryLimitExceeded";
-
         /// <summary>IntelliSense completion lookup failed.</summary>
         public const string CompletionFailed = "Query.CompletionFailed";
 
         /// <summary>SQL validation failed.</summary>
         public const string ValidationFailed = "Query.ValidationFailed";
 
-        /// <summary>DML operation requires user confirmation before execution.</summary>
-        public const string DmlConfirmationRequired = "Query.DmlConfirmationRequired";
-
-        /// <summary>Query is incompatible with TDS Endpoint (DML, unsupported entity, unsupported feature).</summary>
+        /// <summary>Dataverse cannot run the SQL: it writes, for example.</summary>
         public const string TdsIncompatible = "Query.TdsIncompatible";
 
         /// <summary>TDS Endpoint connection failed (endpoint may be disabled on environment).</summary>
         public const string TdsConnectionFailed = "Query.TdsConnectionFailed";
-
-        /// <summary>Subquery returned more than one row.</summary>
-        public const string SubqueryMultipleRows = "Query.SubqueryMultipleRows";
 
         /// <summary>
         /// The column metadata of the table a <c>data delete</c> or <c>data update</c> <c>--filter</c> names could not be
         /// read, so the filter's values cannot be checked against their columns' types; nothing was read or changed.
         /// </summary>
         public const string FilterMetadataUnavailable = "Query.FilterMetadataUnavailable";
+
+        /// <summary>The query has more rows than were read, and the output cannot say so; no rows were written.</summary>
+        public const string ResultIncomplete = "Query.ResultIncomplete";
     }
 
     /// <summary>
@@ -372,6 +360,12 @@ public static class ErrorCodes
 
         /// <summary>External service is unavailable.</summary>
         public const string ServiceUnavailable = "External.ServiceUnavailable";
+
+        /// <summary>Dataverse refused the request. The message gives its reason.</summary>
+        public const string DataverseRefused = "External.DataverseRefused";
+
+        /// <summary>Dataverse refused the request because the user lacks a privilege. A new sign-in does not help.</summary>
+        public const string MissingPrivilege = "External.MissingPrivilege";
     }
 
     /// <summary>
@@ -396,6 +390,9 @@ public static class ErrorCodes
 
         /// <summary>Failed to import the solution into Dataverse.</summary>
         public const string ImportFailed = "Solution.ImportFailed";
+
+        /// <summary>A solution import was sent, and it is not known whether the solution was imported.</summary>
+        public const string ImportUnconfirmed = "Solution.ImportUnconfirmed";
 
         /// <summary>Failed to publish all customizations.</summary>
         public const string PublishFailed = "Solution.PublishFailed";
@@ -454,6 +451,9 @@ public static class ErrorCodes
         /// <summary>Assembly or package has no binary content.</summary>
         public const string NoContent = "Plugin.NoContent";
 
+        /// <summary>Dataverse refused an uploaded assembly or package; the message gives its reason.</summary>
+        public const string UploadRefused = "Plugin.UploadRefused";
+
         /// <summary>Package download failed or returned incomplete binary data.</summary>
         public const string DownloadFailed = "Plugin.DownloadFailed";
 
@@ -462,6 +462,12 @@ public static class ErrorCodes
 
         /// <summary>Entity has child components that must be removed first.</summary>
         public const string HasChildren = "Plugin.HasChildren";
+
+        /// <summary>A hidden step, usually the one Dataverse makes for a Custom API, is in the way of an unregister. --force does not help.</summary>
+        public const string HasHiddenSteps = "Plugin.HasHiddenSteps";
+
+        /// <summary>Something else, for example a data provider or a workflow, uses the record to unregister or one of its plugin types. Nothing was deleted, and --force does not help.</summary>
+        public const string InUse = "Plugin.InUse";
 
         /// <summary>Specified user for impersonation was not found.</summary>
         public const string UserNotFound = "Plugin.UserNotFound";

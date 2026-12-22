@@ -28,8 +28,6 @@ public sealed class MetadataDeleteDependencyTests
     [InlineData("many-to-many", 10)]
     [InlineData("key", 14)]
     [InlineData("choice", 9)]
-    [Trait("AC", "AC-114")]
-    [Trait("AC", "AC-115")]
     public async Task DryRun_ResolvesUnpublishedIdentityAndRequestsDependencies(string family, int type)
     {
         using var f = new Fixture(family);
@@ -47,8 +45,6 @@ public sealed class MetadataDeleteDependencyTests
     [InlineData("many-to-many")]
     [InlineData("key")]
     [InlineData("choice")]
-    [Trait("AC", "AC-115")]
-    [Trait("AC", "AC-116")]
     public async Task Blockers_RejectWithoutDiscardingUnknownTypeOrObjectId(string family)
     {
         using var f = new Fixture(family) { Blockers = true };
@@ -66,7 +62,6 @@ public sealed class MetadataDeleteDependencyTests
     [Theory]
     [InlineData("column")]
     [InlineData("choice")]
-    [Trait("AC", "AC-116")]
     public async Task NameReadFailure_KeepsKnownBlockersWithoutEchoingDiagnostics(string family)
     {
         using var f = new Fixture(family) { Blockers = true, FailName = true };
@@ -91,7 +86,6 @@ public sealed class MetadataDeleteDependencyTests
     [InlineData("relationship", "wrong-name")]
     [InlineData("key", "wrong-name")]
     [InlineData("choice", "wrong-name")]
-    [Trait("AC", "AC-117")]
     public async Task InvalidIdentity_FailsBeforeDependencyRead(string family, string shape)
     {
         using var f = new Fixture(family) { IdentityShape = shape };
@@ -106,7 +100,6 @@ public sealed class MetadataDeleteDependencyTests
     [InlineData("relationship", "missing-type")]
     [InlineData("key", "more-records")]
     [InlineData("choice", "wrong-response")]
-    [Trait("AC", "AC-117")]
     public async Task IncompleteDependencies_CannotBecomeEmptySuccess(string family, string shape)
     {
         using var f = new Fixture(family) { DependencyShape = shape };
@@ -122,7 +115,6 @@ public sealed class MetadataDeleteDependencyTests
     [InlineData("many-to-many", "dependency")]
     [InlineData("key", "dependency")]
     [InlineData("choice", "name")]
-    [Trait("AC", "AC-118")]
     public async Task NewPreflightStageCancellation_PreservesTokenIdentityAndStops(string family, string stage)
     {
         // These are added-contract negative baselines on B3's zero-read dry-run,
@@ -140,7 +132,6 @@ public sealed class MetadataDeleteDependencyTests
     [InlineData("relationship")]
     [InlineData("key")]
     [InlineData("choice")]
-    [Trait("AC", "AC-118")]
     public async Task DependencySdkFault_KeepsCauseAndFixedMessage(string family)
     {
         using var f = new Fixture(family) { FailDependency = true };
@@ -161,7 +152,6 @@ public sealed class MetadataDeleteDependencyTests
     [InlineData("relationship", true)]
     [InlineData("key", true)]
     [InlineData("choice", true)]
-    [Trait("AC", "AC-119")]
     public async Task ExistingInputAndSafetyRefusals_PrecedeAnyCheckout(string family, bool safety)
     {
         using var f = new Fixture(family, safety);
@@ -176,7 +166,6 @@ public sealed class MetadataDeleteDependencyTests
     [InlineData("relationship")]
     [InlineData("key")]
     [InlineData("choice")]
-    [Trait("AC", "AC-119")]
     public async Task ActualDelete_ReadsBeforeExactlyOneOriginalDelete(string family)
     {
         using var f = new Fixture(family) { AllowDelete = true };
@@ -192,7 +181,6 @@ public sealed class MetadataDeleteDependencyTests
     [InlineData("relationship")]
     [InlineData("key")]
     [InlineData("choice")]
-    [Trait("AC", "AC-119")]
     public async Task PreviewThenActual_RechecksAndRefusesNewBlockers(string family)
     {
         using var f = new Fixture(family) { AllowDelete = true, BlockersFromDependencyRead = 2 };
@@ -210,7 +198,6 @@ public sealed class MetadataDeleteDependencyTests
     [InlineData("relationship")]
     [InlineData("key")]
     [InlineData("choice")]
-    [Trait("AC", "AC-119")]
     public async Task ActualDelete_RecheckIncomplete_RefusesWithIncompleteExitAndUnchangedError(string family)
     {
         using var f = new Fixture(family) { AllowDelete = true, DependencyShape = "more-records" };
@@ -222,7 +209,6 @@ public sealed class MetadataDeleteDependencyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-121")]
     public void ExistingTaskDeleteContracts_RetainOptionalPreviewCapability()
     {
         var service = typeof(DataverseMetadataAuthoringService);

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Flows;
 using PPDS.Cli.Services.Flows.Utilities;
 using PPDS.Cli.Services.Solutions;
@@ -21,6 +22,7 @@ namespace PPDS.Cli.Services.ConnectionReferences;
 /// </summary>
 public class ConnectionReferenceService : IConnectionReferenceService
 {
+    private readonly IShakedownGuard _guard;
     private readonly IDataverseConnectionPool _pool;
     private readonly IFlowService _flowService;
     private readonly ILogger<ConnectionReferenceService> _logger;
@@ -28,14 +30,17 @@ public class ConnectionReferenceService : IConnectionReferenceService
     /// <summary>
     /// Initializes a new instance of the <see cref="ConnectionReferenceService"/> class.
     /// </summary>
+    /// <param name="guard">Refuses writes during a shakedown.</param>
     /// <param name="pool">The connection pool.</param>
     /// <param name="flowService">The flow service for relationship analysis.</param>
     /// <param name="logger">The logger.</param>
     public ConnectionReferenceService(
+        IShakedownGuard guard,
         IDataverseConnectionPool pool,
         IFlowService flowService,
         ILogger<ConnectionReferenceService> logger)
     {
+        _guard = guard ?? throw new ArgumentNullException(nameof(guard));
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _flowService = flowService ?? throw new ArgumentNullException(nameof(flowService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -155,7 +160,7 @@ public class ConnectionReferenceService : IConnectionReferenceService
 
             return MapToInfo(entity);
         }
-        catch (Exception ex) when (ex.Message.Contains("does not exist"))
+        catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
         {
             return null;
         }
@@ -273,6 +278,8 @@ public class ConnectionReferenceService : IConnectionReferenceService
         string? connectionId,
         CancellationToken cancellationToken = default)
     {
+        _guard.EnsureCanMutate("connectionreferences.bind");
+
         if (string.IsNullOrWhiteSpace(logicalName))
         {
             throw new PpdsException(ErrorCodes.Validation.RequiredField, "Connection reference logical name is required.");
@@ -298,12 +305,13 @@ public class ConnectionReferenceService : IConnectionReferenceService
         {
             await client.UpdateAsync(update, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex is not PpdsException)
+        // Only Dataverse's own answer goes into the message; an unexpected error's text can hold anything (#2418).
+        catch (Exception ex) when (ex is not OperationCanceledException && ex is not PpdsException && DataverseRefusal.Find(ex) is { } fault)
         {
             _logger.LogError(ex, "Failed to bind connection '{ConnectionId}' to connection reference '{LogicalName}'", normalized, logicalName);
             throw new PpdsException(
                 ErrorCodes.External.ServiceUnavailable,
-                $"Failed to bind connection to '{logicalName}': {ex.Message}",
+                $"Failed to bind connection to '{logicalName}': {fault.Message}",
                 ex);
         }
 

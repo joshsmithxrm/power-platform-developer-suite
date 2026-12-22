@@ -6,12 +6,14 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Services;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.Flows;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.DependencyInjection;
 using PPDS.Dataverse.Pooling;
@@ -29,7 +31,7 @@ public class ConnectionReferenceServiceTests
         var logger = new NullLogger<ConnectionReferenceService>();
 
         // Act
-        var act = () => new ConnectionReferenceService(null!, flowService, logger);
+        var act = () => new ConnectionReferenceService(new InactiveFakeShakedownGuard(), null!, flowService, logger);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
@@ -44,7 +46,7 @@ public class ConnectionReferenceServiceTests
         var logger = new NullLogger<ConnectionReferenceService>();
 
         // Act
-        var act = () => new ConnectionReferenceService(pool, null!, logger);
+        var act = () => new ConnectionReferenceService(new InactiveFakeShakedownGuard(), pool, null!, logger);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
@@ -59,7 +61,7 @@ public class ConnectionReferenceServiceTests
         var flowService = new Mock<IFlowService>().Object;
 
         // Act
-        var act = () => new ConnectionReferenceService(pool, flowService, null!);
+        var act = () => new ConnectionReferenceService(new InactiveFakeShakedownGuard(), pool, flowService, null!);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
@@ -75,7 +77,7 @@ public class ConnectionReferenceServiceTests
         var logger = new NullLogger<ConnectionReferenceService>();
 
         // Act
-        var service = new ConnectionReferenceService(pool, flowService, logger);
+        var service = new ConnectionReferenceService(new InactiveFakeShakedownGuard(), pool, flowService, logger);
 
         // Assert
         service.Should().NotBeNull();
@@ -126,7 +128,7 @@ public class ConnectionReferenceServiceTests
         pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(client.Object);
         var flowService = new Mock<IFlowService>().Object;
-        var service = new ConnectionReferenceService(pool.Object, flowService, NullLogger<ConnectionReferenceService>.Instance);
+        var service = new ConnectionReferenceService(new InactiveFakeShakedownGuard(), pool.Object, flowService, NullLogger<ConnectionReferenceService>.Instance);
         return (service, client);
     }
 
@@ -139,6 +141,19 @@ public class ConnectionReferenceServiceTests
         entity["connectorid"] = connectorId;
         entity["statecode"] = new OptionSetValue(0);
         return entity;
+    }
+
+    [Fact]
+    public async Task BindAsync_DuringAShakedown_IsRefusedBeforeConnecting()
+    {
+        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+        var service = new ConnectionReferenceService(new ActiveFakeShakedownGuard(), pool.Object, Mock.Of<IFlowService>(),
+            NullLogger<ConnectionReferenceService>.Instance);
+
+        var act = async () => await service.BindAsync("cr", "conn-123");
+
+        (await act.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(ErrorCodes.Safety.ShakedownActive);
+        pool.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -165,6 +180,40 @@ public class ConnectionReferenceServiceTests
         ex.Which.ErrorCode.Should().Be(ErrorCodes.Operation.NotFound);
         // Negative path: UpdateAsync MUST NOT have been called when the CR doesn't exist.
         client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task BindAsync_LetsAnUnexpectedErrorThroughUnwrapped()
+    {
+        // The daemon passes on the message of a PpdsException, so an unexpected error's text must not be put in one.
+        var (service, client) = CreateServiceWithPool();
+        var unexpected = new InvalidOperationException("Could not read C:\\private\\file.json");
+        SetUpFailingUpdate(client, unexpected);
+
+        var act = async () => await service.BindAsync("myapp_cr", "conn-123");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(unexpected);
+    }
+
+    [Fact]
+    public async Task BindAsync_SaysWhyDataverseRefused_WithoutTheTextOfTheExceptionAroundIt()
+    {
+        var (service, client) = CreateServiceWithPool();
+        var fault = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault(), new FaultReason("Connection not found."));
+        SetUpFailingUpdate(client, new InvalidOperationException("Could not read C:\\private\\file.json", fault));
+
+        var act = async () => await service.BindAsync("myapp_cr", "conn-123");
+
+        var ex = (await act.Should().ThrowAsync<PpdsException>()).Which;
+        ex.ErrorCode.Should().Be(ErrorCodes.External.ServiceUnavailable);
+        ex.UserMessage.Should().Be("Failed to bind connection to 'myapp_cr': Connection not found.");
+    }
+
+    private static void SetUpFailingUpdate(Mock<IPooledClient> client, Exception failure)
+    {
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { MakeConnRefEntity(Guid.NewGuid(), "myapp_cr", connectionId: null) }));
+        client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
     }
 
     [Fact]
@@ -220,25 +269,6 @@ public class ConnectionReferenceServiceTests
         result.IsBound.Should().BeFalse();
         capturedUpdate.Should().NotBeNull();
         capturedUpdate!["connectionid"].Should().BeNull();
-    }
-
-    [Fact]
-    public async Task BindAsync_WrapsDataverseFailure_InPpdsException()
-    {
-        var (service, client) = CreateServiceWithPool();
-        var crId = Guid.NewGuid();
-
-        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityCollection(new List<Entity> { MakeConnRefEntity(crId, "myapp_cr", connectionId: null) }));
-
-        client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("dataverse exploded"));
-
-        var act = async () => await service.BindAsync("myapp_cr", "conn-123");
-
-        var ex = await act.Should().ThrowAsync<PpdsException>();
-        ex.Which.ErrorCode.Should().Be(ErrorCodes.External.ServiceUnavailable);
-        ex.Which.InnerException.Should().BeOfType<InvalidOperationException>();
     }
 
     [Fact]

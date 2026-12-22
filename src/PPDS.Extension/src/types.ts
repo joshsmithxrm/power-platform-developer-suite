@@ -15,6 +15,8 @@ export interface ProfileInfo {
     index: number;
     name: string | null;
     identity: string;
+    /** Which saved profile this is, whatever its name and index are later. See `profileSelector`. */
+    profileIdentity?: string;
     authMethod: string;
     cloud: string;
     environment: EnvironmentSummary | null;
@@ -114,46 +116,7 @@ export interface QueryResultResponse {
     executedFetchXml: string | null;
     executionTimeMs: number;
     queryMode?: 'tds' | 'dataverse' | null;
-    dataSources?: { label: string; isRemote: boolean }[];
-    appliedHints?: string[];
     warnings?: string[];
-    dryRun?: boolean;
-    plan?: QueryPlanDescription;
-    rowCap?: number;
-    requiresConfirmationForExecution?: boolean;
-    /** DML only, when any row failed (newer daemons): rows that succeeded across all statements. */
-    affectedRows?: number | null;
-    /** DML only, when any row failed (newer daemons): rows that failed across all statements. */
-    failedRows?: number | null;
-    /** DML only, when any row failed (newer daemons): counts and a representative error. */
-    dmlError?: string | null;
-}
-
-/** One environment a DML request writes to, from daemons that send `dmlTargets` (read defensively). */
-export interface DmlWriteTarget {
-    label?: string | null;
-    url?: string | null;
-    type?: string | null;
-    protection?: string | null;
-}
-
-/** `ResponseError.data` of DML safety errors (`Query.DmlConfirmationRequired`, `Query.DmlBlocked`, …). */
-export interface DmlSafetyErrorData {
-    code?: string;
-    message?: string;
-    dmlBlocked?: boolean;
-    dmlConfirmationRequired?: boolean;
-    /** Additive (newer daemons): every environment the request will write to. */
-    dmlTargets?: DmlWriteTarget[];
-}
-
-export interface QueryPlanDescription {
-    nodeType: string;
-    description: string;
-    estimatedRows: number;
-    children: QueryPlanDescription[];
-    poolCapacity?: number | null;
-    effectiveParallelism?: number | null;
 }
 
 export interface QueryColumnInfo {
@@ -170,6 +133,7 @@ export interface ProfileCreateResponse {
     index: number;
     name: string | null;
     identity: string;
+    profileIdentity?: string;
     authMethod: string;
     environment: string | null;
 }
@@ -274,14 +238,8 @@ export interface QueryExportResponse {
     content: string;
     format: string;
     rowCount: number;
-}
-
-// ── Explain ─────────────────────────────────────────────────────────────────
-
-export interface QueryExplainResponse {
-    plan: string;
-    format: string;
-    fetchXml?: string;
+    /** True when the export stopped at its row limit. */
+    moreRecords?: boolean;
 }
 
 // ── IntelliSense / Completion types ─────────────────────────────────

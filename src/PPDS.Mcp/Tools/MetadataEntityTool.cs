@@ -126,8 +126,8 @@ public sealed class MetadataEntityTool : McpToolBase
         }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not ArgumentException)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex, entityName);
+            throw; // unreachable — ThrowReadError always throws
         }
     }
 }

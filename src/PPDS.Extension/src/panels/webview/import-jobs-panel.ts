@@ -5,7 +5,7 @@
 import { escapeHtml, formatDateTime } from './shared/dom-utils.js';
 import type { ImportJobsPanelWebviewToHost, ImportJobsPanelHostToWebview, ImportJobViewDto } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable, formatStatusCount } from './shared/data-table.js';
 
@@ -29,7 +29,8 @@ function updateEnvironmentDisplay(profileName: string | undefined, name: string 
 }
 
 // ── Search + total count state ──
-let allJobs: ImportJobViewDto[] = [];
+/** `null` until the environment's jobs have arrived. */
+let allJobs: ImportJobViewDto[] | null = null;
 let totalCount = 0;
 let searchTerm = '';
 
@@ -142,6 +143,7 @@ makerBtn.addEventListener('click', () => {
 
 // ── Search filter ──
 function applySearchFilter(): void {
+    if (!allJobs) return;
     const term = searchTerm.toLowerCase();
     const filtered = term.length === 0
         ? allJobs
@@ -169,11 +171,16 @@ document.getElementById('reconnect-refresh')!.addEventListener('click', (e) => {
     vscode.postMessage({ command: 'refresh' });
 });
 
+// ── Environment change ──
+/** Drops everything the page holds of the previous environment. */
+function forgetEnvironment(): void {
+    allJobs = null;
+    totalCount = 0;
+    table.forget();
+}
+
 // ── Message handling ──
-window.addEventListener('message', (event: MessageEvent<ImportJobsPanelHostToWebview>) => {
-    const msg = event.data;
-    // VS Code sends internal messages that lack 'command' — ignore them
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<ImportJobsPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'updateEnvironment':
             updateEnvironmentDisplay(msg.profileName, msg.name);
@@ -205,6 +212,7 @@ window.addEventListener('message', (event: MessageEvent<ImportJobsPanelHostToWeb
             }
             break;
         case 'loading':
+            if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading import jobs...</div></div>';
             statusText.textContent = 'Loading...';
             break;

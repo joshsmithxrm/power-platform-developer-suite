@@ -132,7 +132,6 @@ public sealed class StartupUpdateNotifierTests
     [InlineData("1.4.0", "1.4.0,1.6.0,2.0.0-rc.1", "Update available: 1.6.0 (run: dotnet tool update PPDS.Cli -g)")]
     // Unknown installed version: stable-track fallback, the rc is not offered.
     [InlineData("not-a-version", "2.0.0-rc.1", null)]
-    [Trait("AC", "AC-28")]
     public async Task FormatNotification_StableInstall_NeverOffersPreRelease(
         string installed, string feed, string? expected)
     {
@@ -146,7 +145,6 @@ public sealed class StartupUpdateNotifierTests
     [InlineData("2.0.0-rc.1", "2.0.0-rc.1,2.0.0,2.2.0-rc.1", "2.0.0", "2.2.0-rc.1")]
     // Pre-release odd minor: both lines (control: same under both rules).
     [InlineData("1.5.0-rc.1", "1.5.0-rc.1,1.6.0,1.7.0-rc.1", "1.6.0", "1.7.0-rc.1")]
-    [Trait("AC", "AC-28")]
     public async Task FormatNotification_PreReleaseInstall_ShowsBothTracks(
         string installed, string feed, string stable, string preRelease)
     {
@@ -163,7 +161,6 @@ public sealed class StartupUpdateNotifierTests
     [Theory]
     [InlineData("2.0.0-rc.1", "2.0.0-rc.1,2.0.0-rc.2", "2.0.0-rc.2")]
     [InlineData("1.5.0-rc.1", "1.5.0-rc.1,1.5.0-rc.2", "1.5.0-rc.2")]
-    [Trait("AC", "AC-28")]
     public async Task FormatNotification_PreReleaseInstall_OnlyPreReleaseNewer_OffersIt(
         string installed, string feed, string preRelease)
     {

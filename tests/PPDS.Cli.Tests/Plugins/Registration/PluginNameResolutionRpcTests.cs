@@ -67,7 +67,7 @@ public partial class PluginReconciliationWriteTests
         using var fixture = await RpcFixture.CreateAsync(registration);
 
         var ex = await Assert.ThrowsAsync<RpcException>(() =>
-            fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String([0x4d, 0x5a])));
+            fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String(PluginPackageTestFixture.CreateAssembly("Contoso.Plugins"))));
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.StructuredErrorCode);
         Assert.Contains($"{first} (version 1.0.0.0)", ex.Message);
@@ -98,7 +98,7 @@ public partial class PluginReconciliationWriteTests
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PluginRegistrationService>.Instance);
         using var fixture = await RpcFixture.CreateAsync(registration);
 
-        var response = await fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String([0x4d, 0x5a]));
+        var response = await fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String(PluginPackageTestFixture.CreateAssembly("Contoso.Plugins")));
 
         if (matches == 1)
         {
@@ -150,34 +150,38 @@ public partial class PluginReconciliationWriteTests
             name => Assert.Contains(name, new[] { "RetrieveMultipleAsync", "DisposeAsync", "Dispose" }));
     }
 
-    // GH #2267: a generated name leaves out the stage, so an existing step that has it may be another step.
+    // GH #2267: registering never changes an existing step, whether its name was given or generated.
     [Theory]
-    [InlineData(null)]
-    [InlineData(" ")]
-    public async Task Rpc_RegisterStep_GeneratedNameThatExists_IsRefusedWithItsCodeBeforeAnyWrite(string? name)
+    [InlineData(null, "Update of account")]
+    [InlineData(" ", "Update of account")]
+    [InlineData("Mine", "Mine")]
+    public async Task Rpc_RegisterStep_NameThatExists_IsRefusedWithItsCodeBeforeAnyWrite(string? name, string taken)
     {
-        _existing["name"] = "Update of account";
         using var fixture = await RpcFixture.CreateAsync(_service);
 
         var ex = await Assert.ThrowsAsync<RpcException>(() =>
             fixture.Handler.PluginsRegisterStepAsync(Guid.NewGuid().ToString(), "Update", "account", "PostOperation", name: name, secureConfiguration: "synthetic"));
 
         Assert.Equal(ErrorCodes.Operation.Duplicate, ex.StructuredErrorCode);
-        Assert.Contains("'Update of account' already exists", ex.Message);
-        Assert.Contains("Give a name to add another step", ex.Message);
+        Assert.Contains($"'{taken}' already exists", ex.Message);
+        Assert.Contains(_existing.Id.ToString(), ex.Message);
         Assert.Empty(_writes);
         _client.Verify(c => c.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task Rpc_RegisterStep_GivenNameThatExists_StillUpdatesThatStep()
+    public async Task Rpc_RegisterImage_NameThatExists_IsRefusedWithItsCodeBeforeAnyWrite()
     {
         using var fixture = await RpcFixture.CreateAsync(_service);
 
-        var response = await fixture.Handler.PluginsRegisterStepAsync(Guid.NewGuid().ToString(), "Update", "account", "PostOperation", name: "Mine");
+        var ex = await Assert.ThrowsAsync<RpcException>(() =>
+            fixture.Handler.PluginsRegisterImageAsync(Guid.NewGuid().ToString(), "pre", "PostImage", messageName: "Update"));
 
-        Assert.Equal(_existing.Id.ToString(), response.Id);
-        Assert.Equal(_existing.Id, Assert.Single(_writes).Id);
+        Assert.Equal(ErrorCodes.Operation.Duplicate, ex.StructuredErrorCode);
+        Assert.Contains("'pre' already exists on this step", ex.Message);
+        Assert.Contains(_existing.Id.ToString(), ex.Message);
+        Assert.Empty(_writes);
+        _client.Verify(c => c.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // GH #2239, GH #2131: the refusals reach the caller with their code and message.

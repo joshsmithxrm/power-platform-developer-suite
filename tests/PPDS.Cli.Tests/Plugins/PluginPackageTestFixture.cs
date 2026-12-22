@@ -91,6 +91,25 @@ internal static class PluginPackageTestFixture
         return nupkgPath;
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> SingleAssemblies = new();
+
+    /// <summary>A real, empty assembly of the given name, for tests whose upload is checked but never loaded.</summary>
+    internal static byte[] CreateAssembly(string name) => SingleAssemblies.GetOrAdd(name,
+        static key => Compile(new TestPackageAssembly(key, key + ".dll", "public class Marker { }"), new Dictionary<string, byte[]>()));
+
+    /// <summary>An assembly of the given source, which can use the Dataverse SDK.</summary>
+    internal static byte[] CreateAssembly(string name, string source, bool referencesPpdsPlugins = false, bool signed = false)
+        => Compile(new TestPackageAssembly(name, name + ".dll", source, ReferencesSdk: true, ReferencesPpdsPlugins: referencesPpdsPlugins,
+            StrongNamePublicKey: signed ? typeof(object).Assembly.GetName().GetPublicKey() : null), new Dictionary<string, byte[]>());
+
+    /// <summary>An assembly whose source uses <c>Missing.Base</c> or <c>Missing.IHelper</c>, from an assembly that is not provided.</summary>
+    internal static byte[] CreateAssemblyMissingItsDependency(string name, string source)
+    {
+        var missing = Compile(new TestPackageAssembly("Missing", "Missing.dll", "namespace Missing { public class Base { } public interface IHelper { } }"), new Dictionary<string, byte[]>());
+        return Compile(new TestPackageAssembly(name, name + ".dll", source, ReferencesSdk: true, AssemblyReferences: ["Missing"]),
+            new Dictionary<string, byte[]> { ["Missing"] = missing });
+    }
+
     private static byte[] Compile(
         TestPackageAssembly source,
         IReadOnlyDictionary<string, byte[]> compiledAssemblies)

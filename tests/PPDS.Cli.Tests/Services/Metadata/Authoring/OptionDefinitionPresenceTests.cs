@@ -12,7 +12,6 @@ namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 public sealed class OptionDefinitionPresenceTests
 {
     [Fact]
-    [Trait("AC", "AC-111")]
     public void ExistingIntAndConstructorContract_RemainsWithAdditiveReadOnlyPresence()
     {
         var type = typeof(OptionDefinition);
@@ -35,7 +34,6 @@ public sealed class OptionDefinitionPresenceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-112")]
     public void RoundTrip_OmissionAndExplicitZeroRemainDifferent(bool camelCase)
     {
         var options = new JsonSerializerOptions { PropertyNamingPolicy = camelCase ? JsonNamingPolicy.CamelCase : null };
@@ -56,7 +54,6 @@ public sealed class OptionDefinitionPresenceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-112")]
     public void ExplicitZero_SurvivesDefaultValueIgnorePolicy()
     {
         var options = new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault };
@@ -67,7 +64,6 @@ public sealed class OptionDefinitionPresenceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-112")]
     public void Read_PreservesCaseSensitivityAndAllExistingFields(bool caseInsensitive)
     {
         const string payload = "{\"lAbEl\":\"Mixed\",\"vAlUe\":7,\"dEsCrIpTiOn\":\"Details\",\"cOlOr\":\"#123456\",\"unknown\":true}";
@@ -85,12 +81,10 @@ public sealed class OptionDefinitionPresenceTests
     [InlineData("{\"Value\":null}")]
     [InlineData("{\"Value\":\"7\"}")]
     [InlineData("{\"Value\":2147483648}")]
-    [Trait("AC", "AC-112")]
     public void DirectModel_InvalidIntJsonRetainsRejection(string payload) =>
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<OptionDefinition>(payload));
 
     [Fact]
-    [Trait("AC", "AC-112")]
     public void Read_RespectsExplicitNumberHandling()
     {
         var options = new JsonSerializerOptions { NumberHandling = JsonNumberHandling.AllowReadingFromString };
@@ -98,7 +92,6 @@ public sealed class OptionDefinitionPresenceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-112")]
     public void UnknownMemberDisallow_RemainsEnforced()
     {
         var options = new JsonSerializerOptions { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
@@ -106,7 +99,6 @@ public sealed class OptionDefinitionPresenceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-110")]
     public void GlobalGrammar_PreservesValidLegacyAndAddsBareLabels()
     {
         var options = OptionSetCommand.ParseOptionDefinitions("Automatic,Zero=0,X=Y=718980007,,");
@@ -122,12 +114,10 @@ public sealed class OptionDefinitionPresenceTests
     [InlineData("Broken=abc")]
     [InlineData("=1")]
     [InlineData("Broken=")]
-    [Trait("AC", "AC-110")]
     public void GlobalGrammar_MalformedNonemptyDefinitionsRejectInsteadOfDisappearing(string raw) =>
         Assert.Throws<FormatException>(() => OptionSetCommand.ParseOptionDefinitions(raw));
 
     [Fact]
-    [Trait("AC", "AC-110")]
     public void OptionsFile_OmittedAndExistingNullCompatibilityAreDistinctFromExplicitZero()
     {
         var directory = Path.Combine(Path.GetTempPath(), "ppds-option-presence-" + Guid.NewGuid().ToString("N"));

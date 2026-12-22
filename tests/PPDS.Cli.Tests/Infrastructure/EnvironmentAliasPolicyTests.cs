@@ -11,7 +11,6 @@ namespace PPDS.Cli.Tests.Infrastructure;
 public sealed class EnvironmentAliasPolicyTests
 {
     [Fact]
-    [Trait("AC", "AC-ALIAS-09")]
     public void Apply_IsIdempotentAndRetainsUnsupportedShortAlias()
     {
         var root = Program.CreateRootCommand(includeInternal: true);
@@ -36,8 +35,6 @@ public sealed class EnvironmentAliasPolicyTests
     [Theory]
     [InlineData("https://entity.fixture.invalid")]
     [InlineData("account")]
-    [Trait("AC", "AC-ALIAS-01")]
-    [Trait("AC", "AC-ALIAS-04")]
     public void RealEntityValues_KeepTheirRoleRegardlessOfShape(string value)
     {
         var root = Program.CreateRootCommand(includeInternal: false);
@@ -51,7 +48,6 @@ public sealed class EnvironmentAliasPolicyTests
     [Theory]
     [InlineData("qa-short-name")]
     [InlineData("not-a-url")]
-    [Trait("AC", "AC-ALIAS-05")]
     public void RealEnvironmentValues_DoNotBecomeEntityRoles(string value)
     {
         var root = Program.CreateRootCommand(includeInternal: false);
@@ -66,7 +62,6 @@ public sealed class EnvironmentAliasPolicyTests
     [InlineData("-e")]
     [InlineData("-e=account")]
     [InlineData("-env")]
-    [Trait("AC", "AC-ALIAS-05")]
     public void OtherOptionLiteralValues_DoNotBecomeEntityOptionTokens(string value)
     {
         var root = EntityRoot(out var entity);
@@ -80,7 +75,6 @@ public sealed class EnvironmentAliasPolicyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-05")]
     public void Terminator_KeepsLegacyLookingValuesAsArguments()
     {
         var root = EntityRoot(out _);
@@ -93,7 +87,6 @@ public sealed class EnvironmentAliasPolicyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-04")]
     public void RecursiveEntityOption_IsRecognizedOnSelectedChild()
     {
         var root = EntityRoot(out var entity);
@@ -105,7 +98,6 @@ public sealed class EnvironmentAliasPolicyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-04")]
     public void ParentLocalEntityOption_BindsItsActualIdentifierBeforeChild()
     {
         var root = EntityRoot(out var entity);
@@ -117,7 +109,6 @@ public sealed class EnvironmentAliasPolicyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-05")]
     public void RepeatedLongOnlyEntityOptions_DoNotInventShortUse()
     {
         var root = EntityRoot(out var entity);
@@ -129,7 +120,6 @@ public sealed class EnvironmentAliasPolicyTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-ALIAS-04")]
     public void RepeatedListAliases_WarnOnceInEitherOrder(bool shortFirst)
     {
         var root = new RootCommand();
@@ -144,7 +134,6 @@ public sealed class EnvironmentAliasPolicyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-05")]
     public void UnselectedEntityCommand_DoesNotChangeEnvironmentBinding()
     {
         var root = new RootCommand();

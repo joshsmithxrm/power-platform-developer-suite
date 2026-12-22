@@ -121,9 +121,7 @@ public sealed class MetadataCreateTableToolTests
 
     private static MetadataCreateTableTool CreateTool()
     {
-        var mockPoolManager = new Mock<IMcpConnectionPoolManager>();
         var context = new McpToolContext(
-            mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions { ReadOnly = false });

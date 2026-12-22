@@ -458,7 +458,7 @@ public class PluginTraceAgeDeleteTests
         var none = new FlowFake(count: 0);
 
         var preview = await PluginTraceOlderThanDeletion.RunAsync(
-            dry.Object, new TestClock(Now), Request(TimeSpan.FromDays(7), dryRun: true, json: true), (_, _) => throw new InvalidOperationException());
+            dry.Object, new TestClock(Now), Request(TimeSpan.FromDays(7), dryRun: true), (_, _) => throw new InvalidOperationException());
         var empty = await PluginTraceOlderThanDeletion.RunAsync(
             none.Object, new TestClock(Now), Request(TimeSpan.FromDays(7)), (_, _) => throw new InvalidOperationException());
 
@@ -468,18 +468,15 @@ public class PluginTraceAgeDeleteTests
         none.DeleteCutoffs.Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Flow_WithoutAWayToConfirm_IsRefusedBeforeCounting(bool json, bool redirected)
+    [Fact]
+    public async Task Flow_WithoutAWayToConfirm_IsRefusedBeforeCounting()
     {
         var traces = new FlowFake(count: 4);
 
         var act = () => PluginTraceOlderThanDeletion.RunAsync(
-            traces.Object, new TestClock(Now), Request(TimeSpan.FromDays(7), json: json, redirected: redirected), (_, _) => true);
+            traces.Object, new TestClock(Now), Request(TimeSpan.FromDays(7), redirected: true), (_, _) => true);
 
-        (await act.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        (await act.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(ErrorCodes.Operation.ConfirmationRequired);
         traces.CountFilters.Should().BeEmpty();
         traces.DeleteCutoffs.Should().BeEmpty();
     }
@@ -501,12 +498,12 @@ public class PluginTraceAgeDeleteTests
     }
 
     [Theory]
-    [InlineData(true, false, true, true)]     // --force
-    [InlineData(false, true, true, true)]     // --dry-run deletes nothing
-    [InlineData(false, false, false, false)]  // a terminal: the prompt shows the cut-off and count
-    public void ConfirmationProblem_WithForceDryRunOrATerminal_IsNone(bool force, bool dryRun, bool json, bool redirected)
+    [InlineData(true, false, true)]     // --force
+    [InlineData(false, true, true)]     // --dry-run deletes nothing
+    [InlineData(false, false, false)]   // a terminal: the prompt shows the cut-off and count
+    public void ConfirmationProblem_WithForceDryRunOrATerminal_IsNone(bool force, bool dryRun, bool redirected)
     {
-        PluginTraceOlderThanDeletion.ConfirmationProblem(force, dryRun, json, redirected).Should().BeNull();
+        PluginTraceOlderThanDeletion.ConfirmationProblem(force, dryRun, redirected).Should().BeNull();
     }
 
     // ─── The daemon's days value ────────────────────────────────────────────────
@@ -535,8 +532,8 @@ public class PluginTraceAgeDeleteTests
         TimeZoneInfo.CreateCustomTimeZone("test+10", TimeSpan.FromHours(10), "test+10", "test+10");
 
     private static OlderThanDeletionRequest Request(
-        TimeSpan age, bool force = false, bool dryRun = false, bool json = false, bool redirected = false)
-        => new(age, dryRun, force, json, redirected);
+        TimeSpan age, bool force = false, bool dryRun = false, bool redirected = false)
+        => new(age, dryRun, force, redirected);
 
     private static DateTime[] TenTracesFromTheLastHours()
         => Enumerable.Range(0, 10).Select(i => Now.AddMinutes(-30.0 * i)).ToArray();
@@ -580,7 +577,8 @@ public class PluginTraceAgeDeleteTests
                 {
                     if (DeletesReportMissing)
                     {
-                        return Task.FromException(new InvalidOperationException($"plugintracelog With Id = {id} does not exist"));
+                        return Task.FromException(new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, $"Entity 'PluginTraceLog' With Id = {id} Does Not Exist"));
                     }
 
                     lock (_gate)

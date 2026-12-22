@@ -44,7 +44,9 @@ namespace PPDS.Migration.Import
         }
 
         private const string NotWrittenReason =
-            "the referenced record was not written by this import (it is not in the data, a filter or a skipped entity left it out, or its write failed)";
+            "this import tried to write the referenced record and could not confirm it";
+        private const string NotStartedReason =
+            "the referenced record was not sent, because the import stopped before its table";
 
         /// <inheritdoc />
         public string PhaseName => "Deferred Fields";
@@ -64,6 +66,7 @@ namespace PPDS.Migration.Import
             var outcomes = context.DeferredOutcomes ?? new DeferredTally();
             var skipUnresolved = context.Options.SkipUnresolvedLookups;
             var unresolvedErrors = new List<MigrationError>();
+            var onlyNotStarted = true; // every unresolved lookup names a row of a table that was never started
             var pending = new List<(string EntityName, string FieldList, List<Entity> Updates, List<Guid> SourceIds)>();
 
             // Pass 1: build every entity's updates and find unresolved lookups before anything is written,
@@ -103,19 +106,44 @@ namespace PPDS.Migration.Import
                     var hasUpdates = false;
                     List<string>? unresolved = null;
                     var requiredMissing = false;
+                    var notStarted = true;
 
                     foreach (var fieldName in fields)
                     {
-                        if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
+                        if (WaitingLookup(context, record, fieldName) is { } er)
                         {
+                            var how = context.Lookups?.HowToSet(entityName, fieldName) ?? DeferredWrite.Update;
+                            if (how == DeferredWrite.CreateOnly)
+                            {
+                                context.Warnings.AddWarning(new ImportWarning
+                                {
+                                    Code = ImportWarningCodes.UnresolvedLookupSkipped,
+                                    Entity = entityName,
+                                    Message = $"Record {record.Id}: lookup {fieldName} -> {er.LogicalName} {er.Id} was left unset: " +
+                                              "the target accepts this column only when the record is created, and the record it " +
+                                              "names is written later.",
+                                    Impact = "1 lookup left unset"
+                                });
+                            }
+                            if (how != DeferredWrite.Update)
+                                continue;
+
                             if (context.TryGetWrittenId(er.LogicalName, er.Id, out var mappedId))
                             {
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);
                                 hasUpdates = true;
                             }
+                            else if (context.WrittenRecords?.HasUnconfirmedAttempt(er.LogicalName, er.Id) == false)
+                            {
+                                // The same rule as the first write: this import did not try to write the record
+                                // (a filter left it out), so the lookup is sent and Dataverse decides.
+                                update[fieldName] = context.Lookups?.ForUnwritten(er) ?? new EntityReference(er.LogicalName, er.Id);
+                                hasUpdates = true;
+                            }
                             else
                             {
                                 requiredMissing |= required?.Contains(fieldName) == true;
+                                notStarted &= context.WrittenRecords?.IsNotStarted(er.LogicalName, er.Id) == true;
                                 (unresolved ??= new List<string>()).Add(
                                     $"{fieldName} -> {er.LogicalName} {er.Id}");
                             }
@@ -124,6 +152,7 @@ namespace PPDS.Migration.Import
 
                     if (unresolved != null)
                     {
+                        var reason = notStarted ? NotStartedReason : NotWrittenReason;
                         if (skipUnresolved && !requiredMissing)
                         {
                             foreach (var lookup in unresolved)
@@ -133,7 +162,7 @@ namespace PPDS.Migration.Import
                                     Code = ImportWarningCodes.UnresolvedLookupSkipped,
                                     Entity = entityName,
                                     Message = $"Record {record.Id}: lookup {lookup} could not be resolved " +
-                                              $"({NotWrittenReason}) and was left unset.",
+                                              $"({reason}) and was left unset.",
                                     Impact = "1 lookup left unset"
                                 });
                             }
@@ -146,14 +175,16 @@ namespace PPDS.Migration.Import
                                 EntityLogicalName = entityName,
                                 RecordId = record.Id,
                                 Message = $"Lookup {string.Join("; ", unresolved)} could not be resolved: " +
-                                          $"{NotWrittenReason}. None of the record's " +
+                                          $"{reason}. None of the record's " +
                                           $"deferred lookups ({fieldList}) was set; they are not part of the record's " +
                                           "entity-phase write. " +
-                                          (requiredMissing
+                                          (notStarted ? "Correct the row that stopped the import, then import again."
+                                              : requiredMissing
                                               ? "A required lookup cannot be skipped."
                                               : "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups (--skip-unresolved-lookups).")
                             };
                             unresolvedErrors.Add(unresolvedError);
+                            onlyNotStarted &= notStarted;
 
                             // Recorded once, where it is found, so an import interrupted later in this phase still
                             // reports it. A strict run stops below and reports it through its exception instead.
@@ -185,49 +216,64 @@ namespace PPDS.Migration.Import
 
             if (unresolvedErrors.Count > 0 && !context.Options.ContinueOnError)
             {
-                throw new UnresolvedLookupException(unresolvedErrors);
+                // The import has already stopped writing tables. Rows that wait for a table it did not start are
+                // reported, and every other written row still gets its later steps.
+                if (!onlyNotStarted)
+                    throw new UnresolvedLookupException(unresolvedErrors);
+
+                foreach (var error in unresolvedErrors)
+                    outcomes.AddUnresolved(error);
             }
 
             // Pass 2: write the deferred lookups.
-            for (var group = 0; group < pending.Count; group++)
+            outcomes.Planned = pending.Sum(item => item.Updates.Count);
+            try
             {
-                var (entityName, fieldList, updates, sourceIds) = pending[group];
-                _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
-                    updates.Count, entityName, fieldList);
-
-                // Report initial progress
-                context.Progress.Report(new ProgressEventArgs
+                for (var group = 0; group < pending.Count; group++)
                 {
-                    Phase = MigrationPhase.ProcessingDeferredFields,
-                    Entity = entityName,
-                    Field = fieldList,
-                    Current = 0,
-                    Total = updates.Count,
-                    Message = $"Updating deferred fields: {fieldList}"
-                });
+                    var (entityName, fieldList, updates, sourceIds) = pending[group];
+                    _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
+                        updates.Count, entityName, fieldList);
 
-                var result = await ExecuteUpdatesAsync(
-                    entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
-
-                if (result.WasCancelled)
-                    throw new OperationCanceledException(cancellationToken);
-
-                var unconfirmed = result.Errors.Count(error => error.IsUnconfirmed);
-                if (unconfirmed > 0 || result.NotAttemptedCount > 0)
-                {
+                    // Report initial progress
                     context.Progress.Report(new ProgressEventArgs
                     {
                         Phase = MigrationPhase.ProcessingDeferredFields,
                         Entity = entityName,
-                        Message = $"{result.NotAttemptedCount:N0} deferred lookup update(s) not attempted. " +
-                                  $"{unconfirmed:N0} unconfirmed. Verify unconfirmed updates before retrying."
+                        Field = fieldList,
+                        Current = 0,
+                        Total = updates.Count,
+                        Message = $"Updating deferred fields: {fieldList}"
                     });
+
+                    var result = await ExecuteUpdatesAsync(
+                        entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
+
+                    if (result.WasCancelled)
+                        throw new OperationCanceledException(cancellationToken);
+
+                    var unconfirmed = result.Errors.Count(error => error.IsUnconfirmed);
+                    if (unconfirmed > 0 || result.NotAttemptedCount > 0)
+                    {
+                        context.Progress.Report(new ProgressEventArgs
+                        {
+                            Phase = MigrationPhase.ProcessingDeferredFields,
+                            Entity = entityName,
+                            Message = $"{result.NotAttemptedCount:N0} deferred lookup update(s) not attempted. " +
+                                      $"{unconfirmed:N0} unconfirmed. Verify unconfirmed updates before retrying."
+                        });
+                    }
+                    if (!result.IsSuccess && !context.Options.ContinueOnError)
+                    {
+                        outcomes.AddNotAttempted(pending.Skip(group + 1).Sum(item => item.Updates.Count));
+                        break;
+                    }
                 }
-                if (!result.IsSuccess && !context.Options.ContinueOnError)
-                {
-                    outcomes.AddNotAttempted(pending.Skip(group + 1).Sum(item => item.Updates.Count));
-                    break;
-                }
+            }
+            catch
+            {
+                outcomes.Stop();
+                throw;
             }
 
             stopwatch.Stop();
@@ -237,6 +283,12 @@ namespace PPDS.Migration.Import
             return phase;
         }
 
+        // The value the first write held back, or, when there was no entity phase, the record's own.
+        private static EntityReference? WaitingLookup(ImportContext context, Entity record, string field) =>
+            context.Lookups != null
+                ? context.Lookups.HeldBack(record, field)
+                : record.Contains(field) ? record[field] as EntityReference : null;
+
         // These lookups are listed as warnings, not errors, so a record whose write failed is not counted
         // as failed a second time.
         private static void WarnWriteUnknown(
@@ -244,7 +296,8 @@ namespace PPDS.Migration.Import
         {
             foreach (var fieldName in fields)
             {
-                if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
+                if (WaitingLookup(context, record, fieldName) is { } er &&
+                    context.Lookups?.HowToSet(entityName, fieldName) is null or DeferredWrite.Update)
                 {
                     context.Warnings.AddWarning(new ImportWarning
                     {
@@ -291,8 +344,11 @@ namespace PPDS.Migration.Import
             // A bulk call's outcomes are confirmed when it returns. The fallback counts each of its own
             // updates as it settles, and its result is never passed here, so nothing is counted twice.
             var offset = 0;
+            var returnedCalls = 0;
+            var oneByOne = false;
             void CaptureBulkResult(BulkOperationResult returned)
             {
+                returnedCalls++;
                 outcomes.AddUpdated(returned.SuccessCount);
                 outcomes.AddNotAttempted(returned.NotAttemptedCount);
                 var unconfirmed = 0;
@@ -300,6 +356,14 @@ namespace PPDS.Migration.Import
                 {
                     outcomes.AddUnconfirmed(entityName, sourceIds[offset + error.Index]);
                     unconfirmed++;
+                }
+                foreach (var error in returned.Errors.Where(error => !error.IsUnconfirmed))
+                {
+                    // Without a position, the error still says why, but not which record.
+                    var index = offset + error.Index;
+                    outcomes.AddRejection(entityName,
+                        error.Index >= 0 && index < sourceIds.Count ? sourceIds[index] : Guid.Empty,
+                        error.ErrorCode, error.Message);
                 }
                 // The SDK includes uncertain writes in FailureCount for compatibility.
                 outcomes.AddRejected(returned.FailureCount - unconfirmed);
@@ -314,14 +378,25 @@ namespace PPDS.Migration.Import
                     BulkOperationType.Update,
                     bulkOptions,
                     null, // clientOptions
-                    (_, recs) => ExecuteIndividualUpdatesAsync(
-                        entityName, recs.ToList(), sourceIds, fieldList, context, outcomes, cancellationToken),
+                    (_, recs) =>
+                    {
+                        oneByOne = true;
+                        return ExecuteIndividualUpdatesAsync(
+                            entityName, recs.ToList(), sourceIds, fieldList, context, outcomes, cancellationToken);
+                    },
                     progressAdapter,
                     bulkResultReturned: CaptureBulkResult,
                     cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (offset != 0 && !IsInterruption(context, ex))
+            catch (Exception ex)
             {
+                // The probe is the first call. An executor that stops with an exception publishes what it sent, and
+                // that is then the second one. Without it, nobody knows how far the call got.
+                if (!oneByOne && returnedCalls < 2)
+                    outcomes.AddUnknown(updates.Count - returnedCalls);
+                if (offset == 0 || IsInterruption(context, ex))
+                    throw;
+
                 // The probe settled. A later exception is a run diagnostic, not a second row rejection.
                 // Preserve all observed batches and let the caller see the original exception.
                 outcomes.MarkStop(ex, cleanupDiagnostic: true);
@@ -386,6 +461,10 @@ namespace PPDS.Migration.Import
                         });
                     }
 
+                    // The report failed while the request was out, so its answer is not known either.
+                    else if (client != null && IsInterruption(context, ex))
+                        outcomes.AddUnknown(1);
+
                     if (IsInterruption(context, ex))
                         interruption = ExceptionDispatchInfo.Capture(ex);
                     else if (!unconfirmed)
@@ -436,22 +515,24 @@ namespace PPDS.Migration.Import
                         Message = ConnectionStringRedactor.RedactExceptionMessage(rejection.Message)
                     });
 
+                    outcomes.AddRejection(entityName, sourceIds[i],
+                        (rejection as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail?.ErrorCode,
+                        rejection.Message);
                     if (!context.Options.ContinueOnError)
                     {
                         // A strict rejection is the primary outcome and stops the phase, once, even when the
                         // release then threw a cancellation or this import's own report failure (#2218). That
                         // secondary interruption is logged, not thrown. The rejection is marked so the importer
-                        // keeps the confirmed counts the interruption would have kept; it is still one failed
-                        // record, so it is not a cleanup diagnostic. Without such a release interruption the
-                        // strict stop is unchanged (#1945) and nothing is marked.
+                        // keeps the confirmed counts and the row recorded above (#1945). It is still one failed
+                        // record, so it is not a cleanup diagnostic.
                         if (interruption != null)
                         {
                             _logger?.LogDebug(interruption.SourceException,
                                 "Releasing the client for {Entity} record {RecordId} was interrupted after its update failed",
                                 entityName, updates[i].Id);
-                            outcomes.MarkStop(rejection, cleanupDiagnostic: false);
                         }
 
+                        outcomes.MarkStop(rejection, cleanupDiagnostic: false);
                         ExceptionDispatchInfo.Throw(rejection);
                     }
                 }

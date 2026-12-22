@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.Logging;
@@ -34,21 +33,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     private readonly IShakedownGuard _guard;
     private readonly ILogger<PluginRegistrationService> _logger;
 
-    // Cache for entity type codes (ETCs) - some like pluginpackage vary by environment
-    private readonly ConcurrentDictionary<string, int> _entityTypeCodeCache = new();
-
     #region Dataverse Constants
 
     // Solution component type codes (from Microsoft.Crm.Sdk.Messages.ComponentType)
     private const int ComponentTypePluginAssembly = 91;
     private const int ComponentTypeSdkMessageProcessingStep = 92;
-
-    // Well-known component type codes that are consistent across all environments
-    private static readonly Dictionary<string, int> WellKnownComponentTypes = new()
-    {
-        [PluginAssembly.EntityLogicalName] = ComponentTypePluginAssembly,
-        [SdkMessageProcessingStep.EntityLogicalName] = ComponentTypeSdkMessageProcessingStep
-    };
 
     // Entity logical name for secure configuration (no early-bound class generated)
     private const string SecureConfigEntityName = "sdkmessageprocessingstepsecureconfig";
@@ -587,9 +576,20 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         };
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var response = (RetrieveEntityResponse)await ExecuteAsync(request, client, cancellationToken);
+        RetrieveEntityResponse response;
+        try
+        {
+            response = (RetrieveEntityResponse)await ExecuteAsync(request, client, cancellationToken);
+        }
+        // ObjectDoesNotExist: the code Dataverse gives for an unknown table, whatever the user's language.
+        catch (FaultException<OrganizationServiceFault> ex) when (ex.Detail?.ErrorCode == unchecked((int)0x80040217))
+        {
+            throw new PpdsException(ErrorCodes.Operation.NotFound, $"There is no table named '{entityLogicalName}'.", ex);
+        }
 
         return response.EntityMetadata.Attributes
+            // Dataverse fills these in from another column (the name of a lookup or choice), so a step cannot filter on them.
+            .Where(a => string.IsNullOrEmpty(a.AttributeOf))
             .Select(a => new AttributeMetadataInfo(
                 a.LogicalName,
                 a.DisplayName?.UserLocalizedLabel?.Label ?? a.LogicalName,
@@ -1165,9 +1165,21 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         }
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        return results.Entities.FirstOrDefault()?.Id;
+        try
+        {
+            var results = await RetrieveMultipleAsync(query, client, cancellationToken);
+            return results.Entities.FirstOrDefault()?.Id;
+        }
+        // Dataverse refuses the query for a table it does not have, instead of finding no row (GH #2314).
+        catch (FaultException<OrganizationServiceFault> ex) when (IsUnknownTable(ex, primaryEntity) || IsUnknownTable(ex, secondaryEntity))
+        {
+            return null;
+        }
     }
+
+    private static bool IsUnknownTable(Exception fault, string? table) => !string.IsNullOrEmpty(table) &&
+        fault.Message.Contains("MetadataCache", StringComparison.Ordinal) &&
+        fault.Message.Contains($"'{table}'", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Formats the error for a message/entity combination that has no SDK message filter row —
@@ -1217,13 +1229,15 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         _guard.EnsureCanMutate("plugins.assembly.upsert");
         // Refuses a name shared by several assemblies (Validation.InvalidValue) before any write.
         var existing = await GetAssemblyByNameAsync(name, cancellationToken);
+        if (!string.IsNullOrEmpty(solutionName)) await RequireUnmanagedSolutionAsync(solutionName, cancellationToken);
 
         if (existing != null)
         {
+            EnsureFileIsAssembly(content, name);
             // Only the new build is written: the registered name, isolation mode and source type stay as they are.
             var update = new PluginAssembly { Id = existing.Id, Content = Convert.ToBase64String(content) };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-            await UpdateAsync(update, client, cancellationToken);
+            await SendUploadAsync("assembly", async () => { await UpdateAsync(update, client, cancellationToken); return existing.Id; });
 
             // Add to solution even on update (handles case where component exists but isn't in solution)
             if (!string.IsNullOrEmpty(solutionName))
@@ -1243,7 +1257,10 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 SourceType = pluginassembly_sourcetype.Database
             };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-            return await CreateWithSolutionAsync(entity, solutionName, client, cancellationToken);
+            var id = await SendUploadAsync("assembly", () => CreateAsync(entity, client, cancellationToken));
+            if (!string.IsNullOrEmpty(solutionName))
+                await AddToSolutionAsync(id, ComponentTypePluginAssembly, solutionName, cancellationToken);
+            return id;
         }
     }
 
@@ -1273,11 +1290,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             throw new PpdsException(ErrorCodes.Operation.NotSupported,
                 $"Assembly '{existing.Name}' belongs to a plugin package and cannot be updated on its own. Update the package instead.");
 
-        var fileAssemblyName = ReadAssemblyName(content);
-        if (!string.Equals(fileAssemblyName, existing.Name, StringComparison.OrdinalIgnoreCase))
-            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
-                $"The file is assembly '{fileAssemblyName}', but the selected record is assembly '{existing.Name}'. " +
-                "Choose the file built from the selected assembly.");
+        EnsureFileIsAssembly(content, existing.Name);
+
+        if (!string.IsNullOrEmpty(solutionName)) await RequireUnmanagedSolutionAsync(solutionName, cancellationToken);
 
         // Only the binary is sent: the record keeps its own name, isolation mode and source type.
         var entity = new PluginAssembly
@@ -1288,7 +1303,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
         {
-            await UpdateAsync(entity, client, cancellationToken);
+            await SendUploadAsync("assembly", async () => { await UpdateAsync(entity, client, cancellationToken); return existing.Id; });
         }
 
         if (!string.IsNullOrEmpty(solutionName))
@@ -1297,6 +1312,39 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         }
 
         return existing.Id;
+    }
+
+    /// <summary>
+    /// Refuses a file that is not the named assembly (GH #2286).
+    /// </summary>
+    /// <remarks>
+    /// Dataverse refuses to replace an assembly with another one. It creates a new assembly under the name in
+    /// the file, not the name sent, so deploy checks a new assembly too: it would not find it again by its name.
+    /// </remarks>
+    internal static void EnsureFileIsAssembly(byte[] content, string expectedName)
+    {
+        var fileAssemblyName = ReadAssemblyName(content);
+        if (!string.Equals(fileAssemblyName, expectedName, StringComparison.OrdinalIgnoreCase))
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"The file is assembly '{fileAssemblyName}', not assembly '{expectedName}'. Nothing was uploaded. " +
+                $"Choose the file built as '{expectedName}'.");
+    }
+
+    /// <summary>
+    /// Sends an upload and reports a refusal by Dataverse with its reason (GH #2162). Throttling and every other
+    /// failure keep their own type, so they are still reported as what they are.
+    /// </summary>
+    private static async Task<Guid> SendUploadAsync(string what, Func<Task<Guid>> send)
+    {
+        try
+        {
+            return await send();
+        }
+        catch (FaultException<OrganizationServiceFault> ex)
+            when (!ServiceProtectionException.IsServiceProtectionError(ex.Detail?.ErrorCode ?? 0))
+        {
+            throw new PpdsException(ErrorCodes.Plugin.UploadRefused, $"Dataverse refused the {what}: {DataverseRefusal.Text(ex)}", ex);
+        }
     }
 
     /// <summary>
@@ -1533,7 +1581,6 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     public async Task<Guid> UpsertPluginTypeAsync(
         Guid assemblyId,
         string typeName,
-        string? solutionName = null,
         CancellationToken cancellationToken = default)
     {
         _guard.EnsureCanMutate("plugins.pluginType.upsert");
@@ -1570,7 +1617,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             Name = typeName
         };
 
-        return await CreateWithSolutionAsync(entity, solutionName, client, cancellationToken);
+        return await CreateAsync(entity, client, cancellationToken);
     }
 
     /// <summary>Checks target-dependent field writes without dispatching any mutation.</summary>
@@ -1675,7 +1722,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
 
         // Resolve the row to write:
-        //  - identity == null                    -> legacy behavior: locate by (EventHandler, Name).
+        //  - identity == null                    -> create only: a step of that name on the handler is refused.
         //  - identity with a non-null step id     -> update exactly that GUID (never a same-named sibling).
         //  - identity with a null step id         -> force-create: skip the lookup entirely.
         var columns = new ColumnSet(
@@ -1715,12 +1762,14 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 if (actual?.Id != handler.Id || actual.LogicalName != handler.LogicalName)
                     throw new PpdsException(ErrorCodes.Validation.InvalidValue,
                         $"Cannot confirm that step '{existing.Id}' belongs to {handler.LogicalName} '{handler.Id}'. Select the intended step by ID.");
-                if (stepConfig.NameIsGenerated)
-                    throw new PpdsException(ErrorCodes.Operation.Duplicate,
-                        $"A step named '{stepConfig.Name}' already exists ({existing.Id}). No name was given, so PPDS cannot tell whether " +
-                        "you mean that step or a new one. Nothing was written. Give a name to add another step, or use " +
-                        "'ppds plugins update step' to change the existing one.");
+                // Registering never changes an existing step (GH #2267).
+                throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                    $"A step named '{stepConfig.Name}' already exists here ({existing.Id}). Nothing was written. " +
+                    "Give another name to add a step, or update the existing one.");
             }
+            // A step is added to its solution after it is created, and registering again is refused: a solution
+            // that cannot take it must stop the registration while there is nothing to clean up.
+            if (!string.IsNullOrEmpty(solutionName)) await RequireUnmanagedSolutionAsync(solutionName, client, cancellationToken);
         }
         else if (identity.ExistingStepId is { } existingStepId)
         {
@@ -1776,6 +1825,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             entity.SupportedDeployment = (sdkmessageprocessingstep_supporteddeployment)MapDeploymentToValue((string?)deployment);
         if (desired.TryGetValue("invocationSource", out var invocationSource))
             entity.InvocationSource = MapInvocationSourceToValue((string?)invocationSource);
+        else if (existing == null)
+            entity.InvocationSource = sdkmessageprocessingstep_invocationsource.Parent;
         foreach (var (configField, attribute) in new[]
         {
             ("filteringAttributes", "filteringattributes"), ("unsecureConfiguration", "configuration"),
@@ -1850,7 +1901,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                     entity.SdkMessageProcessingStepSecureConfigId = new EntityReference(SecureConfigEntityName, secureConfigId);
                 }
 
-                stepId = await CreateWithSolutionAsync(entity, solutionName, client, cancellationToken, mutations);
+                stepId = await CreateStepAsync(entity, solutionName, client, cancellationToken, mutations);
 
                 // New steps are created enabled by default - disable if needed
                 if (!stepConfig.Enabled)
@@ -1874,12 +1925,14 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     /// <param name="stepId">The step ID.</param>
     /// <param name="imageConfig">The image configuration.</param>
     /// <param name="messageName">The SDK message name (e.g., "Create", "Update", "SetState").</param>
+    /// <param name="createOnly">Refuse a name the step's images already use instead of updating that image.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="PpdsException">Thrown when the message does not support images.</exception>
     public async Task<Guid> UpsertImageAsync(
         Guid stepId,
         PluginImageConfig imageConfig,
         string messageName,
+        bool createOnly = false,
         CancellationToken cancellationToken = default)
     {
         _guard.EnsureCanMutate("plugins.image.upsert");
@@ -1911,6 +1964,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             .ThenBy(e => e.GetAttributeValue<DateTime?>(SdkMessageProcessingStepImage.Fields.CreatedOn) ?? DateTime.MaxValue)
             .ThenBy(e => e.Id)
             .FirstOrDefault();
+        // Registering never changes an existing image (GH #2267).
+        if (createOnly && existing != null)
+            throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                $"An image named '{existing.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Name) ?? imageConfig.Name}' already exists on this step " +
+                $"({existing.Id}). Nothing was written. Give another name to add an image, or update the existing one.");
 
         var entity = new SdkMessageProcessingStepImage
         {
@@ -2525,7 +2583,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     /// <summary>
     /// Unregisters a plugin type and optionally its steps and images.
     /// </summary>
-    public async Task<UnregisterResult> UnregisterPluginTypeAsync(Guid pluginTypeId, bool force = false, CancellationToken cancellationToken = default)
+    public Task<UnregisterResult> UnregisterPluginTypeAsync(Guid pluginTypeId, bool force = false, CancellationToken cancellationToken = default)
+        => UnregisterPluginTypeCoreAsync(pluginTypeId, force, alone: true, cancellationToken);
+
+    /// <param name="alone">False for one type of an assembly that is being unregistered: other types can be gone already.</param>
+    private async Task<UnregisterResult> UnregisterPluginTypeCoreAsync(Guid pluginTypeId, bool force, bool alone, CancellationToken cancellationToken)
     {
         _guard.EnsureCanMutate("plugins.pluginType.unregister");
         // Get type info
@@ -2537,7 +2599,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 ErrorCodes.Plugin.NotFound);
 
         // Check for steps
-        var steps = await ListStepsForTypeAsync(pluginTypeId, options: null, cancellationToken);
+        var steps = await ListStepsToUnregisterAsync("Type", pluginType.TypeName, [pluginType], cancellationToken);
 
         if (steps.Count > 0 && !force)
         {
@@ -2548,6 +2610,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 ErrorCodes.Plugin.HasChildren,
                 stepCount: steps.Count);
         }
+
+        if (alone)
+            await RefuseWhenInUseAsync("Type", pluginType.TypeName, PluginType.EntityLogicalName, pluginTypeId, [], [pluginType], steps, cancellationToken);
 
         var result = new UnregisterResult
         {
@@ -2562,12 +2627,145 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             result += stepResult;
         }
 
-        // Delete type
-        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        await DeleteAsync(PluginType.EntityLogicalName, pluginTypeId, client, cancellationToken);
+        if (alone && steps.Count == 0)
+        {
+            await DeleteWithoutStepsAsync("Type", pluginType.TypeName, PluginType.EntityLogicalName, pluginTypeId, cancellationToken);
+        }
+        else
+        {
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+            await DeleteAsync(PluginType.EntityLogicalName, pluginTypeId, client, cancellationToken);
+        }
         result.TypesDeleted = 1;
 
         return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<Guid, string>> ListDataProvidersByPluginTypeAsync(CancellationToken cancellationToken = default)
+    {
+        // All columns: a data provider names a type in any of about twenty "...plugin" columns, none of them a lookup.
+        var query = new QueryExpression(EntityDataProvider.EntityLogicalName) { ColumnSet = new ColumnSet(true) };
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        return (await RetrieveAllPagesAsync(query, client, cancellationToken))
+            .SelectMany(provider => provider.Attributes
+                .Where(column => column.Key.EndsWith("plugin", StringComparison.Ordinal) && column.Value is Guid)
+                .Select(column => (TypeId: (Guid)column.Value, Name: provider.GetAttributeValue<string>(EntityDataProvider.Fields.Name) ?? "(no name)")))
+            .GroupBy(use => use.TypeId)
+            .ToDictionary(uses => uses.Key, uses => string.Join(", ", uses.Select(use => use.Name).Distinct().Select(name => $"\"{name}\"")));
+    }
+
+    /// <summary>
+    /// Refuses, before the first delete, when something that stays behind uses the record or one of its types (GH #2273).
+    /// Dataverse protects a type in a package only as long as the whole package is deleted: it deletes the type alone,
+    /// and a data provider that uses it then points at nothing. So data providers are read here for every case.
+    /// </summary>
+    private async Task RefuseWhenInUseAsync(
+        string entityType, string entityName, string logicalName, Guid id,
+        IReadOnlyCollection<PluginAssemblyInfo> assemblies, IReadOnlyCollection<PluginTypeInfo> types, IReadOnlyCollection<PluginStepInfo> steps,
+        CancellationToken cancellationToken)
+    {
+        if (types.Count > 0)
+        {
+            var providers = await ListDataProvidersByPluginTypeAsync(cancellationToken);
+            var uses = types.Where(type => providers.ContainsKey(type.Id)).Select(type => $"{providers[type.Id]} uses {type.TypeName}").ToList();
+            if (uses.Count > 0)
+                throw new UnregisterException(
+                    $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. A data provider still uses {(entityType == "Type" ? "it" : "one of its plugin types")}: {string.Join(", ", uses)}. " +
+                    "Nothing was deleted. Remove that data provider with 'ppds data-providers unregister', or give it another type, then try again. --force does not help.",
+                    entityName, entityType, ErrorCodes.Plugin.InUse)
+                {
+                    InTheWay = string.Join(", ", uses)
+                };
+        }
+
+        // Without steps the record is deleted in one request, which Dataverse refuses as a whole.
+        if (steps.Count == 0) return;
+
+        var goesWithIt = assemblies.Select(a => a.Id).Concat(types.Select(t => t.Id)).Concat(steps.Select(s => s.Id)).ToHashSet();
+        var request = new RetrieveDependenciesForDeleteRequest { ObjectId = id, ComponentType = await ComponentTypeOfAsync(logicalName, cancellationToken) };
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        var response = (RetrieveDependenciesForDeleteResponse)await ExecuteAsync(request, client, cancellationToken);
+        var others = response.EntityCollection.Entities
+            .Select(dependency => dependency.GetAttributeValue<Guid>("dependentcomponentobjectid"))
+            .Where(dependent => !goesWithIt.Contains(dependent)).Distinct().Count();
+        if (others > 0)
+            throw new UnregisterException(
+                $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. {others} other component(s) still use it, for example a workflow that runs one of its activities. " +
+                "Nothing was deleted. Remove or change them first, then try again. --force does not help.",
+                entityName, entityType, ErrorCodes.Plugin.InUse);
+    }
+
+    private async Task<int> ComponentTypeOfAsync(string logicalName, CancellationToken cancellationToken)
+    {
+        if (logicalName == PluginType.EntityLogicalName) return (int)componenttype.PluginType;
+        if (logicalName == PluginAssembly.EntityLogicalName) return (int)componenttype.PluginAssembly;
+
+        // A package's component type has no fixed number; each environment assigns its own.
+        var query = new QueryExpression("solutioncomponentdefinition") { ColumnSet = new ColumnSet("solutioncomponenttype") };
+        query.Criteria.AddCondition("primaryentityname", ConditionOperator.Equal, logicalName);
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        return (await RetrieveMultipleAsync(query, client, cancellationToken)).Entities.FirstOrDefault()?.GetAttributeValue<int?>("solutioncomponenttype")
+            ?? throw new PpdsException(ErrorCodes.Operation.NotSupported,
+                $"This environment lists no component type for '{logicalName}', so PPDS cannot check what still uses it. Nothing was deleted.");
+    }
+
+    /// <summary>
+    /// Deletes a package, assembly or type that has no step, by that one record. Dataverse removes its assemblies and
+    /// types with it. When something else uses one of them, for example a workflow, it refuses and keeps them all.
+    /// Deleting the types first would lose them before that refusal.
+    /// </summary>
+    private async Task DeleteWithoutStepsAsync(
+        string entityType, string entityName, string logicalName, Guid id, CancellationToken cancellationToken)
+    {
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        try
+        {
+            await DeleteAsync(logicalName, id, client, cancellationToken);
+        }
+        catch (FaultException<OrganizationServiceFault> ex) when (ex.Detail?.ErrorCode == ComponentIsReferenced)
+        {
+            throw new UnregisterException(
+                $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. Something else still uses it, for example a workflow that runs one of its activities. " +
+                "Nothing was deleted. Remove or change that first, then try again. --force does not help.",
+                entityName,
+                entityType,
+                ErrorCodes.Plugin.InUse);
+        }
+    }
+
+    /// <summary>Dataverse's code for "the component cannot be deleted because it is referenced by other components".</summary>
+    private const int ComponentIsReferenced = unchecked((int)0x8004F01F);
+
+    /// <summary>
+    /// Lists the steps of the types that are about to be deleted, and refuses when one is hidden (GH #2378). Dataverse
+    /// does not delete a type that still has a step, and a hidden step is usually the one it made for a Custom API,
+    /// which would stop working without it.
+    /// </summary>
+    private async Task<List<PluginStepInfo>> ListStepsToUnregisterAsync(
+        string entityType, string entityName, IEnumerable<PluginTypeInfo> types, CancellationToken cancellationToken)
+    {
+        var steps = new List<PluginStepInfo>();
+        var hidden = new List<(PluginStepInfo Step, string TypeName)>();
+        foreach (var type in types)
+        {
+            var typeSteps = await ListStepsForTypeAsync(type.Id, new PluginListOptions(IncludeHidden: true), cancellationToken);
+            steps.AddRange(typeSteps);
+            hidden.AddRange(typeSteps.Where(step => step.IsHidden).Select(step => (step, type.TypeName)));
+        }
+
+        if (hidden.Count > 0)
+            throw new UnregisterException(
+                $"Hidden steps are in the way, and PPDS does not delete them for you: {string.Join(", ", hidden.Select(h => $"\"{h.Step.Name}\" ({h.Step.Id}) of {h.TypeName}"))}. Nothing was deleted. " +
+                "Dataverse makes such a step for each Custom API. Remove the Custom API first with 'ppds custom-apis unregister', " +
+                "or a hidden step of your own with 'ppds plugins unregister step', then try again.",
+                entityName,
+                entityType,
+                ErrorCodes.Plugin.HasHiddenSteps)
+            {
+                InTheWay = string.Join(", ", hidden.Select(h => $"\"{h.Step.Name}\" of {h.TypeName}"))
+            };
+        return steps;
     }
 
     /// <summary>
@@ -2595,7 +2793,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         {
             throw new UnregisterException(
                 $"Cannot unregister assembly: {assembly.Name}. Assembly is owned by plugin package {assembly.PackageId.Value}. " +
-                $"Unregister the owning package instead: ppds plugins unregister package {assembly.PackageId.Value} --force.",
+                $"Unregister the owning package instead: ppds plugins unregister package {assembly.PackageId.Value}.",
                 assembly.Name,
                 "Assembly",
                 ErrorCodes.Operation.NotSupported);
@@ -2603,13 +2801,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         // Get types and their steps
         var types = await ListTypesForAssemblyAsync(assemblyId, cancellationToken);
-        var totalSteps = 0;
-
-        foreach (var type in types)
-        {
-            var steps = await ListStepsForTypeAsync(type.Id, options: null, cancellationToken);
-            totalSteps += steps.Count;
-        }
+        var steps = await ListStepsToUnregisterAsync("Assembly", assembly.Name, types, cancellationToken);
+        var totalSteps = steps.Count;
 
         if (totalSteps > 0 && !force)
         {
@@ -2622,16 +2815,28 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 stepCount: totalSteps);
         }
 
+        // For a package this was checked for all its assemblies at once.
+        if (deleteAssemblyDirectly)
+            await RefuseWhenInUseAsync("Assembly", assembly.Name, PluginAssembly.EntityLogicalName, assemblyId, [], types, steps, cancellationToken);
+
         var result = new UnregisterResult
         {
             EntityName = assembly.Name,
             EntityType = "Assembly"
         };
 
+        if (totalSteps == 0 && deleteAssemblyDirectly)
+        {
+            await DeleteWithoutStepsAsync("Assembly", assembly.Name, PluginAssembly.EntityLogicalName, assemblyId, cancellationToken);
+            result.TypesDeleted = types.Count;
+            result.AssembliesDeleted = 1;
+            return result;
+        }
+
         // Delete types (and their steps/images) in sequence
         foreach (var type in types)
         {
-            var typeResult = await UnregisterPluginTypeAsync(type.Id, force: true, cancellationToken);
+            var typeResult = await UnregisterPluginTypeCoreAsync(type.Id, force: true, alone: false, cancellationToken);
             result += typeResult;
         }
 
@@ -2647,7 +2852,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     }
 
     /// <summary>
-    /// Unregisters a plugin package and optionally all its assemblies, types, steps, and images.
+    /// Unregisters a plugin package with its assemblies and types, and optionally their steps and images.
     /// </summary>
     public async Task<UnregisterResult> UnregisterPackageAsync(Guid packageId, bool force = false, CancellationToken cancellationToken = default)
     {
@@ -2663,21 +2868,42 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         // Get assemblies
         var assemblies = await ListAssembliesForPackageAsync(packageId, cancellationToken);
 
-        if (assemblies.Count > 0 && !force)
+        var types = new List<PluginTypeInfo>();
+        foreach (var assembly in assemblies)
+            types.AddRange(await ListTypesForAssemblyAsync(assembly.Id, cancellationToken));
+
+        // A hidden step in any assembly must stop this before the first assembly loses its types.
+        var steps = await ListStepsToUnregisterAsync("Package", package.Name, types, cancellationToken);
+
+        // A package always brings its assemblies and their types, so only steps, which someone added, need --force.
+        if (steps.Count > 0 && !force)
         {
             throw new UnregisterException(
-                $"Cannot unregister package: {package.Name}. Package has {assemblies.Count} assembly(ies). Use --force to cascade delete all children.",
+                $"Cannot unregister package: {package.Name}. Package has {assemblies.Count} assembly(ies) with {types.Count} plugin type(s) and {steps.Count} active step(s). Use --force to cascade delete all children.",
                 package.Name,
                 "Package",
                 ErrorCodes.Plugin.HasChildren,
-                assemblyCount: assemblies.Count);
+                assemblyCount: assemblies.Count,
+                typeCount: types.Count,
+                stepCount: steps.Count);
         }
+
+        await RefuseWhenInUseAsync("Package", package.Name, PluginPackage.EntityLogicalName, packageId, assemblies, types, steps, cancellationToken);
 
         var result = new UnregisterResult
         {
             EntityName = package.Name,
             EntityType = "Package"
         };
+
+        if (steps.Count == 0)
+        {
+            await DeleteWithoutStepsAsync("Package", package.Name, PluginPackage.EntityLogicalName, packageId, cancellationToken);
+            result.TypesDeleted = types.Count;
+            result.AssembliesDeleted = assemblies.Count;
+            result.PackagesDeleted = 1;
+            return result;
+        }
 
         // Package-owned assemblies cannot be deleted directly. Delete their manually
         // registered descendants, then let deleting the package cascade the assemblies.
@@ -2822,86 +3048,36 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
     #region Private Helpers
 
-    /// <summary>
-    /// Gets the solution component type code for an entity.
-    /// Uses well-known values for system entities, queries metadata for custom entities like pluginpackage.
-    /// </summary>
-    private async Task<int> GetComponentTypeAsync(
-        string entityLogicalName,
-        IOrganizationService client,
-        CancellationToken cancellationToken = default)
+    /// <inheritdoc />
+    public async Task RequireUnmanagedSolutionAsync(string solutionName, CancellationToken cancellationToken = default)
     {
-        // Check well-known types first (no API call needed)
-        if (WellKnownComponentTypes.TryGetValue(entityLogicalName, out var wellKnownType))
-        {
-            return wellKnownType;
-        }
-
-        // Check cache
-        if (_entityTypeCodeCache.TryGetValue(entityLogicalName, out var cachedType))
-        {
-            return cachedType;
-        }
-
-        // Query entity metadata to get ObjectTypeCode
-        var request = new RetrieveEntityRequest
-        {
-            LogicalName = entityLogicalName,
-            EntityFilters = EntityFilters.Entity
-        };
-
-        try
-        {
-            var response = (RetrieveEntityResponse)await ExecuteAsync(request, client, cancellationToken);
-            var objectTypeCode = response.EntityMetadata.ObjectTypeCode ?? 0;
-            _entityTypeCodeCache[entityLogicalName] = objectTypeCode;
-            return objectTypeCode;
-        }
-        catch (FaultException<OrganizationServiceFault> ex)
-        {
-            // Entity doesn't exist or user lacks metadata read permissions - skip solution addition
-            _logger.LogDebug(
-                "Could not retrieve component type for entity '{EntityLogicalName}': {ErrorMessage} (ErrorCode: {ErrorCode})",
-                entityLogicalName,
-                ex.Detail?.Message ?? ex.Message,
-                ex.Detail?.ErrorCode);
-            return 0;
-        }
-        catch (FaultException ex)
-        {
-            // Generic SOAP fault - entity may not exist in this environment
-            _logger.LogDebug(
-                "Could not retrieve component type for entity '{EntityLogicalName}': {ErrorMessage}",
-                entityLogicalName,
-                ex.Message);
-            return 0;
-        }
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        await RequireUnmanagedSolutionAsync(solutionName, client, cancellationToken);
     }
 
-    private async Task<Guid> CreateWithSolutionAsync(
-        Entity entity,
+    private async Task RequireUnmanagedSolutionAsync(string solutionName, IOrganizationService client, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(Solution.EntityLogicalName) { ColumnSet = new ColumnSet(Solution.Fields.IsManaged) };
+        query.Criteria.AddCondition(Solution.Fields.UniqueName, ConditionOperator.Equal, solutionName);
+        var solution = (await RetrieveMultipleAsync(query, client, cancellationToken)).Entities.FirstOrDefault()
+            ?? throw new PpdsException(ErrorCodes.Solution.NotFound,
+                $"Solution '{solutionName}' was not found. Give its unique name, not its display name. Nothing was written.");
+        if (solution.GetAttributeValue<bool?>(Solution.Fields.IsManaged) == true)
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"Solution '{solutionName}' is managed, so nothing can be added to it. Nothing was written.");
+    }
+
+    private async Task<Guid> CreateStepAsync(
+        SdkMessageProcessingStep step,
         string? solutionName,
         IOrganizationService client,
         CancellationToken cancellationToken,
-        PluginMutationJournal? mutations = null)
+        PluginMutationJournal mutations)
     {
-        var id = mutations == null
-            ? await CreateAsync(entity, client, cancellationToken)
-            : await mutations.RunAsync(entity.LogicalName, "create", "row", null, () => CreateAsync(entity, client, cancellationToken), cancellationToken);
-
+        var id = await mutations.RunAsync(step.LogicalName, "create", "row", null, () => CreateAsync(step, client, cancellationToken), cancellationToken);
         if (!string.IsNullOrEmpty(solutionName))
-        {
-            var componentType = await GetComponentTypeAsync(entity.LogicalName, client, cancellationToken);
-
-            if (componentType > 0)
-            {
-                if (mutations == null)
-                    await AddToSolutionAsync(id, componentType, solutionName, cancellationToken);
-                else
-                    await mutations.RunAsync(entity.LogicalName, "associate", "solution", id, () => AddToSolutionAsync(id, componentType, solutionName, cancellationToken), cancellationToken);
-            }
-        }
-
+            await mutations.RunAsync(step.LogicalName, "associate", "solution", id,
+                () => AddToSolutionAsync(id, ComponentTypeSdkMessageProcessingStep, solutionName, cancellationToken), cancellationToken);
         return id;
     }
 
@@ -3377,6 +3553,11 @@ public sealed class UnregisterException : PpdsException
     /// Number of child images that exist (for step).
     /// </summary>
     public int ImageCount { get; }
+
+    /// <summary>
+    /// The hidden steps or data providers in the way, by name and plugin type, for a client that words the refusal itself.
+    /// </summary>
+    public string? InTheWay { get; init; }
 
     public UnregisterException(
         string message,

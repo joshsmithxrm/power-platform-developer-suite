@@ -2,10 +2,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
 using Microsoft.Extensions.Options;
+using PPDS.Auth;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Pooling;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services;
+using PPDS.Cli.Services.Environment;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.DependencyInjection;
 using PPDS.Dataverse.Pooling;
@@ -24,6 +27,23 @@ public sealed class ResolvedConnectionInfo
     /// Gets the authenticated profile.
     /// </summary>
     public required AuthProfile Profile { get; init; }
+
+    /// <summary>The client secret of the sign-in variables, which no credential store holds.</summary>
+    internal string? ClientSecret { get; init; }
+
+    // Older callers, including daemon providers, supply only Profile.
+    internal IReadOnlyList<AuthProfile> PoolProfiles { get; init; } = [];
+
+    internal IEnvironmentConfirmationContext CreateConfirmationContext()
+    {
+        var context = EnvironmentConfirmationContext.FromProfile(Profile, EnvironmentUrl);
+        if (PoolProfiles.Count <= 1)
+            return context;
+
+        var members = PoolProfiles.Select(p =>
+            EnvironmentConfirmationContext.FromProfile(p, EnvironmentUrl, context.SessionId).ProfileIdentity);
+        return context with { ProfileIdentity = System.Text.Json.JsonSerializer.Serialize(members) };
+    }
 
     /// <summary>
     /// Gets the resolved environment URL.
@@ -72,7 +92,7 @@ public static class ProfileServiceFactory
     /// Returns the user's choice (OpenBrowser, UseDeviceCode, or Cancel).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A configured service provider.</returns>
-    public static async Task<ServiceProvider> CreateFromProfileAsync(
+    public static Task<ServiceProvider> CreateFromProfileAsync(
         string? profileName,
         string? environmentOverride,
         bool verbose = false,
@@ -80,71 +100,9 @@ public static class ProfileServiceFactory
         Action<DeviceCodeInfo>? deviceCodeCallback = null,
         Func<Action<DeviceCodeInfo>?, PreAuthDialogResult>? beforeInteractiveAuth = null,
         CancellationToken cancellationToken = default)
-    {
-        var store = new ProfileStore();
-        var collection = await store.LoadAsync(cancellationToken).ConfigureAwait(false);
-
-        AuthProfile profile;
-        if (string.IsNullOrWhiteSpace(profileName))
-        {
-            profile = collection.ActiveProfile
-                ?? throw new InvalidOperationException(
-                    "No active profile. Use 'ppds auth create' to create a profile, " +
-                    "or 'ppds auth select' to select one.");
-        }
-        else
-        {
-            profile = collection.GetByNameOrIndex(profileName)
-                ?? throw new InvalidOperationException($"Profile '{profileName}' not found.");
-        }
-
-        // Resolve environment - handles URL, name, ID, or uses profile's saved environment
-        var (envUrl, envDisplayName, envId) = await ResolveEnvironmentAsync(
-            profile, environmentOverride, cancellationToken).ConfigureAwait(false);
-
-        // Create credential store for secure secret lookups (registered in DI for disposal)
-        var credentialStore = new NativeCredentialStore();
-
-        // Callback to persist HomeAccountId and LastUsedAt after authentication
-        // This enables token cache reuse across sessions and tracks usage
-        Action<AuthProfile> onProfileUpdated = p =>
-        {
-            // Fire-and-forget with error swallowing - don't fail connection if persist fails
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    // Only the profile this command loaded: if another process deleted it or gave its index to another
-                    // profile meanwhile, the store refuses and nothing is written (#1828).
-                    await store.UpdateProfileAsync(p, profile =>
-                    {
-                        profile.HomeAccountId = p.HomeAccountId;
-                        profile.LastUsedAt = DateTimeOffset.UtcNow;
-                    }).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    // Swallow - profile update is best-effort
-                    // Log for diagnostics but don't fail the connection
-                    System.Diagnostics.Debug.WriteLine($"Profile update failed: {ex.Message}");
-                }
-            });
-        };
-
-        var source = new ProfileConnectionSource(
-            profile, envUrl, 52, deviceCodeCallback, beforeInteractiveAuth, envDisplayName, credentialStore, clientSecretOverride: null, onProfileUpdated);
-        var adapter = new ProfileConnectionSourceAdapter(source);
-
-        var connectionInfo = new ResolvedConnectionInfo
-        {
-            Profile = profile,
-            EnvironmentUrl = envUrl,
-            EnvironmentDisplayName = envDisplayName,
-            EnvironmentId = envId
-        };
-
-        return CreateProviderFromSources(new[] { adapter }, connectionInfo, credentialStore, verbose, debug);
-    }
+        => CreateBoundProviderAsync(
+            profileName, allowList: false,
+            environmentOverride, verbose, debug, deviceCodeCallback, beforeInteractiveAuth, cancellationToken);
 
     /// <summary>
     /// Resolves an environment identifier to a URL, display name, and environment ID.
@@ -155,11 +113,11 @@ public static class ProfileServiceFactory
         CancellationToken cancellationToken)
     {
         // No override - use profile's saved environment
-        if (string.IsNullOrWhiteSpace(environmentOverride))
+        if (environmentOverride is null)
         {
             if (string.IsNullOrWhiteSpace(profile.Environment?.Url))
             {
-                throw new InvalidOperationException(
+                throw new ProfileBindingException(
                     $"Profile '{profile.DisplayIdentifier}' has no environment selected.\n\n" +
                     "To fix this, either:\n" +
                     "  1. Select an environment: ppds env select <name>\n" +
@@ -193,57 +151,213 @@ public static class ProfileServiceFactory
     /// <param name="deviceCodeCallback">Callback for device code display.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A configured service provider.</returns>
-    public static async Task<ServiceProvider> CreateFromProfilesAsync(
+    public static Task<ServiceProvider> CreateFromProfilesAsync(
         string? profileNames,
         string? environmentOverride,
         bool verbose = false,
         bool debug = false,
         Action<DeviceCodeInfo>? deviceCodeCallback = null,
         CancellationToken cancellationToken = default)
-    {
-        var names = ConnectionResolver.ParseProfileString(profileNames);
+        => CreateBoundProviderAsync(
+            profileNames, allowList: true, environmentOverride, verbose, debug,
+            deviceCodeCallback, beforeInteractiveAuth: null, cancellationToken);
 
-        // Single or no profile - delegate to single profile method (which handles resolution)
-        if (names.Count <= 1)
+    private static string NormalizeBindingUrl(string url)
+    {
+        try
         {
-            return await CreateFromProfileAsync(
-                names.Count == 0 ? null : names[0],
-                environmentOverride, verbose, debug, deviceCodeCallback,
-                beforeInteractiveAuth: null, cancellationToken)
-                .ConfigureAwait(false);
+            return EnvironmentConfirmationService.NormalizeUrl(url);
+        }
+        catch (PpdsException ex) when (ex.ErrorCode == EnvironmentConfirmationErrorCodes.InvalidUrl)
+        {
+            throw new ProfileBindingException(ErrorCodes.Validation.InvalidArguments, ex.UserMessage, ex);
+        }
+    }
+
+    /// <summary>
+    /// Returns the profile a single-profile command names with --profile, or the active profile (null if there is none)
+    /// when the option is not given.
+    /// </summary>
+    internal static AuthProfile? SelectProfileOrActive(
+        ProfileCollection collection, string? selector, string profileOption = "--profile")
+    {
+        var names = ParseSelectors(selector, allowList: false, profileOption);
+        return names.Length == 0 ? collection.ActiveProfile : SelectProfile(collection, names[0], profileOption);
+    }
+
+    private static AuthProfile SelectProfile(ProfileCollection collection, string name, string profileOption)
+    {
+        var byName = collection.GetByName(name);
+        var profile = collection.GetByNameOrIndex(name) ?? byName;
+        // "[N] name": the lookup finds nothing when profile N exists under another name.
+        var bracketEnd = name.StartsWith('[') ? name.IndexOf(']') : -1;
+        if (byName is null && bracketEnd > 0 && bracketEnd < name.Length - 1 &&
+            (profile ?? collection.GetByNameOrIndex(name[..(bracketEnd + 1)])) is { } indexed &&
+            !string.Equals(name, indexed.DisplayIdentifier, StringComparison.OrdinalIgnoreCase))
+            throw new ProfileBindingException($"{profileOption} index and display name do not match.");
+        if (profile is null)
+            throw new ProfileBindingException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{name}' not found.");
+        if (byName != null && byName.Index != profile.Index)
+            throw new ProfileBindingException($"Ambiguous {profileOption} selector '{name}'. Use a bracketed index.");
+        return profile;
+    }
+
+    private static string[] ParseSelectors(string? value, bool allowList, string profileOption)
+    {
+        if (value is null)
+            return [];
+
+        if (!allowList && value.Contains(','))
+            throw new ProfileBindingException($"{profileOption} requires a single selector on this command.");
+
+        var names = allowList ? value.Split(',', StringSplitOptions.TrimEntries) : new[] { value.Trim() };
+        if (Array.Exists(names, string.IsNullOrWhiteSpace))
+            throw new ProfileBindingException($"{profileOption} contains an empty selector.");
+        return names;
+    }
+
+    internal static async Task<ServiceProvider> CreateBoundProviderAsync(
+        string? selectors, bool allowList, string? environmentOverride, bool verbose, bool debug,
+        Action<DeviceCodeInfo>? deviceCodeCallback,
+        Func<Action<DeviceCodeInfo>?, PreAuthDialogResult>? beforeInteractiveAuth,
+        CancellationToken cancellationToken, string profileOption = "--profile", string environmentOption = "--environment")
+    {
+        var names = ParseSelectors(selectors, allowList, profileOption);
+        cancellationToken.ThrowIfCancellationRequested();
+        (AuthProfile Profile, string ClientSecret)? ambient;
+        try
+        {
+            ambient = EnvironmentVariableAuth.TryCreateProfile();
+        }
+        catch (AuthenticationException ex) when (ex.ErrorCode != null)
+        {
+            throw new ProfileBindingException(ex.ErrorCode, ex.Message, ex);
         }
 
-        // Multiple profiles - need to resolve environment first using the first profile
-        var store = new ProfileStore();
-        var collection = await store.LoadAsync(cancellationToken).ConfigureAwait(false);
-
-        var firstProfile = collection.GetByNameOrIndex(names[0])
-            ?? throw new InvalidOperationException($"Profile '{names[0]}' not found.");
-
-        var (envUrl, envDisplayName, envId) = await ResolveEnvironmentAsync(
-            firstProfile, environmentOverride, cancellationToken).ConfigureAwait(false);
-
-        // Create credential store for secure secret lookups (registered in DI for disposal)
-        var credentialStore = new NativeCredentialStore();
-
-        // Now resolve all profiles with the resolved URL
-        using var resolver = new ConnectionResolver(
-            deviceCodeCallback: deviceCodeCallback, credentialStore: credentialStore);
-        var sources = await resolver.ResolveMultipleAsync(
-                names, envUrl, environmentDisplayName: envDisplayName, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
-
-        var adapters = sources.Select(s => new ProfileConnectionSourceAdapter(s)).ToArray();
-
-        var connectionInfo = new ResolvedConnectionInfo
+        var profiles = new List<AuthProfile>();
+        if (names.Length == 0 && ambient is { } unattended)
         {
-            Profile = firstProfile,
-            EnvironmentUrl = envUrl,
-            EnvironmentDisplayName = envDisplayName,
-            EnvironmentId = envId
-        };
+            profiles.Add(unattended.Profile);
+        }
+        else
+        {
+            using var store = new ProfileStore();
+            var collection = await store.LoadAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var name in names)
+                profiles.Add(SelectProfile(collection, name, profileOption));
 
-        return CreateProviderFromSources(adapters, connectionInfo, credentialStore, verbose, debug);
+            if (profiles.Count == 0)
+                profiles.Add(collection.ActiveProfile ?? throw new ProfileBindingException(ErrorCodes.Auth.NoActiveProfile,
+                    "No active profile. Use 'ppds auth create' to create a profile, or 'ppds auth select' to select one."));
+        }
+
+        foreach (var profile in profiles)
+        {
+            try
+            {
+                profile.Validate();
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new ProfileBindingException(ErrorCodes.Validation.InvalidArguments,
+                    $"Profile '{profile.DisplayIdentifier}' is invalid. {ex.Message}", ex);
+            }
+            if (ambient is not { } auth)
+                continue;
+
+            string? conflictingVariable = null;
+            if (profile.AuthMethod != AuthMethod.ClientSecret)
+                conflictingVariable = EnvironmentVariableAuth.ClientSecretVar;
+            else if (profile.Cloud != auth.Profile.Cloud)
+                conflictingVariable = EnvironmentVariableAuth.CloudVar;
+            else if (!string.Equals(profile.TenantId, auth.Profile.TenantId, StringComparison.OrdinalIgnoreCase))
+                conflictingVariable = EnvironmentVariableAuth.TenantIdVar;
+            else if (!string.Equals(profile.ApplicationId, auth.Profile.ApplicationId, StringComparison.OrdinalIgnoreCase))
+                conflictingVariable = EnvironmentVariableAuth.ClientIdVar;
+
+            if (conflictingVariable != null)
+                throw new ProfileBindingException(
+                    $"{profileOption} '{profile.DisplayIdentifier}' conflicts with {conflictingVariable}.");
+        }
+
+        var unattendedUrl = ambient is { } configured ? NormalizeBindingUrl(configured.Profile.Environment!.Url) : null;
+        // Blank is not the same as absent: falling back to the saved environment would act on one nobody named (#2062).
+        if (environmentOverride is not null && string.IsNullOrWhiteSpace(environmentOverride))
+            throw new ProfileBindingException(ErrorCodes.Validation.InvalidArguments,
+                $"{environmentOption} was given without a value. Name the environment, or leave the option out to use the saved one.");
+        bool explicitTarget = environmentOverride is not null;
+        if (unattendedUrl != null && explicitTarget &&
+            (!Uri.TryCreate(environmentOverride, UriKind.Absolute, out var explicitUri) ||
+             (explicitUri.Scheme != Uri.UriSchemeHttps && explicitUri.Scheme != Uri.UriSchemeHttp)))
+            throw new ProfileBindingException(
+                $"{environmentOption} '{environmentOverride}' cannot be verified before discovery. " +
+                $"Pass the full URL from PPDS_ENVIRONMENT_URL ('{unattendedUrl}'), or clear the unattended sign-in variables.");
+
+        var (url, displayName, id) = await ResolveEnvironmentAsync(
+            profiles[0], environmentOverride, cancellationToken).ConfigureAwait(false);
+        url = NormalizeBindingUrl(url);
+        if (unattendedUrl != null && unattendedUrl != url)
+        {
+            var selectedBy = explicitTarget ? environmentOption : $"the saved environment of {profileOption} '{profiles[0].DisplayIdentifier}'";
+            throw new ProfileBindingException(
+                $"PPDS_ENVIRONMENT_URL '{unattendedUrl}' conflicts with {selectedBy} '{url}'.");
+        }
+
+        foreach (var profile in profiles.Skip(1))
+        {
+            if (!explicitTarget && (string.IsNullOrWhiteSpace(profile.Environment?.Url) ||
+                NormalizeBindingUrl(profile.Environment.Url) != url))
+                throw new ProfileBindingException(
+                    $"The saved environment of '{profile.DisplayIdentifier}' ({profile.Environment?.Url ?? "none"}) differs from " +
+                    $"'{profiles[0].DisplayIdentifier}' ({url}). Use {environmentOption} to specify a common target.");
+        }
+
+        if (profiles.Count > 1 && profiles.Select(p => p.IdentityDisplay)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Count() != profiles.Count)
+            throw new ProfileBindingException($"The {profileOption} pool contains indistinguishable connection source names.");
+
+        var credentialStore = new NativeCredentialStore();
+        var info = new ResolvedConnectionInfo
+        {
+            Profile = profiles[0],
+            ClientSecret = ambient?.ClientSecret,
+            PoolProfiles = profiles.AsReadOnly(),
+            EnvironmentUrl = url,
+            EnvironmentDisplayName = string.IsNullOrWhiteSpace(displayName) ? url : displayName,
+            EnvironmentId = id
+        };
+        var sources = profiles.Select(p => new ProfileConnectionSourceAdapter(new ProfileConnectionSource(
+            p, url, 52, deviceCodeCallback, beforeInteractiveAuth, info.EnvironmentDisplayName, credentialStore,
+            ambient?.ClientSecret, profiles.Count == 1 && (names.Length > 0 || !ambient.HasValue) ? OnProfileUpdated : null))).ToArray();
+        return CreateProviderFromSources(sources, info, credentialStore, verbose, debug);
+
+        // Callback to persist HomeAccountId and LastUsedAt after authentication
+        // This enables token cache reuse across sessions and tracks usage
+        static void OnProfileUpdated(AuthProfile p)
+        {
+            // Fire-and-forget with error swallowing - don't fail connection if persist fails
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    // Only the profile this command loaded: if another process deleted it or gave its index to another
+                    // profile meanwhile, the store refuses and nothing is written (#1828).
+                    using var store = new ProfileStore();
+                    await store.UpdateProfileAsync(p, profile =>
+                    {
+                        profile.HomeAccountId = p.HomeAccountId;
+                        profile.LastUsedAt = DateTimeOffset.UtcNow;
+                    }).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // Swallow - profile update is best-effort
+                    // Log for diagnostics but don't fail the connection
+                    System.Diagnostics.Debug.WriteLine($"Profile update failed: {ex.Message}");
+                }
+            });
+        }
+
     }
 
     /// <summary>
@@ -273,16 +387,16 @@ public static class ProfileServiceFactory
         var sourceProfileName = sourceProfile ?? profileName;
         var targetProfileName = targetProfile ?? profileName;
 
-        var sourceProvider = await CreateFromProfileAsync(
-            sourceProfileName, sourceEnv, verbose, debug, deviceCodeCallback,
-            cancellationToken: cancellationToken)
+        var sourceProvider = await CreateBoundProviderAsync(
+            sourceProfileName, allowList: false, sourceEnv, verbose, debug, deviceCodeCallback,
+            beforeInteractiveAuth: null, cancellationToken, sourceProfile == null ? "--profile" : "--source-profile", "--source-env")
             .ConfigureAwait(false);
 
         try
         {
-            var targetProvider = await CreateFromProfileAsync(
-                targetProfileName, targetEnv, verbose, debug, deviceCodeCallback,
-                cancellationToken: cancellationToken)
+            var targetProvider = await CreateBoundProviderAsync(
+                targetProfileName, allowList: false, targetEnv, verbose, debug, deviceCodeCallback,
+                beforeInteractiveAuth: null, cancellationToken, targetProfile == null ? "--profile" : "--target-profile", "--target-env")
                 .ConfigureAwait(false);
 
             return (sourceProvider, targetProvider);

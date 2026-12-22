@@ -37,7 +37,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         => left.SelectMany(first => right.Select(second => new object[] { first, second }));
 
     /// <summary>AC-147: the finite label-only path returns the same English-only notices as the typed path.</summary>
-    [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-147")]
+    [Theory, MemberData(nameof(AllShapes))]
     public async Task NewShapes_ReportEnglishOnlyNotices_ForTheShownNonEnglishLabels(string shape)
     {
         using var h = new ColumnLabelHarness(shape, output);
@@ -53,7 +53,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         Assert.Empty((await english.UpdateAsync(Request("both"))).ValidationMessages);
     }
 
-    [Theory, MemberData(nameof(ShapesAndLabels)), Trait("AC", "AC-123")]
+    [Theory, MemberData(nameof(ShapesAndLabels))]
     public async Task NewShapes_SendExactFreshRequestedLabels(string shape, string labelMode)
     {
         using var h = new ColumnLabelHarness(shape, output);
@@ -80,7 +80,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         h.AssertAcknowledged(request.Publish, tableRead: shape == "guid-primary");
     }
 
-    [Theory, MemberData(nameof(ShapesAndSettings)), Trait("AC", "AC-124")]
+    [Theory, MemberData(nameof(ShapesAndSettings))]
     public async Task NewShapes_RejectEverySuppliedNonlabelSetting(string shape, string setting)
     {
         using var h = new ColumnLabelHarness(shape, output);
@@ -105,7 +105,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         h.AssertNoMutation(attributeReadOnly: true);
     }
 
-    [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-124")]
+    [Theory, MemberData(nameof(AllShapes))]
     public async Task NewShapes_RequireAtLeastOneLabel(string shape)
     {
         using var h = new ColumnLabelHarness(shape, output);
@@ -117,7 +117,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         h.AssertNoMutation(attributeReadOnly: true);
     }
 
-    [Theory, MemberData(nameof(ShapesAndIdentityFaults)), Trait("AC", "AC-125")]
+    [Theory, MemberData(nameof(ShapesAndIdentityFaults))]
     public async Task NewShapes_RejectUncertainTargetIdentity(string shape, string fault)
     {
         using var h = new ColumnLabelHarness(shape, output);
@@ -145,7 +145,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         h.AssertNoMutation(attributeReadOnly: true);
     }
 
-    [Theory, MemberData(nameof(ShapesAndPermissions)), Trait("AC", "AC-126")]
+    [Theory, MemberData(nameof(ShapesAndPermissions))]
     public async Task NewShapes_ApplyKnownDenialAndUnknownPolicy(string shape, string policy)
     {
         using var h = new ColumnLabelHarness(shape, output);
@@ -178,7 +178,6 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
     [InlineData("missing-key")]
     [InlineData("missing-entity")]
     [InlineData("foreign-entity")]
-    [Trait("AC", "AC-125")]
     public async Task ConcreteGuidPrimary_RequiresAuthoritativeTableIdentity(string fault)
     {
         using var h = new ColumnLabelHarness("guid-primary", output);
@@ -193,7 +192,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         h.AssertNoMutation();
     }
 
-    [Theory, MemberData(nameof(ShapesAndCancellation)), Trait("AC", "AC-127")]
+    [Theory, MemberData(nameof(ShapesAndCancellation))]
     public async Task NewShapes_PropagateCancellationAndReleaseLeases(string shape, string point)
     {
         using var h = new ColumnLabelHarness(shape, output);
@@ -214,7 +213,6 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-127")]
     public async Task PrimaryGuid_TableCancellationStopsBeforeUpdate(bool sdkThrows)
     {
         using var h = new ColumnLabelHarness("guid-primary", output);
@@ -233,7 +231,6 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
     [InlineData("RetrieveEntity")]
     [InlineData("UpdateAttribute")]
     [InlineData("PublishXml")]
-    [Trait("AC", "AC-127")]
     public async Task UnexpectedBoundaryFault_IsPrivateAndStops(string operation)
     {
         using var h = new ColumnLabelHarness(operation == "RetrieveEntity" ? "guid-primary" : "state", output);
@@ -251,7 +248,6 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
     [InlineData("RetrieveAttribute")]
     [InlineData("UpdateAttribute")]
     [InlineData("PublishXml")]
-    [Trait("AC", "AC-127")]
     public async Task CodedFaults_ArePreserved(string operation)
     {
         using var h = new ColumnLabelHarness("state", output);
@@ -267,7 +263,6 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
     [InlineData(2, false)]
     [InlineData(1, true)]
     [InlineData(2, true)]
-    [Trait("AC", "AC-127")]
     public async Task CheckoutFaults_ArePreservedWithoutLeakingSlots(int checkout, bool cancel)
     {
         using var h = new ColumnLabelHarness("state", output);
@@ -282,7 +277,6 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
     [Theory]
     [InlineData("wrong-response")]
     [InlineData("missing-metadata")]
-    [Trait("AC", "AC-125")]
     public async Task UnreadableAttributeResponse_IsCodedAndCannotWrite(string fault)
     {
         using var h = new ColumnLabelHarness("state", output) { AttributeResponseFault = fault };
@@ -292,7 +286,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         h.AssertNoMutation(attributeReadOnly: true);
     }
 
-    [Fact, Trait("AC", "AC-127"), Trait("AC", "AC-148")]
+    [Fact]
     public async Task UpdateAck_CancellationStopsPublishAndInvalidatesKnownAppliedCache()
     {
         // The update was acknowledged, so the label is written: a cancellation from here on is reported as written but
@@ -311,7 +305,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         Assert.Equal(1, h.CacheInvalidations);
     }
 
-    [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-127")]
+    [Theory, MemberData(nameof(AllShapes))]
     public async Task ACancellationAfterTheLabelWasConfirmed_WithoutPublish_ReportsTheConfirmedUpdate(string shape)
     {
         // #1761 case 1: the label is written and confirmed and no publish was requested, so the update has succeeded; a
@@ -325,7 +319,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         h.AssertAcknowledged(publish: false, tableRead: shape == "guid-primary");
     }
 
-    [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-127")]
+    [Theory, MemberData(nameof(AllShapes))]
     public async Task ACancelledPublishAfterTheLabelWasConfirmed_IsPublishNotCompleted(string shape)
     {
         // #1761 case 1: the caller cancelled while the publish request was in flight. The label is written and confirmed;
@@ -343,7 +337,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         Assert.Equal(1, h.CacheInvalidations);
     }
 
-    [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-127")]
+    [Theory, MemberData(nameof(AllShapes))]
     public async Task CancellationWithTheConfirmationReply_DoesNotStartPublish(string shape)
     {
         using var h = new ColumnLabelHarness(shape, output);
@@ -359,7 +353,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         h.AssertAcknowledged(publish: false, tableRead: shape == "guid-primary");
     }
 
-    [Fact, Trait("AC", "AC-127")]
+    [Fact]
     public async Task APublishCancelledBeforeItWasSent_SaysNotPublished()
     {
         // The cancellation arrives while the publish waits for a connection (the fourth checkout: read, update,
@@ -373,7 +367,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         Assert.DoesNotContain(h.Requests, r => r is PublishXmlRequest);
     }
 
-    [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-148")]
+    [Theory, MemberData(nameof(AllShapes))]
     public async Task ReadBackWithNoMetadata_IsWriteNotConfirmed_AndPublishesNothing(string shape)
     {
         using var h = new ColumnLabelHarness(shape, output) { ConfirmationFault = "missing-metadata" };
@@ -384,7 +378,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         Assert.DoesNotContain(h.Requests, r => r is PublishXmlRequest);
     }
 
-    [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-148")]
+    [Theory, MemberData(nameof(AllShapes))]
     public async Task ALabelUpdateDataverseDidNotStore_IsWriteNotConfirmed_AndPublishesNothing(string shape)
     {
         using var h = new ColumnLabelHarness(shape, output) { IgnoreLabelWrites = true };
@@ -394,11 +388,12 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         Assert.DoesNotContain(h.Requests, r => r is PublishXmlRequest);
     }
 
+    // The fourteenth, the file column, is updated through the Web API: ColumnRequiredLevelWebApiTests.
     public static IEnumerable<object[]> GenericTypes() => new[] { "string", "memo", "integer", "bigint", "decimal", "double", "money",
-        "boolean", "datetime", "multiselect", "picklist", "image", "file", "lookup" }.Select(type => new object[] { type });
+        "boolean", "datetime", "multiselect", "picklist", "image", "lookup" }.Select(type => new object[] { type });
 
-    [Theory, MemberData(nameof(GenericTypes)), Trait("AC", "AC-128")]
-    public async Task ExistingFourteenTypes_KeepFreshPayloadAndMergeContract(string type)
+    [Theory, MemberData(nameof(GenericTypes))]
+    public async Task ExistingTypes_KeepFreshPayloadAndMergeContract(string type)
     {
         using var h = new ColumnLabelHarness(type, output);
         var original = h.SourceXml();
@@ -421,7 +416,6 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
     [InlineData("description")]
     [InlineData("both")]
     [InlineData("clear-description")]
-    [Trait("AC", "AC-128")]
     public async Task ExistingBasePrimary_PreservesAuthoritativeProofAndPayload(string mode)
     {
         using var h = new ColumnLabelHarness("legacy-primary", output);
@@ -438,7 +432,6 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-129")]
     public async Task GuardAndDryRun_DoNotReadMetadata(bool dryRun)
     {
         using var h = new ColumnLabelHarness("state", output, activeGuard: !dryRun);
@@ -457,7 +450,6 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
     [InlineData("base-null-type")]
     [InlineData("guid-base-unknown-primary")]
     [InlineData("guid-concrete-unknown-primary")]
-    [Trait("AC", "AC-129")]
     public async Task UnreviewedShapes_StayUnsupported(string shape)
     {
         using var h = new ColumnLabelHarness(shape, output);
@@ -467,7 +459,7 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         h.AssertNoMutation(attributeReadOnly: true);
     }
 
-    [Fact, Trait("AC", "AC-130")]
+    [Fact]
     public void PublicRequestAndServiceContracts_RemainCompatible()
     {
         var constructor = Assert.Single(typeof(DataverseMetadataAuthoringService).GetConstructors());

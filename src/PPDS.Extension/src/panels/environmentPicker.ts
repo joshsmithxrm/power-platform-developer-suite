@@ -1,6 +1,7 @@
 import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { profileSelector, selectorLabel, selects } from '../utils/profileSelector.js';
 import type { ProfileInfo, EnvironmentInfo } from '../types.js';
 
 /**
@@ -68,12 +69,11 @@ export async function showContextPicker(
 
     type Item = vscode.QuickPickItem & { profileName?: string; url?: string; displayName?: string; type?: string | null; manual?: boolean };
     const items: Item[] = [];
-    const activeProfileName = auth.activeProfile;
 
     for (const bucket of buckets) {
-        const pName = bucket.profile.name ?? `Profile ${bucket.profile.index}`;
-        const isActive = activeProfileName != null && pName === activeProfileName;
-        const headerLabel = isActive ? `${pName} (active)` : pName;
+        const selector = profileSelector(bucket.profile);
+        const label = profileLabel(bucket.profile);
+        const headerLabel = bucket.profile.isActive ? `${label} (active)` : label;
         items.push({
             label: bucket.discoveryFailed ? `${headerLabel} — discovery unavailable` : headerLabel,
             kind: vscode.QuickPickItemKind.Separator,
@@ -86,7 +86,7 @@ export async function showContextPicker(
                     : '$(info) No environments configured',
                 description: bucket.profile.environment?.displayName ?? undefined,
                 detail: bucket.profile.environment?.url ?? undefined,
-                profileName: pName,
+                profileName: selector,
                 url: bucket.profile.environment?.url ?? '',
                 displayName: bucket.profile.environment?.displayName ?? '',
                 type: null,
@@ -96,12 +96,12 @@ export async function showContextPicker(
 
         for (const env of bucket.environments) {
             const friendly = env.friendlyName || env.apiUrl;
-            const isCurrent = currentProfileName === pName && currentUrl != null && env.apiUrl === currentUrl;
+            const isCurrent = selects(currentProfileName, bucket.profile) && currentUrl != null && env.apiUrl === currentUrl;
             items.push({
                 label: isCurrent ? `$(check) ${friendly}` : friendly,
                 description: isCurrent ? 'current' : undefined,
                 detail: env.region ? `${env.apiUrl} (${env.region})` : env.apiUrl,
-                profileName: pName,
+                profileName: selector,
                 url: env.apiUrl,
                 displayName: friendly,
                 type: env.type ?? null,
@@ -143,7 +143,7 @@ async function loadEnvironmentsForProfiles(
     profiles: ProfileInfo[],
 ): Promise<ProfileEnvironmentBucket[]> {
     const promises = profiles.map(async profile => {
-        const profileKey = profile.name ?? String(profile.index);
+        const profileKey = profileSelector(profile);
         try {
             const result = await daemon.envList(undefined, undefined, profileKey);
             return { profile, environments: result.environments, discoveryFailed: false };
@@ -171,6 +171,11 @@ async function loadEnvironmentsForProfiles(
     return Promise.all(promises);
 }
 
+function profileLabel(profile: ProfileInfo): string {
+    const label = selectorLabel(profileSelector(profile));
+    return profile.name?.trim() && label !== profile.name ? `${label} ${profile.name}` : label;
+}
+
 async function promptManualUrl(
     daemon: DaemonClient,
     vscode: typeof import('vscode'),
@@ -192,9 +197,9 @@ async function promptManualUrl(
     const trimmed = url.trim();
 
     const profileItems = profiles.map(p => ({
-        label: p.name ?? `Profile ${p.index}`,
+        label: profileLabel(p),
         description: p.identity ?? undefined,
-        profileName: p.name ?? String(p.index),
+        profileName: profileSelector(p),
     }));
     const chosen = await vscode.window.showQuickPick(profileItems, {
         title: 'Connect with which profile?',

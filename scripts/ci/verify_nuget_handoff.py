@@ -20,7 +20,7 @@ PRODUCER = "build-package"
 JOB_NAME = "Build and validate NuGet package"
 MANIFEST = "nuget-handoff.json"
 PACKAGES = {"Plugins": "PPDS.Plugins", "Dataverse": "PPDS.Dataverse", "Migration": "PPDS.Migration",
-            "Auth": "PPDS.Auth", "Cli": "PPDS.Cli", "Query": "PPDS.Query", "Mcp": "PPDS.Mcp"}
+            "Auth": "PPDS.Auth", "Cli": "PPDS.Cli", "Mcp": "PPDS.Mcp"}
 MAX_PACKAGE = 512 * 1024 * 1024
 
 class Error(Exception):
@@ -70,7 +70,7 @@ def decode(raw):
     return json.loads(raw, object_pairs_hook=unique)
 
 def identity(tag, source, run_id, attempt):
-    match = re.fullmatch(r"(Plugins|Dataverse|Migration|Auth|Cli|Query|Mcp)-v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)", tag)
+    match = re.fullmatch(r"(Plugins|Dataverse|Migration|Auth|Cli|Mcp)-v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)", tag)
     require(match and re.fullmatch(r"[0-9a-f]{40}", source), "Canonical component tag/source required")
     require(re.fullmatch(r"[1-9][0-9]*", str(run_id)) and re.fullmatch(r"[1-9][0-9]*", str(attempt)), "Run/attempt required")
     return PACKAGES[match[1]], match[2]
@@ -181,50 +181,6 @@ def artifact_job(artifact_id, artifact_digest, source, run_id, attempt, prefix, 
 
 def timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-# The three Plugins helpers below serve only verify_plugin_signing.py, the retired separate signing step.
-# The publish handoff no longer calls them; they go when that script is deleted.
-def validate_plugin_chain(chain):
-    require(isinstance(chain, dict) and set(chain) == {"policy_sha256", "public_key_sha256", "signer_sha256",
-            "input_dll_sha256", "signed_dll_sha256", "build", "sign"}, "Malformed Plugins signing chain")
-    require(all(digest(chain[k]) for k in ("policy_sha256", "public_key_sha256", "signer_sha256", "input_dll_sha256", "signed_dll_sha256")),
-            "Missing Plugins signature binding")
-    for role in ("build", "sign"):
-        row = chain[role]
-        require(isinstance(row, dict) and set(row) == {"artifact_id", "artifact_digest", "manifest_sha256"}
-                and re.fullmatch(r"[1-9][0-9]*", str(row["artifact_id"]))
-                and digest(row["artifact_digest"]) and digest(row["manifest_sha256"]), "Malformed Plugins artifact binding")
-    require(str(chain["build"]["artifact_id"]) != str(chain["sign"]["artifact_id"]), "Plugins artifacts must be distinct")
-
-
-def signing_policy(path):
-    raw = regular_bytes(path, 65536)
-    policy = decode(raw)
-    require(type(policy.get("schema")) is int and policy["schema"] == 1
-            and policy.get("producer_assurance") == "REVIEWED_CONTROLLED_PRODUCER"
-            and policy.get("activation_approved") is True and policy.get("compatibility_verified") is True
-            and digest(policy.get("compatibility_receipt_sha256")), "Plugins signing policy is not activated")
-    signer = policy.get("signer", {})
-    require(digest(policy.get("public_key_sha256")) and digest(signer.get("sha256"))
-            and isinstance(signer.get("version"), str) and bool(signer["version"])
-            and isinstance(signer.get("path"), str) and re.fullmatch(r"[A-Za-z]:[/\\].*[/\\]sn\.exe", signer["path"]),
-            "Plugins signer identity is not pinned")
-    return policy, sha(raw)
-
-
-def verify_plugin_chain(chain, source, run_id, attempt, final_job=None, *, fetch=fetch_json):
-    validate_plugin_chain(chain)
-    jobs = []
-    for role, prefix, name in (("build", "nuget-keyless", JOB_NAME), ("sign", "plugins-signed", "Sign Plugins assembly")):
-        row = chain[role]
-        jobs.append(artifact_job(row["artifact_id"], row["artifact_digest"], source, run_id, attempt, prefix, name, fetch=fetch))
-    require(jobs[0]["id"] != jobs[1]["id"] and timestamp(jobs[0]["completed_at"]) <= timestamp(jobs[1]["started_at"]),
-            "Invalid Plugins build/sign chronology")
-    if final_job is not None:
-        require(final_job["id"] not in {j["id"] for j in jobs}
-                and timestamp(jobs[1]["completed_at"]) <= timestamp(final_job["started_at"]), "Invalid Plugins verify chronology")
-    return jobs
 
 
 def verify(directory, tag, source, run_id, attempt, artifact_id, artifact_digest, manifest_sha, *, fetch=fetch_json):

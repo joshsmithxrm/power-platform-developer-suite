@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.Plugins;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,7 +55,6 @@ public sealed class PluginRoundTripConvergenceTests
     };
 
     [Theory]
-    [Trait("AC", "AC-133")]
     [MemberData(nameof(Properties))]
     public async Task Version2_ValueThenOmission_ConvergesStoredRowToDefaultAndDiffMatches(string property)
     {
@@ -79,7 +79,6 @@ public sealed class PluginRoundTripConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-138")]
     [MemberData(nameof(Version1ComparedProperties))]
     public async Task Version1_ValueThenOmission_ComparedAttributeSetIsPreservedAndDiffReportsDriftWithGuidance(string property)
     {
@@ -124,7 +123,6 @@ public sealed class PluginRoundTripConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-138")]
     [MemberData(nameof(Version1ComparedProperties))]
     public async Task Version1_ExplicitNullAttributeSet_FollowingTheGuidanceClearsTheStoredValue(string property)
     {
@@ -159,7 +157,6 @@ public sealed class PluginRoundTripConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-138")]
     [MemberData(nameof(Version1ComparedProperties))]
     public async Task Version1_ResetFields_ClearsComparedAttributeSetAndDiffMatches(string property)
     {
@@ -181,7 +178,6 @@ public sealed class PluginRoundTripConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-133")]
     [MemberData(nameof(Version1AdvisoryProperties))]
     public async Task Version1_ValueThenOmission_PreservesStoredValueDiffMatchesAndNoticeListsIt(string property)
     {
@@ -223,7 +219,6 @@ public sealed class PluginRoundTripConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-134")]
     [InlineData("2.0")]
     [InlineData("1.0")]
     public async Task SecureConfiguration_SuppliedThenOmitted_IsPreservedAndNeverMakesVerificationFail(string version)
@@ -315,7 +310,7 @@ public sealed class PluginRoundTripConvergenceTests
         public InMemoryRegistrationStore(string version)
         {
             Directory.CreateDirectory(_directory);
-            File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), [0x4d, 0x5a]);
+            File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), PluginPackageTestFixture.CreateAssembly(AssemblyName));
             _config = JsonNode.Parse($$"""
                 {"version":"{{version}}","assemblies":[{"name":"{{AssemblyName}}","type":"Assembly","path":"fixture.dll",
                   "types":[{"typeName":"{{TypeName}}","steps":[{"name":"{{StepName}}","message":"Update","entity":"account",
@@ -610,7 +605,7 @@ public sealed class PluginRoundTripConvergenceTests
                 .ReturnsAsync([new PluginTypeInfo { Id = _typeId, TypeName = TypeName, AssemblyId = _assemblyId }]);
             _service.Setup(s => s.UpsertAssemblyAsync(AssemblyName, It.IsAny<byte[]>(), null, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => { Writes++; return _assemblyId; });
-            _service.Setup(s => s.UpsertPluginTypeAsync(_assemblyId, TypeName, null, It.IsAny<CancellationToken>()))
+            _service.Setup(s => s.UpsertPluginTypeAsync(_assemblyId, TypeName, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => { Writes++; return _typeId; });
             _service.Setup(s => s.GetSdkMessageIdAsync("Update", It.IsAny<CancellationToken>())).ReturnsAsync(_messageId);
             _service.Setup(s => s.GetSdkMessageFilterIdAsync(_messageId, "account", null, It.IsAny<CancellationToken>())).ReturnsAsync(_filterId);
@@ -631,9 +626,9 @@ public sealed class PluginRoundTripConvergenceTests
                 .Returns((Guid handler, string handlerType, PluginStepConfig config, Guid message, Guid? filter, string? solution,
                     StepIdentityResolution? identity, CancellationToken ct) =>
                     real.UpsertStepAsync(handler, handlerType, config, message, filter, solution, identity, ct));
-            _service.Setup(s => s.UpsertImageAsync(It.IsAny<Guid>(), It.IsAny<PluginImageConfig>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns((Guid step, PluginImageConfig config, string message, CancellationToken ct) =>
-                    real.UpsertImageAsync(step, config, message, ct));
+            _service.Setup(s => s.UpsertImageAsync(It.IsAny<Guid>(), It.IsAny<PluginImageConfig>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns((Guid step, PluginImageConfig config, string message, bool createOnly, CancellationToken ct) =>
+                    real.UpsertImageAsync(step, config, message, createOnly, ct));
 
             // Version 2 image cleanup (--clean): ownership reads are stubs; step/image reads and deletes are real.
             _service.Setup(s => s.ListAssembliesAsync(AssemblyName, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))

@@ -159,7 +159,7 @@ namespace PPDS.Migration.Formats
             await dataStream.CopyToAsync(dataMemoryStream, cancellationToken).ConfigureAwait(false);
             dataMemoryStream.Position = 0;
 
-            var (entityData, relationshipData) = await ParseDataXmlAsync(dataMemoryStream, schema, progress, cancellationToken).ConfigureAwait(false);
+            var (entityData, relationshipData, exportedAt) = await ParseDataXmlAsync(dataMemoryStream, schema, progress, cancellationToken).ConfigureAwait(false);
 
             // Read file column data from files/ directory in ZIP
             var fileData = await ReadFileDataFromArchiveAsync(archive, entityData, cancellationToken).ConfigureAwait(false);
@@ -179,11 +179,27 @@ namespace PPDS.Migration.Formats
                 EntityData = entityData,
                 RelationshipData = relationshipData,
                 FileData = fileData,
-                ExportedAt = DateTime.UtcNow
+                ExportedAt = exportedAt
             };
         }
 
-        private async Task<(IReadOnlyDictionary<string, IReadOnlyList<Entity>>, IReadOnlyDictionary<string, IReadOnlyList<ManyToManyRelationshipData>>)> ParseDataXmlAsync(
+        /// <summary>
+        /// The time of the export, or <c>default</c> when the archive has none that can be read. Only an import that
+        /// shifts dates needs it, and refuses to start without it.
+        /// </summary>
+        private static DateTime ParseExportTime(string? value)
+        {
+            try
+            {
+                return string.IsNullOrEmpty(value) ? default : CmtValueFormat.ParseDateTime(value!);
+            }
+            catch (FormatException)
+            {
+                return default;
+            }
+        }
+
+        private async Task<(IReadOnlyDictionary<string, IReadOnlyList<Entity>>, IReadOnlyDictionary<string, IReadOnlyList<ManyToManyRelationshipData>>, DateTime)> ParseDataXmlAsync(
             Stream stream,
             MigrationSchema schema,
             IProgressReporter progress,
@@ -265,7 +281,7 @@ namespace PPDS.Migration.Formats
                 }
             }
 
-            return (entityResult, relationshipResult);
+            return (entityResult, relationshipResult, ParseExportTime(entitiesElement.Attribute("timestamp")?.Value ?? root.Attribute("timestamp")?.Value));
         }
 
         private List<ManyToManyRelationshipData> ParseM2MRelationships(XElement element, string sourceEntityName)
@@ -373,6 +389,9 @@ namespace PPDS.Migration.Formats
                 object? parsedValue;
                 try
                 {
+                    // Activity parties can come as nested elements with an empty value. They must not be dropped.
+                    if (fieldElement.HasElements)
+                        throw new FormatException();
                     parsedValue = ParseFieldValue(fieldValue, columnType, fieldElement);
                 }
                 catch (FormatException)
@@ -416,11 +435,13 @@ namespace PPDS.Migration.Formats
                 "bool" or "boolean" => CmtValueFormat.ParseBoolean(value!),
                 "datetime" => CmtValueFormat.ParseDateTime(value!),
                 "guid" or "uniqueidentifier" => CmtValueFormat.ParseGuid(value!),
-                "lookup" or "customer" or "owner" or "entityreference" => ParseEntityReference(element, strict: true),
-                "partylist" => ParseEntityReference(element, strict: false),
+                "lookup" or "customer" or "owner" or "entityreference" or "partylist" => ParseEntityReference(element),
+                "optionsetvaluecollection" or "virtual" => CmtValueFormat.ParseChoices(value!),
                 "optionset" or "optionsetvalue" or "picklist" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "state" or "status" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "file" => ParseFileColumnValue(value, element),
+                // What PPDS 1.x wrote for a value it had no format for.
+                "managedproperty" or "calendarrules" when value!.StartsWith("Microsoft.Xrm.Sdk.", StringComparison.Ordinal) => throw new FormatException(),
                 _ => value // Return as string for unknown types
             };
         }
@@ -480,11 +501,10 @@ namespace PPDS.Migration.Formats
         }
 
         /// <summary>
-        /// Reads a lookup. With <paramref name="strict"/>, an id that is not in the archive's id format or a
-        /// missing <c>lookupentity</c> throws <see cref="FormatException"/> (#1943); otherwise (party lists, #2117)
-        /// such a value is left out, as before.
+        /// Reads a lookup. An id that is not in the archive's id format or a missing <c>lookupentity</c> throws
+        /// <see cref="FormatException"/> (#1943).
         /// </summary>
-        private static EntityReference? ParseEntityReference(XElement element, bool strict)
+        private static EntityReference ParseEntityReference(XElement element)
         {
             // CMT format: GUID is element content, entity name is lookupentity attribute
             var idValue = element.Value;  // Element content (CMT format)
@@ -495,29 +515,12 @@ namespace PPDS.Migration.Formats
             }
 
             var entityName = element.Attribute("lookupentity")?.Value;
-            var name = element.Attribute("lookupentityname")?.Value;
-
-            if (strict)
+            if (string.IsNullOrEmpty(idValue) || string.IsNullOrWhiteSpace(entityName))
             {
-                if (string.IsNullOrEmpty(idValue) || string.IsNullOrWhiteSpace(entityName))
-                {
-                    throw new FormatException();
-                }
-
-                return new EntityReference(entityName, CmtValueFormat.ParseGuid(idValue!)) { Name = name };
+                throw new FormatException();
             }
 
-            if (string.IsNullOrEmpty(idValue) || !Guid.TryParse(idValue, out var id))
-            {
-                return null;
-            }
-
-            if (string.IsNullOrEmpty(entityName))
-            {
-                return null;
-            }
-
-            return new EntityReference(entityName, id) { Name = name };
+            return new EntityReference(entityName, CmtValueFormat.ParseGuid(idValue!)) { Name = element.Attribute("lookupentityname")?.Value };
         }
 
         private static void StripFileColumnMarkers(IReadOnlyDictionary<string, IReadOnlyList<Entity>> entityData)

@@ -33,6 +33,7 @@ public class ExceptionMapperTests
     [Theory]
     [InlineData(ErrorCodes.Auth.TokenCacheUnavailable)]
     [InlineData(ErrorCodes.Auth.InteractiveSignInBlocked)]
+    [InlineData(ErrorCodes.Auth.WrongAccount)]
     public void MapWithExitCode_PreservesSignInFailureInsideConnectionError(string code)
     {
         var cause = new AuthenticationException("Sign-in needs attention", code);
@@ -293,18 +294,6 @@ public class ExceptionMapperTests
         var code = ExceptionMapper.ToExitCode(ex);
 
         Assert.Equal(ExitCodes.Failure, code);
-    }
-
-    [Fact]
-    public void ToExitCode_DmlConfirmationRequired_ReturnsConfirmationRequired()
-    {
-        var ex = new PpdsException(
-            ErrorCodes.Query.DmlConfirmationRequired,
-            "DML operations require --confirm to execute.");
-
-        var code = ExceptionMapper.ToExitCode(ex);
-
-        Assert.Equal(ExitCodes.ConfirmationRequired, code);
     }
 
     #endregion

@@ -60,6 +60,9 @@ public class NupkgExtractorTests : IDisposable
         var ex = Assert.Throws<PpdsException>(() => NupkgExtractor.Extract(nupkgPath));
         Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
         Assert.Contains("lib/net462", ex.Message);
+        // .NET SDK 11 builds such a package from a project whose framework is right, so retargeting is the wrong advice.
+        Assert.Contains("contains no plug-in DLL", ex.Message);
+        Assert.DoesNotContain("retarget", ex.Message);
     }
 
     [Fact]
@@ -1637,7 +1640,6 @@ public class NupkgExtractorTests : IDisposable
                 ReferencesSdk: true));
 
     [Theory]
-    [Trait("AC", "AC-60")]
     [InlineData("netstandard2.0")]
     [InlineData("net8.0")]
     public void Extract_UnsupportedModernFramework_ExplainsLooseAssemblyRequirements(string framework)

@@ -12,9 +12,13 @@ namespace PPDS.Cli.Plugins.Registration;
 public sealed partial class PluginRegistrationService
 {
     /// <inheritdoc />
-    public async Task<PluginPackageResolution> ResolvePackageAsync(byte[] nupkgContent,
+    public Task<PluginPackageResolution> ResolvePackageAsync(byte[] nupkgContent,
         string? solutionName = null, string? existingSelector = null,
         CancellationToken cancellationToken = default, IProgressReporter? progress = null)
+        => ResolvePackageAsync(nupkgContent, solutionName, existingSelector, createOnly: false, cancellationToken, progress);
+
+    private async Task<PluginPackageResolution> ResolvePackageAsync(byte[] nupkgContent, string? solutionName, string? existingSelector,
+        bool createOnly, CancellationToken cancellationToken, IProgressReporter? progress)
     {
         try
         {
@@ -22,7 +26,7 @@ public sealed partial class PluginRegistrationService
             var metadata = PluginPackageMetadataReader.Read(nupkgContent);
             return await ResolvePackageIdentityAsync(metadata.Id, metadata.Version,
                 Convert.ToHexString(SHA256.HashData(nupkgContent)), solutionName, existingSelector,
-                cancellationToken, progress);
+                cancellationToken, progress, createOnly: createOnly);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -110,8 +114,7 @@ public sealed partial class PluginRegistrationService
                 if (resolution.SolutionName is not null)
                     request.Parameters["SolutionUniqueName"] = resolution.SolutionName;
                 await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-                await ExecuteAsync(request, client, cancellationToken);
-                return existingId;
+                return await SendUploadAsync("package", async () => { await ExecuteAsync(request, client, cancellationToken); return existingId; });
             }
 
             var entity = new PluginPackage
@@ -121,7 +124,7 @@ public sealed partial class PluginRegistrationService
                 Version = resolution.ArtifactVersion,
                 Content = Convert.ToBase64String(nupkgContent)
             };
-            return await CreateWithSolutionHeaderAsync(entity, resolution.SolutionName, cancellationToken);
+            return await SendUploadAsync("package", () => CreateWithSolutionHeaderAsync(entity, resolution.SolutionName, cancellationToken));
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -171,7 +174,7 @@ public sealed partial class PluginRegistrationService
 
     private async Task<PluginPackageResolution> ResolvePackageIdentityAsync(string artifactId, string artifactVersion,
         string artifactHash, string? solutionName, string? existingSelector, CancellationToken cancellationToken,
-        IProgressReporter? progress, bool isCleanupLookup = false)
+        IProgressReporter? progress, bool isCleanupLookup = false, bool createOnly = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         progress?.ReportPhase("Resolving plugin package identity", artifactId);
@@ -196,7 +199,9 @@ public sealed partial class PluginRegistrationService
             }
             if (selected is null)
                 throw new PpdsException(ErrorCodes.Plugin.NotFound,
-                    $"The explicitly selected package '{existingSelector}' was not found; update cannot create a package.");
+                    matchKind == "ExplicitId"
+                        ? "The selected plugin package was not found. An update does not create a package. Refresh the list and select it again."
+                        : $"The plugin package '{existingSelector}' was not found. An update does not create a package.");
         }
         else
         {
@@ -225,7 +230,11 @@ public sealed partial class PluginRegistrationService
             if (solution is null)
                 throw new PpdsException(ErrorCodes.Validation.RequiredField,
                     "Creating a plugin package requires an explicit solution with a verified publisher. Specify --solution; no default publisher is inferred.");
-            var canonical = solution.Prefix + "_" + artifactId;
+            // An id that already starts with the prefix gets no second one, only the publisher's spelling of it
+            // (GH #2359). The lookup above still searches for the doubled name that earlier versions gave such a
+            // package, so it is updated, not created again.
+            var canonical = artifactId.StartsWith(solution.Prefix + "_", StringComparison.OrdinalIgnoreCase)
+                ? solution.Prefix + artifactId[solution.Prefix.Length..] : solution.Prefix + "_" + artifactId;
             // Both attributes are explicitly set on Create. Never truncate an artifact identity.
             if (canonical.Length > 100)
                 throw new PpdsException(ErrorCodes.Validation.InvalidValue,
@@ -233,6 +242,9 @@ public sealed partial class PluginRegistrationService
             return NewResolution(canonical, canonical, null, null);
         }
 
+        if (createOnly)
+            throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                $"Package '{artifactId}' is already registered as '{selected.UniqueName ?? selected.Name}'. Nothing was uploaded. To replace its content, update that package.");
         if (selected.Id == Guid.Empty)
             throw new PpdsException(ErrorCodes.Plugin.PackageIdentityMismatch, "The selected package has no valid record identity.");
         var current = await GetPackageByIdAsync(selected.Id, cancellationToken)
@@ -252,7 +264,7 @@ public sealed partial class PluginRegistrationService
         var storedMetadata = PluginPackageMetadataReader.Read(stored.Content);
         if (!EqualsIdentity(storedMetadata.Id, artifactId))
             throw new PpdsException(ErrorCodes.Plugin.PackageIdentityMismatch,
-                $"Selected package '{current.Id}' contains artifact '{storedMetadata.Id}', not '{artifactId}'.");
+                $"The selected package '{current.Name}' contains artifact '{storedMetadata.Id}', not '{artifactId}'.");
         return NewResolution(current.Name, current.UniqueName, current.Id,
             Convert.ToHexString(SHA256.HashData(stored.Content)));
 

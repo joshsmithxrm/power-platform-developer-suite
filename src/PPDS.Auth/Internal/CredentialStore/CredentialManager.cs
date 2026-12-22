@@ -13,14 +13,15 @@ namespace PPDS.Auth.Internal.CredentialStore
         /// <summary>
         /// Creates an <see cref="ICredentialStore"/> appropriate for the current OS.
         /// Mirrors the public surface of Devlooped.CredentialManager's CredentialManager.Create(...).
-        /// On Linux, plaintext fallback requires BOTH <paramref name="allowPlaintextFallback"/>
-        /// to be <c>true</c> AND the <c>GCM_CREDENTIAL_STORE=plaintext</c> environment variable
-        /// to be set — this double-gate prevents accidental activation.
+        /// On Linux, the plaintext store is used when <paramref name="allowPlaintextFallback"/>
+        /// is <c>true</c> and <c>GCM_CREDENTIAL_STORE=plaintext</c> is set. <c>NativeCredentialStore</c>
+        /// sets that variable itself when its caller passes the flag, so for its callers the
+        /// flag alone is enough. The variable alone never activates plaintext.
         /// </summary>
         /// <param name="namespace">Credential namespace (used as prefix for service names).</param>
         /// <param name="allowPlaintextFallback">
-        /// Caller opt-in for Linux plaintext fallback. Must be combined with the
-        /// <c>GCM_CREDENTIAL_STORE=plaintext</c> environment variable to take effect.
+        /// Caller opt-in for Linux plaintext fallback. Takes effect only when
+        /// <c>GCM_CREDENTIAL_STORE=plaintext</c> is set, which <c>NativeCredentialStore</c> does.
         /// </param>
         public static ICredentialStore Create(string @namespace, bool allowPlaintextFallback = false)
         {

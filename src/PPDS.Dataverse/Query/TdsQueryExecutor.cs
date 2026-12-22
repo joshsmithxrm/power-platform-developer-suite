@@ -5,6 +5,7 @@ using System.Data.SqlTypes;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -17,7 +18,7 @@ namespace PPDS.Dataverse.Query;
 /// Executes SQL queries against Dataverse's TDS Endpoint using the SQL Server wire protocol.
 /// The TDS Endpoint provides read-only access to Dataverse data on port 5558.
 /// </summary>
-public class TdsQueryExecutor : ITdsQueryExecutor
+public partial class TdsQueryExecutor : ITdsQueryExecutor
 {
     private readonly string _orgUrl;
     private readonly Func<CancellationToken, Task<string>> _tokenProvider;
@@ -34,6 +35,10 @@ public class TdsQueryExecutor : ITdsQueryExecutor
     /// 30 seconds would stop queries that Dataverse allows.
     /// </summary>
     internal const int CommandTimeoutSeconds = 300;
+
+    /// <summary>A statement that writes. Dataverse refuses it too; this says so without a connection.</summary>
+    [GeneratedRegex(@"^\s*(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|CREATE|ALTER)(\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WriteStatement();
 
     /// <summary>How long a caller waits for a query to close.</summary>
     private static readonly TimeSpan CloseGrace = TimeSpan.FromSeconds(5);
@@ -68,13 +73,11 @@ public class TdsQueryExecutor : ITdsQueryExecutor
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
 
-        var compatibility = TdsCompatibilityChecker.CheckCompatibility(sql);
-        if (compatibility != TdsCompatibility.Compatible)
+        if (WriteStatement().IsMatch(sql))
         {
             throw new QueryExecutionException(
                 QueryErrorCode.TdsIncompatible,
-                $"Query is not compatible with TDS Endpoint: {compatibility}. " +
-                "Use FetchXML execution path instead.");
+                "The SQL endpoint only reads. Send one SELECT statement.");
         }
 
         var stopwatch = Stopwatch.StartNew();

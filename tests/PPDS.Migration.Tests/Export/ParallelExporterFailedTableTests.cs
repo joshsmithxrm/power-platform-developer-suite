@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.ServiceModel;
@@ -73,6 +74,34 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         Assert.StartsWith("No output file was written: 1 table(s) could not be read completely (account).", reported);
         Assert.Contains("  account: " + RefusedMessage, reported);
         Assert.DoesNotContain(progress.Messages, m => m.Contains("No output file", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("to", true)]
+    [InlineData("cc", false)]
+    public async Task PartyColumn_FailsTheExportOnlyWhenTheSchemaNamesIt(string column, bool fails)
+    {
+        // Asked for one party column, Dataverse returns all of them: here "to" with a party and an empty "cc".
+        var harness = new Harness(entity =>
+        {
+            var rows = Rows(entity, 1);
+            rows.Entities[0]["to"] = new EntityCollection(new List<Entity> { new("activityparty") });
+            rows.Entities[0]["cc"] = new EntityCollection();
+            return rows;
+        });
+        var email = new EntitySchema
+        {
+            LogicalName = "email",
+            PrimaryIdField = "activityid",
+            Fields = new[] { new FieldSchema { LogicalName = column, Type = "partylist" } }
+        };
+
+        var result = await harness.Exporter.ExportAsync(Schema(email), OutputPath);
+
+        Assert.Equal(!fails, result.Success);
+        Assert.Equal(!fails, File.Exists(OutputPath));
+        if (fails)
+            Assert.Contains("email.to (activity parties", Assert.Single(result.Errors).Message);
     }
 
     [Fact]
@@ -192,6 +221,66 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         using (var archive = ZipFile.OpenRead(target))
             Assert.Contains(archive.Entries, e => e.FullName == "data.xml");
         Assert.Equal(new[] { target }, Directory.GetFiles(targetDirectory));
+    }
+
+    [WindowsFact]
+    [SupportedOSPlatform("windows")]
+    public async Task ProtectedExistingFileRestrictsTheTemporaryFileAndTheReplacedArchive()
+    {
+        var replacement = new byte[] { 1, 2, 3, 4 };
+        File.WriteAllBytes(OutputPath, new byte[] { 9, 8, 7 });
+        RestrictToCurrentUser(OutputPath);
+        Assert.True(IsProtected(OutputPath), "The existing file's access rules should be protected.");
+        Assert.True(OnlyCurrentUserHasAccess(OutputPath), "The existing file should be restricted to the current user.");
+
+        // Recorded rather than asserted in the writer: the exporter turns writer exceptions into a failed result.
+        var temporaryFileRestricted = false;
+        var writer = new Mock<ICmtDataWriter>();
+        writer.Setup(w => w.WriteAsync(It.IsAny<MigrationData>(), It.IsAny<string>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (MigrationData _, string path, IProgressReporter? _, CancellationToken token) =>
+            {
+                temporaryFileRestricted = OnlyCurrentUserHasAccess(path);
+                await File.WriteAllBytesAsync(path, replacement, token);
+            });
+        var harness = new Harness(entity => Rows(entity, 1), writer.Object);
+
+        var result = await harness.Exporter.ExportAsync(Schema(Entity("account")), OutputPath);
+
+        Assert.True(result.Success);
+        Assert.Equal(replacement, File.ReadAllBytes(OutputPath));
+        Assert.Equal(new[] { OutputPath }, Directory.GetFiles(_directory));
+        Assert.True(IsProtected(OutputPath), "The replaced archive's access rules should stay protected.");
+        Assert.True(OnlyCurrentUserHasAccess(OutputPath), "The replaced archive should stay restricted to the current user.");
+        Assert.True(temporaryFileRestricted, "The temporary file should be restricted to the current user before data is written.");
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void RestrictToCurrentUser(string path)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var security = new FileSecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new FileSystemAccessRule(identity.User!, FileSystemRights.FullControl, AccessControlType.Allow));
+        new FileInfo(path).SetAccessControl(security);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool IsProtected(string path) =>
+        new FileInfo(path).GetAccessControl(AccessControlSections.Access).AreAccessRulesProtected;
+
+    /// <summary>Whether the current user can read the file and no access rule, inherited or not, names anyone else.</summary>
+    [SupportedOSPlatform("windows")]
+    private static bool OnlyCurrentUserHasAccess(string path)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var user = identity.User!;
+        var rules = new FileInfo(path).GetAccessControl(AccessControlSections.Access)
+            .GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+            .Cast<FileSystemAccessRule>()
+            .ToList();
+
+        return rules.All(rule => rule.AccessControlType == AccessControlType.Allow && user.Equals(rule.IdentityReference))
+            && rules.Any(rule => rule.FileSystemRights.HasFlag(FileSystemRights.Read));
     }
 
     private static bool CanCreateFileIn(string directory)

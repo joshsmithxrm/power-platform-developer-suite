@@ -14,10 +14,12 @@ using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Plugins;
 using PPDS.Cli.Tests.Plugins;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Plugins;
 
+[Collection(nameof(CurrentDirectoryMutatingCollection))]
 public class DeployCommandTests : IDisposable
 {
     private readonly Command _command;
@@ -1089,8 +1091,8 @@ public class DeployCommandTests : IDisposable
     {
         var firstPath = Path.Combine(Path.GetTempPath(), $"ppds-first-{Guid.NewGuid():N}.dll");
         var secondPath = Path.Combine(Path.GetTempPath(), $"ppds-second-{Guid.NewGuid():N}.dll");
-        File.WriteAllBytes(firstPath, [0x4d, 0x5a, 0x01]);
-        File.WriteAllBytes(secondPath, [0x4d, 0x5a, 0x02]);
+        File.WriteAllBytes(firstPath, PluginPackageTestFixture.CreateAssembly("Contoso.FirstPlugins"));
+        File.WriteAllBytes(secondPath, PluginPackageTestFixture.CreateAssembly("Contoso.SecondPlugins"));
         try
         {
             var config = new PluginRegistrationConfig
@@ -1135,6 +1137,10 @@ public class DeployCommandTests : IDisposable
                     It.IsAny<CancellationToken>()))
                 .Callback(source.Cancel)
                 .ReturnsAsync([]);
+            registration.Setup(service => service.GetPluginTypeByNameAsync(
+                    "Contoso.SecondPlugins.ApiPlugin",
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new PluginTypeInfo { Id = Guid.NewGuid(), TypeName = "Contoso.SecondPlugins.ApiPlugin" });
             var customApis = new Mock<ICustomApiService>();
 
             Assert.Equal(ExitCodes.Failure, await DeployCommand.ExecuteAsync(
@@ -1165,9 +1171,11 @@ public class DeployCommandTests : IDisposable
                 It.IsAny<byte[]>(),
                 It.IsAny<string?>(),
                 It.IsAny<CancellationToken>()), Times.Never);
+            // Only the check before the first write; nothing after the cancellation.
             registration.Verify(service => service.GetPluginTypeByNameAsync(
                 It.IsAny<string>(),
-                It.IsAny<CancellationToken>()), Times.Never);
+                It.IsAny<CancellationToken>()), Times.Once);
+            customApis.Verify(service => service.GetAsync("ppds_CancelledApi", It.IsAny<CancellationToken>()), Times.Once);
             customApis.VerifyNoOtherCalls();
         }
         finally
@@ -1216,7 +1224,6 @@ public class DeployCommandTests : IDisposable
             mock.Verify(service => service.UpsertPluginTypeAsync(
                 It.IsAny<Guid>(),
                 It.IsAny<string>(),
-                It.IsAny<string?>(),
                 It.IsAny<CancellationToken>()), Times.Never);
         }
         finally
@@ -1229,7 +1236,7 @@ public class DeployCommandTests : IDisposable
     public async Task DeployAssemblyAsync_CancellationAfterStep_DoesNotInspectOrUpsertImages()
     {
         var assemblyPath = Path.Combine(Path.GetTempPath(), $"ppds-step-cancel-{Guid.NewGuid():N}.dll");
-        File.WriteAllBytes(assemblyPath, [0x4d, 0x5a]);
+        File.WriteAllBytes(assemblyPath, PluginPackageTestFixture.CreateAssembly("Contoso.Plugins"));
         try
         {
             using var source = new CancellationTokenSource();
@@ -1268,7 +1275,6 @@ public class DeployCommandTests : IDisposable
             registration.Setup(service => service.UpsertPluginTypeAsync(
                     assemblyId,
                     "Contoso.Plugin",
-                    It.IsAny<string?>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(typeId);
             registration.Setup(service => service.GetSdkMessageIdAsync(
@@ -1343,6 +1349,7 @@ public class DeployCommandTests : IDisposable
                 It.IsAny<Guid>(),
                 It.IsAny<PluginImageConfig>(),
                 It.IsAny<string>(),
+                It.IsAny<bool>(),
                 It.IsAny<CancellationToken>()), Times.Never);
         }
         finally
@@ -2033,6 +2040,12 @@ public class DeployCommandTests : IDisposable
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync([]);
 
+            mock.Setup(service => service.GetSdkMessageIdAsync("Create", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Guid.NewGuid());
+            mock.Setup(service => service.GetSdkMessageFilterIdAsync(
+                    It.IsAny<Guid>(), "account", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Guid.NewGuid());
+
             var result = await DeployCommand.DeployAssemblyAsync(
                 mock.Object,
                 config,
@@ -2043,7 +2056,7 @@ public class DeployCommandTests : IDisposable
                 new GlobalOptionValues { OutputFormat = OutputFormat.Json },
                 CancellationToken.None);
 
-            Assert.True(result.Success);
+            Assert.True(result.Success, result.Error);
             Assert.Null(result.Error);
             AssertNoPackageWrites(mock);
         }
@@ -2290,7 +2303,7 @@ public class DeployCommandTests : IDisposable
 
         // A real (empty) file so File.Exists passes for the classic-assembly path.
         var dummyAssembly = Path.Combine(Path.GetTempPath(), $"deploy-{Guid.NewGuid()}.dll");
-        File.WriteAllBytes(dummyAssembly, new byte[] { 0x4D, 0x5A });
+        File.WriteAllBytes(dummyAssembly, PluginPackageTestFixture.CreateAssembly("MyPlugin"));
 
         try
         {
@@ -2305,7 +2318,7 @@ public class DeployCommandTests : IDisposable
                     new() { Id = postId, Name = sharedName, Message = "Update", PrimaryEntity = "account", Stage = "PostOperation", Mode = "Synchronous" },
                     new() { Id = preId, Name = sharedName, Message = "Update", PrimaryEntity = "account", Stage = "PreOperation", Mode = "Synchronous" }
                 });
-            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(typeId);
             mock.Setup(s => s.GetSdkMessageIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Guid.NewGuid());
@@ -2385,7 +2398,7 @@ public class DeployCommandTests : IDisposable
         var typeId = Guid.NewGuid();
 
         var dummyAssembly = Path.Combine(Path.GetTempPath(), $"deploy-{Guid.NewGuid()}.dll");
-        File.WriteAllBytes(dummyAssembly, new byte[] { 0x4D, 0x5A });
+        File.WriteAllBytes(dummyAssembly, PluginPackageTestFixture.CreateAssembly("MyPlugin"));
 
         try
         {
@@ -2398,7 +2411,7 @@ public class DeployCommandTests : IDisposable
                 .ReturnsAsync(new List<PluginTypeInfo> { new() { Id = typeId, TypeName = "MyPlugin.Handler" } });
             mock.Setup(s => s.ListStepsForTypeAsync(It.IsAny<Guid>(), It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => envSteps.ToList());
-            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(typeId);
             mock.Setup(s => s.GetSdkMessageIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Guid.NewGuid());
@@ -2481,7 +2494,7 @@ public class DeployCommandTests : IDisposable
         var orphanId = Guid.NewGuid();
 
         var dummyAssembly = Path.Combine(Path.GetTempPath(), $"deploy-{Guid.NewGuid()}.dll");
-        File.WriteAllBytes(dummyAssembly, new byte[] { 0x4D, 0x5A });
+        File.WriteAllBytes(dummyAssembly, PluginPackageTestFixture.CreateAssembly("MyPlugin"));
 
         try
         {
@@ -2496,7 +2509,7 @@ public class DeployCommandTests : IDisposable
                 {
                     new() { Id = orphanId, Name = "MyPlugin.Handler: Update of account", Message = "Update", PrimaryEntity = "account", Stage = "PreOperation", Mode = "Synchronous", ExecutionOrder = 1 }
                 });
-            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(typeId);
             mock.Setup(s => s.GetSdkMessageIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Guid.NewGuid());
@@ -2562,7 +2575,7 @@ public class DeployCommandTests : IDisposable
         var typeId = Guid.NewGuid();
 
         var dummyAssembly = Path.Combine(Path.GetTempPath(), $"deploy-{Guid.NewGuid()}.dll");
-        File.WriteAllBytes(dummyAssembly, new byte[] { 0x4D, 0x5A });
+        File.WriteAllBytes(dummyAssembly, PluginPackageTestFixture.CreateAssembly("MyPlugin"));
 
         try
         {
@@ -2576,7 +2589,7 @@ public class DeployCommandTests : IDisposable
                 .ReturnsAsync(new List<PluginTypeInfo> { new() { Id = typeId, TypeName = "MyPlugin.Handler" } });
             mock.Setup(s => s.ListStepsForTypeAsync(It.IsAny<Guid>(), It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => envSteps.ToList());
-            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(typeId);
             mock.Setup(s => s.GetSdkMessageIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Guid.NewGuid());
@@ -2674,7 +2687,7 @@ public class DeployCommandTests : IDisposable
         var typeId = Guid.NewGuid();
 
         var dummyAssembly = Path.Combine(Path.GetTempPath(), $"deploy-{Guid.NewGuid()}.dll");
-        File.WriteAllBytes(dummyAssembly, new byte[] { 0x4D, 0x5A });
+        File.WriteAllBytes(dummyAssembly, PluginPackageTestFixture.CreateAssembly("MyPlugin"));
 
         try
         {
@@ -2685,7 +2698,7 @@ public class DeployCommandTests : IDisposable
                 .ReturnsAsync(new List<PluginTypeInfo> { new() { Id = typeId, TypeName = "MyPlugin.Handler" } });
             mock.Setup(s => s.ListStepsForTypeAsync(It.IsAny<Guid>(), It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new List<PluginStepInfo>());
-            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(typeId);
             mock.Setup(s => s.GetSdkMessageIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Guid.NewGuid());

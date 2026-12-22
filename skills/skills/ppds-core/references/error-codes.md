@@ -57,14 +57,12 @@ Codes are `Category.Name` strings. The most actionable ones:
 
 | Code | Meaning / agent action |
 |------|------------------------|
-| `Query.ParseError` | SQL didn't parse — check the dialect notes in the ppds-query skill. |
-| `Query.DmlBlocked` | Safety guard blocked the DML (e.g. UPDATE/DELETE without WHERE, cross-env policy). Read the message; fix the statement — do not blindly add bypass flags. |
-| `Query.DmlConfirmationRequired` | DML needs confirmation — show the human the statement + target environment; rerun with `--confirm` only after approval. |
-| `Query.DmlRowCapExceeded` | Would affect more rows than the cap (default 10,000) — confirm intent with the human before `--no-limit`. |
-| `Query.AggregateLimitExceeded` | FetchXML 50K aggregate limit hit — the engine usually partitions automatically; simplify or partition the query. |
-| `Query.TdsIncompatible` | Query can't run on the TDS endpoint — drop `--tds` and let it transpile to FetchXML. |
-| `Query.TdsConnectionFailed` | TDS endpoint unreachable/disabled in the org — fall back to FetchXML path. |
-| `Query.SubqueryMultipleRows` | Scalar subquery returned >1 row — fix the SQL. |
+| `Query.ParseError` | The SQL has a syntax error — fix the statement (`LIMIT` is not T-SQL; use `TOP`). |
+| `Query.TdsIncompatible` | PPDS refused the SQL because it is not one read-only SELECT; nothing was run. The message names the part — rewrite it, or use `ppds data` to change records. |
+| `Query.TdsConnectionFailed` | The SQL endpoint is off for the environment, or the account lacks the privilege — tell the user what the message says an administrator must do; `ppds query fetch` works without it. |
+| `Query.ExecutionFailed` | Dataverse refused the query — the message carries its reason, such as a column that does not exist, or `WITH`. |
+| `Query.InvalidFetchXml` | The FetchXML is malformed — fix it. MCP only: the CLI's `query fetch` reports malformed FetchXML, and a query Dataverse refuses, as `Operation.Internal`. Read the message and check the FetchXML before you suspect PPDS. |
+| `Query.ResultIncomplete` | A CSV would have been cut at the row limit; no rows were written — SQL: raise `--top`. FetchXML: read page by page with `--page`; a `--top` above 5,000 does not help. |
 
 ### Operations and components
 
@@ -72,7 +70,11 @@ Codes are `Category.Name` strings. The most actionable ones:
 |------|------------------------|
 | `Operation.PartialFailure` | Batch partially failed — report exact counts; never claim full success. |
 | `Operation.InProgress` | Conflicting operation already running — wait, don't double-submit. |
+| `Operation.ConfirmationRequired` | The command asks first and nobody can answer (redirected input); nothing was changed — show the user what it would do, and add `--force` only after they agree. |
+| `Operation.SelectionChanged` | The records of a `data update` or `data delete` changed after the preview; nothing was written — preview again and show the user the new preview, never retry with `--force`. |
 | `Plugin.HasChildren` | Unregistering something with children — remove children first (message lists them). |
+| `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--force` does not help. |
+| `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--force` does not help. |
 | `Solution.ImportFailed` | Check `ppds importjobs list` / `ppds importjobs get` for the job detail. |
 | `WebResource.Conflict` | Server copy changed since pull — re-pull, merge, then push. |
 | `View.ManagedComponentNotEditable` | Managed component — edits belong in the source (unmanaged) environment. |

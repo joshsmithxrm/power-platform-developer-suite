@@ -21,7 +21,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.filter.outputs.code == 'true' || steps.filter.outputs.test_inputs == 'true' }}
-      hooks: ${{ steps.filter.outputs.hooks }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -43,9 +42,7 @@ jobs:
               - '!src/PPDS.Extension/**'
               - '!tests/**/*.py'
             test_inputs:
-              - '{.claude/hooks/shakedown-safety.py,src/PPDS.Extension/src/daemonProtocol.ts,src/PPDS.Dataverse/CHANGELOG.md,tests/**/[Ff]ixtures/**}'
-            hooks:
-              - '{.claude/**,tests/hooks/**,src/PPDS.Cli/**}'
+              - '{src/PPDS.Extension/src/daemonProtocol.ts,src/PPDS.Dataverse/CHANGELOG.md,tests/**/[Ff]ixtures/**}'
 
   test-linux:
     name: test-linux (${{ matrix.part }})
@@ -111,9 +108,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install pytest pyyaml
-      - run: python -m pytest tests/ -q --ignore=tests/hooks
-      - if: needs.changes.outputs.hooks == 'true'
-        run: python -m pytest tests/hooks -q --ignore=tests/hooks/differential
+      - run: python -m pytest tests/ -q
 
   test-status:
     permissions: {}

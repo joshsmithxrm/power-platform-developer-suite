@@ -1,7 +1,11 @@
+using System.ServiceModel;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Xrm.Sdk;
 using ModelContextProtocol;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Metadata.Authoring;
+using PPDS.Dataverse.Security;
 
 namespace PPDS.Mcp.Infrastructure;
 
@@ -34,6 +38,11 @@ public static class McpToolErrorHelper
     /// <param name="ex">The originating <see cref="PpdsException"/>.</param>
     /// <exception cref="McpException">Always thrown.</exception>
     public static void ThrowStructuredError(PpdsException ex)
+        => throw new McpException(StructuredError(ex), McpErrorCode.InternalError);
+
+    /// <summary>The JSON text that <see cref="ThrowStructuredError(PpdsException)"/> sends for <paramref name="ex"/>.</summary>
+    /// <param name="ex">The originating <see cref="PpdsException"/>.</param>
+    internal static string StructuredError(PpdsException ex)
     {
         var payload = new StructuredErrorPayload
         {
@@ -42,8 +51,7 @@ public static class McpToolErrorHelper
             Context = ex.Context?.ToDictionary(k => k.Key, v => v.Value?.ToString())
         };
 
-        var json = JsonSerializer.Serialize(payload, SerializerOptions);
-        throw new McpException(json, McpErrorCode.InternalError);
+        return JsonSerializer.Serialize(payload, SerializerOptions);
     }
 
     /// <summary>
@@ -59,6 +67,8 @@ public static class McpToolErrorHelper
     {
         if (ex is MetadataValidationException validation)
             ThrowMetadataValidationError(validation);
+
+        ThrowIfSignInIsNeeded(ex);
 
         // The environments file holds a value PPDS cannot read: the message names the file, entry and field (#1829).
         if (ex is PPDS.Auth.Profiles.EnvironmentConfigFileException file)
@@ -83,6 +93,53 @@ public static class McpToolErrorHelper
 
         var json = JsonSerializer.Serialize(payload, SerializerOptions);
         throw new McpException(json, McpErrorCode.InternalError);
+    }
+
+    /// <summary>
+    /// For a tool that only reads: says why Dataverse refused the read, so an agent can correct its request or choose
+    /// another way (#2357). <see cref="DataverseRefusal"/> words the reason, as for the
+    /// daemon. A <see cref="PpdsException"/> keeps its code and message, and
+    /// the reason follows. Every other failure is reported as <see cref="ThrowStructuredError(Exception)"/> does.
+    /// </summary>
+    /// <param name="ex">The originating exception.</param>
+    /// <param name="table">The table the caller named, for a tool that reads one table.</param>
+    /// <exception cref="McpException">Always thrown.</exception>
+    public static void ThrowReadError(Exception ex, string? table = null)
+    {
+        ThrowIfSignInIsNeeded(ex);
+
+        for (var cause = ex; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is not FaultException<OrganizationServiceFault> fault)
+                continue;
+
+            if (ex is PpdsException ppds)
+                ThrowStructuredError(new PpdsException(ppds.ErrorCode, DataverseRefusal.Message(ppds), ex) { Context = ppds.Context });
+
+            // Dataverse's error code does not tell a missing table from any other missing record, such as the user.
+            if (table is not null && Regex.IsMatch(fault.Message, $@"\bentity with (a )?name (= )?'?{Regex.Escape(table)}\b", RegexOptions.IgnoreCase))
+            {
+                ThrowStructuredError(new PpdsException(ErrorCodes.Operation.NotFound,
+                    $"Table '{table}' does not exist in this environment. Give its logical name, such as 'account'; " +
+                    "ppds_metadata_entities lists them.", ex));
+            }
+
+            ThrowStructuredError(new PpdsException(ErrorCodes.Query.ExecutionFailed, DataverseRefusal.Reason(fault), ex));
+        }
+
+        if (ex is PpdsException own)
+            ThrowStructuredError(own);
+        ThrowStructuredError(ex);
+    }
+
+    /// <summary>
+    /// The saved sign-in is missing or cannot be read and no window may open, or another account signed in: PPDS's own
+    /// message says what to do.
+    /// </summary>
+    private static void ThrowIfSignInIsNeeded(Exception ex)
+    {
+        if (ExceptionMapper.FindSignInRefusal(ex) is { ErrorCode: { } code } refusal)
+            ThrowStructuredError(new PpdsException(code, refusal.Message, ex));
     }
 
     /// <summary>

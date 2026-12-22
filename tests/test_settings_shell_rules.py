@@ -1,21 +1,18 @@
-"""The checked-in permission rules and hooks treat both shell tools alike.
+"""The checked-in Claude Code settings hold only what protects the project.
+
+`.claude/settings.json` applies to everyone who opens this repository in
+Claude Code, so it carries no hooks, grants no tool permissions and holds
+only the rules that protect PPDS itself: no publishing, no table truncation,
+and a question before a release or a tag is deleted or moved. Personal
+preferences (network tools, force pushes, rebases and so on) belong in each
+person's own settings.
 
 Sessions issue commands through the Bash tool or the PowerShell tool. Every
-deny and ask rule must exist for both, with the same command text, and every
-hook registered for one shell tool must be registered for the other.
+deny and ask rule must exist for both, with the same command text.
 
-What these tests prove: the text of `.claude/settings.json` -- each deny and
-ask rule exists for both tools with the same command, each tool's rules use
-one suffix form, the environment hook is registered for both tool names as
-a `command` hook, and nothing turns the hooks off (`disableAllHooks`). The
-hook process itself handles both tool names; that is tested in
-tests/hooks/ (the decision tests run each case with `tool_name` Bash and
-PowerShell; some process-level cases, such as payload shapes, use one).
-
-What they do not prove: that Claude Code enforces a rule or runs the hook
-for the PowerShell tool. No automated test here can observe the app's
-enforcement. That rests on an observation in a real session, recorded in
-docs/SAFE-SHAKEDOWN.md ("Enforcement in the PowerShell tool").
+What these tests prove: the text of `.claude/settings.json`. What they do
+not prove: that Claude Code enforces a rule for the PowerShell tool. No
+automated test here can observe the app's enforcement.
 """
 from __future__ import annotations
 
@@ -88,149 +85,38 @@ def test_one_suffix_form_per_tool(section):
 
 
 def test_a_rule_added_for_one_tool_only_is_caught():
-    rules = ["Bash(git push --force:*)", "PowerShell(git push --force *)", "Bash(npm publish:*)"]
-    assert unmirrored(rules) == [("PowerShell", "npm publish")]
+    rules = ["Bash(npm publish:*)", "PowerShell(npm publish *)", "Bash(git tag -d:*)"]
+    assert unmirrored(rules) == [("PowerShell", "git tag -d")]
     assert unmirrored(["PowerShell(npm publish *)"]) == [("Bash", "npm publish")]
 
 
-def _matcher_tools(matcher: str) -> set:
-    """Tool names a PreToolUse matcher selects among the shell tools."""
-    if matcher in ("", "*"):
-        return set(SHELL_TOOLS)
-    if re.fullmatch(r"[A-Za-z0-9_|]+", matcher):
-        return {t for t in matcher.split("|") if t in SHELL_TOOLS}
-    return {t for t in SHELL_TOOLS if re.fullmatch(matcher, t)}
-
-
-def shell_hooks_registered_for_one_tool(hooks: dict) -> list:
-    """(event, command, tools) for each hook command that is registered for
-    some but not all shell tools."""
-    registered = {}
-    for event, entries in hooks.items():
-        for entry in entries:
-            tools = _matcher_tools(entry.get("matcher", ""))
-            for hook in entry.get("hooks", []):
-                key = (event, hook.get("command"))
-                registered.setdefault(key, set()).update(tools)
-    return [(e, c, sorted(t)) for (e, c), t in registered.items() if t and t != set(SHELL_TOOLS)]
-
-
-def test_every_shell_hook_is_registered_for_both_tools():
-    assert shell_hooks_registered_for_one_tool(_settings().get("hooks", {})) == []
-
-
-def test_the_environment_hook_is_registered_for_both_tools():
-    hooks = _settings()["hooks"]["PreToolUse"]
-    tools = set()
-    for entry in hooks:
-        if any("shakedown-safety" in h.get("command", "") for h in entry.get("hooks", [])):
-            tools |= _matcher_tools(entry.get("matcher", ""))
-    assert tools == set(SHELL_TOOLS)
-
-
-def test_the_environment_hook_is_a_command_hook():
-    found = [h for entry in _settings()["hooks"]["PreToolUse"] for h in entry.get("hooks", [])
-             if "shakedown-safety" in h.get("command", "")]
-    assert found and all(h.get("type") == "command" for h in found), found
-
-
-def test_nothing_turns_the_hooks_off():
-    settings = _settings()
-    assert "disableAllHooks" not in settings
-    assert "disableAllHooks" not in SETTINGS.read_text(encoding="utf-8")
-
-
-def test_a_hook_registered_for_one_tool_only_is_caught():
-    hooks = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "x"}]}]}
-    assert shell_hooks_registered_for_one_tool(hooks) == [("PreToolUse", "x", ["Bash"])]
-    both = {"PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "x"}]}]}
-    assert shell_hooks_registered_for_one_tool(both) == []
-
-
-def test_the_command_text_guard_is_not_registered():
-    """The checked-in settings stay contributor-neutral; the maintainer
-    installs the guard in his own settings."""
-    assert "command-text-guard" not in SETTINGS.read_text(encoding="utf-8")
-
-
-def test_merge_reset_apply_am_do_not_ask_but_rebase_does():
-    """The git merge ask rule went first (maintainer decision of 2026-11-20);
-    #1861 and #1862 on main removed git reset, git apply, git am and
-    gh pr merge. The git rebase ask rules stay, in both shells."""
-    ask = _settings()["permissions"]["ask"]
-    gone = {"git merge", "git reset", "git apply", "git am", "gh pr merge"}
-    assert not [r for r in ask if _command_text(_RULE_RE.match(r).group("body")) in gone]
-    for text in ("git rebase -i", "git rebase --interactive", "git rebase --onto",
-                 "git rebase --root", "git rebase --exec"):
-        for tool in SHELL_TOOLS:
-            assert any(r.startswith(f"{tool}({text}:") for r in ask), (tool, text)
+def test_the_settings_hold_only_permissions():
+    """No hooks, no `safety` block, nothing else: a contributor's session runs
+    no project script before a tool call. PPDS refuses Dataverse writes during
+    a shakedown itself (#2303), and the PPDS.Plugins key is public on purpose
+    (docs/RELEASE.md, "Strong-Name Keys")."""
+    assert set(_settings()) == {"permissions"}
+    assert set(_settings()["permissions"]) == {"allow", "deny", "ask"}
 
 
 def test_project_grants_no_tool_permissions():
     assert _settings()["permissions"]["allow"] == []
 
 
-def test_safety_defaults_and_hook_registrations_are_pinned():
-    settings = _settings()
-    assert settings["safety"] == {
-        "shakedown_safe_envs": [],
-        "readonly_env_var": "PPDS_SHAKEDOWN",
-    }
-    assert settings["hooks"]["PreToolUse"] == [
-        {
-            "matcher": "Edit|Write",
-            "hooks": [{
-                "type": "command",
-                "command": 'python "$CLAUDE_PROJECT_DIR/.claude/hooks/snk-protect.py"',
-                "timeout": 5,
-            }],
-        },
-        {
-            "matcher": "Bash|PowerShell",
-            "hooks": [{
-                "type": "command",
-                "command": 'python "$CLAUDE_PROJECT_DIR/.claude/hooks/shakedown-safety-launcher.py" || exit 2',
-                "timeout": 10,
-            }],
-        },
-    ]
-
-
-# Keep both forms of each deny and ask rule under review together.
-# `git merge` is absent from the ask
-# list by the maintainer's decision of 2026-11-20; `git reset`, `git apply`,
-# `git am` and `gh pr merge` were removed on main by #1861 and #1862.
-# `gh issue close` and then `gh pr close` were removed after that: a closed
-# issue or pull request can be reopened.
+# Only what protects the project. Keep both forms of each rule under review
+# together. Everything else that used to be here (network tools, force pushes,
+# `git reset --hard`, `git clean`, rebases, `gh repo`) is a personal
+# preference and lives in each person's own settings.
 EXPECTED_DENY_COMMANDS = [
-    "git push --force",
-    "git push -f",
-    "git reset --hard",
-    "git clean",
     "dotnet nuget push",
     "npm publish",
-    "npm install -g",
     "Publish-Module",
-    "curl",
-    "wget",
-    "Invoke-WebRequest",
-    "chmod 777",
-    "sudo",
-    "su",
-    "rm -rf /",
     "ppds data truncate",
 ]
 EXPECTED_ASK_COMMANDS = [
-    "git rebase -i",
-    "git rebase --interactive",
-    "git rebase --onto",
-    "git rebase --root",
-    "git rebase --exec",
     "git tag -d",
     "git tag -fa",
     "gh release create",
-    "gh repo create",
-    "gh repo delete",
 ]
 
 
@@ -243,16 +129,13 @@ def test_deny_and_ask_rules_are_pinned_in_both_forms(kind, commands):
     assert sorted(_settings()["permissions"][kind]) == sorted(_both_forms(commands))
 
 
-def test_git_merge_is_not_pinned_as_an_ask_rule():
-    assert "git merge" not in EXPECTED_ASK_COMMANDS
-
-
 @pytest.mark.parametrize("change", [
     ("allow", "add", "Bash(git status:*)"),
     ("allow", "add", "Bash(git:*)"),
     ("allow", "add", "PowerShell(git status:*)"),
     ("allow", "add", "WebSearch"),
-    ("deny", "remove-both", "git push --force"),
+    ("deny", "add", "Bash(curl:*)"),
+    ("deny", "remove-both", "npm publish"),
     ("ask", "remove-both", "gh release create"),
 ])
 def test_the_pins_catch_a_change(change):

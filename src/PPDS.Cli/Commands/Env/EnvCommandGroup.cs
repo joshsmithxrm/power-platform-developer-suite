@@ -304,6 +304,10 @@ public static class EnvCommandGroup
 
             return ExitCodes.Success;
         }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(OutputFormat.Text));
+        }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
@@ -324,9 +328,15 @@ public static class EnvCommandGroup
             Description = "Environment to query, named exactly: URL, unique name, display name or ID. Uses profile default if not specified."
         };
 
+        var profileOption = new Option<string?>("--profile", "-p")
+        {
+            Description = "Authentication profile name. Uses the active profile if not specified."
+        };
+
         var command = new Command("who", "Verify connection and show current user info from Dataverse")
         {
             outputFormatOption,
+            profileOption,
             envOption
         };
 
@@ -334,7 +344,8 @@ public static class EnvCommandGroup
         {
             var outputFormat = parseResult.GetValue(outputFormatOption);
             var environmentOverride = parseResult.GetValue(envOption);
-            return await ExecuteWhoAsync(outputFormat, environmentOverride, cancellationToken);
+            return await ExecuteWhoAsync(
+                outputFormat, parseResult.GetValue(profileOption), environmentOverride, cancellationToken);
         });
 
         return command;
@@ -342,6 +353,7 @@ public static class EnvCommandGroup
 
     private static async Task<int> ExecuteWhoAsync(
         OutputFormat outputFormat,
+        string? profileSelector,
         string? environmentOverride,
         CancellationToken cancellationToken)
     {
@@ -351,7 +363,7 @@ public static class EnvCommandGroup
             var store = localProvider.GetRequiredService<ProfileStore>();
             var collection = await store.LoadAsync(cancellationToken);
 
-            var profile = collection.ActiveProfile;
+            var profile = ProfileServiceFactory.SelectProfileOrActive(collection, profileSelector);
             if (profile == null)
             {
                 if (outputFormat == OutputFormat.Json)
@@ -437,7 +449,7 @@ public static class EnvCommandGroup
             }
 
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfileAsync(
-                null, // Use active profile
+                profileSelector, // Null uses the active profile
                 environmentUrl, // Use resolved environment URL
                 deviceCodeCallback: ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken: cancellationToken);
@@ -496,6 +508,10 @@ public static class EnvCommandGroup
             }
 
             return ExitCodes.Success;
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat));
         }
         catch (Exception ex)
         {

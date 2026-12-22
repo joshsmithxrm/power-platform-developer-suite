@@ -83,13 +83,4 @@ public class EnvironmentResolutionFailureMappingTests
 
         act.Should().Throw<PpdsException>().Which.ErrorCode.Should().Be(ErrorCodes.Connection.AmbiguousEnvironment);
     }
-
-    [Fact]
-    public void EnvironmentService_Ambiguous_IsAmbiguousEnvironment()
-    {
-        var ex = EnvironmentService.ResolutionFailure(Ambiguous, "Sales");
-
-        ex.Should().NotBeOfType<PpdsNotFoundException>();
-        ex.ErrorCode.Should().Be(ErrorCodes.Connection.AmbiguousEnvironment);
-    }
 }

@@ -381,41 +381,6 @@ public class MetadataAuthoringServiceTests
 
     #region UpdateColumnAsync
 
-    [Fact]
-    public async Task UpdateColumnAsync_ChangesRequiredLevel()
-    {
-        // Setup retrieve existing attribute
-        var existingAttr = new StringAttributeMetadata { LogicalName = "new_myfield", MaxLength = 100 };
-        var retrieveResponse = new RetrieveAttributeResponse();
-        retrieveResponse.Results["AttributeMetadata"] = existingAttr;
-
-        UpdateAttributeRequest? capturedRequest = null;
-
-        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .Returns<OrganizationRequest, CancellationToken>((req, _) =>
-            {
-                if (req is RetrieveAttributeRequest)
-                    return Task.FromResult<OrganizationResponse>(retrieveResponse);
-                if (req is UpdateAttributeRequest ua)
-                    capturedRequest = ua;
-                return Task.FromResult(new OrganizationResponse());
-            });
-        LabelWriteStore.Attach(_client); // model a confirmed required-level write
-
-        var request = new UpdateColumnRequest
-        {
-            SolutionUniqueName = "TestSolution",
-            EntityLogicalName = "account",
-            ColumnLogicalName = "new_myfield",
-            RequiredLevel = "Required"
-        };
-
-        await _service.UpdateColumnAsync(request);
-
-        capturedRequest.Should().NotBeNull();
-        capturedRequest!.Attribute.RequiredLevel!.Value.Should().Be(AttributeRequiredLevel.ApplicationRequired);
-    }
-
     // Regression for #1009: send a fresh attribute containing only the requested settings.
     [Fact]
     public async Task UpdateColumnAsync_SendsFreshAttributeWithOnlyRequestedFields()
@@ -443,14 +408,14 @@ public class MetadataAuthoringServiceTests
                     capturedRequest = ua;
                 return Task.FromResult(new OrganizationResponse());
             });
-        LabelWriteStore.Attach(_client); // model a confirmed required-level write
+        LabelWriteStore.Attach(_client);
 
         var request = new UpdateColumnRequest
         {
             SolutionUniqueName = "TestSolution",
             EntityLogicalName = "account",
             ColumnLogicalName = "new_myfield",
-            RequiredLevel = "Required"
+            MaxLength = 50
         };
 
         await _service.UpdateColumnAsync(request);
@@ -460,51 +425,12 @@ public class MetadataAuthoringServiceTests
             "the update must only send requested settings");
         capturedRequest.Attribute.Should().BeOfType<StringAttributeMetadata>();
         capturedRequest.Attribute.LogicalName.Should().Be("new_myfield");
-        capturedRequest.Attribute.RequiredLevel!.Value.Should().Be(AttributeRequiredLevel.ApplicationRequired);
+        ((StringAttributeMetadata)capturedRequest.Attribute).MaxLength.Should().Be(50);
+        capturedRequest.Attribute.RequiredLevel.Should().BeNull("Dataverse ignores a level sent this way (#2272)");
         capturedRequest.Attribute.DisplayName.Should().BeNull(
             "the caller did not request a DisplayName change, so it must not appear on the update payload");
         capturedRequest.Attribute.Description.Should().BeNull(
             "the caller did not request a Description change, so it must not appear on the update payload");
-    }
-
-    // #1919 sibling: the SDK's FileAttributeMetadata constructor sets RequiredLevel to None, so a file column update
-    // that did not ask for a required level would have sent None and could make a required file column optional.
-    [Fact]
-    public async Task UpdateColumnAsync_FileColumn_DoesNotSendARequiredLevelThatWasNotGiven()
-    {
-        var existingAttr = new FileAttributeMetadata
-        {
-            LogicalName = "new_document",
-            SchemaName = "new_document",
-            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
-        };
-        var retrieveResponse = new RetrieveAttributeResponse();
-        retrieveResponse.Results["AttributeMetadata"] = existingAttr;
-
-        UpdateAttributeRequest? capturedRequest = null;
-        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .Returns<OrganizationRequest, CancellationToken>((req, _) =>
-            {
-                if (req is RetrieveAttributeRequest)
-                    return Task.FromResult<OrganizationResponse>(retrieveResponse);
-                if (req is UpdateAttributeRequest ua)
-                    capturedRequest = ua;
-                return Task.FromResult(new OrganizationResponse());
-            });
-        LabelWriteStore.Attach(_client);
-
-        await _service.UpdateColumnAsync(new UpdateColumnRequest
-        {
-            SolutionUniqueName = "TestSolution",
-            EntityLogicalName = "account",
-            ColumnLogicalName = "new_document",
-            IsAuditEnabled = true
-        });
-
-        capturedRequest.Should().NotBeNull();
-        capturedRequest!.Attribute.Should().BeOfType<FileAttributeMetadata>();
-        capturedRequest.Attribute.RequiredLevel.Should().BeNull(
-            "the caller did not give a required level, so none may be sent");
     }
 
     // Same silent-no-op class as #1009: --format on a DateTime column was being dropped
@@ -550,8 +476,8 @@ public class MetadataAuthoringServiceTests
     }
 
     // Issue #1009: UpdateColumnAsync executes UpdateAttributeRequest but never publishes,
-    // so the change is invisible to consumers until something else publishes. Spec
-    // (metadata-authoring.md "Why no auto-publish?") forbids auto-publish, so the service
+    // so the change is invisible to consumers until something else publishes. The design
+    // (docs/design/metadata-changes.md, "Publishing is a choice") forbids auto-publish, so the service
     // success message must signal the publish requirement. The service stays UI-agnostic;
     // surface-specific guidance (CLI command string) is added by each surface.
     [Fact]
@@ -576,7 +502,7 @@ public class MetadataAuthoringServiceTests
                 SolutionUniqueName = "TestSolution",
                 EntityLogicalName = "account",
                 ColumnLogicalName = "new_myfield",
-                RequiredLevel = "Required"
+                MaxLength = 50
             }, reporter));
 
         message.Should().Contain("publish",

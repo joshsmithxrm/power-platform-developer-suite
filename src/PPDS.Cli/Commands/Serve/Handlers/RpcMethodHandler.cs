@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -280,8 +280,19 @@ public partial class RpcMethodHandler : IDisposable
     }
 
     /// <summary>
+    /// The profile a request names (see <see cref="RpcProfileIdentity.Resolve"/>), or the active one when it names none.
+    /// Every method that takes a profile resolves it here.
+    /// </summary>
+    private static AuthProfile ResolveProfile(ProfileCollection collection, string? profileName)
+        => string.IsNullOrWhiteSpace(profileName)
+            ? collection.ActiveProfile
+                ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured")
+            : RpcProfileIdentity.Resolve(collection, profileName)
+                ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
+
+    /// <summary>
     /// Executes an action with the specified (or active) profile's credentials against a specific environment.
-    /// If profileName is provided, resolves that profile by name or index; otherwise uses the active profile.
+    /// If profileName is provided, resolves that profile (see <see cref="ResolveProfile"/>); otherwise uses the active profile.
     /// If environmentUrl is provided, uses it; otherwise falls back to the resolved profile's saved environment.
     /// </summary>
     private Task<T> WithProfileAndEnvironmentAsync<T>(
@@ -299,21 +310,9 @@ public partial class RpcMethodHandler : IDisposable
             var store = _authServices.GetRequiredService<ProfileStore>();
             var collection = await store.LoadAsync(cancellationToken);
 
-            AuthProfile profile;
-            if (profileIdentity is not null)
-            {
-                profile = RpcProfileIdentity.ResolveSnapshot(collection, profileIdentity);
-            }
-            else if (!string.IsNullOrWhiteSpace(profileName))
-            {
-                profile = collection.GetByNameOrIndex(profileName)?.Clone()
-                    ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
-            }
-            else
-            {
-                profile = collection.ActiveProfile?.Clone()
-                    ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
-            }
+            var profile = profileIdentity is not null
+                ? RpcProfileIdentity.ResolveSnapshot(collection, profileIdentity)
+                : ResolveProfile(collection, profileName).Clone();
 
             // Resolve environment: explicit URL wins, else profile's saved environment
             string resolvedUrl;
@@ -373,10 +372,12 @@ public partial class RpcMethodHandler : IDisposable
     /// <summary>
     /// Maps a PpdsException (or subclass) to an RpcException with structured error data.
     /// Preserves subclass-specific properties (RequiresReauthentication, RetryAfter, etc.).
+    /// The message includes Dataverse's reason when there is one (#2418).
     /// </summary>
     private static RpcException MapPpdsToRpcException(PpdsException ex)
     {
-        var data = new RpcErrorData { Code = ex.ErrorCode, Message = ex.UserMessage };
+        var message = DataverseRefusal.Message(ex);
+        var data = new RpcErrorData { Code = ex.ErrorCode, Message = message };
 
         switch (ex)
         {
@@ -391,13 +392,16 @@ public partial class RpcMethodHandler : IDisposable
                     .Select(e => new RpcValidationError { Field = e.Field, Message = e.Message })
                     .ToList();
                 break;
+            case UnregisterException { InTheWay: { } inTheWay }:
+                data.Target = inTheWay;
+                break;
             case PpdsNotFoundException notFoundEx:
                 data.ResourceType = notFoundEx.ResourceType;
                 data.ResourceId = notFoundEx.ResourceId;
                 break;
         }
 
-        return new RpcException(ex.ErrorCode, ex.UserMessage, data);
+        return new RpcException(ex.ErrorCode, message, data);
     }
 
     /// <summary>
@@ -513,6 +517,21 @@ public partial class RpcMethodHandler : IDisposable
                 profilesEx.ErrorCode);
             throw ToRpcException(profilesEx);
         }
+        catch (Exception ex) when (ExceptionMapper.FindSignInRefusal(ex) is { ErrorCode: { } code } refusal)
+        {
+            // PPDS's own text that says how to sign in, or that another account signed in (#2155), so it is passed on.
+            // That last one names both users, which the log leaves out.
+            var isWrongAccount = code == ErrorCodes.Auth.WrongAccount;
+            _logger.LogWarning(
+                isWrongAccount ? null : ex,
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code} {Details}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                code,
+                isWrongAccount ? ex.ToString().Replace(refusal.Message, "Another account signed in.", StringComparison.Ordinal) : string.Empty);
+            throw new RpcException(code, refusal.Message);
+        }
         catch (PpdsNotFoundException notFoundEx)
         {
             // The message names only the kind of thing and the name or id the caller asked for, so it is passed on (#2295).
@@ -524,6 +543,18 @@ public partial class RpcMethodHandler : IDisposable
                 notFoundEx.ErrorCode);
             throw MapPpdsToRpcException(notFoundEx);
         }
+        catch (PpdsException refusal)
+        {
+            // A PpdsException's message is written for the user, so it is passed on (#2418).
+            _logger.LogWarning(
+                refusal,
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                refusal.ErrorCode);
+            throw MapPpdsToRpcException(refusal);
+        }
         catch (OperationCanceledException)
         {
             // Cancellation is cooperative — surface as-is so StreamJsonRpc maps to the standard
@@ -534,6 +565,19 @@ public partial class RpcMethodHandler : IDisposable
                 correlationId,
                 Environment.TickCount64 - startTicks);
             throw;
+        }
+        catch (Exception ex) when (DataverseRefusal.Find(ex) is { } fault)
+        {
+            // Dataverse answered and refused: its reason is passed on without ids (#2418, #2420). The log keeps it whole.
+            var code = DataverseRefusal.Code(fault);
+            _logger.LogWarning(
+                ex,
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                code);
+            throw new RpcException(code, DataverseRefusal.Reason(fault));
         }
         catch (Exception ex)
         {

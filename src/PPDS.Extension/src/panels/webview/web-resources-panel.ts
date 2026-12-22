@@ -10,7 +10,7 @@ import type {
 } from './shared/message-types.js';
 import type { WebResourceInfoDto } from '../../types.js';
 import { assertNever } from './shared/assert-never.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable } from './shared/data-table.js';
 import { SolutionFilter } from './shared/solution-filter.js';
@@ -43,11 +43,12 @@ function updateEnvironmentDisplay(profileName: string | undefined, name: string 
 let lastRequestId = 0;
 
 // ── Search state ──
-let allResources: WebResourceInfoDto[] = [];
+/** `null` until the first page of the current request has arrived. */
+let allResources: WebResourceInfoDto[] | null = null;
 let searchTerm = '';
 
 // ── WR-04: Progressive loading state ──
-/** Total record count reported by the server (may exceed allResources.length during loading). */
+/** Total record count reported by the server (may exceed the number of loaded resources). */
 let serverTotalCount = 0;
 /** True while the host is still streaming pages for the current request. */
 let isLoadingMore = false;
@@ -182,15 +183,16 @@ const table = new DataTable<WebResourceInfoDto>({
     defaultSortDirection: 'asc',
     statusEl: statusText,
     formatStatus: (items) => {
+        const loaded = allResources?.length ?? 0;
         const text = items.filter(r => r.isTextType).length;
         const managed = items.filter(r => r.isManaged).length;
-        const isFiltered = searchTerm.length > 0 && items.length !== allResources.length;
+        const isFiltered = searchTerm.length > 0 && items.length !== loaded;
         // WR-04: Show progress when still loading more from host
         const loadedOf = isLoadingMore
-            ? ` \u2014 Loading... ${allResources.length.toLocaleString()} of ${serverTotalCount.toLocaleString()}`
+            ? ` \u2014 Loading... ${loaded.toLocaleString()} of ${serverTotalCount.toLocaleString()}`
             : '';
         const countLabel = isFiltered
-            ? items.length + ' of ' + allResources.length + ' web resources'
+            ? items.length + ' of ' + loaded + ' web resources'
             : items.length + ' web resource' + (items.length !== 1 ? 's' : '');
         const parts = [countLabel + loadedOf];
         if (text > 0) parts.push(text + ' text');
@@ -252,6 +254,7 @@ textOnlyCb.addEventListener('change', () => {
 
 // ── Search filter ──
 function applySearchFilter(): void {
+    if (!allResources) return;
     const term = searchTerm.toLowerCase();
     const filtered = term.length === 0
         ? allResources
@@ -286,11 +289,18 @@ document.getElementById('reconnect-refresh')!.addEventListener('click', (e) => {
     vscode.postMessage({ command: 'refresh' });
 });
 
+// ── Environment change ──
+/** Drops everything the page holds of the previous environment, so that nothing selected there is published here. */
+function forgetEnvironment(): void {
+    selectedIds.clear();
+    updatePublishButton();
+    allResources = null;
+    table.forget();
+    solutionFilter.setSolutions([]);
+}
+
 // ── Message handling ──
-window.addEventListener('message', (event: MessageEvent<WebResourcesPanelHostToWebview>) => {
-    const msg = event.data;
-    // VS Code sends internal messages that lack 'command' -- ignore them
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<WebResourcesPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'updateEnvironment':
             updateEnvironmentDisplay(msg.profileName, msg.name);
@@ -336,7 +346,7 @@ window.addEventListener('message', (event: MessageEvent<WebResourcesPanelHostToW
             if (msg.requestId !== lastRequestId) break;
             serverTotalCount = msg.totalCount;
             isLoadingMore = msg.loadedSoFar < msg.totalCount;
-            allResources = allResources.concat(msg.resources);
+            allResources = (allResources ?? []).concat(msg.resources);
             applySearchFilter();
             break;
         case 'webResourcesLoadComplete':
@@ -352,11 +362,12 @@ window.addEventListener('message', (event: MessageEvent<WebResourcesPanelHostToW
             textOnlyCb.checked = msg.textOnly;
             break;
         case 'loading':
+            if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading web resources...</div></div>';
             statusText.textContent = 'Loading...';
             isLoadingMore = true;
             serverTotalCount = 0;
-            allResources = [];
+            allResources = null;
             if (serverSearchBanner) serverSearchBanner.style.display = 'none';
             break;
         case 'error':

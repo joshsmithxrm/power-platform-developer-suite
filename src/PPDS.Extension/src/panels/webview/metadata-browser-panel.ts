@@ -15,7 +15,7 @@ import type {
     MetadataOptionSetDto,
 } from '../../types.js';
 import { assertNever } from './shared/assert-never.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable } from './shared/data-table.js';
 import { isAuxiliaryAttribute } from './shared/metadata-utils.js';
@@ -37,6 +37,8 @@ const includeIntersectToggle = document.getElementById('include-intersect-toggle
 const entityBreadcrumb = document.getElementById('entity-breadcrumb') as HTMLElement;
 
 // ── State ──
+/** False until the environment's tables or choices have arrived. Until then there is nothing to filter. */
+let listLoaded = false;
 let allEntities: MetadataEntityViewDto[] = [];
 let filteredEntities: MetadataEntityViewDto[] = [];
 let allGlobalChoices: MetadataGlobalChoiceSummaryDto[] = [];
@@ -350,6 +352,7 @@ entitySearchEl.addEventListener('input', () => {
 });
 
 function applyFilter(): void {
+    if (!listLoaded) return;
     const term = entitySearchEl.value.toLowerCase().trim();
 
     // Filter entities
@@ -445,6 +448,7 @@ function updateBreadcrumb(): void {
         entityBreadcrumb.appendChild(logicalPart);
     } else {
         entityBreadcrumb.style.display = 'none';
+        entityBreadcrumb.textContent = '';
     }
 }
 
@@ -1608,11 +1612,29 @@ function renderGlobalChoiceOptionsTable(container: HTMLElement): void {
     container.appendChild(wrapper);
 }
 
+// ── Environment change ──
+/** Drops everything the page holds of the previous environment. */
+function forgetEnvironment(): void {
+    listLoaded = false;
+    allEntities = [];
+    filteredEntities = [];
+    allGlobalChoices = [];
+    filteredGlobalChoices = [];
+    intersectHiddenCount = 0;
+    filterCount.textContent = '';
+    selectedEntityName = null;
+    selectedChoiceName = null;
+    currentEntity = null;
+    currentGlobalChoice = null;
+    activeTab = 'config';
+    for (const tab of Object.keys(tabSearchTerms)) delete tabSearchTerms[tab];
+    tabBar.innerHTML = '';
+    updateBreadcrumb();
+    document.querySelector('.context-menu')?.remove();
+}
+
 // ── Message handling ──
-window.addEventListener('message', (event: MessageEvent<MetadataBrowserPanelHostToWebview>) => {
-    const msg = event.data;
-    // VS Code sends internal messages that lack 'command' -- ignore them
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'updateEnvironment':
             updateEnvironmentDisplay(msg.profileName, msg.name);
@@ -1635,6 +1657,7 @@ window.addEventListener('message', (event: MessageEvent<MetadataBrowserPanelHost
         case 'entitiesLoaded':
             (refreshBtn as HTMLButtonElement).disabled = false;
             refreshBtn.textContent = 'Refresh';
+            listLoaded = true;
             allEntities = msg.entities;
             intersectHiddenCount = msg.intersectHiddenCount;
             entitySearchEl.value = '';
@@ -1652,6 +1675,7 @@ window.addEventListener('message', (event: MessageEvent<MetadataBrowserPanelHost
             }
             break;
         case 'globalChoicesLoaded':
+            listLoaded = true;
             allGlobalChoices = msg.choices;
             applyFilter();
             break;
@@ -1724,6 +1748,7 @@ window.addEventListener('message', (event: MessageEvent<MetadataBrowserPanelHost
             }
             break;
         case 'loading':
+            if (msg.environmentChanged) forgetEnvironment();
             entityListEl.innerHTML = '';
             tabContent.innerHTML = '';
             {

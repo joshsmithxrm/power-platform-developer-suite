@@ -5,9 +5,8 @@ using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
-using PPDS.Cli.Services.Query;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Services.WebApi;
-using PPDS.Query.Parsing;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Services.Environment;
@@ -15,7 +14,7 @@ namespace PPDS.Cli.Tests.Services.Environment;
 /// <summary>
 /// A saved <c>type</c> or <c>protection</c> that is not a defined member never resolves weaker than Production
 /// (#1829, review round 4). Two layers: the file read refuses anything but a member name, so every writer stops;
-/// and the resolver, the confirmation gate and the DML and Web API guards treat an undefined value that reaches
+/// and the resolver, the confirmation gate and the Web API guard treat an undefined value that reaches
 /// them some other way (a cast) as Production.
 /// </summary>
 [Trait("Category", "Unit")]
@@ -55,17 +54,17 @@ public sealed class UndefinedProtectionValueTests : IDisposable
         File.WriteAllText(_path, $$"""{ "version": 1, "environments": [ { "url": "{{Url}}", {{fields}} } ] }""");
     }
 
-    /// <summary>The config as a writer reads it, resolved the way SQL DML and the confirmation gate resolve it.</summary>
-    private async Task<(ProtectionLevel Confirmation, ProtectionLevel SqlDml)> ResolveFromFileAsync()
+    /// <summary>The config as a writer reads it, resolved the way the confirmation gate resolves it.</summary>
+    private async Task<ProtectionLevel> ResolveFromFileAsync()
     {
         using var store = new EnvironmentConfigStore(_path);
         var config = await new EnvironmentConfigService(store).GetConfigAsync(Url);
-        return (WriteProtectionResolver.ResolveForConfirmation(config), WriteProtectionResolver.ResolveForSqlDml(config));
+        return WriteProtectionResolver.ResolveForConfirmation(config);
     }
 
     [Theory]
     [MemberData(nameof(NotAName))]
-    public async Task AValueThatIsNotAMemberName_StopsResolution_ForSqlDmlAndForConfirmation(string field, string rawValue)
+    public async Task AValueThatIsNotAMemberName_StopsResolution(string field, string rawValue)
     {
         WriteFile(field, rawValue);
 
@@ -80,6 +79,7 @@ public sealed class UndefinedProtectionValueTests : IDisposable
         WriteFile(field, rawValue);
         using var store = new EnvironmentConfigStore(_path);
         var gate = new EnvironmentConfirmationService(
+            new InactiveFakeShakedownGuard(),
             new EnvironmentConfirmationContext("session", "identity", Url, false), new EnvironmentConfigService(store),
             new EnvironmentAcknowledgementStore());
 
@@ -111,11 +111,8 @@ public sealed class UndefinedProtectionValueTests : IDisposable
         var type = (EnvironmentType)value;
 
         WriteProtectionResolver.Resolve(type, null).Should().Be(ProtectionLevel.Production);
-        DmlSafetyGuard.DetectProtectionLevel(type).Should().Be(ProtectionLevel.Production);
         var config = new EnvironmentConfig { Url = Url, Type = type };
         WriteProtectionResolver.ResolveForConfirmation(config).Should().Be(ProtectionLevel.Production);
-        WriteProtectionResolver.ResolveForSqlDml(config).Should().Be(ProtectionLevel.Production);
-        WriteProtectionResolver.ResolveForCrossEnvironmentTarget(config).Should().Be(ProtectionLevel.Production);
     }
 
     [Theory]
@@ -129,8 +126,6 @@ public sealed class UndefinedProtectionValueTests : IDisposable
         WriteProtectionResolver.Resolve(EnvironmentType.Development, protection).Should().Be(ProtectionLevel.Production);
         var config = new EnvironmentConfig { Url = Url, Type = EnvironmentType.Development, Protection = protection };
         WriteProtectionResolver.ResolveForConfirmation(config).Should().Be(ProtectionLevel.Production);
-        WriteProtectionResolver.ResolveForSqlDml(config).Should().Be(ProtectionLevel.Production);
-        WriteProtectionResolver.ResolveForCrossEnvironmentTarget(config).Should().Be(ProtectionLevel.Production);
     }
 
     [Theory]
@@ -142,31 +137,13 @@ public sealed class UndefinedProtectionValueTests : IDisposable
         configuration.Setup(x => x.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EnvironmentConfig { Url = Url, Type = EnvironmentType.Development, Protection = (ProtectionLevel)value });
         var gate = new EnvironmentConfirmationService(
+            new InactiveFakeShakedownGuard(),
             new EnvironmentConfirmationContext("session", "identity", Url, false), configuration.Object,
             new EnvironmentAcknowledgementStore());
 
         var refusal = await FluentActions.Awaiting(() => gate.EnsureConfirmedAsync("write")).Should().ThrowAsync<PpdsException>();
 
         refusal.Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
-    }
-
-    [Theory]
-    [InlineData(42)]
-    [InlineData(-1)]
-    public void TheSqlDmlGuard_TreatsAnUndefinedLevelAsProduction(int value)
-    {
-        var level = (ProtectionLevel)value;
-        var statement = new QueryParser().ParseStatement("DELETE FROM account WHERE name = 'x'");
-
-        var result = new DmlSafetyGuard().Check(statement, new DmlSafetyOptions(), settings: null, protectionLevel: level);
-        var production = new DmlSafetyGuard().Check(statement, new DmlSafetyOptions(), settings: null, protectionLevel: ProtectionLevel.Production);
-
-        result.RequiresConfirmation.Should().BeTrue();
-        result.RequiresPreview.Should().Be(production.RequiresPreview).And.BeTrue();
-
-        var crossEnvironment = new DmlSafetyGuard().CheckCrossEnvironmentDml(statement,
-            new QuerySafetySettings { CrossEnvironmentDmlPolicy = CrossEnvironmentDmlPolicy.Allow }, "local", "B", level);
-        crossEnvironment.RequiresConfirmation.Should().BeTrue();
     }
 
     [Theory]

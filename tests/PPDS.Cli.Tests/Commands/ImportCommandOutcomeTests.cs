@@ -8,10 +8,16 @@ using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
+using PPDS.Migration.Analysis;
 using PPDS.Migration.Export;
+using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
+using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using Xunit;
 
@@ -21,6 +27,7 @@ namespace PPDS.Cli.Tests.Commands;
 public sealed class ImportCommandOutcomeTests : IDisposable
 {
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ppds-import-");
+    private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
 
     public enum Scenario
     {
@@ -76,6 +83,8 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                     throw new InvalidDataException("invalid archive");
                 if (scenario == Scenario.SchemaMismatch)
                     throw new SchemaMismatchException("Missing column\naccount.address", new() { ["account"] = ["address"] });
+                if (scenario is Scenario.Cancelled or Scenario.CancelledAfterWrite or Scenario.CancelledWithReceipt)
+                    cancellation.Cancel();
                 if (scenario == Scenario.Cancelled)
                     throw new OperationCanceledException();
 
@@ -117,6 +126,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton<IDataverseConnectionPool>(_ => pool.Object);
         services.AddSingleton(importer.Object);
+        services.AddSingleton(_shakedown);
         services.AddSingleton(new ResolvedConnectionInfo
         {
             Profile = new AuthProfile(), EnvironmentUrl = "https://test.invalid"
@@ -208,7 +218,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             Assert.Contains("original failure", text);
             Assert.Contains("Successful deferred updates: 2", text);
             Assert.Contains("Association targets reported successful: 3", text);
-            Assert.Contains("Failed association operations: 1", text);
+            Assert.Contains("Association targets reported failed: 1", text);
         }
         if (!completed && writes == 1 && scenario != Scenario.CancelledAfterWrite)
         {
@@ -281,6 +291,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                     result.Success = false;
                     result.Errors = row ? [fileError, rowError] : [fileError];
                     ((IProgress<ImportResult>)progress).Report(result);
+                    cancellation.Cancel();
                     throw new OperationCanceledException();
                 }
                 progress.Complete(new MigrationResult
@@ -384,6 +395,41 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task DuringAShakedown_IsRefused_AndTheImporterIsNotCalled()
+    {
+        _shakedown = new ActiveFakeShakedownGuard();
+        var imported = false;
+
+        var (exit, output) = await InvokeAsync(Path.Combine(_directory.FullName, "report"), report: false, json: true, cleanupFails: false,
+            (_, _, _) =>
+            {
+                imported = true;
+                return new ImportResult { Success = true };
+            });
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("refused: shakedown session is active", output);
+        Assert.False(imported);
+    }
+
+    [Fact]
+    public async Task DuringAShakedown_ACopyIsRefused_AndTheImporterIsNotCalled()
+    {
+        _shakedown = new ActiveFakeShakedownGuard();
+        var imported = false;
+
+        var (exit, output) = await InvokeCopyAsync(json: true, _ =>
+        {
+            imported = true;
+            return new ImportResult { Success = true };
+        });
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("refused: shakedown session is active", output);
+        Assert.False(imported);
+    }
+
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(false, false, true)]
@@ -428,6 +474,119 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         }
     }
 
+    [Theory]
+    [CombinatorialFlags]
+    public async Task ImportThatEndedWithACancellationNobodyAskedFor_IsNotCalledCancelledByTheUser(bool copy, bool json)
+    {
+        // A connection that times out surfaces as a cancellation while the caller's token is not cancelled.
+        ImportResult TimeOut() => throw new TaskCanceledException();
+
+        var (exit, output) = copy
+            ? await InvokeCopyAsync(json, _ => TimeOut())
+            : await InvokeAsync(Path.Combine(_directory.FullName, "report"), false, json, false, (_, _, _) => TimeOut());
+
+        Assert.Equal(2, exit);
+        var terminal = Terminal(output, json, "error");
+        Assert.DoesNotContain("cancelled by user", terminal);
+        Assert.Contains("stopped, not by the user", terminal);
+        Assert.Contains("timed out", terminal);
+        Assert.Contains("Check the target before retrying", terminal);
+    }
+
+    [Theory]
+    [CombinatorialFlags]
+    public async Task ImportWithAnIncompleteRecord_ExitsNonZeroAndCountsIt(bool copy, bool json)
+    {
+        // The record was written, and then its file and its state change were refused.
+        var id = Guid.NewGuid();
+        MigrationError Missed(MigrationPhase phase) =>
+            new() { Phase = phase, EntityLogicalName = "account", RecordId = id, Message = "Refused by a rule" };
+        ImportResult Finish(IProgressReporter progress)
+        {
+            MigrationError[] errors = [Missed(MigrationPhase.ProcessingFiles), Missed(MigrationPhase.ProcessingStateTransitions)];
+            progress.Complete(new MigrationResult
+            {
+                Success = false, SourceRecordCount = 1, SuccessCount = 1, FailureCount = 2, EntityFailureCount = 0,
+                RecordsIncomplete = 1, EmptyTables = ["contact"], SkippedTables = ["task"], Errors = errors
+            });
+            return new ImportResult { Success = false, RecordsImported = 1, RecordsIncomplete = 1, Errors = errors };
+        }
+
+        var (exit, output) = copy
+            ? await InvokeCopyAsync(json, Finish)
+            : await InvokeAsync(Path.Combine(_directory.FullName, "report"), false, json, false, (_, progress, _) => Finish(progress));
+
+        Assert.Equal(2, exit);
+        var terminal = Terminal(output, json, "complete");
+        if (json)
+        {
+            using var receipt = JsonDocument.Parse(terminal);
+            var root = receipt.RootElement;
+            Assert.False(root.GetProperty("success").GetBoolean());
+            Assert.Equal(0, root.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(1, root.GetProperty("recordsIncomplete").GetInt32());
+            Assert.Equal("contact", Assert.Single(root.GetProperty("emptyTables").EnumerateArray()).GetString());
+            Assert.Equal("task", Assert.Single(root.GetProperty("skippedTables").EnumerateArray()).GetString());
+        }
+        else
+        {
+            Assert.Contains("1 imported record(s) incomplete", terminal);
+            Assert.Contains("Tables with no records: contact", terminal);
+            Assert.Contains("Tables marked skip: task", terminal);
+            Assert.DoesNotContain("Import succeeded.", terminal);
+            Assert.DoesNotContain("Copy succeeded.", terminal);
+        }
+    }
+
+    [Theory]
+    [CombinatorialFlags]
+    public async Task ArchiveWithoutAListedTable_IsRefusedWithTheTableAndTheWaysOut(bool copy, bool json)
+    {
+        // The importer's own refusal, for a schema that lists a table the data does not have.
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = [new EntitySchema { LogicalName = "contact", PrimaryIdField = "contactid" }] }
+        };
+        var pool = Mock.Of<IDataverseConnectionPool>();
+        var bulk = Mock.Of<IBulkOperationExecutor>(MockBehavior.Strict);
+        var prober = new BulkOperationProber(bulk);
+        var importer = new TieredImporter(pool, bulk, Mock.Of<ICmtDataReader>(), Mock.Of<IDependencyGraphBuilder>(),
+            Mock.Of<IExecutionPlanBuilder>(), Mock.Of<ISchemaValidator>(), new DeferredFieldProcessor(pool, prober),
+            new RelationshipProcessor(pool), prober);
+        ImportResult Import(IProgressReporter progress) =>
+            importer.ImportAsync(data, new ExecutionPlan(), new ImportOptions(), progress).GetAwaiter().GetResult();
+
+        var stdout = Console.Out;
+        using var written = new StringWriter();
+        int exit;
+        string output;
+        try
+        {
+            Console.SetOut(written);
+            (exit, output) = copy
+                ? await InvokeCopyAsync(json, Import)
+                : await InvokeAsync(Path.Combine(_directory.FullName, "report"), false, json, false, (_, progress, _) => Import(progress));
+        }
+        finally
+        {
+            Console.SetOut(stdout);
+        }
+
+        Assert.Equal(3, exit);
+        output += written;
+        Assert.Contains("contact", output);
+        Assert.Contains("Nothing was imported. Export the archive again.", output);
+        Assert.Contains("remove it from the schema", output);
+    }
+
+    private sealed class CombinatorialFlagsAttribute : Xunit.Sdk.DataAttribute
+    {
+        public override IEnumerable<object[]> GetData(System.Reflection.MethodInfo testMethod) =>
+            from copy in new[] { false, true }
+            from json in new[] { false, true }
+            select new object[] { copy, json };
+    }
+
     private async Task<(int Exit, string Output)> InvokeCopyAsync(bool json, Func<IProgressReporter, ImportResult> finish)
     {
         var schemaPath = Path.Combine(_directory.FullName, "schema.xml");
@@ -449,8 +608,8 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                 return Task.FromResult(finish(progress));
             });
 
-        static ServiceProvider Provider<T>(T instance, string url) where T : class =>
-            new ServiceCollection().AddSingleton(instance).AddSingleton(new ResolvedConnectionInfo
+        ServiceProvider Provider<T>(T instance, string url) where T : class =>
+            new ServiceCollection().AddSingleton(instance).AddSingleton(_shakedown).AddSingleton(new ResolvedConnectionInfo
             {
                 Profile = new AuthProfile(), EnvironmentUrl = url
             }).BuildServiceProvider();
@@ -519,6 +678,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton<IDataverseConnectionPool>(_ => pool.Object);
         services.AddSingleton(importer.Object);
+        services.AddSingleton(_shakedown);
         services.AddSingleton(new ResolvedConnectionInfo
         {
             Profile = new AuthProfile(), EnvironmentUrl = "https://test.invalid"
@@ -544,7 +704,8 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             Console.SetError(stderr);
         }
 
-        pool.Verify(p => p.DisposeAsync(), Times.Once);
+        // A shakedown refuses the import before a connection is opened, so there is none to close.
+        pool.Verify(p => p.DisposeAsync(), _shakedown is InactiveFakeShakedownGuard ? Times.Once() : Times.Never());
         Assert.DoesNotContain("private-cleanup-details", output.ToString());
         Assert.Equal(cleanupFails, output.ToString().Contains("Connection cleanup failed"));
         return (exit, output.ToString());

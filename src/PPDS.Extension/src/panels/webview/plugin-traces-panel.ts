@@ -13,7 +13,7 @@ import type {
     AdvancedQueryViewDto,
 } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable, formatStatusCount } from './shared/data-table.js';
 
@@ -63,7 +63,8 @@ function formatDuration(ms: number | null): string {
 
 // ── DataTable setup (6d: Operation Type + Correlation ID columns) ─────
 let selectedTraceId: string | null = null;
-let currentTraces: PluginTraceViewDto[] = [];
+/** `null` until the environment's traces have arrived. */
+let currentTraces: PluginTraceViewDto[] | null = null;
 let totalTraceCount = 0;
 
 const table = new DataTable<PluginTraceViewDto>({
@@ -169,6 +170,7 @@ const table = new DataTable<PluginTraceViewDto>({
 
 /** Apply client-side search filter and re-render the table. */
 function applySearchFilter(): void {
+    if (!currentTraces) return;
     const query = searchInput.value.trim().toLowerCase();
     if (!query) {
         table.setItems(currentTraces);
@@ -189,7 +191,7 @@ function applySearchFilter(): void {
 function applyRowClasses(): void {
     tablePane.querySelectorAll<HTMLElement>('.data-table-row').forEach(row => {
         const id = row.dataset.id;
-        const item = currentTraces.find(t => t.id === id);
+        const item = currentTraces?.find(t => t.id === id);
         if (!item) return;
         if (item.hasException) row.classList.add('trace-row-exception');
         if (item.durationMs !== null && item.durationMs > 1000) row.classList.add('trace-row-slow');
@@ -246,14 +248,16 @@ resizeHandle.addEventListener('mousedown', (e: MouseEvent) => {
 });
 
 // ── Detail pane close button (PT-59) ─────────────────────────────────
+function closeDetail(): void {
+    detailPane.classList.remove('visible');
+    table.clearSelection();
+    selectedTraceId = null;
+    currentDetail = null;
+}
+
 const detailCloseBtn = document.getElementById('detail-close-btn');
 if (detailCloseBtn) {
-    detailCloseBtn.addEventListener('click', () => {
-        detailPane.classList.remove('visible');
-        table.clearSelection();
-        selectedTraceId = null;
-        currentDetail = null;
-    });
+    detailCloseBtn.addEventListener('click', closeDetail);
 }
 
 // ── Detail pane tab switching ───────────────────────────────────────
@@ -938,10 +942,26 @@ if (filterResizeHandle) {
     });
 }
 
+// ── Environment change ──────────────────────────────────────────────
+/** Drops everything the page holds of the previous environment, so that no trace selected there is deleted here. */
+function forgetEnvironment(): void {
+    currentTraces = null;
+    totalTraceCount = 0;
+    table.forget();
+    closeDetail();
+    detailTabContents.forEach(tab => { tab.innerHTML = ''; });
+    deleteDropdown.style.display = 'none';
+    deleteOlderDialog.style.display = 'none';
+    traceLevelDropdown.style.display = 'none';
+    traceLevelBtn.textContent = 'Trace Level';
+    traceLevelIndicator.textContent = '';
+    traceLevelIndicator.title = '';
+    traceLevelIndicator.className = 'trace-level-indicator';
+    traceLevelDropdown.querySelectorAll('.trace-level-dropdown-item').forEach(item => item.classList.remove('active'));
+}
+
 // ── Message handler ─────────────────────────────────────────────────
-window.addEventListener('message', (event: MessageEvent<PluginTracesPanelHostToWebview>) => {
-    const msg = event.data;
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<PluginTracesPanelHostToWebview>(msg => {
 
     switch (msg.command) {
         case 'updateEnvironment':
@@ -1054,6 +1074,7 @@ window.addEventListener('message', (event: MessageEvent<PluginTracesPanelHostToW
             break;
 
         case 'loading':
+            if (msg.environmentChanged) forgetEnvironment();
             tablePane.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading plugin traces...</div></div>';
             statusText.textContent = 'Loading...';
             break;
@@ -1274,12 +1295,7 @@ if (reconnectRefresh) {
 // ── Keyboard shortcuts ──────────────────────────────────────────────
 document.addEventListener('keydown', (e) => {
     // Escape = hide detail pane and clear selection
-    if (e.key === 'Escape' && detailPane.classList.contains('visible')) {
-        detailPane.classList.remove('visible');
-        table.clearSelection();
-        selectedTraceId = null;
-        currentDetail = null;
-    }
+    if (e.key === 'Escape' && detailPane.classList.contains('visible')) closeDetail();
 
     // F5 = refresh
     if (e.key === 'F5') {

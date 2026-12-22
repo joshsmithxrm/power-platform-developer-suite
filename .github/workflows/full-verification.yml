@@ -113,7 +113,7 @@ jobs:
           # Match global.json's 10.0.1xx feature band; pin around broken channel redirects.
           dotnet-version: |
             8.0.428
-            10.0.115
+            10.0.116
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
@@ -185,7 +185,7 @@ jobs:
         with:
           dotnet-version: |
             8.0.428
-            10.0.115
+            10.0.116
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
@@ -253,12 +253,6 @@ jobs:
       contents: read
     timeout-minutes: 60
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: ['tests/ --ignore=tests/hooks/differential', 'tests/hooks/differential']
-    env:
-      PPDS_DIFF_REQUIRE: '1'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -271,7 +265,7 @@ jobs:
         with:
           global-json-file: global.json
       - run: python -m pip install pytest pyyaml
-      - run: python -m pytest ${{ matrix.suite }} -q
+      - run: python -m pytest tests/ -q
 
   windows-tool-tests:
     permissions:
@@ -301,9 +295,9 @@ jobs:
       - name: Install pytest + pyyaml
         run: pip install pytest pyyaml
 
-      - name: Run inspector and PATHEXT tests
+      - name: Run the release assembly inspector tests
         shell: pwsh
-        run: python -m pytest tests/ci/test_inspect_release_assemblies.py "tests/ci/test_hosted_signing_compatibility.py::test_pwsh_needs_pathext_to_launch_a_native_tool_under_the_driver_environment" "tests/ci/test_plugin_signing.py::test_signer_process_preserves_common_data_without_inheriting_secrets" -q
+        run: python -m pytest tests/ci/test_inspect_release_assemblies.py -q
 
   extension-node22:
     permissions:

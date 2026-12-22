@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -161,7 +161,16 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
-            var attributes = await registrationService.ListEntityAttributesAsync(entityLogicalName, ct);
+            List<AttributeMetadataInfo> attributes;
+            try
+            {
+                attributes = await registrationService.ListEntityAttributesAsync(entityLogicalName, ct);
+            }
+            catch (PpdsException ex)
+            {
+                throw MapPpdsToRpcException(ex);
+            }
+
             return new PluginsEntityAttributesResponse
             {
                 Attributes = attributes.Select(a => new AttributeInfoDto
@@ -246,20 +255,76 @@ public partial class RpcMethodHandler
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
             var bytes = Convert.FromBase64String(content);
-            Guid assemblyId;
-            try
-            {
-                assemblyId = await registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct);
-            }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
-            {
-                // GH #2018: a name shared by more than one registered assembly is refused before the
-                // upload. Pass the refusal on with its code and candidate ids instead of the redacted
-                // internal error, so the caller can retry with the assembly it means.
-                throw MapPpdsToRpcException(ex);
-            }
+            // A shared name (GH #2018), a file of another assembly (GH #2286) or a refusal by Dataverse (GH #2162).
+            var assemblyId = await PassOnPpdsErrorsAsync(() => registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct));
 
             return new PluginsRegisterResponse { Id = assemblyId.ToString() };
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Registers a plugin assembly for the first time, with its plug-in classes, from base64-encoded DLL
+    /// content. It only creates: a name that is taken is refused.
+    /// </summary>
+    [JsonRpcMethod("plugins/registerNewAssembly")]
+    public async Task<PluginsRegisterNewAssemblyResponse> PluginsRegisterNewAssemblyAsync(
+        string content,
+        string? environmentUrl = null,
+        string? profileName = null,
+        CancellationToken cancellationToken = default)
+    {
+        var bytes = DecodeUploadContent(content);
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        {
+            var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+            var registered = await PassOnPpdsErrorsAsync(() => registrationService.RegisterNewAssemblyAsync(bytes, ct));
+            return new PluginsRegisterNewAssemblyResponse { Id = registered.Id.ToString(), UnclassifiedTypeNames = [.. registered.UnclassifiedTypeNames] };
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Works out, without writing, the name a package would be registered with for the first time in a solution.
+    /// A package that is already registered is refused.
+    /// </summary>
+    [JsonRpcMethod("plugins/resolveNewPackage")]
+    public async Task<PluginsResolveNewPackageResponse> PluginsResolveNewPackageAsync(
+        string content,
+        string solutionName,
+        string? environmentUrl = null,
+        string? profileName = null,
+        CancellationToken cancellationToken = default)
+    {
+        var bytes = DecodeUploadContent(content);
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        {
+            var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+            var resolved = await PassOnPpdsErrorsAsync(() => registrationService.ResolveNewPackageAsync(bytes, solutionName, ct));
+            return new PluginsResolveNewPackageResponse { RegisteredName = resolved.RegisteredName, UnderOtherPublishers = [.. resolved.UnderOtherPublishers] };
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Registers a plugin package for the first time, from base64-encoded .nupkg content, with the name that
+    /// plugins/resolveNewPackage gave. It only creates: a package that is already registered is refused.
+    /// </summary>
+    [JsonRpcMethod("plugins/registerNewPackage")]
+    public async Task<PluginsRegisterNewPackageResponse> PluginsRegisterNewPackageAsync(
+        string content,
+        string solutionName,
+        string registeredName,
+        string? environmentUrl = null,
+        string? profileName = null,
+        CancellationToken cancellationToken = default)
+    {
+        var bytes = DecodeUploadContent(content);
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        {
+            var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+            var registered = await PassOnPpdsErrorsAsync(() => registrationService.RegisterNewPackageAsync(bytes, solutionName, registeredName, ct));
+            return new PluginsRegisterNewPackageResponse
+            {
+                Id = registered.Id.ToString(), PluginTypeCount = registered.PluginTypeCount, ReadBackProblem = registered.ReadBackProblem
+            };
         }, cancellationToken);
     }
 
@@ -308,7 +373,7 @@ public partial class RpcMethodHandler
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
             var bytes = Convert.FromBase64String(content);
-            var packageId = await registrationService.UpsertPackageAsync(name, bytes, solutionName, ct);
+            var packageId = await PassOnPpdsErrorsAsync(() => registrationService.UpsertPackageAsync(name, bytes, solutionName, ct));
 
             return new PluginsRegisterResponse { Id = packageId.ToString() };
         }, cancellationToken);
@@ -340,7 +405,7 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Registers or updates a plugin step.
+    /// Registers a new plugin step. A name that is in use is refused, and the existing step stays as it is.
     /// </summary>
     [JsonRpcMethod("plugins/registerStep")]
     public async Task<PluginsRegisterResponse> PluginsRegisterStepAsync(
@@ -366,7 +431,6 @@ public partial class RpcMethodHandler
         string? solutionName = null,
         string? environmentUrl = null,
         string? profileName = null,
-        string[]? resetFields = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(eventHandlerId) || !Guid.TryParse(eventHandlerId, out var typeId))
@@ -402,7 +466,6 @@ public partial class RpcMethodHandler
             var stepConfig = new PluginStepConfig
             {
                 Name = string.IsNullOrWhiteSpace(name) ? $"{message} of {entity}" : name,
-                NameIsGenerated = string.IsNullOrWhiteSpace(name),
                 Message = message,
                 Entity = entity,
                 Stage = stage,
@@ -422,7 +485,6 @@ public partial class RpcMethodHandler
             if (mode != null) stepConfig.Mode = mode;
             stepConfig.ExecutionOrder = executionOrder;
             stepConfig.PreserveLegacyPlaceholders();
-            stepConfig.ResetFields = resetFields?.ToList() ?? [];
             Guid stepId;
             try
             {
@@ -431,7 +493,7 @@ public partial class RpcMethodHandler
             catch (PpdsException ex)
             {
                 // Pass a refusal on with its code and message instead of the redacted internal error, so the
-                // caller learns that a name is ambiguous (GH #2018) or that a generated one is taken (GH #2267).
+                // caller learns that a name is ambiguous (GH #2018) or taken (GH #2267).
                 throw MapPpdsToRpcException(ex);
             }
 
@@ -440,7 +502,7 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Registers or updates a step image.
+    /// Registers a new step image. A name the step's images already use is refused (GH #2267).
     /// </summary>
     [JsonRpcMethod("plugins/registerImage")]
     public async Task<PluginsRegisterResponse> PluginsRegisterImageAsync(
@@ -454,7 +516,6 @@ public partial class RpcMethodHandler
         string? profileName = null,
         string? description = null,
         string? messagePropertyName = null,
-        string[]? resetFields = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(stepId) || !Guid.TryParse(stepId, out var parsedStepId))
@@ -488,10 +549,9 @@ public partial class RpcMethodHandler
             };
 
             imageConfig.PreserveLegacyPlaceholders();
-            imageConfig.ResetFields = resetFields?.ToList() ?? [];
             try
             {
-                var imageId = await registrationService.UpsertImageAsync(parsedStepId, imageConfig, resolvedMessageName, ct);
+                var imageId = await registrationService.UpsertImageAsync(parsedStepId, imageConfig, resolvedMessageName, createOnly: true, ct);
                 return new PluginsRegisterResponse { Id = imageId.ToString() };
             }
             catch (PpdsException ex)
@@ -1127,6 +1187,44 @@ public class PluginsRegisterResponse
 {
     [JsonPropertyName("id")]
     public string Id { get; set; } = "";
+}
+
+/// <summary>
+/// Response for plugins/registerNewAssembly.
+/// </summary>
+public class PluginsRegisterNewAssemblyResponse : PluginsRegisterResponse
+{
+    /// <summary>Classes left out because their base class is in an assembly that is not in the file.</summary>
+    [JsonPropertyName("unclassifiedTypeNames")]
+    public List<string> UnclassifiedTypeNames { get; set; } = [];
+}
+
+/// <summary>
+/// Response for plugins/resolveNewPackage.
+/// </summary>
+public class PluginsResolveNewPackageResponse
+{
+    /// <summary>The name the package would get. It cannot be changed later.</summary>
+    [JsonPropertyName("registeredName")]
+    public string RegisteredName { get; set; } = "";
+
+    /// <summary>Registered packages with the same ID after another publisher's prefix.</summary>
+    [JsonPropertyName("underOtherPublishers")]
+    public List<string> UnderOtherPublishers { get; set; } = [];
+}
+
+/// <summary>
+/// Response for plugins/registerNewPackage.
+/// </summary>
+public class PluginsRegisterNewPackageResponse : PluginsRegisterResponse
+{
+    /// <summary>How many plug-in types Dataverse found in the package, or null when it could not be read back.</summary>
+    [JsonPropertyName("pluginTypeCount")]
+    public int? PluginTypeCount { get; set; }
+
+    /// <summary>Why the package could not be read back. It was created all the same.</summary>
+    [JsonPropertyName("readBackProblem")]
+    public string? ReadBackProblem { get; set; }
 }
 
 /// <summary>

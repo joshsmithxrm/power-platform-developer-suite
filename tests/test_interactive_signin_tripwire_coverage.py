@@ -58,7 +58,7 @@ def test_props_turn_on_the_switch_and_compile_the_tripwire_for_every_test_projec
 
 def test_every_test_project_is_covered_by_the_props_condition():
     projects = _test_projects()
-    assert len(projects) >= 18, f"expected the repository's test projects, found {len(projects)}"
+    assert len(projects) >= 17, f"expected the repository's test projects, found {len(projects)}"
 
     problems = []
     for csproj in projects:

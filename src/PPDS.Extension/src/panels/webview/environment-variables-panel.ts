@@ -11,7 +11,7 @@ import type {
     EnvironmentVariableDetailViewDto,
 } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable } from './shared/data-table.js';
 import { SolutionFilter } from './shared/solution-filter.js';
@@ -345,11 +345,23 @@ function showEditDialog(schemaName: string, displayName: string | null, type: st
     editDialog.style.display = '';
 }
 
+// ── Environment change ──
+/** Drops everything the page holds of the previous environment. */
+function forgetEnvironment(): void {
+    totalCount = 0;
+    searchFilter.forget();
+    table.forget();
+    detailPane.style.display = 'none';
+    detailContent.innerHTML = '';
+    editDialog.style.display = 'none';
+    editDialogTitle.textContent = '';
+    editDialogInputContainer.innerHTML = '';
+    editingSchemaName = null;
+    solutionFilter.setSolutions([]);
+}
+
 // ── Message handling ──
-window.addEventListener('message', (event: MessageEvent<EnvironmentVariablesPanelHostToWebview>) => {
-    const msg = event.data;
-    // VS Code sends internal messages that lack 'command' -- ignore them
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<EnvironmentVariablesPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'updateEnvironment':
             updateEnvironmentDisplay(msg.profileName, msg.name);
@@ -412,6 +424,7 @@ window.addEventListener('message', (event: MessageEvent<EnvironmentVariablesPane
             }
             break;
         case 'loading':
+            if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading environment variables...</div></div>';
             statusText.textContent = 'Loading...';
             break;

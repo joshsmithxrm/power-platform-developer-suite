@@ -406,7 +406,7 @@ public static class AuthCommandGroup
                         try
                         {
                             using var gds = new GlobalDiscoveryService(options.Cloud, options.Tenant,
-                                preferredAuthMethod: authMethod);
+                                profile.HomeAccountId, authMethod);
                             var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
 
                             DiscoveredEnvironment? resolved;
@@ -1224,21 +1224,30 @@ public static class AuthCommandGroup
     {
         var outputFormatOption = GlobalOptions.CreateOutputFormatOption();
 
-        var command = new Command("who", "Show the current active profile")
+        var profileOption = new Option<string?>("--profile", "-p")
         {
-            outputFormatOption
+            Description = "Authentication profile name. Uses the active profile if not specified."
+        };
+
+        var command = new Command("who", "Show the active profile, or the one named with --profile")
+        {
+            outputFormatOption,
+            profileOption
         };
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var outputFormat = parseResult.GetValue(outputFormatOption);
-            return await ExecuteWhoAsync(outputFormat, cancellationToken);
+            return await ExecuteWhoAsync(outputFormat, parseResult.GetValue(profileOption), cancellationToken);
         });
 
         return command;
     }
 
-    private static async Task<int> ExecuteWhoAsync(OutputFormat outputFormat, CancellationToken cancellationToken)
+    private static async Task<int> ExecuteWhoAsync(
+        OutputFormat outputFormat,
+        string? profileSelector,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -1246,7 +1255,7 @@ public static class AuthCommandGroup
             var store = localProvider.GetRequiredService<ProfileStore>();
             var collection = await store.LoadAsync(cancellationToken);
 
-            var profile = collection.ActiveProfile;
+            var profile = ProfileServiceFactory.SelectProfileOrActive(collection, profileSelector);
             if (profile == null)
             {
                 if (outputFormat == OutputFormat.Json)
@@ -1435,6 +1444,10 @@ public static class AuthCommandGroup
             }
 
             return ExitCodes.Success;
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat));
         }
         catch (Exception ex)
         {

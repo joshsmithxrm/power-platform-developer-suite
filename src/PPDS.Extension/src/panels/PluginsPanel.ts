@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { PLUGIN_REGISTRATION_DOCS_URL } from '../constants/docsUrls.js';
+import { selectorLabel } from '../utils/profileSelector.js';
 
 import { WebviewPanelBase } from './WebviewPanelBase.js';
 import { getNonce } from './webviewUtils.js';
@@ -11,6 +12,9 @@ import { nodeLabel, unregisterFailure, writeFailure } from './pluginFailures.js'
 import { assemblyNodeId, buildPluginTree } from './pluginTreeData.js';
 import { planWrite, type WritePlan } from './pluginWrites.js';
 import type {
+    Choice,
+    ChoiceQuery,
+    ChoiceRequest,
     PluginDetailTarget,
     PluginRecord,
     PluginsPanelHostToWebview,
@@ -48,6 +52,14 @@ const PLUGIN_UNREGISTER_TYPES = new Set(['package', 'assembly', 'type', 'step', 
 /** Shown when the panel's environment or profile is no longer the one a form or a node came from. */
 const PANEL_MOVED = 'The panel has moved to another environment or profile. Nothing was changed.';
 
+/**
+ * A package's detail. Dataverse keeps the version a package was first registered with, whatever is
+ * uploaded later, so the version is labelled as that.
+ */
+function packageDetail({ version, ...rest }: Record<string, unknown>): Record<string, unknown> {
+    return { ...rest, versionWhenFirstRegistered: version };
+}
+
 export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, PluginsPanelHostToWebview> {
     private static instances: PluginsPanel[] = [];
     private static nextId = 1;
@@ -68,11 +80,9 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         return PluginsPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, environmentUrl?: string, environmentDisplayName?: string, profileName?: string): PluginsPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, environmentUrl?: string, environmentDisplayName?: string, profileName?: string): PluginsPanel | undefined {
         if (PluginsPanel.instances.length >= PluginsPanel.MAX_PANELS) {
-            const oldest = PluginsPanel.instances[0];
-            oldest.panel?.reveal();
-            return oldest;
+            return PluginsPanel.showOpenPanel(PluginsPanel.instances, environmentUrl, environmentDisplayName, profileName);
         }
         const panel = new PluginsPanel(extensionUri, daemon, environmentUrl, environmentDisplayName, profileName);
         return panel;
@@ -144,7 +154,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         const name = target.displayName && target.displayName !== target.environmentUrl
             ? `${target.displayName} (${target.environmentUrl})`
             : target.environmentUrl;
-        return target.profileName ? `${name}, profile "${target.profileName}"` : name;
+        return target.profileName ? `${name}, profile "${selectorLabel(target.profileName)}"` : name;
     }
 
     /** The panel's environment and profile now, or undefined (with a message) when it has none. */
@@ -237,11 +247,16 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             case 'updateStep':
             case 'registerImage':
             case 'updateImage':
+            case 'registerAssembly':
+            case 'registerPackage':
             case 'updateAssemblyContent':
             case 'updatePackageContent':
             case 'registerServiceEndpoint':
             case 'updateServiceEndpoint':
                 await this.handleWrite(message);
+                break;
+            case 'loadChoices':
+                await this.loadChoices(message);
                 break;
             case 'requestEnvironmentList':
                 await this.handleEnvironmentPickerClick(this.daemon, this.panelId, PluginsPanel.instances.length > 1);
@@ -272,6 +287,10 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     protected override async onInitialized(): Promise<void> {
         await this.loadTree();
+    }
+
+    protected override showLoading(): void {
+        this.postMessage({ command: 'loading', target: this.currentTarget() });
     }
 
     protected override async onEnvironmentChanged(): Promise<void> {
@@ -326,6 +345,35 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         }
     }
 
+    /** Answers a form's picker. A list comes only from where the form's own data was read. */
+    private async loadChoices({ requestId, target, query }: ChoiceRequest): Promise<void> {
+        try {
+            if (!sameTarget(target, this.currentTarget())) throw new Error('The panel has moved to another environment or profile.');
+            this.postMessage({ command: 'choicesLoaded', requestId, choices: await this.readChoices(query, target) });
+        } catch (error) {
+            this.postMessage({ command: 'choicesLoaded', requestId, error: error instanceof Error ? error.message : String(error) });
+        }
+    }
+
+    private async readChoices(query: ChoiceQuery, { environmentUrl, profileName }: PluginDetailTarget): Promise<Choice[]> {
+        const named = (value: string, label: string): Choice => label && label !== value ? { value, label } : { value };
+        switch (query.list) {
+            case 'messages':
+                return (await this.daemon.pluginsMessages(environmentUrl, profileName)).messages.map(value => ({ value }));
+            case 'tables':
+                return (await this.daemon.metadataEntities(environmentUrl, false, profileName)).entities
+                    .map(table => named(table.logicalName, table.displayName));
+            case 'solutions':
+                return (await this.daemon.solutionsList(undefined, false, environmentUrl, undefined, profileName)).solutions
+                    .map(solution => named(solution.uniqueName, solution.friendlyName));
+            case 'columns':
+                return (await this.daemon.pluginsEntityAttributes(query.table, environmentUrl, profileName)).attributes
+                    .map(column => named(column.logicalName, column.displayName));
+            default:
+                return assertNever(query);
+        }
+    }
+
     /** Reads a node's record from `target`. */
     private async readRecord(nodeId: string, nodeType: ReadableNodeType, target: PluginDetailTarget): Promise<PluginRecord> {
         const id = recordIdOf(nodeId);
@@ -339,7 +387,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         const result = await this.daemon.pluginsGet(nodeType, id, environmentUrl, profileName);
         if (nodeType === 'step' && result.step) return { kind: 'step', detail: result.step };
         if (nodeType === 'image' && result.image) return { kind: 'image', detail: result.image };
-        const detail = result.assembly ?? result.package ?? result.pluginType;
+        const detail = result.assembly ?? (result.package && packageDetail(result.package)) ?? result.pluginType;
         if (!detail) throw new Error(`The daemon returned no ${nodeLabel(nodeType)}.`);
         return { kind: 'other', detail };
     }
@@ -395,14 +443,15 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     /**
      * Unregisters a tree node. Never forces a cascade (`force` is false): the daemon refuses a
-     * package with assemblies, an assembly whose plug-in types have steps, a type with steps, a step
-     * with images, a service endpoint with steps and a custom API with parameters. An assembly
-     * without steps is removed together with its plug-in types, and the confirmation says so.
+     * package or assembly whose plug-in types have steps, a type with steps, a step with images, a
+     * service endpoint with steps and a custom API with parameters. A package or assembly without
+     * steps is removed together with what it contains, and the confirmation says so.
      */
     private async handleUnregister(nodeId: string, nodeType: string, nodeName: string): Promise<void> {
         const id = recordIdOf(nodeId);
         const label = nodeLabel(nodeType);
-        const what = nodeType === 'assembly' ? `assembly "${nodeName}" and its plug-in types` : `${label} "${nodeName}"`;
+        const contents = nodeType === 'package' ? ' with its assemblies and their plug-in types' : nodeType === 'assembly' ? ' and its plug-in types' : '';
+        const what = `${label} "${nodeName}"${contents}`;
         const target = await this.confirmWrite(`Unregister ${what}? This cannot be undone.`, 'Unregister');
         if (!target) return;
 
@@ -478,14 +527,15 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             refuse(moved);
             return;
         }
-        if (!await this.confirmWrite(plan.question, plan.confirmLabel, target)) {
+        const question = plan.remark ? `${plan.question}\n\n${plan.remark}` : plan.question;
+        if (!await this.confirmWrite(question, plan.confirmLabel, target)) {
             refuse();
             return;
         }
 
-        let nodeId: string;
+        let written: Awaited<ReturnType<WritePlan['send']>>;
         try {
-            nodeId = await vscode.window.withProgress(
+            written = await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: plan.progress },
                 () => plan.send(target),
             );
@@ -496,6 +546,8 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             return;
         }
         this.postMessage({ command: 'formResult', requestId, ok: true, settledSeq: this.nextSeq() });
+        const { nodeId, notice } = typeof written === 'string' ? { nodeId: written, notice: undefined } : written;
+        if (notice) void vscode.window.showWarningMessage(notice);
         if (this.isStillAt(target, plan.question.replace(/\?$/, ''))) await this.loadTree(nodeId);
     }
 

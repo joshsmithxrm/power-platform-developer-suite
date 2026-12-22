@@ -221,12 +221,17 @@ public static class ApiRequestCommand
                 Body = body,
                 Headers = parsedHeaders,
                 IsConfirmed = confirm,
-                ProtectionLevel = protectionLevel
+                ProtectionLevel = protectionLevel,
+                MissingTypeNote = WriteProtectionResolver.ExplainMissingType(envConfig)
             };
 
             // Write-guard blocks (exit 2) and HTTP response routing (exit 0/1) are handled
             // inside RunRequestAsync; only auth/connectivity failures reach the catch below.
             return await RunRequestAsync(apiService, request, include, cancellationToken);
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(globalOptions));
         }
         catch (Exception ex)
         {
@@ -258,8 +263,7 @@ public static class ApiRequestCommand
     /// <summary>
     /// Resolves the effective protection level for the write guard.
     /// Fail-safe: an unknown/undetectable environment type resolves to Production so mutating
-    /// requests are blocked without --confirm. (DmlSafetyGuard.DetectProtectionLevel maps Unknown
-    /// to Development for SQL DML, which would fail open here — so api-request resolves Unknown locally.)
+    /// requests are blocked without --confirm.
     /// An explicit per-environment protection override always wins.
     /// Exposed internal for unit testing of the write-guard fail-safe.
     /// </summary>

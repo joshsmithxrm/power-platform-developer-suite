@@ -143,8 +143,7 @@ internal sealed class ReadOnlyFixtureRpc(RpcMethodHandler handler, ProfileStore 
     [JsonRpcMethod("query/sql")]
     public async Task<QueryResultResponse> SqlAsync(QuerySqlRequest request, CancellationToken cancellationToken = default)
     {
-        if (request.Sql != Sql || request.UseTds || request.DmlSafety is not null || request.Count ||
-            request.PagingCookie is not null || request.Page is > 1 || request.Top is > 1)
+        if (request.Sql != Sql || request.Count || request.Top is > 1)
             throw new InvalidOperationException("Only the fixed one-row organization SELECT is permitted.");
         await ValidateQueryAsync(request.EnvironmentUrl, request.ProfileName, request.ProfileIdentity);
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime);

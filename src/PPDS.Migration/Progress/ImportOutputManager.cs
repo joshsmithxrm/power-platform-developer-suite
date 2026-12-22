@@ -53,7 +53,7 @@ namespace PPDS.Migration.Progress
         private bool _summaryOpened;
         private int _errorCount;
         // Each successfully written line belongs to at most one outcome bucket.
-        private int _failedRecords;
+        private readonly FailedRecordCount _failedRecords = new();
         private int _recordsUnconfirmed;
         private int _deferredUpdatesUnconfirmed;
         private int _disposed;
@@ -255,6 +255,7 @@ namespace PPDS.Migration.Progress
 
             var line = new ErrorLine
             {
+                Phase = error.Phase.ToString(),
                 Entity = error.EntityLogicalName,
                 RecordId = error.RecordId,
                 RecordIndex = error.RecordIndex,
@@ -295,9 +296,8 @@ namespace PPDS.Migration.Progress
                 ThrowIfSummaryOpened();
                 WriteLine(_streams.Value.Errors, json, errorStream: true);
                 Interlocked.Increment(ref _errorCount);
-                if (error.IsRecordFailure)
-                    _failedRecords++;
-                else if (error.IsUnconfirmed)
+                _failedRecords.Add(error);
+                if (error.IsUnconfirmed)
                 {
                     if (error.Phase == MigrationPhase.ProcessingDeferredFields)
                         _deferredUpdatesUnconfirmed++;
@@ -397,10 +397,12 @@ namespace PPDS.Migration.Progress
                 throw new IOException(IncompleteMessage);
 
             int loggedLines, failedRecords, recordsUnconfirmed, deferredUpdatesUnconfirmed;
+            int recordsIncomplete;
             lock (_errorLock)
             {
                 loggedLines = _errorCount;
-                failedRecords = result.StoppedWriteFailureCount ?? _failedRecords;
+                failedRecords = result.StoppedWriteFailureCount ?? _failedRecords.Failed;
+                recordsIncomplete = Math.Max(result.RecordsIncomplete, _failedRecords.Incomplete);
                 recordsUnconfirmed = Math.Max(result.RecordsUnconfirmed, _recordsUnconfirmed);
                 deferredUpdatesUnconfirmed = Math.Max(result.DeferredUpdatesUnconfirmed, _deferredUpdatesUnconfirmed);
             }
@@ -418,6 +420,7 @@ namespace PPDS.Migration.Progress
                 RecordsImported = result.RecordsImported,
                 RecordsUpdated = result.RecordsUpdated,
                 RecordsFailed = failedRecords,
+                RecordsIncomplete = recordsIncomplete > 0 ? recordsIncomplete : null,
                 RecordsUnconfirmed = recordsUnconfirmed,
                 DeferredUpdatesUnconfirmed = deferredUpdatesUnconfirmed,
                 RecordsNotAttempted = result.RecordsNotAttempted > 0 ? result.RecordsNotAttempted : null,
@@ -432,6 +435,7 @@ namespace PPDS.Migration.Progress
                     {
                         Entity = er.EntityLogicalName,
                         Tier = er.TierNumber,
+                        Skipped = er.TableSkipped ? true : null,
                         RecordCount = er.RecordCount,
                         SuccessCount = er.SuccessCount,
                         FailureCount = er.FailureCount,
@@ -508,8 +512,9 @@ namespace PPDS.Migration.Progress
             var unsent = result.RecordsNotAttempted + result.DeferredUpdatesNotAttempted;
             var uncertain = recordsUnconfirmed + deferredUpdatesUnconfirmed;
             var unsentText = unsent > 0 ? $", Not attempted: {unsent:N0}" : string.Empty;
+            var incompleteText = recordsIncomplete > 0 ? $", Incomplete: {recordsIncomplete:N0}" : string.Empty;
             var uncertainText = uncertain > 0 ? $", Unconfirmed: {uncertain:N0} (verify before retrying)" : string.Empty;
-            WriteProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {summary.RecordsFailed:N0}{unsentText}{uncertainText}", completion: true);
+            WriteProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {summary.RecordsFailed:N0}{incompleteText}{unsentText}{uncertainText}", completion: true);
         }
 
         /// <summary>
@@ -584,6 +589,9 @@ namespace PPDS.Migration.Progress
         /// </summary>
         private sealed class ErrorLine
         {
+            [JsonPropertyName("phase")]
+            public string Phase { get; set; } = string.Empty;
+
             [JsonPropertyName("entity")]
             public string? Entity { get; set; }
 
@@ -667,6 +675,10 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("recordsFailed")]
             public int RecordsFailed { get; set; }
+
+            /// <summary>Written records that missed a later step. They are also in recordsImported.</summary>
+            [JsonPropertyName("recordsIncomplete")]
+            public int? RecordsIncomplete { get; set; }
 
             [JsonPropertyName("relationshipsProcessed")]
             public int? RelationshipsProcessed { get; set; }
@@ -761,6 +773,10 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("tier")]
             public int Tier { get; set; }
+
+            /// <summary>True for a table marked skip. An empty table has no such mark and a record count of 0.</summary>
+            [JsonPropertyName("skipped")]
+            public bool? Skipped { get; set; }
 
             [JsonPropertyName("recordCount")]
             public int RecordCount { get; set; }

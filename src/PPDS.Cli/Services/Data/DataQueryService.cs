@@ -19,6 +19,11 @@ namespace PPDS.Cli.Services.Data;
 /// </summary>
 public sealed class DataQueryService : IDataQueryService
 {
+    private const string VersionColumn = "versionnumber";
+
+    /// <summary>How many records are asked for by id at a time; a request takes a limited number of values.</summary>
+    private const int RecordsPerRead = 500;
+
     private readonly IDataverseConnectionPool _pool;
     private readonly ICachedMetadataProvider _metadata;
     private readonly ILogger<DataQueryService> _logger;
@@ -231,6 +236,164 @@ public sealed class DataQueryService : IDataQueryService
     }
 
     /// <inheritdoc />
+    public async Task<DataChangePreview> PreviewChangeAsync(DataChange change, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+
+        try
+        {
+            var columns = (await _metadata.GetAttributesAsync(change.Entity, cancellationToken))
+                .ToDictionary(c => c.LogicalName, StringComparer.OrdinalIgnoreCase);
+            var (organization, current) = await ReadRecordsAsync(change, columns, cancellationToken);
+            var states = States(change, columns, current);
+            var records = change.Records.Select((record, index) =>
+            {
+                var row = current.GetValueOrDefault(record.Id);
+                return new UpdatePreviewRecord(
+                    record.Id, states[index].Name, row != null,
+                    record.Attributes.Select(value => PreviewValue(value.Key, value.Value, row, columns.GetValueOrDefault(value.Key))).ToList());
+            }).ToList();
+
+            var reason = NoReviewCodeReason(organization, states);
+            return new DataChangePreview(
+                change, records, reason == null ? ReviewCode.Create(organization!, change, states) : null, reason) { States = states };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Failed to read the current records of entity {Entity}", change.Entity);
+            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+                $"The current values of the records in '{change.Entity}' could not be read, so there is no preview of the change: " +
+                $"{ex.Message} Nothing was changed.", ex);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task EnsureUnchangedAsync(DataChangePreview preview, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+
+        var (_, now) = await ReadStatesAsync(preview.Change, cancellationToken);
+        var changed = preview.States.Zip(now)
+            .Where(pair => pair.First.Found != pair.Second.Found || pair.First.Version != pair.Second.Version ||
+                pair.First.Values != pair.Second.Values)
+            .Select(pair => pair.Second with { Name = pair.Second.Name ?? pair.First.Name })
+            .ToList();
+        if (changed.Count > 0)
+        {
+            throw new RecordsChangedException(preview.Change, changed, complete: true);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task EnsureReviewedAsync(DataChange change, string reviewCode, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentNullException.ThrowIfNull(reviewCode);
+
+        var (organization, states) = await ReadStatesAsync(change, cancellationToken);
+        ReviewCode.Ensure(reviewCode, organization ?? "", change, states);
+    }
+
+    private async Task<(string? Organization, IReadOnlyList<RecordState> States)> ReadStatesAsync(
+        DataChange change, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var columns = (await _metadata.GetAttributesAsync(change.Entity, cancellationToken))
+                .ToDictionary(c => c.LogicalName, StringComparer.OrdinalIgnoreCase);
+            var (organization, current) = await ReadRecordsAsync(change, columns, cancellationToken);
+            return (organization, States(change, columns, current));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Failed to read the records of entity {Entity} again", change.Entity);
+            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+                $"The records in '{change.Entity}' could not be read again, so it is not known whether they changed after the preview: " +
+                $"{ex.Message} Nothing was changed.", ex);
+        }
+    }
+
+    /// <summary>The records of <paramref name="change"/> that Dataverse returns, by id, and the environment that answered.</summary>
+    private async Task<(string? Organization, Dictionary<Guid, Entity> Records)> ReadRecordsAsync(
+        DataChange change,
+        Dictionary<string, AttributeMetadataDto> columns,
+        CancellationToken cancellationToken)
+    {
+        var idColumn = columns.Values.First(c => c.IsPrimaryId).LogicalName;
+        var readable = change.Records.SelectMany(r => r.Attributes.Keys)
+            .Append(NameColumn(columns))
+            .Append(VersionColumn)
+            .OfType<string>()
+            .Where(field => columns.TryGetValue(field, out var column) && column.IsValidForRead)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        // One client, so one environment and one user, answers for all of them.
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        var records = new Dictionary<Guid, Entity>(change.Records.Count);
+        foreach (var ids in change.Records.Select(r => r.Id).Chunk(RecordsPerRead))
+        {
+            var query = new QueryExpression(change.Entity) { ColumnSet = new ColumnSet(readable) };
+            query.Criteria.AddCondition(idColumn, ConditionOperator.In, ids.Cast<object>().ToArray());
+            var result = await client.RetrieveMultipleAsync(query, cancellationToken);
+            if (result.MoreRecords)
+            {
+                throw new InvalidOperationException("Dataverse returned only a part of the records.");
+            }
+
+            foreach (var record in result.Entities)
+            {
+                records[record.Id] = record;
+            }
+        }
+
+        var organization = client.ConnectedOrgId is { } id && id != Guid.Empty ? id.ToString("D") : null;
+        return (organization, records);
+    }
+
+    private static IReadOnlyList<RecordState> States(
+        DataChange change, Dictionary<string, AttributeMetadataDto> columns, Dictionary<Guid, Entity> current)
+    {
+        var name = NameColumn(columns);
+        return change.Records.Select(record => current.TryGetValue(record.Id, out var row)
+            ? new RecordState(record.Id, name == null ? null : row.GetAttributeValue<string>(name), Found: true,
+                row.Contains(VersionColumn) ? row[VersionColumn] as long? : null,
+                ReviewCode.HashValues(row, record.Attributes.Keys))
+            : new RecordState(record.Id, Name: null, Found: false, Version: null, Values: "")).ToList();
+    }
+
+    private static string? NoReviewCodeReason(string? organization, IReadOnlyList<RecordState> states)
+    {
+        var missing = states.Count(s => !s.Found);
+        if (missing > 0)
+        {
+            return $"{missing} of the {states.Count} record(s) do not exist or cannot be read. Take them out to get a review code.";
+        }
+
+        if (states.Any(s => s.Version == null))
+        {
+            return "Dataverse gives no row version for this table, so not every change made after this preview would be noticed.";
+        }
+
+        return organization == null ? "Dataverse did not say which environment this is." : null;
+    }
+
+    private static UpdatePreviewChange PreviewValue(string field, object? next, Entity? row, AttributeMetadataDto? column)
+    {
+        var value = row != null && row.Contains(field) ? row[field] : null;
+        var current = UpdatePreviewValue.From(value, column);
+        return new UpdatePreviewChange(
+            field,
+            current,
+            UpdatePreviewValue.From(next, column),
+            CurrentUnknown: row == null || current.IsNotShown ||
+                (value == null && (column is not { IsValidForRead: true } || column.IsSecured)));
+    }
+
+    private static string? NameColumn(Dictionary<string, AttributeMetadataDto> columns) =>
+        columns.Values.FirstOrDefault(c => c.IsPrimaryName && c.IsValidForRead)?.LogicalName;
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<Guid>> FetchBatchIdsAsync(
         string entity,
         int batchSize,
@@ -334,7 +497,8 @@ public sealed class DataQueryService : IDataQueryService
                 new Microsoft.Xrm.Sdk.Messages.RetrieveEntityRequest
                 {
                     LogicalName = entity,
-                    EntityFilters = Microsoft.Xrm.Sdk.Metadata.EntityFilters.Entity,
+                    // Dataverse returns the alternate keys only together with the columns (#1770).
+                    EntityFilters = Microsoft.Xrm.Sdk.Metadata.EntityFilters.Entity | Microsoft.Xrm.Sdk.Metadata.EntityFilters.Attributes,
                     RetrieveAsIfPublished = false
                 },
                 cancellationToken);

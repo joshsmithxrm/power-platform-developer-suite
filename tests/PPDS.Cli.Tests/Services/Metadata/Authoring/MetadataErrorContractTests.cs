@@ -24,7 +24,7 @@ public sealed partial class MetadataLeaseLifetimeTests
     /// delayed) is reported as WRITE_NOT_CONFIRMED carrying the exact cancellation exception and token as the cause,
     /// stops later work and returns every lease.
     /// </summary>
-    [Theory, MemberData(nameof(ColorCancellationCases)), Trait("AC", "AC-97")]
+    [Theory, MemberData(nameof(ColorCancellationCases))]
     public async Task ErrorContract_ColorCancellation_IsWriteNotConfirmedCarryingTheCancellation(string route, string stage, bool delayed)
     {
         using var h = new Harness(route, true, true, stage, "cancel", delayFault: delayed);
@@ -52,7 +52,7 @@ public sealed partial class MetadataLeaseLifetimeTests
         finally { h.ReleaseFault(); }
     }
 
-    [Fact, Trait("AC", "AC-97")]
+    [Fact]
     public async Task ErrorContract_ColorCancellation_DoesNotRequireCallerTokenCancellation()
     {
         using var sdkCancellation = new CancellationTokenSource();
@@ -84,7 +84,7 @@ public sealed partial class MetadataLeaseLifetimeTests
             yield return [route, stage];
     }
 
-    [Theory, MemberData(nameof(CodedAcquisitionBoundaries)), Trait("AC", "AC-98"), Trait("AC", "AC-101")]
+    [Theory, MemberData(nameof(CodedAcquisitionBoundaries))]
     public async Task ErrorContract_PoolBoundary_IsCodedAndStopsLaterWork(string route, string stage)
     {
         using var h = new Harness(route, route is not ("table-create" or "status-remove"), true,
@@ -109,7 +109,7 @@ public sealed partial class MetadataLeaseLifetimeTests
             yield return [boundary[0], boundary[1], kind];
     }
 
-    [Theory, MemberData(nameof(AcquisitionIdentityCases)), Trait("AC", "AC-98")]
+    [Theory, MemberData(nameof(AcquisitionIdentityCases))]
     public async Task ErrorContract_AcquisitionIdentity_PropagatesWithoutWrapping(string route, string stage, string kind)
     {
         Exception original = kind switch
@@ -150,7 +150,7 @@ public sealed partial class MetadataLeaseLifetimeTests
         h.AssertFinished(h.ExpectedStages.Take(Array.IndexOf(h.ExpectedStages, stage)));
     }
 
-    [Theory, Trait("AC", "AC-99")]
+    [Theory]
     [InlineData("pool")]
     [InlineData("timeout")]
     [InlineData("configuration")]
@@ -204,7 +204,7 @@ public sealed partial class MetadataLeaseLifetimeTests
 
 public sealed partial class TableUpdateLeaseTests
 {
-    [Theory, Trait("AC", "AC-101")]
+    [Theory]
     [InlineData("update-checkout", "pool")]
     [InlineData("publish-checkout", "pool")]
     [InlineData("update-checkout", "timeout")]

@@ -23,6 +23,7 @@ public class SensitiveValueRedactorParityTests
     [InlineData("ApiKey=\"value with spaces\";Other=safe")]
     [InlineData("AccountKey=longvalue123;SharedAccessKey=othervalue")]
     [InlineData("Credential=user:pass@host;Pwd=p")]
+    [InlineData("'A, PublicKeyToken=31bf3856ad364e35' was not found; Token=abc;XPublicKeyToken=def")]
     [InlineData("nothing-sensitive-here")]
     [InlineData("")]
     [InlineData("Secret=onlyone")]

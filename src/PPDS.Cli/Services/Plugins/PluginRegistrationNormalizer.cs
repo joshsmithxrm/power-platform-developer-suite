@@ -106,7 +106,9 @@ internal static class PluginRegistrationNormalizer
         if (IsFull(intent) || config.IsSpecified("enabled")) fields["enabled"] = config.Enabled;
         if (IsFull(intent) || config.IsSpecified("deployment"))
             fields["deployment"] = NormalizeDeployment(config.Deployment);
-        if (IsFull(intent) || config.IsSpecified("invocationSource"))
+        // Managed only when the file sets it: Dataverse stores its own value on a new step whatever is sent,
+        // so a default here would be reported as drift after every deployment (GH #1519).
+        if (config.InvocationSource != null)
             fields["invocationSource"] = NormalizeInvocationSource(config.InvocationSource);
         AddText(fields, config, intent, "filteringAttributes", config.FilteringAttributes, attributes: true);
         AddText(fields, config, intent, "unsecureConfiguration", config.UnsecureConfiguration);

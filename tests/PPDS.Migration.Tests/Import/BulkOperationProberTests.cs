@@ -314,6 +314,31 @@ public class BulkOperationProberTests
 
     #endregion
 
+    [Fact]
+    public async Task Progress_CountsTheFirstRecordThatWasSentAlone()
+    {
+        var records = Enumerable.Range(0, 3).Select(_ => new Entity("account", Guid.NewGuid())).ToList();
+        _bulkExecutor.Setup(x => x.UpsertMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+            It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+            It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<Entity> sent, BulkOperationOptions _, DataverseClientOptions _,
+                IProgress<ProgressSnapshot>? progress, CancellationToken _) =>
+            {
+                var count = sent.Count();
+                progress?.Report(new ProgressSnapshot { Succeeded = count, Total = count });
+                return new BulkOperationResult { SuccessCount = count };
+            });
+        var reported = new List<ProgressSnapshot>();
+        var progress = new Mock<IProgress<ProgressSnapshot>>();
+        progress.Setup(p => p.Report(It.IsAny<ProgressSnapshot>())).Callback<ProgressSnapshot>(reported.Add);
+
+        await _sut.ExecuteWithProbeAsync("account", records, BulkOperationType.Upsert, new BulkOperationOptions(), null,
+            (_, _) => throw new InvalidOperationException("Unexpected fallback"), progress.Object, CancellationToken.None);
+
+        var last = reported.Should().ContainSingle().Subject;
+        (last.Processed, last.Total).Should().Be((3, 3));
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -362,6 +387,18 @@ public class BulkOperationProberTests
 
         // Act/Assert
         BulkOperationProber.IsBulkNotSupportedFailure(result, 1).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("The 'UpdateMultiple' method does not support entities of type 'task'. MessageProcessorCache returned MessageProcessor.Empty.", true)]
+    [InlineData("UpsertMultiple is not supported for Activity entity 'phonecall' with service class 'Microsoft.Crm.Common.ObjectModel.PhoneCallService'.", true)]
+    [InlineData("Operation not supported: The property 'unlinkedby' in chat has a metadata inconsistency that prevents CreateMultiple or UpdateMultiple operations.", true)]
+    [InlineData("The currency is not supported for this account.", false)]
+    public void IsBulkNotSupportedFailure_KnowsDataversesWordingForActivities(string message, bool expected)
+    {
+        var result = new BulkOperationResult { FailureCount = 1, Errors = new[] { new BulkOperationError { Message = message } } };
+
+        BulkOperationProber.IsBulkNotSupportedFailure(result, 1).Should().Be(expected);
     }
 
     [Fact]

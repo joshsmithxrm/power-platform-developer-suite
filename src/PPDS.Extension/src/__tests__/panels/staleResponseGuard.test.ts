@@ -64,7 +64,7 @@ afterEach(() => {
 function baseDaemon<T extends Record<string, unknown>>(extra: T) {
     return {
         onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
-        authList: vi.fn().mockResolvedValue({ profiles: [] }),
+        authList: vi.fn().mockResolvedValue({ profiles: [{ index: 1, name: 'main', isActive: true, environment: null }] }),
         envList: vi.fn().mockResolvedValue({ environments: [] }),
         envConfigGet: vi.fn().mockResolvedValue({}),
         ...extra,
@@ -212,6 +212,7 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
         await vi.waitFor(() => expect(daemon.envConfigGet).toHaveBeenCalledWith(ENV_B));
         await panel.handleMessage({ command: 'requestEnvironmentList' });
         const loadsAfterSecond = daemon.importJobsList.mock.calls.length;
+        const postedAfterSecond = posted().length;
         configB.resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
         await first;
 
@@ -221,7 +222,7 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
         expect(host.panels.at(-1).title).toContain(ENV_C);
         const toolbar = posted().filter((m: any) => m.command === 'updateEnvironment');
         expect(toolbar.at(-1)).toMatchObject({ name: ENV_C, envType: null, envColor: 'Blue' });
-        expect(toolbar.map((m: any) => m.name)).not.toContain(ENV_B);
+        expect(posted()).toHaveLength(postedAfterSecond);
         // The stale pick does not reload the panel's data either.
         expect(daemon.importJobsList.mock.calls.length).toBe(loadsAfterSecond);
     });
@@ -239,10 +240,13 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
         await first;
 
         expect(panel.environmentId).toBe('id-c');
-        expect(posted().filter((m: any) => m.command === 'updateEnvironment').map((m: any) => m.name)).toEqual([ENV_C]);
+        expect(posted().filter((m: any) => m.command === 'updateEnvironment').map((m: any) => m.name)).toEqual([ENV_B, ENV_C, ENV_C]);
     });
 
     describe('of the same environment', () => {
+        /** Each pick is named at once, without the colour and type that the daemon still has to send. */
+        const pickedTwice = [[null, null], [null, null]];
+
         /** Picks the panel's own environment twice; both config answers are held until the test releases them. */
         async function pickTwice() {
             const configs = [deferred(), deferred()];
@@ -265,7 +269,7 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
             configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
             await first;
 
-            expect(toolbar()).toEqual([[null, 'Blue']]);
+            expect(toolbar()).toEqual([...pickedTwice, [null, 'Blue']]);
             expect(panel.environmentType).toBeNull();
             expect(panel.environmentColor).toBe('Blue');
             expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
@@ -278,7 +282,7 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
             configs[0].reject(new Error('late failure'));
             await first;
 
-            expect(toolbar()).toEqual([['Production', 'Blue']]);
+            expect(toolbar()).toEqual([...pickedTwice, ['Production', 'Blue']]);
             expect(panel.environmentType).toBe('Production');
             expect(panel.environmentColor).toBe('Blue');
             expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
@@ -288,12 +292,12 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
             const { panel, daemon, configs, first, second, toolbar } = await pickTwice();
             configs[1].reject(new Error('current failure'));
             await second;
-            expect(toolbar()).toEqual([[null, null]]);
+            expect(toolbar()).toEqual([...pickedTwice, [null, null]]);
             expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
             configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
             await first;
 
-            expect(toolbar()).toEqual([[null, null]]);
+            expect(toolbar()).toEqual([...pickedTwice, [null, null]]);
             expect(panel.environmentType).toBeNull();
             expect(panel.environmentColor).toBeNull();
             expect(daemon.importJobsList).toHaveBeenCalledTimes(1);

@@ -164,8 +164,6 @@ public sealed class EnvConfigLowerProtectionRpcTests : IDisposable
     private static void AssertEveryWriterIsProduction(EnvironmentConfig? config)
     {
         WriteProtectionResolver.ResolveForConfirmation(config).Should().Be(ProtectionLevel.Production);
-        WriteProtectionResolver.ResolveForSqlDml(config).Should().Be(ProtectionLevel.Production);
-        WriteProtectionResolver.ResolveForCrossEnvironmentTarget(config).Should().Be(ProtectionLevel.Production);
     }
 
     [Fact]

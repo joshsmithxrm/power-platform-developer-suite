@@ -1,0 +1,103 @@
+# Data migration
+
+Why `PPDS.Migration` imports data in the order it does. The code is in
+[`src/PPDS.Migration`](../../src/PPDS.Migration); the import is led by
+[`TieredImporter`](../../src/PPDS.Migration/Import/TieredImporter.cs).
+
+## The order of an import
+
+| Phase | What it does | Why here |
+|---|---|---|
+| 1. Records | Writes the tables in tiers, so that a record is written after the records it needs | A lookup must point at something that exists |
+| 2. Deferred lookups | Fills in lookups that had to wait, such as two tables that point at each other | All records now exist |
+| Files | Uploads file columns | A closed or inactive record refuses uploads |
+| 3. States | Closes, wins, cancels or deactivates records | Must come after everything that edits a record |
+| After import | Runs handlers that need finished records, such as publishing duplicate rules | |
+| 4. Many-to-many | Links records to each other | Both sides now exist |
+
+States are a phase of their own because both simpler orders fail. Setting them before the deferred
+lookups fails, since closed records are read-only. Setting them at the end of each table fails, since
+closing a record can refer to a record from a later table.
+
+## States
+
+Most tables change state with one general request, and
+[`StateTransitionProcessor`](../../src/PPDS.Migration/Import/StateTransitionProcessor.cs) sends it for
+any table. Dataverse demands special messages for a few, such as `WinOpportunity`, `CloseIncident` and
+`QualifyLead`. Those tables have their own handler: opportunity, incident, quote, sales order and
+lead. Product has one too, but uses the general request. Tables without a handler are normal, not forgotten.
+
+The phase first reads each record and skips one that is already in the right state, so that an import
+can be run again.
+
+## Handlers
+
+Special treatment for a table goes in a class in
+[`Import/Handlers`](../../src/PPDS.Migration/Import/Handlers). There are four small interfaces, and a
+class implements only the ones it needs:
+
+| Interface | Question it answers |
+|---|---|
+| `IRecordFilter` | Should this record be left out? |
+| `IRecordTransformer` | Must this record change before it is written? |
+| `IStateTransitionHandler` | Which state change does this record need? |
+| `IPostImportHandler` | Is there work to do once the records are in? |
+
+One large interface would make most handlers implement methods they don't use. Register a new handler
+in [`ServiceCollectionExtensions`](../../src/PPDS.Migration/DependencyInjection/ServiceCollectionExtensions.cs),
+once per interface. Handlers are not found automatically.
+
+## Lookups
+
+**Only a confirmed write counts.** A lookup to a record in the same import is set only when that
+record's write was confirmed. If a failed batch does not say which records it wrote, none counts as
+written. Guessing would leave lookups that point at nothing or at the wrong record.
+
+**An unresolved lookup is an error by default.** `SkipUnresolvedLookups` leaves out optional ones and
+lists each as a warning. A required lookup is never skipped.
+
+**Records outside the import keep their source ID.** The importer does not search the target by name.
+`EntityReferenceMapper` has code for that, but the importer does not call it, and `--resolve-lookups`
+warns that it has no effect ([#2060](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2060)).
+A lookup to a user is the exception: the user mapping replaces it.
+
+## Bulk requests
+
+Some tables, such as team and queue, don't support bulk requests, and Dataverse offers no list we rely
+on. `BulkOperationProber` tries one record first. If the table refuses, the import writes its records
+one at a time and remembers that for the rest of the run.
+
+## Owners
+
+By default the import runs as the signed-in user. With `--impersonate-owners`, each record is written as
+its mapped owner in the target. That needs a user mapping, because user IDs differ between
+environments.
+
+Impersonation is a setting of the client, not of a request. The importer therefore groups records by
+owner and gets a pooled client for each group with `CallerId` set. The pool clears it when the client
+returns. Small groups mean smaller batches, so this is slower. Records without a mapped owner are
+written as the signed-in user.
+
+## File format
+
+Exports use the format of Microsoft's Configuration Migration Tool (CMT), so that people can move
+between the tools and are not locked in to ours. PPDS adds to it: `importMode` for a table, the
+`relativeExact` date mode, and the contents of file columns under `files/`. Add to the format only
+what other readers can ignore, and never change what an existing part means.
+
+A choices (multi-select) column has the type `optionsetvaluecollection` and a value such as
+`[-1,100000000,100000001,-1]`. The list replaces the whole set, `[-1,-1]` clears it, and a record without
+the column leaves the target as it is. Never write a value that has no format in the file: the export fails
+and names the column (`ArchiveValueCheck`).
+
+The schema inside the archive comes from `CmtSchemaWriter`, the same code that writes a schema file, so a
+new setting cannot be lost in one of the two. The `timestamp` in `data.xml` is the time of the export.
+Relative dates (`dateMode`) move by the time from then until the import starts. `DateShiftPlan` works that
+out once for the whole import, and refuses before the first write if the timestamp cannot be used.
+
+## When you change this code
+
+- Refuse before the first write whenever the plan can be checked up front. `ImportPlanGuard` and
+  `IdentityConflictGuard` do this. A refused import is easy to fix, and half an import is not.
+- Report every record that was not written, and say when the outcome is unknown.
+- An error while reporting progress must not hide which records were already written.

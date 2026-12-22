@@ -21,7 +21,6 @@ UNPRIVILEGED_WORKFLOWS = (
     "authoring.yml",
     "build.yml",
     "test.yml",
-    "docs-smoke.yml",
     "docs-release.yml",
     "marketplace-listing-gate.yml",
     "reference-cache-trust.yml",
@@ -37,6 +36,8 @@ WRITE_PERMISSION_REASONS = {
         "Apply labels to Dependabot pull requests.",
     ("publish-nuget.yml", "publish", "id-token"):
         "Exchange the reviewed component-tag publisher identity for a temporary NuGet key.",
+    ("extension-publish.yml", "publish", "id-token"):
+        "Exchange the release tag's identity for a short-lived Marketplace credential.",
     ("milestone-release-check.yml", "check-milestone-completion", "issues"):
         "Create or update milestone release tracking issues.",
     ("post-merge-release-check.yml", "extension-corelease-detection", "issues"):
@@ -114,7 +115,7 @@ def test_unprivileged_workflows_use_minimum_permissions(workflow_name: str) -> N
 
 
 @pytest.mark.parametrize(
-    "workflow_name", (*UNPRIVILEGED_WORKFLOWS, "codeql.yml", "integration-tests.yml", "full-verification.yml")
+    "workflow_name", (*UNPRIVILEGED_WORKFLOWS, "codeql.yml", "full-verification.yml")
 )
 def test_unprivileged_checkouts_do_not_persist_credentials(workflow_name: str) -> None:
     workflow = _load_workflow(workflow_name)
@@ -143,13 +144,3 @@ def test_write_permissions_match_documented_exceptions() -> None:
         f"Undocumented write/OIDC grants: {sorted(actual - expected)}; "
         f"required existing grants removed: {sorted(expected - actual)}"
     )
-
-
-def test_integration_hold_has_no_token_scopes_or_elevated_exception() -> None:
-    workflow = _load_workflow("integration-tests.yml")
-    assert workflow["permissions"] == {}
-    assert set(workflow["jobs"]) == {"integration-tests-hold"}
-    job = workflow["jobs"]["integration-tests-hold"]
-    assert job["permissions"] == {}
-    assert _effective_permissions(workflow, job) == {}
-    assert not any(name == "integration-tests.yml" for name, _, _ in WRITE_PERMISSION_REASONS)

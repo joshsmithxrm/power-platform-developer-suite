@@ -11,7 +11,6 @@ import { registerDefaultEnvironmentCommands } from './commands/defaultEnvironmen
 import { registerBrowserCommands } from './commands/browserCommands.js';
 import { registerEnvironmentDetailsCommand } from './commands/environmentDetailsCommand.js';
 import { registerPluginTreeCommands } from './commands/pluginTreeCommands.js';
-import { ExplainDocumentProvider } from './providers/explainDocumentProvider.js';
 import { WebResourceFileSystemProvider } from './providers/WebResourceFileSystemProvider.js';
 import { WEB_RESOURCE_SCHEME } from './providers/webResourceUri.js';
 import { DataverseNotebookSerializer } from './notebooks/DataverseNotebookSerializer.js';
@@ -38,9 +37,6 @@ import { logCommand, newClientCorrelationId } from './utils/structuredLog.js';
 
 let daemonClient: DaemonClient | undefined;
 let logChannel: vscode.LogOutputChannel | undefined;
-let notebookControllerInstance: DataverseNotebookController | undefined;
-/** Closes the PPDS log of the current activation; see createLogCloser. */
-let closeLog: (() => Promise<void>) | undefined;
 
 /**
  * An environment node of the Profiles tree, as the "for environment" commands receive it. Its
@@ -171,12 +167,9 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // Create structured log channel
     logChannel = vscode.window.createOutputChannel('PPDS', { log: true });
-    // VS Code disposes the subscriptions right after it calls deactivate, without awaiting it. The log is
-    // therefore not registered itself: what is registered closes it after the last waiting answer is written.
-    notebookControllerInstance = undefined;
-    const closeThisLog = createLogCloser(logChannel);
-    closeLog = closeThisLog;
-    context.subscriptions.push({ dispose: () => { void closeThisLog(); } });
+    // Closed after the other subscriptions, which VS Code disposes in the same turn and which may still write to it.
+    const channel = logChannel;
+    context.subscriptions.push({ dispose: () => queueMicrotask(() => channel.dispose()) });
 
     // Global unhandled rejection logging — catches async errors that escape
     // individual command handlers so they appear in the PPDS log for diagnostics
@@ -200,13 +193,6 @@ export function activate(context: vscode.ExtensionContext): void {
     // ── Unified PPDS Status Bar ──────────────────────────────────────
     const statusBar = new PpdsStatusBar(client);
     context.subscriptions.push(statusBar);
-
-    // ── Virtual Document Provider (EXPLAIN output) ────────────────────
-    const explainProvider = new ExplainDocumentProvider();
-    context.subscriptions.push(
-        vscode.workspace.registerTextDocumentContentProvider(ExplainDocumentProvider.scheme, explainProvider),
-        explainProvider,
-    );
 
     // ── Web Resource FileSystemProvider ─────────────────────────────
     const webResourceFsp = new WebResourceFileSystemProvider(client);
@@ -377,15 +363,15 @@ export function activate(context: vscode.ExtensionContext): void {
             vscode.window.showInformationMessage('Environment URL copied to clipboard');
         }),
 
-        // Test connection to environment (uses a lightweight query against the target env)
+        // Test connection to environment (uses a small FetchXML query, because the SQL endpoint can be switched off for an environment)
         vscode.commands.registerCommand('ppds.testConnection', async (item: EnvironmentNode) => {
             if (!item?.envUrl) return;
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Testing connection to ${item.envDisplayName}\u2026` },
                 async () => {
                     try {
-                        const result = await client.querySql({
-                            sql: 'SELECT TOP 1 name FROM organization',
+                        const result = await client.queryFetch({
+                            fetchXml: '<fetch><entity name="organization"><attribute name="name" /></entity></fetch>',
                             top: 1,
                             environmentUrl: item.envUrl,
                             profileName: item.profileName,
@@ -429,8 +415,7 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     // ── Notebook Controller ───────────────────────────────────────────
-    const notebookController = new DataverseNotebookController(client, logChannel);
-    notebookControllerInstance = notebookController;
+    const notebookController = new DataverseNotebookController(client);
     context.subscriptions.push(notebookController);
 
     // ── Environment Config Command ────────────────────────────────────
@@ -463,7 +448,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // ── Notebook Commands ─────────────────────────────────────────────
     context.subscriptions.push(
         vscode.commands.registerCommand('ppds.newNotebook', createNewNotebook),
-        vscode.commands.registerCommand('ppds.toggleNotebookCellLanguage', () => toggleCellLanguage(client, notebookController)),
+        vscode.commands.registerCommand('ppds.toggleNotebookCellLanguage', () => toggleCellLanguage()),
         vscode.commands.registerCommand('ppds.openCellInDataExplorer', () => {
             return openCellInDataExplorer(notebookController, (sql, target) => {
                 QueryPanel.show(context.extensionUri, client, sql, target.environmentUrl, target.environmentName, target);
@@ -491,32 +476,6 @@ export function activate(context: vscode.ExtensionContext): void {
     registerPluginTreeCommands(context);
 }
 
-/**
- * Returns a function that starts shutdown and closes `channel` exactly once, however often and from
- * wherever it is called (deactivate, or the registered subscription when activation failed).
- *
- * The confirmed notebook statements still waiting are logged synchronously. The channel closes only
- * after each of them has settled and its answer is logged, and never before the subscriptions that VS Code
- * disposes in the same turn. No timeout is needed: one of those subscriptions is the daemon client, and
- * closing its connection rejects every request still pending.
- */
-function createLogCloser(channel: vscode.LogOutputChannel): () => Promise<void> {
-    let closing: Promise<void> | undefined;
-    const close = async (): Promise<void> => {
-        try {
-            await notebookControllerInstance?.logWaitingConfirmedRequests();
-        } finally {
-            channel.dispose();
-        }
-    };
-    return () => {
-        closing ??= close();
-        return closing;
-    };
-}
-
-export function deactivate(): Promise<void> | undefined {
-    // Other cleanup is handled by disposables. VS Code awaits this result after it has disposed them, so
-    // an answer that has already reached the extension is logged before the process ends.
-    return closeLog?.();
+export function deactivate(): void {
+    // Cleanup is handled by disposables
 }

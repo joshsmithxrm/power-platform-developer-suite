@@ -188,10 +188,9 @@ Azure portal and Power Platform admin center:
 
 ## Environment variable auth (CI/CD)
 
-For CI/CD, setting environment variables is cleaner than passing secrets on
-the command line (where they end up in shell history and logs). When all four
-required variables are set, PPDS auto-authenticates without reading any stored
-profile.
+Starting with CLI 2.0.0, set all four required variables and omit `--profile`
+to connect with the supplied credentials and URL. This works without a profile
+file and takes precedence over a saved active profile.
 
 | Variable                | Required | Description                        |
 |-------------------------|----------|------------------------------------|
@@ -201,9 +200,11 @@ profile.
 | `PPDS_ENVIRONMENT_URL`  | Yes      | Full Dataverse URL (`https://…`).  |
 | `PPDS_CLOUD`            | No       | `Public` (default), `UsGov`, `UsGovHigh`, `UsGovDod`, `China`. |
 
-All four required variables must be set together. Setting only one, two, or
-three produces an error rather than falling back to a stored profile — this
-prevents surprising behavior in CI.
+Setting only one to three required variables is an error. With all four set,
+an explicit `--profile` must use client-secret auth with the same application,
+tenant and cloud. Its saved target must match `PPDS_ENVIRONMENT_URL` unless
+you override it with `--environment`. If supplied, `--environment` must be
+the matching full URL. The CLI refuses conflicts before connecting.
 
 ```yaml
 # GitHub Actions
@@ -213,8 +214,13 @@ prevents surprising behavior in CI.
     PPDS_CLIENT_SECRET: ${{ secrets.PPDS_CLIENT_SECRET }}
     PPDS_TENANT_ID: ${{ secrets.PPDS_TENANT_ID }}
     PPDS_ENVIRONMENT_URL: ${{ secrets.PPDS_ENVIRONMENT_URL }}
-  run: ppds solutions import ./out/MySolution.zip
+  run: ppds solutions import ./out/MySolution.zip --confirm-env "$PPDS_ENVIRONMENT_URL"
 ```
+
+Starting with CLI 2.0.0, `--confirm-env` confirms which environment the import
+may write to. It is needed for an environment saved as Production or without a
+saved type, and a build machine normally has no saved types. Leave it out with
+an earlier version, which does not know the option.
 
 ## Library authentication (C#)
 
@@ -290,7 +296,7 @@ a provider directly (as shown above) is simpler.
 ## Verify connection
 
 Run `ppds auth who` to show the active profile, identity, token status, and
-environment.
+environment. Add `--profile <name>` to show another profile.
 
 ```bash
 ppds auth who

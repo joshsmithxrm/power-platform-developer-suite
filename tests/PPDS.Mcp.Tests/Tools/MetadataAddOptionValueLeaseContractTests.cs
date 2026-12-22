@@ -20,8 +20,6 @@ namespace PPDS.Mcp.Tests.Tools;
 /// these are tool-boundary tests, not MCP transport or Dataverse tests.
 /// </summary>
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-87")]
-[Trait("AC", "AC-90")]
 public sealed class MetadataAddOptionValueLeaseContractTests
 {
     [Fact]
@@ -138,7 +136,7 @@ public sealed class MetadataAddOptionValueLeaseContractTests
         fixture.AssertCalledOnce();
     }
 
-    [Fact, Trait("AC", "AC-100")]
+    [Fact]
     public async Task ActualServicePoolTimeout_IsConnectionTimeoutAtMcpBoundary()
     {
         var timeout = new PoolExhaustedException(1, 1, TimeSpan.FromMilliseconds(40));
@@ -160,7 +158,7 @@ public sealed class MetadataAddOptionValueLeaseContractTests
         fixture.AssertCalledOnce();
     }
 
-    [Theory, Trait("AC", "AC-100")]
+    [Theory]
     [InlineData("global-color-read")]
     public async Task ActualColorCancellation_AfterTheInsert_IsWriteNotConfirmedAtMcpBoundary(string stage)
     {
@@ -237,7 +235,6 @@ public sealed class MetadataAddOptionValueLeaseContractTests
         private readonly string _directory;
         private readonly ProfileStore _store;
         private readonly McpToolContext _context;
-        private readonly Mock<IMcpConnectionPoolManager> _pools = new(MockBehavior.Strict);
         private readonly Mock<ISecureCredentialStore> _credentials = new(MockBehavior.Strict);
         private readonly Mock<IMetadataAuthoringService> _service = new(MockBehavior.Strict);
         private int _providerCount;
@@ -260,7 +257,7 @@ public sealed class MetadataAddOptionValueLeaseContractTests
                     Token = token;
                     return invoke(request, token);
                 });
-            _context = new McpToolContext(_pools.Object, _store, _credentials.Object, new McpSessionOptions { ReadOnly = false })
+            _context = new McpToolContext(_store, _credentials.Object, new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (connection, _, _, _) =>
                 {
@@ -308,7 +305,6 @@ public sealed class MetadataAddOptionValueLeaseContractTests
             Assert.Equal(1, _serviceCount);
             _service.Verify(s => s.AddOptionValueAsync(It.IsAny<AddOptionValueRequest>(), It.IsAny<CancellationToken>()), Times.Once);
             _service.VerifyNoOtherCalls();
-            _pools.VerifyNoOtherCalls();
             _credentials.VerifyNoOtherCalls();
         }
 

@@ -108,7 +108,7 @@ public interface IPluginRegistrationService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Returns attribute metadata for an entity.
+    /// Returns attribute metadata for an entity, without the columns Dataverse derives from another one.
     /// </summary>
     /// <param name="entityLogicalName">The logical name of the entity.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -339,6 +339,16 @@ public interface IPluginRegistrationService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Registers a plugin assembly for the first time (classic DLL assemblies only), with a plugin type for
+    /// each plug-in class in the file. All of it is created, or nothing. It never changes an existing
+    /// assembly: a name that is taken is refused with <c>Operation.Duplicate</c>.
+    /// </summary>
+    /// <param name="content">The assembly DLL content. The assembly's name is read from it.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The new assembly's ID, and the classes left out because it is not known whether they are plug-ins.</returns>
+    Task<NewAssemblyRegistration> RegisterNewAssemblyAsync(byte[] content, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Replaces the content of one existing plugin package chosen by an explicit selector (its ID,
     /// unique name or an unambiguous name). It never creates a package, and the selected package's
     /// stored artifact must have the same root .nuspec ID as the new file.
@@ -367,6 +377,26 @@ public interface IPluginRegistrationService
         byte[] nupkgContent,
         string? solutionName = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Works out, without writing, how a package would be registered for the first time in a solution. Its name starts
+    /// with the publisher's prefix and cannot be changed later. A package that is already registered is refused with
+    /// <c>Operation.Duplicate</c>. The same package under another publisher is not refused, but named.
+    /// </summary>
+    /// <param name="nupkgContent">The raw .nupkg file content.</param>
+    /// <param name="solutionName">The unique name of the unmanaged solution the package goes into.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<NewPackagePlan> ResolveNewPackageAsync(byte[] nupkgContent, string solutionName, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Registers a plugin package for the first time. It never changes an existing package: one that is already
+    /// registered is refused with <c>Operation.Duplicate</c>.
+    /// </summary>
+    /// <param name="nupkgContent">The raw .nupkg file content.</param>
+    /// <param name="solutionName">The unique name of the unmanaged solution the package goes into.</param>
+    /// <param name="registeredName">The name from <see cref="ResolveNewPackageAsync"/>. When the package would get another one, nothing is uploaded.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<NewPackageRegistration> RegisterNewPackageAsync(byte[] nupkgContent, string solutionName, string registeredName, CancellationToken cancellationToken = default);
 
     /// <summary>Resolves the inspected artifact to one existing package or a verified new identity without writes.</summary>
     /// <param name="nupkgContent">Exact incoming package bytes.</param>
@@ -422,16 +452,15 @@ public interface IPluginRegistrationService
             "This registration service does not support verification of an acknowledged package upload."));
 
     /// <summary>
-    /// Creates or updates a plugin type.
+    /// Returns the plugin type of that name in the assembly, creating it when it is missing. A plugin type is
+    /// not a solution component of its own; it belongs to the solutions of its assembly (GH #2351).
     /// </summary>
     /// <param name="assemblyId">The assembly ID.</param>
     /// <param name="typeName">The type name.</param>
-    /// <param name="solutionName">Optional solution name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task<Guid> UpsertPluginTypeAsync(
         Guid assemblyId,
         string typeName,
-        string? solutionName = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -444,9 +473,9 @@ public interface IPluginRegistrationService
     /// <param name="filterId">Optional SDK message filter ID.</param>
     /// <param name="solutionName">Optional solution name.</param>
     /// <param name="identity">
-    /// Optional identity-based resolution from <see cref="PluginStepMatcher"/>. When <c>null</c> the
-    /// step is located by <c>(EventHandler, Name)</c> (the legacy path used by ad-hoc registration and
-    /// RPC), and refused if <see cref="PluginStepConfig.NameIsGenerated"/> is set and that name exists. When non-null with a step id, that exact row is updated; when non-null with a null id, the
+    /// Optional identity-based resolution from <see cref="PluginStepMatcher"/>. When <c>null</c> (ad-hoc
+    /// registration and RPC) the step is only ever created: a step of that name on the event handler is refused
+    /// with <c>Operation.Duplicate</c>. When non-null with a step id, that exact row is updated; when non-null with a null id, the
     /// step is force-created without any name lookup so a same-named-but-different-identity row is never
     /// hijacked.
     /// </param>
@@ -467,12 +496,14 @@ public interface IPluginRegistrationService
     /// <param name="stepId">The step ID.</param>
     /// <param name="imageConfig">The image configuration.</param>
     /// <param name="messageName">The SDK message name (e.g., "Create", "Update", "SetState").</param>
+    /// <param name="createOnly">Refuse a name the step's images already use, with <c>Operation.Duplicate</c>, instead of updating that image.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="PpdsException">Thrown when the message does not support images.</exception>
     Task<Guid> UpsertImageAsync(
         Guid stepId,
         PluginImageConfig imageConfig,
         string messageName,
+        bool createOnly = false,
         CancellationToken cancellationToken = default);
 
     #endregion
@@ -492,6 +523,13 @@ public interface IPluginRegistrationService
     /// <param name="stepId">The step ID.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task DeleteStepAsync(Guid stepId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The names of the data providers that use a plugin type, by the type's ID. Dataverse deletes a type that belongs to
+    /// a package even when a data provider uses it, so check this before <see cref="DeletePluginTypeAsync"/>.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<IReadOnlyDictionary<Guid, string>> ListDataProvidersByPluginTypeAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Deletes a plugin type (only if it has no steps).
@@ -536,10 +574,10 @@ public interface IPluginRegistrationService
     Task<UnregisterResult> UnregisterAssemblyAsync(Guid assemblyId, bool force = false, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Unregisters a plugin package and optionally all its assemblies, types, steps, and images.
+    /// Unregisters a plugin package with its assemblies and types, and optionally their steps and images.
     /// </summary>
     /// <param name="packageId">The package ID.</param>
-    /// <param name="force">If true, cascade delete all child entities. If false, fails when assemblies exist.</param>
+    /// <param name="force">If true, also deletes steps and images. If false, fails when types with steps exist, before anything is deleted.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result containing counts of deleted entities.</returns>
     Task<UnregisterResult> UnregisterPackageAsync(Guid packageId, bool force = false, CancellationToken cancellationToken = default);
@@ -626,6 +664,14 @@ public interface IPluginRegistrationService
     #endregion
 
     #region Solution Operations
+
+    /// <summary>
+    /// Refuses a solution that does not exist or is managed, so that nothing is written before the failure.
+    /// </summary>
+    /// <param name="solutionName">The solution unique name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PpdsException">The solution was not found, or it is managed.</exception>
+    Task RequireUnmanagedSolutionAsync(string solutionName, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Adds a component to a solution.

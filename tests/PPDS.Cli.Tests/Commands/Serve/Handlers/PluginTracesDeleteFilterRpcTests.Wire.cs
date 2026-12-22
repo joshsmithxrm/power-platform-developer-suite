@@ -126,7 +126,6 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
     [InlineData("""{"filter":{"minDurationMs":null}}""")]
     [InlineData("""{"filter":{"minDurationMs":0}}""")]
     [InlineData("""{"filter":{"minDurationMs":-1}}""")]
-    [InlineData("""{"filter":{"typeName":"%%"}}""")]
     [InlineData("""{"filter":{"startDate":null,"endDate":null,"mode":null,"correlationId":null,"typeName":null}}""")]
     public async Task Wire_AFilterWhoseOnlyValuesAreNullOrDefaults_IsRefusedAsRestrictingNothing(string paramsJson)
     {
@@ -135,6 +134,16 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         var response = await SendAsync(rpc.Handler, "pluginTraces/delete", paramsJson);
 
         AssertRefusedBeforeConnecting(response, rpc, "filter");
+    }
+
+    [Fact]
+    public async Task Wire_ATypeNameOfOnlyWildcards_IsRefusedNamingIt()
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", """{"filter":{"typeName":"%%"}}""");
+
+        AssertRefusedBeforeConnecting(response, rpc, "filter.typeName");
     }
 
     [Fact]
@@ -234,10 +243,10 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
     {
         using var rpc = await RpcFixture.CreateAsync();
 
-        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", """{"filter":{"typeName":"Contoso"}}""");
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", """{"filter":{"typeName":"Contoso.Plugins.AccountCreate"}}""");
 
-        response.RootElement.GetProperty("result").GetProperty("deletedCount").GetInt32().Should().Be(2);
-        rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.AccountCreate", "Contoso.Plugins.ContactUpdate");
+        response.RootElement.GetProperty("result").GetProperty("deletedCount").GetInt32().Should().Be(1);
+        rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.AccountCreate");
     }
 
     /// <summary>
@@ -256,8 +265,8 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
 
         var response = await SendAsync(rpc.Handler, "pluginTraces/delete", WithContoso(field, "null"));
 
-        response.RootElement.GetProperty("result").GetProperty("deletedCount").GetInt32().Should().Be(2);
-        rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.AccountCreate", "Contoso.Plugins.ContactUpdate");
+        response.RootElement.GetProperty("result").GetProperty("deletedCount").GetInt32().Should().Be(1);
+        rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.AccountCreate");
     }
 
     [Fact]
@@ -299,7 +308,7 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         using var rpc = await RpcFixture.CreateAsync();
 
         var response = await SendAsync(rpc.Handler, "pluginTraces/delete",
-            """{"filter":{"typeName":"Contoso","mode":"Async","startDate":"2026-11-25T09:30:00+05:30"}}""");
+            """{"filter":{"typeName":"Contoso.Plugins.ContactUpdate","mode":"Async","startDate":"2026-11-25T09:30:00+05:30"}}""");
 
         response.RootElement.GetProperty("result").GetProperty("deletedCount").GetInt32().Should().Be(1);
         rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.ContactUpdate");
@@ -326,7 +335,7 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
 
     /// <summary>The params of a delete whose filter is a valid type name and one more property, as JSON text.</summary>
     private static string WithContoso(string name, string jsonValue)
-        => "{\"filter\":{\"typeName\":\"Contoso\",\"" + name + "\":" + jsonValue + "}}";
+        => "{\"filter\":{\"typeName\":\"Contoso.Plugins.AccountCreate\",\"" + name + "\":" + jsonValue + "}}";
 
     private static void AssertRefusedBeforeConnecting(
         JsonDocument response, RpcFixture rpc, string field, bool allowBindingError = false)

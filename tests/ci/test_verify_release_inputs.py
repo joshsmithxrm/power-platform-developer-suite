@@ -20,11 +20,11 @@ from scripts.ci.release_model import ReleaseGraph
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "a" * 40
-VERSIONS = {"PPDS.Dataverse": "1.4.0", "PPDS.Query": "1.1.0", "PPDS.Cli": "1.5.0"}
+VERSIONS = {"PPDS.Dataverse": "1.4.0", "PPDS.Migration": "1.1.0", "PPDS.Cli": "1.5.0"}
 
 
 def fixture_graph(root: Path) -> ReleaseGraph:
-    for name, dependency in (("PPDS.Dataverse", None), ("PPDS.Query", "PPDS.Dataverse"), ("PPDS.Cli", "PPDS.Query")):
+    for name, dependency in (("PPDS.Dataverse", None), ("PPDS.Migration", "PPDS.Dataverse"), ("PPDS.Cli", "PPDS.Migration")):
         directory = root / "src" / name
         directory.mkdir(parents=True)
         reference = f'<ItemGroup><ProjectReference Include="../{dependency}/{dependency}.csproj" /></ItemGroup>' if dependency else ""
@@ -33,7 +33,7 @@ def fixture_graph(root: Path) -> ReleaseGraph:
     return ReleaseGraph.discover(root)
 
 
-def package_fixture(path: Path, package="PPDS.Query", *, version=None, source=SHA, dependency="1.4.0", missing_assembly=False, tool_version=None, suffix="") -> Path:
+def package_fixture(path: Path, package="PPDS.Migration", *, version=None, source=SHA, dependency="1.4.0", missing_assembly=False, tool_version=None, suffix="") -> Path:
     version = version or VERSIONS[package]
     metadata = ET.Element("metadata")
     ET.SubElement(metadata, "id").text = package
@@ -42,7 +42,7 @@ def package_fixture(path: Path, package="PPDS.Query", *, version=None, source=SH
     deps = ET.SubElement(metadata, "dependencies")
     for tfm in ("net8.0", "net9.0", "net10.0"):
         group = ET.SubElement(deps, "group", {"targetFramework": tfm})
-        if package == "PPDS.Query" and dependency is not None:
+        if package == "PPDS.Migration" and dependency is not None:
             ET.SubElement(group, "dependency", {"id": "PPDS.Dataverse", "version": dependency})
     spec = ET.Element("package")
     spec.append(metadata)
@@ -65,7 +65,7 @@ def fake_inspect(directory, key):
 
 
 class TestNugetInputs:
-    @pytest.mark.parametrize("package", ["PPDS.Query", "PPDS.Cli"])
+    @pytest.mark.parametrize("package", ["PPDS.Migration", "PPDS.Cli"])
     def test_exact_package_and_internal_graph(self, tmp_path, package):
         graph = fixture_graph(tmp_path)
         path = package_fixture(tmp_path / "fixture.nupkg", package)
@@ -84,7 +84,7 @@ class TestNugetInputs:
         graph = fixture_graph(tmp_path)
         path = package_fixture(tmp_path / "fixture.nupkg", **changes)
         with pytest.raises(guard.Error, match=match):
-            guard.verify_nuget(path, "Query-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+            guard.verify_nuget(path, "Migration-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
 
     def test_tool_metadata_rejects_placeholder_or_alpha_versions(self, tmp_path):
         graph = fixture_graph(tmp_path)
@@ -98,21 +98,21 @@ class TestNugetInputs:
         path = package_fixture(tmp_path / "fixture.nupkg")
         with zipfile.ZipFile(path) as archive:
             contents = {name: archive.read(name) for name in archive.namelist()}
-        spec = ET.fromstring(contents["PPDS.Query.nuspec"])
+        spec = ET.fromstring(contents["PPDS.Migration.nuspec"])
         dependencies = spec.find("metadata/dependencies")
         if mutation == "missing": dependencies.remove(dependencies[1])
         elif mutation == "duplicate": dependencies[1].set("targetFramework", "net8.0")
         else: dependencies[1].set("targetFramework", "net11.0")
-        contents["PPDS.Query.nuspec"] = ET.tostring(spec)
+        contents["PPDS.Migration.nuspec"] = ET.tostring(spec)
         with zipfile.ZipFile(path, "w") as archive:
             for name, content in contents.items(): archive.writestr(name, content)
         with pytest.raises(guard.Error, match="expected frameworks"):
-            guard.verify_nuget(path, "Query-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+            guard.verify_nuget(path, "Migration-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
 
     def test_symbols_still_require_correct_package_identity(self, tmp_path):
         graph = fixture_graph(tmp_path)
         path = package_fixture(tmp_path / "fixture.snupkg")
-        guard.verify_nuget(path, "Query-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+        guard.verify_nuget(path, "Migration-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
         with pytest.raises(guard.Error, match="ID/version"):
             guard.verify_nuget(path, "Dataverse-v1.4.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
 
@@ -120,16 +120,16 @@ class TestNugetInputs:
         graph = fixture_graph(tmp_path)
         path = package_fixture(tmp_path / "fixture.nupkg")
         with zipfile.ZipFile(path, "a") as archive:
-            archive.writestr("LIB/net8.0/PPDS.Query.dll", b"replacement")
+            archive.writestr("LIB/net8.0/PPDS.Migration.dll", b"replacement")
         with pytest.raises(guard.Error, match="duplicate archive"):
-            guard.verify_nuget(path, "Query-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
+            guard.verify_nuget(path, "Migration-v1.1.0", tmp_path, SHA, VERSIONS, graph, inspect=fake_inspect)
 
     @pytest.mark.parametrize("tags", [
-        ["Cli-v1.5.0", "Query-v1.1.0"],
-        ["Cli-v1.5.0", "Query-v1.1.0", "Dataverse-v1.4.0", "Dataverse-v1.4.1"],
-        ["Cli-v1.5.0", "Query-v1.1.0", "Dataverse-v1.4.0-alpha.1"],
-        ["Cli-v1.5.0", "Query-v1.1.0", "Dataverse-vgarbage"],
-        ["Cli-v1.5.1", "Query-v1.1.0", "Dataverse-v1.4.0"],
+        ["Cli-v1.5.0", "Migration-v1.1.0"],
+        ["Cli-v1.5.0", "Migration-v1.1.0", "Dataverse-v1.4.0", "Dataverse-v1.4.1"],
+        ["Cli-v1.5.0", "Migration-v1.1.0", "Dataverse-v1.4.0-alpha.1"],
+        ["Cli-v1.5.0", "Migration-v1.1.0", "Dataverse-vgarbage"],
+        ["Cli-v1.5.1", "Migration-v1.1.0", "Dataverse-v1.4.0"],
     ])
     def test_missing_ambiguous_prerelease_or_wrong_commit_tags_fail(self, tmp_path, tags):
         fixture_graph(tmp_path)
@@ -144,7 +144,7 @@ class TestNugetInputs:
             return SHA if command[1] == "rev-parse" else "\n".join(name[5:]+"-v"+version for name, version in VERSIONS.items())
         sha, versions, graph = guard.tagged_graph(tmp_path, "Cli-v1.5.0", runner=runner)
         assert sha == SHA and versions == VERSIONS
-        assert graph.surfaces["PPDS.Cli"].project_dependencies == {"PPDS.Query"}
+        assert graph.surfaces["PPDS.Cli"].project_dependencies == {"PPDS.Migration"}
 
 
 class TestPluginSignature:
@@ -398,14 +398,21 @@ class TestPublisherOrdering:
     def test_marketplace_publishes_only_validated_archive(self):
         workflow = self.workflow("extension-publish.yml")
         assert "marketplace-vacant" in json.dumps(workflow["jobs"]["preflight"])
-        steps = workflow["jobs"]["publish"]["steps"]
-        gate = next(i for i,s in enumerate(steps) if "verify_release_inputs.py vsix" in s.get("run",""))
-        for i, step in enumerate(steps):
-            if "vsce publish" in step.get("run",""):
-                assert i > gate
-                assert "--packagePath ppds-"+chr(36)+"{{ matrix.target }}.vsix" in step["run"]
-                assert "--target" not in step["run"]
-        assert any("marketplace-vacant" in s.get("run","") and "--target" in s["run"] for s in steps)
+        package = workflow["jobs"]["package"]["steps"]
+        gate = next(i for i,s in enumerate(package) if "verify_release_inputs.py vsix" in s.get("run",""))
+        saved = next(i for i,s in enumerate(package) if str(s.get("uses","")).startswith("actions/upload-artifact@"))
+        assert gate < saved
+        assert "vsce publish" not in json.dumps(package)
+        publish = workflow["jobs"]["publish"]
+        assert publish["needs"] == "package"
+        steps = publish["steps"]
+        fetched = next(i for i,s in enumerate(steps) if str(s.get("uses","")).startswith("actions/download-artifact@"))
+        assert steps[fetched]["with"]["name"] == package[saved]["with"]["name"]
+        vacant = next(i for i,s in enumerate(steps) if "marketplace-vacant" in s.get("run","") and "--target" in s["run"])
+        uploads = [i for i,s in enumerate(steps) if "vsce publish" in s.get("run","")]
+        assert len(uploads) == 1 and fetched < vacant < uploads[0]
+        assert "--packagePath ppds-"+chr(36)+"{{ matrix.target }}.vsix" in steps[uploads[0]]["run"]
+        assert "--target" not in steps[uploads[0]]["run"]
 
     def test_cli_guards_and_curated_notes_precede_mutations(self):
         workflow = self.workflow("release-cli.yml")

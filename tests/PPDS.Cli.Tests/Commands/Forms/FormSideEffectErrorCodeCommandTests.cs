@@ -17,7 +17,6 @@ namespace PPDS.Cli.Tests.Commands.Forms;
 /// </summary>
 [Collection(nameof(ConsoleCaptureCollection))]
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-80")]
 public sealed class FormSideEffectErrorCodeCommandTests
 {
     // Synthetic organisation-service faults; no real service is contacted. The server's fault text is included in the

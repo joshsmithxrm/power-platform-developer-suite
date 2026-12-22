@@ -30,7 +30,6 @@ public sealed class MetadataValidationErrorMappingTests
     private const string Secret = "ClientSecret=synthetic-secret; Bearer synthetic-token";
 
     [Fact]
-    [Trait("AC", "AC-144")]
     public void Helper_ReportsCodeMessageAndField_WithoutTheInnerFault()
     {
         var inner = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = Secret }, Secret);
@@ -48,7 +47,6 @@ public sealed class MetadataValidationErrorMappingTests
     }
 
     [Fact]
-    [Trait("AC", "AC-144")]
     public void Helper_WithoutField_OmitsContext()
     {
         var validation = new MetadataValidationException(MetadataErrorCodes.InvalidConstraint, "A column label update requires a display name or description.");
@@ -66,7 +64,6 @@ public sealed class MetadataValidationErrorMappingTests
 
     [Theory]
     [MemberData(nameof(AuthoringTools))]
-    [Trait("AC", "AC-144")]
     public async Task EveryAuthoringTool_ReportsTheValidationFailure(string tool)
     {
         var validation = new MetadataValidationException(MetadataErrorCodes.MissingRequiredField, "SolutionUniqueName is required.", "SolutionUniqueName");
@@ -81,7 +78,6 @@ public sealed class MetadataValidationErrorMappingTests
     }
 
     [Fact]
-    [Trait("AC", "AC-144")]
     public async Task ActualService_AmbiguousChoiceName_IsInvalidConstraintAtMcpBoundary()
     {
         // Two stored names match the requested spelling by case: the CLI reports INVALID_CONSTRAINT; so must MCP.
@@ -129,7 +125,6 @@ public sealed class MetadataValidationErrorMappingTests
     [Theory]
     [InlineData("update-choice")]
     [InlineData("add-option-value")]
-    [Trait("AC", "AC-134")]
     public async Task ActualService_UnknownChoiceName_IsOperationNotFoundAtMcpBoundary(string tool)
     {
         // #1759: a name that exists in no spelling is Operation.NotFound, naming the choice, never an internal error;
@@ -169,8 +164,6 @@ public sealed class MetadataValidationErrorMappingTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    [Trait("AC", "AC-143")]
-    [Trait("AC", "AC-145")]
     public async Task UpdateChoiceTool_ReportsTheUncheckedNameOnDryRun_AndLabelNotices(bool dryRun)
     {
         var notice = new ValidationMessage { Field = "DisplayName", Rule = MetadataLabelWriteResult.BaseLanguageLabelOnlyRule, Message = "Only the base-language (LCID 1033) display name is written." };
@@ -188,7 +181,6 @@ public sealed class MetadataValidationErrorMappingTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task UpdateTableAndColumnTools_ReportLabelNotices()
     {
         var notice = new ValidationMessage { Field = "DisplayName", Rule = MetadataLabelWriteResult.BaseLanguageLabelOnlyRule, Message = "Only the base-language (LCID 1033) display name is written." };
@@ -269,7 +261,7 @@ public sealed class MetadataValidationErrorMappingTests
             _directory = Path.Combine(_tempRoot, "ppds-validation-mapping-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_directory);
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
-            _context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
+            _context = new McpToolContext(_store,
                 new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = false })
             {
                 // The environment gate passes here; WriteToolEnvironmentConfirmationTests covers it (#1720).

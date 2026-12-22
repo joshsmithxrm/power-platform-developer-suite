@@ -1,7 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$Directory,
-    [string]$ExpectedPublicKey,
-    [switch]$DelaySignedInput
+    [string]$ExpectedPublicKey
 )
 $ErrorActionPreference = 'Stop'
 # Callers see the throw text as before. For a plain `throw` (the failures this script raises itself;
@@ -29,7 +28,6 @@ function Invoke-StrongNameVerification([string]$Tool, [string]$Assembly) {
     if ($null -eq $LASTEXITCODE) { throw $notRun }
     if ($LASTEXITCODE -ne 0) { throw "Plugins cryptographic strong-name verification failed: $diagnostics" }
 }
-if ($DelaySignedInput -and !$ExpectedPublicKey) { throw 'Delay-signed input requires an expected public key' }
 $rows = @(foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.dll' -File) {
     # Metadata reads only: never load or execute package code.
     $identity = [Reflection.AssemblyName]::GetAssemblyName($file.FullName)
@@ -70,7 +68,7 @@ $rows = @(foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.dll
         }
         $sdk = Join-Path ${env:ProgramFiles(x86)} 'Microsoft SDKs\Windows\v10.0A\bin\NETFX 4.8 Tools\sn.exe'
         if (!(Test-Path -LiteralPath $sdk -PathType Leaf)) { throw 'Required Windows SDK sn.exe is missing' }
-        if (!$DelaySignedInput) { Invoke-StrongNameVerification $sdk $file.FullName }
+        Invoke-StrongNameVerification $sdk $file.FullName
     }
     [pscustomobject]@{name=$identity.Name; version=$version}
 })

@@ -76,7 +76,7 @@ def test_channel_inference_from_tag_version(workflow: dict) -> None:
 
 def test_publish_checkout_fetches_full_history_and_tags(workflow: dict) -> None:
     """MinVer must be able to see the Cli-v* co-release tag."""
-    steps = workflow["jobs"]["publish"]["steps"]
+    steps = workflow["jobs"]["package"]["steps"]
     checkout = next(step for step in steps if step.get("name") == "Checkout code")
     checkout_with = checkout.get("with", {})
     assert checkout_with.get("fetch-depth") == 0, (
@@ -89,7 +89,7 @@ def test_publish_checkout_fetches_full_history_and_tags(workflow: dict) -> None:
 
 def test_bundle_is_pinned_to_co_release_cli_version(workflow: dict) -> None:
     """The release must resolve an exact Cli-v* co-tag and verify the bundle."""
-    steps = workflow["jobs"]["publish"]["steps"]
+    steps = workflow["jobs"]["package"]["steps"]
     resolve_cli = next(step for step in steps if step.get("id") == "resolve-cli")
     resolve_run = resolve_cli.get("run", "")
     assert "verify_release_inputs.py resolve-cli" in resolve_run
@@ -99,3 +99,43 @@ def test_bundle_is_pinned_to_co_release_cli_version(workflow: dict) -> None:
     bundle_run = bundle.get("run", "")
     assert "--expected-version" in bundle_run
     assert "steps.resolve-cli.outputs.version" in bundle_run
+
+
+def test_only_the_publish_job_can_publish(workflow: dict) -> None:
+    """Building and testing run without a publishing identity; the job that has one runs no package scripts."""
+    text = WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "secrets." not in text and "VSCE_PAT" not in text
+    holders = [name for name, job in workflow["jobs"].items() if "id-token" in (job.get("permissions") or {})]
+    assert holders == ["publish"]
+    publish = workflow["jobs"]["publish"]
+    assert publish["permissions"] == {"contents": "read", "id-token": "write"}
+    runs = [step["run"] for step in publish["steps"] if "run" in step]
+    assert [run for run in runs if run.startswith("npm ")] == ["npm ci --ignore-scripts"]
+    assert "--oidc" in runs[-1]
+    # A failed upload must not cancel the other platforms halfway.
+    assert publish["strategy"]["fail-fast"] is False
+
+
+def test_release_builds_restore_no_shared_cache(workflow: dict) -> None:
+    """A release tag could otherwise restore files saved by an ordinary branch build."""
+    for job in workflow["jobs"].values():
+        for step in job["steps"]:
+            assert not step.get("uses", "").startswith("actions/cache")
+            if step.get("uses", "").startswith("actions/setup-node@"):
+                assert "cache" not in step["with"]
+                assert step["with"]["package-manager-cache"] is False
+
+
+def test_every_job_with_a_publishing_identity_uses_the_release_environment() -> None:
+    """The release environment accepts release tags only, so a branch cannot reach a publishing identity."""
+    checked = []
+    for path in sorted(WORKFLOW_PATH.parent.glob("*.yml")):
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for name, job in loaded["jobs"].items():
+            if "id-token" in (job.get("permissions") or {}):
+                assert job.get("environment") == "release", (path.name, name)
+                checked.append((path.name, name))
+    assert checked == [
+        ("extension-publish.yml", "publish"),
+        ("publish-nuget.yml", "publish"),
+    ]

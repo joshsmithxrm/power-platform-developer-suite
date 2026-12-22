@@ -5,6 +5,7 @@ using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Security;
@@ -216,7 +217,7 @@ public static class ImportCommand
     {
         Description = "Omit unresolved optional lookups and report each omission. Required lookups still fail. " +
             "Immediate lookups use user mappings first, then confirmed writes. An attempted but unconfirmed write leaves the lookup unresolved. " +
-            "Other immediate lookups keep their source ID. Deferred lookups need confirmed writes for both rows.",
+            "Other lookups are sent with their source ID, including to records outside the data, and Dataverse accepts or rejects them.",
         DefaultValueFactory = _ => false
     };
 
@@ -356,8 +357,10 @@ public static class ImportCommand
                 failures += $"Failed entity writes: {entityFailures}. ";
             else if (Result?.EntityResults.Count > 0)
                 failures += "Failed entity writes: 0 among completed entities. ";
+            if (Result is { RecordsIncomplete: > 0 })
+                failures += $"Imported records that missed a later step: {Result.RecordsIncomplete}. ";
             if (Result is { RelationshipsFailed: > 0 })
-                failures += $"Failed association operations: {Result.RelationshipsFailed}. ";
+                failures += $"Association targets reported failed: {Result.RelationshipsFailed}. ";
             if (Result is { UnresolvedLookupFailures: > 0 })
                 failures += $"Records that failed due to unresolved lookups: {Result.UnresolvedLookupFailures}. ";
             if (Result is { UnresolvedLookupsSkipped: > 0 })
@@ -401,14 +404,19 @@ public static class ImportCommand
         }
     }
 
+    // A connection or request that times out can surface as a cancellation that nobody asked for.
+    internal static TimeoutException EndedWithoutAnswer() =>
+        new("A connection or request to Dataverse ended without an answer, usually because it timed out.");
+
     internal static void ReportCancellation(IProgressReporter progress, bool reportsRequested, string cleanup = "",
-        string outcome = "")
+        string outcome = "", bool byUser = true)
     {
-        var context = reportsRequested
-            ? "Import cancelled by user. Reports may be incomplete and writes may have committed. " +
+        var reason = byUser ? "Import cancelled by user. " : "Import stopped, not by the user. ";
+        var context = reason + (reportsRequested
+            ? "Reports may be incomplete and writes may have committed. " +
               "Check the target before retrying with a fresh report name."
-            : "Import cancelled by user. Some writes may have committed. Check the target before retrying.";
-        progress.Error(new OperationCanceledException(), outcome + context + cleanup);
+            : "Some writes may have committed. Check the target before retrying.");
+        progress.Error(byUser ? new OperationCanceledException() : EndedWithoutAnswer(), outcome + context + cleanup);
     }
 
     private static async Task<int> ExecuteAsync(
@@ -461,6 +469,8 @@ public static class ImportCommand
                     debug,
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken);
+
+            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.import");
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -554,6 +564,10 @@ public static class ImportCommand
                     cancellationToken);
             }
         }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
+        }
         catch (SchemaAttributeException ex)
         {
             // The archive's schema holds a setting PPDS cannot read; nothing was imported (#2081)
@@ -598,7 +612,8 @@ public static class ImportCommand
             if (failure is OperationCanceledException)
             {
                 ReportCancellation(progressReporter, errorReport != null, cleanup,
-                    reports.Result == null ? "" : reports.DescribeOutcome(cancelled: true));
+                    reports.Result == null ? "" : reports.DescribeOutcome(cancelled: true),
+                    byUser: cancellationToken.IsCancellationRequested);
             }
             else if (failure is SchemaMismatchException && outputFormat != OutputFormat.Json)
             {

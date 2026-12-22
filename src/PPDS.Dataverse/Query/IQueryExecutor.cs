@@ -104,7 +104,10 @@ public interface IQueryExecutor
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The query result containing the rows read and whether more rows exist.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxRecords"/> is zero or negative.</exception>
-    /// <exception cref="Execution.QueryExecutionException">A page reported more rows but made no progress.</exception>
+    /// <exception cref="Execution.QueryExecutionException">
+    /// A page reported more rows but made no progress; or a distinct or grouped query without an <c>order</c> has more than
+    /// one page.
+    /// </exception>
     Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
         string fetchXml,
         int? maxRecords = null,
@@ -124,7 +127,10 @@ public interface IQueryExecutor
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The query result containing the rows read and whether more rows exist.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxRecords"/> is zero or negative.</exception>
-    /// <exception cref="Execution.QueryExecutionException">A page reported more rows but made no progress.</exception>
+    /// <exception cref="Execution.QueryExecutionException">
+    /// A page reported more rows but made no progress; or a distinct or grouped query without an <c>order</c> has more than
+    /// one page.
+    /// </exception>
     Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
         string fetchXml,
         int? maxRecords,

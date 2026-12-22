@@ -185,8 +185,8 @@ namespace PPDS.Migration.Import
         /// </summary>
         /// <remarks>
         /// <para>
-        /// A deferred lookup (a self-referencing or circular lookup set after all records are written)
-        /// requires a confirmed write for the referenced record. A record the entity phase did not
+        /// A deferred lookup (one that names a record written later in the same import, set after all records
+        /// are written) is unresolved when the write of the record it names was tried and not confirmed. A record the entity phase did not
         /// write gets no deferred update, whatever this setting. When the outcome of a write cannot be
         /// matched to its records (a failure that names no record, a record with no reported outcome, or
         /// too few successes), none of its records counts as written: they get no deferred update, and each deferred
@@ -199,6 +199,8 @@ namespace PPDS.Migration.Import
         /// entity-phase write, which never includes deferred lookups, is not undone. If
         /// <see cref="ContinueOnError"/> is false, the import stops after the entity phase: no deferred
         /// lookup, file upload, state transition, post-import handler or many-to-many association is applied.
+        /// The exception is an import that had already stopped at an earlier failed row: when every unresolved
+        /// lookup waits for a table that was therefore not started, the other written records get those steps.
         /// </para>
         /// <para>
         /// When true, an unresolved optional lookup is omitted, the record's other deferred lookups are set,
@@ -218,7 +220,9 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Gets or sets whether to impersonate record owners during import.
-        /// When true, records are created/updated as the original owner using caller-object-id impersonation.
+        /// When true, each record is written as its mapped owner in the target, by setting <c>CallerId</c>
+        /// (the owner's <c>systemuserid</c>) on the pooled client. Records without a mapped owner are written
+        /// as the signed-in user.
         /// Default: false
         /// </summary>
         public bool ImpersonateOwners { get; set; } = false;

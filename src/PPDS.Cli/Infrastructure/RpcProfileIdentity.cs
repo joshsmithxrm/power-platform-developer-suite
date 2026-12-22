@@ -11,6 +11,8 @@ namespace PPDS.Cli.Infrastructure;
 /// <summary>Opaque, non-secret identity binding for concurrent daemon requests.</summary>
 internal static class RpcProfileIdentity
 {
+    private const int IdentityLength = 64;
+
     internal static string Create(AuthProfile profile)
     {
         // Never hash credentials or tokens. Name/index are intentionally excluded:
@@ -62,7 +64,7 @@ internal static class RpcProfileIdentity
 
     internal static AuthProfile ResolveSnapshot(ProfileCollection collection, string identity)
     {
-        if (identity.Length != 64 || identity.Any(c => !Uri.IsHexDigit(c)))
+        if (identity.Length != IdentityLength || identity.Any(c => !Uri.IsHexDigit(c)))
             throw new RpcException(ErrorCodes.Validation.InvalidArguments, "Invalid profile identity. Resolve the profile again before running.");
 
         var matches = collection.All.Select(profile => profile.Clone())
@@ -73,5 +75,41 @@ internal static class RpcProfileIdentity
         if (matches.Length != 1)
             throw new RpcException(ErrorCodes.Validation.InvalidArguments, "The captured profile identity is ambiguous. Resolve the duplicate profiles before running.");
         return matches[0];
+    }
+
+    /// <summary>
+    /// The profile a request names: by name or index, or exactly the one the caller was shown, as
+    /// <c>&lt;name or [N]&gt;#&lt;identity&gt;</c> with the identity from <c>auth/list</c>. An index or a name can meanwhile
+    /// belong to another profile (#2156). The identity cannot, so with it only the identity counts and the text before
+    /// it only names the profile in a message.
+    /// </summary>
+    /// <returns>The collection's own profile, or null when no profile has the name or index.</returns>
+    /// <exception cref="RpcException">The profile that was shown is gone or signs in as another account.</exception>
+    internal static AuthProfile? Resolve(ProfileCollection collection, string selector)
+    {
+        var (label, identity) = Split(selector);
+        if (identity is null)
+            return collection.GetByNameOrIndex(selector);
+
+        var matches = collection.All.Where(profile => Matches(profile, identity)).Take(2).ToArray();
+        if (matches.Length > 1)
+            throw new RpcException(ErrorCodes.Profile.ChangedElsewhere,
+                $"Two saved profiles are the same as '{label}', so nothing was done. Delete one of them with 'ppds auth delete --index'.");
+        return matches.Length == 1
+            ? matches[0]
+            : throw new RpcException(ErrorCodes.Profile.ChangedElsewhere,
+                $"Profile '{label}' was removed, or its sign-in changed, after it was shown here, so nothing was done. " +
+                "Refresh the profile list, then choose the profile again.");
+    }
+
+    /// <summary>The name or <c>[N]</c> part of a selector, for messages.</summary>
+    internal static string Label(string selector) => Split(selector).Label;
+
+    private static (string Label, string? Identity) Split(string selector)
+    {
+        var separator = selector.Length - IdentityLength - 1;
+        return separator > 0 && selector[separator] == '#' && selector.Skip(separator + 1).All(Uri.IsHexDigit)
+            ? (selector[..separator], selector[(separator + 1)..])
+            : (selector, null);
     }
 }

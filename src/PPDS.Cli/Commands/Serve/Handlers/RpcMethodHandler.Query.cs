@@ -25,7 +25,6 @@ using Authoring = PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Query;
 using PPDS.Dataverse.Query.Execution;
-using PPDS.Dataverse.Query.Planning;
 using PPDS.Dataverse.Security;
 using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.DeploymentSettings;
@@ -39,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -135,9 +134,7 @@ public partial class RpcMethodHandler
             return new QueryValidateResponse();
         }
 
-        // Parse-only mode: no metadata provider, no environment connection required.
-        var validator = new SqlValidator(metadataProvider: null);
-        var diagnostics = await validator.ValidateAsync(request.Sql, cancellationToken);
+        var diagnostics = SqlValidator.Validate(request.Sql);
 
         return new QueryValidateResponse
         {
@@ -167,11 +164,11 @@ public partial class RpcMethodHandler
                 "The 'fetchXml' parameter is required");
         }
 
-        // Inject top attribute if specified
         var query = request.FetchXml;
-        if (request.Top.HasValue)
+        if (request.Top is { } rows)
         {
-            query = InjectTopAttribute(query, request.Top.Value);
+            RefuseItsOwnPage(query);
+            query = FetchXmlPageSize.ApplyDefault(query, rows);
         }
 
         string? executedEnvironmentUrl = null;
@@ -179,12 +176,12 @@ public partial class RpcMethodHandler
         {
             executedEnvironmentUrl = env.Url;
             var queryExecutor = sp.GetRequiredService<IQueryExecutor>();
-            var result = await queryExecutor.ExecuteFetchXmlAsync(
+            var result = await RunFetchXmlAsync(() => queryExecutor.ExecuteFetchXmlAsync(
                 query,
                 request.Page,
                 request.PagingCookie,
                 request.Count,
-                ct);
+                ct));
 
             var mapped = MapToResponse(result, query);
             mapped.QueryMode = "dataverse";
@@ -198,8 +195,7 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Executes a SQL query against Dataverse by transpiling to FetchXML.
-    /// Delegates to <see cref="SqlQueryService"/> for the shared transpile-and-execute pipeline.
+    /// Runs one read-only SQL SELECT, which Dataverse executes itself.
     /// Maps to: ppds query sql --json
     /// </summary>
     [JsonRpcMethod("query/sql")]
@@ -214,196 +210,96 @@ public partial class RpcMethodHandler
                 "The 'sql' parameter is required");
         }
 
-        // Execute (or transpile-only) via SqlQueryService from the environment's service provider
         string? executedEnvironmentUrl = null;
-        var response = await WithProfileAndEnvironmentAsync(request.ProfileName, request.EnvironmentUrl, async (sp, profile, env, ct) =>
+        var response = await WithProfileAndEnvironmentAsync(request.ProfileName, request.EnvironmentUrl, async (sp, _, env, ct) =>
         {
             executedEnvironmentUrl = env.Url;
-            var service = sp.GetRequiredService<ISqlQueryService>();
 
-            // ShowFetchXml mode: transpile only, no execution needed
-            if (request.ShowFetchXml)
-            {
-                await NativeSqlStatement.RefuseIfAskedForAsync(request.UseTds, request.Sql, "FetchXML");
-
-                try
+            var result = await RunSqlAsync(
+                sp,
+                new SqlQueryRequest
                 {
-                    var fetchXml = service.TranspileSql(request.Sql, request.Top);
-                    return new QueryResultResponse
-                    {
-                        Success = true,
-                        ExecutedFetchXml = fetchXml,
-                        QueryMode = "dataverse"
-                    };
-                }
-                catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Query.ParseError)
-                {
-                    var diagnostics = ExtractParseDiagnostics(ex, request.Sql);
-                    if (diagnostics is { Count: > 0 })
-                    {
-                        throw new RpcException(
-                            ErrorCodes.Query.ParseError,
-                            ex.UserMessage,
-                            new RpcErrorData
-                            {
-                                Code = ErrorCodes.Query.ParseError,
-                                Message = ex.UserMessage,
-                                Diagnostics = diagnostics,
-                            });
-                    }
-                    throw new RpcException(ErrorCodes.Query.ParseError, ex.UserMessage);
-                }
-            }
+                    Sql = request.Sql,
+                    TopOverride = request.Top,
+                    TopIsDefault = true,
+                    IncludeCount = request.Count,
+                },
+                ct);
 
-            // Wire cross-environment support and DML safety (mirrors InteractiveSession pattern)
-            if (service is SqlQueryService concrete)
-            {
-                var configStore = _authServices.GetRequiredService<EnvironmentConfigStore>();
-                configStore.ClearCache();
-                var configCollection = await configStore.LoadAsync(ct);
-
-                // ProfileResolutionService rejects duplicate labels — gracefully degrade
-                // to no cross-env support if the user's config has duplicates
-                try
-                {
-                    var profileResolution = new ProfileResolutionService(configCollection.Environments);
-
-                    concrete.RemoteExecutorFactory = label =>
-                    {
-                        var config = profileResolution.ResolveByLabel(label);
-                        if (config?.Url == null) return null;
-#pragma warning disable PPDS012
-                        // Planner calls this factory synchronously; on cache hit the task is
-                        // already completed so .GetResult() is free.  On first cache miss the
-                        // pool creation performs async I/O (auth / device-code).  Wrapping in
-                        // Task.Run avoids blocking the RPC handler's async context thread,
-                        // which would be a thread-pool starvation risk under concurrent requests.
-                        var remoteProfileName = profile.Name ?? profile.DisplayIdentifier;
-                        var remoteProvider = Task.Run(() => request.ProfileIdentity is not null
-                            ? _poolManager.GetOrCreateCapturedServiceProviderAsync(profile, config.Url,
-                                deviceCodeCallback: DaemonDeviceCodeHandler.CreateCallback(_rpc, remoteProfileName), cancellationToken: ct)
-                            : _poolManager.GetOrCreateCurrentServiceProviderAsync(profile, config.Url,
-                                deviceCodeCallback: DaemonDeviceCodeHandler.CreateCallback(_rpc, remoteProfileName), cancellationToken: ct)).GetAwaiter().GetResult();
-#pragma warning restore PPDS012
-                        return remoteProvider.GetRequiredService<IQueryExecutor>();
-                    };
-
-                    concrete.ProfileResolver = profileResolution;
-                }
-                catch (ArgumentException)
-                {
-                    // Duplicate labels or reserved label — cross-env queries won't work
-                    // but single-env queries proceed normally
-                    _logger.LogWarning("Environment config has duplicate or reserved labels — cross-environment queries disabled");
-                }
-
-                var envConfig = await configStore.GetConfigAsync(env.Url, ct);
-                if (envConfig != null)
-                {
-                    concrete.EnvironmentSafetySettings = envConfig.SafetySettings;
-                    concrete.EnvironmentProtectionLevel = PPDS.Cli.Services.Environment.WriteProtectionResolver.ResolveForSqlDml(envConfig);
-                }
-            }
-
-            // Build the shared request
-            var sqlRequest = new SqlQueryRequest
-            {
-                Sql = request.Sql,
-                TopOverride = request.Top,
-                TopIsDefault = true,
-                PageNumber = request.Page,
-                PagingCookie = request.PagingCookie,
-                IncludeCount = request.Count,
-                UseTdsEndpoint = request.UseTds,
-                DmlSafety = request.DmlSafety != null
-                    ? new DmlSafetyOptions
-                    {
-                        IsConfirmed = request.DmlSafety.IsConfirmed,
-                        IsDryRun = request.DmlSafety.IsDryRun,
-                        NoLimit = request.DmlSafety.NoLimit,
-                        RowCap = request.DmlSafety.RowCap,
-                    }
-                    : null,
-            };
-
-            try
-            {
-                var result = await service.ExecuteAsync(sqlRequest, ct);
-                var mapped = MapToResponse(result);
-
-                if (result.DataSources is { Count: > 1 })
-                {
-                    mapped.DataSources = result.DataSources
-                        .Select(ds => new QueryDataSourceDto { Label = ds.Label, IsRemote = ds.IsRemote })
-                        .ToList();
-                }
-
-                if (result.AppliedHints is { Count: > 0 })
-                {
-                    mapped.AppliedHints = result.AppliedHints.ToList();
-                }
-
-                return mapped;
-            }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Query.ParseError)
-            {
-                var diagnostics = ExtractParseDiagnostics(ex, request.Sql);
-                if (diagnostics is { Count: > 0 })
-                {
-                    throw new RpcException(
-                        ErrorCodes.Query.ParseError,
-                        ex.UserMessage,
-                        new RpcErrorData
-                        {
-                            Code = ErrorCodes.Query.ParseError,
-                            Message = ex.UserMessage,
-                            Diagnostics = diagnostics,
-                        });
-                }
-                throw new RpcException(ErrorCodes.Query.ParseError, ex.UserMessage);
-            }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Query.DmlConfirmationRequired)
-            {
-                throw new RpcException(
-                    ErrorCodes.Query.DmlConfirmationRequired,
-                    ex.UserMessage,
-                    new DmlSafetyErrorData
-                    {
-                        Code = ErrorCodes.Query.DmlConfirmationRequired,
-                        Message = ex.UserMessage,
-                        DmlConfirmationRequired = true,
-                    });
-            }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Query.DmlBlocked)
-            {
-                throw new RpcException(
-                    ErrorCodes.Query.DmlBlocked,
-                    ex.UserMessage,
-                    new DmlSafetyErrorData
-                    {
-                        Code = ErrorCodes.Query.DmlBlocked,
-                        Message = ex.UserMessage,
-                        DmlBlocked = true,
-                    });
-            }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Query.TdsIncompatible)
-            {
-                throw new RpcException(ErrorCodes.Query.TdsIncompatible, ex.UserMessage);
-            }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Query.TdsConnectionFailed)
-            {
-                throw new RpcException(ErrorCodes.Query.TdsConnectionFailed, ex.UserMessage);
-            }
-            catch (PpdsException ex)
-            {
-                throw MapPpdsToRpcException(ex);
-            }
+            var mapped = MapToResponse(result.Result, fetchXml: null);
+            mapped.QueryMode = "tds";
+            return mapped;
         }, cancellationToken, profileIdentity: request.ProfileIdentity);
 
         // Auto-save to history (fire-and-forget)
         FireAndForgetHistorySave(request.Sql, response, executedEnvironmentUrl);
 
         return response;
+    }
+
+    /// <summary>
+    /// Refuses FetchXML that names its own page where the pages are counted from 1: rows would come twice or be missing.
+    /// </summary>
+    private static void RefuseItsOwnPage(string fetchXml)
+    {
+        if (FetchXmlPageSize.NamesItsOwnPage(fetchXml))
+        {
+            throw new RpcException(
+                ErrorCodes.Validation.InvalidArguments,
+                "This FetchXML has its own 'page' or 'paging-cookie'. Remove it from the query: Load More reads the next pages, and an export reads all of them.");
+        }
+    }
+
+    /// <summary>
+    /// Runs a FetchXML query and says why it failed when that is about the query (#2414). A refusal by Dataverse is
+    /// worded in <see cref="SafeExecuteAsync"/>, as for every other request.
+    /// </summary>
+    private static async Task<QueryResult> RunFetchXmlAsync(Func<Task<QueryResult>> run)
+    {
+        try
+        {
+            return await run();
+        }
+        catch (Exception ex) when (DataverseRefusal.OfFetchXml(ex) is not null)
+        {
+            throw MapPpdsToRpcException(DataverseRefusal.OfFetchXml(ex)!);
+        }
+    }
+
+    /// <summary>
+    /// Runs a statement and reports a refusal with its own code, and a text that does not parse with the places the
+    /// editor marks.
+    /// </summary>
+    private static async Task<SqlQueryResult> RunSqlAsync(
+        IServiceProvider services,
+        SqlQueryRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await services.GetRequiredService<ISqlQueryService>().ExecuteAsync(request, cancellationToken);
+        }
+        catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Query.ParseError)
+        {
+            if (ExtractParseDiagnostics(ex, request.Sql) is not { Count: > 0 } diagnostics)
+            {
+                throw new RpcException(ErrorCodes.Query.ParseError, ex.UserMessage);
+            }
+
+            throw new RpcException(
+                ErrorCodes.Query.ParseError,
+                ex.UserMessage,
+                new RpcErrorData
+                {
+                    Code = ErrorCodes.Query.ParseError,
+                    Message = ex.UserMessage,
+                    Diagnostics = diagnostics,
+                });
+        }
+        catch (PpdsException ex)
+        {
+            throw MapPpdsToRpcException(ex);
+        }
     }
 
     /// <summary>
@@ -491,7 +387,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Exports query results in the specified format (CSV, TSV, or JSON).
-    /// Reuses the same SQL-to-FetchXML transpilation and execution pipeline as QuerySqlAsync.
+    /// SQL runs as in QuerySqlAsync, FetchXML page by page; both stop at 100,000 rows and say so.
     /// </summary>
     [JsonRpcMethod("query/export")]
     public async Task<QueryExportResponse> QueryExportAsync(
@@ -518,58 +414,26 @@ public partial class RpcMethodHandler
 
         var queryResponse = await WithProfileAndEnvironmentAsync(request.ProfileName, request.EnvironmentUrl, async (sp, ct) =>
         {
-            // Use FetchXML directly if provided, otherwise transpile SQL via SqlQueryService
-            string fetchXml;
-            if (!string.IsNullOrWhiteSpace(request.FetchXml))
+            if (string.IsNullOrWhiteSpace(request.FetchXml))
             {
-                fetchXml = request.FetchXml;
+                var limit = Math.Min(request.Top ?? MaxExportRecords, MaxExportRecords);
+                var sqlResult = await RunSqlAsync(
+                    sp,
+                    new SqlQueryRequest { Sql = request.Sql, TopOverride = limit },
+                    ct);
+
+                var rows = MapToResponse(sqlResult.Result, fetchXml: null);
+                return (columns: rows.Columns, records: rows.Records, moreRecords: rows.MoreRecords);
             }
-            else
-            {
-                var sqlService = sp.GetRequiredService<ISqlQueryService>();
-                try
-                {
-                    fetchXml = sqlService.TranspileSql(request.Sql, request.Top);
-                }
-                catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Query.ParseError)
-                {
-                    throw new RpcException(ErrorCodes.Query.ParseError, ex.UserMessage);
-                }
-            }
+
+            var fetchXml = request.FetchXml;
+            RefuseItsOwnPage(fetchXml);
 
             var queryExecutor = sp.GetRequiredService<IQueryExecutor>();
 
-            // Fetch all pages to export complete results
-            var allRecords = new List<Dictionary<string, object?>>();
-            List<QueryColumnInfo>? columns = null;
-            string? pagingCookie = null;
-            int? currentPage = null;
-            bool moreRecords;
-
-            do
-            {
-                var result = await queryExecutor.ExecuteFetchXmlAsync(
-                    fetchXml,
-                    currentPage,
-                    pagingCookie,
-                    false,
-                    ct);
-
-                var mapped = MapToResponse(result, fetchXml);
-                columns ??= mapped.Columns;
-
-                allRecords.AddRange(mapped.Records);
-                pagingCookie = mapped.PagingCookie;
-                moreRecords = mapped.MoreRecords;
-                currentPage = (currentPage ?? 1) + 1;
-
-                if (allRecords.Count >= MaxExportRecords)
-                {
-                    break; // Safety cap to prevent OOM on very large exports
-                }
-            } while (moreRecords);
-
-            return (columns: columns ?? [], records: allRecords);
+            var result = await RunFetchXmlAsync(() => queryExecutor.ExecuteFetchXmlAllPagesAsync(fetchXml, MaxExportRecords, ct));
+            var all = MapToResponse(result, fetchXml);
+            return (columns: all.Columns, records: all.Records, moreRecords: all.MoreRecords);
         }, cancellationToken);
 
         // Format the results
@@ -583,67 +447,9 @@ public partial class RpcMethodHandler
         {
             Content = content,
             Format = format,
-            RowCount = queryResponse.records.Count
+            RowCount = queryResponse.records.Count,
+            MoreRecords = queryResponse.moreRecords
         };
-    }
-
-    /// <summary>
-    /// Returns the execution plan for a SQL query.
-    /// Builds a full plan tree showing node types, descriptions, and estimated row counts.
-    /// Falls back to transpiled FetchXML if plan building fails.
-    /// </summary>
-    [JsonRpcMethod("query/explain")]
-    public async Task<QueryExplainResponse> QueryExplainAsync(
-        QueryExplainRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(request.Sql))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'sql' parameter is required");
-        }
-
-        return await WithProfileAndEnvironmentAsync(request.ProfileName, request.EnvironmentUrl, async (sp, ct) =>
-        {
-            await NativeSqlStatement.RefuseIfAskedForAsync(useTds: false, request.Sql, "An execution plan");
-
-            var service = sp.GetRequiredService<ISqlQueryService>();
-
-            try
-            {
-                var description = await service.ExplainAsync(request.Sql, ct);
-                var formatted = QueryPlanFormatter.FormatPlanTree(description);
-                var fetchXml = service.TranspileSql(request.Sql);
-
-                return new QueryExplainResponse
-                {
-                    Plan = formatted + "\n\n--- FetchXML ---\n" + fetchXml,
-                    Format = "text",
-                    FetchXml = fetchXml
-                };
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex) when (ex is PpdsException or QueryExecutionException or QueryParseException)
-            {
-                _logger.LogWarning(ex, "Query plan building failed, falling back to FetchXML");
-                // Fall back to just the transpiled FetchXML if plan building fails
-                try
-                {
-                    var fetchXml = service.TranspileSql(request.Sql);
-                    return new QueryExplainResponse
-                    {
-                        Plan = fetchXml,
-                        Format = "fetchxml",
-                        FetchXml = fetchXml
-                    };
-                }
-                catch (PpdsException parseEx) when (parseEx.ErrorCode == ErrorCodes.Query.ParseError)
-                {
-                    throw new RpcException(ErrorCodes.Query.ParseError, parseEx.UserMessage);
-                }
-            }
-        }, cancellationToken, profileIdentity: request.ProfileIdentity);
     }
 
     #endregion
@@ -697,75 +503,6 @@ public class QueryResultResponse
     [JsonPropertyName("queryMode")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? QueryMode { get; set; }
-
-    [JsonPropertyName("dataSources")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public List<QueryDataSourceDto>? DataSources { get; set; }
-
-    [JsonPropertyName("appliedHints")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public List<string>? AppliedHints { get; set; }
-
-    [JsonPropertyName("dryRun")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public bool DryRun { get; set; }
-
-    [JsonPropertyName("plan")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public QueryPlanDescriptionDto? Plan { get; set; }
-
-    [JsonPropertyName("rowCap")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? RowCap { get; set; }
-
-    [JsonPropertyName("requiresConfirmationForExecution")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public bool? RequiresConfirmationForExecution { get; set; }
-}
-
-/// <summary>
-/// Serializable execution-plan node returned by DML dry-run RPC responses.
-/// </summary>
-public sealed class QueryPlanDescriptionDto
-{
-    [JsonPropertyName("nodeType")]
-    public string NodeType { get; set; } = "";
-
-    [JsonPropertyName("description")]
-    public string Description { get; set; } = "";
-
-    [JsonPropertyName("estimatedRows")]
-    public long EstimatedRows { get; set; }
-
-    [JsonPropertyName("children")]
-    public List<QueryPlanDescriptionDto> Children { get; set; } = [];
-
-    [JsonPropertyName("poolCapacity")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? PoolCapacity { get; set; }
-
-    [JsonPropertyName("effectiveParallelism")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? EffectiveParallelism { get; set; }
-
-    internal static QueryPlanDescriptionDto FromDescription(QueryPlanDescription description) => new()
-    {
-        NodeType = description.NodeType,
-        Description = description.Description,
-        EstimatedRows = description.EstimatedRows,
-        Children = description.Children.Select(FromDescription).ToList(),
-        PoolCapacity = description.PoolCapacity,
-        EffectiveParallelism = description.EffectiveParallelism
-    };
-}
-
-/// <summary>
-/// Data source information in query results (for cross-env queries).
-/// </summary>
-public class QueryDataSourceDto
-{
-    [JsonPropertyName("label")] public string Label { get; set; } = "";
-    [JsonPropertyName("isRemote")] public bool IsRemote { get; set; }
 }
 
 /// <summary>
@@ -850,16 +587,8 @@ public class QueryExportResponse
     [JsonPropertyName("content")] public string Content { get; set; } = "";
     [JsonPropertyName("format")] public string Format { get; set; } = "";
     [JsonPropertyName("rowCount")] public int RowCount { get; set; }
-}
-
-/// <summary>
-/// Response for query/explain method.
-/// </summary>
-public class QueryExplainResponse
-{
-    [JsonPropertyName("plan")] public string Plan { get; set; } = "";
-    [JsonPropertyName("format")] public string Format { get; set; } = "fetchxml";
-    [JsonPropertyName("fetchXml")] public string? FetchXml { get; set; }
+    /// <summary>True when the row limit left rows out.</summary>
+    [JsonPropertyName("moreRecords")] public bool MoreRecords { get; set; }
 }
 
 // ── Query Request DTOs ──────────────────────────────────────────────────────
@@ -874,27 +603,9 @@ public class QuerySqlRequest
     [JsonPropertyName("profileIdentity")] public string? ProfileIdentity { get; set; }
     [JsonPropertyName("sql")] public string Sql { get; set; } = "";
     [JsonPropertyName("top")] public int? Top { get; set; }
-    [JsonPropertyName("page")] public int? Page { get; set; }
-    [JsonPropertyName("pagingCookie")] public string? PagingCookie { get; set; }
     [JsonPropertyName("count")] public bool Count { get; set; }
-    [JsonPropertyName("showFetchXml")] public bool ShowFetchXml { get; set; }
-    [JsonPropertyName("useTds")] public bool UseTds { get; set; }
     [JsonPropertyName("environmentUrl")] public string? EnvironmentUrl { get; set; }
     [JsonPropertyName("profileName")] public string? ProfileName { get; set; }
-    [JsonPropertyName("dmlSafety")] public DmlSafetyRpcOptions? DmlSafety { get; set; }
-}
-
-/// <summary>
-/// Options for DML safety checking passed from the TypeScript client.
-/// When present, the SQL statement is parsed and checked via <see cref="Services.Query.DmlSafetyGuard"/>
-/// before transpilation/execution.
-/// </summary>
-public sealed class DmlSafetyRpcOptions
-{
-    [JsonPropertyName("isConfirmed")] public bool IsConfirmed { get; set; }
-    [JsonPropertyName("isDryRun")] public bool IsDryRun { get; set; }
-    [JsonPropertyName("noLimit")] public bool NoLimit { get; set; }
-    [JsonPropertyName("rowCap")] public int? RowCap { get; set; }
 }
 
 /// <summary>
@@ -904,6 +615,11 @@ public class QueryFetchRequest
 {
     [JsonPropertyName("profileIdentity")] public string? ProfileIdentity { get; set; }
     [JsonPropertyName("fetchXml")] public string FetchXml { get; set; } = "";
+
+    /// <summary>
+    /// Rows per page, for a query that has no <c>top</c> or <c>count</c> of its own. Send it with every page. The caller
+    /// counts the pages, so a query with its own <c>page</c> is refused.
+    /// </summary>
     [JsonPropertyName("top")] public int? Top { get; set; }
     [JsonPropertyName("page")] public int? Page { get; set; }
     [JsonPropertyName("pagingCookie")] public string? PagingCookie { get; set; }
@@ -966,17 +682,6 @@ public class QueryExportRequest
     [JsonPropertyName("format")] public string Format { get; set; } = "csv";
     [JsonPropertyName("includeHeaders")] public bool IncludeHeaders { get; set; } = true;
     [JsonPropertyName("top")] public int? Top { get; set; }
-    [JsonPropertyName("environmentUrl")] public string? EnvironmentUrl { get; set; }
-    [JsonPropertyName("profileName")] public string? ProfileName { get; set; }
-}
-
-/// <summary>
-/// Request DTO for query/explain method.
-/// </summary>
-public class QueryExplainRequest
-{
-    [JsonPropertyName("profileIdentity")] public string? ProfileIdentity { get; set; }
-    [JsonPropertyName("sql")] public string Sql { get; set; } = "";
     [JsonPropertyName("environmentUrl")] public string? EnvironmentUrl { get; set; }
     [JsonPropertyName("profileName")] public string? ProfileName { get; set; }
 }

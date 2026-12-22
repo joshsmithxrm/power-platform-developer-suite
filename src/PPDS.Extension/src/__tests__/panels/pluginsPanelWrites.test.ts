@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../../daemonClient.js';
 import { PluginsPanel } from '../../panels/PluginsPanel.js';
-import type { PluginDetailTarget, PluginWrite } from '../../panels/webview/shared/plugin-messages.js';
+import type { ChoiceQuery, PluginDetailTarget, PluginWrite } from '../../panels/webview/shared/plugin-messages.js';
 
 // What the Plugins panel does with each write its forms post: it asks, naming the environment, sends
 // exactly the daemon's parameters to the environment and profile the form was opened for, and answers
@@ -46,8 +46,8 @@ afterEach(() => {
 });
 
 const WRITES = [
-    'pluginsRegisterStep', 'pluginsUpdateStep', 'pluginsRegisterImage', 'pluginsUpdateImage', 'pluginsRegisterAssembly',
-    'pluginsRegisterPackage', 'serviceEndpointsRegister', 'serviceEndpointsUpdate',
+    'pluginsRegisterStep', 'pluginsUpdateStep', 'pluginsRegisterImage', 'pluginsUpdateImage', 'pluginsRegisterNewAssembly', 'pluginsRegisterAssembly',
+    'pluginsRegisterNewPackage', 'pluginsRegisterPackage', 'serviceEndpointsRegister', 'serviceEndpointsUpdate',
 ] as const;
 
 function open(answer: 'confirm' | 'dismiss' = 'confirm') {
@@ -55,8 +55,13 @@ function open(answer: 'confirm' | 'dismiss' = 'confirm') {
         onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
         pluginsList: vi.fn().mockResolvedValue({ assemblies: [], packages: [], serviceEndpoints: [], customApis: [], dataSources: [] }),
         dataProvidersList: vi.fn().mockResolvedValue({ providers: [] }),
+        pluginsMessages: vi.fn().mockResolvedValue({ messages: ['Create', 'Update'] }),
+        metadataEntities: vi.fn().mockResolvedValue({ entities: [{ logicalName: 'account', displayName: 'Account' }, { logicalName: 'new_x', displayName: '' }] }),
+        pluginsEntityAttributes: vi.fn().mockResolvedValue({ attributes: [{ logicalName: 'name', displayName: 'Account Name' }, { logicalName: 'fax', displayName: 'fax' }] }),
+        pluginsResolveNewPackage: vi.fn().mockResolvedValue({ registeredName: 'dev_C', underOtherPublishers: [] }),
+        solutionsList: vi.fn().mockResolvedValue({ solutions: [{ uniqueName: 'Core', friendlyName: 'Contoso Core' }] }),
         pluginsGet: vi.fn(async (type: string): Promise<object> => ({ [type]: { id: ID, name: `Contoso ${type}` } })),
-        ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
+        ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID, unclassifiedTypeNames: [], pluginTypeCount: 1 })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
     };
     const panel: any = PluginsPanel.show({} as vscode.Uri, daemon as unknown as DaemonClient, TARGET.environmentUrl, 'Dev');
     panel.profileName = TARGET.profileName;
@@ -93,6 +98,13 @@ const CASES: [string, PluginWrite, string, unknown[], string][] = [
     ['updates an image: the daemon calls its columns imageAttributes',
         { command: 'updateImage', id: ID, currentName: 'pre', changes: { attributes: 'name,telephone1' } }, 'Update image "pre"?',
         ['pluginsUpdateImage', ID, { imageAttributes: 'name,telephone1' }, ...TO], ID],
+    ['registers an assembly for the first time',
+        { command: 'registerAssembly', fileName: 'C.dll', content: 'TVqQ' }, 'Register the assembly in "C.dll", with every plug-in class in it?',
+        ['pluginsRegisterNewAssembly', 'TVqQ', ...TO], NEW_ID],
+    ['registers a package for the first time, under the name the question shows',
+        { command: 'registerPackage', fileName: 'C.nupkg', content: 'UEsD', solutionName: 'Core' },
+        'Register "C.nupkg" in solution "Core" under the permanent name "dev_C"?',
+        ['pluginsRegisterNewPackage', 'UEsD', 'Core', 'dev_C', ...TO], NEW_ID],
     ['uploads an assembly to the selected record',
         { command: 'updateAssemblyContent', id: ID, fileName: 'C.dll', content: 'TVqQ' }, 'Upload "C.dll" as the new content of assembly "Contoso assembly"?',
         ['pluginsRegisterAssembly', { id: ID }, 'TVqQ', undefined, ...TO], NEW_ID],
@@ -141,6 +153,7 @@ describe('the Plugins panel\'s writes', () => {
         expect(sent()).toEqual([]);
         expect(ask).not.toHaveBeenCalled();
         expect(daemon.pluginsGet).not.toHaveBeenCalled();
+        expect(daemon.pluginsResolveNewPackage).not.toHaveBeenCalled();
         expect(posted()).toEqual(Array(3).fill({
             command: 'formResult', requestId: 7, ok: false,
             message: 'The panel has moved to another environment or profile. Nothing was changed. Close this form and open it again.',
@@ -178,6 +191,48 @@ describe('the Plugins panel\'s writes', () => {
         expect(ask).not.toHaveBeenCalled();
         expect(sent()).toEqual([]);
         expect(posted()[0]).toMatchObject({ ok: false, message: expect.stringContaining('The panel has moved') });
+    });
+
+    it('says which classes a new assembly was registered without', async () => {
+        const { save, daemon, ask, posted } = open();
+        daemon.pluginsRegisterNewAssembly.mockResolvedValue({ id: NEW_ID, unclassifiedTypeNames: ['C.One', 'C.Two'] });
+        await save({ command: 'registerAssembly', fileName: 'C.dll', content: 'TVqQ' });
+        expect(ask.mock.calls.at(-1)).toEqual([expect.stringContaining('registered without these classes: C.One, C.Two.')]);
+        expect(posted().at(-1)).toMatchObject({ command: 'treeLoaded', selectNodeId: NEW_ID });
+    });
+
+    const NEW_PACKAGE = { command: 'registerPackage', fileName: 'C.nupkg', content: 'UEsD', solutionName: 'Core' } as const;
+
+    it('asks nothing and sends nothing when the package is already registered', async () => {
+        const { save, sent, ask, daemon, posted } = open();
+        daemon.pluginsResolveNewPackage.mockRejectedValue(new Error('Package \'C\' is already registered as \'dev_C\'.'));
+        await save(NEW_PACKAGE);
+        expect(daemon.pluginsResolveNewPackage.mock.calls).toEqual([['UEsD', 'Core', ...TO]]);
+        expect(ask).not.toHaveBeenCalled();
+        expect(sent()).toEqual([]);
+        expect(posted()).toEqual([{ command: 'formResult', requestId: 7, ok: false, message: 'Package \'C\' is already registered as \'dev_C\'.' }]);
+    });
+
+    it('says in the question when the package is registered under another publisher', async () => {
+        const { save, sent, ask, daemon } = open();
+        daemon.pluginsResolveNewPackage.mockResolvedValue({ registeredName: 'dev_C', underOtherPublishers: ['other_C'] });
+        await save(NEW_PACKAGE);
+        expect(ask.mock.calls[0]?.[0]).toBe('Register "C.nupkg" in solution "Core" under the permanent name "dev_C"?\n\n'
+            + `"other_C" is already registered. This adds another package next to it.\n\nEnvironment: Dev (${TO[0]}), profile "dev"`);
+        expect(sent()).toHaveLength(1);
+    });
+
+    it.each([
+        ['has no plug-in types', { pluginTypeCount: 0 }, 'Package "dev_C" is registered, but it has no plug-in types'],
+        ['was created but not read back', { pluginTypeCount: null, readBackProblem: `Package ${ID} differs.` },
+            'Package "dev_C" was created, but it could not be checked afterwards: Package differs.'],
+    ])('says when a new package %s, and still shows it', async (_what, response, notice) => {
+        const { save, daemon, ask, posted } = open();
+        daemon.pluginsRegisterNewPackage.mockResolvedValue({ id: NEW_ID, ...response });
+        await save(NEW_PACKAGE);
+        expect(ask.mock.calls.at(-1)).toEqual([expect.stringContaining(notice)]);
+        expect(posted()[0]).toMatchObject({ command: 'formResult', ok: true });
+        expect(posted().at(-1)).toMatchObject({ command: 'treeLoaded', selectNodeId: NEW_ID });
     });
 
     it.each([
@@ -221,5 +276,44 @@ describe('records the Plugins panel reads', () => {
         daemon.pluginsGet.mockRejectedValue(new Error('gone'));
         await panel.handleMessage({ command: 'selectNode', nodeId: ID, nodeType: 'step' });
         expect(posted()).toEqual([{ command: 'detailError', nodeId: ID, message: 'Failed to load detail: gone' }]);
+    });
+});
+
+describe('what the pickers offer', () => {
+    const ask = async (query: ChoiceQuery, target = TARGET, prepare?: (daemon: ReturnType<typeof open>['daemon']) => void) => {
+        const { panel, daemon, posted } = open();
+        prepare?.(daemon);
+        await panel.handleMessage({ command: 'loadChoices', requestId: 3, target, query });
+        return { daemon, answers: posted().filter(message => message.command === 'choicesLoaded') };
+    };
+
+    it('reads messages, tables and columns from the environment and profile of the form', async () => {
+        const messages = await ask({ list: 'messages' });
+        expect(messages.daemon.pluginsMessages.mock.calls).toEqual([[...TO]]);
+        expect(messages.answers).toEqual([{ command: 'choicesLoaded', requestId: 3, choices: [{ value: 'Create' }, { value: 'Update' }] }]);
+
+        const tables = await ask({ list: 'tables' });
+        expect(tables.daemon.metadataEntities.mock.calls).toEqual([[TARGET.environmentUrl, false, TARGET.profileName]]);
+        expect(tables.answers[0].choices).toEqual([{ value: 'account', label: 'Account' }, { value: 'new_x' }]);
+
+        const solutions = await ask({ list: 'solutions' });
+        expect(solutions.daemon.solutionsList.mock.calls).toEqual([[undefined, false, TARGET.environmentUrl, undefined, TARGET.profileName]]);
+        expect(solutions.answers[0].choices).toEqual([{ value: 'Core', label: 'Contoso Core' }]);
+
+        const columns = await ask({ list: 'columns', table: 'account' });
+        expect(columns.daemon.pluginsEntityAttributes.mock.calls).toEqual([['account', ...TO]]);
+        expect(columns.answers[0].choices).toEqual([{ value: 'name', label: 'Account Name' }, { value: 'fax' }]);
+    });
+
+    it('reads nothing once the panel has moved to another environment', async () => {
+        const { daemon, answers } = await ask({ list: 'columns', table: 'account' }, { ...TARGET, environmentUrl: 'https://b.crm.dynamics.com' });
+        expect(daemon.pluginsEntityAttributes).not.toHaveBeenCalled();
+        expect(answers).toEqual([{ command: 'choicesLoaded', requestId: 3, error: 'The panel has moved to another environment or profile.' }]);
+    });
+
+    it('answers with the reason when a list cannot be read', async () => {
+        const { answers } = await ask({ list: 'columns', table: 'nope' }, TARGET,
+            daemon => daemon.pluginsEntityAttributes.mockRejectedValue(new Error('No such table.')));
+        expect(answers).toEqual([{ command: 'choicesLoaded', requestId: 3, error: 'No such table.' }]);
     });
 });

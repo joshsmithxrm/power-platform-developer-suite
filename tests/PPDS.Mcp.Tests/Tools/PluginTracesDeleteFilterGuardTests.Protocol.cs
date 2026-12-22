@@ -1,11 +1,9 @@
-using System.IO.Pipelines;
-using System.Reflection;
-using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using ModelContextProtocol.Server;
+using PPDS.Mcp.Infrastructure;
+using PPDS.Mcp.Tests.Infrastructure;
 using PPDS.Mcp.Tools;
-using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Mcp.Tests.Tools;
@@ -79,10 +77,10 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
     }
 
     [Theory]
-    [InlineData("""{"typeName":"Contoso"}""", 2)]
-    [InlineData("""{"typeName":"Contoso","confirmEnvironment":"https://fixture.example.test"}""", 2)]
+    [InlineData("""{"typeName":"Contoso.Plugins.AccountCreate"}""", 1)]
+    [InlineData("""{"typeName":"Contoso.Plugins.AccountCreate","confirmEnvironment":"https://fixture.example.test"}""", 1)]
     [InlineData("""{"errorsOnly":true}""", 2)]
-    [InlineData("""{"typeName":"Contoso","errorsOnly":true}""", 1)]
+    [InlineData("""{"typeName":"Contoso.Plugins.ContactUpdate","errorsOnly":true}""", 1)]
     public async Task Protocol_DeclaredArguments_StillDeleteOnlyTheirMatches(string arguments, int deleted)
     {
         await using var server = await ProtocolFixture.CreateAsync();
@@ -94,25 +92,25 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
         server.Tool.Table.RemainingTypeNames.Should().HaveCount(4 - deleted);
     }
 
-    /// <summary>
-    /// A known limit, not a guarantee: the SDK reads the arguments into a dictionary before the tool runs, and
-    /// a name given twice keeps its last value, so the tool cannot see the first one to refuse it. This pins
-    /// what happens today (the delete acts on the last value) so that a change in the SDK shows up here.
-    /// </summary>
+    /// <summary>The delete used to act on the last value of a name given twice (#2024).</summary>
     [Fact]
-    public async Task Protocol_AnArgumentGivenTwice_KeepsItsLastValue_TheToolCannotSeeTheFirst()
+    public async Task Protocol_AnArgumentGivenTwice_IsRefusedNamingIt_AndNothingIsDeleted()
     {
         await using var server = await ProtocolFixture.CreateAsync();
 
-        var (isError, text) = await server.CallAsync("""{"typeName":"Fabrikam.Sync","typeName":"Contoso"}""");
+        var (isError, text) = await server.CallAsync("""{"typeName":"Fabrikam.Sync","typeName":"Contoso.Plugins.AccountCreate"}""");
 
-        isError.Should().BeFalse(text);
-        text.Should().Contain("\"deletedCount\":2");
-        server.Tool.Table.RemainingTypeNames.Should().BeEquivalentTo("Fabrikam.Audit", "Fabrikam.Sync");
+        isError.Should().BeTrue(text);
+        var (code, message, field) = ClientPayload(text);
+        code.Should().Be("Validation.InvalidValue");
+        field.Should().Be("typeName");
+        message.Should().Contain("more than once");
+        server.Tool.ScopesCreated.Should().Be(0);
+        server.Tool.Table.AssertUntouched();
     }
 
     [Fact]
-    public async Task Protocol_TheRequestContextIsNotPartOfTheToolSchema()
+    public async Task Protocol_TheToolSchemaNamesItsArguments()
     {
         await using var server = await ProtocolFixture.CreateAsync();
 
@@ -134,111 +132,33 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
         return ParsePayload(text[prefix.Length..]);
     }
 
-    /// <summary>A real MCP server over in-memory pipes, driven with raw JSON-RPC lines.</summary>
+    /// <summary>The tool behind a real MCP server with PPDS's check on argument names, driven with raw JSON-RPC lines.</summary>
     private sealed class ProtocolFixture : IAsyncDisposable
     {
-        private readonly CancellationTokenSource _lifetime = new();
-        private readonly Pipe _requests = new();
-        private readonly Pipe _responses = new();
-        private IMcpServer _server = null!;
-        private Task _serverTask = null!;
-        private Stream _toServer = null!;
-        private StreamReader _fromServer = null!;
-        private int _nextId = 1;
+        private RawMcpServer _raw = null!;
 
         public ToolFixture Tool { get; private set; } = null!;
 
         public static async Task<ProtocolFixture> CreateAsync()
         {
-            var f = new ProtocolFixture { Tool = await ToolFixture.CreateAsync() };
+            var tool = await ToolFixture.CreateAsync();
             var method = typeof(PluginTracesDeleteTool).GetMethod(nameof(PluginTracesDeleteTool.ExecuteAsync))!;
-            var collection = new McpServerPrimitiveCollection<McpServerTool> { McpServerTool.Create(method, f.Tool.Tool) };
-            f._server = McpServerFactory.Create(
-                new StreamServerTransport(f._requests.Reader.AsStream(), f._responses.Writer.AsStream()),
-                new() { ServerInfo = new() { Name = "traces-delete-protocol-test", Version = "1" }, Capabilities = new() { Tools = new() { ToolCollection = collection } } });
-            f._serverTask = f._server.RunAsync(f._lifetime.Token);
-            f._toServer = f._requests.Writer.AsStream();
-            f._fromServer = new StreamReader(f._responses.Reader.AsStream(), Encoding.UTF8);
-
-            await f.RequestAsync("initialize",
-                """{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"raw","version":"1"}}""");
-            await f.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
-            return f;
+            var collection = new McpServerPrimitiveCollection<McpServerTool> { McpServerTool.Create(method, tool.Tool) };
+            var raw = await RawMcpServer.StartAsync(transport => McpServerFactory.Create(
+                new StrictArgumentsTransport(transport, collection),
+                new() { ServerInfo = new() { Name = "traces-delete-protocol-test", Version = "1" }, Capabilities = new() { Tools = new() { ToolCollection = collection } } }));
+            return new ProtocolFixture { Tool = tool, _raw = raw };
         }
 
         /// <summary>Calls the tool with the arguments object written exactly as given.</summary>
-        public async Task<(bool IsError, string Text)> CallAsync(string argumentsJson)
-        {
-            var response = await RequestAsync("tools/call",
-                "{\"name\":\"ppds_plugin_traces_delete\",\"arguments\":" + argumentsJson + "}");
-            var root = response;
-            if (root.TryGetProperty("error", out var error))
-            {
-                return (true, error.GetProperty("message").GetString() ?? "");
-            }
+        public Task<(bool IsError, string Text)> CallAsync(string argumentsJson) => _raw.CallAsync("ppds_plugin_traces_delete", argumentsJson);
 
-            var result = root.GetProperty("result");
-            var isError = result.TryGetProperty("isError", out var flag) && flag.GetBoolean();
-            var text = result.GetProperty("content")[0].GetProperty("text").GetString() ?? "";
-            return (isError, text);
-        }
-
-        public async Task<string> ListToolSchemaAsync()
-        {
-            var response = await RequestAsync("tools/list", "{}");
-            return response.GetProperty("result").GetProperty("tools")[0].GetProperty("inputSchema").GetRawText();
-        }
-
-        private async Task<JsonElement> RequestAsync(string method, string paramsJson)
-        {
-            var id = _nextId++;
-            await WriteLineAsync($$"""{"jsonrpc":"2.0","id":{{id}},"method":"{{method}}","params":{{paramsJson}}}""");
-            return await HangBackstop.WaitAsync(async token =>
-            {
-                while (true)
-                {
-                    var line = await _fromServer.ReadLineAsync(token) ?? throw new EndOfStreamException("The server closed its output.");
-                    using var document = JsonDocument.Parse(line);
-                    if (document.RootElement.TryGetProperty("id", out var got) && got.ValueKind == JsonValueKind.Number && got.GetInt32() == id)
-                    {
-                        return document.RootElement.Clone();
-                    }
-                }
-            }, $"the MCP response to '{method}'");
-        }
-
-        private async Task WriteLineAsync(string line)
-        {
-            var bytes = Encoding.UTF8.GetBytes(line + "\n");
-            await _toServer.WriteAsync(bytes);
-            await _toServer.FlushAsync();
-        }
+        public async Task<string> ListToolSchemaAsync() => (await _raw.ListToolsAsync())[0].GetProperty("inputSchema").GetRawText();
 
         public async ValueTask DisposeAsync()
         {
-            _lifetime.Cancel();
-            try
-            {
-                await _serverTask;
-            }
-            catch (OperationCanceledException ex) when (_lifetime.IsCancellationRequested)
-            {
-                _serverTask.IsCanceled.Should().BeTrue(ex.Message);
-            }
-            finally
-            {
-                try
-                {
-                    await _server.DisposeAsync();
-                }
-                finally
-                {
-                    _toServer.Dispose();
-                    _fromServer.Dispose();
-                    Tool.Dispose();
-                    _lifetime.Dispose();
-                }
-            }
+            await _raw.DisposeAsync();
+            Tool.Dispose();
         }
     }
 }

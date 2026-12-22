@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using PPDS.Auth;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Migration.Progress;
@@ -13,9 +14,8 @@ namespace PPDS.Cli.Tests.Infrastructure.Logging;
 /// Each command runs in-process through the real root command with stdout and stderr captured.
 /// </summary>
 /// <remarks>
-/// The connected commands run against a fixture profile whose sign-in fails inside the connection
-/// pool before any network or credential-store access (a certificate profile without an application
-/// id), so the pool and the command log a debug trail and a failure with an exception, offline.
+/// The pool tries to initialize a GitHub federated profile without an OIDC request URL.
+/// The provider throws before requesting a token, giving the logger a real offline failure.
 /// </remarks>
 [Trait("Category", "Unit")]
 [Collection(nameof(ConsoleCaptureCollection))]
@@ -41,12 +41,12 @@ public sealed class StdoutCarriesOnlyDataTests
     /// <summary>Connected commands checked with text output.</summary>
     public static TheoryData<string, string> TextCommands() => Matrix(
         $"solutions list --environment {FixtureUrl}",
-        $"query sql SELECT|name|FROM|account --environment {FixtureUrl}");
+        $"query fetch <fetch><entity|name='account'/></fetch> --environment {FixtureUrl}");
 
     /// <summary>Connected commands checked with JSON output (web resources is the command of the live report).</summary>
     public static TheoryData<string, string> JsonCommands() => Matrix(
         $"solutions list --environment {FixtureUrl}",
-        $"query sql SELECT|name|FROM|account --environment {FixtureUrl}",
+        $"query fetch <fetch><entity|name='account'/></fetch> --environment {FixtureUrl}",
         $"webresources list --environment {FixtureUrl}");
 
     private static TheoryData<string, string> Matrix(params string[] commands)
@@ -73,7 +73,7 @@ public sealed class StdoutCarriesOnlyDataTests
         Assert.DoesNotMatch(StackFrame, stdout);
 
         // The failure is still reported, on stderr.
-        Assert.False(string.IsNullOrWhiteSpace(stderr));
+        Assert.Matches(LogLine, stderr);
         if (!level.Contains("--debug", StringComparison.Ordinal))
         {
             // No stack trace at the default and verbose levels, on either stream.
@@ -85,7 +85,9 @@ public sealed class StdoutCarriesOnlyDataTests
     [MemberData(nameof(JsonCommands))]
     public async Task ConnectedCommand_JsonOutput_StdoutParsesAsJson(string command, string level)
     {
-        var (_, stdout, _) = await RunWithFixtureProfile($"{command} {level} --output-format json");
+        var (_, stdout, stderr) = await RunWithFixtureProfile($"{command} {level} --output-format json");
+
+        Assert.Matches(LogLine, stderr);
 
         Assert.DoesNotMatch(LogLine, stdout);
         using var document = JsonDocument.Parse(stdout);
@@ -324,20 +326,26 @@ public sealed class StdoutCarriesOnlyDataTests
     {
         var configDirectory = Path.Combine(Path.GetTempPath(), $"ppds-2028-{Guid.NewGuid():N}");
         Directory.CreateDirectory(configDirectory);
-        var previous = Environment.GetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar);
+        string[] variables = [ProfilePaths.ConfigDirEnvVar, EnvironmentVariableAuth.ClientIdVar,
+            EnvironmentVariableAuth.ClientSecretVar, EnvironmentVariableAuth.TenantIdVar,
+            EnvironmentVariableAuth.EnvironmentUrlVar, "ACTIONS_ID_TOKEN_REQUEST_URL"];
+        var previous = variables.ToDictionary(name => name, Environment.GetEnvironmentVariable);
         try
         {
+            foreach (var name in variables)
+                Environment.SetEnvironmentVariable(name, null);
             Environment.SetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar, configDirectory);
 
-            // Fails in CredentialProviderFactory ("ApplicationId is required") before any I/O.
+            // Federated auth needs no credential store. Clearing the OIDC URL above
+            // makes initialization fail locally even when this test runs in GitHub Actions.
             var collection = new ProfileCollection();
             collection.Add(
                 new AuthProfile
                 {
                     Index = 1,
                     Name = "offline-fixture",
-                    AuthMethod = AuthMethod.CertificateFile,
-                    CertificatePath = Path.Combine(configDirectory, "missing.pfx"),
+                    AuthMethod = AuthMethod.GitHubFederated,
+                    ApplicationId = "00000000-0000-0000-0000-000000000002",
                     TenantId = "00000000-0000-0000-0000-000000000001",
                 },
                 setAsActive: true);
@@ -357,7 +365,8 @@ public sealed class StdoutCarriesOnlyDataTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar, previous);
+            foreach (var (name, value) in previous)
+                Environment.SetEnvironmentVariable(name, value);
             try
             {
                 Directory.Delete(configDirectory, recursive: true);

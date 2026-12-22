@@ -9,6 +9,7 @@ using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Plugins;
+using PPDS.Dataverse.Generated;
 
 namespace PPDS.Cli.Commands.Plugins;
 
@@ -267,8 +268,7 @@ public static class RegisterCommand
             assemblyArgument,
             typenameOption,
             PluginsCommandGroup.ProfileOption,
-            PluginsCommandGroup.EnvironmentOption,
-            PluginsCommandGroup.SolutionOption
+            PluginsCommandGroup.EnvironmentOption
         };
 
         GlobalOptions.AddToCommand(command);
@@ -279,10 +279,9 @@ public static class RegisterCommand
             var typename = parseResult.GetValue(typenameOption)!;
             var profile = parseResult.GetValue(PluginsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginsCommandGroup.EnvironmentOption);
-            var solution = parseResult.GetValue(PluginsCommandGroup.SolutionOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteTypeAsync(assembly, typename, profile, environment, solution, globalOptions, cancellationToken);
+            return await ExecuteTypeAsync(assembly, typename, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -293,7 +292,6 @@ public static class RegisterCommand
         string typeName,
         string? profile,
         string? environment,
-        string? solution,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
@@ -336,7 +334,7 @@ public static class RegisterCommand
                 return ExitCodes.NotFoundError;
             }
 
-            var typeId = await registrationService.UpsertPluginTypeAsync(assembly.Id, typeName, solution, cancellationToken);
+            var typeId = await registrationService.UpsertPluginTypeAsync(assembly.Id, typeName, cancellationToken);
 
             var result = new RegisterTypeResult
             {
@@ -344,8 +342,7 @@ public static class RegisterCommand
                 Operation = "register-type",
                 Id = typeId,
                 TypeName = typeName,
-                AssemblyName = assemblyName,
-                Solution = solution
+                AssemblyName = assemblyName
             };
 
             if (globalOptions.IsJsonMode)
@@ -356,8 +353,6 @@ public static class RegisterCommand
             {
                 Console.Error.WriteLine($"  Type registered: {typeId}");
                 Console.Error.WriteLine($"  Assembly: {assemblyName}");
-                if (!string.IsNullOrEmpty(solution))
-                    Console.Error.WriteLine($"  Solution: {solution}");
             }
 
             return ExitCodes.Success;
@@ -418,7 +413,7 @@ public static class RegisterCommand
 
         var nameOption = new Option<string?>("--name")
         {
-            Description = "Step display name (auto-generated if not specified). A step with the given name is updated; if a generated name is already taken, the command stops without writing"
+            Description = "Step display name (auto-generated if not specified). If the plug-in type already has a step with that name, the command stops without writing"
         };
 
         var secureConfigOption = new Option<string?>("--secure-config")
@@ -432,7 +427,6 @@ public static class RegisterCommand
             DefaultValueFactory = _ => "pluginType"
         };
 
-        var resetFieldsOption = new Option<string[]>("--reset-fields") { Description = "Explicit nonsecret field resets", Arity = ArgumentArity.OneOrMore, AllowMultipleArgumentsPerToken = true };
         var command = new Command("step", "Register a processing step for a plugin type")
         {
             typeArgument,
@@ -444,7 +438,6 @@ public static class RegisterCommand
             filteringAttributesOption,
             nameOption,
             secureConfigOption,
-            resetFieldsOption,
             eventHandlerTypeOption,
             PluginsCommandGroup.ProfileOption,
             PluginsCommandGroup.EnvironmentOption,
@@ -470,7 +463,7 @@ public static class RegisterCommand
             var solution = parseResult.GetValue(PluginsCommandGroup.SolutionOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteStepAsync(typeName, message, entity, stage, mode, rank, filteringAttributes, name, secureConfig, eventHandlerType, profile, environment, solution, globalOptions, parseResult.GetValue(resetFieldsOption), cancellationToken);
+            return await ExecuteStepAsync(typeName, message, entity, stage, mode, rank, filteringAttributes, name, secureConfig, eventHandlerType, profile, environment, solution, globalOptions, cancellationToken);
         });
 
         return command;
@@ -491,7 +484,6 @@ public static class RegisterCommand
         string? environment,
         string? solution,
         GlobalOptionValues globalOptions,
-        string[]? resetFields,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
         IOutputWriter? outputWriter = null)
@@ -603,7 +595,6 @@ public static class RegisterCommand
             var stepConfig = new PluginStepConfig
             {
                 Name = stepName,
-                NameIsGenerated = nameIsGenerated,
                 Message = message,
                 Entity = entity,
                 Stage = stage,
@@ -614,7 +605,6 @@ public static class RegisterCommand
             stepConfig.Mode = normalizedMode;
             stepConfig.ExecutionOrder = rank;
             stepConfig.PreserveLegacyPlaceholders();
-            stepConfig.ResetFields = resetFields?.ToList() ?? [];
             var stepId = await registrationService.UpsertStepAsync(handlerId.Value, eventHandlerType, stepConfig, messageId.Value, filterId, solution, cancellationToken: cancellationToken);
 
             var result = new RegisterStepResult
@@ -649,6 +639,11 @@ public static class RegisterCommand
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "registering step", debug: globalOptions.Debug);
+            // Registering again is refused, so the first error has to say that the step is there.
+            var created = PluginMutationJournal.Read(ex).FirstOrDefault(o => o is
+                { Entity: SdkMessageProcessingStep.EntityLogicalName, Operation: "create", Outcome: "acknowledged" });
+            if (created is not null)
+                error = error with { Message = $"{error.Message} The step itself was created ({created.RecordId})." };
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }
@@ -667,7 +662,7 @@ public static class RegisterCommand
 
         var nameOption = new Option<string>("--name")
         {
-            Description = "Image name",
+            Description = "Image name. If the step already has an image with that name, the command stops without writing",
             Required = true
         };
 
@@ -682,17 +677,14 @@ public static class RegisterCommand
             Description = "Comma-separated list of attributes to include (all if not specified)"
         };
 
-        var resetFieldsOption = new Option<string[]>("--reset-fields") { Description = "Explicit image field resets (attributes, description)", Arity = ArgumentArity.OneOrMore, AllowMultipleArgumentsPerToken = true };
         var command = new Command("image", "Register an image for a processing step")
         {
             stepArgument,
             nameOption,
             typeOption,
             attributesOption,
-            resetFieldsOption,
             PluginsCommandGroup.ProfileOption,
-            PluginsCommandGroup.EnvironmentOption,
-            PluginsCommandGroup.SolutionOption
+            PluginsCommandGroup.EnvironmentOption
         };
 
         GlobalOptions.AddToCommand(command);
@@ -705,14 +697,22 @@ public static class RegisterCommand
             var attributes = parseResult.GetValue(attributesOption);
             var profile = parseResult.GetValue(PluginsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginsCommandGroup.EnvironmentOption);
-            var solution = parseResult.GetValue(PluginsCommandGroup.SolutionOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteImageAsync(stepName, name, type, attributes, profile, environment, solution, globalOptions, parseResult.GetValue(resetFieldsOption), cancellationToken);
+            return await ExecuteImageAsync(stepName, name, type, attributes, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
     }
+
+    /// <summary>The configuration's name for an image type given as pre, post or both; anything else is returned as it is.</summary>
+    internal static string? NormalizeImageType(string? imageType) => imageType?.ToLowerInvariant() switch
+    {
+        "pre" => "PreImage",
+        "post" => "PostImage",
+        "both" => "Both",
+        _ => imageType
+    };
 
     internal static async Task<int> ExecuteImageAsync(
         string stepName,
@@ -721,9 +721,7 @@ public static class RegisterCommand
         string? attributes,
         string? profile,
         string? environment,
-        string? solution,
         GlobalOptionValues globalOptions,
-        string[]? resetFields,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
         IOutputWriter? outputWriter = null)
@@ -733,13 +731,7 @@ public static class RegisterCommand
         try
         {
             // Normalize image type
-            var normalizedImageType = imageType.ToLowerInvariant() switch
-            {
-                "pre" => "PreImage",
-                "post" => "PostImage",
-                "both" => "Both",
-                _ => imageType
-            };
+            var normalizedImageType = NormalizeImageType(imageType)!;
 
             await using var serviceProvider = serviceProviderFactory is not null
                 ? await serviceProviderFactory(cancellationToken)
@@ -781,8 +773,7 @@ public static class RegisterCommand
             };
 
             imageConfig.PreserveLegacyPlaceholders();
-            imageConfig.ResetFields = resetFields?.ToList() ?? [];
-            var imageId = await registrationService.UpsertImageAsync(step.Id, imageConfig, step.Message, cancellationToken);
+            var imageId = await registrationService.UpsertImageAsync(step.Id, imageConfig, step.Message, createOnly: true, cancellationToken);
 
             var result = new RegisterImageResult
             {
@@ -881,10 +872,6 @@ public static class RegisterCommand
 
         [JsonPropertyName("assemblyName")]
         public string AssemblyName { get; set; } = string.Empty;
-
-        [JsonPropertyName("solution")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? Solution { get; set; }
     }
 
     private sealed class RegisterStepResult

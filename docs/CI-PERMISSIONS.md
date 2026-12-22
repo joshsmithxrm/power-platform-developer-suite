@@ -8,24 +8,14 @@ Build and Test use read-only checkout credentials. Path filters also read pull r
 Both status jobs have empty permissions. Full verification grants read access per job.
 Its callers delegate the scopes listed below. No job in these workflows persists checkout credentials.
 
-The reusable docs-smoke caller must grant `contents: read`; a called workflow
-cannot elevate its caller's permissions.
+No workflow runs live integration tests or holds Dataverse credentials.
 
-Integration is held: its only trigger is input-free manual dispatch, and its
-single refusal job has `permissions: {}`. It checks out nothing, declares no
-environment or credentials, and exits unsuccessfully with no live tests run.
-There is no Integration OIDC exception or skipped-as-passed aggregate. This
-workflow hold does not revoke credentials, historical runs or other refs, and
-does not change Build/Test protection or certify live acceptance.
-
-## Adopting the Integration hold
+## Retargeting a pull request
 
 A PR base change is the `edited` activity. Build/Test use the default
 `pull_request` activities, so retargeting alone may not create their checks.
 Inspect the actual merge source and required checks after targeting main; use a
-separately reviewed safe synchronization when needed. Never substitute a
-historical Integration rerun or an absent/skipped Integration check for live
-acceptance.
+separately reviewed safe synchronization when needed.
 
 ## Intentional elevated scopes
 
@@ -38,6 +28,7 @@ an update to the test allowlist and this table.
 | `codeql.yml` / `analyze` | `security-events: write` | Upload CodeQL results; retain its existing read scopes. |
 | `dependabot-label.yml` / `label-major-updates` | `issues: write`, `pull-requests: write` | Reconcile the evaluation label on open, same-repository Dependabot PRs using scheduled default-branch code. |
 | `publish-nuget.yml` / `publish` | `id-token: write` | Proposed trusted publishing for canonical repository component-tag pushes; activation requires the reviewed NuGet policy and confirmed individual creator configuration. |
+| `extension-publish.yml` / `publish` | `id-token: write` | Marketplace trusted publishing from the `release` environment. |
 | `milestone-release-check.yml` / `check-milestone-completion` | `issues: write` | Maintain release-tracking issues. |
 | `post-merge-release-check.yml` / `extension-corelease-detection` | `issues: write` | Maintain release-tracking issues. |
 | `full-verification.yml` / `csharp` | `security-events: write` | Upload C# analysis. |

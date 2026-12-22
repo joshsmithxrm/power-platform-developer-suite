@@ -27,9 +27,9 @@ Once configured, Claude Code can query your Dataverse environment using natural 
 
 The server is **read-only by default**: every tool that writes (metadata authoring,
 `ppds_environment_variables_set`, `ppds_plugin_traces_delete`, `ppds_web_resources_publish`,
-`ppds_forms_add_field` and `ppds_forms_publish`, and SQL DML in `ppds_query_sql`) is refused
+`ppds_forms_add_field` and `ppds_forms_publish`) is refused
 with the error code `Environment.ReadOnly` and nothing is sent to Dataverse. To let an agent
-write, add `--allow-writes` to `args` on purpose (`ppds_query_sql` runs only SELECT either way):
+write, add `--allow-writes` to `args` on purpose (`ppds_query_sql` runs only a SELECT either way):
 
 ```json
 "args": ["--profile", "Dev", "--allow-writes"]
@@ -71,6 +71,10 @@ that default explicitly, and giving both is refused. These are the only argument
 accepts, spelled exactly; any other argument, such as `--readonly`, `--allow-writes=true`
 or `--Allow-Writes`, stops the server at start-up with a message on stderr and exit code 3.
 
+Every tool takes only the arguments in its schema, spelled exactly and each given once. A call
+with another name, or the same name twice, is refused with `Validation.InvalidValue` and
+nothing runs.
+
 ## Available Tools
 
 ### Authentication & Environment
@@ -85,7 +89,7 @@ or `--Allow-Writes`, stops the server at start-up with a message on stderr and e
 
 | Tool | Description |
 |------|-------------|
-| `ppds_query_sql` | Execute a SQL SELECT query against Dataverse. Supports JOINs, WHERE, ORDER BY, TOP, and aggregate functions. SQL is transpiled to FetchXML via the PPDS.Query engine. |
+| `ppds_query_sql` | Run one read-only SQL SELECT, which Dataverse executes itself. Supports JOINs, subqueries, UNION, GROUP BY, window functions, TOP and OFFSET/FETCH. |
 | `ppds_query_fetch` | Execute a raw FetchXML query against Dataverse. Use for advanced query features not available in SQL. |
 
 ### Data & Schema Exploration

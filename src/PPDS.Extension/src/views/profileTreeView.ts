@@ -150,6 +150,8 @@ export class ProfileTreeDataProvider
     /** Cached env list to avoid re-fetching on every tree expand. Cleared on refresh(). */
     private envCache: Awaited<ReturnType<DaemonClient['envList']>> | null = null;
     private envCacheTime = 0;
+    /** The profile that the cached list belongs to. */
+    private envCacheOwner: string | undefined;
     private static readonly ENV_CACHE_TTL_MS = 30_000; // 30 seconds
     private static readonly RPC_TIMEOUT_MS = 10_000;
 
@@ -165,17 +167,18 @@ export class ProfileTreeDataProvider
         this._onDidChangeTreeData.fire();
     }
 
-    private async getCachedEnvList(): Promise<Awaited<ReturnType<DaemonClient['envList']>>> {
+    private async getCachedEnvList(profileName: string): Promise<Awaited<ReturnType<DaemonClient['envList']>>> {
         const now = Date.now();
-        if (this.envCache && (now - this.envCacheTime) < ProfileTreeDataProvider.ENV_CACHE_TTL_MS) {
+        if (this.envCache && this.envCacheOwner === profileName && (now - this.envCacheTime) < ProfileTreeDataProvider.ENV_CACHE_TTL_MS) {
             return this.envCache;
         }
         const result = await withRpcTimeout(
-            this.daemonClient.envList(),
+            this.daemonClient.envList(undefined, undefined, profileName),
             ProfileTreeDataProvider.RPC_TIMEOUT_MS,
             'envList',
         );
         this.envCache = result;
+        this.envCacheOwner = profileName;
         this.envCacheTime = now;
         return result;
     }
@@ -251,7 +254,7 @@ export class ProfileTreeDataProvider
         // For non-active profiles, we can only show the saved environment.
         if (profile.isActive) {
             try {
-                const result = await this.getCachedEnvList();
+                const result = await this.getCachedEnvList(owner);
                 for (const env of result.environments) {
                     // Only show discovered environments in the tree — configured-only
                     // entries from environments.json may be from other tenants/profiles

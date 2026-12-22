@@ -14,6 +14,8 @@
 
 > [!WARNING]
 > **Data-correctness notice: SQL in PPDS 1.x.** SQL run through PPDS can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. This affects PPDS CLI 1.4.3 and earlier, the VS Code extension 1.6.3 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. There is no fixed 1.x version. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions. [Read the full notice](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1678#issuecomment-7927497135).
+>
+> **Notice: plug-in trace deletion in PPDS.Mcp 1.x.** If you use PPDS.Mcp 1.2.2 or earlier, start it with `--read-only`, or turn off `ppds_plugin_traces_delete` in your MCP client. This tool can delete more plug-in traces than the call asks for, in some cases every trace in the environment. The PPDS CLI and the VS Code extension can also delete too many when they delete by age. Only trace logs are lost. [Read the full notice](website/docs/reference/releases/trace-deletion-1x.md).
 
 ## Choose your starting point
 
@@ -45,7 +47,6 @@ A successful read returns up to one account visible to your identity. In VS Code
 | [PPDS.Migration](https://www.nuget.org/packages/PPDS.Migration/) | Schema-driven data migration |
 | [PPDS.Auth](https://www.nuget.org/packages/PPDS.Auth/) | Authentication profiles and credential management |
 | [PPDS.Plugins](https://www.nuget.org/packages/PPDS.Plugins/) | Declarative plug-in registration attributes |
-| [PPDS.Query](https://www.nuget.org/packages/PPDS.Query/) | Dataverse query APIs |
 
 ## Related projects
 

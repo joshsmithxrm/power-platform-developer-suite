@@ -71,9 +71,16 @@ public sealed class PluginTracesDeleteToolTests
     public async Task ExecuteAsync_OlderThanDaysOutOfRange_IsRefusedWithACode_BeforeTheScopeIsCreated(int days)
     {
         // Arrange
-        var pools = new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict);
+        var scopes = 0;
         var tool = new PluginTracesDeleteTool(new McpToolContext(
-            pools.Object, new ProfileStore(), new Mock<ISecureCredentialStore>().Object, new McpSessionOptions { ReadOnly = false }));
+            new ProfileStore(), new Mock<ISecureCredentialStore>().Object, new McpSessionOptions { ReadOnly = false })
+        {
+            ServiceProviderFactory = (_, _, _, _) =>
+            {
+                scopes++;
+                throw new InvalidOperationException("No service scope may be created.");
+            }
+        });
 
         // Act
         Func<Task> act = () => tool.ExecuteAsync(olderThanDays: days);
@@ -83,7 +90,7 @@ public sealed class PluginTracesDeleteToolTests
         var message = (await act.Should().ThrowAsync<Exception>()).Which.Message;
         message.Should().Contain("Validation.InvalidValue");
         message.Should().Contain("from 1 to 36500");
-        pools.Invocations.Should().BeEmpty();
+        scopes.Should().Be(0);
     }
 
     #endregion
@@ -91,7 +98,6 @@ public sealed class PluginTracesDeleteToolTests
     private static McpToolContext CreateContext()
     {
         return new McpToolContext(
-            new Mock<IMcpConnectionPoolManager>().Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions { ReadOnly = false });

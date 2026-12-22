@@ -1,13 +1,10 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
-using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
-using PPDS.Cli.Services;
 using PPDS.Cli.Services.History;
 using PPDS.Cli.Services.Query;
-using PPDS.Dataverse.Query;
 
 namespace PPDS.Cli.Commands.Query.History;
 
@@ -64,7 +61,6 @@ public static class ExecuteCommand
         CancellationToken cancellationToken)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
-        var remoteProviders = new List<ServiceProvider>();
 
         try
         {
@@ -106,32 +102,6 @@ public static class ExecuteCommand
 
             var sqlQueryService = serviceProvider.GetRequiredService<ISqlQueryService>();
 
-            // Wire cross-environment support: [LABEL].entity resolves via profile labels
-            if (sqlQueryService is SqlQueryService concreteSqlService)
-            {
-                var envConfigStore = serviceProvider.GetRequiredService<EnvironmentConfigStore>();
-                var envConfigs = await envConfigStore.LoadAsync(cancellationToken);
-                var resolver = new ProfileResolutionService(envConfigs.Environments);
-
-                concreteSqlService.RemoteExecutorFactory = label =>
-                {
-                    var config = resolver.ResolveByLabel(label);
-                    if (config?.Url == null) return null;
-
-#pragma warning disable PPDS012 // Planner is synchronous; single CLI invocation
-                    var remoteProvider = ProfileServiceFactory.CreateFromProfileAsync(
-                        profile, config.Url,
-                        globalOptions.Verbose, globalOptions.Debug,
-                        ProfileServiceFactory.DefaultDeviceCodeCallback,
-                        cancellationToken: cancellationToken)
-                        .GetAwaiter().GetResult();
-#pragma warning restore PPDS012
-
-                    remoteProviders.Add(remoteProvider);
-                    return remoteProvider.GetRequiredService<IQueryExecutor>();
-                };
-            }
-
             var request = new SqlQueryRequest
             {
                 Sql = entry.Sql,
@@ -146,14 +116,14 @@ public static class ExecuteCommand
                     writer.WriteSuccess(queryResult.Result);
                     break;
                 case Commands.OutputFormat.Csv:
-                    QueryResultFormatter.WriteCsvOutput(queryResult.Result);
+                    QueryResultFormatter.WriteCsvOutput(queryResult.Result, partRequested: top.HasValue, SqlCommand.RowLimitHint);
                     break;
                 default:
                     QueryResultFormatter.WriteTableOutput(
                         queryResult.Result,
                         globalOptions.Verbose,
                         fetchXml: null,
-                        pagingHint: "More records available (use 'ppds query sql' with --page for continuation)");
+                        pagingHint: SqlCommand.RowLimitHint);
                     break;
             }
 
@@ -164,11 +134,6 @@ public static class ExecuteCommand
             var error = ExceptionMapper.Map(ex, context: "executing query from history", debug: globalOptions.Debug);
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
-        }
-        finally
-        {
-            foreach (var rp in remoteProviders)
-                await rp.DisposeAsync();
         }
     }
 

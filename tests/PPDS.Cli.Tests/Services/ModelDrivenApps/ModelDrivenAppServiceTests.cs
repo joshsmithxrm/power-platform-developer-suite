@@ -14,8 +14,10 @@ using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.ModelDrivenApps;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
 using PPDS.Dataverse.Pooling;
@@ -42,7 +44,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("Principal", "Ventes")]
     [InlineData("area_main", "group_sales")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-35")]
     public async Task LocalizedSitemap_InspectAndMatchPreserveTranslations(string area, string group)
     {
         var h = new Harness();
@@ -194,7 +195,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-33")]
     public async Task Replacement_InvalidInput_DoesNotWrite(string kind)
     {
         var h = SelectionHarness(kind);
@@ -209,7 +209,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-34")]
     public async Task Replacement_AmbiguousName_ListsCandidates(string kind)
     {
         var h = SelectionHarness(kind, duplicateNames: true);
@@ -225,7 +224,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-34")]
     public async Task Replacement_ExplicitId_SelectsCandidate(string kind)
     {
         var h = SelectionHarness(kind, duplicateNames: true);
@@ -268,7 +266,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-33")]
     public async Task Replacement_AddFailure_DoesNotRemove(string kind)
     {
         var h = SelectionHarness(kind);
@@ -358,9 +355,19 @@ public class ModelDrivenAppServiceTests
         /// <summary>The sitemapnameunique passed to CreateAsync when a new sitemap was created, if any.</summary>
         public string? CreatedSitemapName { get; private set; }
 
+        /// <summary>The sitemapname passed to CreateAsync when a new sitemap was created, if any.</summary>
+        public string? CreatedSitemapDisplayName { get; private set; }
+
+        /// <summary>The sitemapname of the sitemap that <see cref="Setup"/> supplies.</summary>
+        public string? ExistingSitemapDisplayName { get; init; }
+
+        /// <summary>The sitemapname written by the last update of the sitemap record, if any.</summary>
+        public string? WrittenSitemapDisplayName { get; private set; }
+
         /// <summary>All organization requests passed to ExecuteAsync (for Add/RemoveAppComponents assertions).</summary>
         public List<OrganizationRequest> ExecutedRequests { get; } = new();
 
+        public IShakedownGuard Shakedown { get; set; } = new InactiveFakeShakedownGuard();
         public string? PublishedVersion { get; set; } = "444";
 
         public ModelDrivenAppService Build()
@@ -378,6 +385,7 @@ public class ModelDrivenAppServiceTests
             };
 
             return new ModelDrivenAppService(
+                Shakedown,
                 Pool.Object,
                 Metadata.Object,
                 new SitemapXmlValidator(new SitemapSchemaResources()),
@@ -489,7 +497,8 @@ public class ModelDrivenAppServiceTests
                                     {
                                         RowVersion = "418",
                                         ["sitemapid"] = SitemapId,
-                                        ["sitemapxml"] = WrittenSitemapXml ?? sitemapXml
+                                        ["sitemapxml"] = WrittenSitemapXml ?? sitemapXml,
+                                        ["sitemapname"] = ExistingSitemapDisplayName
                                     }
                                 })
                             }
@@ -504,6 +513,7 @@ public class ModelDrivenAppServiceTests
                 .Callback<OrganizationRequest, CancellationToken>((request, _) =>
                 {
                     var e = ((UpdateRequest)request).Target;
+                    WrittenSitemapDisplayName = e.GetAttributeValue<string>("sitemapname");
                     if (e.LogicalName == "sitemap" && e.Contains("sitemapxml"))
                     {
                         WrittenSitemapXml = (string)e["sitemapxml"];
@@ -580,6 +590,7 @@ public class ModelDrivenAppServiceTests
                         CreatedSitemapXml = (string)e["sitemapxml"];
                     if (e.LogicalName == "sitemap" && e.Contains("sitemapnameunique"))
                         CreatedSitemapName = (string)e["sitemapnameunique"];
+                    CreatedSitemapDisplayName = e.GetAttributeValue<string>("sitemapname");
                 })
                 .ReturnsAsync(SitemapId);
         }
@@ -1228,6 +1239,33 @@ public class ModelDrivenAppServiceTests
         // The created sitemap must share the app's uniquename so a later run discovers it via Tier 2
         // instead of minting a duplicate (which Dataverse rejects: "App can't have multiple site maps").
         h.CreatedSitemapName.Should().Be(AppUniqueName);
+        // Without a display name, Dataverse refuses to import a solution with the app (GH #2406).
+        h.CreatedSitemapDisplayName.Should().Be(AppName);
+    }
+
+    [Theory]
+    [InlineData("add", null, AppName)]
+    [InlineData("remove", null, AppName)]
+    [InlineData("set", null, AppName)]
+    [InlineData("set", "", AppName)]
+    [InlineData("add", "Maker's name", null)]
+    [InlineData("remove", "Maker's name", null)]
+    [InlineData("set", "Maker's name", null)]
+    public async Task SitemapWrite_NamesOnlyASitemapWithoutAName(string write, string? existing, string? written)
+    {
+        var h = new Harness { ExistingSitemapDisplayName = existing };
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var service = h.Build();
+
+        await (write switch
+        {
+            "add" => service.AddTableAsync(AppName, ["contact"], new AddTableOptions(null, null, null, null, false), null, default),
+            "remove" => service.RemoveTableAsync(AppName, "account", new(null, false), null, default),
+            _ => service.SetSitemapXmlAsync(AppName, SitemapWithAccount, new(null, false), null, default)
+        });
+
+        h.WrittenSitemapXml.Should().NotBeNull();
+        h.WrittenSitemapDisplayName.Should().Be(written);
     }
 
     // ── add-table: maker-created draft sitemap found via uniquename (Tier 2) ────
@@ -1350,6 +1388,7 @@ public class ModelDrivenAppServiceTests
     public void Constructor_ThrowsOnNullPool()
     {
         var act = () => new ModelDrivenAppService(
+            new InactiveFakeShakedownGuard(),
             null!,
             new Mock<ICachedMetadataProvider>().Object,
             new SitemapXmlValidator(new SitemapSchemaResources()),
@@ -1365,6 +1404,7 @@ public class ModelDrivenAppServiceTests
     public void Constructor_ThrowsOnNullMetadata()
     {
         var act = () => new ModelDrivenAppService(
+            new InactiveFakeShakedownGuard(),
             new Mock<IDataverseConnectionPool>().Object,
             null!,
             new SitemapXmlValidator(new SitemapSchemaResources()),
@@ -1380,6 +1420,7 @@ public class ModelDrivenAppServiceTests
     public void Constructor_ThrowsOnNullEnvConfig()
     {
         var act = () => new ModelDrivenAppService(
+            new InactiveFakeShakedownGuard(),
             new Mock<IDataverseConnectionPool>().Object,
             new Mock<ICachedMetadataProvider>().Object,
             new SitemapXmlValidator(new SitemapSchemaResources()),
@@ -1857,12 +1898,14 @@ public class ModelDrivenAppServiceTests
         h.Client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(EnvironmentType.Production, "")]
+    [InlineData(EnvironmentType.Unknown, " This environment has no saved type, so it is treated as Production.")]
     [Trait("Category", "Unit")]
-    public async Task AddTable_ProductionWithoutConfirm_ThrowsWriteBlocked()
+    public async Task AddTable_ProductionWithoutConfirm_ThrowsWriteBlocked(EnvironmentType type, string reason)
     {
         // The gate applies to every write-capable subcommand, not just add-copilot.
-        var h = new Harness { EnvType = EnvironmentType.Production };
+        var h = new Harness { EnvType = type };
         h.Setup(SitemapWithAccount, DefaultEntities);
         var service = h.Build();
 
@@ -1875,6 +1918,26 @@ public class ModelDrivenAppServiceTests
 
         var ex = await act.Should().ThrowAsync<PpdsException>();
         ex.Which.ErrorCode.Should().Be(ModelDrivenAppErrorCodes.WriteBlockedOnProduction);
+        ex.Which.Message.Should().Be(
+            $"Mutating request blocked on Production environment '{TestEnvUrl}'. Add --confirm to proceed.{reason}");
+        h.WrittenSitemapXml.Should().BeNull();
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task AddTable_DuringAShakedown_IsRefusedEvenWithConfirm()
+    {
+        var h = new Harness { Shakedown = new ActiveFakeShakedownGuard() };
+        h.Setup(SitemapWithAccount, DefaultEntities);
+
+        var act = async () => await h.Build().AddTableAsync(
+            AppName,
+            new[] { "contact" },
+            new AddTableOptions(Group: null, Area: null, Title: null, Solution: null, Publish: false, Confirm: true),
+            progress: null,
+            CancellationToken.None);
+
+        (await act.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(ErrorCodes.Safety.ShakedownActive);
         h.WrittenSitemapXml.Should().BeNull();
     }
 

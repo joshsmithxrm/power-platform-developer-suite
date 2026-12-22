@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.PowerPlatform.Dataverse.Client;
+using Microsoft.PowerPlatform.Dataverse.Client.Exceptions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Internal;
@@ -15,6 +18,8 @@ namespace PPDS.Dataverse.Client
     /// </summary>
     public class DataverseClient : IDataverseClient, IDisposable
     {
+        private const string ConsistencyHeader = "Consistency";
+
         private readonly ServiceClient _serviceClient;
         private bool _disposed;
 
@@ -271,6 +276,59 @@ namespace PPDS.Dataverse.Client
             if (!response.IsSuccessStatusCode)
                 return null;
             return await response.Content.ReadAsStringAsync(ct);
+        }
+
+        /// <inheritdoc />
+        public async Task<string> SendWebApiAsync(HttpMethod method, string path, string? body,
+            IReadOnlyDictionary<string, string>? headers, CancellationToken ct)
+        {
+            var customHeaders = headers?.ToDictionary(h => h.Key, h => new List<string> { h.Value }, StringComparer.OrdinalIgnoreCase);
+            // ServiceClient removes this header from a request and sends it only while its own property is on. The property
+            // is on for this request only: the client is used for others afterwards.
+            var strong = customHeaders != null && customHeaders.Remove(ConsistencyHeader, out var consistency)
+                && consistency is ["Strong"];
+            var before = _serviceClient.ForceServerMetadataCacheConsistency;
+            try
+            {
+                if (strong && !before)
+                {
+                    _serviceClient.ForceServerMetadataCacheConsistency = true;
+                    if (!_serviceClient.ForceServerMetadataCacheConsistency)
+                        throw new NotSupportedException("This version of Dataverse does not take a read with strong consistency.");
+                }
+
+                using var response = await _serviceClient.ExecuteWebRequestAsync(
+                    method, path, body ?? string.Empty, customHeaders, "application/json", ct).ConfigureAwait(false);
+                var content = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                return response.IsSuccessStatusCode
+                    ? content
+                    : throw WebApiFailure.ToException(response.StatusCode, content, response.Headers.RetryAfter?.ToString(), null);
+            }
+            catch (HttpOperationException ex)
+            {
+                // ServiceClient throws this for a refusal, with the Dataverse error only in the response body.
+                string? retryAfter = null;
+                if (ex.Response?.Headers != null && ex.Response.Headers.TryGetValue("Retry-After", out var values))
+                    retryAfter = values?.FirstOrDefault();
+                throw WebApiFailure.ToException(ex.Response?.StatusCode, ex.Response?.Content, retryAfter, ex);
+            }
+            catch (Exception ex) when (ex is NullReferenceException || ex.Source == "Newtonsoft.Json")
+            {
+                // ServiceClient reads every refusal as Dataverse's JSON error while it logs it. On anything else, such as
+                // the error page of a gateway, that fails and its own parsing error replaces the refusal and its status.
+                throw new HttpRequestException(
+                    "The Dataverse Web API request failed with an answer that is not from Dataverse, such as the error page of a gateway.", ex);
+            }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                // HttpClient reports its own timeout as a cancellation, although the caller cancelled nothing.
+                throw new TimeoutException("The Dataverse Web API did not answer in time.", ex);
+            }
+            finally
+            {
+                if (strong && !before)
+                    _serviceClient.ForceServerMetadataCacheConsistency = false;
+            }
         }
 
         /// <summary>

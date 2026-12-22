@@ -1,7 +1,7 @@
 # Test gates
 
 **Status:** Implemented
-**Code:** .github/workflows/build.yml, .github/workflows/test.yml, .github/workflows/full-verification.yml, .github/workflows/nightly.yml, .github/workflows/integration-tests.yml
+**Code:** .github/workflows/build.yml, .github/workflows/test.yml, .github/workflows/full-verification.yml, .github/workflows/nightly.yml
 **Surfaces:** CI
 
 ## Pull requests
@@ -13,8 +13,7 @@ run unit tests on .NET 10, plus the single-framework test projects on their own 
 The test filter excludes the Integration category.
 
 Changes to .NET or extension inputs run extension checks. Extension inputs also run end-to-end
-tests on stable VS Code. Python tests run on every change. Changes to `.claude/`, the hook tests or the CLI also run
-the non-differential hook suites. Dependency review must pass on every pull request. The changelog check and
+tests on stable VS Code. Python tests run on every change. Dependency review must pass on every pull request. The changelog check and
 TypeScript CodeQL run separately. See the [operating rules](../docs/MERGE-POLICY.md).
 
 ## Full verification
@@ -27,11 +26,6 @@ Windows collects coverage on `main`.
 It runs nightly on `main` and on pull requests that edit the workflow itself. A failed night opens or updates one issue.
 Every release needs a passing run that was dispatched on a branch or tag at the exact release commit. The publishing
 workflows check this first.
-
-## Live Integration hold
-
-Integration accepts only an input-free manual dispatch. Its tokenless job exits with a refusal.
-It checks out nothing, reads no credentials and runs no live tests.
 
 ## Live proof
 
@@ -49,6 +43,5 @@ Record the commit, operation, expected and actual results, independent check and
 
 Review an outside contributor's code before running it. Never give code that has not been reviewed any credentials.
 Check writes with a separate SDK read-back, and reads against data whose content you know independently.
-For SQL value computation, compare against real SQL Server.
 Keep secrets, environment addresses, private identities and personal paths out of public evidence.
 See the [live test design guide](../docs/runbooks/verification.md#live-test-design).
