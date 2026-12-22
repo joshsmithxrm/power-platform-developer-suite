@@ -1,5 +1,5 @@
 // This file is PPDS-authored (not vendored). It provides the Linux plaintext
-// credential-store fallback (activated via GCM_CREDENTIAL_STORE=plaintext)
+// credential store, which NativeCredentialStore writes to only on request,
 // without depending on upstream's IFileSystem abstraction. The on-disk format
 // matches upstream enough for headless CI: one file per credential under
 // ~/.gcm/store/<service-slug>/<account>.credential, each file containing two
