@@ -1323,7 +1323,7 @@ namespace PPDS.Migration.Import
                 {
                     var teams = new List<(string Field, EntityReference Team)>();
                     var prepared = PrepareRecordForImport(
-                        transformed, deferredSet, fieldMetadata, context, options, effectiveMode, teams);
+                        source, transformed, deferredSet, fieldMetadata, context, options, effectiveMode, teams);
                     // A row refused above is not sent, so its team references are not counted.
                     foreach (var (field, team) in teams)
                         teamsNotImported.Add(preparedRecords.Count, field, team);
@@ -1889,6 +1889,7 @@ namespace PPDS.Migration.Import
         }
 
         private Entity PrepareRecordForImport(
+            Entity source,
             Entity record,
             HashSet<string> deferredFields,
             IReadOnlyDictionary<string, FieldValidity> fieldMetadata,
@@ -1911,10 +1912,11 @@ namespace PPDS.Migration.Import
             foreach (var attr in record.Attributes)
             {
                 // A deferred column can hold both values that wait and values that do not.
-                if (deferredFields.Contains(attr.Key) &&
-                    (attr.Value is not EntityReference candidate ||
-                     context.Lookups!.Defers(record.LogicalName, attr.Key, candidate)))
+                // A null waits for nothing: it is sent, and clears the lookup.
+                if (deferredFields.Contains(attr.Key) && attr.Value is EntityReference candidate &&
+                    context.Lookups!.Defers(record.LogicalName, attr.Key, candidate))
                 {
+                    context.Lookups.HoldBack(source, attr.Key, candidate);
                     continue;
                 }
 

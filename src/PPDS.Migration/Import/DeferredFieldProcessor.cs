@@ -44,7 +44,7 @@ namespace PPDS.Migration.Import
         }
 
         private const string NotWrittenReason =
-            "the referenced record was not written by this import (it is not in the data, a filter or a skipped entity left it out, or its write failed)";
+            "this import tried to write the referenced record and could not confirm it";
 
         /// <inheritdoc />
         public string PhaseName => "Deferred Fields";
@@ -106,12 +106,8 @@ namespace PPDS.Migration.Import
 
                     foreach (var fieldName in fields)
                     {
-                        if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
+                        if (WaitingLookup(context, record, fieldName) is { } er)
                         {
-                            // Not held back: it was part of the record's first write.
-                            if (context.Lookups?.Defers(entityName, fieldName, er) == false)
-                                continue;
-
                             var how = context.Lookups?.HowToSet(entityName, fieldName) ?? DeferredWrite.Update;
                             if (how == DeferredWrite.CreateOnly)
                             {
@@ -264,6 +260,12 @@ namespace PPDS.Migration.Import
             return phase;
         }
 
+        // The value the first write held back, or, when there was no entity phase, the record's own.
+        private static EntityReference? WaitingLookup(ImportContext context, Entity record, string field) =>
+            context.Lookups != null
+                ? context.Lookups.HeldBack(record, field)
+                : record.Contains(field) ? record[field] as EntityReference : null;
+
         // These lookups are listed as warnings, not errors, so a record whose write failed is not counted
         // as failed a second time.
         private static void WarnWriteUnknown(
@@ -271,8 +273,7 @@ namespace PPDS.Migration.Import
         {
             foreach (var fieldName in fields)
             {
-                if (record.Contains(fieldName) && record[fieldName] is EntityReference er &&
-                    context.Lookups?.Defers(entityName, fieldName, er) != false &&
+                if (WaitingLookup(context, record, fieldName) is { } er &&
                     context.Lookups?.HowToSet(entityName, fieldName) is null or DeferredWrite.Update)
                 {
                     context.Warnings.AddWarning(new ImportWarning

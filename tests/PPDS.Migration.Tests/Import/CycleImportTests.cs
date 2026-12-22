@@ -35,6 +35,7 @@ public class CycleImportTests
     private UserMappingCollection? _userMappings;
     private Guid? _currentUserId;
     private bool _stripOwnerFields;
+    private readonly List<IRecordTransformer> _transformers = new();
 
     /// <summary>Columns the target does not accept for an operation.</summary>
     private readonly List<(string Field, ImportMode Mode)> _notWritable = new();
@@ -405,6 +406,7 @@ public class CycleImportTests
             new RelationshipProcessor(target.Fake.Pool.Object),
             prober,
             recordFilters: filters,
+            recordTransformers: _transformers,
             migrationOptions: null,
             pluginStepManager: new Mock<IPluginStepManager>().Object,
             logger: null);
@@ -462,6 +464,17 @@ public class CycleImportTests
     {
         if (!_targetFields.TryGetValue(table, out var fields)) _targetFields[table] = fields = new();
         fields[field] = new FieldValidity(true, true) { IsSystemRequired = true };
+    }
+
+    private sealed class ReplaceLookup(Guid id, string field, EntityReference value) : IRecordTransformer
+    {
+        public bool CanHandle(string entityLogicalName) => entityLogicalName == value.LogicalName;
+
+        public Entity Transform(Entity record, ImportContext context)
+        {
+            if (record.Id == id) record[field] = value;
+            return record;
+        }
     }
 
     private sealed class DropRecordFilter(string table, Guid id) : IRecordFilter
@@ -809,6 +822,54 @@ public class CycleImportTests
         // never accepts is left out, as in a first write.
         result.Warnings.Count(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped && w.Message.Contains(child.Id.ToString()))
             .Should().Be(createAllowed ? 1 : 0);
+    }
+
+    [Theory]
+    [InlineData(ImportMode.Create, false)]
+    [InlineData(ImportMode.Upsert, false)]
+    [InlineData(ImportMode.Update, false)]
+    [InlineData(ImportMode.Upsert, true)]
+    public async Task Import_NullInAColumnThatCanBeHeldBack_IsInTheFirstWrite(ImportMode mode, bool required)
+    {
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("account", ("parentaccountid", "lookup", "account")));
+        if (required) RequireInTarget("account", "parentaccountid");
+        var cleared = Record("account", Guid.NewGuid(), "Cleared");
+        cleared["parentaccountid"] = null;
+        var target = new SimulatedTarget(schema, ("account", cleared.Id));
+        if (mode == ImportMode.Create) target = new SimulatedTarget(schema);
+
+        var result = await RunImportAsync(schema, target, mode, new List<Entity> { cleared });
+
+        result.Success.Should().BeTrue(target.Report(result));
+        var sent = target.Fake.Requests.SelectMany(r => r switch
+        {
+            CreateMultipleRequest c => c.Targets.Entities,
+            UpsertMultipleRequest u => u.Targets.Entities,
+            UpdateMultipleRequest u => u.Targets.Entities,
+            _ => Enumerable.Empty<Entity>()
+        }).Should().ContainSingle(e => e.Id == cleared.Id).Subject;
+        sent.Contains("parentaccountid").Should().BeTrue("a null clears the lookup, so it must be sent");
+        sent["parentaccountid"].Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Import_LookupReplacedByATransformer_IsSetToTheNewValueOnly(bool newValueWaits)
+    {
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("account", ("parentaccountid", "lookup", "account")));
+        var (outside, later) = (Guid.NewGuid(), Record("account", Guid.NewGuid(), "Later"));
+        var (original, replaced) = newValueWaits ? (outside, later.Id) : (later.Id, outside);
+        var child = Record("account", Guid.NewGuid(), "Child", ("parentaccountid", "account", original));
+        _transformers.Add(new ReplaceLookup(child.Id, "parentaccountid", new EntityReference("account", replaced)));
+        var target = new SimulatedTarget(schema, ("account", outside));
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create, new List<Entity> { child, later });
+
+        result.Success.Should().BeTrue(target.Report(result));
+        target.FirstWriteLookups("account", child.Id).ContainsKey("parentaccountid").Should().Be(!newValueWaits);
+        target.DeferredUpdates().Should().BeEquivalentTo(newValueWaits ? new[] { child.Id } : Array.Empty<Guid>());
+        target.FinalLookups()[$"account:{child.Id}.parentaccountid"].Should().Be(replaced);
     }
 
     [Theory]

@@ -180,13 +180,13 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
        - Apply `IRecordTransformer` handlers (remap root BU, remap duplicate rule ETCs, strip state/status for state machine entities)
        - Apply generic state/status stripping for all entities; collect `StateTransitionData` (default `SetStateRequest` path or handler-provided SDK message)
        - Apply date shifting based on schema field `dateMode` and elapsed time since export
-       - Hold a lookup value back only when the record it names is written later in this import. Decide per value, not per column. Send every other value in the first write under the rules in Unresolved lookups. Withhold any row with an unresolved required parent even when optional omission is enabled.
+       - Hold a lookup value back only when the record it names is written later in this import. Decide per value, not per column. Decide from the record as it is after its transformers, and keep the value for Phase 2. Send every other value in the first write under the rules in Unresolved lookups, including a null, which clears the lookup. Withhold any row with an unresolved required parent even when optional omission is enabled.
        - If `ImpersonateOwners=true`, group records by owner and clone client with `CallerAADObjectId` per group
        - Execute via bulk API with probe fallback
        - Track ID mappings (source -> target)
 6. **Phase 2 — Deferred Fields**:
    - For each entity with deferred fields:
-     - Set only the values that were held back, on rows whose first write is confirmed. This is always an update, so a column must be updatable in the target. One that the target accepts only on create stays unset and is listed as a warning. Stripped owner fields and columns the target never accepts are left out, as in the first write.
+     - Set exactly the values that Phase 1 held back, on rows whose first write is confirmed. This is always an update, so a column must be updatable in the target. One that the target accepts only on create stays unset and is listed as a warning. Stripped owner fields and columns the target never accepts are left out, as in the first write.
      - List each update that Dataverse rejects in `ImportResult.Errors`, with the record and the reason.
      - Execute updates (records still in Active/default state — mutable)
 7. **Phase 3 — State Transitions**:

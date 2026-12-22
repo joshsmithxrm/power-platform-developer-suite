@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -19,6 +20,7 @@ internal sealed class LookupSchedule
     private readonly Dictionary<string, HashSet<Guid>> _rows = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _required = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<Guid, int>> _levels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<Entity, Dictionary<string, EntityReference>> _heldBack = new(ReferenceEqualityComparer.Instance);
     private readonly ImportContext _context;
     private readonly Func<EntityReference, EntityReference?> _mapUser;
     private readonly Func<string, bool> _notSent;
@@ -204,6 +206,17 @@ internal sealed class LookupSchedule
     internal bool Defers(string table, string field, EntityReference target) =>
         !IsRequired(table, field) && IsScheduled(target) && !IsMappedUser(target, orDefault: false) &&
         _order.TryGetValue(table, out var own) && _order[target.LogicalName] >= own;
+
+    /// <summary>
+    /// Records a value left out of a record's first write, as it is after the record's transformers have run. The
+    /// deferred phase sets exactly these values, so the two phases cannot disagree.
+    /// </summary>
+    internal void HoldBack(Entity source, string field, EntityReference value) =>
+        _heldBack.GetOrAdd(source, _ => new Dictionary<string, EntityReference>(StringComparer.OrdinalIgnoreCase))[field] = value;
+
+    /// <summary>The value held back for a record of the data, or null.</summary>
+    internal EntityReference? HeldBack(Entity source, string field) =>
+        _heldBack.TryGetValue(source, out var values) && values.TryGetValue(field, out var value) ? value : null;
 
     /// <summary>
     /// What to do with a value that waited. The update that sets it is always an Update, whatever the import's mode.
