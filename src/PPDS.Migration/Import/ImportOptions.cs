@@ -42,7 +42,8 @@ namespace PPDS.Migration.Import
         public bool BypassPowerAutomateFlows { get; set; } = false;
 
         /// <summary>
-        /// Gets or sets whether to continue on individual record failures.
+        /// Gets or sets whether to continue on individual record failures. When false, no further write is sent to any
+        /// table after a row was rejected or left unconfirmed. Requests already sent finish.
         /// Default: true
         /// </summary>
         public bool ContinueOnError { get; set; } = true;

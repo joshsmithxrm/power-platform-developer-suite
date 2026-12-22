@@ -47,7 +47,7 @@ public static class ImportCommand
 
         var continueOnErrorOption = new Option<bool>("--continue-on-error")
         {
-            Description = "Continue import on individual record failures",
+            Description = "Continue import on individual record failures. When off, nothing more is sent to any table after the first failure; requests already sent finish",
             DefaultValueFactory = _ => false
         };
 

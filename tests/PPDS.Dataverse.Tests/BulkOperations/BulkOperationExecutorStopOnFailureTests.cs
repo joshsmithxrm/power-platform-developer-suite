@@ -54,6 +54,25 @@ public class BulkOperationExecutorStopOnFailureTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CallerAsksForAStop_NoFurtherBatchIsSent(bool continueOnError)
+    {
+        var fake = Fake(1);
+        var records = Enumerable.Range(0, 8).Select(i => new Entity(Table, IdFor(i))).ToList();
+
+        var result = await fake.CreateExecutor().UpdateMultipleAsync(Table, records, new BulkOperationOptions
+        {
+            BatchSize = 2, ContinueOnError = continueOnError, StopRequested = () => fake.Requests.Count >= 2
+        });
+
+        fake.Requests.Should().HaveCount(2);
+        (result.SuccessCount, result.FailureCount, result.NotAttemptedCount).Should().Be((4, 0, 4));
+        result.IsSuccess.Should().BeFalse();
+        result.WasCancelled.Should().BeFalse();
+    }
+
+    [Theory]
     [InlineData(Operation.Create)]
     [InlineData(Operation.Update)]
     [InlineData(Operation.Upsert)]
