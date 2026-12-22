@@ -17,7 +17,7 @@ test('the built site includes all audit routes at the published base URL', () =>
 });
 
 test('guide and blog edit links target the product source', () => {
-  const base = 'https://github.com/joshsmithxrm/power-platform-developer-suite/edit/develop/website/';
+  const base = 'https://github.com/joshsmithxrm/power-platform-developer-suite/edit/main/website/';
   assert.ok(html('docs/guides/authentication').includes(base + 'docs/guides/authentication.md'));
   assert.ok(html('blog/welcome').includes(base + 'blog/2026-01-07-welcome.md'));
 });

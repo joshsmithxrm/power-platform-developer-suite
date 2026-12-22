@@ -126,8 +126,8 @@ use a separate, optional billed model run.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how the captured-help layer and
 reference tables are regenerated, how to run the evals, and the release
 process. By participating you agree to the
-[Code of Conduct](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/CODE_OF_CONDUCT.md).
-Use the [security policy](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/SECURITY.md)
+[Code of Conduct](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CODE_OF_CONDUCT.md).
+Use the [security policy](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/SECURITY.md)
 for private reports.
 
 ## Trademarks
