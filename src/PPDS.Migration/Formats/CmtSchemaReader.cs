@@ -157,8 +157,9 @@ namespace PPDS.Migration.Formats
             string? fetchXmlFilter = null;
             if (filterElement != null)
             {
-                fetchXmlFilter = filterElement.HasElements
-                    ? string.Concat(filterElement.Nodes())
+                // <filter type="or"><condition .../></filter> is itself the FetchXML filter; its type must not be lost (#47).
+                fetchXmlFilter = filterElement.HasAttributes || filterElement.Element("condition") != null ? filterElement.ToString()
+                    : filterElement.HasElements ? string.Concat(filterElement.Nodes())
                     : filterElement.Value;
             }
 
