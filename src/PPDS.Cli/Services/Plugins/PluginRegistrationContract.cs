@@ -47,6 +47,7 @@ internal static class PluginRegistrationContract
         foreach (var assembly in config.Assemblies)
         {
             if (assembly?.Types is null) throw InvalidStructure();
+            assembly.ValidateRegistrationFormat();
             ValidateUnknownFields(assembly.ExtensionData, "assembly", validationIntent);
             foreach (var type in assembly.Types)
             {

@@ -401,7 +401,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             catch (AuthenticationException ex)
             {
                 await CleanupStoredCredentialAsync(credentialStore, storedCredentialKey, cancellationToken);
-                throw new PpdsAuthException(ErrorCodes.Auth.InvalidCredentials, $"Authentication failed: {ex.Message}", ex);
+                throw new PpdsAuthException(ex.ErrorCode ?? ErrorCodes.Auth.InvalidCredentials, $"Authentication failed: {ex.Message}", ex);
             }
 
             // Add to collection and set as active
