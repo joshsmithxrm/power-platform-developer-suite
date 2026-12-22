@@ -4,10 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using PPDS.Migration.Constants;
 using PPDS.Migration.Import;
 
 namespace PPDS.Migration.Progress
@@ -58,6 +56,8 @@ namespace PPDS.Migration.Progress
         {
             var errors = result.Errors ?? Array.Empty<MigrationError>();
             var patterns = DetectErrorPatterns(errors);
+            var unconfirmedCount = errors.Count(error => error.IsUnconfirmed);
+            var failedRows = result.StoppedWriteFailureCount ?? (errors.Count - unconfirmedCount);
 
             var report = new ImportErrorReport
             {
@@ -67,9 +67,12 @@ namespace PPDS.Migration.Progress
                 ExecutionContext = executionContext,
                 Summary = new ImportErrorSummary
                 {
-                    TotalRecords = result.RecordsImported + result.RecordsUpdated + errors.Count,
+                    // A sibling may have started a write when another entity stopped the tier.
+                    // Count that attempt without inventing a success or a retryable failure.
+                    TotalRecords = Math.Max(result.EntityResults?.Sum(entity => entity.RecordCount) ?? 0,
+                        result.RecordsImported + result.RecordsUpdated + failedRows + unconfirmedCount),
                     SuccessCount = result.RecordsImported + result.RecordsUpdated,
-                    FailureCount = errors.Count,
+                    FailureCount = failedRows,
                     Duration = result.Duration,
                     ErrorPatterns = patterns
                 }
@@ -99,7 +102,7 @@ namespace PPDS.Migration.Progress
                 {
                     EntityLogicalName = group.Key,
                     TotalRecords = entityResult?.RecordCount ?? group.Count(),
-                    FailureCount = group.Count(),
+                    FailureCount = group.Count(error => !error.IsUnconfirmed),
                     TopErrors = topErrors
                 });
             }
@@ -114,17 +117,23 @@ namespace PPDS.Migration.Progress
                     RecordId = error.RecordId,
                     RecordIndex = error.RecordIndex,
                     ErrorCode = error.ErrorCode,
+                    Operation = error.Operation,
+                    IsUnconfirmed = error.IsUnconfirmed,
                     Message = error.Message,
                     Pattern = !string.IsNullOrEmpty(pattern) ? pattern : null,
                     Timestamp = error.Timestamp,
-                    Diagnostics = error.Diagnostics
+                    Diagnostics = ImportErrorClassifier.ReferenceEvidence(error.Diagnostics)
                 });
             }
 
-            // Build retry manifest
+            // The manifest retries by table and ID, not by input position. An uncertain write
+            // vetoes a retry for that key even if another row for it failed definitively.
             var failedByEntity = errors
                 .Where(e => e.RecordId.HasValue && !string.IsNullOrEmpty(e.EntityLogicalName))
-                .GroupBy(e => e.EntityLogicalName!)
+                .GroupBy(e => (Table: e.EntityLogicalName!.ToUpperInvariant(), Id: e.RecordId!.Value))
+                .Where(group => !group.Any(error => error.IsUnconfirmed))
+                .Select(group => group.First())
+                .GroupBy(e => e.EntityLogicalName!, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(
                     g => g.Key,
                     g => g.Select(e => e.RecordId!.Value).Distinct().ToList());
@@ -165,83 +174,9 @@ namespace PPDS.Migration.Progress
         }
 
         /// <summary>
-        /// The error's pattern: the one the importer assigned to it, otherwise the one its message text
-        /// matches.
+        /// The error's pattern, from the classifier shared with the console and the errors file.
         /// </summary>
-        internal static string ClassifyError(MigrationError error) =>
-            !string.IsNullOrEmpty(error.Pattern) ? error.Pattern! : ClassifyError(error.Message);
-
-        /// <summary>
-        /// Classifies an error message into a pattern category.
-        /// </summary>
-        internal static string ClassifyError(string message)
-        {
-            if (string.IsNullOrEmpty(message))
-                return string.Empty;
-
-            // Pool exhaustion - our own infrastructure error
-            if (message.Contains("pool exhausted", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("PoolExhaustedException", StringComparison.OrdinalIgnoreCase))
-            {
-                return "POOL_EXHAUSTION";
-            }
-
-            // systemuser/team does not exist - common cross-environment issue
-            if (message.Contains(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("Does Not Exist", StringComparison.OrdinalIgnoreCase))
-            {
-                return "MISSING_USER";
-            }
-
-            if (message.Contains(EntityNames.Team, StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("Does Not Exist", StringComparison.OrdinalIgnoreCase))
-            {
-                return "MISSING_TEAM";
-            }
-
-            // Record does not exist (lookup reference)
-            if (Regex.IsMatch(message, @"Entity '\w+' With Id = .+ Does Not Exist", RegexOptions.IgnoreCase))
-            {
-                return "MISSING_REFERENCE";
-            }
-
-            // Self-referential parent doesn't exist
-            if (Regex.IsMatch(message, @"\w+ With Ids? = .+ Do(es)? Not Exist", RegexOptions.IgnoreCase))
-            {
-                return "MISSING_PARENT";
-            }
-
-            // Duplicate record
-            if (message.Contains("duplicate", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("already exists", StringComparison.OrdinalIgnoreCase))
-            {
-                return "DUPLICATE_RECORD";
-            }
-
-            // Permission/security
-            if (message.Contains("permission", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("privilege", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("access denied", StringComparison.OrdinalIgnoreCase))
-            {
-                return "PERMISSION_DENIED";
-            }
-
-            // Required field missing
-            if (message.Contains("required", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("field", StringComparison.OrdinalIgnoreCase))
-            {
-                return "REQUIRED_FIELD";
-            }
-
-            // Bulk operation not supported
-            if (message.Contains("not enabled on the entity", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("Multiple is not supported", StringComparison.OrdinalIgnoreCase))
-            {
-                return "BULK_NOT_SUPPORTED";
-            }
-
-            return string.Empty;
-        }
+        internal static string ClassifyError(MigrationError error) => ImportErrorClassifier.Classify(error);
 
         /// <summary>
         /// Custom TimeSpan converter for JSON serialization.

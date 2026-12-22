@@ -1,5 +1,10 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Client.Extensions.Msal;
@@ -20,8 +25,8 @@ internal static class MsalClientBuilder
     /// re-verification on every <see cref="CreateAndRegisterCacheAsync"/> invocation.
     /// Failures (MsalCachePersistenceException) are still surfaced — we only skip on success.
     /// </summary>
-    private static volatile bool _persistenceVerified;
-    private static readonly object _persistenceLock = new();
+    private static volatile string? _verifiedStore;
+
     /// <summary>
     /// Microsoft's well-known public client ID for first-party apps.
     /// </summary>
@@ -78,60 +83,154 @@ internal static class MsalClientBuilder
     /// </summary>
     /// <param name="client">The MSAL client to register the cache with.</param>
     /// <param name="warnOnFailure">If true, writes a warning to Console.Error on cache failure.</param>
+    /// <param name="forceInteractive">Allow explicit profile creation to continue without a readable cache.</param>
     /// <returns>The cache helper if successful, or null if cache persistence failed.</returns>
     public static async Task<MsalCacheHelper?> CreateAndRegisterCacheAsync(
         IPublicClientApplication client,
-        bool warnOnFailure = true)
+        bool warnOnFailure = true,
+        bool forceInteractive = false)
     {
-        var cacheFilePath = System.IO.Path.Combine(ProfilePaths.DataDirectory, ProfilePaths.TokenCacheFileName);
-
+        var path = ProfilePaths.TokenCacheFile;
         try
         {
             ProfilePaths.EnsureDirectoryExists();
+            var helper = await CreatePlatformCacheHelperAsync(warnOnFailure).ConfigureAwait(false);
+            if (!forceInteractive)
+                CheckSavedCache(helper);
 
-            var cacheFileExists = System.IO.File.Exists(cacheFilePath);
-            var cacheFileSize = cacheFileExists ? new System.IO.FileInfo(cacheFilePath).Length : 0;
-
-            AuthDebugLog.WriteLine($"[MsalCache] Registering cache: path={cacheFilePath}, exists={cacheFileExists}, size={cacheFileSize} bytes");
-
-            var cacheHelper = await CreatePlatformCacheHelperAsync(warnOnFailure).ConfigureAwait(false);
-
-            // Verify persistence works before registering - performs write/read/clear test.
-            // Once-per-process guard: after the first successful verification we skip re-running
-            // the write/read/clear I/O on every invocation (Bug D fix).
-            // Failures (MsalCachePersistenceException) are still thrown — we only skip on success.
-            if (!_persistenceVerified)
-            {
-                lock (_persistenceLock)
-                {
-                    if (!_persistenceVerified)
-                    {
-                        cacheHelper.VerifyPersistence();
-                        _persistenceVerified = true;
-                    }
-                }
-            }
-            AuthDebugLog.WriteLine("[MsalCache] Persistence verification PASSED");
-
-            cacheHelper.RegisterCache(client.UserTokenCache);
-
-            cacheFileExists = System.IO.File.Exists(cacheFilePath);
-            AuthDebugLog.WriteLine($"[MsalCache] Cache registered successfully. File exists: {cacheFileExists}");
-
-            return cacheHelper;
+            helper.RegisterCache(client.UserTokenCache);
+            return helper;
         }
-        catch (MsalCachePersistenceException ex)
+        catch (Exception ex) when (ex is not AuthenticationException && IsStorageFailure(ex))
         {
-            AuthDebugLog.WriteLine($"[MsalCache] Persistence verification FAILED: {ex.Message}");
-            AuthDebugLog.WriteLine($"[MsalCache] Cache file path: {cacheFilePath}");
+            if (!forceInteractive && HasSavedCache(path))
+                throw CacheUnavailable(ex);
 
             if (warnOnFailure)
-            {
-                AuthenticationOutput.WriteLine(
-                    $"Warning: Token cache persistence unavailable ({ex.Message}). You may need to re-authenticate each session.");
-            }
-
+                AuthenticationOutput.WriteLine($"Warning: Token cache persistence unavailable ({ex.Message}). You may need to re-authenticate each session.");
             return null;
+        }
+    }
+
+    private static bool IsStorageFailure(Exception ex) =>
+        ex is MsalCachePersistenceException or IOException or UnauthorizedAccessException or DllNotFoundException
+            or TypeLoadException or BadImageFormatException or CryptographicException
+            or PlatformNotSupportedException || ex.InnerException != null && IsStorageFailure(ex.InnerException);
+
+    private static bool HasSavedCache(string path)
+    {
+        try
+        {
+            // Linux creates an empty owner-only file before the first sign-in.
+            if ((File.GetAttributes(path) & FileAttributes.Directory) != 0)
+                throw new IOException("A directory occupies the token cache path.");
+            return !OperatingSystem.IsLinux() || new FileInfo(path).Length > 0;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        catch (Exception ex) when (IsStorageFailure(ex)) { throw CacheUnavailable(ex); }
+    }
+
+    internal static void CheckSavedCache(MsalCacheHelper? helper)
+    {
+        if (!HasSavedCache(ProfilePaths.TokenCacheFile))
+            return;
+
+        // MSAL can return an empty account list after a failed cache read. Read through
+        // the configured store explicitly so an unreadable cache cannot trigger a prompt.
+        try
+        {
+            var bytes = helper?.LoadUnencryptedTokenCache();
+            if (bytes == null || bytes.Length == 0)
+                throw new InvalidDataException("The saved cache returned no data.");
+            try
+            {
+                using var document = JsonDocument.Parse(bytes);
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("Invalid token cache format.");
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
+        catch (Exception ex) when (IsStorageFailure(ex) || ex is JsonException or InvalidDataException or MsalException)
+        {
+            throw CacheUnavailable(ex);
+        }
+    }
+
+    private static AuthenticationException CacheUnavailable(Exception cause)
+    {
+        var reason = cause.GetBaseException() switch
+        {
+            DllNotFoundException or FileNotFoundException or TypeLoadException or BadImageFormatException => "a cache library or file is missing or could not load",
+            CryptographicException => "the system credential store could not decrypt it",
+            UnauthorizedAccessException => "access was denied",
+            JsonException or InvalidDataException => "the cache contains unreadable data",
+            _ => "cache storage failed: " + cause.GetBaseException().GetType().Name
+        };
+        var exception = new AuthenticationException(
+            $"Cannot read the saved sign-in ({reason}). Check the cache permissions and system credential store, " +
+            "or run 'ppds auth create' in your own terminal to sign in again.", "Auth.TokenCacheUnavailable", cause);
+        exception.Data[PPDS.Internal.InteractiveSignInGuard.NoRetryKey] = exception.ErrorCode;
+        return exception;
+    }
+
+    internal static void VerifyPersistence(string path, Action verify, string store = "file", TimeSpan? lockTimeout = null)
+    {
+        path = Path.GetFullPath(path);
+        if (OperatingSystem.IsWindows()) path = path.ToUpperInvariant();
+        string identity = path + "|" + store;
+        if (_verifiedStore == identity) return;
+
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)));
+        using var mutex = TryAcquireProbeLock(@"Global\PPDS.MsalPersistence." + digest, lockTimeout ?? TimeSpan.FromSeconds(5));
+
+        try
+        {
+            if (_verifiedStore == identity) return;
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    verify();
+                    _verifiedStore = identity;
+                    return;
+                }
+                catch (MsalCachePersistenceException) when (attempt < 5)
+                {
+                    // Older processes do not share the lock. Spread out subsequent probes.
+                    Thread.Sleep(Random.Shared.Next(20, 80 * attempt));
+                }
+            }
+        }
+        finally { mutex?.ReleaseMutex(); }
+    }
+
+    // Only return a handle when this thread owns the mutex. Failing to coordinate
+    // with another process says nothing about the readability of the token cache.
+    private static Mutex? TryAcquireProbeLock(string name, TimeSpan timeout)
+    {
+        Mutex? mutex = null;
+        bool owned = false;
+        try
+        {
+            mutex = new Mutex(false, name);
+            owned = mutex.WaitOne(timeout);
+            return owned ? mutex : null;
+        }
+        catch (AbandonedMutexException)
+        {
+            owned = true;
+            return mutex;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException
+            or NotSupportedException or ArgumentException or System.Security.SecurityException)
+        {
+            AuthDebugLog.WriteLine($"[MsalCache] Probe lock unavailable ({ex.GetType().Name}); verifying without it.");
+            return null;
+        }
+        finally
+        {
+            if (!owned) mutex?.Dispose();
         }
     }
 
@@ -161,11 +260,11 @@ internal static class MsalClientBuilder
                     .Build();
 
                 var helper = await MsalCacheHelper.CreateAsync(keyringProps).ConfigureAwait(false);
-                helper.VerifyPersistence();
+                VerifyPersistence(ProfilePaths.TokenCacheFile, helper.VerifyPersistence, "keyring");
                 AuthDebugLog.WriteLine("[MsalCache] Using Linux keyring (libsecret) for token cache.");
                 return helper;
             }
-            catch (MsalCachePersistenceException ex)
+            catch (Exception ex) when (ex is MsalCachePersistenceException or DllNotFoundException)
             {
                 AuthDebugLog.WriteLine($"[MsalCache] Linux keyring unavailable ({ex.Message}); falling back to unprotected file.");
                 if (warnOnFailure)
@@ -195,6 +294,7 @@ internal static class MsalClientBuilder
                 // touched the file during initialization. No-op if mode is
                 // already 0600.
                 ClampLinuxFallbackFileMode(ProfilePaths.TokenCacheFile);
+                VerifyPersistence(ProfilePaths.TokenCacheFile, fallbackHelper.VerifyPersistence);
                 return fallbackHelper;
             }
         }
@@ -206,7 +306,9 @@ internal static class MsalClientBuilder
                 ProfilePaths.TokenCacheFileName,
                 ProfilePaths.DataDirectory)
             .Build();
-        return await MsalCacheHelper.CreateAsync(defaultProps).ConfigureAwait(false);
+        var defaultHelper = await MsalCacheHelper.CreateAsync(defaultProps).ConfigureAwait(false);
+        VerifyPersistence(ProfilePaths.TokenCacheFile, defaultHelper.VerifyPersistence);
+        return defaultHelper;
     }
 
     /// <summary>

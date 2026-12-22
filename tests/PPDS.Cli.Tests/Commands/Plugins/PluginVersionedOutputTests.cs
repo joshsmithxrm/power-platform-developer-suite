@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Commands.Plugins;
@@ -13,6 +14,45 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 
 public class PluginVersionedOutputTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ToolsPluginList_CleanAndDeployCleanRefuseBeforeConnection(bool deploy)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var assembly = new { name = "Orders", path = typeof(DeployCommand).Assembly.Location, plugins = new[] { new { typeName = "Orders.Update" } } };
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new { assemblies = new[] { assembly } }));
+            var service = new Mock<IPluginRegistrationService>();
+            var connections = 0;
+            Task<ServiceProvider> Connect(CancellationToken token)
+            {
+                connections++;
+                return Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider());
+            }
+
+            using var output = new StringWriter();
+            var writer = new JsonOutputWriter(output);
+            var options = new GlobalOptionValues { OutputFormat = OutputFormat.Json };
+            var file = new FileInfo(path);
+            var exit = deploy
+                ? await DeployCommand.ExecuteAsync(file, null, null, null, clean: true, dryRun: false,
+                    options, CancellationToken.None, Connect, outputWriter: writer)
+                : await CleanCommand.ExecuteAsync(file, null, null, dryRun: false,
+                    options, CancellationToken.None, Connect, outputWriter: writer);
+
+            Assert.Equal(0, connections);
+            Assert.Empty(service.Invocations);
+            Assert.Equal(ExitCodes.InvalidArguments, exit);
+            using var result = JsonDocument.Parse(output.ToString());
+            var error = result.RootElement.GetProperty("error");
+            Assert.Equal(ErrorCodes.Validation.InvalidValue, error.GetProperty("code").GetString());
+            Assert.Contains("--force", error.GetProperty("message").GetString());
+        }
+        finally { File.Delete(path); }
+    }
+
     [Theory]
     [InlineData("root")]
     [InlineData("assembly")]

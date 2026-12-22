@@ -200,8 +200,8 @@ def test_safety_defaults_and_hook_registrations_are_pinned():
 # `git merge` is absent from the ask
 # list by the maintainer's decision of 2026-11-20; `git reset`, `git apply`,
 # `git am` and `gh pr merge` were removed on main by #1861 and #1862.
-# `gh issue close` was removed after that: a closed issue can be reopened,
-# and closing a pull request (`gh pr close`) still asks.
+# `gh issue close` and then `gh pr close` were removed after that: a closed
+# issue or pull request can be reopened.
 EXPECTED_DENY_COMMANDS = [
     "git push --force",
     "git push -f",
@@ -228,7 +228,6 @@ EXPECTED_ASK_COMMANDS = [
     "git rebase --exec",
     "git tag -d",
     "git tag -fa",
-    "gh pr close",
     "gh release create",
     "gh repo create",
     "gh repo delete",
@@ -254,7 +253,7 @@ def test_git_merge_is_not_pinned_as_an_ask_rule():
     ("allow", "add", "PowerShell(git status:*)"),
     ("allow", "add", "WebSearch"),
     ("deny", "remove-both", "git push --force"),
-    ("ask", "remove-both", "gh pr close"),
+    ("ask", "remove-both", "gh release create"),
 ])
 def test_the_pins_catch_a_change(change):
     """Each kind of change makes a pinned comparison fail."""
