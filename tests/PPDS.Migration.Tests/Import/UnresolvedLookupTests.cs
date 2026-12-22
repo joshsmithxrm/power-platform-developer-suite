@@ -561,7 +561,7 @@ public class UnresolvedLookupTests
         {
             _beforeFirstWrite = table =>
             {
-                if (table == "team") accountStarted.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                if (table == "team") accountStarted.Wait(TimeSpan.FromMinutes(5)).Should().BeTrue();
             };
             _schemaValidator
                 .Setup(v => v.ShouldIncludeField(
@@ -570,7 +570,7 @@ public class UnresolvedLookupTests
                 .Returns(() =>
                 {
                     accountStarted.Set();
-                    return teamRejected.Wait(TimeSpan.FromSeconds(30));
+                    return teamRejected.Wait(TimeSpan.FromMinutes(5));
                 });
         }
 

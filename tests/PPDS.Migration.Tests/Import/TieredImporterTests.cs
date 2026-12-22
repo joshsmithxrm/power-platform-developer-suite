@@ -48,9 +48,12 @@ public class TieredImporterTests
         });
         Assert.False(result.Success);
         Assert.Single(result.Warnings, warning => warning.Code == "REPORT_INCOMPLETE");
-        Assert.Equal(finished, result.EntityResults.Count);
+        Assert.Equal(finished, result.EntityResults.Count(table => table.SuccessCount == 1));
         Assert.Equal(finished, result.RecordsImported);
         Assert.Equal(finished, result.TiersProcessed);
+        // The tables that were not reached are counted too.
+        Assert.Equal(3, result.EntityResults.Count);
+        Assert.Equal(3 - finished, result.RecordsNotAttempted);
     }
 
     [Theory]

@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.ServiceModel;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -27,10 +30,17 @@ namespace PPDS.Migration.Tests.Import;
 /// against a stand-in for Dataverse that records every request.
 /// </summary>
 [Trait("Category", "Unit")]
+[Collection("Migration console output")]
 public sealed class StopOnErrorTests
 {
+    private const string LaterStepsSkipped = "The import stopped before any deferred lookup, file upload, state or status change, " +
+        "duplicate rule publication or many-to-many association was applied to the 2 record(s) written. " +
+        "These tables were not written: contact. Correct the error, then import all of the data again";
+
     private readonly FakeBulkDataverse _fake = new();
     private readonly Mock<IProgressReporter> _progress = new();
+    private IProgressReporter? _reporter; // instead of the mock
+    private ImportMode _mode = ImportMode.Upsert;
 
     [Theory]
     [InlineData(false)]
@@ -181,6 +191,95 @@ public sealed class StopOnErrorTests
             .Which.Message.Should().EndWith("not written: contact, lead.");
     }
 
+    [Theory]
+    [InlineData(false, ImportMode.Upsert)]
+    [InlineData(true, ImportMode.Upsert)]
+    [InlineData(false, ImportMode.Create)]
+    public async Task RejectedRowInATableWrittenRowByRow_SaysThatWrittenRowsGotNoLaterSteps(bool json, ImportMode mode)
+    {
+        _mode = mode;
+        _fake.BeforeAnswer = (request, _) => request switch
+        {
+            UpsertMultipleRequest { Targets.EntityName: "queue" } => throw Fault("UpsertMultiple is not enabled on the entity queue"),
+            CreateMultipleRequest { Targets.EntityName: "queue" } => throw Fault("CreateMultiple is not enabled on the entity queue"),
+            UpsertRequest or CreateRequest => throw Fault("Simulated record failure"),
+            _ => Task.CompletedTask
+        };
+
+        var (result, text) = await ImportWithOutputAsync(json, continueOnError: false);
+
+        var expected = LaterStepsSkipped + (mode == ImportMode.Create ? " in Upsert mode." : ".");
+        text.Should().Contain(expected).And.Contain("Simulated record failure");
+        text.IndexOf(expected, StringComparison.Ordinal).Should().BeLessThan(
+            text.LastIndexOf("Simulated record failure", StringComparison.Ordinal), "the failure is the last thing reported");
+        _fake.Requests.OfType<UpdateMultipleRequest>().Should().BeEmpty();
+        result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped).Which.Message.Should().Be(expected);
+        result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.TablesNotStarted);
+        result.Errors.Should().ContainSingle();
+        result.Success.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task LostConnectionAfterRowsWereWritten_SaysThatTheyGotNoLaterSteps(bool json, bool continueOnError)
+    {
+        var accountsSent = 0;
+        _fake.BeforeAnswer = (request, _) =>
+        {
+            if (request is UpsertMultipleRequest { Targets: { EntityName: "account" } rows } &&
+                Interlocked.Add(ref accountsSent, rows.Entities.Count) == 2)
+            {
+                _fake.OnClientRelease = _ =>
+                {
+                    _fake.Pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                        .ThrowsAsync(new HttpRequestException("Cannot connect"));
+                    return ValueTask.CompletedTask;
+                };
+            }
+            return Task.CompletedTask;
+        };
+
+        var (result, text) = await ImportWithOutputAsync(json, continueOnError);
+
+        text.Should().Contain(LaterStepsSkipped + ".").And.Contain("Cannot connect");
+        result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped);
+        Table(result, "contact").NotAttemptedCount.Should().Be(1);
+    }
+
+    // Two accounts, the second waiting for the first, then a queue, then a contact, through a real reporter.
+    private async Task<(ImportResult Result, string Text)> ImportWithOutputAsync(bool json, bool continueOnError)
+    {
+        var accounts = Rows("account", "a1", "a2");
+        accounts[1]["parentaccountid"] = new EntityReference("account", accounts[0].Id);
+        var output = new StringWriter();
+        var stderr = Console.Error;
+        try
+        {
+            Console.SetError(output);
+            _reporter = json ? new JsonProgressReporter(output) : new ConsoleProgressReporter();
+            var result = await ImportAsync(continueOnError, [["account"], ["queue"], ["contact"]],
+                accounts, Rows("queue", "q1"), Rows("contact", "c1"));
+            var text = output.ToString();
+            if (json)
+            {
+                text = string.Join('\n', text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(line => JsonDocument.Parse(line).RootElement)
+                    .Where(line => line.TryGetProperty("message", out _))
+                    .Select(line => line.GetProperty("message").GetString()));
+            }
+            return (result, text);
+        }
+        finally
+        {
+            Console.SetError(stderr);
+        }
+    }
+
+    private static FaultException<OrganizationServiceFault> Fault(string message) =>
+        new(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217), Message = message }, new FaultReason(message));
+
     private List<string> WrittenTables() =>
         _fake.Requests.OfType<UpsertMultipleRequest>().Select(r => r.Targets.EntityName).Distinct().ToList();
 
@@ -238,6 +337,6 @@ public sealed class StopOnErrorTests
             recordFilters: filters, pluginStepManager: Mock.Of<IPluginStepManager>());
 
         return await importer.ImportAsync(data, plan,
-            new ImportOptions { Mode = ImportMode.Upsert, ContinueOnError = continueOnError, MaxParallelEntities = 1 }, _progress.Object);
+            new ImportOptions { Mode = _mode, ContinueOnError = continueOnError, MaxParallelEntities = 1 }, _reporter ?? _progress.Object);
     }
 }

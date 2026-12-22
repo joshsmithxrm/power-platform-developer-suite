@@ -44,7 +44,10 @@ namespace PPDS.Migration.Progress
     /// </summary>
     public static class ImportWarningCodes
     {
-        /// <summary>Later writes withheld for unconfirmed rows.</summary>
+        /// <summary>
+        /// Later writes withheld: for the unconfirmed rows of one table, or, without a table name, for every written row
+        /// because the import failed while it was still writing tables.
+        /// </summary>
         public const string LaterPhasesSkipped = "LATER_PHASES_SKIPPED";
 
         /// <summary>
