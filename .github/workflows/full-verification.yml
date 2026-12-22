@@ -3,13 +3,10 @@ name: Full verification
 on:
   workflow_dispatch:
   pull_request:
-    branches: [develop]
+    branches: [main]
     paths: ['.github/workflows/full-verification.yml']
   workflow_call:
     inputs:
-      ref:
-        type: string
-        default: ''
       report_failure:
         type: boolean
         default: false
@@ -24,23 +21,7 @@ concurrency:
 permissions: {}
 
 jobs:
-  resolve:
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      sha: ${{ steps.commit.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-      - id: commit
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
   dotnet:
-    needs: resolve
     permissions:
       contents: read
     name: .NET tests (${{ matrix.os }})
@@ -54,7 +35,7 @@ jobs:
     steps:
     - uses: actions/checkout@v6
       with:
-        ref: ${{ needs.resolve.outputs.sha }}
+        ref: ${{ github.sha }}
         persist-credentials: false
         fetch-depth: 0  # Required for MinVer to read git history
 
@@ -88,16 +69,16 @@ jobs:
       run: dotnet list package --vulnerable --include-transitive
 
     - name: Test
-      if: ${{ !(runner.os == 'Windows' && (inputs.ref || github.base_ref || github.ref_name) == 'main') }}
+      if: ${{ !(runner.os == 'Windows' && github.ref_name == 'main') }}
       run: dotnet test --configuration Release --no-build --verbosity normal --filter "Category!=Integration"
 
     - name: Test with coverage
-      if: runner.os == 'Windows' && (inputs.ref || github.base_ref || github.ref_name) == 'main'
+      if: runner.os == 'Windows' && github.ref_name == 'main'
       run: |
         dotnet test --configuration Release --no-build --verbosity normal --filter "Category!=Integration" --collect:"XPlat Code Coverage" --results-directory ./coverage
 
     - name: Upload coverage to Codecov
-      if: runner.os == 'Windows' && (inputs.ref || github.base_ref || github.ref_name) == 'main'
+      if: runner.os == 'Windows' && github.ref_name == 'main'
       uses: codecov/codecov-action@v7
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
@@ -107,7 +88,6 @@ jobs:
         verbose: true
 
   single-file-extraction:
-    needs: resolve
     permissions:
       contents: read
     name: Single-file extraction (${{ matrix.rid }})
@@ -125,7 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-dotnet@v6
@@ -155,13 +135,13 @@ jobs:
       - name: Verify actual native runtime and daemon without profiles
         run: >-
           python scripts/ci/verify_native_distribution.py native
-          --binary ./publish/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ needs.resolve.outputs.sha }}
+          --binary ./publish/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ github.sha }}
           --evidence ${{ runner.temp }}/ppds-native-${{ matrix.rid }}
       - name: Verify actual Linux payload on UBI8 glibc2.28
         if: matrix.rid == 'linux-x64'
         run: >-
           python scripts/ci/verify_native_distribution.py glibc
-          --binary ./publish/ppds --rid linux-x64 --source ${{ needs.resolve.outputs.sha }}
+          --binary ./publish/ppds --rid linux-x64 --source ${{ github.sha }}
           --evidence ${{ runner.temp }}/ppds-glibc
       - name: Retain native candidate provenance
         if: always()
@@ -182,7 +162,6 @@ jobs:
           -p:VSTestTreatNoTestsAsError=true --logger "console;verbosity=normal"
 
   vsix-artifacts:
-    needs: resolve
     name: Candidate VSIX (${{ matrix.target }})
     permissions:
       contents: read
@@ -199,7 +178,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-dotnet@v6
@@ -233,7 +212,7 @@ jobs:
       - name: Record compiled candidate identity
         run: >-
           python scripts/ci/verify_native_distribution.py manifest
-          --binary src/PPDS.Extension/bin/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ needs.resolve.outputs.sha }}
+          --binary src/PPDS.Extension/bin/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ github.sha }}
           --evidence ${{ runner.temp }}/ppds-vsix-build-${{ matrix.rid }}
       - name: Package candidate archive without publishing
         working-directory: src/PPDS.Extension
@@ -243,7 +222,7 @@ jobs:
       - name: Verify and execute actual archived native payload
         run: >-
           python scripts/ci/verify_native_distribution.py vsix
-          --binary src/PPDS.Extension/bin/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ needs.resolve.outputs.sha }}
+          --binary src/PPDS.Extension/bin/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ github.sha }}
           --target ${{ matrix.target }} --vsix src/PPDS.Extension/ppds-validation-${{ matrix.target }}.vsix
           --evidence ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}
       - name: Retain candidate archive and provenance
@@ -270,7 +249,6 @@ jobs:
           retention-days: 7
 
   python:
-    needs: resolve
     permissions:
       contents: read
     timeout-minutes: 60
@@ -284,7 +262,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
@@ -296,7 +274,6 @@ jobs:
       - run: python -m pytest ${{ matrix.suite }} -q
 
   windows-tool-tests:
-    needs: resolve
     permissions:
       contents: read
     name: windows-tool-tests
@@ -308,7 +285,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Setup .NET
@@ -329,7 +306,6 @@ jobs:
         run: python -m pytest tests/ci/test_inspect_release_assemblies.py "tests/ci/test_hosted_signing_compatibility.py::test_pwsh_needs_pathext_to_launch_a_native_tool_under_the_driver_environment" "tests/ci/test_plugin_signing.py::test_signer_process_preserves_common_data_without_inheriting_secrets" -q
 
   extension-node22:
-    needs: resolve
     permissions:
       contents: read
     timeout-minutes: 30
@@ -337,7 +313,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Setup compatibility runtime
         uses: actions/setup-node@v7
@@ -354,7 +330,6 @@ jobs:
         run: npm test
 
   extension-e2e:
-    needs: resolve
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -367,7 +342,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -415,7 +390,6 @@ jobs:
           retention-days: 7
 
   csharp:
-    needs: resolve
     name: Analyze C#
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -429,7 +403,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Initialize CodeQL
@@ -452,11 +426,9 @@ jobs:
         uses: github/codeql-action/analyze@v4
         with:
           category: "/language:csharp"
-          ref: ${{ inputs.ref && format('refs/heads/{0}', inputs.ref) || '' }}
-          sha: ${{ inputs.ref && needs.resolve.outputs.sha || '' }}
 
   report:
-    needs: [resolve, dotnet, single-file-extraction, vsix-artifacts, python, windows-tool-tests, extension-node22, extension-e2e, csharp]
+    needs: [dotnet, single-file-extraction, vsix-artifacts, python, windows-tool-tests, extension-node22, extension-e2e, csharp]
     if: always() && inputs.report_failure && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     permissions:
       issues: write
@@ -471,7 +443,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           LINK: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          title='Nightly verification failed on develop'
+          title='Nightly verification failed'
           failed=$(jq -r 'to_entries | map(select(.value.result != "success") | .key) | join(", ")' <<< "$RESULTS")
           body="Failed jobs: $failed. Run: $LINK"
           issue=$(gh issue list --state open --search "$title in:title" --json number,title | jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty')

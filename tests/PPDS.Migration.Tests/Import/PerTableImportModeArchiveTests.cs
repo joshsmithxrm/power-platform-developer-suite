@@ -54,7 +54,13 @@ public sealed class PerTableImportModeArchiveTests : IDisposable
         writes.Should().OnlyContain(r => Targets(r).All(t => t == "plaintable"),
             "a table marked skip in the schema file must not be written");
         fake.Requests.Select(FakeBulkDataverse.Describe).Should().NotContain(d => d.Contains("skiptable"));
-        result.EntityResults.Should().NotContain(e => e.EntityLogicalName == "skiptable");
+        var skipped = result.EntityResults.Should().ContainSingle(e => e.EntityLogicalName == "skiptable").Which;
+        skipped.TableSkipped.Should().BeTrue();
+        skipped.SkippedCount.Should().Be(3);
+        skipped.RecordCount.Should().Be(0);
+        skipped.SuccessCount.Should().Be(0);
+        skipped.FailureCount.Should().Be(0);
+        result.RecordsImported.Should().Be(2);
     }
 
     [Fact]
@@ -219,6 +225,48 @@ public sealed class PerTableImportModeArchiveTests : IDisposable
     };
 
     /// <summary>The real importer: real archive reader, plan builder, bulk executor and prober over the fake.</summary>
+    [Theory]
+    [InlineData("xml")]
+    [InlineData("impersonate")]
+    [InlineData("default")]
+    [InlineData("current")]
+    [InlineData("optional")]
+    public async Task ArchiveUserLookup_SendsMappedReviewer(string scenario)
+    {
+        var schema = Schema(("account", null));
+        const string field = "new_reviewerid";
+        schema.Entities[0].Fields = schema.Entities[0].Fields.Append(new FieldSchema
+        {
+            LogicalName = field, Type = "lookup", LookupEntity = "systemuser"
+        }).ToArray();
+        var source = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        var row = Rows("account", 1).Single();
+        row[field] = new EntityReference("systemuser", source);
+        var archive = await ExportAsync(schema, new[] { row });
+        var file = Path.Combine(_dir, "user-mapping.xml");
+        File.WriteAllText(file, $"<usermappings><mapping sourceId='{source}' targetId='{target}'/></usermappings>");
+        var options = new ImportOptions
+        {
+            ContinueOnError = true,
+            ImpersonateOwners = scenario == "impersonate",
+            SkipUnresolvedLookups = scenario == "optional",
+            CurrentUserId = target,
+            UserMappings = scenario switch
+            {
+                "default" => new UserMappingCollection { DefaultUserId = target },
+                "current" => new UserMappingCollection { UseCurrentUserAsDefault = true },
+                _ => await new UserMappingReader().ReadAsync(file)
+            }
+        };
+        var fake = new FakeBulkDataverse();
+        var result = await CreateImporter(fake).ImportAsync(archive, options);
+        Assert.True(result.Success);
+        var submitted = Assert.Single(Assert.Single(fake.Requests.OfType<UpsertMultipleRequest>()).Targets.Entities);
+        Assert.Equal(row.Id, submitted.Id);
+        Assert.Equal(target, submitted.GetAttributeValue<EntityReference>(field).Id);
+    }
+
     private static TieredImporter CreateImporter(FakeBulkDataverse fake)
     {
         var executor = fake.CreateExecutor();

@@ -854,6 +854,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 SdkMessageProcessingStep.Fields.SupportedDeployment,
                 SdkMessageProcessingStep.Fields.ImpersonatingUserId,
                 SdkMessageProcessingStep.Fields.AsyncAutoDelete,
+                SdkMessageProcessingStep.Fields.CanBeBypassed,
+                SdkMessageProcessingStep.Fields.CanUseReadOnlyConnection,
+                SdkMessageProcessingStep.Fields.SdkMessageProcessingStepSecureConfigId,
                 SdkMessageProcessingStep.Fields.EventHandler,
                 SdkMessageProcessingStep.Fields.IsHidden,
                 SdkMessageProcessingStep.Fields.IsManaged,
@@ -925,6 +928,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             ImpersonatingUserId = impersonatingUserRef?.Id,
             ImpersonatingUserName = impersonatingUserName,
             AsyncAutoDelete = entity.GetAttributeValue<bool?>(SdkMessageProcessingStep.Fields.AsyncAutoDelete) ?? false,
+            CanBeBypassed = entity.GetAttributeValue<bool?>(SdkMessageProcessingStep.Fields.CanBeBypassed),
+            CanUseReadOnlyConnection = entity.GetAttributeValue<bool?>(SdkMessageProcessingStep.Fields.CanUseReadOnlyConnection),
+            HasSecureConfiguration = entity.GetAttributeValue<EntityReference>(SdkMessageProcessingStep.Fields.SdkMessageProcessingStepSecureConfigId) is not null,
             PluginTypeId = entity.GetAttributeValue<EntityReference>(SdkMessageProcessingStep.Fields.EventHandler)?.Id,
             PluginTypeName = entity.GetAttributeValue<AliasedValue>($"plugintype.{PluginType.Fields.TypeName}")?.Value?.ToString(),
             IsHidden = entity.GetAttributeValue<BooleanManagedProperty>(SdkMessageProcessingStep.Fields.IsHidden)?.Value ?? false,
@@ -961,6 +967,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 SdkMessageProcessingStepImage.Fields.ImageType,
                 SdkMessageProcessingStepImage.Fields.Attributes1,
                 SdkMessageProcessingStepImage.Fields.MessagePropertyName,
+                SdkMessageProcessingStepImage.Fields.Description,
                 SdkMessageProcessingStepImage.Fields.SdkMessageProcessingStepId,
                 SdkMessageProcessingStepImage.Fields.IsManaged,
                 SdkMessageProcessingStepImage.Fields.IsCustomizable,
@@ -1002,6 +1009,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             ImageType = MapImageTypeFromValue(entity.GetAttributeValue<OptionSetValue>(SdkMessageProcessingStepImage.Fields.ImageType)?.Value ?? 0),
             Attributes = entity.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Attributes1),
             MessagePropertyName = entity.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.MessagePropertyName),
+            Description = entity.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Description),
             StepId = entity.GetAttributeValue<EntityReference>(SdkMessageProcessingStepImage.Fields.SdkMessageProcessingStepId)?.Id,
             StepName = entity.GetAttributeValue<AliasedValue>($"step.{SdkMessageProcessingStep.Fields.Name}")?.Value?.ToString(),
             UnavailableProperties = new[]
@@ -1210,19 +1218,13 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         // Refuses a name shared by several assemblies (Validation.InvalidValue) before any write.
         var existing = await GetAssemblyByNameAsync(name, cancellationToken);
 
-        var entity = new PluginAssembly
-        {
-            Name = name,
-            Content = Convert.ToBase64String(content),
-            IsolationMode = pluginassembly_isolationmode.Sandbox,
-            SourceType = pluginassembly_sourcetype.Database
-        };
-
         if (existing != null)
         {
-            entity.Id = existing.Id;
+            EnsureFileIsAssembly(content, name);
+            // Only the new build is written: the registered name, isolation mode and source type stay as they are.
+            var update = new PluginAssembly { Id = existing.Id, Content = Convert.ToBase64String(content) };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-            await UpdateAsync(entity, client, cancellationToken);
+            await SendUploadAsync("assembly", async () => { await UpdateAsync(update, client, cancellationToken); return existing.Id; });
 
             // Add to solution even on update (handles case where component exists but isn't in solution)
             if (!string.IsNullOrEmpty(solutionName))
@@ -1234,8 +1236,18 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         }
         else
         {
+            var entity = new PluginAssembly
+            {
+                Name = name,
+                Content = Convert.ToBase64String(content),
+                IsolationMode = pluginassembly_isolationmode.Sandbox,
+                SourceType = pluginassembly_sourcetype.Database
+            };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-            return await CreateWithSolutionAsync(entity, solutionName, client, cancellationToken);
+            var id = await SendUploadAsync("assembly", () => CreateAsync(entity, client, cancellationToken));
+            if (!string.IsNullOrEmpty(solutionName))
+                await AddToSolutionAsync(id, ComponentTypePluginAssembly, solutionName, cancellationToken);
+            return id;
         }
     }
 
@@ -1265,11 +1277,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             throw new PpdsException(ErrorCodes.Operation.NotSupported,
                 $"Assembly '{existing.Name}' belongs to a plugin package and cannot be updated on its own. Update the package instead.");
 
-        var fileAssemblyName = ReadAssemblyName(content);
-        if (!string.Equals(fileAssemblyName, existing.Name, StringComparison.OrdinalIgnoreCase))
-            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
-                $"The file is assembly '{fileAssemblyName}', but the selected record is assembly '{existing.Name}'. " +
-                "Choose the file built from the selected assembly.");
+        EnsureFileIsAssembly(content, existing.Name);
 
         // Only the binary is sent: the record keeps its own name, isolation mode and source type.
         var entity = new PluginAssembly
@@ -1280,7 +1288,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
         {
-            await UpdateAsync(entity, client, cancellationToken);
+            await SendUploadAsync("assembly", async () => { await UpdateAsync(entity, client, cancellationToken); return existing.Id; });
         }
 
         if (!string.IsNullOrEmpty(solutionName))
@@ -1290,6 +1298,44 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         return existing.Id;
     }
+
+    /// <summary>
+    /// Refuses a file that is not the named assembly (GH #2286).
+    /// </summary>
+    /// <remarks>
+    /// Dataverse refuses to replace an assembly with another one. It creates a new assembly under the name in
+    /// the file, not the name sent, so deploy checks a new assembly too: it would not find it again by its name.
+    /// </remarks>
+    internal static void EnsureFileIsAssembly(byte[] content, string expectedName)
+    {
+        var fileAssemblyName = ReadAssemblyName(content);
+        if (!string.Equals(fileAssemblyName, expectedName, StringComparison.OrdinalIgnoreCase))
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"The file is assembly '{fileAssemblyName}', not assembly '{expectedName}'. Nothing was uploaded. " +
+                $"Choose the file built as '{expectedName}'.");
+    }
+
+    /// <summary>
+    /// Sends an upload and reports a refusal by Dataverse with its reason (GH #2162). Throttling and every other
+    /// failure keep their own type, so they are still reported as what they are.
+    /// </summary>
+    private static async Task<Guid> SendUploadAsync(string what, Func<Task<Guid>> send)
+    {
+        try
+        {
+            return await send();
+        }
+        catch (FaultException<OrganizationServiceFault> ex)
+            when (!ServiceProtectionException.IsServiceProtectionError(ex.Detail?.ErrorCode ?? 0))
+        {
+            var reason = GuidPattern().Replace(ex.Detail?.Message ?? ex.Message, "<id>");
+            throw new PpdsException(ErrorCodes.Plugin.UploadRefused, $"Dataverse refused the {what}: {reason}", ex);
+        }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")]
+    private static partial System.Text.RegularExpressions.Regex GuidPattern();
 
     /// <summary>
     /// Reads the simple assembly name from a .NET assembly's metadata, without loading it.
@@ -1707,6 +1753,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 if (actual?.Id != handler.Id || actual.LogicalName != handler.LogicalName)
                     throw new PpdsException(ErrorCodes.Validation.InvalidValue,
                         $"Cannot confirm that step '{existing.Id}' belongs to {handler.LogicalName} '{handler.Id}'. Select the intended step by ID.");
+                if (stepConfig.NameIsGenerated)
+                    throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                        $"A step named '{stepConfig.Name}' already exists ({existing.Id}). No name was given, so PPDS cannot tell whether " +
+                        "you mean that step or a new one. Nothing was written. Give a name to add another step, or use " +
+                        "'ppds plugins update step' to change the existing one.");
             }
         }
         else if (identity.ExistingStepId is { } existingStepId)
@@ -1763,6 +1814,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             entity.SupportedDeployment = (sdkmessageprocessingstep_supporteddeployment)MapDeploymentToValue((string?)deployment);
         if (desired.TryGetValue("invocationSource", out var invocationSource))
             entity.InvocationSource = MapInvocationSourceToValue((string?)invocationSource);
+        else if (existing == null)
+            entity.InvocationSource = sdkmessageprocessingstep_invocationsource.Parent;
         foreach (var (configField, attribute) in new[]
         {
             ("filteringAttributes", "filteringattributes"), ("unsecureConfiguration", "configuration"),
@@ -3219,6 +3272,8 @@ public sealed class PluginStepInfo
     public bool IsHidden { get; set; }
     public bool? CanBeBypassed { get; set; }
     public bool? CanUseReadOnlyConnection { get; set; }
+    /// <summary>Whether a secure configuration is stored. Set only by GetStepByNameOrIdAsync; the value itself is never read.</summary>
+    public bool HasSecureConfiguration { get; set; }
     public string? InvocationSource { get; set; }
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;

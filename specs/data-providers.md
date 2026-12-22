@@ -155,11 +155,13 @@ PRT hides the Create, Update, and Delete plugin bindings behind a feature flag (
 2. **Delete**: Delete `entitydataprovider` record
 3. **Confirm**: Return deletion summary
 
+A data provider or data source name that several records share is refused with `Validation.InvalidValue` and the candidate ids, before any write. An ID always selects one record (#2131).
+
 **Unregister Data Source:**
 
 1. **Lookup**: Find by name or ID
 2. **Check children**: Query for data providers referencing this data source
-3. **Cascade**: If providers exist and `force` is true, delete providers first; if `force` is false, return error with child count
+3. **Cascade**: If providers exist and `force` is true, delete providers first; if `force` is false, return error with child count. Providers refer to their data source by name, so when another data source has the same name nothing is deleted (`DataSource.HasDependents`)
 4. **Delete**: Delete `entitydatasource` record
 5. **Confirm**: Return deletion summary
 
@@ -334,43 +336,7 @@ Data sources appear as root-level nodes in the Assembly view of the shared Plugi
       └─ RetrieveMultiple: RetrieveMultipleProductPlugin
 ```
 
-**Context menu actions:**
-
-| Action | Node Types | Behavior |
-|--------|-----------|----------|
-| Register Data Source | Root | Opens data source registration form |
-| Register Data Provider | Data Source | Opens data provider registration form |
-| Update | Data Source, Data Provider | Opens update form |
-| Unregister | Data Source, Data Provider | Confirmation dialog (data source shows cascade preview) |
-
-**Data provider registration form:**
-
-| Field | Type | Required | Notes |
-|-------|------|----------|-------|
-| Name | Text | Yes | Data provider display name |
-| Solution | Dropdown | Yes | With "Create New Solution" option |
-| Data Source | Dropdown | Yes | With "New Data Source" dialog option |
-| Assembly | Dropdown | Yes (conditional) | Loads registered plugin assemblies |
-| Retrieve Plugin | Dropdown | No | Filtered to types in selected assembly |
-| RetrieveMultiple Plugin | Dropdown | No | Filtered to types in selected assembly |
-| Create Plugin | Dropdown | No | PRT hides this — we show it |
-| Update Plugin | Dropdown | No | PRT hides this — we show it |
-| Delete Plugin | Dropdown | No | PRT hides this — we show it |
-
-Assembly dropdown selection cascades to populate all five plugin dropdowns with types from the selected assembly.
-
-**Data source creation sub-dialog:**
-
-Launched from the "New Data Source" option in the Data Source dropdown within the registration form.
-
-| Field | Type | Required | Notes |
-|-------|------|----------|-------|
-| Display Name | Text | Yes | Human-readable name |
-| Name | Text | Yes | Alphanumeric + underscore only |
-| Plural Name | Text | Yes | Plural display name |
-| Solution | Dropdown | Yes | Pre-filled from parent form |
-
-The logical name is computed as `{prefix}_{name}` where `prefix` comes from the solution's publisher prefix.
+The panel shows data sources and data providers. It has no actions or forms for them: use `ppds data-sources` and `ppds data-providers`.
 
 #### MCP Surface
 
@@ -731,9 +697,6 @@ Response:
 | AC-13 | `ppds data-providers get` returns all five plugin binding names (not just Retrieve/RetrieveMultiple) | `DataProviderServiceTests.GetProvider_ShowsAllFiveBindings` | 🔲 |
 | AC-14 | Extension: Data sources appear as root-level file-cabinet nodes in Assembly view | `PluginsPanelTests.DataSources_ShowInAssemblyView` | 🔲 |
 | AC-15 | Extension: Data providers appear as children of data source nodes | `PluginsPanelTests.DataProviders_ShowAsChildren` | 🔲 |
-| AC-16 | Extension: Registration form shows all five plugin dropdowns (CUD not hidden) | `PluginsPanelTests.DataProviderForm_ShowsAllFivePlugins` | 🔲 |
-| AC-17 | Extension: Assembly dropdown cascades to populate plugin type dropdowns | `PluginsPanelTests.DataProviderForm_AssemblyCascade` | 🔲 |
-| AC-18 | Extension: "New Data Source" option in dropdown opens inline creation sub-dialog | `PluginsPanelTests.DataProviderForm_NewDataSourceDialog` | 🔲 |
 | AC-19 | RPC: `dataSources/list` returns all data sources with provider counts | `DataProviderRpcTests.ListDataSources_ReturnsAll` | 🔲 |
 | AC-20 | RPC: `dataSources/register` creates data source and returns ID | `DataProviderRpcTests.RegisterDataSource_ReturnsId` | 🔲 |
 | AC-21 | RPC: `dataProviders/register` creates provider with plugin bindings and returns ID | `DataProviderRpcTests.RegisterProvider_ReturnsId` | 🔲 |

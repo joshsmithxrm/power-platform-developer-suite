@@ -107,7 +107,7 @@ Releases follow events, not a calendar:
 **Trunk-based development with optional stabilization branches:**
 
 1. **Default path** (used for all patch releases and most minor releases):
-   - Ordinary contributions target `develop` under [CONTRIBUTING](../CONTRIBUTING.md). The maintainer reviews the release scope before promotion to `main`. Use the verified landed release commit for publication.
+   - Contributions target `main` under [CONTRIBUTING](../CONTRIBUTING.md). The maintainer reviews the release scope and tags the verified commit.
    - No release branch needed. This is the current model and it works.
 
 2. **Stabilization branch** (rare, manual procedure — documented in the release runbook per AC-07):
@@ -337,6 +337,12 @@ lookup failures stop for review; there is no automated rollback or repair.
 
 ## Isolated Plugins signing
 
+**Retired.** PPDS.Plugins is signed during the build with its committed key and takes the same publishing
+route as every other package ([Strong-Name Keys](../docs/RELEASE.md#strong-name-keys)). The rest of this
+section describes scripts that no publishing workflow uses. The manual `plugin-signing-compatibility.yml`
+workflow still runs them, but a full run now always refuses because the source contains a `.snk` file. All of it is
+kept until a follow-up pull request deletes it.
+
 Plugins release preparation builds and packs `net462` with the repository public
 key and delay signing. The build job has no private key. A fresh signer job admits
 the exact source/run/attempt-bound package before its one secret-bearing step;
@@ -352,8 +358,8 @@ Offline fixture/process-mock tests do not prove real signing compatibility.
 
 | AC | Criterion | Test | Status |
 |---|---|---|---|
-| AC-60 | Unselected policy or absent compatibility/tool identity refuses before a signing secret can be selected; build has no private-key reference | `tests/ci/test_plugin_signing.py::test_policy_defaults_fail_closed`, `test_workflow_secret_boundary` | PASS (offline fixtures/source contracts only) |
-| AC-61 | Plugins use keyless delay-sign build/pack, a minimal fresh signer, independent keyless verification, and no fallback to unsigned output; other packages preserve their route | `tests/ci/test_plugin_signing.py::test_workflow_secret_boundary` | PASS (offline fixtures/source contracts only) |
+| AC-60 | Unselected policy or absent compatibility/tool identity refuses before a signing secret can be selected; build has no private-key reference | `tests/ci/test_plugin_signing.py::test_policy_defaults_fail_closed` | retired |
+| AC-61 | Plugins use keyless delay-sign build/pack, a minimal fresh signer, independent keyless verification, and no fallback to unsigned output; other packages preserve their route | none: the route was removed from `publish-nuget.yml` | retired |
 | AC-62 | Source/run/attempt/job/artifact hashes and chronology bind the complete Plugins chain; publisher accepts only independently verified output | `tests/ci/test_plugin_signing.py::test_chain_rejects_wrong_binding`, `test_chain_requires_chronology` | PASS (offline fixtures/source contracts only) |
 | AC-63 | Repack changes only the exact net462 Plugins DLL; all other member bytes and the symbol package remain unchanged; unsafe/ambiguous archives and signature-tool failures refuse | `tests/ci/test_plugin_signing.py::test_repackage_preserves_other_members`, `test_repackage_rejects_tampering`, `test_tool_failure_refuses` | PASS (offline fixtures/source contracts only) |
 | AC-64 | A real representative delay-signed Plugins DLL is signed with the approved pinned tool, passes forced signature verification and signature-only comparison, and survives full package verification | Explicit `tests/compatibility/plugin_signing_compatibility.py` experiment, COMPAT-01 through COMPAT-06 below; real Windows receipt required | pending (source preparation is not real signing evidence) |

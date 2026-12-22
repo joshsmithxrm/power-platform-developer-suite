@@ -24,4 +24,12 @@ public sealed class ServiceEndpointsListToolTests
     }
 
     #endregion
+
+    // GH #2270: Dataverse registers queues as 6; older endpoints can still hold 2.
+    [Theory]
+    [InlineData(2, "Queue")]
+    [InlineData(6, "Queue")]
+    [InlineData(5, "Topic")]
+    public void MapContract_ShowsBothQueueContractsAsQueue(int stored, string shown)
+        => ServiceEndpointsListTool.MapContract(stored).Should().Be(shown);
 }

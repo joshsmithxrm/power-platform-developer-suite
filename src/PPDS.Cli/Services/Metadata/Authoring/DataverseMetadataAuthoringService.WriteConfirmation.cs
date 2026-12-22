@@ -57,22 +57,34 @@ public partial class DataverseMetadataAuthoringService
             return false;
 
         var notPublished = publishRequested ? " Publication (--publish) was not attempted." : "";
-        T read;
+        var parts = string.Join(" and ", sent.Select(l => l.Noun));
+        var read = await ReadCommittedWriteAsync(targetNoun, written, parts, notPublished, target, ct).ConfigureAwait(false);
+        VerifyStoredLabels(targetNoun, written, notPublished, baseLanguage, read, sent);
+        return true;
+    }
+
+    private static async Task<T> ReadCommittedWriteAsync<T>(string targetNoun, string written, string parts, string notPublished,
+        Func<PostWriteRequest, Task<T>> target, CancellationToken ct)
+    {
         var confirmation = new PostWriteRequest(ct);
         try
         {
             // The write is committed: a cancellation from here on is "written, not confirmed", never a bare cancellation.
             ct.ThrowIfCancellationRequested();
-            read = await target(confirmation).ConfigureAwait(false);
+            return await target(confirmation).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
-                $"{written} Its {string.Join(" and ", sent.Select(l => l.Noun))} could not be confirmed: {ConfirmationReadFailure(ex, confirmation.Sent)}.{notPublished} " +
+                $"{written} Its {parts} could not be confirmed: {ConfirmationReadFailure(ex, confirmation.Sent)}.{notPublished} " +
                 $"Check the {targetNoun} before re-running the command.",
                 ReauthenticationContext(ex), ex);
         }
+    }
 
+    private void VerifyStoredLabels<T>(string targetNoun, string written, string notPublished, int baseLanguage, T read,
+        LabelExpectation<T>[] sent)
+    {
         var mismatches = sent
             .Select(l => (l.Noun, l.Expected!, Stored: BaseText(l.Select(read), baseLanguage)))
             .Where(l => !BaseTextMatches(l.Stored, l.Item2))
@@ -82,7 +94,43 @@ public partial class DataverseMetadataAuthoringService
             throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
                 $"{written} Dataverse did not store its {string.Join("; its ", mismatches)}.{notPublished} Check the {targetNoun} before re-running the command.");
         _logger?.LogInformation("Confirmed {Count} label(s) on {Target}", sent.Length, targetNoun);
-        return true;
+    }
+
+    /// <summary>
+    /// Reads the cascade settings Dataverse stored for a created relationship. It can store another value than the one
+    /// sent: Merge is always Cascade when rows of the referenced table can be merged (#1942). A setting the caller gave
+    /// that was not stored is <c>WRITE_NOT_CONFIRMED</c>.
+    /// </summary>
+    private async Task<Dictionary<string, CascadeBehavior>> ConfirmCascadeAsync(
+        string schemaName, IReadOnlyDictionary<string, CascadeBehavior> given, CancellationToken ct)
+    {
+        var written = $"1:N relationship '{schemaName}' was created.";
+        var stored = await ReadCommittedWriteAsync("relationship", written, "cascade settings", "",
+            confirmation => ReadForConfirmationAsync(new RetrieveRelationshipRequest { Name = schemaName, RetrieveAsIfPublished = true },
+                r => ReadCascade((r as RetrieveRelationshipResponse)?.RelationshipMetadata), $"relationship '{schemaName}'", confirmation), ct).ConfigureAwait(false);
+
+        var mismatches = given.Where(g => stored[g.Key] != g.Value)
+            .Select(g => $"cascade {g.Key}: requested '{g.Value}', stored '{stored[g.Key]}'").ToList();
+        if (mismatches.Count > 0)
+            throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
+                $"{written} Dataverse did not store its {string.Join("; its ", mismatches)}. Check the relationship before re-running the command.");
+        return stored;
+    }
+
+    /// <summary>The six cascade settings, or null when the response does not carry all of them.</summary>
+    private static Dictionary<string, CascadeBehavior>? ReadCascade(RelationshipMetadataBase? relationship)
+    {
+        if ((relationship as OneToManyRelationshipMetadata)?.CascadeConfiguration is not { } configuration)
+            return null;
+        var settings = new Dictionary<string, CascadeBehavior>(StringComparer.Ordinal);
+        foreach (var (name, read, _) in CascadeSettingAccessors)
+        {
+            if (read(configuration) is not { } raw || ToCascadeBehavior(raw) is not { } value)
+                return null;
+            settings[name] = value;
+        }
+
+        return settings;
     }
 
     /// <summary>

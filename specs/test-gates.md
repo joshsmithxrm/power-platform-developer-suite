@@ -6,7 +6,7 @@
 
 ## Pull requests
 
-Build and Test report `build-status` and `test-status` on pull requests to develop and main.
+Build and Test report `build-status` and `test-status` on pull requests to `main`.
 Changes outside the excluded documentation, authoring, extension and Python paths select .NET.
 Inputs read by .NET tests also select it. Windows and Linux build all product frameworks and
 run unit tests on .NET 10, plus the single-framework test projects on their own framework.
@@ -19,15 +19,14 @@ TypeScript CodeQL run separately. See the [operating rules](../docs/MERGE-POLICY
 
 ## Full verification
 
-Full verification resolves one commit for all jobs. It runs every supported .NET test framework
+Full verification runs every job on one commit. It runs every supported .NET test framework
 on Windows and Linux, the native and VSIX packaging matrices, the Python and shell suites,
 Windows tool tests, Node 22 compatibility, minimum and stable VS Code, and C# CodeQL.
-Windows collects coverage on main and pull requests to main.
+Windows collects coverage on `main`.
 
-It runs nightly on develop, on pushes and pull requests to main, and on pull requests that
-edit the workflow itself. A failed night opens or updates one issue. Every release needs a passing run
-that was dispatched on a branch or tag at the exact release commit; the publishing workflows check this first. Schedules and dispatches
-work only once the workflow is on `main`.
+It runs nightly on `main` and on pull requests that edit the workflow itself. A failed night opens or updates one issue.
+Every release needs a passing run that was dispatched on a branch or tag at the exact release commit. The publishing
+workflows check this first.
 
 ## Live Integration hold
 

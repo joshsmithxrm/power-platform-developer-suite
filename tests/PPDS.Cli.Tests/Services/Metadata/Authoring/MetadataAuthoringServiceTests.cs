@@ -381,45 +381,7 @@ public class MetadataAuthoringServiceTests
 
     #region UpdateColumnAsync
 
-    [Fact]
-    public async Task UpdateColumnAsync_ChangesRequiredLevel()
-    {
-        // Setup retrieve existing attribute
-        var existingAttr = new StringAttributeMetadata { LogicalName = "new_myfield", MaxLength = 100 };
-        var retrieveResponse = new RetrieveAttributeResponse();
-        retrieveResponse.Results["AttributeMetadata"] = existingAttr;
-
-        UpdateAttributeRequest? capturedRequest = null;
-
-        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .Returns<OrganizationRequest, CancellationToken>((req, _) =>
-            {
-                if (req is RetrieveAttributeRequest)
-                    return Task.FromResult<OrganizationResponse>(retrieveResponse);
-                if (req is UpdateAttributeRequest ua)
-                    capturedRequest = ua;
-                return Task.FromResult(new OrganizationResponse());
-            });
-        LabelWriteStore.Attach(_client); // label/colour read-backs answered from the writes
-
-        var request = new UpdateColumnRequest
-        {
-            SolutionUniqueName = "TestSolution",
-            EntityLogicalName = "account",
-            ColumnLogicalName = "new_myfield",
-            RequiredLevel = "Required"
-        };
-
-        await _service.UpdateColumnAsync(request);
-
-        capturedRequest.Should().NotBeNull();
-        capturedRequest!.Attribute.RequiredLevel!.Value.Should().Be(AttributeRequiredLevel.ApplicationRequired);
-    }
-
-    // Regression for #1009: the retrieve-then-mutate pattern silently dropped the
-    // RequiredLevel change on the wire (the CLI reported success but Dataverse never
-    // applied the new value). The fix is to send a fresh, minimal AttributeMetadata
-    // of the same SDK type rather than the populated object returned by Retrieve.
+    // Regression for #1009: send a fresh attribute containing only the requested settings.
     [Fact]
     public async Task UpdateColumnAsync_SendsFreshAttributeWithOnlyRequestedFields()
     {
@@ -446,24 +408,25 @@ public class MetadataAuthoringServiceTests
                     capturedRequest = ua;
                 return Task.FromResult(new OrganizationResponse());
             });
-        LabelWriteStore.Attach(_client); // label/colour read-backs answered from the writes
+        LabelWriteStore.Attach(_client);
 
         var request = new UpdateColumnRequest
         {
             SolutionUniqueName = "TestSolution",
             EntityLogicalName = "account",
             ColumnLogicalName = "new_myfield",
-            RequiredLevel = "Required"
+            MaxLength = 50
         };
 
         await _service.UpdateColumnAsync(request);
 
         capturedRequest.Should().NotBeNull();
         capturedRequest!.Attribute.Should().NotBeSameAs(existingAttr,
-            "retrieve-then-mutate doesn't reliably persist RequiredLevel — #1009");
+            "the update must only send requested settings");
         capturedRequest.Attribute.Should().BeOfType<StringAttributeMetadata>();
         capturedRequest.Attribute.LogicalName.Should().Be("new_myfield");
-        capturedRequest.Attribute.RequiredLevel!.Value.Should().Be(AttributeRequiredLevel.ApplicationRequired);
+        ((StringAttributeMetadata)capturedRequest.Attribute).MaxLength.Should().Be(50);
+        capturedRequest.Attribute.RequiredLevel.Should().BeNull("Dataverse ignores a level sent this way (#2272)");
         capturedRequest.Attribute.DisplayName.Should().BeNull(
             "the caller did not request a DisplayName change, so it must not appear on the update payload");
         capturedRequest.Attribute.Description.Should().BeNull(
@@ -539,7 +502,7 @@ public class MetadataAuthoringServiceTests
                 SolutionUniqueName = "TestSolution",
                 EntityLogicalName = "account",
                 ColumnLogicalName = "new_myfield",
-                RequiredLevel = "Required"
+                MaxLength = 50
             }, reporter));
 
         message.Should().Contain("publish",
@@ -601,8 +564,8 @@ public class MetadataAuthoringServiceTests
     {
         var existingRel = new OneToManyRelationshipMetadata
         {
-            SchemaName = "new_account_contact",
-            CascadeConfiguration = new CascadeConfiguration()
+            SchemaName = "new_account_contact", MetadataId = new Guid("6f1d7c3e-2a4b-4c5d-8e9f-0a1b2c3d4e5f"),
+            CascadeConfiguration = ReferentialCascade()
         };
         var retrieveResponse = new RetrieveRelationshipResponse();
         retrieveResponse.Results["RelationshipMetadata"] = existingRel;
@@ -719,14 +682,25 @@ public class MetadataAuthoringServiceTests
 
     #region UpdateRelationshipAsync
 
+    /// <summary>The settings Dataverse gives a new relationship: every setting is read, as a real read returns them (#1919).</summary>
+    private static CascadeConfiguration ReferentialCascade() => new()
+    {
+        Assign = CascadeType.NoCascade,
+        Delete = CascadeType.RemoveLink,
+        Merge = CascadeType.NoCascade,
+        Reparent = CascadeType.NoCascade,
+        Share = CascadeType.NoCascade,
+        Unshare = CascadeType.NoCascade
+    };
+
     [Fact]
     public async Task UpdateRelationshipAsync_ChangesCascadeConfig()
     {
         // Setup retrieve existing relationship
         var existingRel = new OneToManyRelationshipMetadata
         {
-            SchemaName = "new_account_contact",
-            CascadeConfiguration = new CascadeConfiguration()
+            SchemaName = "new_account_contact", MetadataId = new Guid("6f1d7c3e-2a4b-4c5d-8e9f-0a1b2c3d4e5f"),
+            CascadeConfiguration = ReferentialCascade()
         };
         var retrieveResponse = new RetrieveRelationshipResponse();
         retrieveResponse.Results["RelationshipMetadata"] = existingRel;

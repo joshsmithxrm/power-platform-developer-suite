@@ -155,7 +155,7 @@ async function acceptManual(owner: Owner, url: string): Promise<{ done: Promise<
     const profile = await prompt(PROFILE_TITLE);
     profile.answer(pick(profile.items, item => item.profileName === 'p'));
     const save = await owner.saves.next();
-    expect(owner.daemon.envConfigSet).toHaveBeenLastCalledWith({ environmentUrl: url, profileName: 'p' });
+    expect(owner.daemon.envConfigSet).toHaveBeenLastCalledWith({ environmentUrl: url });
     return { done, settle: outcome => outcome === 'success' ? save.resolve({}) : save.reject(new Error('save failed')) };
 }
 

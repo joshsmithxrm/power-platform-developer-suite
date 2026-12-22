@@ -5,9 +5,9 @@ permissions:
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
   pull_request:
-    branches: [main, develop]
+    branches: [main]
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('build-pr-{0}', github.event.pull_request.number) || format('build-run-{0}', github.run_id) }}
@@ -115,6 +115,14 @@ jobs:
 
     - name: Build
       run: dotnet build ${{ matrix.target }} --configuration Release --no-restore
+
+    # The same check the release makes before upload: the whole public key, then sn -vf.
+    - name: Verify the PPDS.Plugins signature
+      if: matrix.part == 'rest'
+      shell: pwsh
+      run: >-
+        ./scripts/ci/inspect_release_assemblies.ps1 -Directory src/PPDS.Plugins/bin/Release/net462
+        -ExpectedPublicKey src/PPDS.Plugins/PPDS.Plugins.PublicKey
 
     - name: Test
       run: dotnet test ${{ matrix.target }} --configuration Release --no-build --filter "Category!=Integration&${{ matrix.filter }}"

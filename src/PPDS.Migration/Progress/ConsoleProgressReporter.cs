@@ -192,7 +192,7 @@ namespace PPDS.Migration.Progress
 
             // Summary line: "    42,366 record(s) in 00:00:08 (4,774.5 rec/s)"
             // Include M2M breakdown if present: "... [42,000 entities + 366 M2M]"
-            var m2mBreakdown = result.M2MCount.HasValue && result.M2MCount.Value > 0
+            var m2mBreakdown = !result.EntityFailureCount.HasValue && result.M2MCount.HasValue && result.M2MCount.Value > 0
                 ? $" [{result.SuccessCount - result.M2MCount.Value:N0} entities + {result.M2MCount.Value:N0} M2M]"
                 : "";
             Console.Error.WriteLine($"    {result.SuccessCount:N0} record(s) in {result.Duration:hh\\:mm\\:ss} ({result.RecordsPerSecond:F1} rec/s){m2mBreakdown}");
@@ -200,6 +200,11 @@ namespace PPDS.Migration.Progress
             // Source vs imported comparison when there are failures
             // Only show when failures exist to avoid confusion from deferred field/M2M counts inflating SuccessCount
             // Also shown when tables marked skip had records, so those are not read as imported.
+            if (result.EntityFailureCount.HasValue &&
+                (result.M2MCount.HasValue || result.RelationshipsFailed.HasValue || result.RelationshipsSkipped.HasValue))
+                Console.Error.WriteLine($"    Links: {result.M2MCount ?? 0:N0} confirmed, {result.RelationshipsFailed ?? 0:N0} failed, {result.RelationshipsSkipped ?? 0:N0} skipped");
+            var filtered = result.FilteredRecordCount.GetValueOrDefault();
+            if (filtered > 0) Console.Error.WriteLine($"    Filtered rows: {filtered:N0}");
             var skippedCount = result.SkippedRecordCount.GetValueOrDefault();
             var notAttempted = result.NotAttemptedCount.GetValueOrDefault();
             var unconfirmed = result.UnconfirmedCount;
@@ -209,7 +214,7 @@ namespace PPDS.Migration.Progress
             {
                 // Exclude M2M relationship failures — SourceRecordCount only covers entity records.
                 // Exclude unresolved-lookup failures too: those records were written, without their deferred lookups.
-                var entityFailureCount = result.FailureCount
+                var entityFailureCount = result.EntityFailureCount ?? result.FailureCount
                     - result.RelationshipsFailed.GetValueOrDefault()
                     - result.UnresolvedLookupFailures.GetValueOrDefault();
                 var importedCount = result.RecordsImported
@@ -246,10 +251,13 @@ namespace PPDS.Migration.Progress
             }
 
             // Error count if any
-            if (result.FailureCount > 0)
+            // With an entity failure count, failed links are not part of FailureCount.
+            var errorCount = result.FailureCount +
+                (result.EntityFailureCount.HasValue ? result.RelationshipsFailed.GetValueOrDefault() : 0);
+            if (errorCount > 0)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.Error.WriteLine($"    {result.FailureCount:N0} Error(s)");
+                Console.Error.WriteLine($"    {errorCount:N0} Error(s)");
                 Console.ResetColor();
 
                 // Show per-entity breakdown
@@ -521,6 +529,8 @@ namespace PPDS.Migration.Progress
             Console.ResetColor();
             if (exception is ImportFailureException failure)
             {
+                if (failure.RejectedCount.HasValue)
+                    Console.Error.WriteLine($"    Rows: {failure.RejectedCount:N0} rejected, {failure.NotAttemptedCount:N0} not attempted.");
                 if (failure.UnconfirmedCount > 0)
                 {
                     Console.Error.WriteLine($"    {failure.UnconfirmedCount:N0} write(s) unconfirmed. Verify the target before retrying.");

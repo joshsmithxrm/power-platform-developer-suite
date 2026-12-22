@@ -454,6 +454,9 @@ public static class ErrorCodes
         /// <summary>Assembly or package has no binary content.</summary>
         public const string NoContent = "Plugin.NoContent";
 
+        /// <summary>Dataverse refused an uploaded assembly or package; the message gives its reason.</summary>
+        public const string UploadRefused = "Plugin.UploadRefused";
+
         /// <summary>Package download failed or returned incomplete binary data.</summary>
         public const string DownloadFailed = "Plugin.DownloadFailed";
 
@@ -633,6 +636,9 @@ public static class ErrorCodes
 
         /// <summary>PATCH to savedqueries failed.</summary>
         public const string UpdateFailed = "View.UpdateFailed";
+
+        /// <summary>The draft could not be updated with its original row version.</summary>
+        public const string StaleDraft = "View.StaleDraft";
 
         /// <summary>Dataverse rejected an XML write to a managed view, which may be locked.</summary>
         public const string ManagedComponentNotEditable = "View.ManagedComponentNotEditable";

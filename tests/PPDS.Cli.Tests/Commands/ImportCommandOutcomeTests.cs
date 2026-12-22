@@ -10,6 +10,7 @@ using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Pooling;
+using PPDS.Migration.Export;
 using PPDS.Migration.Import;
 using PPDS.Migration.Progress;
 using Xunit;
@@ -380,6 +381,97 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             Assert.Equal(1, output.Split(header).Length - 1);
             Assert.True(output.IndexOf(advice, StringComparison.Ordinal) < output.IndexOf(header, StringComparison.Ordinal));
             Assert.DoesNotContain("ERROR: ", output);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task CompletedCommand_UnconfirmedWrite_RequestsVerification(bool copy, bool deferred, bool json)
+    {
+        ImportResult Finish(IProgressReporter progress)
+        {
+            progress.Complete(new MigrationResult
+            {
+                Success = false, RecordsUnconfirmed = deferred ? 0 : 1, DeferredUpdatesUnconfirmed = deferred ? 1 : 0
+            });
+            return new ImportResult
+            {
+                Success = false, RecordsUnconfirmed = deferred ? 0 : 1, DeferredUpdatesUnconfirmed = deferred ? 1 : 0
+            };
+        }
+
+        var (exit, output) = copy
+            ? await InvokeCopyAsync(json, Finish)
+            : await InvokeAsync(Path.Combine(_directory.FullName, "report"), false, json, false,
+                (_, progress, _) => Finish(progress));
+
+        Assert.Equal(12, exit);
+        var terminal = Terminal(output, json, "complete");
+        if (json)
+        {
+            using var receipt = JsonDocument.Parse(terminal);
+            Assert.Equal(1, receipt.RootElement.GetProperty("unconfirmedCount").GetInt32());
+            Assert.Equal(1, receipt.RootElement.GetProperty(deferred ? "deferredUpdatesUnconfirmed" : "recordsUnconfirmed").GetInt32());
+            Assert.Contains("before retrying", receipt.RootElement.GetProperty("guidance").GetString());
+        }
+        else
+        {
+            Assert.Contains("1 write(s) unconfirmed", terminal);
+            Assert.Contains("Verify the target before retrying", terminal);
+        }
+    }
+
+    private async Task<(int Exit, string Output)> InvokeCopyAsync(bool json, Func<IProgressReporter, ImportResult> finish)
+    {
+        var schemaPath = Path.Combine(_directory.FullName, "schema.xml");
+        File.WriteAllText(schemaPath, """<entities><entity name="account"/></entities>""");
+        var exporter = new Mock<IExporter>(MockBehavior.Strict);
+        exporter.Setup(e => e.ExportAsync(schemaPath, It.IsAny<string>(), It.IsAny<ExportOptions>(),
+                It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, string path, ExportOptions _, IProgressReporter _, CancellationToken _) =>
+            {
+                File.WriteAllText(path, "synthetic payload");
+                return Task.FromResult(new ExportResult { Success = true });
+            });
+        var importer = new Mock<IImporter>(MockBehavior.Strict);
+        importer.Setup(i => i.ImportAsync(It.IsAny<string>(), It.IsAny<ImportOptions>(),
+                It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
+            .Returns((string path, ImportOptions _, IProgressReporter progress, CancellationToken _) =>
+            {
+                Assert.Equal("synthetic payload", File.ReadAllText(path));
+                return Task.FromResult(finish(progress));
+            });
+
+        static ServiceProvider Provider<T>(T instance, string url) where T : class =>
+            new ServiceCollection().AddSingleton(instance).AddSingleton(new ResolvedConnectionInfo
+            {
+                Profile = new AuthProfile(), EnvironmentUrl = url
+            }).BuildServiceProvider();
+
+        const string source = "https://source.invalid", target = "https://target.invalid";
+        var parsed = CopyCommand.Create(() => Provider(exporter.Object, source), () => Provider(importer.Object, target))
+            .Parse(["--schema", schemaPath, "--temp-dir", _directory.FullName, "--source-env", source,
+                "--target-env", target, "--output-format", json ? "json" : "text"]);
+        Assert.Empty(parsed.Errors);
+        using var output = new StringWriter();
+        var stderr = Console.Error;
+        try
+        {
+            Console.SetError(output);
+            var exit = await parsed.InvokeAsync();
+            Assert.Empty(Directory.GetFiles(_directory.FullName, "ppds-copy-*.zip"));
+            return (exit, output.ToString());
+        }
+        finally
+        {
+            Console.SetError(stderr);
         }
     }
 

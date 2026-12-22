@@ -24,6 +24,8 @@ interface Request extends Sent {
     byPosition: boolean;
     /** The client method's argument whose fields are added as they are, if there is one. */
     freeFormArgument?: number;
+    /** The declared type of that argument. */
+    freeFormType?: ts.TypeNode;
 }
 
 interface Result { requests: Request[]; problems: string[]; unread: string[] }
@@ -141,14 +143,14 @@ function readRequests(client: ts.SourceFile): Request[] {
 
 function readArgument(
     argument: ts.Expression | undefined, scope: ts.MethodDeclaration, call: ts.CallExpression,
-): Sent & { freeFormArgument?: number } {
+): Sent & Pick<Request, 'freeFormArgument' | 'freeFormType'> {
     if (!argument) return { always: [], sometimes: [] };
     const indexOf = (name: string): number => scope.parameters.findIndex(p => p.name.getText() === name);
-    const withSpreads = (sent: Sent, spreads: string[]): Sent & { freeFormArgument?: number } => {
+    const withSpreads = (sent: Sent, spreads: string[]): Sent & Pick<Request, 'freeFormArgument' | 'freeFormType'> => {
         if (spreads.length === 0) return sent;
         const index = indexOf(spreads[0]);
         if (spreads.length > 1 || index < 0) throw new Error(`Cannot read ${call.getText()}`);
-        return { ...sent, freeFormArgument: index };
+        return { ...sent, freeFormArgument: index, freeFormType: scope.parameters[index].type };
     };
 
     if (ts.isObjectLiteralExpression(argument)) {
@@ -161,11 +163,26 @@ function readArgument(
     // A parameter of the client method that is sent as it is: its declared type names the fields.
     const type = scope.parameters[indexOf(argument.getText())]?.type;
     if (!type || !ts.isTypeLiteralNode(type)) throw new Error(`Cannot read ${call.getText()}`);
+    return readMembers(type);
+}
+
+function readMembers(type: ts.TypeLiteralNode | ts.InterfaceDeclaration): Sent {
     const members = type.members.filter(ts.isPropertySignature);
     return {
         always: members.filter(m => !m.questionToken).map(m => m.name.getText()),
         sometimes: members.filter(m => m.questionToken).map(m => m.name.getText()),
     };
+}
+
+/** The fields of an interface, or of each interface in a union; undefined for any other type. */
+function readInterfaces(type: ts.TypeNode | undefined, files: ts.SourceFile[]): Sent[] | undefined {
+    if (!type) return undefined;
+    const fields = (ts.isUnionTypeNode(type) ? [...type.types] : [type]).map(part => {
+        const declarations = files.flatMap(file => find(file, ts.isInterfaceDeclaration)).filter(d => d.name.text === part.getText());
+        // An interface that extends another, or is declared twice, has fields that are not read here.
+        return declarations.length === 1 && !declarations[0].heritageClauses ? readMembers(declarations[0]) : undefined;
+    });
+    return fields.every(sent => sent !== undefined) ? fields : undefined;
 }
 
 /** The fields each caller passes to a free-form argument; undefined where the source does not name them. */
@@ -209,6 +226,11 @@ function compare(clientText: string, callerTexts: string[], contract: Contract):
             check(request, true);
             continue;
         }
+        const declared = readInterfaces(request.freeFormType, callers);
+        for (const sent of declared ?? []) {
+            check({ always: [...request.always, ...sent.always], sometimes: [...request.sometimes, ...sent.sometimes] }, true);
+        }
+        if (declared) continue;
         check(request, false);
         for (const caller of readCallers(callers, request)) {
             if (caller) check({ always: [...request.always, ...caller.always], sometimes: caller.sometimes }, true);
@@ -236,7 +258,7 @@ describe('requests to the daemon', () => {
 
     it('reads every request in daemonClient.ts', () => {
         const calls = clientText.match(/\.sendRequest(Quiet)?(<|\()/g) ?? [];
-        expect(result.requests.length).toBeGreaterThan(80);
+        expect(result.requests.length).toBeGreaterThan(70);
         // One more call is inside sendRequestQuiet, which passes on the request of its caller.
         expect(result.requests).toHaveLength(calls.length - 1);
     });
@@ -244,23 +266,12 @@ describe('requests to the daemon', () => {
     it('sends only parameters the daemon accepts, and every required one', () => {
         // Known problems. Remove a line when its request is fixed.
         expect(result.problems).toEqual([
-            'env/config/set: the daemon does not accept profileName', // #1730
             'importJobs/list: the daemon does not accept top', // No caller passes it.
         ]);
     });
 
-    it('names the requests it cannot check, whose fields come from the Plugins panel forms', () => {
-        // The change after #2151 gives these requests typed fields or removes them. This list then becomes empty.
-        expect(result.unread).toEqual([
-            'customApis/register',
-            'customApis/update',
-            'plugins/registerImage',
-            'plugins/registerStep',
-            'plugins/updateImage',
-            'plugins/updateStep',
-            'serviceEndpoints/register',
-            'serviceEndpoints/update',
-        ]);
+    it('leaves no request unchecked', () => {
+        expect(result.unread).toEqual([]);
     });
 });
 
@@ -290,6 +301,17 @@ describe('the comparison', () => {
         expect(problems(`const params = { ...fields }; ${send}`, 'fields: Record<string, unknown>',
             ['function f() { const p = { id: 1, extra: 2 }; daemon.things(p); }']))
             .toEqual(['things/list: the daemon does not accept extra']);
+    });
+
+    it('reads the interface, or each one of a union, that a spread argument is declared with', () => {
+        const read = (type: string, ...declarations: string[]): Result =>
+            compare(client(`const params = { ...fields }; ${send}`, `fields: ${type}`), [...declarations, 'daemon.things(form());'], daemon);
+        const good = 'export interface Good { id: string; filter?: string }';
+        expect(read('Good', good)).toMatchObject({ problems: [], unread: [] });
+        expect(read('Good | Bad', good, 'export interface Bad { extra?: string }')).toMatchObject({
+            problems: ['things/list: id is required and not always sent', 'things/list: the daemon does not accept extra'], unread: [],
+        });
+        expect(read('Longer', good, 'export interface Longer extends Good { extra?: string }').unread).toEqual(['things/list']);
     });
 
     it('reads the fields a function in the client returns', () => {

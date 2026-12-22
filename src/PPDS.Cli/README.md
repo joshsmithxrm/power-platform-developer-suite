@@ -218,15 +218,17 @@ Options:
 ppds data import --data data.zip --mode Upsert
 ```
 
+If import or copy returns exit code 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
+
 Options:
 - `--data`, `-d` (required) - Path to data.zip
-- `--mode`, `-m` - Import mode: Create, Update, Upsert (default: Upsert)
+- `--mode`, `-m` - Named modes are Create, Update and Upsert (default). Use `importMode="skip"` only on individual tables.
 - `--profile`, `-p` - Profile name(s), comma-separated for pooling
 - `--environment`, `-env` - Override environment URL
 - `--user-mapping`, `-u` - User mapping XML file
 - `--strip-owner-fields` - Let Dataverse assign current user as owner
 - `--skip-missing-columns` - Skip columns not in target environment
-- `--skip-unresolved-lookups` - Leave a deferred (self-referencing or circular) lookup unset and list it, instead of failing the record, when the record it references was not written by the import: not in the data, filtered out, in a skipped entity, or its write failed, even if it already exists in the target (default: off; also on `data copy`). Without it such a record fails and the command exits 2; with `--continue-on-error false` (the default) the run stops after the records' first write, so no deferred lookup, file upload, state or status change, duplicate rule publication or many-to-many association is applied. Fix the data or pass this option and run again: in `Upsert` mode the same records are written again by ID, without duplicates. Whatever this option, when a table's write result cannot be matched to its records (for example a failure that names no record), its records get no deferred update and each of their deferred lookups is listed as a warning
+- `--skip-unresolved-lookups` leaves an unresolved optional lookup unset and reports it. By default an unresolved lookup fails its row. User mapping takes priority for immediate lookups. A confirmed write supplies the mapped ID. If this import tried to write the referenced row and could not confirm it, the lookup is unresolved. Otherwise the importer sends the source ID, including for filtered rows, skipped tables and rows still being processed. Deferred lookups require confirmed writes for both rows. With stop-on-error, a row rejected for an immediate lookup stops the import before any row of its table is sent. A rejection for a deferred lookup stops it after the primary writes and before any deferred update. The importer counts and lists every withheld link. A skipped source table or filtered source row is an expected skip. An unconfirmed source write or unresolved target makes the import unsuccessful. For a role it did not try to write, the importer checks the target by role ID. These rules also apply to `data copy`. After correcting the data, rerun in Upsert mode to update those records by ID. If a write outcome cannot be matched to its records, their deferred updates are withheld and their deferred lookups are listed as warnings regardless of this option.
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
 - `--error-report` - Use a new report base for each run, such as `reports/run-001`. The CLI removes a final extension and adds `.errors.jsonl`, `.progress.log` and `.summary.json`. For example, `run.001` and `run.002` both select `run`. Keep reports separate from input data and mappings. Existing outputs are refused after validation. A stream write failure stops the run and prevents a new summary. If the final progress line fails, a summary may already exist. When the command reports incomplete output, check the target before retrying with a fresh report name. A partial error file may omit failed rows.
@@ -267,7 +269,7 @@ Options:
 - `--entities` (required) - Entity logical names (comma-separated). `-e` still works but is deprecated for entities and prints a notice on stderr; use `--entities`
 - `--output`, `-o` (required) - Output schema file path
 - `--include-audit-fields` - Include createdon, createdby, etc.
-- `--disable-plugins` - Set disableplugins=true on all entities
+- `--disable-plugins` - Emit the legacy `disableplugins=true` attribute. For PPDS import and copy, regenerate without this option or set the attribute to false on each active table. PPDS leaves shared plug-in registrations untouched.
 - `--include-attributes`, `-a` - Whitelist specific attributes
 - `--exclude-attributes` - Blacklist specific attributes
 - `--output-format`, `-f` - Output format (Text or Json)
@@ -294,7 +296,7 @@ Options:
 
 A login may have changed hands. Check **both** the exit code and the generated file. The command includes disabled source users and considers only enabled target users. It prefers an exact Entra object ID. A unique domain match can still work when either ID is missing or all zeros.
 
-An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset whose references default to the importing user with `data import --user-mapping` under the generated settings. This count describes sources, even if the archive references only some of them. For ordinary unmapped references, `data copy` retains the source user ID. Both commands require a decision for conflicted references. It excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
+An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset whose references default to the importing user with `data import --user-mapping` under the generated settings. This count describes sources, even if the archive references only some of them. Without a configured mapping or fallback, immediate references to external users keep their source IDs, including owners. Both commands require a decision for conflicted references. It excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
 
 **Regenerate existing files and upgrade import and copy together.** Older files can contain an incorrect match. Older importers ignore conflict markers. For each affected source, keep its `identityConflict` entry and choose one of the following.
 
@@ -342,6 +344,35 @@ Options:
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-o` - Output format (Text or Json)
 
+##### Values in `data load` and `data update`
+
+Each value is converted by its column's type, read from the table's metadata, in the invariant culture; it is never guessed from its text. Anything that is not exact is refused before anything is written: `data load` checks the whole file first and writes no row if any problem is found, listing each by row and column (exit 3). A refusal names the row and the column header, not the cell's content; a refused control character is named by its code point and position.
+
+The files that `data load` loads and `data update --file` updates must be UTF-8, with or without a byte order mark (Excel's "CSV UTF-8"), comma-separated, with RFC 4180 quoting: a field in double quotes may hold commas, line breaks and doubled quotes. A file that is not valid UTF-8 is refused: one saved as Excel's "CSV (Comma delimited)" (Windows-1252), a sequence cut off, and a UTF-16 or UTF-32 file. Nothing is trimmed. Every row must have the header's number of fields, and header names must not be empty or repeat (ignoring case). `data load --analyze` and `--generate-mapping` read only the header and a few sample values, with the earlier reader.
+
+| Column type | Write |
+|---|---|
+| Whole number, big integer | `-12`: an optional sign and digits |
+| Decimal, floating point, currency | `1234.5`: an optional sign, digits, a point and digits; no thousands separator, comma, exponent or currency symbol; at most 28 significant digits and no more decimal places than the column keeps |
+| Currency whose places come from the record's currency or the organization's pricing precision (many currency columns), or whose metadata does not say | whole amounts only (`10` or `10.00`; `10.50` is refused): those precisions are not read by these commands |
+| Text | the text exactly as given (`123` is text in a text column); no control characters other than tab and line breaks |
+| Yes/no | `true`/`false`, `yes`/`no`, `y`/`n`, `1`/`0` |
+| Choice, status, status reason | the option's integer value, or a label from the mapping file's `optionsetMap` |
+| Lookup to one table, unique identifier | the record's GUID (`8-4-4-4-12`, optionally in braces; not all zeros) |
+| Lookup to several tables (customer, owner) | refused, unless a `data load` mapping file names the table in `lookup.entity` |
+| Lookup matched by a key field (`data load` mapping, `matchBy: field`) | the key field's text, compared ignoring case (`p-1` finds `P-1`); the key field must be a text column of the lookup's table, and the text must match exactly one record, also counting records whose key differs only in case (a GUID-shaped cell is text here) |
+| Date and time (user local) | `2024-01-15T09:30:00Z` or `2024-01-15T09:30:00+01:00` |
+| Date only | `2024-01-15` |
+| Date and time (time-zone independent) | `2024-01-15T09:30:00Z`, stored as written |
+
+A mapping file's `dateFormat` replaces the date forms for its column, read in the invariant culture. It must name a four-digit year (`yyyy`), a month and a day (such as `dd/MM/yyyy`), so that no part is taken from the machine; a two-digit year (`yy`), a fraction of a second and a one-letter format are refused. For a user-local column it must include a time zone (`K` or `zzz`).
+
+A mapping file (`data load --mapping`, `data update --mapping`) is read strictly: its column names match the header ignoring case; two entries with the same name, or names equal ignoring case, are refused; property names are case-sensitive, and a name that is not one of the mapping's (such as `"Skip"`, `"Columns"` or a typo) or that is given twice is refused, as is a file without `columns` or of another major `version` (names that start with `_` are annotations and are allowed). `defaults` is not applied, so a file that gives any is refused: add the values to the CSV file as a column. A `dateFormat` on a column that is not a date and time, or an `optionsetMap` on a column that is not a choice, is refused. In `data update --mapping`, `skip` leaves a column out, `dateFormat` and `optionsetMap` work as in `data load`, and an entry that names no column of the file is refused. A `lookup` there takes the record's GUID only: `matchBy` other than `guid`, or an `entity` that is not the lookup's only table, is refused.
+
+In `data load`, a column that takes no value when a record is created and none when it is updated (such as `createdon`) is refused. A column that takes a value in only one of the two (such as `statecode` in many tables) is also refused, because a load may do either: skip it in the mapping file. The primary id column (for example `accountid`) is the record's id: the load updates the record with that id, or creates it with that id. It must not be empty or repeat, and it cannot be combined with `--key`. A key column that the mapping skips is not used: the load is refused unless another column gives that key. Auto-mapping refuses a header whose name matches two columns, by the table's prefix or once case, spaces, underscores and hyphens are ignored. An empty cell is not sent, except in an alternate key column (`--key`), where it refuses the whole load.
+
+`data update --set` takes `field=value` pairs separated by commas. Write a value unquoted when it holds no comma and no double quote; otherwise wrap the whole value in double quotes and double each quote in it: `--set 'name="Smith, ""Jr""",rate=1.5'`. Unquoted `null` clears a column, and a column named twice is refused. In `data update --file`, the id column is the table's primary id column from metadata (for example `accountid`) unless `--id-column` names another, and an empty cell clears its column (sends null). `data update --id` takes a GUID written 8-4-4-4-12, optionally in braces, not all zeros (the same rule as `data delete`). A column that cannot be updated is refused.
+
 #### Update
 
 Update records in a Dataverse entity. Unlike load (upsert), update fails if the record doesn't exist.
@@ -374,7 +405,7 @@ Options:
 - `--id` - Single record GUID to update
 - `--key`, `-k` - Alternate key for lookup (field=value, comma-separated for composite)
 - `--file` - Path to CSV file containing IDs and values to update
-- `--id-column` - Column name for ID in CSV file (default: entity primary key)
+- `--id-column` - Column name for ID in CSV file (default: the table's primary id column from metadata)
 - `--filter` - SQL-like filter expression to match records
 - `--set`, `-s` - Field values to set (field=value, comma-separated)
 - `--mapping`, `-m` - Path to column mapping JSON file (for --file mode)
@@ -559,7 +590,7 @@ Options:
 - `--stdin` - Read SQL from stdin
 - `--show-fetchxml` - Output the transpiled FetchXML instead of executing
 - `--explain` - Show the execution plan without executing
-- `--tds` - Route compatible read queries through the TDS Endpoint
+- `--tds` - Let Dataverse run the statement itself, through its SQL (TDS) endpoint: one read-only SELECT, sent as typed plus any row limit. `--page`, `--explain`, `--show-fetchxml`, `--dry-run` and writes are not available with it, and the endpoint must be switched on for the environment. After you cancel a running query, Dataverse can refuse other SQL queries in that environment for a while (about 30 seconds in our tests), so prefer `TOP` or `--top` to stopping a large query
 - `--dry-run` - Build a DML plan without changing Dataverse; does not require `--confirm`
 - `--confirm` - Confirm actual DML execution without an interactive prompt
 - `--no-limit` - Remove the 10,000-row DML safety cap

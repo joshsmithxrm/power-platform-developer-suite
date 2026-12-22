@@ -246,18 +246,8 @@ public partial class RpcMethodHandler
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
             var bytes = Convert.FromBase64String(content);
-            Guid assemblyId;
-            try
-            {
-                assemblyId = await registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct);
-            }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
-            {
-                // GH #2018: a name shared by more than one registered assembly is refused before the
-                // upload. Pass the refusal on with its code and candidate ids instead of the redacted
-                // internal error, so the caller can retry with the assembly it means.
-                throw MapPpdsToRpcException(ex);
-            }
+            // A shared name (GH #2018), a file of another assembly (GH #2286) or a refusal by Dataverse (GH #2162).
+            var assemblyId = await PassOnPpdsErrorsAsync(() => registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct));
 
             return new PluginsRegisterResponse { Id = assemblyId.ToString() };
         }, cancellationToken);
@@ -308,7 +298,7 @@ public partial class RpcMethodHandler
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
             var bytes = Convert.FromBase64String(content);
-            var packageId = await registrationService.UpsertPackageAsync(name, bytes, solutionName, ct);
+            var packageId = await PassOnPpdsErrorsAsync(() => registrationService.UpsertPackageAsync(name, bytes, solutionName, ct));
 
             return new PluginsRegisterResponse { Id = packageId.ToString() };
         }, cancellationToken);
@@ -401,7 +391,8 @@ public partial class RpcMethodHandler
 
             var stepConfig = new PluginStepConfig
             {
-                Name = name ?? $"{message} of {entity}",
+                Name = string.IsNullOrWhiteSpace(name) ? $"{message} of {entity}" : name,
+                NameIsGenerated = string.IsNullOrWhiteSpace(name),
                 Message = message,
                 Entity = entity,
                 Stage = stage,
@@ -427,11 +418,10 @@ public partial class RpcMethodHandler
             {
                 stepId = await registrationService.UpsertStepAsync(typeId, eventHandlerType, stepConfig, messageId, filterId, solutionName, cancellationToken: ct);
             }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            catch (PpdsException ex)
             {
-                // GH #2018: a step name two steps on this event handler share is refused before any
-                // write. Pass the refusal on with its code and candidate ids instead of the redacted
-                // internal error, so the caller can update the one it means by id.
+                // Pass a refusal on with its code and message instead of the redacted internal error, so the
+                // caller learns that a name is ambiguous (GH #2018) or that a generated one is taken (GH #2267).
                 throw MapPpdsToRpcException(ex);
             }
 
@@ -489,9 +479,16 @@ public partial class RpcMethodHandler
 
             imageConfig.PreserveLegacyPlaceholders();
             imageConfig.ResetFields = resetFields?.ToList() ?? [];
-            var imageId = await registrationService.UpsertImageAsync(parsedStepId, imageConfig, resolvedMessageName, ct);
-
-            return new PluginsRegisterResponse { Id = imageId.ToString() };
+            try
+            {
+                var imageId = await registrationService.UpsertImageAsync(parsedStepId, imageConfig, resolvedMessageName, ct);
+                return new PluginsRegisterResponse { Id = imageId.ToString() };
+            }
+            catch (PpdsException ex)
+            {
+                // A refusal (for example a message that takes no images) keeps its code and message.
+                throw MapPpdsToRpcException(ex);
+            }
         }, cancellationToken);
     }
 
@@ -548,10 +545,10 @@ public partial class RpcMethodHandler
             {
                 await registrationService.UpdateStepAsync(stepId, request, ct);
             }
-            catch (PpdsException ex) when (ex.ErrorCode is ErrorCodes.Plugin.UpdateNotPersisted or ErrorCodes.Plugin.VerificationFailed)
+            catch (PpdsException ex)
             {
-                // These service messages are safe and distinguish an acknowledged write
-                // from verified persistence; do not turn them into a generic success/error.
+                // Service messages are safe. They name the refused value, and distinguish an
+                // acknowledged write from verified persistence; do not turn them into a generic error.
                 var mapped = MapPpdsToRpcException(ex);
                 PluginMutationJournal.Preserve(ex, mapped);
                 throw mapped;
@@ -634,16 +631,26 @@ public partial class RpcMethodHandler
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
-            UnregisterResult result = type.ToLowerInvariant() switch
+            UnregisterResult result;
+            try
             {
-                "assembly" => await registrationService.UnregisterAssemblyAsync(entityId, force, ct),
-                "package" => await registrationService.UnregisterPackageAsync(entityId, force, ct),
-                "type" => await registrationService.UnregisterPluginTypeAsync(entityId, force, ct),
-                "step" => await registrationService.UnregisterStepAsync(entityId, force, ct),
-                "image" => await registrationService.UnregisterImageAsync(entityId, ct),
-                _ => throw new RpcException(ErrorCodes.Validation.InvalidArguments,
-                    $"Unknown type '{type}'. Valid values: assembly, package, type, step, image")
-            };
+                result = type.ToLowerInvariant() switch
+                {
+                    "assembly" => await registrationService.UnregisterAssemblyAsync(entityId, force, ct),
+                    "package" => await registrationService.UnregisterPackageAsync(entityId, force, ct),
+                    "type" => await registrationService.UnregisterPluginTypeAsync(entityId, force, ct),
+                    "step" => await registrationService.UnregisterStepAsync(entityId, force, ct),
+                    "image" => await registrationService.UnregisterImageAsync(entityId, ct),
+                    _ => throw new RpcException(ErrorCodes.Validation.InvalidArguments,
+                        $"Unknown type '{type}'. Valid values: assembly, package, type, step, image")
+                };
+            }
+            catch (PpdsException ex)
+            {
+                // A refusal (for example Plugin.HasChildren) keeps its code, so a client can word it
+                // for its own surface; otherwise SafeExecuteAsync reports it as an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new PluginsUnregisterResponse
             {
@@ -754,6 +761,9 @@ public partial class RpcMethodHandler
             ImpersonatingUserId = step.ImpersonatingUserId?.ToString(),
             ImpersonatingUserName = step.ImpersonatingUserName,
             AsyncAutoDelete = step.AsyncAutoDelete,
+            CanBeBypassed = step.CanBeBypassed,
+            CanUseReadOnlyConnection = step.CanUseReadOnlyConnection,
+            HasSecureConfiguration = step.HasSecureConfiguration,
             PluginTypeId = step.PluginTypeId?.ToString(),
             PluginTypeName = step.PluginTypeName,
             IsManaged = step.IsManaged,
@@ -771,6 +781,7 @@ public partial class RpcMethodHandler
             ImageType = img.ImageType,
             Attributes = img.Attributes,
             MessagePropertyName = img.MessagePropertyName,
+            Description = img.Description,
             StepId = img.StepId?.ToString(),
             StepName = img.StepName,
             IsManaged = img.IsManaged,
@@ -967,6 +978,20 @@ public class PluginStepDetailDto
     [JsonPropertyName("asyncAutoDelete")]
     public bool AsyncAutoDelete { get; set; }
 
+    /// <summary>Omitted when the environment does not return the value.</summary>
+    [JsonPropertyName("canBeBypassed")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanBeBypassed { get; set; }
+
+    /// <summary>Omitted when the environment does not return the value.</summary>
+    [JsonPropertyName("canUseReadOnlyConnection")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanUseReadOnlyConnection { get; set; }
+
+    /// <summary>Whether a secure configuration is stored. Its value is never returned.</summary>
+    [JsonPropertyName("hasSecureConfiguration")]
+    public bool HasSecureConfiguration { get; set; }
+
     [JsonPropertyName("pluginTypeId")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PluginTypeId { get; set; }
@@ -1012,6 +1037,10 @@ public class PluginImageDetailDto
     [JsonPropertyName("messagePropertyName")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? MessagePropertyName { get; set; }
+
+    [JsonPropertyName("description")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; set; }
 
     [JsonPropertyName("stepId")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -56,7 +56,7 @@ Use a **Maintainer runs** block with the actual versions and full commit hash.
 Each tag command must name that hash. Wait for confirmation that the maintainer
 completed each wave. Verify and report its public results before preparing the next wave.
 
-GitHub lets only the maintainer update `main`, so prepare a PR to `main` and hand it over to merge.
+The maintainer merges the release PR to `main`. Prepare it and hand it over.
 Get explicit maintainer approval separately for each release branch push,
 remote branch deletion, PR creation or transition to ready.
 The same applies to issue creation, comments, contributor replies, issue or
@@ -78,8 +78,8 @@ Not for:
   [Patch Release Procedure](#patch-release-procedure) and its scope advisory
   before choosing tags
 - Documentation-only changes, which do not need a release
-- Strong-name key rotation, which is an incident procedure
-  ([docs/RELEASE.md](../RELEASE.md#manual-strong-name-rotation-incident-response-only))
+- Changing the strong-name key, which is never done
+  ([docs/RELEASE.md](../RELEASE.md#strong-name-keys))
 
 ## Prerequisites
 
@@ -120,12 +120,10 @@ after the release PR merges.
 
 ### 2. Generate and Review the Release Scope Advisory
 
-Reconcile every included `develop` PR and its breaking declaration with the
-reviewed promotion PR, its actual diff and its landed commit. A squash can
-remove the original commit IDs from the release range. Carry required
-breaking labels, changelogs, migration instructions and contributor credit
-through promotion. Stop if the mapping is incomplete or a declaration is
-missing. A list of PRs into `main` alone cannot prove completeness.
+Reconcile every PR merged into `main` since the last release tag, and its
+breaking declaration, with its landed commit. Check the breaking labels,
+changelogs, migration instructions and contributor credit. Stop if a
+declaration is missing.
 
 Run the read-only release model against the exact release range.
 
@@ -280,13 +278,13 @@ strong-name key change forces a major. Both rules are in the
 
 ### 6. Pre-Merge Verification
 
-The pull request to `main` runs Full verification. To run it separately, dispatch it on a branch or tag that points at
-the release commit; this works once `full-verification.yml` is on `main`. Confirm the resolved SHA and check every job.
+Pull requests do not run Full verification. Dispatch it on the release branch to find problems before the merge. Step 8
+runs it again on the landed commit, which is the run that counts.
 
-Run every gate below locally. Build and Test check PRs and pushes on both
-`develop` and `main`. A push of a short-lived release branch alone does not
-exercise those gates. For a PR to `main` the [test gates](../../specs/test-gates.md)
-require Full verification alongside the fast checks. Verify every
+Run every gate below locally. Build and Test check PRs and pushes on
+`main`. A push of a short-lived release branch alone does not
+exercise those gates. The [test gates](../../specs/test-gates.md)
+list what each one runs. Verify every
 affected job on the exact commit. Local verification remains required.
 
 ```bash
@@ -386,8 +384,8 @@ git ls-remote origin "refs/heads/<intended-release-ref>"
 ```
 
 Start Full verification on that commit and wait until it passes. Every publishing workflow refuses a tag whose exact
-commit has no passing run that was started this way. The run of the release pull request does not count, because it
-tested a temporary merge commit. One run covers every tag on the commit.
+commit has no passing run that was started this way. A run on a pull request does not count, because it
+tests a temporary merge commit. One run covers every tag on the commit.
 
 ```bash
 gh workflow run full-verification.yml --ref <intended-release-ref>
@@ -480,11 +478,6 @@ single-tag block above. Report verification before handing over a later wave.
 
 The Extension tag push publishes to its inferred channel by itself. The
 maintainer does not also dispatch `extension-publish.yml` for the same version.
-
-Plugins: the Plugins publish path stays blocked until its signing policy is
-activated; check
-[Isolated Plugins signing preparation](../RELEASE.md#isolated-plugins-signing-preparation)
-before preparing a `Plugins-v*` tag.
 
 #### First NuGet publish through trusted publishing
 
@@ -733,7 +726,7 @@ approved new commit each time. Stop on a conflict, failure or unexpected
 ref. Never force an update.
 
 A push to `release/X.Y` does not trigger the Build and Test workflows
-for `main` and `develop`. Run Step 6 and Full verification on the actual branch commit before
+for `main`. Run Step 6 and Full verification on the actual branch commit before
 tagging. A draft PR to `main` can also exercise the full comparison gates.
 Check which tree those jobs verified. Keep the PR unmerged until the
 post-release comparison below.
@@ -822,7 +815,7 @@ set `NuGetAuditMode=direct` in `Directory.Build.props` to unblock CI.
 
 **Prevention:** run all the Step 6 gates locally, then open the release PR as a
 draft and let its CI finish before marking it ready (Step 7), so these surface
-before the merge. PRs to `main` require Full verification (Step 6).
+before the merge.
 
 ### Large tag batches suppress GitHub Actions events
 
@@ -877,8 +870,6 @@ maintainer fixes the credential where it lives:
   deleted; release a new version instead.
 - **Extension:** there is no stored token. A failure points at the trusted publishing policy on the publisher's Marketplace page.
   A rerun of an older tag reads the `ADO_MARKETPLACE_PAT` repository secret and fails once that is deleted.
-- **Plugins signing:** the `PLUGINS_SNK_BASE64` repository secret, once the
-  signing policy is active.
 
 Each credential is listed in
 [Signing and credentials](../RELEASE.md#signing-and-credentials). Then the
@@ -910,7 +901,7 @@ affected package.
 - Reuse a version number for different content. SemVer consumers treat the tag
   and version as immutable identity.
 - Skip CI monitoring and public verification.
-- Commit a strong-name `.snk` file
+- Replace the committed strong-name key, or commit another `.snk` file
   ([Strong-Name Keys](../RELEASE.md#strong-name-keys)).
 - Expose a release secret anywhere outside the repository's Actions secrets
   ([Signing and credentials](../RELEASE.md#signing-and-credentials)).

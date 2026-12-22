@@ -3,13 +3,14 @@ import * as vscode from 'vscode';
 import { DaemonClient } from './daemonClient.js';
 import { claimStartFailureReport, daemonStartFailureMessage } from './daemonProtocol.js';
 import type { ProfileInfo } from './types.js';
-import { ProfileTreeDataProvider, ProfileTreeItem, getProfileId } from './views/profileTreeView.js';
+import { type EnvironmentTreeItem, ProfileTreeDataProvider, ProfileTreeItem, getProfileId } from './views/profileTreeView.js';
 import { ToolsTreeDataProvider } from './views/toolsTreeView.js';
 import { registerProfileCommands } from './commands/profileCommands.js';
 import { registerEnvironmentConfigCommand } from './commands/environmentConfigCommand.js';
 import { registerDefaultEnvironmentCommands } from './commands/defaultEnvironmentCommands.js';
 import { registerBrowserCommands } from './commands/browserCommands.js';
 import { registerEnvironmentDetailsCommand } from './commands/environmentDetailsCommand.js';
+import { registerPluginTreeCommands } from './commands/pluginTreeCommands.js';
 import { ExplainDocumentProvider } from './providers/explainDocumentProvider.js';
 import { WebResourceFileSystemProvider } from './providers/WebResourceFileSystemProvider.js';
 import { WEB_RESOURCE_SCHEME } from './providers/webResourceUri.js';
@@ -40,6 +41,12 @@ let logChannel: vscode.LogOutputChannel | undefined;
 let notebookControllerInstance: DataverseNotebookController | undefined;
 /** Closes the PPDS log of the current activation; see createLogCloser. */
 let closeLog: (() => Promise<void>) | undefined;
+
+/**
+ * An environment node of the Profiles tree, as the "for environment" commands receive it. Its
+ * `profileName` is the profile it is listed under; panels opened from it use that profile (#1727).
+ */
+type EnvironmentNode = Pick<EnvironmentTreeItem, 'envUrl' | 'envDisplayName' | 'profileName'>;
 
 /**
  * Wraps a command handler with structured start/end/error logging.
@@ -139,24 +146,8 @@ function registerPanelCommands(
         vscode.commands.registerCommand('ppds.openPlugins', () => {
             PluginsPanel.show(context.extensionUri, client);
         }),
-        vscode.commands.registerCommand('ppds.pluginTreeEnableStep', () => {
-            // Context menu command — the active PluginsPanel handles this via data-vscode-context nodeId
-            vscode.window.showInformationMessage('Use the plugin tree to enable a step (right-click a step node).');
-        }),
-        vscode.commands.registerCommand('ppds.pluginTreeDisableStep', () => {
-            vscode.window.showInformationMessage('Use the plugin tree to disable a step (right-click a step node).');
-        }),
-        vscode.commands.registerCommand('ppds.pluginTreeUnregister', () => {
-            vscode.window.showInformationMessage('Use the plugin tree to unregister (right-click a node).');
-        }),
-        vscode.commands.registerCommand('ppds.pluginTreeDownload', () => {
-            vscode.window.showInformationMessage('Use the plugin tree to download a binary (right-click an assembly or package).');
-        }),
         vscode.commands.registerCommand('ppds.openQueryInNotebook', (sql?: string) => {
             void openQueryInNotebook(sql ?? '');
-        }),
-        vscode.commands.registerCommand('ppds.openNotebooks', () => {
-            void createNewNotebook();
         }),
         vscode.commands.registerCommand('ppds.showLogs', () => {
             logChannel?.show();
@@ -326,57 +317,57 @@ export function activate(context: vscode.ExtensionContext): void {
     // ── Environment Commands (tree context menu) ────────────────────────
     context.subscriptions.push(
         // Open Data Explorer targeting this environment
-        vscode.commands.registerCommand('ppds.openDataExplorerForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openDataExplorerForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            QueryPanel.show(context.extensionUri, client, undefined, item.envUrl, item.envDisplayName);
+            QueryPanel.show(context.extensionUri, client, undefined, item.envUrl, item.envDisplayName, item.profileName ? { profileName: item.profileName } : undefined);
         })),
 
         // Open Solutions targeting this environment
-        vscode.commands.registerCommand('ppds.openSolutionsForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openSolutionsForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            SolutionsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            SolutionsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Import Jobs targeting this environment
-        vscode.commands.registerCommand('ppds.openImportJobsForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openImportJobsForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            ImportJobsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            ImportJobsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Plugin Traces targeting this environment
-        vscode.commands.registerCommand('ppds.openPluginTracesForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openPluginTracesForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            PluginTracesPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            PluginTracesPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Connection References targeting this environment
-        vscode.commands.registerCommand('ppds.openConnectionReferencesForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openConnectionReferencesForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            ConnectionReferencesPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            ConnectionReferencesPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Environment Variables targeting this environment
-        vscode.commands.registerCommand('ppds.openEnvironmentVariablesForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openEnvironmentVariablesForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            EnvironmentVariablesPanel.show(context.extensionUri, client, context, item.envUrl, item.envDisplayName);
+            EnvironmentVariablesPanel.show(context.extensionUri, client, context, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Web Resources targeting this environment
-        vscode.commands.registerCommand('ppds.openWebResourcesForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openWebResourcesForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            WebResourcesPanel.show(context.extensionUri, client, context, item.envUrl, item.envDisplayName, webResourceFsp);
+            WebResourcesPanel.show(context.extensionUri, client, context, item.envUrl, item.envDisplayName, webResourceFsp, item.profileName);
         })),
 
         // Open Plugins targeting this environment
-        vscode.commands.registerCommand('ppds.openPluginsForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openPluginsForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            PluginsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            PluginsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Metadata Browser targeting this environment
-        vscode.commands.registerCommand('ppds.openMetadataBrowserForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openMetadataBrowserForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            MetadataBrowserPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            MetadataBrowserPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Copy environment URL to clipboard
@@ -387,7 +378,7 @@ export function activate(context: vscode.ExtensionContext): void {
         }),
 
         // Test connection to environment (uses a lightweight query against the target env)
-        vscode.commands.registerCommand('ppds.testConnection', async (item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.testConnection', async (item: EnvironmentNode) => {
             if (!item?.envUrl) return;
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Testing connection to ${item.envDisplayName}\u2026` },
@@ -397,6 +388,7 @@ export function activate(context: vscode.ExtensionContext): void {
                             sql: 'SELECT TOP 1 name FROM organization',
                             top: 1,
                             environmentUrl: item.envUrl,
+                            profileName: item.profileName,
                         });
                         const orgName = String(result.records[0]?.['name'] ?? 'unknown');
                         vscode.window.showInformationMessage(
@@ -496,6 +488,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // ── Panel Commands ───────────────────────────────────────────────
     registerPanelCommands(context, client, webResourceFsp);
+    registerPluginTreeCommands(context);
 }
 
 /**

@@ -91,6 +91,12 @@ internal static class PluginPackageTestFixture
         return nupkgPath;
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> SingleAssemblies = new();
+
+    /// <summary>A real, empty assembly of the given name, for tests whose upload is checked but never loaded.</summary>
+    internal static byte[] CreateAssembly(string name) => SingleAssemblies.GetOrAdd(name,
+        static key => Compile(new TestPackageAssembly(key, key + ".dll", "public class Marker { }"), new Dictionary<string, byte[]>()));
+
     private static byte[] Compile(
         TestPackageAssembly source,
         IReadOnlyDictionary<string, byte[]> compiledAssemblies)
@@ -113,6 +119,9 @@ internal static class PluginPackageTestFixture
                 AppContext.BaseDirectory,
                 "TestAssets",
                 "Microsoft.Xrm.Sdk.net462.dll")));
+            // Early-bound classes derive from SDK classes, which use types from these libraries.
+            foreach (var library in new[] { "System.dll", "System.Core.dll", "System.Runtime.Serialization.dll" })
+                references.Add(MetadataReference.CreateFromFile(Path.Combine(referenceDirectory, library)));
         }
         if (source.ReferencesPpdsPlugins)
         {

@@ -80,15 +80,9 @@ public static class RelationshipCommandGroup
             Description = "Schema name of the intersect entity (many-to-many only). Defaults to --name."
         };
 
-        var cascadeDeleteOption = new Option<CascadeBehavior?>("--cascade-delete")
-        {
-            Description = "Cascade behavior for delete: Cascade, Active, NoCascade, RemoveLink, Restrict"
-        };
+        var cascadeDeleteOption = CreateCascadeOption("Delete");
 
-        var cascadeAssignOption = new Option<CascadeBehavior?>("--cascade-assign")
-        {
-            Description = "Cascade behavior for assign: Cascade, Active, NoCascade, UserOwned"
-        };
+        var cascadeAssignOption = CreateCascadeOption("Assign");
 
         var dryRunOption = new Option<bool>("--dry-run")
         {
@@ -151,8 +145,8 @@ public static class RelationshipCommandGroup
         string? lookupName,
         string? lookupDisplayName,
         string? intersectEntity,
-        CascadeBehavior? cascadeDelete,
-        CascadeBehavior? cascadeAssign,
+        string? cascadeDelete,
+        string? cascadeAssign,
         bool dryRun,
         string? profile,
         string? environment,
@@ -164,6 +158,13 @@ public static class RelationshipCommandGroup
 
         try
         {
+            // Settings not given stay null: the service sends the default for each of them and reports all six.
+            var cascade = new CascadeConfigurationDto
+            {
+                Delete = ParseCascade("Delete", cascadeDelete),
+                Assign = ParseCascade("Assign", cascadeAssign)
+            };
+
             await using var serviceProvider = serviceProviderFactory is null
                 ? await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile, environment,
@@ -184,23 +185,13 @@ public static class RelationshipCommandGroup
                     : $"Creating {type} relationship '{name}'...");
             }
 
-            CascadeConfigurationDto? cascade = null;
-            if (cascadeDelete.HasValue || cascadeAssign.HasValue)
-            {
-                cascade = new CascadeConfigurationDto
-                {
-                    Delete = cascadeDelete,
-                    Assign = cascadeAssign
-                };
-            }
-
             CreateRelationshipResult result;
 
             if (type == "many-to-many")
             {
                 if (!globalOptions.IsJsonMode &&
                     (lookupName is not null || lookupDisplayName is not null ||
-                     cascadeDelete.HasValue || cascadeAssign.HasValue))
+                     cascadeDelete is not null || cascadeAssign is not null))
                 {
                     Console.Error.WriteLine("Warning: --lookup-name, --lookup-display-name, --cascade-delete, and --cascade-assign apply to one-to-many only and are ignored for many-to-many.");
                 }
@@ -254,6 +245,9 @@ public static class RelationshipCommandGroup
                     Console.Error.WriteLine($"Relationship '{result.SchemaName}' created successfully.");
                 }
 
+                if (result.CascadeSettings is { } settings)
+                    Console.Error.WriteLine($"Cascade settings{(dryRun ? " (nothing sent)" : "")}: {string.Join(", ", settings.Select(s => $"{s.Setting} {s.After}"))}");
+
                 foreach (var msg in result.ValidationMessages)
                 {
                     Console.Error.WriteLine($"  [{msg.Rule}] {msg.Field}: {msg.Message}");
@@ -278,6 +272,60 @@ public static class RelationshipCommandGroup
 
     internal static Command CreateUpdateCommand() => CreateUpdateCommand(null);
 
+    /// <summary>
+    /// A cascade option of the update command. It is text, parsed by <see cref="CascadeActionRules.TryParse"/> (a name
+    /// valid for the action, nothing else), so no number or list of names reaches the service (#1919).
+    /// </summary>
+    private static Option<string?> CascadeOption(string action) => new($"--cascade-{action.ToLowerInvariant()}")
+    {
+        Description = $"New cascade behavior for {action.ToLowerInvariant()}: {CascadeActionRules.Describe(action)}. Not given: kept as it is"
+    };
+
+    /// <summary>A cascade option of the create command, parsed like <see cref="CascadeOption"/> (#1942).</summary>
+    private static Option<string?> CreateCascadeOption(string action) => new($"--cascade-{action.ToLowerInvariant()}")
+    {
+        Description = $"Cascade behavior for {action.ToLowerInvariant()} (one-to-many only): {CascadeActionRules.Describe(action)}. Default: {CascadeActionRules.DefaultFor(action, "")}"
+    };
+
+    private static CascadeBehavior? ParseCascade(string action, string? text)
+    {
+        if (text == null)
+            return null;
+        return CascadeActionRules.TryParse(action, text, out var value)
+            ? value
+            : throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
+                $"--cascade-{action.ToLowerInvariant()}: {CascadeActionRules.InvalidValueMessage(action)} Give one name. Nothing was changed.",
+                $"CascadeConfiguration.{action}");
+    }
+
+    /// <summary>
+    /// Parses the update command's cascade options. Text that does not name a value valid for its action is refused
+    /// before anything is read, listing that action's values; so is a request with no cascade option.
+    /// </summary>
+    internal static CascadeConfigurationDto ParseCascadeOptions(
+        string? delete, string? assign, string? merge, string? reparent, string? share, string? unshare)
+    {
+        var given = new (string Action, string? Text)[]
+        {
+            ("Delete", delete), ("Assign", assign), ("Merge", merge),
+            ("Reparent", reparent), ("Share", share), ("Unshare", unshare)
+        };
+        if (given.All(g => g.Text == null))
+            throw new MetadataValidationException(MetadataErrorCodes.MissingRequiredField,
+                "Nothing to update: give at least one of --cascade-assign, --cascade-delete, --cascade-merge, --cascade-reparent, --cascade-share or --cascade-unshare.",
+                "CascadeConfiguration");
+
+        return new CascadeConfigurationDto
+        {
+            Delete = ParseCascade("Delete", delete),
+            Assign = ParseCascade("Assign", assign),
+            Merge = ParseCascade("Merge", merge),
+            Reparent = ParseCascade("Reparent", reparent),
+            Share = ParseCascade("Share", share),
+            Unshare = ParseCascade("Unshare", unshare)
+        };
+    }
+
     internal static Command CreateUpdateCommand(Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory)
     {
         var solutionOption = new Option<string>("--solution", "-s")
@@ -292,43 +340,25 @@ public static class RelationshipCommandGroup
             Required = true
         };
 
-        var cascadeDeleteOption = new Option<CascadeBehavior?>("--cascade-delete")
-        {
-            Description = "Updated cascade behavior for delete"
-        };
+        var cascadeDeleteOption = CascadeOption("Delete");
 
-        var cascadeAssignOption = new Option<CascadeBehavior?>("--cascade-assign")
-        {
-            Description = "Updated cascade behavior for assign"
-        };
+        var cascadeAssignOption = CascadeOption("Assign");
 
-        var cascadeMergeOption = new Option<CascadeBehavior?>("--cascade-merge")
-        {
-            Description = "Updated cascade behavior for merge"
-        };
+        var cascadeMergeOption = CascadeOption("Merge");
 
-        var cascadeReparentOption = new Option<CascadeBehavior?>("--cascade-reparent")
-        {
-            Description = "Updated cascade behavior for reparent"
-        };
+        var cascadeReparentOption = CascadeOption("Reparent");
 
-        var cascadeShareOption = new Option<CascadeBehavior?>("--cascade-share")
-        {
-            Description = "Updated cascade behavior for share"
-        };
+        var cascadeShareOption = CascadeOption("Share");
 
-        var cascadeUnshareOption = new Option<CascadeBehavior?>("--cascade-unshare")
-        {
-            Description = "Updated cascade behavior for unshare"
-        };
+        var cascadeUnshareOption = CascadeOption("Unshare");
 
         var dryRunOption = new Option<bool>("--dry-run")
         {
-            Description = MetadataDryRunScope.InputsHelp,
+            Description = MetadataDryRunScope.CurrentSettingsHelp,
             DefaultValueFactory = _ => false
         };
 
-        var command = new Command("update", "Update an existing Dataverse relationship")
+        var command = new Command("update", "Update an existing one-to-many relationship. Only the cascade settings given change; the others keep their current values. The relationship is read and then written back whole: a change someone else makes in between is overwritten (last writer wins).")
         {
             solutionOption,
             nameOption,
@@ -370,15 +400,22 @@ public static class RelationshipCommandGroup
         return command;
     }
 
+    /// <summary>
+    /// Microsoft documents that changing Reparent or Share to Cascade None starts the inherited access rights cleanup
+    /// system job, which removes access that users had only through this cascading.
+    /// </summary>
+    internal static string InheritedAccessNotice(bool dryRun) =>
+        (dryRun ? "If this is applied: " : "") + CascadeActionRules.InheritedAccessCleanupNotice;
+
     private static async Task<int> ExecuteUpdateAsync(
         string solution,
         string name,
-        CascadeBehavior? cascadeDelete,
-        CascadeBehavior? cascadeAssign,
-        CascadeBehavior? cascadeMerge,
-        CascadeBehavior? cascadeReparent,
-        CascadeBehavior? cascadeShare,
-        CascadeBehavior? cascadeUnshare,
+        string? cascadeDelete,
+        string? cascadeAssign,
+        string? cascadeMerge,
+        string? cascadeReparent,
+        string? cascadeShare,
+        string? cascadeUnshare,
         bool dryRun,
         string? profile,
         string? environment,
@@ -390,6 +427,9 @@ public static class RelationshipCommandGroup
 
         try
         {
+            // Parsed before any connection or read: a value that names nothing valid is refused here.
+            var cascade = ParseCascadeOptions(cascadeDelete, cascadeAssign, cascadeMerge, cascadeReparent, cascadeShare, cascadeUnshare);
+
             await using var serviceProvider = serviceProviderFactory is null
                 ? await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile, environment,
@@ -408,21 +448,6 @@ public static class RelationshipCommandGroup
                 Console.Error.WriteLine(dryRun ? "Validating relationship update..." : $"Updating relationship '{name}'...");
             }
 
-            CascadeConfigurationDto? cascade = null;
-            if (cascadeDelete.HasValue || cascadeAssign.HasValue || cascadeMerge.HasValue ||
-                cascadeReparent.HasValue || cascadeShare.HasValue || cascadeUnshare.HasValue)
-            {
-                cascade = new CascadeConfigurationDto
-                {
-                    Delete = cascadeDelete,
-                    Assign = cascadeAssign,
-                    Merge = cascadeMerge,
-                    Reparent = cascadeReparent,
-                    Share = cascadeShare,
-                    Unshare = cascadeUnshare
-                };
-            }
-
             var request = new UpdateRelationshipRequest
             {
                 SolutionUniqueName = solution,
@@ -431,29 +456,45 @@ public static class RelationshipCommandGroup
                 DryRun = dryRun
             };
 
-            await authoringService.UpdateRelationshipAsync(request, ct: cancellationToken);
+            var result = await authoringService.UpdateRelationshipAsync(request, ct: cancellationToken);
 
             // Relationships span two entities; the request DTO doesn't carry them, so suggest publish --all.
             const string publishHint = "ppds publish --all";
 
             if (globalOptions.IsJsonMode)
             {
-                MetadataDryRunScope.Inputs.WriteSuccess(writer, dryRun, new
+                MetadataDryRunScope.CurrentSettings.WriteSuccess(writer, dryRun, new
                 {
-                    name,
-                    updated = true,
+                    name = result.SchemaName,
+                    updated = result.WasSent,
                     dryRun,
-                    requiresPublish = !dryRun,
-                    publishHint = dryRun ? null : publishHint
+                    nothingToChange = !result.HasChanges,
+                    requiresPublish = result.WasSent,
+                    publishHint = result.WasSent ? publishHint : null,
+                    removesInheritedAccess = result.RemovesInheritedAccess,
+                    cascadeSettings = result.CascadeSettings.Select(s => new
+                    {
+                        setting = s.Setting,
+                        before = s.Before.ToString(),
+                        after = s.After.ToString(),
+                        requested = s.Requested,
+                        changed = s.Changed
+                    }).ToList()
                 });
-            }
-            else if (dryRun)
-            {
-                MetadataDryRunScope.Inputs.WriteDiagnostic();
             }
             else
             {
-                Console.Error.WriteLine($"Relationship '{name}' updated. Run '{publishHint}' to publish changes.");
+                Console.Error.WriteLine(dryRun ? "Cascade settings (before -> after, nothing sent):" : "Cascade settings (before -> after):");
+                foreach (var setting in result.CascadeSettings)
+                    Console.Error.WriteLine($"  {setting.Setting,-9} {setting.Before} -> {setting.After}{(setting.Changed ? "" : " (unchanged)")}");
+                if (result.RemovesInheritedAccess)
+                    Console.Error.WriteLine(InheritedAccessNotice(dryRun));
+                if (dryRun)
+                    MetadataDryRunScope.CurrentSettings.WriteDiagnostic();
+                else if (!result.WasSent)
+                    Console.Error.WriteLine($"Relationship '{result.SchemaName}' already has every value given; nothing was sent.");
+                else
+                    Console.Error.WriteLine($"Relationship '{result.SchemaName}' updated. Run '{publishHint}' to publish changes.");
             }
 
             return ExitCodes.Success;

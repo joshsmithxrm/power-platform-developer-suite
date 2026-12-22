@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure.Errors;
@@ -66,7 +67,7 @@ public partial class PluginReconciliationWriteTests
         using var fixture = await RpcFixture.CreateAsync(registration);
 
         var ex = await Assert.ThrowsAsync<RpcException>(() =>
-            fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String([0x4d, 0x5a])));
+            fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String(PluginPackageTestFixture.CreateAssembly("Contoso.Plugins"))));
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.StructuredErrorCode);
         Assert.Contains($"{first} (version 1.0.0.0)", ex.Message);
@@ -97,7 +98,7 @@ public partial class PluginReconciliationWriteTests
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PluginRegistrationService>.Instance);
         using var fixture = await RpcFixture.CreateAsync(registration);
 
-        var response = await fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String([0x4d, 0x5a]));
+        var response = await fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String(PluginPackageTestFixture.CreateAssembly("Contoso.Plugins")));
 
         if (matches == 1)
         {
@@ -147,6 +148,78 @@ public partial class PluginReconciliationWriteTests
         Assert.Contains(second.ToString(), ex.Message);
         Assert.All(client.Invocations.Select(i => i.Method.Name),
             name => Assert.Contains(name, new[] { "RetrieveMultipleAsync", "DisposeAsync", "Dispose" }));
+    }
+
+    // GH #2267: a generated name leaves out the stage, so an existing step that has it may be another step.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public async Task Rpc_RegisterStep_GeneratedNameThatExists_IsRefusedWithItsCodeBeforeAnyWrite(string? name)
+    {
+        _existing["name"] = "Update of account";
+        using var fixture = await RpcFixture.CreateAsync(_service);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() =>
+            fixture.Handler.PluginsRegisterStepAsync(Guid.NewGuid().ToString(), "Update", "account", "PostOperation", name: name, secureConfiguration: "synthetic"));
+
+        Assert.Equal(ErrorCodes.Operation.Duplicate, ex.StructuredErrorCode);
+        Assert.Contains("'Update of account' already exists", ex.Message);
+        Assert.Contains("Give a name to add another step", ex.Message);
+        Assert.Empty(_writes);
+        _client.Verify(c => c.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Rpc_RegisterStep_GivenNameThatExists_StillUpdatesThatStep()
+    {
+        using var fixture = await RpcFixture.CreateAsync(_service);
+
+        var response = await fixture.Handler.PluginsRegisterStepAsync(Guid.NewGuid().ToString(), "Update", "account", "PostOperation", name: "Mine");
+
+        Assert.Equal(_existing.Id.ToString(), response.Id);
+        Assert.Equal(_existing.Id, Assert.Single(_writes).Id);
+    }
+
+    // GH #2239, GH #2131: the refusals reach the caller with their code and message.
+    [Fact]
+    public async Task Rpc_ServiceEndpointAndDataProviderRefusals_KeepTheirCodeAndMessage()
+    {
+        var client = new Mock<PPDS.Dataverse.Pooling.IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryBase q, CancellationToken _) =>
+            {
+                var entity = ((Microsoft.Xrm.Sdk.Query.QueryExpression)q).EntityName;
+                return new Microsoft.Xrm.Sdk.EntityCollection(new List<Microsoft.Xrm.Sdk.Entity> { new(entity, Guid.NewGuid()), new(entity, Guid.NewGuid()) });
+            });
+        var pool = new Mock<PPDS.Dataverse.Pooling.IDataverseConnectionPool>(MockBehavior.Strict);
+        pool.Setup(p => p.GetClientAsync(It.IsAny<PPDS.Dataverse.Client.DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+        var guard = new PPDS.Cli.Tests.Services.Shared.InactiveFakeShakedownGuard();
+        PPDS.Cli.Services.IServiceEndpointService endpoints = new PPDS.Cli.Services.ServiceEndpointService(pool.Object, guard,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<PPDS.Cli.Services.ServiceEndpointService>.Instance);
+        PPDS.Cli.Services.IDataProviderService providers = new PPDS.Cli.Services.DataProviderService(pool.Object, guard,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<PPDS.Cli.Services.DataProviderService>.Instance);
+        using var fixture = await RpcFixture.CreateAsync(_service, configure: s => s.AddSingleton(endpoints).AddSingleton(providers));
+        var handler = fixture.Handler;
+        var id = Guid.NewGuid().ToString();
+
+        var calls = new (Func<Task> Call, string Code, string Text)[]
+        {
+            (() => handler.ServiceEndpointsRegisterAsync("n", "Quue", namespaceAddress: "sb://x", path: "p", authType: "SASKey"), ErrorCodes.ServiceEndpoint.ValidationFailed, "'Quue'"),
+            (() => handler.ServiceEndpointsRegisterAsync("n", "Webhook", url: "https://example.com", authType: "Key"), ErrorCodes.ServiceEndpoint.ValidationFailed, "'Key'"),
+            (() => handler.ServiceEndpointsUpdateAsync(id, authType: "Key"), ErrorCodes.ServiceEndpoint.ValidationFailed, "'Key'"),
+            (() => handler.DataProvidersGetAsync("shared"), ErrorCodes.Validation.InvalidValue, "ambiguous"),
+            (() => handler.DataSourcesGetAsync("shared"), ErrorCodes.Validation.InvalidValue, "ambiguous"),
+            (() => handler.DataSourcesUnregisterAsync(id, force: true), ErrorCodes.DataSource.HasDependents, "Nothing was deleted")
+        };
+        foreach (var (call, code, text) in calls)
+        {
+            var ex = await Assert.ThrowsAsync<RpcException>(call);
+            Assert.Equal(code, ex.StructuredErrorCode);
+            Assert.Contains(text, ex.Message);
+        }
+        Assert.All(client.Invocations.Select(i => i.Method.Name),
+            method => Assert.Contains(method, new[] { "RetrieveMultipleAsync", "DisposeAsync", "Dispose" }));
     }
 
     // GH #2018: customApis/setPlugin passes the service's ambiguity refusal on with its code and
