@@ -2,8 +2,40 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Identity.Client;
+using PPDS.Auth.Profiles;
+using PPDS.Internal;
 
 namespace PPDS.Auth.Credentials;
+
+/// <summary>The account a sign-in must use: what a profile records of it, or the account that signed in just now.</summary>
+internal sealed record ExpectedAccount(string? HomeAccountId, string? TenantId, string? Username, string? ObjectId = null)
+{
+    internal static ExpectedAccount Of(AuthProfile profile)
+        => new(profile.HomeAccountId, profile.TenantId, profile.Username, profile.ObjectId);
+
+    /// <summary>The account of <paramref name="signedIn"/>, or this one before the first sign-in.</summary>
+    internal ExpectedAccount Or(AuthenticationResult? signedIn) => signedIn?.Account is { } account
+        ? new(account.HomeAccountId?.Identifier, TenantId, account.Username, signedIn.UniqueId)
+        : this;
+
+    /// <summary>Whether it is known who the account belongs to. A HomeAccountId does not tell: earlier versions could record another account's (#2155).</summary>
+    internal bool IsNamed => !string.IsNullOrWhiteSpace(Username) || !string.IsNullOrWhiteSpace(ObjectId);
+
+    /// <summary>
+    /// Whether <paramref name="account"/> is this one. A user who was renamed keeps the object ID. A guest has one
+    /// object ID in the home tenant and another in each tenant that invited them, so all known ones count.
+    /// </summary>
+    /// <param name="account">The account that MSAL found or signed in.</param>
+    /// <param name="objectId">The object ID in the token's tenant, after a sign-in.</param>
+    internal bool Matches(IAccount? account, string? objectId = null)
+        => Same(Username, account?.Username)
+            || Same(ObjectId, objectId)
+            || Same(ObjectId, account?.HomeAccountId?.ObjectId)
+            || account?.GetTenantProfiles()?.Any(tenant => Same(ObjectId, tenant.Oid)) == true;
+
+    private static bool Same(string? expected, string? actual)
+        => !string.IsNullOrWhiteSpace(expected) && string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
+}
 
 /// <summary>
 /// Helper class for MSAL account lookup operations.
@@ -11,79 +43,68 @@ namespace PPDS.Auth.Credentials;
 /// </summary>
 internal static class MsalAccountHelper
 {
+    internal const string WrongAccountCode = "Auth.WrongAccount";
+
     /// <summary>
-    /// Finds the correct cached account for a profile.
-    /// Uses HomeAccountId for precise lookup, falls back to tenant filtering, then username.
+    /// Finds the cached account of a profile. It is never another account: when the profile names its user, only that
+    /// user's account counts, and otherwise only the single account of the tenant.
     /// </summary>
     /// <param name="msalClient">The MSAL public client application.</param>
-    /// <param name="homeAccountId">Optional MSAL home account identifier for precise lookup.</param>
-    /// <param name="tenantId">Optional tenant ID for filtering.</param>
-    /// <param name="username">Optional username for filtering.</param>
+    /// <param name="expected">The account to find.</param>
     /// <returns>The matching account, or null if no match found (forces re-authentication).</returns>
-    internal static async Task<IAccount?> FindAccountAsync(
-        IPublicClientApplication msalClient,
-        string? homeAccountId,
-        string? tenantId,
-        string? username = null)
+    internal static async Task<IAccount?> FindAccountAsync(IPublicClientApplication msalClient, ExpectedAccount expected)
     {
-        AuthDebugLog.WriteLine($"FindAccountAsync: homeAccountId={!string.IsNullOrEmpty(homeAccountId)}, tenantId={!string.IsNullOrEmpty(tenantId)}, username={!string.IsNullOrEmpty(username)}");
+        AuthDebugLog.WriteLine($"FindAccountAsync: homeAccountId={!string.IsNullOrEmpty(expected.HomeAccountId)}, tenantId={!string.IsNullOrEmpty(expected.TenantId)}, named={expected.IsNamed}");
 
         // Best case: we have the exact account identifier stored
-        if (!string.IsNullOrEmpty(homeAccountId))
+        if (!string.IsNullOrEmpty(expected.HomeAccountId))
         {
-            AuthDebugLog.WriteLine($"  Attempting HomeAccountId lookup: {homeAccountId}");
-            var account = await msalClient.GetAccountAsync(homeAccountId).ConfigureAwait(false);
-            if (account != null)
+            var account = await msalClient.GetAccountAsync(expected.HomeAccountId).ConfigureAwait(false);
+            if (account != null && (!expected.IsNamed || expected.Matches(account)))
             {
                 AuthDebugLog.WriteLine($"  SUCCESS: Found account by HomeAccountId (upn={LogIdentityHelper.HashIdentifier(account.Username)})");
                 return account;
             }
-            AuthDebugLog.WriteLine("  HomeAccountId lookup returned null - account not in cache");
+            AuthDebugLog.WriteLine(account == null
+                ? "  HomeAccountId lookup returned null - account not in cache"
+                : "  The recorded HomeAccountId is another user's account - ignored");
         }
 
-        // Fall back to filtering accounts
-        var accounts = await msalClient.GetAccountsAsync().ConfigureAwait(false);
-        var accountList = accounts.ToList();
+        var accounts = (await msalClient.GetAccountsAsync().ConfigureAwait(false)).ToList();
+        AuthDebugLog.WriteLine($"  Account cache contains {accounts.Count} account(s)");
 
-        AuthDebugLog.WriteLine($"  Account cache contains {accountList.Count} account(s)");
+        var candidates = expected.IsNamed
+            ? accounts.Where(account => expected.Matches(account)).ToList()
+            : accounts.Where(InTenant).ToList();
+        var found = expected.IsNamed
+            ? candidates.FirstOrDefault(InTenant) ?? candidates.FirstOrDefault()
+            : candidates.Count == 1 ? candidates[0] : null;
 
-        if (accountList.Count == 0)
-        {
-            AuthDebugLog.WriteLine("  FAIL: No accounts in cache - returning null (will force re-auth)");
-            return null;
-        }
+        // Null forces a new sign-in. Never silently use an account that may be another user's.
+        AuthDebugLog.WriteLine(found == null
+            ? $"  FAIL: {candidates.Count} candidate(s), none certain - returning null (will force re-auth)"
+            : $"  SUCCESS: Found account (upn={LogIdentityHelper.HashIdentifier(found.Username)})");
+        return found;
 
-        // If we have a tenant ID, filter by it to avoid cross-tenant token usage
-        if (!string.IsNullOrEmpty(tenantId))
-        {
-            AuthDebugLog.WriteLine($"  Attempting TenantId lookup: {tenantId}");
-            var tenantAccount = accountList.FirstOrDefault(a =>
-                string.Equals(a.HomeAccountId?.TenantId, tenantId, StringComparison.OrdinalIgnoreCase));
-            if (tenantAccount != null)
-            {
-                AuthDebugLog.WriteLine($"  SUCCESS: Found account by TenantId (upn={LogIdentityHelper.HashIdentifier(tenantAccount.Username)})");
-                return tenantAccount;
-            }
-            AuthDebugLog.WriteLine("  TenantId lookup found no match");
-        }
+        bool InTenant(IAccount account) => !string.IsNullOrEmpty(expected.TenantId)
+            && string.Equals(account.HomeAccountId?.TenantId, expected.TenantId, StringComparison.OrdinalIgnoreCase);
+    }
 
-        // Fall back to username match
-        if (!string.IsNullOrEmpty(username))
-        {
-            AuthDebugLog.WriteLine($"  Attempting Username lookup: upn={LogIdentityHelper.HashIdentifier(username)}");
-            var usernameAccount = accountList.FirstOrDefault(a =>
-                string.Equals(a.Username, username, StringComparison.OrdinalIgnoreCase));
-            if (usernameAccount != null)
-            {
-                AuthDebugLog.WriteLine($"  SUCCESS: Found account by Username (upn={LogIdentityHelper.HashIdentifier(usernameAccount.Username)})");
-                return usernameAccount;
-            }
-            AuthDebugLog.WriteLine("  Username lookup found no match");
-        }
+    /// <summary>
+    /// Refuses the result of an interactive sign-in when the user chose another account than the profile's. Call it
+    /// before the result is kept, so that neither its token nor its HomeAccountId is used (#2155).
+    /// </summary>
+    /// <exception cref="AuthenticationException">Another account signed in.</exception>
+    internal static AuthenticationResult RequireAccount(AuthenticationResult result, ExpectedAccount expected)
+    {
+        if (!expected.IsNamed || expected.Matches(result.Account, result.UniqueId))
+            return result;
 
-        // If we can't find the right account, return null to force re-authentication.
-        // Never silently use a random cached account - that causes cross-tenant issues.
-        AuthDebugLog.WriteLine("  FAIL: No matching account found - returning null (will force re-auth)");
-        return null;
+        var exception = new AuthenticationException(
+            $"You signed in as '{result.Account?.Username}', but the profile is for '{(string.IsNullOrWhiteSpace(expected.Username) ? expected.ObjectId : expected.Username)}', so nothing was done. " +
+            "Try again and choose that account. To use the other account, create a profile for it with 'ppds auth create'.",
+            WrongAccountCode);
+        exception.Data[InteractiveSignInGuard.NoRetryKey] = WrongAccountCode;
+        throw exception;
     }
 }

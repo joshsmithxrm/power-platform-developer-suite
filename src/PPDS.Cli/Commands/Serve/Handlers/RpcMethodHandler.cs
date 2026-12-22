@@ -517,6 +517,18 @@ public partial class RpcMethodHandler : IDisposable
                 profilesEx.ErrorCode);
             throw ToRpcException(profilesEx);
         }
+        catch (Exception ex) when (ExceptionMapper.FindSignInRefusal(ex) is { ErrorCode: { } code } refusal)
+        {
+            // PPDS's own text that says how to sign in, or that another account signed in (#2155), so it is passed on.
+            _logger.LogWarning(
+                ex,
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                code);
+            throw new RpcException(code, refusal.Message);
+        }
         catch (PpdsNotFoundException notFoundEx)
         {
             // The message names only the kind of thing and the name or id the caller asked for, so it is passed on (#2295).

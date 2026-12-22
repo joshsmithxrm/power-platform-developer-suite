@@ -76,6 +76,11 @@ A sign-in can wait for a person who isn't there. Several limits prevent that:
 user gets `Auth.TokenCacheUnavailable` with the cause. Treating it as "not signed in" would open a
 browser on every call and hide the real problem.
 
+**A profile never signs in as someone else.** The saved sign-in is found by the profile's user name or object
+ID. If it isn't there, PPDS asks for a sign-in. If another account then signs in, PPDS refuses with
+`Auth.WrongAccount` and doesn't record that account. The rule is in
+[`MsalAccountHelper`](../../src/PPDS.Auth/Credentials/MsalAccountHelper.cs).
+
 **Prompts can be blocked.** The AppContext switch `PPDS.BlockInteractiveSignIn`, or
 `PPDS_NO_INTERACTIVE_SIGN_IN=1` for child processes, refuses browser and device-code sign-in with
 `Auth.InteractiveSignInBlocked`. Silent sign-in and service principals still work. Tests turn it on, so
@@ -86,5 +91,6 @@ that a test can never open a real sign-in. The rule is in
 
 - Don't put a secret in `profiles.json`, a log line or an error message.
 - Don't hold the profile lock while waiting for a person or the network.
-- New ways to sign in must check `InteractiveSignInGuard` before they show anything.
+- New ways to sign in must check `InteractiveSignInGuard` before they show anything, and pass the result
+  through `MsalAccountHelper.RequireAccount`.
 - If the environment or identity is unclear, stop. Don't pick one.
