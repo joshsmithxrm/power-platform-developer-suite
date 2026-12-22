@@ -53,6 +53,8 @@ const WRITES = [
 function open(answer: 'confirm' | 'dismiss' = 'confirm') {
     const daemon = {
         onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
+        // Saved as Production, though the panel shows what discovery lists.
+        envConfigGet: vi.fn(async (url: string) => url === TARGET.environmentUrl ? { type: 'Production', resolvedType: 'Sandbox' } : {}),
         pluginsList: vi.fn().mockResolvedValue({ assemblies: [], packages: [], serviceEndpoints: [], customApis: [], dataSources: [] }),
         dataProvidersList: vi.fn().mockResolvedValue({ providers: [] }),
         pluginsMessages: vi.fn().mockResolvedValue({ messages: ['Create', 'Update'] }),
@@ -65,6 +67,7 @@ function open(answer: 'confirm' | 'dismiss' = 'confirm') {
     };
     const panel: any = PluginsPanel.show({} as vscode.Uri, daemon as unknown as DaemonClient, TARGET.environmentUrl, 'Dev');
     panel.profileName = TARGET.profileName;
+    panel.environmentType = 'Sandbox';
     opened.push(panel);
     const ask = vi.mocked(vscode.window.showWarningMessage);
     ask.mockImplementation((async (_question: string, _options: unknown, label: string) => answer === 'confirm' ? label : undefined) as never);
@@ -128,7 +131,7 @@ describe('the Plugins panel\'s writes', () => {
 
         await save(write);
 
-        expect(ask.mock.calls.map(args => args[0])).toEqual([`${question}\n\nEnvironment: Dev (${TO[0]}), profile "dev"`]);
+        expect(ask.mock.calls.map(args => args[0])).toEqual([`${question}\n\nEnvironment: Dev (${TO[0]}), profile "dev", Production`]);
         expect(sent()).toEqual([call]);
         // The form is answered before the tree is read again, and the item is selected in that tree.
         const messages = posted();
@@ -218,7 +221,7 @@ describe('the Plugins panel\'s writes', () => {
         daemon.pluginsResolveNewPackage.mockResolvedValue({ registeredName: 'dev_C', underOtherPublishers: ['other_C'] });
         await save(NEW_PACKAGE);
         expect(ask.mock.calls[0]?.[0]).toBe('Register "C.nupkg" in solution "Core" under the permanent name "dev_C"?\n\n'
-            + `"other_C" is already registered. This adds another package next to it.\n\nEnvironment: Dev (${TO[0]}), profile "dev"`);
+            + `"other_C" is already registered. This adds another package next to it.\n\nEnvironment: Dev (${TO[0]}), profile "dev", Production`);
         expect(sent()).toHaveLength(1);
     });
 

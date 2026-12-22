@@ -79,7 +79,8 @@ that writes to one is refused with `Environment.ConfirmationRequired`, before th
 unless its `confirmEnvironment` is the environment's address. Nothing is remembered: each request
 confirms for itself. The refusal's `protectedEnvironment` has the address and the saved type, so that
 the extension can ask. It asks once for each environment and profile in a window; deleting and
-publishing ask every time, and so do the writes of the Plugins panel (`confirmedWrite.ts`).
+publishing ask every time, and so do the writes of the Plugins panel (`confirmedWrite.ts`). Every
+question shows the saved type, not the type in the panel, which may come from discovery or the address.
 
 On the command line, forms, views, flow activation, `api request`, model-driven apps and
 `solutions import` check this, and so do the MCP tools that write. The `data` commands and several

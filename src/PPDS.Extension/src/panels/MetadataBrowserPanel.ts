@@ -282,7 +282,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
         const solutionUniqueName = await vscode.window.showInputBox({ title: 'Delete Table — Solution', prompt: 'Solution unique name', placeHolder: 'e.g. contoso_core' });
         if (!solutionUniqueName) return;
 
-        if (!await askToWrite(target, `Delete table ${entityLogicalName}? This cannot be undone.`, 'Delete')) return;
+        if (!await askToWrite(this.daemon, target, `Delete table ${entityLogicalName}? This cannot be undone.`, 'Delete')) return;
 
         try {
             const result = await this.daemon.metadataDeleteTable(
@@ -344,7 +344,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
         const solutionUniqueName = await vscode.window.showInputBox({ title: 'Delete Column — Solution', prompt: 'Solution unique name', placeHolder: 'e.g. contoso_core' });
         if (!solutionUniqueName) return;
 
-        if (!await askToWrite(target, `Delete column ${columnLogicalName} of ${entityLogicalName}? This cannot be undone.`, 'Delete')) return;
+        if (!await askToWrite(this.daemon, target, `Delete column ${columnLogicalName} of ${entityLogicalName}? This cannot be undone.`, 'Delete')) return;
 
         try {
             const result = await this.daemon.metadataDeleteColumn(

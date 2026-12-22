@@ -9,7 +9,7 @@ const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
 vi.mock('vscode', () => ({ window: { showWarningMessage: ask } }));
 
 const A = 'https://a.crm.dynamics.com';
-const TARGET: WriteTarget = { environmentUrl: A, profileName: `p#${'0'.repeat(64)}`, environmentName: 'Env A', environmentType: 'Sandbox' };
+const TARGET: WriteTarget = { environmentUrl: A, profileName: `p#${'0'.repeat(64)}`, environmentName: 'Env A' };
 
 /** A write to an environment that is saved with `type`; the daemon does it only when the request confirms the address. */
 const write = (type: () => string | null = () => 'Production', url = A) => vi.fn(async (confirmEnvironment?: string) => {
@@ -18,14 +18,29 @@ const write = (type: () => string | null = () => 'Production', url = A) => vi.fn
 });
 
 let sendWrite: typeof import('../../utils/confirmedWrite.js').sendWrite;
+let askToWrite: typeof import('../../utils/confirmedWrite.js').askToWrite;
 beforeEach(async () => {
     vi.resetModules(); // A new window: nothing is confirmed yet.
-    ({ sendWrite } = await import('../../utils/confirmedWrite.js'));
+    ({ sendWrite, askToWrite } = await import('../../utils/confirmedWrite.js'));
     ask.mockReset().mockImplementation(async (_question: string, _options: unknown, button: string) => button);
 });
 
 const save = (send: (confirm?: string) => Promise<{ done: boolean }>, target = TARGET, everyTime = false) =>
     sendWrite(target, 'Save x?', 'Save', send, { everyTime });
+
+describe('askToWrite', () => {
+    it.each([
+        ['the saved type', async () => ({ type: 'Production', resolvedType: 'Sandbox' }), 'Production'],
+        ['that none is saved', async () => ({ resolvedType: 'Development' }), 'no saved type'],
+        ['that the saved one says nothing', async () => ({ type: 'Unknown', resolvedType: 'Unknown' }), 'no saved type'],
+        ['that it could not be read', async () => { throw new Error('damaged file'); }, 'saved type unknown'],
+    ])('shows %s, not the type that is worked out', async (_what, read, shown) => {
+        const envConfigGet = vi.fn(read);
+        expect(await askToWrite({ envConfigGet } as never, TARGET, 'Delete x?', 'Delete')).toBe(true);
+        expect(envConfigGet).toHaveBeenCalledExactlyOnceWith(A);
+        expect(ask).toHaveBeenCalledExactlyOnceWith('Delete x?', { modal: true, detail: `Environment: Env A (${shown})\nProfile: p` }, 'Delete');
+    });
+});
 
 describe('sendWrite', () => {
     it('asks nothing when the daemon does the write', async () => {

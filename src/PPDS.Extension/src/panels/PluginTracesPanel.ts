@@ -293,7 +293,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
     private async confirmAndDeleteByIds(ids: string[]): Promise<void> {
         const target = this.writeTarget();
-        if (!await askToWrite(target, `Delete ${ids.length} trace(s)?`, 'Delete')) return;
+        if (!await askToWrite(this.daemon, target, `Delete ${ids.length} trace(s)?`, 'Delete')) return;
 
         try {
             const result = await this.daemon.pluginTracesDelete(ids, undefined, target.environmentUrl, target.profileName, target.environmentUrl);
@@ -309,7 +309,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
     private async confirmAndDeleteByAge(days: number): Promise<void> {
         const target = this.writeTarget();
-        if (!await askToWrite(target, `Delete all traces older than ${days} day(s)?`, 'Delete')) return;
+        if (!await askToWrite(this.daemon, target, `Delete all traces older than ${days} day(s)?`, 'Delete')) return;
 
         try {
             const result = await this.daemon.pluginTracesDelete(undefined, days, target.environmentUrl, target.profileName, target.environmentUrl);
@@ -339,7 +339,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     private async setTraceLevel(level: string): Promise<void> {
         const target = this.writeTarget();
         const isAll = level === 'All';
-        if (isAll && !await askToWrite(target,
+        if (isAll && !await askToWrite(this.daemon, target,
             "Set the trace level to 'All'? This writes many logs and can slow the environment down.", 'Set to All')) return;
 
         try {

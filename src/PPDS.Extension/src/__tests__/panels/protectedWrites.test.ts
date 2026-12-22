@@ -12,7 +12,8 @@ import { MetadataBrowserPanel } from '../../panels/MetadataBrowserPanel.js';
 import { PluginTracesPanel } from '../../panels/PluginTracesPanel.js';
 import { WebResourcesPanel } from '../../panels/WebResourcesPanel.js';
 
-// Every write of a panel, against a daemon that has the environment saved as Production (#1722, #1728). The writes of
+// Every write of a panel, against a daemon that has the environment saved as Production (#1722, #1728). The panel shows
+// another type, as it does when discovery lists the environment as a Sandbox: the question must not. The writes of
 // the Plugins panel are in pluginsPanelWrites.test.ts and pluginTreeCommands.test.ts, a save of a web resource in
 // WebResourceFileSystemProvider.test.ts.
 
@@ -67,22 +68,23 @@ const METHODS = new Set<string>(WRITES.map(([, , , method]) => method));
 let environments = 0;
 let panel: any;
 /** A panel on an environment that no other test has confirmed. */
-function open(show: (daemon: DaemonClient, url: string) => unknown) {
+function open(show: (daemon: DaemonClient, url: string) => unknown, savedType: string | null = 'Production') {
     const url = `https://a${environments++}.crm.dynamics.com`;
     const sent: unknown[][] = [];
     const daemon = new Proxy({}, {
         get: (_target, name: string) => name === 'onDidReconnect' ? () => ({ dispose: vi.fn() }) : async (...args: unknown[]) => {
+            if (name === 'envConfigGet') return { environmentUrl: args[0], ...(args[0] === url && savedType ? { type: savedType } : {}), resolvedType: 'Sandbox' };
             if (!METHODS.has(name)) return { references: [], variables: [], resources: [], traces: [], entities: [], optionSets: [], totalCount: 0 };
             sent.push([name, ...args]);
             if (args.at(-1) !== url || args.at(-2) !== 'p') {
-                throw new ResponseError(-32000, 'refused', { code: 'Environment.ConfirmationRequired', protectedEnvironment: { url, type: 'Production' } });
+                throw new ResponseError(-32000, 'refused', { code: 'Environment.ConfirmationRequired', protectedEnvironment: { url, type: savedType } });
             }
             return { success: true, reference: { logicalName: 'r', isBound: true, flows: [] }, publishedCount: 2, deletedCount: 1 };
         },
     });
     panel = show(daemon as DaemonClient, url);
     panel.profileName = 'p';
-    panel.environmentType = 'Production';
+    panel.environmentType = 'Sandbox';
     return { url, sent, confirmed: () => sent.filter(args => args.at(-1) === url && args.at(-2) === 'p' && args.at(-3) === url) };
 }
 
@@ -115,6 +117,13 @@ describe.each(WRITES)('%s in Production', (_what, show, message, method, questio
         expect(confirmed()[0].slice(-3)).toEqual([url, 'p', url]);
         // The page shows Env B by then, so the result says where it happened.
         expect(host.info).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Env A'));
+    });
+
+    it('says so when the environment has no saved type, whatever the panel shows', async () => {
+        const { confirmed } = open(show, null);
+        await panel.handleMessage(message);
+        expect(host.ask.mock.calls[0][1].detail).toContain('Environment: Env A (no saved type)\nProfile: p');
+        expect(confirmed()).toHaveLength(1);
     });
 
     it('writes nothing without a yes, and is not refused for good', async () => {
