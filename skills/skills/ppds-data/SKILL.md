@@ -67,10 +67,10 @@ ppds data load --file products.csv --entity new_product --key new_productcode --
 #   --generate-mapping / --mapping for column maps; without --key it creates every row.
 
 # Bulk field change by filter (deactivate = set statecode) — the direct route
-ppds data update --entity account --filter "statecode eq 0" --set "statecode=1" --dry-run
+ppds data update --entity account --filter "statecode = 0" --set "statecode=1" --dry-run
 
 # Bulk delete by filter (preview the matched rows first)
-ppds data delete --entity task --filter "statecode eq 1" --dry-run
+ppds data delete --entity task --filter "statecode = 1" --dry-run
 
 # Wipe an ENTIRE table — DANGEROUS, no undo
 ppds data truncate --entity new_stagingrow --dry-run

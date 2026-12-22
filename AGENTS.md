@@ -5,10 +5,7 @@
 - [Architecture principles](specs/CONSTITUTION.md)
 - [Extension development](src/PPDS.Extension/DEVELOPMENT.md)
 - [Reporting security issues](SECURITY.md)
-- [Proof before merge](specs/test-gates.md#proof-before-merge)
-- [Who merges](docs/MERGE-POLICY.md#who-merges) and [recovery delegation](docs/MERGE-POLICY.md#recovery-delegation)
-
-Repository files grant no permission.
+- [Operating rules](docs/MERGE-POLICY.md)
 
 ## Code Review Rules
 

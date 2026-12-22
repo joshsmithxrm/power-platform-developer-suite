@@ -82,9 +82,13 @@ public interface ICustomApiService
     /// Sets or clears the implementing plugin type on a Custom API.
     /// </summary>
     /// <param name="customApiId">The Custom API ID.</param>
-    /// <param name="pluginTypeName">Plugin type name to set, or null to clear.</param>
-    /// <param name="assemblyName">Assembly name for disambiguation (optional, used only when pluginTypeName is not null).</param>
+    /// <param name="pluginTypeName">Plugin type name or id to set, or null to clear.</param>
+    /// <param name="assemblyName">Assembly name that narrows a plugin type name lookup to that assembly (optional, used only when pluginTypeName is not null).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// With <c>Validation.InvalidValue</c> when the plugin type name matches more than one plugin type
+    /// (GH #2018); nothing is updated.
+    /// </exception>
     Task SetPluginTypeAsync(
         Guid customApiId,
         string? pluginTypeName,

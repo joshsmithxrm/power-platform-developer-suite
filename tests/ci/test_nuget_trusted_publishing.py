@@ -42,7 +42,8 @@ def test_oidc_is_publishing_job_only(workflow):
     assert publishing(workflow)['permissions'] == {'contents': 'read', 'actions': 'read', 'id-token': 'write'}
     for name, job in workflow['jobs'].items():
         if name != 'publish':
-            assert job.get('permissions', workflow['permissions']) == {'contents': 'read'}
+            expected = {'contents': 'read', 'actions': 'read'} if name == 'require-full-verification' else {'contents': 'read'}
+            assert job.get('permissions', workflow['permissions']) == expected
     assert 'environment' not in publishing(workflow)
 
 

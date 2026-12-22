@@ -12,7 +12,7 @@ def artifact_selection(field):
 
 def assert_closed_publish_routing(workflow):
     """Every package, Plugins included, comes from this run's one build job."""
-    assert set(workflow['jobs']) == {'build-package', 'publish', 'verify-public-artifact'}
+    assert set(workflow['jobs']) == {'require-full-verification', 'build-package', 'publish', 'verify-public-artifact'}
     publisher = workflow['jobs']['publish']
     # A plain dependency: a failed or skipped build skips publishing. A status function would override that.
     assert publisher['needs'] == 'build-package'

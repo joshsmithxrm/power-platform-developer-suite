@@ -41,6 +41,36 @@ public class RelationshipProcessorTests
         _sut = new RelationshipProcessor(_pool.Object);
     }
 
+    [Theory]
+    [InlineData(false, 2, 0)]
+    [InlineData(true, 0, 1)]
+    public async Task ProcessAsync_CountsSuccessfulTargetsAndFailedOperationsSeparately(
+        bool reject, int successfulTargets, int failedOperations)
+    {
+        var source = Guid.NewGuid();
+        var targets = new List<Guid> { Guid.NewGuid(), Guid.NewGuid() };
+        var ids = new IdMappingCollection();
+        ids.AddMapping("account", source, source);
+        foreach (var target in targets) ids.AddMapping("contact", target, target);
+        var association = new ManyToManyRelationshipData
+        {
+            RelationshipName = "account_contacts", SourceEntityName = "account",
+            SourceId = source, TargetEntityName = "contact", TargetIds = targets
+        };
+        var context = CreateContext(
+            new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>> { ["account"] = [association] }, ids);
+        var reply = _client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is AssociateRequest)));
+        if (reject) reply.ThrowsAsync(new InvalidOperationException("Association rejected"));
+        else reply.ReturnsAsync(new OrganizationResponse());
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        _client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r =>
+            r is AssociateRequest && ((AssociateRequest)r).RelatedEntities.Count == 2)), Times.Once);
+        result.SuccessCount.Should().Be(successfulTargets);
+        result.FailureCount.Should().Be(failedOperations);
+    }
+
     #region ProcessAsync — basic M2M association
 
     [Fact]

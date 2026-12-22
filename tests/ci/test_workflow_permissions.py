@@ -24,14 +24,9 @@ UNPRIVILEGED_WORKFLOWS = (
     "docs-smoke.yml",
     "docs-release.yml",
     "marketplace-listing-gate.yml",
-    "workflow-tests.yml",
     "reference-cache-trust.yml",
     "changelog-check.yml",
-    "develop-full-verification.yml",
 )
-# These jobs also read workflow runs: a push may be reduced only after a green previous push.
-PUSH_EVIDENCE_JOBS = {("build.yml", "changes"), ("test.yml", "changes")}
-
 # Each entry is a required, bounded exception, not permission to give writes
 # to every job in the same workflow. New read-only jobs need no allowlist edit.
 WRITE_PERMISSION_REASONS = {
@@ -44,12 +39,14 @@ WRITE_PERMISSION_REASONS = {
         "Exchange the reviewed component-tag publisher identity for a temporary NuGet key.",
     ("milestone-release-check.yml", "check-milestone-completion", "issues"):
         "Create or update milestone release tracking issues.",
-    ("post-merge-release-check.yml", "patch-release-detection", "issues"):
-        "Create or update patch release tracking issues.",
     ("post-merge-release-check.yml", "extension-corelease-detection", "issues"):
         "Create or update extension co-release tracking issues.",
-    ("release-cadence-check.yml", "cadence-check", "issues"):
-        "Create or update release cadence tracking issues.",
+    ("full-verification.yml", "report", "issues"): "Report a failed night.",
+    ("full-verification.yml", "csharp", "security-events"): "Upload C# results.",
+    ("nightly.yml", "full", "issues"): "Delegate nightly issue reporting.",
+    ("nightly.yml", "full", "security-events"): "Delegate the C# upload.",
+    ("test.yml", "full", "security-events"): "Delegate the C# upload.",
+    ("test.yml", "full", "issues"): "Permit the called workflow's conditional report job.",
     ("release-cli.yml", "release", "contents"):
         "Publish the CLI GitHub release and assets.",
 }
@@ -112,9 +109,9 @@ def test_unprivileged_workflows_use_minimum_permissions(workflow_name: str) -> N
             expected = {"contents": "read", "pull-requests": "read"}
         else:
             expected = {"contents": "read"}
-        if (workflow_name, job_name) in PUSH_EVIDENCE_JOBS:
-            assert uses_paths_filter
-            expected = {**expected, "actions": "read"}
+        if (workflow_name, job_name) == ("test.yml", "full"):
+            expected = {"contents": "read", "packages": "read", "actions": "read",
+                        "security-events": "write", "issues": "write"}
         assert _effective_permissions(workflow, job) == expected, (
             f"{workflow_name}:{job_name}: expected only {expected!r}, got "
             f"{_effective_permissions(workflow, job)!r}"
@@ -122,7 +119,7 @@ def test_unprivileged_workflows_use_minimum_permissions(workflow_name: str) -> N
 
 
 @pytest.mark.parametrize(
-    "workflow_name", (*UNPRIVILEGED_WORKFLOWS, "integration-tests.yml")
+    "workflow_name", (*UNPRIVILEGED_WORKFLOWS, "codeql.yml", "integration-tests.yml", "full-verification.yml")
 )
 def test_unprivileged_checkouts_do_not_persist_credentials(workflow_name: str) -> None:
     workflow = _load_workflow(workflow_name)

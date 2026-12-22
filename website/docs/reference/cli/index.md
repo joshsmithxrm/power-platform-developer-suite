@@ -193,6 +193,7 @@ For CI and headless scenarios, `ppds` can run fully stateless — no profile on 
 | `PPDS_CLIENT_SECRET` | Client secret |
 | `PPDS_TENANT_ID` | Entra tenant ID |
 | `PPDS_ENVIRONMENT_URL` | Full Dataverse URL (must include `https://`) |
+| `PPDS_NO_INTERACTIVE_SIGN_IN` | Set to `1` to block interactive sign-in. Unset, empty, `0`, or `false` allows it. |
 | `PPDS_CLOUD` | Optional cloud: `Public` (default), `UsGov`, `UsGovHigh`, `UsGovDod`, `China` |
 
 All four of the first variables must be set. Setting one to three of four is a hard error. See the [authentication guide](/docs/guides/authentication) for the full precedence order between env-var auth, `--profile`, and the default active profile.
