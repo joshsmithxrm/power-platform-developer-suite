@@ -1,0 +1,28 @@
+---
+title: Upgrade to PPDS 2.0
+description: Commands and options that PPDS CLI 2.0 removed or renamed, and what to use instead.
+---
+
+# Upgrade to PPDS 2.0
+
+PPDS CLI 2.0 is unreleased. This page lists the commands and options that it removes or renames. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Cli/CHANGELOG.md) has every other change.
+
+## Removed and renamed commands and options
+
+A command line that still has one of these is refused before it connects. The message says what to use instead, and the exit code is 3.
+
+<!-- old-spellings:start -->
+| Command | Old | What to do |
+|---|---|---|
+| `ppds` | `interactive` | The terminal UI was removed. Use PPDS for VS Code, or `ppds query` in a terminal. |
+| `ppds forms` | `reorder-fields` | Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field. |
+| `ppds plugins register image` | `--solution`, `-s` | Leave it out: an image is in the solution of its step. |
+| `ppds plugins register type` | `--solution`, `-s` | Give `--solution` to `plugins register assembly`: a plug-in type is in the solution of its assembly. |
+| `ppds query` | `explain` | Dataverse runs the SQL itself, so there is no plan to show. Run it with `query sql`. |
+| `ppds query sql` | `--tds` | Leave it out: SQL always runs this way. |
+| `ppds query sql` | `--show-fetchxml`, `--explain` | Leave it out: SQL is not translated to FetchXML any more. |
+| `ppds query sql` | `--confirm`, `--dry-run` | Leave it out: SQL only reads. To change records, use `data update` or `data delete`. |
+| `ppds query sql` | `--no-limit` | Use `--top` with the number of rows you need. |
+| `ppds query sql` | `--page`, `--paging-cookie` | Use `--top` with the number of rows you need, or `query fetch` to read page by page. |
+| `ppds webresources push` | `--force` | It turned off two different checks. Use `--overwrite-conflicts` to push over changes made on the server since the last pull, and `--allow-other-environment` to push a folder pulled from another environment; give both only if you mean both. |
+<!-- old-spellings:end -->

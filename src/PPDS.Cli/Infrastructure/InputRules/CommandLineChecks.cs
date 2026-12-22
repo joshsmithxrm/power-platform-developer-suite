@@ -75,7 +75,8 @@ internal static partial class CommandLineChecks
     /// Text the parser could not place and that may be the value of an unknown option, so perhaps a secret. The parser's
     /// own messages repeat it, and must not be shown.
     /// </param>
-    internal sealed record UnknownOptions(IReadOnlyList<string> Problems, IReadOnlySet<string> Withheld);
+    /// <param name="IsOldCommand">Whether the command itself is one 2.0 removed, so that every other error only follows from that.</param>
+    internal sealed record UnknownOptions(IReadOnlyList<string> Problems, IReadOnlySet<string> Withheld, bool IsOldCommand);
 
     /// <summary>
     /// Finds text that looks like an option and is none: taken as a value, or left over. Text typed after <c>--</c> is a
@@ -133,7 +134,8 @@ internal static partial class CommandLineChecks
                     found = true;
                     if (!unknownCommand)
                     {
-                        problems.Add($"{OptionValueRules.Quote(name)} is not an option of this command" + Closest(name, OwnOptions(command)) +
+                        problems.Add(OldSpellings.Refusal(command, name) ??
+                            $"{OptionValueRules.Quote(name)} is not an option of this command" + Closest(name, OwnOptions(command)) +
                             (arguments.Contains(token) ? ". If it is a value, put the options first, then '--' and the value" : ""));
                     }
                 }
@@ -141,6 +143,11 @@ internal static partial class CommandLineChecks
             else if (!found && command.Command.Subcommands.Count > 0 && leftOver.Contains(token.Value))
             {
                 // The options that follow belong to the command that was meant, so they are not reported as well.
+                if (!unknownCommand && OldSpellings.Refusal(command, token.Value) is { } old)
+                {
+                    return new UnknownOptions([old], new HashSet<string>(), IsOldCommand: true);
+                }
+
                 unknownCommand = true;
             }
 
@@ -148,7 +155,7 @@ internal static partial class CommandLineChecks
         }
 
         after.IntersectWith(leftOver);
-        return new UnknownOptions(problems, found ? after : new HashSet<string>());
+        return new UnknownOptions(problems, found ? after : new HashSet<string>(), IsOldCommand: false);
     }
 
     /// <summary>The options the command takes, also those it inherits.</summary>

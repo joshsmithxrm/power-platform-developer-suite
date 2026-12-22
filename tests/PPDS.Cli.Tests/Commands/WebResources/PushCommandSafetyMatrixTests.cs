@@ -79,7 +79,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
 
         var run = await RunAsync(
             connectedTo: otherEnvironment ? Other : PulledFrom,
-            overwriteConflicts, allowOtherEnvironment, forceGiven: false, dryRun: false);
+            overwriteConflicts, allowOtherEnvironment, dryRun: false);
 
         run.Connects.Should().Be(1);
         var output = run.Stdout + run.Stderr;
@@ -110,7 +110,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         await PullAndEditAsync(serverChanged: true);
 
         var run = await RunAsync(PulledFrom, overwriteConflicts: false, allowOtherEnvironment: false,
-            forceGiven: false, dryRun: false, json: true);
+            dryRun: false, json: true);
 
         run.Exit.Should().Be(ExitCodes.PreconditionFailed);
         run.Stdout.Should().Contain("--overwrite-conflicts");
@@ -126,75 +126,27 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         await PullAndEditAsync(serverChanged: false);
 
         var run = await RunAsync(Other, overwriteConflicts: true, allowOtherEnvironment: false,
-            forceGiven: false, dryRun: dryRun);
+            dryRun: dryRun);
 
         run.Exit.Should().Be(ExitCodes.ConnectionError);
         _fake.UpdateContentCallCount.Should().Be(0);
     }
 
-    [Theory]
-    //          other env, --overwrite-conflicts, --allow-other-environment
-    [InlineData(false, false, false)]
-    [InlineData(true,  false, false)]
-    [InlineData(true,  true,  false)]
-    [InlineData(true,  false, true)]
-    [InlineData(true,  true,  true)]
-    public async Task RemovedForce_IsRefusedBeforeConnecting_NamingBothReplacements(
-        bool otherEnvironment, bool overwriteConflicts, bool allowOtherEnvironment)
-    {
-        await PullAndEditAsync(serverChanged: true);
-
-        var run = await RunAsync(otherEnvironment ? Other : PulledFrom, overwriteConflicts, allowOtherEnvironment,
-            forceGiven: true, dryRun: false);
-
-        run.Exit.Should().Be(ExitCodes.InvalidArguments);
-        run.Connects.Should().Be(0);
-        _fake.UpdateContentCallCount.Should().Be(0);
-        run.Stderr.Should().Contain("--overwrite-conflicts").And.Contain("--allow-other-environment");
-    }
-
-    [Fact]
-    public void Parse_ForceIsRecognisedButHidden()
-    {
-        var command = PushCommand.Create();
-
-        var force = command.Options.Single(o => o.Name == "--force");
-        force.Hidden.Should().BeTrue();
-        command.Parse(new[] { "folder", "--force" }).Errors.Should().BeEmpty();
-    }
-
     // ─── Through the real parser (webresources command group) ───────────────────
-    // A folder that does not exist: every invocation stops at the folder check or the
-    // --force refusal, both of which run before any connection is attempted.
+    // A folder that does not exist: every invocation stops at the folder check, before any connection is attempted.
+    // The refusal of the removed --force is in OldSpellingsTests.
 
     [Theory]
     [InlineData()]
     [InlineData("--overwrite-conflicts")]
     [InlineData("--allow-other-environment")]
     [InlineData("--overwrite-conflicts", "--allow-other-environment")]
-    public async Task RealParser_PushWithoutForce_IsNotRefusedForForce(params string[] options)
+    public async Task RealParser_EachPushOption_IsAccepted(params string[] options)
     {
         var run = await InvokeThroughGroupAsync(options);
 
-        run.Stderr.Should().NotContain("'--force' was removed");
         run.Stderr.Should().Contain("does not exist");
         run.Exit.Should().Be(ExitCodes.InvalidArguments);
-    }
-
-    [Theory]
-    [InlineData("--force")]
-    [InlineData("--force", "true")]
-    [InlineData("--force", "false")]
-    [InlineData("--force=false")]
-    [InlineData("--force:false")]
-    [InlineData("--force", "--overwrite-conflicts", "--allow-other-environment")]
-    public async Task RealParser_EachSpellingOfForce_IsRefusedBeforeConnecting(params string[] options)
-    {
-        var run = await InvokeThroughGroupAsync(options);
-
-        run.Exit.Should().Be(ExitCodes.InvalidArguments);
-        run.Stderr.Should().Contain("'--force' was removed");
-        run.Stderr.Should().NotContain("does not exist");
     }
 
     private async Task<Run> InvokeThroughGroupAsync(string[] options)
@@ -238,7 +190,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
     private sealed record Run(int Exit, int Connects, string Stdout, string Stderr);
 
     private async Task<Run> RunAsync(
-        string connectedTo, bool overwriteConflicts, bool allowOtherEnvironment, bool forceGiven, bool dryRun,
+        string connectedTo, bool overwriteConflicts, bool allowOtherEnvironment, bool dryRun,
         bool json = false)
     {
         var connects = 0;
@@ -252,7 +204,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         {
             var exit = await PushCommand.ExecuteAsync(
                 _folder, profile: null, environment: null,
-                overwriteConflicts, allowOtherEnvironment, forceGiven, dryRun, publish: false,
+                overwriteConflicts, allowOtherEnvironment, dryRun, publish: false,
                 new GlobalOptionValues { OutputFormat = json ? OutputFormat.Json : OutputFormat.Text },
                 CancellationToken.None,
                 connect: _ =>
