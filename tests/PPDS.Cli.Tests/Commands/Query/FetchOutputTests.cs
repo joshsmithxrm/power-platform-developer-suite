@@ -56,10 +56,39 @@ public sealed class FetchOutputTests
         Assert.Contains("No records found.", stderr);
     }
 
+    /// <summary>A joined table's column was shown as the main table's column of that name, or as empty (#2456).</summary>
+    [Theory]
+    [InlineData("Text", "name                 | c.name               | c.jobtitle", "Contoso              | Anna                 | Buyer")]
+    [InlineData("Csv", "name,c.name,c.jobtitle", "Contoso,Anna,Buyer")]
+    public async Task AJoinedTablesColumn_HasItsOwnHeadingAndValue(string format, string heading, string row)
+    {
+        var (exit, stdout, _) = await RunAsync(new QueryResult
+        {
+            EntityLogicalName = "account",
+            Columns =
+            [
+                new QueryColumn { LogicalName = "name" },
+                new QueryColumn { LogicalName = "name", LinkedEntityAlias = "c" },
+                new QueryColumn { LogicalName = "jobtitle", LinkedEntityAlias = "c" }
+            ],
+            Records =
+            [
+                new Dictionary<string, QueryValue>
+                {
+                    ["name"] = QueryValue.Simple("Contoso"), ["c.name"] = QueryValue.Simple("Anna"), ["c.jobtitle"] = QueryValue.Simple("Buyer")
+                }
+            ],
+            Count = 1
+        }, "--output-format", format);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal((heading, row), (Lines(stdout)[0], Lines(stdout)[^1]));
+    }
+
     private static string[] Lines(string text) =>
         text.TrimEnd('\r', '\n').Split('\n').Select(line => line.TrimEnd()).ToArray();
 
-    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(QueryResult result)
+    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(QueryResult result, params string[] options)
     {
         var executor = new Mock<IQueryExecutor>();
         executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
@@ -76,7 +105,7 @@ public sealed class FetchOutputTests
         {
             Console.SetOut(stdout);
             Console.SetError(stderr);
-            var exit = await command.Parse(["<fetch><entity name='account'/></fetch>"]).InvokeAsync();
+            var exit = await command.Parse(["<fetch><entity name='account'/></fetch>", .. options]).InvokeAsync();
             return (exit, stdout.ToString(), stderr.ToString());
         }
         finally
