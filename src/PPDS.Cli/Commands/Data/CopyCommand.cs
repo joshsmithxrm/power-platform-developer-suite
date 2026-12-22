@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Export;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
@@ -279,6 +280,12 @@ public static class CopyCommand
                 var sourceConnectionInfo = sourceProvider.GetRequiredService<ResolvedConnectionInfo>();
                 ConsoleHeader.WriteConnectedAsLabeled("Source", sourceConnectionInfo);
             }
+
+            // Before the export too, so that a copy that cannot finish reads no data (#45).
+            await ImportPlanGuard.EnsureNoElasticTablesAsync(
+                importSchema, sourceProvider.GetRequiredService<IDataverseConnectionPool>(), "source", cancellationToken);
+            await ImportPlanGuard.EnsureNoElasticTablesAsync(
+                importSchema, targetProvider.GetRequiredService<IDataverseConnectionPool>(), "target", cancellationToken);
 
             var exporter = getExporter?.Invoke(sourceProvider) ?? sourceProvider.GetRequiredService<IExporter>();
 
