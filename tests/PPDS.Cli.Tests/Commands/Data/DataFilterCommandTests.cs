@@ -78,6 +78,17 @@ public class DataFilterCommandTests
         act.Should().NotThrow("the help must not show a filter the command refuses");
     }
 
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("update")]
+    public void TheForceHelp_SaysThatAnEarlierDryRunIsNotCompared(string name)
+    {
+        var command = name == "delete" ? DeleteCommand.Create() : UpdateCommand.Create();
+
+        command.Options.Single(o => o.Name == "--force").Description
+            .Should().Contain("not compared with an earlier --dry-run").And.Contain("--file");
+    }
+
     [Fact]
     public async Task Delete_WhiteSpaceFilter_IsRefusedBeforeConnecting_AndPointsToTruncate()
     {

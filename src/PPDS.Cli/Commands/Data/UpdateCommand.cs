@@ -101,7 +101,7 @@ public static class UpdateCommand
 
         var forceOption = new Option<bool>("--force")
         {
-            Description = "Skip confirmation prompt (required for non-interactive execution)",
+            Description = "Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs and are not compared with an earlier --dry-run. To update exactly the records you reviewed, pass a CSV of their ids (from the --dry-run JSON output) and the new values with --file.",
             DefaultValueFactory = _ => false
         };
 

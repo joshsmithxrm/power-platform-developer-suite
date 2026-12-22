@@ -84,7 +84,7 @@ public static class DeleteCommand
 
         var forceOption = new Option<bool>("--force")
         {
-            Description = "Skip confirmation prompt (required for non-interactive execution)",
+            Description = "Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs and are not compared with an earlier --dry-run. To delete exactly the records you reviewed, pass the ids of the --dry-run JSON output with --file.",
             DefaultValueFactory = _ => false
         };
 
