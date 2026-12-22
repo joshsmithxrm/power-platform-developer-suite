@@ -47,8 +47,10 @@ it('keeps read-only mode and an isolated store, and drops what would choose anot
 });
 
 it('fails a panel that shows an error, reports one, or never finishes loading', async () => {
-    const page = (loading, shown = []) => ({ locator: selector => selector === '.error-state'
-        ? { allTextContents: async () => shown }
+    const hiddenBanner = { text: '', visible: false }; // The Query panel's page always holds one.
+    const page = (loading, shown = []) => ({ locator: selector => selector.startsWith('.error-state')
+        ? { allTextContents: async () => [hiddenBanner, ...shown.map(text => ({ text, visible: true }))]
+            .filter(e => e.visible || !selector.endsWith(':visible')).map(e => e.text) }
         : { filter: () => ({ waitFor: async () => { if (loading) throw new Error('timeout'); } }), textContent: async () => 'Loading...' } });
     const quiet = { dialogs: [{ kind: 'information', message: 'Done' }] };
     await waitUntilLoaded(page(false), quiet, []);
