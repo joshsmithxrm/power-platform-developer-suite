@@ -388,6 +388,24 @@ public class DeploymentSettingsServiceTests
     }
 
     [Fact]
+    public async Task SyncAsync_KeepsAValueTypedUnderANameInAnotherLetterCase()
+    {
+        var result = await ServiceFor([TextVariable]).SyncAsync("TestSolution", FileWith(("CR_URL", "typed")));
+
+        result.Settings.EnvironmentVariables.Select(e => (e.SchemaName, e.Value)).Should().Equal(("cr_Url", "typed"));
+        (result.EnvironmentVariables.Preserved, result.EnvironmentVariables.Added, result.EnvironmentVariables.Removed).Should().Be((1, 0, 0));
+    }
+
+    [Fact]
+    public async Task SyncAsync_WhenTheFileListsANameTwice_IsRefused()
+    {
+        var error = await Assert.ThrowsAsync<PpdsException>(() =>
+            ServiceFor([TextVariable]).SyncAsync("TestSolution", FileWith(("cr_Url", "one"), ("CR_Url", "two"))));
+
+        error.UserMessage.Should().Contain("lists 'CR_Url' more than once");
+    }
+
+    [Fact]
     public async Task SyncAsync_WithNoFileOrAnEmptyOne_StartsFromTheSolution()
     {
         foreach (var existing in new[] { null, new DeploymentSettingsFile() })

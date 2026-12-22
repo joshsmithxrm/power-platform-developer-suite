@@ -92,24 +92,20 @@ public class DeploymentSettingsService : IDeploymentSettingsService
         var currentEnvVars = currentEnvVarsResult.Items;
         var currentConnectionRefs = currentConnectionRefsResult.Items;
 
-        // Build current schema names sets
+        // Dataverse names differ by more than letter case, so an entry typed in another case is the same entry.
         var currentEnvVarNames = currentEnvVars
             .Select(ev => ev.SchemaName)
-            .ToHashSet(StringComparer.Ordinal);
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var currentCRNames = currentConnectionRefs
             .Select(cr => cr.LogicalName)
-            .ToHashSet(StringComparer.Ordinal);
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var existingEnvVars = existingSettings?.EnvironmentVariables
-            .ToDictionary(ev => ev.SchemaName, ev => ev, StringComparer.Ordinal)
-            ?? new Dictionary<string, EnvironmentVariableEntry>(StringComparer.Ordinal);
+        var existingEnvVars = ByName(existingSettings?.EnvironmentVariables, ev => ev.SchemaName);
+        var existingCRs = ByName(existingSettings?.ConnectionReferences, cr => cr.LogicalName);
 
-        var existingCRs = existingSettings?.ConnectionReferences
-            .ToDictionary(cr => cr.LogicalName, cr => cr, StringComparer.Ordinal)
-            ?? new Dictionary<string, ConnectionReferenceEntry>(StringComparer.Ordinal);
-
-        if (existingEnvVars.Count + existingCRs.Count > 0
+        var hasEntries = existingEnvVars.Count + existingCRs.Count > 0;
+        if (hasEntries
             && !existingEnvVars.Keys.Any(currentEnvVarNames.Contains)
             && !existingCRs.Keys.Any(currentCRNames.Contains))
         {
@@ -211,6 +207,19 @@ public class DeploymentSettingsService : IDeploymentSettingsService
             EnvironmentVariables = evStats.Build(),
             ConnectionReferences = crStats.Build()
         };
+    }
+
+    /// <summary>Indexes the file's entries, and refuses a name that is there twice rather than drop one of its values.</summary>
+    private static Dictionary<string, T> ByName<T>(IEnumerable<T>? entries, Func<T, string> name)
+    {
+        var byName = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in entries ?? [])
+        {
+            if (!byName.TryAdd(name(entry), entry))
+                throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                    $"The settings file was not changed: it lists '{name(entry)}' more than once. Remove the entry you do not want.");
+        }
+        return byName;
     }
 
     /// <inheritdoc />
