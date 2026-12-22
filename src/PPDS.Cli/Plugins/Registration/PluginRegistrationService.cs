@@ -2602,7 +2602,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 ErrorCodes.Plugin.NotFound);
 
         // Check for steps
-        var steps = await ListStepsForTypeAsync(pluginTypeId, options: null, cancellationToken);
+        var steps = await ListStepsToUnregisterAsync("Type", pluginType.TypeName, [pluginType], cancellationToken);
 
         if (steps.Count > 0 && !force)
         {
@@ -2633,6 +2633,34 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         result.TypesDeleted = 1;
 
         return result;
+    }
+
+    /// <summary>
+    /// Lists the steps of the types that are about to be deleted, and refuses when one is hidden (GH #2378). Dataverse
+    /// does not delete a type that still has a step, and a hidden step is usually the one it made for a Custom API,
+    /// which would stop working without it.
+    /// </summary>
+    private async Task<List<PluginStepInfo>> ListStepsToUnregisterAsync(
+        string entityType, string entityName, IEnumerable<PluginTypeInfo> types, CancellationToken cancellationToken)
+    {
+        var steps = new List<PluginStepInfo>();
+        var hidden = new List<string>();
+        foreach (var type in types)
+        {
+            var typeSteps = await ListStepsForTypeAsync(type.Id, new PluginListOptions(IncludeHidden: true), cancellationToken);
+            steps.AddRange(typeSteps);
+            hidden.AddRange(typeSteps.Where(step => step.IsHidden).Select(step => $"\"{step.Name}\" ({step.Id}) of {type.TypeName}"));
+        }
+
+        if (hidden.Count > 0)
+            throw new UnregisterException(
+                $"Hidden steps are in the way, and PPDS does not delete them for you: {string.Join(", ", hidden)}. Nothing was deleted. " +
+                "Dataverse makes such a step for each Custom API. Remove the Custom API first with 'ppds custom-apis unregister', " +
+                "or a hidden step of your own with 'ppds plugins unregister step', then try again.",
+                entityName,
+                entityType,
+                ErrorCodes.Operation.NotSupported);
+        return steps;
     }
 
     /// <summary>
@@ -2668,13 +2696,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         // Get types and their steps
         var types = await ListTypesForAssemblyAsync(assemblyId, cancellationToken);
-        var totalSteps = 0;
-
-        foreach (var type in types)
-        {
-            var steps = await ListStepsForTypeAsync(type.Id, options: null, cancellationToken);
-            totalSteps += steps.Count;
-        }
+        var totalSteps = (await ListStepsToUnregisterAsync("Assembly", assembly.Name, types, cancellationToken)).Count;
 
         if (totalSteps > 0 && !force)
         {
@@ -2743,6 +2765,10 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             EntityName = package.Name,
             EntityType = "Package"
         };
+
+        // A hidden step in any assembly must stop this before the first assembly loses its types.
+        foreach (var assembly in assemblies)
+            await ListStepsToUnregisterAsync("Package", package.Name, await ListTypesForAssemblyAsync(assembly.Id, cancellationToken), cancellationToken);
 
         // Package-owned assemblies cannot be deleted directly. Delete their manually
         // registered descendants, then let deleting the package cascade the assemblies.
