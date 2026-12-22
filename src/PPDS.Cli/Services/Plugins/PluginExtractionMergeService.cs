@@ -155,7 +155,7 @@ internal static class PluginExtractionMergeService
 
         foreach (var image in fresh.Images)
         {
-            // Image identity follows PluginImageNames (case-insensitive), as deploy and diff do, so a
+            // Image identity follows PluginImageNames, which ignores more than case, as deploy and diff do, so a
             // case-only rename keeps its inherited settings. An exact-case counterpart still wins over a
             // differently cased sibling; otherwise exactly one counterpart is required, never the first
             // of several.

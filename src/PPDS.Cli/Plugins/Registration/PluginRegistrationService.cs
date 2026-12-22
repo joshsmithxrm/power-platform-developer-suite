@@ -1973,11 +1973,12 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
         // Dataverse ignores case, accents and trailing spaces here (PluginImageNames), so several rows can match.
-        // Choose independently of server order: the exact-case row, otherwise the earliest created, then the lowest
-        // ID. The update writes the configured name, so a case-only difference converges.
+        // Choose independently of server order: the exact-case row, otherwise one with the same name for PluginImageNames
+        // before one that only Dataverse equates, then the earliest created, then the lowest ID. The update writes the configured name, so a case-only difference converges.
         var existing = results.Entities
             .OrderByDescending(e => string.Equals(e.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Name),
                 imageConfig.Name, StringComparison.Ordinal))
+            .ThenByDescending(e => PluginImageNames.Same(e.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Name), imageConfig.Name))
             .ThenBy(e => e.GetAttributeValue<DateTime?>(SdkMessageProcessingStepImage.Fields.CreatedOn) ?? DateTime.MaxValue)
             .ThenBy(e => e.Id)
             .FirstOrDefault();
