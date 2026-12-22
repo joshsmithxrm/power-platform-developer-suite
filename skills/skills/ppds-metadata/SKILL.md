@@ -54,9 +54,6 @@ table before you try again. If only `--publish` failed, the change is saved.
 After metadata changes, publish: `ppds metadata publish <names>` (alias for
 `ppds publish --type entity`).
 
-Note: the `table`, `column`, and `choice` subgroups are **deprecated
-aliases** of entity, attribute, and optionset — prefer the canonical names.
-
 ## Cross-environment schema comparison
 
 ```bash
@@ -93,6 +90,7 @@ ppds forms list --entity account
 |-------|---------|
 | `ppds metadata list-entities` | `ppds metadata entities` |
 | `ppds metadata entity account --attributes` | `ppds metadata attributes account` |
+| `ppds metadata table`, `ppds metadata column`, `ppds metadata choice` | `ppds metadata entity`, `ppds metadata attribute`, `ppds metadata optionset` — CLI 2.0 refuses the old names |
 | `ppds metadata create-table` | `ppds metadata entity create ...` (check `--help` for flags) |
 | Assuming every managed view rejects edits | check managed properties; inspect any draft change before publishing |
 | Forgetting publish | metadata edits need `ppds metadata publish <names>` (or `ppds publish`) to take effect in apps |

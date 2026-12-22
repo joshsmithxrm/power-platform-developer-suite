@@ -25,8 +25,7 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "--input",
-            "-i "
+            "--input"
           ],
           "priority": "P2"
         },
@@ -34,8 +33,7 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "--config",
-            "-c "
+            "--config"
           ],
           "priority": "P2"
         },

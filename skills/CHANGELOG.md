@@ -36,6 +36,8 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 
 ### Removed
 
+- The old names `metadata table`, `metadata column` and `metadata choice`, which
+  CLI 2.0 refuses.
 - Mentions of the terminal UI, which PPDS 2.0 no longer has.
 
 ## [0.1.2] - 2026-10-30
