@@ -266,7 +266,11 @@ public static class PushCommand
 
         if (unknown == 0)
         {
-            return (summary, $"Run 'ppds webresources pull {path}' to fetch latest changes, or use --overwrite-conflicts to push anyway.");
+            // A pull into the same folder keeps every edited file, so the next push would be refused again (#2473).
+            return (summary,
+                "To keep both changes, pull into a second, new folder ('ppds webresources pull <new-folder>', with the same filters as for this one), " +
+                "put your edits into the files there, and push that folder. " +
+                "Or use --overwrite-conflicts to push anyway: that replaces the changes on the server.");
         }
 
         var environmentNote = otherEnvironment
