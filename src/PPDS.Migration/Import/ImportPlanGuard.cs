@@ -1,5 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
+using Microsoft.Xrm.Sdk.Metadata.Query;
+using Microsoft.Xrm.Sdk.Query;
+using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Models;
 
 namespace PPDS.Migration.Import
@@ -17,7 +25,9 @@ namespace PPDS.Migration.Import
         }
     }
 
-    /// <summary>Checks import intent without a connection or any side effects.</summary>
+    /// <summary>
+    /// Checks import intent without side effects. Only <see cref="EnsureNoElasticTablesAsync"/> needs a connection.
+    /// </summary>
     public static class ImportPlanGuard
     {
         /// <summary>Only the three write modes can be applied to an entire import.</summary>
@@ -66,6 +76,56 @@ namespace PPDS.Migration.Import
                     "Import cannot disable shared plug-in registrations. Set disableplugins=false and run with normal logic. " +
                     "If bypass is needed, authorize it separately for specific target steps on the request.");
             }
+        }
+
+        /// <summary>
+        /// Refuses a schema with an elastic table, and one with a table whose type the environment does not give (#45). A row
+        /// of an elastic table is identified by its partition too, which an archive does not hold. An import checks its
+        /// target itself. Call this earlier to refuse before other work, such as an export.
+        /// </summary>
+        /// <param name="schema">The tables. One with import mode Skip is not read or written, so it is not checked.</param>
+        /// <param name="pool">The environment to ask.</param>
+        /// <param name="environment">What to call that environment in the message, such as "target" or "source".</param>
+        /// <param name="cancellationToken">Cancels the request.</param>
+        /// <exception cref="ImportRefusedException">A table is elastic, or its type is not known.</exception>
+        public static async Task EnsureNoElasticTablesAsync(
+            MigrationSchema schema, IDataverseConnectionPool pool, string environment = "target", CancellationToken cancellationToken = default)
+        {
+            if (schema == null) throw new ArgumentNullException(nameof(schema));
+            if (pool == null) throw new ArgumentNullException(nameof(pool));
+
+            var tables = schema.Entities.Where(table => table.ImportMode != ImportMode.Skip)
+                .Select(table => table.LogicalName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (tables.Length == 0)
+                return;
+
+            var filter = new MetadataFilterExpression(LogicalOperator.And);
+            filter.Conditions.Add(new MetadataConditionExpression(
+                nameof(EntityMetadata.LogicalName), MetadataConditionOperator.In, tables.Select(table => table.ToLowerInvariant()).ToArray()));
+            var response = await pool.ExecuteAsync(new RetrieveMetadataChangesRequest
+            {
+                Query = new EntityQueryExpression
+                {
+                    Criteria = filter,
+                    Properties = new MetadataPropertiesExpression(nameof(EntityMetadata.LogicalName), nameof(EntityMetadata.TableType))
+                }
+            }, cancellationToken).ConfigureAwait(false) as RetrieveMetadataChangesResponse;
+
+            var types = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var table in response?.EntityMetadata ?? [])
+                types[table.LogicalName] = table.TableType;
+
+            const string wayOut = "To go on without it, set importMode=\"skip\" on the table in the schema, or remove it from the schema and export again.";
+            var elastic = tables.Where(table => types.TryGetValue(table, out var type) && string.Equals(type, "Elastic", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (elastic.Length > 0)
+                throw new ImportRefusedException("ElasticTable",
+                    $"Import and copy do not support elastic tables. Elastic in the {environment} environment: {string.Join(", ", elastic)}. {wayOut}");
+
+            var unknown = tables.Where(table => !types.TryGetValue(table, out var type) || string.IsNullOrEmpty(type)).ToArray();
+            if (unknown.Length > 0)
+                throw new ImportRefusedException("TableTypeUnknown",
+                    $"The {environment} environment did not say whether these tables are elastic, which import and copy do not support: " +
+                    $"{string.Join(", ", unknown)}. Check that each table exists there and that your user can read its definition. {wayOut}");
         }
     }
 }
