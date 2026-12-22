@@ -102,14 +102,29 @@ public class CmtDataReaderTests
     }
 
     [Theory]
-    [InlineData("<records><record/></records>")]
-    [InlineData("<records><record id='bad-id'/></records>")]
-    [InlineData("<records><record id='00000000-0000-0000-0000-000000000000'/></records>")]
+    [InlineData("<records><record/></records>", 1)]
+    [InlineData("<records><record id='bad-id'/></records>", 1)]
+    [InlineData("<records><record id='00000000-0000-0000-0000-000000000000'/></records>", 1)]
+    [InlineData("<records><record id='11111111-1111-1111-1111-111111111111'/><record id='bad-id'/></records>", 2)]
+    [InlineData("<records><record id='bad-id'/><record id='11111111-1111-1111-1111-111111111111'/></records>", 1)]
+    public async Task ReadAsync_RejectsARecordWithoutAUsableId(string contents, int position)
+    {
+        using var archive = CreateTestArchive(
+            "<entities><entity name='account'/><entity name='contact'/></entities>",
+            "<entities><entity name='account'><records><record id='22222222-2222-2222-2222-222222222222'/></records></entity>" +
+            $"<entity name='contact'>{contents}</entity></entities>");
+
+        var failure = await Assert.ThrowsAsync<ArchiveValueFormatException>(() =>
+            new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive));
+
+        failure.Message.Should().Contain("contact").And.Contain("data.xml").And.Contain($"record {position},");
+        failure.Message.Should().NotContain("bad-id");
+    }
+
+    [Theory]
     [InlineData("<records><row/></records>")]
     [InlineData("<records>unexpected</records>")]
     [InlineData("<records/><record id='11111111-1111-1111-1111-111111111111'/>")]
-    [InlineData("<records><record id='11111111-1111-1111-1111-111111111111'/><record id='bad-id'/></records>")]
-    [InlineData("<records><record id='bad-id'/><record id='11111111-1111-1111-1111-111111111111'/></records>")]
     public async Task ReadAsync_RejectsMalformedRecordsInsteadOfReturningEmptyOrPartialData(string contents)
     {
         using var archive = CreateTestArchive(
@@ -121,7 +136,6 @@ public class CmtDataReaderTests
             new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive));
 
         failure.Message.Should().Contain("contact").And.Contain("data.xml").And.Contain("Re-export");
-        failure.Message.Should().NotContain("bad-id");
     }
 
     [Fact]
