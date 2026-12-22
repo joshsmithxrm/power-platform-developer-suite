@@ -159,6 +159,25 @@ describe('plugin tree context-menu commands', () => {
         expect(daemon.pluginsUnregister).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['ppds.pluginTreeDisableStep', 'Disable', false], ['ppds.pluginTreeEnableStep', 'Enable', true],
+    ])('%s goes to the environment its question named when the panel moves meanwhile, and says so', async (command, label, enabled) => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+        vi.mocked(vscode.window.showWarningMessage).mockImplementation((async () => {
+            panel.environmentUrl = OTHER_ENV;
+            panel.profileName = 'other-profile';
+            return label;
+        }) as never);
+
+        await run(command, panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(daemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, enabled, PANEL_ENV, 'panel-profile');
+        expect(posted()).toEqual([]);
+        expect(vscode.window.showInformationMessage).toHaveBeenCalledExactlyOnceWith(
+            `Done: ${label} step "S". Environment: Panel Env (${PANEL_ENV}), profile "panel-profile"`);
+    });
+
     it('sends the write to the environment captured at confirmation, even if the panel switches meanwhile', async () => {
         const daemon = fakeDaemon();
         const panel = openPanel(daemon);

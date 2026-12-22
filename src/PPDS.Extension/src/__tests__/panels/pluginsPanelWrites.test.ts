@@ -15,7 +15,7 @@ vi.mock('vscode', () => ({
     ProgressLocation: { Notification: 15 },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     window: {
-        showWarningMessage: vi.fn(),
+        showWarningMessage: vi.fn(), showInformationMessage: vi.fn(),
         withProgress: (_options: unknown, task: () => unknown) => task(),
         createWebviewPanel: vi.fn(() => {
             const panel = {
@@ -123,6 +123,7 @@ describe('the Plugins panel\'s writes', () => {
         expect(messages.map(m => m.command)).toEqual(['formResult', 'loading', 'treeLoaded']);
         expect(messages[0]).toEqual({ command: 'formResult', requestId: 7, ok: true, settledSeq: 1 });
         expect(messages[2]).toMatchObject({ target: TARGET, selectNodeId });
+        expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
     });
 
     it.each(CASES)('sends nothing unless confirmed, and lets the form go on: %s', async (_what, write) => {
@@ -146,7 +147,7 @@ describe('the Plugins panel\'s writes', () => {
         }));
     });
 
-    it.each(CASES)('goes to the environment the question named when the panel moves while it is open: %s', async (_what, write, _question, call) => {
+    it.each(CASES)('goes to the environment the question named when the panel moves while it is open: %s', async (_what, write, question, call) => {
         const { save, sent, ask, panel, posted } = open();
         ask.mockImplementation((async (_q: string, _o: unknown, label: string) => {
             panel.environmentUrl = 'https://b.crm.dynamics.com';
@@ -157,6 +158,14 @@ describe('the Plugins panel\'s writes', () => {
         expect(sent()).toEqual([call]);
         // The outcome is reported, and the other environment's tree is left alone.
         expect(posted()).toEqual([{ command: 'formResult', requestId: 7, ok: true, settledSeq: 1 }]);
+        expect(vscode.window.showInformationMessage).toHaveBeenCalledExactlyOnceWith(
+            `Done: ${question.slice(0, -1)}. Environment: Dev (${TO[0]}), profile "dev"`);
+    });
+
+    it('keeps the page, with its form and the outcome of a write, while another editor tab is in front', () => {
+        open();
+        const options = vi.mocked(vscode.window.createWebviewPanel).mock.calls.at(-1)?.[3];
+        expect(options?.retainContextWhenHidden).toBe(true);
     });
 
     it('sends no upload when the panel moves while its record is read', async () => {

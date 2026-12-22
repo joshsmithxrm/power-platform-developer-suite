@@ -177,6 +177,16 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         return choice === confirmLabel ? target : undefined;
     }
 
+    /**
+     * Announces a write that succeeded after the panel had moved from `target`, whose tree is no longer
+     * on screen to show it. Returns whether the panel is still there.
+     */
+    private isStillAt(target: WriteTarget, done: string): boolean {
+        if (sameTarget(target, this.currentTarget())) return true;
+        void vscode.window.showInformationMessage(`Done: ${done}. Environment: ${this.describeTarget(target)}`);
+        return false;
+    }
+
     private constructor(
         private readonly extensionUri: vscode.Uri,
         private readonly daemon: DaemonClient,
@@ -199,7 +209,8 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             vscode.ViewColumn.One,
             {
                 enableScripts: true,
-                retainContextWhenHidden: false,
+                // A half-filled form, and the outcome of a write, outlive a switch to another editor tab.
+                retainContextWhenHidden: true,
                 localResourceRoots: [
                     vscode.Uri.joinPath(extensionUri, 'node_modules'),
                     vscode.Uri.joinPath(extensionUri, 'dist'),
@@ -377,7 +388,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             this.postMessage({ command: 'actionError', message: `Failed to ${verb.toLowerCase()} step "${nodeName}": ${writeFailure(error)}` });
             return;
         }
-        if (sameTarget(target, this.currentTarget())) this.postMessage({ command: 'stepToggled', nodeId: id, isEnabled: enabled });
+        if (this.isStillAt(target, `${verb} step "${nodeName}"`)) this.postMessage({ command: 'stepToggled', nodeId: id, isEnabled: enabled });
     }
 
     /**
@@ -406,7 +417,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                     }
                 }
             );
-            if (sameTarget(target, this.currentTarget())) this.postMessage({ command: 'nodeRemoved', nodeId });
+            if (this.isStillAt(target, `Unregister ${what}`)) this.postMessage({ command: 'nodeRemoved', nodeId });
         } catch (error) {
             this.postMessage({ command: 'actionError', message: `Failed to unregister ${label} "${nodeName}": ${unregisterFailure(nodeType, error, this.packageOfAssembly.get(nodeId))}` });
         }
@@ -483,7 +494,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             return;
         }
         this.postMessage({ command: 'formResult', requestId, ok: true, settledSeq: this.nextSeq() });
-        if (sameTarget(target, this.currentTarget())) await this.loadTree(nodeId);
+        if (this.isStillAt(target, plan.question.replace(/\?$/, ''))) await this.loadTree(nodeId);
     }
 
     getHtmlContent(webview: vscode.Webview): string {
