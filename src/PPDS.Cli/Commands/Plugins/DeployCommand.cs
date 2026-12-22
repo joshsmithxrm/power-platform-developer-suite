@@ -824,8 +824,9 @@ public static class DeployCommand
             }
 
             // Handle orphan cleanup if requested. Orphans are the environment steps the matcher could
-            // not pair to any configured step; delete exactly those rows by GUID.
-            if (clean && assemblyConfig.OperationIntent != RegistrationOperationIntent.Reconcile)
+            // not pair to any configured step; delete exactly those rows by GUID. When a step failed, delete
+            // none: the orphan can be the live step that the failed one was meant to replace.
+            if (clean && assemblyConfig.OperationIntent != RegistrationOperationIntent.Reconcile && stepErrors.Count == 0)
             {
                 var orphanedSteps = matches.Where(m => m.IsOrphaned).Select(m => m.Env!).ToList();
 
@@ -855,7 +856,7 @@ public static class DeployCommand
             }
             else
             {
-                // Without --clean we must not delete anything. But because a stage/mode change is now
+                // Without --clean, or after a failed step, we must not delete anything. But because a stage/mode change is now
                 // delete+create, the old step lingers in the environment and STILL fires — with no other
                 // signal. Surface orphans loudly so the operator knows to re-run with --clean.
                 var orphanedSteps = matches.Where(m => m.IsOrphaned).Select(m => m.Env!).ToList();
@@ -870,6 +871,7 @@ public static class DeployCommand
                         ? "Version 2 --clean removes owned images only; it never deletes steps. Remove each orphaned step separately with " +
                           "'ppds plugins unregister step <step-id>' (add --force if the step has images). Until they are removed, " +
                           "version 2.0 deploy verification reports drift and exits 1."
+                        : clean ? "--clean deleted no steps because a step failed. Correct it, then run the deployment again."
                         : "Re-run with --clean to remove them.";
                     var warning =
                         $"{orphanedSteps.Count} step(s) in the environment no longer match the configuration and were " +
