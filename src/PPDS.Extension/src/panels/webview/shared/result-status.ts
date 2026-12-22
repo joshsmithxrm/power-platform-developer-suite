@@ -14,7 +14,10 @@ export interface PagingState {
 
 /** Dataverse sends no paging cookie for distinct and grouped FetchXML. Without an order, their pages repeat rows and miss others. */
 function needsOrder(data: PagingState): boolean {
-    return !data.pagingCookie && !/<order[\s/>]/i.test((data.executedFetchXml ?? '').replace(/<!--[\s\S]*?-->/g, ''));
+    if (data.pagingCookie) return false;
+    const xml = data.executedFetchXml ?? '';
+    // Comments are matched too, so that an order inside one doesn't count.
+    return !(xml.match(/<!--[\s\S]*?-->|<order[\s/>]/gi) ?? []).some(match => !match.startsWith('<!--'));
 }
 
 /** True when Load More can read the next page. Only FetchXML has pages. */
