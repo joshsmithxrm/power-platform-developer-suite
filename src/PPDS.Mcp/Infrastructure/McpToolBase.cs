@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Environment;
 
 namespace PPDS.Mcp.Infrastructure;
@@ -51,6 +52,34 @@ public abstract class McpToolBase
 
         return await Context.CreateServiceProviderAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Reads an argument that must be a record id, by the rule of the command line (<see cref="RecordIdText"/>, #1949):
+    /// .NET's own GUID parser reads some damaged ids as the id of another record.
+    /// </summary>
+    /// <param name="value">The argument, exactly as given.</param>
+    /// <param name="parameter">Its name.</param>
+    /// <exception cref="PpdsValidationException">The value is not exactly a record id.</exception>
+    protected static Guid ReadRecordId(string? value, string parameter)
+        => RecordIdText.TryParse(value, out var id)
+            ? id
+            : throw InvalidRecordId(parameter, $"'{parameter}' is not a record id: {RecordIdText.Rule}.");
+
+    /// <summary>
+    /// For an argument that takes a record id or a name: refuses text that resembles an id without being exactly one,
+    /// instead of looking it up as a name.
+    /// </summary>
+    /// <param name="value">The argument, exactly as given.</param>
+    /// <param name="parameter">Its name.</param>
+    /// <exception cref="PpdsValidationException">The value is a damaged record id.</exception>
+    protected static void RefuseDamagedRecordId(string? value, string parameter)
+    {
+        if (RecordIdText.IsDamagedId(value))
+            throw InvalidRecordId(parameter, $"'{parameter}' resembles a record id but is not exactly one: {RecordIdText.Rule}.");
+    }
+
+    private static PpdsValidationException InvalidRecordId(string parameter, string message)
+        => new(parameter, message) { Context = new Dictionary<string, object> { ["field"] = parameter } };
 
     /// <summary>
     /// The refusal a tool throws when this session is read-only (started without <c>--allow-writes</c>, #1786): a

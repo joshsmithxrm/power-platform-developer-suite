@@ -154,7 +154,7 @@ public sealed class StateCommandTests
         {
             Console.SetOut(stdout);
             var exit = await command.Parse("--name test_flow --output-format Json").InvokeAsync();
-            Assert.NotEqual(ExitCodes.Success, exit);
+            Assert.Equal(ExitCodes.ConfirmationRequired, exit);
             using var json = JsonDocument.Parse(stdout.ToString());
             Assert.False(json.RootElement.GetProperty("success").GetBoolean());
             Assert.Equal("Environment.ConfirmationRequired", json.RootElement.GetProperty("error").GetProperty("code").GetString());

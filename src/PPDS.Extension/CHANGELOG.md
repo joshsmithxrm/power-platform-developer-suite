@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Updated the PPDS activity bar icon and Marketplace listing with the Duplex identity. The listing links to public setup guides and includes a first notebook query. Release packages resolve listing artwork from their tagged source revision.
 - The default environment confirmation now lists the CLI and MCP server as consumers of the saved default.
+- Notebooks call a profile without a usable name by its number, as the panels do. Spaces in the optional name field of **Create Profile** mean no name (#2062).
 
 - Extension setup leaves Git hook settings alone. The repository pre-commit helper has been removed. Run `npm run ext:lint` to check command metadata and run ESLint. See the “Older installations” section of `CONTRIBUTING.md` if a previous install configured hooks.
 - **Breaking: an environment with no saved type is Production for SQL writes.** The query panel and notebooks resolved an environment whose saved entry had no type (every environment the extension lists or adds, until you choose a type) to Development protection; it is now Production, as an environment with no entry already was. SQL writes there asked for confirmation before and still do; what changes is that every safety check that reads the protection level treats the environment as Production. To keep Development treatment for a development environment, choose its type once in Configure Environment and confirm **Lower protection** (#1829).
@@ -98,6 +99,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Security
 
 - Bundle DOMPurify 3.5.1 (was 3.4.17), the HTML sanitizer the extension ships for the Monaco editor, to address [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q) and [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j). Both need the `SAFE_FOR_TEMPLATES` option, which neither the extension nor Monaco uses, so the extension was not exposed. Monaco stays at 0.55.1 (#2148).
+
+## [1.6.3] - 2026-12-22
+
+### Fixed
+
+- **The Solutions panel loads again.** In 1.6.0 to 1.6.2 it stopped with "Unable to find method 'solutions/list/4'" (#2284).
+- **Sync Deployment Settings no longer empties the settings file.** The Connection References and Environment Variables panels now find the chosen solution. A sync is refused, and the file is left as it was, when none of its entries are in that solution, and an entry you typed for a secret variable is kept (#2295).
+- **A sync keeps a value typed under a name in another letter case**, and is refused when the file lists a name twice (#2295).
+- A new Environment Variables panel starts without a solution, as its picker shows, and Sync Deployment Settings asks for one. It used the last chosen solution without showing it (#2295).
+- The Connection References and Environment Variables lists show what the chosen solution holds. They were empty before (#2295).
+
+### Changed
+
+- Bundle CLI 1.4.3.
+
+### Known issues
+
+- SQL statements can still read or change the wrong rows, as in every 1.x version. Do not run SQL INSERT, UPDATE, DELETE or MERGE with this version (#1678).
 
 ## [1.6.2] - 2026-10-30
 
@@ -285,6 +304,7 @@ _Last stable release of the legacy architecture. See [archived repository](https
 
 [Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.8.0...HEAD
 [1.8.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.2...Extension-v1.8.0
+[1.6.3]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.2...Extension-v1.6.3
 [1.6.2]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.1...Extension-v1.6.2
 [1.6.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.0...Extension-v1.6.1
 [1.6.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.4.1...Extension-v1.6.0

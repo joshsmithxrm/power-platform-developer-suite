@@ -22,17 +22,18 @@ envelope; **stdout carries only data**:
 | Exit code | Meaning | What an agent should do |
 |-----------|---------|------------------------|
 | 0 | Success | Continue. |
-| 1 | Partial success — some records failed, operation completed | Inspect per-record failures on stderr/output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
+| 1 | Partial success — some records failed; a data command may have stopped at the first one | Inspect per-record failures on stderr/output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
 | 2 | Failure — operation could not complete | Read the stderr error envelope; act on the `error.code` per the table below. |
 | 3 | Invalid arguments | Re-check flags against this skill's `references/cli-*.md` tables — a flag was probably hallucinated or mistyped. |
 | 4 | Connection error | Verify environment URL (`ppds env who`); check network; retry once. |
 | 5 | Authentication failed | Run `ppds auth who`; re-authenticate (`ppds auth create` / `ppds auth select`); for service principals check secret/cert expiry. |
 | 6 | Not found (profile, environment, file) | Verify the name with the matching `list` command before retrying. |
 | 7 | Mapping required — auto-mapping incomplete | Data import path: generate a mapping (`--generate-mapping`) or pass `--skip-unmapped` to leave the unmatched columns out. |
-| 8 | Validation error — incomplete mapping/schema mismatch | Fix the input file/schema; do not force past it blindly. |
+| 8 | Validation error — for example an incomplete mapping | Fix the input file/schema; do not force past it blindly. |
 | 9 | Forbidden — action not allowed (e.g. deleting a managed component) | Stop. Explain to the user why the platform refuses; do not look for bypasses. |
 | 10 | Precondition failed — blocked by current state (e.g. has children) | Resolve the dependency first (the message names it). |
 | 11 | Confirmation required — interactive prompt needed but stdin redirected | A safety prompt fired in a non-interactive context. Surface the pending action to the human; only rerun with the documented confirm/force flag after explicit approval. |
+| 12 | Incomplete — the result is unknown: a check could not be completed, or a data write got no answer | Check the target environment first. Do not treat it as success, and do not retry a write before you know whether it happened. |
 
 ## Error codes by category (`error.code` on stderr)
 
@@ -57,14 +58,11 @@ Codes are `Category.Name` strings. The most actionable ones:
 
 | Code | Meaning / agent action |
 |------|------------------------|
-| `Query.ParseError` | SQL didn't parse — check the dialect notes in the ppds-query skill. |
-| `Query.DmlBlocked` | Safety guard blocked the DML (e.g. UPDATE/DELETE without WHERE, cross-env policy). Read the message; fix the statement — do not blindly add bypass flags. |
-| `Query.DmlConfirmationRequired` | DML needs confirmation — show the human the statement + target environment; rerun with `--confirm` only after approval. |
-| `Query.DmlRowCapExceeded` | Would affect more rows than the cap (default 10,000) — confirm intent with the human before `--no-limit`. |
-| `Query.AggregateLimitExceeded` | FetchXML 50K aggregate limit hit — the engine usually partitions automatically; simplify or partition the query. |
-| `Query.TdsIncompatible` | Query can't run on the TDS endpoint — drop `--tds` and let it transpile to FetchXML. |
-| `Query.TdsConnectionFailed` | TDS endpoint unreachable/disabled in the org — fall back to FetchXML path. |
-| `Query.SubqueryMultipleRows` | Scalar subquery returned >1 row — fix the SQL. |
+| `Query.ParseError` | The SQL has a syntax error — fix the statement (`LIMIT` is not T-SQL; use `TOP`). |
+| `Query.TdsIncompatible` | PPDS refused the SQL because it is not one read-only SELECT; nothing was run. The message names the part — rewrite it, or use `ppds data` to change records. |
+| `Query.TdsConnectionFailed` | The SQL endpoint is off for the environment, or the account lacks the privilege — tell the user what the message says an administrator must do; `ppds query fetch` works without it. |
+| `Query.ExecutionFailed` | Dataverse refused the query — the message carries its reason, such as a column that does not exist, or `WITH`. |
+| `Query.InvalidFetchXml` | The FetchXML is malformed — fix it. MCP only: the CLI's `query fetch` reports malformed FetchXML, and a query Dataverse refuses, as `Operation.Internal`. Read the message and check the FetchXML before you suspect PPDS. |
 | `Query.ResultIncomplete` | A CSV would have been cut at the row limit; no rows were written — SQL: raise `--top`. FetchXML: read page by page with `--page`; a `--top` above 5,000 does not help. |
 
 ### Operations and components

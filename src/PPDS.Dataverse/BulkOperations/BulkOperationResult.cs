@@ -133,5 +133,11 @@ namespace PPDS.Dataverse.BulkOperations
         /// about which record contains the problematic reference and the pattern detected.
         /// </remarks>
         public IReadOnlyList<BatchFailureDiagnostic>? Diagnostics { get; init; }
+
+        /// <summary>
+        /// Gets the batch that Dataverse refused as a whole with this one error; null when the error is about this record alone.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public RefusedBatch? RefusedBatch { get; init; }
     }
 }

@@ -203,6 +203,73 @@ public sealed class DaemonShownProfileTests : IDisposable
             It.IsAny<Action<PPDS.Auth.Credentials.DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    /// <summary>Every daemon method and each parameter of it that names a profile or an environment.</summary>
+    public static TheoryData<string, string> EveryTargetParameter()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var method in typeof(RpcMethodHandler).GetMethods())
+        {
+            // The first refuses every call, and the second only parses text.
+            if (method.GetCustomAttribute<JsonRpcMethodAttribute>()?.Name is not { } name || name is "dataSources/update" or "query/validate")
+                continue;
+            foreach (var parameter in new[] { "profileName", "environmentUrl" })
+            {
+                if (method.GetParameters().Any(p => p.Name == parameter || IsRequest(p.ParameterType) && p.ParameterType.GetProperty(ToPascal(parameter)) != null))
+                    data.Add(name, parameter);
+            }
+        }
+
+        return data;
+    }
+
+    /// <summary>#2062: a blank value is one whose name got lost. It must not mean the active profile or the saved environment.</summary>
+    [Theory]
+    [MemberData(nameof(EveryTargetParameter))]
+    public async Task ABlankTarget_IsRefusedByEveryMethod(string method, string parameter)
+    {
+        await ShowSecondAsync("dev");
+        var file = await File.ReadAllBytesAsync(ProfilesPath);
+        var target = typeof(RpcMethodHandler).GetMethods().Single(m => m.GetCustomAttribute<JsonRpcMethodAttribute>()?.Name == method);
+
+        foreach (var blank in new[] { "", "  " })
+        {
+            var arguments = target.GetParameters()
+                .Select(p => p.Name == parameter ? blank
+                    : p.Name == "name" && p.HasDefaultValue ? null
+                    : Argument(p.ParameterType, p.Name!, "dev")).ToArray();
+            foreach (var request in arguments.Where(a => a is not null && IsRequest(a.GetType())))
+                request!.GetType().GetProperty(ToPascal(parameter))?.SetValue(request, blank);
+
+            var refusal = (await FluentActions.Awaiting(() => (Task)target.Invoke(_daemon, arguments)!).Should().ThrowAsync<RpcException>()).Which;
+
+            refusal.StructuredErrorCode.Should().BeOneOf([ErrorCodes.Validation.InvalidArguments, ErrorCodes.Validation.RequiredField], refusal.Message);
+            refusal.Message.Should().StartWith($"The '{parameter}' parameter ");
+        }
+
+        (await File.ReadAllBytesAsync(ProfilesPath)).Should().Equal(file);
+        _credentials.VerifyNoOtherCalls();
+        _pools.VerifyNoOtherCalls();
+    }
+
+    /// <summary>Leaving both out still means the active profile and its saved environment.</summary>
+    [Fact]
+    public async Task AMissingTarget_IsTheActiveProfileAndItsEnvironment()
+    {
+        await ShowSecondAsync("dev");
+        await ElsewhereAsync(profiles => profiles.SetActiveByIndex(2));
+
+        await FluentActions.Awaiting(() => _daemon.EnvironmentVariablesSetAsync("ppds_setting", "value"))
+            .Should().ThrowAsync<RpcException>("the fake pool gives no services");
+
+        _pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<AuthProfile>(used => used.ApplicationId == "app-shown"), It.Is<string>(url => url.TrimEnd('/') == Url),
+            It.IsAny<Action<PPDS.Auth.Credentials.DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _pools.VerifyNoOtherCalls();
+    }
+
+    private static bool IsRequest(Type type) => type.Name.EndsWith("Request", StringComparison.Ordinal);
+
+    private static string ToPascal(string parameter) => char.ToUpperInvariant(parameter[0]) + parameter[1..];
+
     /// <summary>A value that passes the checks a method makes before it looks for its profile.</summary>
     private static object? Argument(Type type, string name, string profile)
     {
@@ -211,6 +278,7 @@ public sealed class DaemonShownProfileTests : IDisposable
         if (name.Equals("environmentUrl", StringComparison.OrdinalIgnoreCase)) return Url;
         switch (name.ToLowerInvariant())
         {
+            case "authmethod": return "DeviceCode";
             case "columntype": return "String";
             case "level": return "Off";
             case "content": return "AAAA";

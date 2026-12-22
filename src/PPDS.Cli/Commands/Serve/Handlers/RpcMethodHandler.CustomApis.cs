@@ -95,6 +95,7 @@ public partial class RpcMethodHandler
     {
         if (string.IsNullOrWhiteSpace(uniqueNameOrId))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'uniqueNameOrId' parameter is required");
+        RefuseDamagedRecordId(uniqueNameOrId, nameof(uniqueNameOrId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -135,8 +136,7 @@ public partial class RpcMethodHandler
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'uniqueName' parameter is required");
         if (string.IsNullOrWhiteSpace(displayName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'displayName' parameter is required");
-        if (string.IsNullOrWhiteSpace(pluginTypeId) || !Guid.TryParse(pluginTypeId, out var pluginTypeGuid))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'pluginTypeId' parameter must be a valid GUID");
+        var pluginTypeGuid = ReadRecordId(pluginTypeId, nameof(pluginTypeId));
 
         // Validate each nested parameter with the same rules as customApis/addParameter
         // so a null/whitespace field is rejected up front rather than silently coerced
@@ -211,16 +211,9 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var apiId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var apiId = ReadRecordId(id, nameof(id));
 
-        Guid? pluginTypeGuid = null;
-        if (!string.IsNullOrWhiteSpace(pluginTypeId))
-        {
-            if (!Guid.TryParse(pluginTypeId, out var ptg))
-                throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'pluginTypeId' parameter must be a valid GUID");
-            pluginTypeGuid = ptg;
-        }
+        var pluginTypeGuid = ReadOptionalRecordId(pluginTypeId, nameof(pluginTypeId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -253,8 +246,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var apiId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var apiId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -292,8 +284,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(apiId) || !Guid.TryParse(apiId, out var apiGuid))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'apiId' parameter must be a valid GUID");
+        var apiGuid = ReadRecordId(apiId, nameof(apiId));
         if (string.IsNullOrWhiteSpace(uniqueName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'uniqueName' parameter is required");
         if (string.IsNullOrWhiteSpace(displayName))
@@ -336,8 +327,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(parameterId) || !Guid.TryParse(parameterId, out var paramGuid))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'parameterId' parameter must be a valid GUID");
+        var paramGuid = ReadRecordId(parameterId, nameof(parameterId));
 
         if (displayName == null && description == null)
             throw new RpcException(ErrorCodes.Validation.RequiredField, "At least one of 'displayName' or 'description' must be provided");
@@ -365,8 +355,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(parameterId) || !Guid.TryParse(parameterId, out var paramGuid))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'parameterId' parameter must be a valid GUID");
+        var paramGuid = ReadRecordId(parameterId, nameof(parameterId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -392,6 +381,7 @@ public partial class RpcMethodHandler
     {
         if (string.IsNullOrWhiteSpace(nameOrId))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'nameOrId' parameter is required");
+        RefuseDamagedRecordId(nameOrId, nameof(nameOrId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {

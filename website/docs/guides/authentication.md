@@ -214,8 +214,13 @@ the matching full URL. The CLI refuses conflicts before connecting.
     PPDS_CLIENT_SECRET: ${{ secrets.PPDS_CLIENT_SECRET }}
     PPDS_TENANT_ID: ${{ secrets.PPDS_TENANT_ID }}
     PPDS_ENVIRONMENT_URL: ${{ secrets.PPDS_ENVIRONMENT_URL }}
-  run: ppds solutions import ./out/MySolution.zip
+  run: ppds solutions import ./out/MySolution.zip --confirm-env "$PPDS_ENVIRONMENT_URL"
 ```
+
+Starting with CLI 2.0.0, `--confirm-env` confirms which environment the import
+may write to. It is needed for an environment saved as Production or without a
+saved type, and a build machine normally has no saved types. Leave it out with
+an earlier version, which does not know the option.
 
 ## Library authentication (C#)
 
