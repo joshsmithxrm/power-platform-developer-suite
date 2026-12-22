@@ -39,7 +39,17 @@ message says what was written, what is stored and that nothing was published. Th
 [`WriteConfirmation.cs`](../../src/PPDS.Cli/Services/Metadata/Authoring/DataverseMetadataAuthoringService.WriteConfirmation.cs).
 
 This error does not mean that nothing happened. The change may be there, so look before running the
-command again. Cancelling after the write was sent gives the same error, for the same reason.
+command again.
+
+## When a change is interrupted
+
+Dataverse finishes a request it has received, even when the caller stops waiting. So once a write is
+sent, a cancellation, a timeout or a lost connection means that the outcome is unknown. PPDS says so,
+says what to check, and never sends the write again by itself. After a cancellation it waits less than
+a second for the answer, because the command line ends two seconds after Ctrl+C.
+
+A publish that fails or is cancelled after a write never hides that the change is saved. All of this is
+in [`WriteOutcome.cs`](../../src/PPDS.Cli/Services/Metadata/Authoring/DataverseMetadataAuthoringService.WriteOutcome.cs).
 
 ## Deleting
 

@@ -201,13 +201,17 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         if (point == "attribute-return") h.AfterAcknowledgement = name => { if (name == "RetrieveAttribute") h.Cancel(); };
         if (point == "sdk-update") { h.FaultOperation = "UpdateAttribute"; h.Fault = expected; }
         var reporter = point == "updating-reporter" ? new PhaseCancellation(h) : null;
-        var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => h.UpdateAsync(Request("both", publish: true), reporter));
-        Assert.Equal(h.Token, failure.CancellationToken);
-        if (point == "sdk-update") Assert.Same(expected, failure);
+        var error = await Record.ExceptionAsync(() => h.UpdateAsync(Request("both", publish: true), reporter));
+        if (point == "sdk-update") // The update was sent, so its outcome is unknown (#2047).
+        {
+            Assert.Same(expected, error!.InnerException);
+            Assert.Contains("Dataverse may still finish it, so whether it was updated is unknown. Publication (--publish) was not attempted.", Assert.IsType<PpdsException>(error).Message);
+        }
+        else Assert.Equal(h.Token, Assert.IsAssignableFrom<OperationCanceledException>(error).CancellationToken);
         if (point == "entry") Assert.Empty(h.Requests);
         if (point != "sdk-update") Assert.DoesNotContain(h.Requests, r => r is UpdateAttributeRequest);
         Assert.DoesNotContain(h.Requests, r => r is PublishXmlRequest);
-        Assert.Equal(0, h.CacheInvalidations);
+        Assert.Equal(point == "sdk-update" ? 1 : 0, h.CacheInvalidations);
     }
 
     [Theory]
@@ -253,7 +257,14 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         using var h = new ColumnLabelHarness("state", output);
         var fault = new PpdsException("Fixture.Coded", "Fixed synthetic failure.");
         h.FaultOperation = operation; h.Fault = fault;
-        Assert.Same(fault, await Record.ExceptionAsync(() => h.UpdateAsync(Request("display", publish: true))));
+        var error = await Record.ExceptionAsync(() => h.UpdateAsync(Request("display", publish: true)));
+        if (operation == "PublishXml") // The label is saved, and the error says so with the same code (#2048).
+        {
+            Assert.Contains("The change is saved but not published: publishing failed: Fixed synthetic failure.", error!.Message);
+            Assert.Equal(fault.ErrorCode, Assert.IsType<PpdsException>(error).ErrorCode);
+            error = error.InnerException;
+        }
+        Assert.Same(fault, error);
         Assert.Equal(operation == "PublishXml" ? 1 : 0, h.CacheInvalidations);
         Assert.Equal(operation, h.Requests.Last().RequestName);
     }

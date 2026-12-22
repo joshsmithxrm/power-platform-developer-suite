@@ -35,19 +35,20 @@ public partial class DataverseMetadataAuthoringService
         var path = $"EntityDefinitions(LogicalName='{WebApiKey(existing.EntityLogicalName ?? request.EntityLogicalName)}')" +
             $"/Attributes(LogicalName='{WebApiKey(existing.LogicalName)}')/Microsoft.Dynamics.CRM.{update.GetType().Name}";
 
-        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
+        var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
+        await using var lease = new SendingLease(client, AnswerAfterCancellation);
         var definition = await ReadColumnDefinitionAsync(client, path, existing.LogicalName, ct).ConfigureAwait(false);
         ApplyGivenSettings(definition, request, update, requiredLevel, baseLanguage);
 
         ct.ThrowIfCancellationRequested();
         try
         {
-            await client.SendWebApiAsync(HttpMethod.Put, path, definition.ToJsonString(), new Dictionary<string, string>
+            await lease.SendAsync(c => c.SendWebApiAsync(HttpMethod.Put, path, definition.ToJsonString(), new Dictionary<string, string>
             {
                 // The definition carries only base-language text for a given label. Preserve other translations.
                 ["MSCRM.MergeLabels"] = "true",
                 ["MSCRM.SolutionUniqueName"] = request.SolutionUniqueName
-            }, ct).ConfigureAwait(false);
+            }, ct), ct).ConfigureAwait(false);
         }
         catch (HttpRequestException ex) when (ex.StatusCode is { } status && (int)status < 500)
         {
@@ -57,10 +58,8 @@ public partial class DataverseMetadataAuthoringService
         {
             // Sent, and no answer from Dataverse itself: it may have been carried out.
             _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
-            var interruption = ex is TimeoutException ? "timed out"
-                : IsIndeterminate(ex) ? Interruption(ex) : "failed without an answer from Dataverse";
             throw NormalizeColumnLabelSdkFailure(ex,
-                $"The update of column '{request.ColumnLogicalName}' on '{request.EntityLogicalName}' {interruption}, so the column may already have changed. Nothing was published. Check the column before trying again.");
+                $"The update of column '{request.ColumnLogicalName}' on '{request.EntityLogicalName}' {InterruptionAfterSend(ex, ct)}. Dataverse may still finish it, so the column may already have changed. Nothing was published. Check the column before trying again.");
         }
     }
 

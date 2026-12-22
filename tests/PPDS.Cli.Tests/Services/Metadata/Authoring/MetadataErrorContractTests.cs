@@ -123,7 +123,7 @@ public sealed partial class MetadataLeaseLifetimeTests
             stage, "checkout", faultFactory: () => original);
         var operation = h.Run();
         var actual = await Record.ExceptionAsync(() => operation);
-        if (stage == "publish" && kind == "cancel" && route != "status-remove") // a remove writes no label (outside #1761)
+        if (stage == "publish" && kind == "cancel")
         {
             // #1761: the write is committed, so a cancelled publish is PUBLISH_NOT_COMPLETED, not a plain cancellation.
             // The cancellation came while acquiring the connection, before the publish request was sent: not published.
@@ -134,9 +134,9 @@ public sealed partial class MetadataLeaseLifetimeTests
             AssertCliEnvelope(actual, MetadataErrorCodes.PublishNotCompleted, 2);
             return;
         }
-        if (stage == "publish" && Harness.IsOptionWriteRoute(route))
+        if (stage == "publish")
         {
-            // After a committed option write the publish failure is re-raised with what was written, same code/exit.
+            // After a committed write the publish failure is re-raised with what was written, same code/exit.
             Assert.Same(original, actual!.InnerException);
             Assert.Contains("is saved but not published", actual.Message);
             AssertCliEnvelope(actual, ExceptionMapper.Map(original).Code, ExceptionMapper.ToExitCode(original));
@@ -216,7 +216,9 @@ public sealed partial class TableUpdateLeaseTests
         using var h = new Harness(true, failureBoundary: boundary, failureKind: kind);
         var actual = await Record.ExceptionAsync(h.Invoke);
         var coded = Assert.IsAssignableFrom<PpdsException>(actual);
-        Assert.Same(h.Injected, coded.InnerException);
+        Assert.True(ReferenceEquals(h.Injected, coded.InnerException) || ReferenceEquals(h.Injected, coded.InnerException?.InnerException));
+        if (boundary == "publish-checkout")
+            Assert.Contains("was updated. Its labels were confirmed. The change is saved but not published: publishing failed: Could not acquire a Dataverse connection.", coded.Message);
         AssertCli(coded, ExceptionMapper.Map(h.Injected!).Code, ExceptionMapper.ToExitCode(h.Injected!));
         // AC-147: the table's labels are read before the update.
         Assert.Equal(boundary == "publish-checkout" ? new[] { "read", "update", "confirm" } : ["read"], h.SuccessfulSdk);
