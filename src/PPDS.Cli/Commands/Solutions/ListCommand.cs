@@ -21,7 +21,7 @@ public static class ListCommand
             Description = "Filter by solution unique name or friendly name"
         };
 
-        var includeManagedOption = new Option<bool>("--include-managed", "-m")
+        var includeManagedOption = new Option<bool>("--include-managed")
         {
             Description = "Include managed solutions in the list"
         };

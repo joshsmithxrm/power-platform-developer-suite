@@ -59,7 +59,6 @@ public class ExportCommandTests : IDisposable
         var option = _command.Options.FirstOrDefault(o => o.Name == "--schema");
         Assert.NotNull(option);
         Assert.True(option.Required);
-        Assert.Contains("-s", option.Aliases);
     }
 
     [Fact]
@@ -163,7 +162,7 @@ public class ExportCommandTests : IDisposable
     [Fact]
     public void Parse_WithShortAliases_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\"");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\"");
         Assert.Empty(result.Errors);
     }
 
@@ -184,49 +183,49 @@ public class ExportCommandTests : IDisposable
     [Fact]
     public void Parse_WithOptionalParallel_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --parallel 4");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --parallel 4");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalBatchSize_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --batch-size 1000");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --batch-size 1000");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalJson_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --output-format Json");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --output-format Json");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalDebug_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --debug");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --debug");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithPageParallel_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --page-parallel 8");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --page-parallel 8");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithPageParallelThreshold_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --page-parallel-threshold 10000");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --page-parallel-threshold 10000");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithPageParallelThresholdZero_HasError()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --page-parallel-threshold 0");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" -o \"{_tempOutputFile}\" --page-parallel-threshold 0");
         Assert.NotEmpty(result.Errors);
     }
 

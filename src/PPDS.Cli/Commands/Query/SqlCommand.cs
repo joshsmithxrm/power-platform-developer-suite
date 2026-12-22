@@ -36,7 +36,7 @@ public static class SqlCommand
             Description = "Read SQL from standard input"
         };
 
-        var topOption = new Option<int?>("--top", "-t")
+        var topOption = new Option<int?>("--top")
         {
             Description = $"Limit the number of results returned (default {SqlQueryRequest.DefaultRowLimit}, " +
                 "unless the statement has its own TOP or FETCH)"

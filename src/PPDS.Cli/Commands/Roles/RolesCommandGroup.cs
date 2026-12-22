@@ -19,7 +19,7 @@ public static class RolesCommandGroup
     /// <summary>
     /// Shared environment option for all role commands.
     /// </summary>
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Target environment (name, URL, or ID)"
     };

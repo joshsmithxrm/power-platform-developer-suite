@@ -17,6 +17,7 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 - The four renamed command groups have their current names: `ppds plugin-traces`,
   `ppds import-jobs`, `ppds environment-variables` and
   `ppds connection-references`. CLI 2.0 refuses the old names.
+- Examples use long options where CLI 2.0 changed what the short one means.
 - The skills describe CLI 2.0: managed imports that keep customizations,
   `import-jobs wait` failing with the import, the two options that replace
   `webresources push --force`, `--confirm-env` for every write, exit

@@ -17,7 +17,7 @@ public static class ExtractCommand
 {
     public static Command Create()
     {
-        var inputOption = new Option<FileInfo>("--input", "-i")
+        var inputOption = new Option<FileInfo>("--input")
         {
             Description = "Path to assembly (.dll) or plugin package (.nupkg)",
             Required = true

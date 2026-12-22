@@ -255,7 +255,7 @@ public static class EntityCommand
     };
 
     /// <summary>Creates the optional --entity flag for authoring verbs (back-compat with the original flag-only surface).</summary>
-    private static Option<string?> CreateEntityOption() => new("--entity", "-e")
+    private static Option<string?> CreateEntityOption() => new("--entity")
     {
         Description = "Logical name of the entity (alternative to the positional <entity>)"
     };

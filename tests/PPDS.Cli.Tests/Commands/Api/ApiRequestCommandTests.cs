@@ -72,7 +72,6 @@ public class ApiRequestCommandTests
     {
         var option = _command.Options.FirstOrDefault(o => o.Name == "--include");
         Assert.NotNull(option);
-        Assert.Contains("-i", option!.Aliases);
     }
 
     [Fact]

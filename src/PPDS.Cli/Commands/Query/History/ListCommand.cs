@@ -17,7 +17,7 @@ public static class ListCommand
     /// </summary>
     public static Command Create()
     {
-        var limitOption = new Option<int>("--limit", "-l")
+        var limitOption = new Option<int>("--limit")
         {
             Description = "Maximum number of entries to return",
             DefaultValueFactory = _ => 20

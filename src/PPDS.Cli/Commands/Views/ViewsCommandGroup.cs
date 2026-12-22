@@ -15,7 +15,7 @@ public static class ViewsCommandGroup
         Description = "Authentication profile name"
     };
 
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Override the environment URL."
     };

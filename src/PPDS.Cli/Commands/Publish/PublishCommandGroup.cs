@@ -41,7 +41,7 @@ public static class PublishCommandGroup
         Description = "Authentication profile name"
     };
 
-    private static readonly Option<string?> EnvironmentOption = new("--environment", "-e")
+    private static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Override the environment URL. Takes precedence over profile's bound environment."
     };

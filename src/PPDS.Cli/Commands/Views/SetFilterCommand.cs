@@ -28,7 +28,7 @@ public static class SetFilterCommand
     internal static Command Create(
         Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var viewOption = RecordIdValues.IdOrName(new Option<string>("--view", "-v")
+        var viewOption = RecordIdValues.IdOrName(new Option<string>("--view")
         {
             Description = "[Required] View name or ID"
         });

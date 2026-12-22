@@ -93,7 +93,7 @@ ppds query history execute <id>    # run one again
 | Wrong | Correct |
 |-------|---------|
 | `LIMIT 10` | `SELECT TOP 10 ...` or `--top 10` |
-| `--limit 10` / `--max-rows 10` | `--top 10` (alias `-t`) |
+| `--limit 10` / `--max-rows 10` | `--top 10` |
 | `ppds query sql --fetchxml "<fetch>..."` | `ppds query fetch "<fetch>..."` |
 | `ppds sql "..."` | `ppds query sql "..."` |
 | `--format json` | `--output-format Json` (`Csv` also works on `query sql`, `query fetch`, `query history execute`) |

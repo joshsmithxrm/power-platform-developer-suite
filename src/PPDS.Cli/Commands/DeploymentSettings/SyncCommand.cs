@@ -26,7 +26,7 @@ public static class SyncCommand
 
     public static Command Create()
     {
-        var fileOption = new Option<string>("--file", "-f")
+        var fileOption = new Option<string>("--file")
         {
             Description = "Deployment settings file path",
             Required = true

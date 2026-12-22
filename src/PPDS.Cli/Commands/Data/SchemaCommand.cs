@@ -18,9 +18,9 @@ public static class SchemaCommand
 {
     public static Command Create()
     {
-        var entitiesOption = new Option<string[]>("--entities", "-e")
+        var entitiesOption = new Option<string[]>("--entities")
         {
-            Description = "Entity logical names to include (comma-separated or multiple -e flags)",
+            Description = "Entity logical names to include (comma-separated, or give --entities several times)",
             Required = true,
             AllowMultipleArgumentsPerToken = true
         };
@@ -49,7 +49,7 @@ public static class SchemaCommand
             DefaultValueFactory = _ => false
         };
 
-        var includeAttributesOption = new Option<string[]?>("--include-attributes", "-a")
+        var includeAttributesOption = new Option<string[]?>("--include-attributes")
         {
             Description = "Only include these attributes (whitelist, comma-separated or multiple flags)",
             AllowMultipleArgumentsPerToken = true

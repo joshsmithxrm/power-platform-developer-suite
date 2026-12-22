@@ -18,7 +18,7 @@ public static class ClearCommand
     /// </summary>
     public static Command Create()
     {
-        var forceOption = new Option<bool>("--force", "-f")
+        var forceOption = new Option<bool>("--force")
         {
             Description = "Skip confirmation prompt"
         };
