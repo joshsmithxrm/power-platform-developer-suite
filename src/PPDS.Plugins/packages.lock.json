@@ -13,9 +13,9 @@
       },
       "Microsoft.SourceLink.GitHub": {
         "type": "Direct",
-        "requested": "[10.0.403, )",
-        "resolved": "10.0.403",
-        "contentHash": "T4WYxWydJGNQRe/EgURFlhPZ1cHYgivrCCHSomCcfQzGzhkDYGNn5bUwwjs4/PHuMxsmGaLvPv2puG8lluA1IA=="
+        "requested": "[11.0.101, )",
+        "resolved": "11.0.101",
+        "contentHash": "aqhKYJCF8l4BERVGF1KhFJCvMWcVA+dPfbpW0gFShT+x4BMz7E4EHw5krNCKxeymboL1qaeAKzezAxjtH4P5cA=="
       },
       "MinVer": {
         "type": "Direct",
