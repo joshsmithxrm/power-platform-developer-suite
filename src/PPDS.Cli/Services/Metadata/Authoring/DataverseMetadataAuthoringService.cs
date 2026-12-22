@@ -488,7 +488,9 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         var retrieveRequest = new RetrieveAttributeRequest
         {
             EntityLogicalName = request.EntityLogicalName,
-            LogicalName = request.ColumnLogicalName
+            LogicalName = request.ColumnLogicalName,
+            // The update is applied to the unpublished definition, so the required level is compared with that one.
+            RetrieveAsIfPublished = true
         };
         var existingAttr = await ReadColumnForUpdateAsync(retrieveRequest, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
@@ -948,6 +950,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     /// </summary>
     private static PpdsException RelationshipWriteFailure(Exception ex)
     {
+        // The pool reports a missing privilege or an expired sign-in as its own error, with Dataverse's fault inside.
+        if (ex is DataverseAuthenticationException)
+            return NormalizeColumnLabelSdkFailure(ex,
+                AppendDataverseFaultCode("Dataverse refused the relationship update because of the sign-in or a missing privilege, so nothing was changed.", ex));
+
         if (!IsIndeterminate(ex) && FindTypedFault(ex) is not null)
             return new PpdsException(MetadataErrorCodes.SdkOperationFailed,
                 AppendDataverseFaultCode("Dataverse refused the relationship update, so nothing was changed.", ex), ex);

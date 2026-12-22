@@ -124,9 +124,9 @@ internal sealed class ColumnLabelHarness : IDisposable
             OrganizationResponse response;
             switch (request)
             {
-                case RetrieveAttributeRequest { RetrieveAsIfPublished: true } confirm:
+                case RetrieveAttributeRequest confirm when Requests.Any(r => r is UpdateAttributeRequest):
                     // The read-back after the label update: only after the update was acknowledged.
-                    Assert.Contains(Requests, r => r is UpdateAttributeRequest);
+                    Assert.True(confirm.RetrieveAsIfPublished);
                     Assert.Equal(_input.ColumnLogicalName, confirm.LogicalName, ignoreCase: true);
                     response = ConfirmationFault == "missing-metadata"
                         ? new RetrieveAttributeResponse { Results = new ParameterCollection { ["AttributeMetadata"] = null } }
@@ -135,7 +135,7 @@ internal sealed class ColumnLabelHarness : IDisposable
                 case RetrieveAttributeRequest read:
                     Assert.Equal(_input.EntityLogicalName, read.EntityLogicalName, ignoreCase: true);
                     Assert.Equal(_input.ColumnLogicalName, read.LogicalName, ignoreCase: true);
-                    Assert.False(read.RetrieveAsIfPublished);
+                    Assert.True(read.RetrieveAsIfPublished);
                     response = AttributeResponseFault == "wrong-response" ? new OrganizationResponse()
                         : new RetrieveAttributeResponse { Results = new ParameterCollection { ["AttributeMetadata"] = AttributeResponseFault == "missing-metadata" ? null : Attribute } };
                     break;
