@@ -1,8 +1,21 @@
-# ppds-mcp-server — setup and session safety flags
+# ppds-mcp-server — setup, tools and session flags
 
-Source of truth: released `PPDS.Mcp` 1.2.2 (NuGet), its public source, and its
-README. The tool list lives in [mcp-tools.md](mcp-tools.md), captured from a live
-`tools/list` call — never cite a tool that is not in that file.
+This describes PPDS 2.0. The server only reads: no tool changes records, metadata,
+plug-ins or solutions. For changes, use the CLI.
+
+| Tools | What for |
+|-------|----------|
+| `ppds_auth_who`, `ppds_env_list`, `ppds_env_select` | Who is signed in, which environments there are, and switching to an allowed one |
+| `ppds_query_sql`, `ppds_query_fetch` | Records, with SQL or FetchXML |
+| `ppds_metadata_entities`, `ppds_metadata_entity`, `ppds_data_schema` | Tables, columns, relationships and choices |
+| `ppds_plugins_list`, `ppds_plugins_get` | Registered plug-ins |
+| `ppds_plugin_traces_list`, `ppds_plugin_traces_get`, `ppds_plugin_traces_timeline` | Plug-in traces |
+| `ppds_solutions_list`, `ppds_solutions_components` | Solutions and what is in them |
+
+[mcp-tools.md](mcp-tools.md) was captured from the published server 1.2.2, which has
+more tools, and some of them write. If the host offers a tool that is not in the
+table above, the server is older than 2.0: do not write with it, and tell the user
+to update.
 
 ## Install
 
@@ -21,38 +34,36 @@ with `ppds auth create` first.
   "mcpServers": {
     "ppds": {
       "command": "ppds-mcp-server",
-      "args": ["--read-only"]
+      "args": ["--environment", "https://yourorg-dev.crm.dynamics.com"]
     }
   }
 }
 ```
 
-## Session safety flags
+## Session flags
 
-These are parsed at server startup (`McpSessionOptions`). They are the
-protocol-level safety story — set them in the MCP client config, not at tool
-call time:
+The user sets them in the MCP client's configuration. They apply to the whole
+session, and no tool call can change them:
 
 | Flag | Effect |
 |------|--------|
-| `--read-only` | Every tool that writes is rejected for the whole session. Reads still work. `ppds_query_sql` runs only a SELECT either way. |
 | `--allowed-env <url>` | Allowlist for the `ppds_env_select` tool; repeat the flag for multiple environments. **If no `--allowed-env` is given, environment switching is disabled entirely** — the session stays locked to the startup environment. |
 | `--profile <name>` | Lock the session to a named auth profile (default: active profile at first tool call). |
 | `--environment <url>` | Lock the session to an environment URL (default: the profile's selected environment). |
 
-Recommended default posture for agent sessions:
-
 ```bash
-# Exploration / analysis sessions
-ppds-mcp-server --read-only
+# Stay in one environment
+ppds-mcp-server --environment https://yourorg-dev.crm.dynamics.com
 
-# Mutation sessions, pinned to one known-safe environment
+# Compare two environments: start in one, and allow switching to both
 ppds-mcp-server --environment https://yourorg-dev.crm.dynamics.com \
-  --allowed-env https://yourorg-dev.crm.dynamics.com
+  --allowed-env https://yourorg-dev.crm.dynamics.com \
+  --allowed-env https://yourorg-test.crm.dynamics.com
 ```
 
-Note: the server prints nothing when invoked with `--help` in 1.2.2 — the
-flags above come from the released source and README, both public.
+`--read-only` is still accepted and changes nothing, because the server only reads.
+Any other argument the server does not know, such as `--allow-writes`, stops it at
+startup, and the reason is on stderr.
 
 ## Logging
 

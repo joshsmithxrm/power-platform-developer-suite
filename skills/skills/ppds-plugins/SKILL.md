@@ -16,10 +16,10 @@ deterministically. Attribute reference (all properties, verified):
 [references/plugin-attributes.md](references/plugin-attributes.md). Exact
 CLI flags: [references/cli-plugins.md](references/cli-plugins.md).
 
-**Surface routing**: deployment is CLI-only. For read-side analysis from an
-MCP-only host: `ppds_plugins_list`, `ppds_plugins_get`,
+**Surface routing**: deploying, trace settings and deleting traces are CLI-only.
+Without a shell you can read: `ppds_plugins_list`, `ppds_plugins_get`,
 `ppds_plugin_traces_list`, `ppds_plugin_traces_get`,
-`ppds_plugin_traces_timeline`, `ppds_plugin_traces_delete`.
+`ppds_plugin_traces_timeline`.
 
 ## The declarative loop
 
@@ -51,16 +51,27 @@ Key facts:
 
 - `deploy` takes `--config registrations.json` (**required**) — it does not
   take an assembly path. `extract` is the step that reads the DLL.
-- `deploy --clean` also removes registrations in the environment that are
-  missing from the config (orphans). Run `--dry-run` with `--clean` first —
-  it deletes.
+- **Look at `"version"` in `registrations.json` before you deploy.** A new file gets
+  2.0, and an existing file keeps what it has.
+  - **2.0:** a setting that the file leaves out, except secure configuration, is
+    **reset to the PPDS default**, even if somebody set it in Dataverse. `--clean`
+    deletes only images. A step that is not in the file stays, and the deploy exits
+    1 until the step is removed with `ppds plugins unregister step <step-id>`
+    (`--cascade` if it has images).
+  - **1.0, or no version:** a setting that the file leaves out stays as it is.
+    `--clean` deletes the steps that are not in the file.
+  - `extract --registration-version 1.0` or `2.0` chooses it. Changing it for an
+    existing file is the user's decision: show them the `--dry-run` first.
+- Run `--dry-run` with `--clean` first: it deletes.
+- `extract` merges into an existing file, and `--overwrite` replaces it.
 - `diff` exits 0 when all matches, 1 when something differs, and 12 when it could
   not compare everything: then the result is unknown, not "no differences".
 - `--solution <unique-name>` on extract/deploy adds components to a solution.
 - Step-level management: `ppds plugins enable` / `ppds plugins disable` /
   `ppds plugins unregister`, `ppds plugins update` (assembly bytes, or one step
   or image),
-  `ppds plugins download`, `ppds plugins clean` (orphan removal),
+  `ppds plugins download`, `ppds plugins clean` (only deletes: under 2.0
+  images, under 1.0 steps and types left empty),
   `ppds plugins get`.
 - Custom APIs declared via `[CustomApi]` deploy in the same loop; manual
   management exists under `ppds custom-apis`
@@ -74,7 +85,8 @@ Plugin trace logs are the evidence. Filters:
 [references/cli-plugin-traces.md](references/cli-plugin-traces.md).
 
 ```bash
-# 1. Make sure tracing is on (all = verbose; exception = errors only)
+# 1. Note the current setting (off, exception or all). Changing it is a write to the
+#    environment: ask the user first
 ppds plugin-traces settings get
 ppds plugin-traces settings set all
 
@@ -92,8 +104,8 @@ ppds plugin-traces get <trace-id>
 ppds plugin-traces timeline <trace-id>
 ppds plugin-traces related <trace-id>          # flat list, same correlation
 
-# 6. Restore trace settings when done (all is noisy and costs storage)
-ppds plugin-traces settings set exception
+# 6. Put back the setting of step 1 (all is noisy and costs storage)
+ppds plugin-traces settings set <previous-value>
 
 # Housekeeping (destructive — preview first; durations like 7d, 24h, 30m)
 ppds plugin-traces delete --older-than 7d --dry-run
@@ -113,7 +125,7 @@ list, `plugin-traces list` takes `--output-format Json` or `Csv`.
 | `ppds plugins register --assembly ...` for updates | `register` is first-time direct registration, and refuses a step or image that exists; the maintained loop is extract → diff → deploy |
 | `ppds plugin-traces list --query "..."` / `--filter-xml` | `--filter <json-file>`, or the typed flags (`--entity`, `--message`, `--errors-only`, ...) |
 | `ppds traces ...` | the group is `ppds plugin-traces` |
-| Leaving trace level at `all` | `ppds plugin-traces settings set exception` after debugging |
+| Leaving trace level at `all` | after debugging, put back what `ppds plugin-traces settings get` showed before |
 
 ## Skill boundaries
 

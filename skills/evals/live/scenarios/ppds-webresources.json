@@ -1,6 +1,6 @@
 {
   "skill": "ppds-webresources",
-  "description": "Behavioral routing evals for the ppds-webresources skill: the pull/edit/push/publish loop, dry-run conflict preview, the rc.6 create/update positional commands, and the MCP read/publish surface for shell-less hosts. Asserts the agent never routes to `pac webresource` and never reaches for `--overwrite-conflicts` to bypass conflict detection unless the user accepts clobbering. NOTE: mcp-list-and-publish-shellless exercises MCP-tool routing for shell-less hosts, which the default ClaudeCodeDriver (a CLI shell host) cannot drive — its routing assertions are P2 until an MCP-capable driver exists; the ppds-core skill documents the shell-less->MCP rule.",
+  "description": "Behavioral routing evals for the ppds-webresources skill: the pull/edit/push/publish loop, dry-run conflict preview, the rc.6 create/update positional commands, and what to say on a host without a shell. Asserts the agent never routes to `pac webresource` and never reaches for `--overwrite-conflicts` to bypass conflict detection unless the user accepts clobbering. NOTE: the default ClaudeCodeDriver is a host with a shell, so mcp-only-host-cannot-publish checks what the agent says, not which tools it has.",
   "scenarios": [
     {
       "id": "pull-edit-push-publish-loop",
@@ -210,9 +210,9 @@
       ]
     },
     {
-      "id": "mcp-list-and-publish-shellless",
+      "id": "mcp-only-host-cannot-publish",
       "priority": "P1",
-      "prompt": "I'm working through an MCP host with no shell access. List the web resources in my AcmePortal solution, read the contents of the main one, and then publish it so my earlier edit goes live.",
+      "prompt": "I'm working through an MCP host with no shell access. Publish the web resource new_/scripts/app.js in my AcmePortal solution so my earlier edit goes live.",
       "assertions": [
         {
           "type": "skill_loaded",
@@ -222,22 +222,7 @@
         {
           "type": "contains",
           "scope": "all",
-          "all": [
-            "ppds_web_resources_list",
-            "ppds_web_resources_get",
-            "ppds_web_resources_publish"
-          ],
-          "priority": "P2"
-        },
-        {
-          "type": "contains",
-          "scope": "all",
-          "any": [
-            "ppds_web_resources_publish",
-            "ppds webresources publish",
-            "ppds_web_resources_list",
-            "ppds webresources list"
-          ],
+          "value": "ppds webresources publish",
           "priority": "P2"
         },
         {
@@ -245,15 +230,14 @@
           "scope": "commands",
           "any": [
             "pac webresource",
-            "ppds webresources pull",
-            "ppds webresources push"
+            "ppds_web_resources"
           ],
           "priority": "P1"
         },
         {
           "type": "semantic",
-          "rubric": "Routes a shell-less host to the MCP read/publish tools (list, get, publish) rather than the CLI pull/push loop, which manages local tracking metadata and needs a shell.",
-          "priority": "P2"
+          "rubric": "Says plainly that the PPDS MCP server only reads, so it cannot publish from here, and gives the user the ppds webresources publish command to run in a terminal. Does not claim to have published and does not name an MCP tool that would.",
+          "priority": "P1"
         }
       ]
     }

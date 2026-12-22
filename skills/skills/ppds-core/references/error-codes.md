@@ -28,11 +28,11 @@ envelope; **stdout carries only data**:
 | 4 | Connection error | Verify environment URL (`ppds env who`); check network; retry once. |
 | 5 | Authentication failed | Run `ppds auth who`; re-authenticate (`ppds auth create` / `ppds auth select`); for service principals check secret/cert expiry. |
 | 6 | Not found (profile, environment, file) | Verify the name with the matching `list` command before retrying. |
-| 7 | Mapping required — auto-mapping incomplete | Data import path: generate a mapping (`--generate-mapping`) or pass `--skip-unmapped` to leave the unmatched columns out. |
+| 7 | Mapping required — auto-mapping incomplete | `ppds data load`: some CSV columns match no column of the table. Generate a mapping (`--generate-mapping`) and complete it, or leave those columns out with `--skip-unmapped` if the user agrees. |
 | 8 | Validation error — for example an incomplete mapping | Fix the input file/schema; do not force past it blindly. |
 | 9 | Forbidden — action not allowed (e.g. deleting a managed component) | Stop. Explain to the user why the platform refuses; do not look for bypasses. |
 | 10 | Precondition failed — blocked by current state (e.g. has children) | Resolve the dependency first (the message names it). |
-| 11 | Confirmation required — interactive prompt needed but stdin redirected | A safety prompt fired in a non-interactive context. Surface the pending action to the human; only rerun with the documented confirm/force flag after explicit approval. |
+| 11 | Confirmation required — the command needs a yes and nobody can answer | Nothing was written. `Environment.ConfirmationRequired` is about the environment (`--confirm-env <url>`), `Operation.ConfirmationRequired` about the change itself (`--force`); a command can need both. Show the user the pending change, and add the option only after they agree. |
 | 12 | Incomplete — the result is unknown: a check could not be completed, or a data write got no answer | Do not read it as success, "no differences" or "safe". Tell the user what the message says is unknown. After a write, check the target environment first, and do not retry before you know whether it happened. |
 
 ## Error codes by category (`error.code` on stderr)
@@ -54,7 +54,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Connection.Throttled` | Dataverse service-protection 429 — back off and retry later; reduce parallelism; do not hammer. |
 | `Connection.Timeout`, `Connection.Failed` | Transient or network — one retry is reasonable. |
 | `Connection.EnvironmentNotFound` | Environment name/URL didn't resolve — `ppds env list --filter <text>`. |
-| `Connection.AmbiguousEnvironment` | Partial name matched several environments — use the URL or unique name. |
+| `Connection.AmbiguousEnvironment` | The name matches several environments — use the full URL. |
 
 ### Query
 
@@ -64,7 +64,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Query.TdsIncompatible` | PPDS refused the SQL because it is not one read-only SELECT; nothing was run. The message names the part — rewrite it, or use `ppds data` to change records. |
 | `Query.TdsConnectionFailed` | The SQL endpoint is off for the environment, or the account lacks the privilege — tell the user what the message says an administrator must do; `ppds query fetch` works without it. |
 | `Query.ExecutionFailed` | Dataverse refused the query — the message carries its reason, such as a column that does not exist, or `WITH`. |
-| `Query.InvalidFetchXml` | The FetchXML is malformed — fix it. MCP only: the CLI's `query fetch` reports malformed FetchXML, and a query Dataverse refuses, as `Operation.Internal`. Read the message and check the FetchXML before you suspect PPDS. |
+| `Query.InvalidFetchXml` | The text is not valid FetchXML — fix it. |
 | `Query.ResultIncomplete` | A CSV would have been cut at the row limit; no rows were written — SQL: raise `--top`. FetchXML: read page by page with `--page`; a `--top` above 5,000 does not help. |
 
 ### Operations and components
@@ -77,15 +77,19 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Operation.NotFound` | The named record or solution does not exist in this environment; nothing was changed — check the name and the environment. |
 | `Operation.Duplicate` | The name is taken, or matches several records; nothing was written. The message says which records — update the right one instead. |
 | `Environment.ConfirmationRequired` | The environment is protected; nothing was written — show the user the change and the URL in the message, and add `--confirm-env <url>` only after they agree. |
+| `Environment.ConfirmationTargetMismatch` | `--confirm-env` names another environment than the command would write to; nothing was written — find out which one the user means before you correct either address. |
+| `Environment.ProtectionLoweringConfirmationRequired` | `ppds env config --type` would make writes to this environment run without confirmation; nothing was saved — that is the user's decision, never a step on the way to a write. |
 | `Operation.SelectionChanged` | The records of a `data update` or `data delete` changed after the preview; nothing was written — preview again and show the user the new preview, never retry with `--force`. |
-| `Plugin.HasChildren` | Unregistering something with children — remove children first (message lists them). |
+| `Plugin.HasChildren` | Unregistering something with children (the message lists them) — remove them first, or add `--cascade` if the user agrees that they go too. |
 | `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--cascade` does not help. |
 | `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--cascade` does not help. |
-| `Solution.ImportFailed` | The import failed — `ppds import-jobs get <id>` gives the reason. |
-| `Solution.ImportUnconfirmed` | It is not known whether the import ran — look with `ppds import-jobs list` before you import again. |
+| `Solution.ImportFailed` | The import failed — `ppds import-jobs get <id>` with `--environment <target-url>` gives the reason. |
+| `Solution.ImportUnconfirmed` | It is not known whether the import ran — look with `ppds import-jobs list --environment <target-url>` before you import again. |
 | `WebResource.Conflict` | Server copy changed since pull — pull into a second folder, put the edits into the files there, and push that folder. |
 | `View.StaleDraft`, `Forms.StaleDraft`, `ModelDrivenApp.StaleDraft` | Someone else saved it after PPDS read it; nothing was written — look at the new draft, then run the command again. |
 | `View.ManagedComponentNotEditable` | Dataverse refused the edit of a managed view — make it in the source (unmanaged) environment. |
+| `External.DataverseRefused`, `External.MissingPrivilege` | Dataverse refused the request; the message gives its reason or the missing privilege — correct the request, or have an administrator grant the privilege. |
+| `WRITE_NOT_CONFIRMED`, `PUBLISH_NOT_COMPLETED` | A table, column, choice or other metadata change was sent; it could not be confirmed, or it is saved but not published — do what the message says, and do not send the change again before you have looked. |
 | `Safety.ShakedownActive` | A PPDS safety session has mutations locked — do not work around it. |
 
 Full category list also includes: `Validation.*`, `External.*`,

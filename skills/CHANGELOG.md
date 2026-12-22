@@ -22,6 +22,16 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   `webresources push --force`, `--confirm-env` for every write, exit
   code 12, new error codes, and the sign-in variables for CI jobs. The generated
   flag tables still show the published 1.4.2.
+- The MCP server only reads, with 15 tools, as in 2.0. The skills name only those
+  and use the CLI for everything else. An agent without a shell says that it
+  cannot make a change, and gives the command to run.
+- `--max-affected` on `ppds data update` and `ppds data delete`, and
+  `--skip-unmapped` on `ppds data load`, replace `--limit` and `--force`.
+- The plugins skill explains registration version 2.0, which new
+  `registrations.json` files have: settings that the file leaves out are reset,
+  and `--clean` deletes only images.
+- Examples that move something between environments name the source or the target
+  in every command. Without that, `ppds data import` could write to the source.
 
 ### Removed
 

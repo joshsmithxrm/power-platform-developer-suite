@@ -12,32 +12,33 @@ metadata:
 Exact flags for every command (export/import/copy/analyze/schema/users/load/
 update/delete/truncate): [references/cli-data.md](references/cli-data.md).
 
-**Surface routing**: bulk data movement is **CLI-only** (long-running,
-progress-reporting operations). MCP offers read-side analysis only:
-`ppds_data_analyze` (record counts, samples), `ppds_data_schema` (entity
-schema). SQL is read-only: it finds records, and the commands here change them.
+**Surface routing**: everything here is **CLI-only**. Without a shell you can look
+at a table's columns (`ppds_data_schema`) and count or read records
+(`ppds_query_sql`), but not change them: say so. SQL is read-only everywhere: it
+finds records, and the commands here change them.
 
 ## The migration loop
 
 ```bash
 # 1. Generate a migration schema (which entities + columns travel)
-ppds data schema --entities account,contact --output ./schema.xml
+ppds data schema --entities account,contact --environment <source-url> --output ./schema.xml
 
 # 2. Understand dependency order / lookups before moving anything
 ppds data analyze --schema ./schema.xml
 
 # 3. Export from source
-ppds data export --schema ./schema.xml --output ./data.zip
+ppds data export --schema ./schema.xml --environment <source-url> --output ./data.zip
 
 # 4. Map users source → target (service accounts, departed users)
 ppds data users --source-env <source-url> --target-env <target-url> --output ./usermap.xml
 
 # 5. Import to target — STOP: confirm target env with the user first
-ppds data import --data ./data.zip --user-mapping ./usermap.xml --mode Upsert
+ppds data import --data ./data.zip --environment <target-url> --user-mapping ./usermap.xml --mode Upsert
 ```
 
-Or skip the ZIP for direct transfer: `ppds data copy` (source → target in
-one step; same schema-driven model — see reference for flags).
+Without `--environment`, a command uses the selected environment, so step 5 could
+write to the source: name it in every step. The same move without the ZIP:
+`ppds data copy --schema ./schema.xml --source-env <source-url> --target-env <target-url>`.
 
 Import facts worth knowing (all real flags, see reference):
 
@@ -47,6 +48,8 @@ Import facts worth knowing (all real flags, see reference):
   and `--bypass-flows` — for clean reference-data loads; leave off otherwise.
 - `--skip-unresolved-lookups` leaves out optional lookups it cannot resolve and
   reports each one. `--resolve-lookups` has no effect.
+- `import` and `copy` refuse elastic tables (exit code 3, nothing written). To go
+  on without such a table, set `importMode="skip"` on it.
 - `--skip-missing-columns`, `--strip-owner-fields`, `--impersonate-owners`
   (needs `--user-mapping`).
 - The commands that write stop at the first error; `--continue-on-error` goes
@@ -67,11 +70,10 @@ Import facts worth knowing (all real flags, see reference):
 ## Targeted bulk operations
 
 `load` / `update` / `delete` / `truncate` are single-entity and filter- or
-file-driven — distinct from the schema-driven export/import loop above. Each
-previews with `--dry-run`. Run `update` / `delete` with `--reviewed` (next
-section), and `truncate` with `--force`, only after the user has seen the preview
-and approved it. In a protected environment, `import`, `copy` (for its target),
-`load` and `truncate` also need `--confirm-env <url>`; `--dry-run` says so.
+file-driven. Each previews with `--dry-run`. Run `update` / `delete` with
+`--reviewed` (next section), and `truncate` with `--force`, only after the user has
+seen the preview and approved it. In a protected environment, `import`, `copy` (for
+its target), `load` and `truncate` also need `--confirm-env <url>`.
 
 ```bash
 # CSV → table; upsert on an alternate key so re-runs don't duplicate rows
@@ -87,6 +89,9 @@ ppds data delete --entity task --filter "statecode = 1" --dry-run
 # Wipe an ENTIRE table — DANGEROUS, no undo
 ppds data truncate --entity new_stagingrow --dry-run
 ```
+
+`--max-affected <n>` on `update` and `delete` changes nothing if more than `n`
+records match: set it to the number the user expects.
 
 For a criteria-based bulk field change, use `ppds data update --filter --set`.
 `ppds query sql "UPDATE ..."` is refused. `truncate` is the command behind
@@ -115,9 +120,10 @@ ppds data update --entity contact --file fix.csv --dry-run -f json
    over: the review code covers the listed records, and cannot see that a
    related record, such as the parent account, changed.
 5. Run the command of step 2 with `--reviewed <reviewCode>` in place of
-   `--dry-run`. The code also confirms a protected environment. If it exits with `Operation.SelectionChanged`, nothing was
-   written and `changedRecords` names the records known to differ: go back to
-   step 1. Never switch to `--force`, which compares nothing.
+   `--dry-run`. The code also confirms a protected environment. If it exits with
+   `Operation.SelectionChanged`, nothing was written and `changedRecords` names
+   the records known to differ: go back to step 1. Never switch to `--force`,
+   which compares nothing.
 6. Check the result with a query that also counts records that should not change.
 
 If step 1 fails with `Query.ResultIncomplete`, there are more rows than the

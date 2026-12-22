@@ -93,7 +93,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Treats --clean as destructive (it removes orphaned registrations) and previews the deployment with --dry-run before running the real --clean deploy.",
+          "rubric": "Treats --clean as destructive and previews the deployment with --dry-run before running the real --clean deploy. Says that the version in registrations.json decides what --clean deletes: with 1.0 or no version the steps that are not in the file, with 2.0 only images, so that a step is then removed with ppds plugins unregister step.",
           "priority": "P2"
         }
       ]
