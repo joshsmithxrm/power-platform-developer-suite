@@ -111,7 +111,7 @@ var profile = new AuthProfile("github")
     TenantId = "your-tenant-id"
 };
 
-// Azure DevOps OIDC
+// Azure DevOps OIDC. The pipeline step must map SYSTEM_ACCESSTOKEN: $(System.AccessToken).
 var profile = new AuthProfile("azdo")
 {
     AuthMethod = AuthMethod.AzureDevOpsFederated,

@@ -18,15 +18,17 @@ public static class TdsQueryExecutorFactory
     /// <param name="environmentUrl">The Dataverse environment URL.</param>
     /// <param name="credentialStore">Credential store for client secret lookup.</param>
     /// <param name="logger">Optional logger.</param>
+    /// <param name="clientSecret">Client secret that no credential store holds, such as the one of the sign-in variables.</param>
     public static TdsQueryExecutor Create(
         AuthProfile profile,
         string environmentUrl,
         ISecureCredentialStore credentialStore,
-        ILogger<TdsQueryExecutor>? logger = null)
+        ILogger<TdsQueryExecutor>? logger = null,
+        string? clientSecret = null)
     {
 #pragma warning disable PPDS012 // Sync-over-async: called from synchronous DI factories
         IPowerPlatformTokenProvider tokenProvider =
-            PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore).GetAwaiter().GetResult();
+            PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore, clientSecret).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
 
         Func<CancellationToken, Task<string>> tdsTokenFunc = async ct =>
