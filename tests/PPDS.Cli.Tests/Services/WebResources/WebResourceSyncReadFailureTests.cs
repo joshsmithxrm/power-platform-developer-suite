@@ -71,7 +71,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
     public static TheoryData<string> Kinds => new()
     {
         "throttled: number of requests",
-        "missing privilege (raw fault)",
+        "sign-in expired (raw fault)",
         "missing privilege (PrivilegeDenied fault)",
         "sign-in expired (pooled client)",
         "connection: HTTP request failed",
