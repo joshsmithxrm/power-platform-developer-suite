@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.EnvironmentVariables;
 
@@ -91,16 +92,8 @@ public class DeploymentSettingsService : IDeploymentSettingsService
         var currentEnvVars = currentEnvVarsResult.Items;
         var currentConnectionRefs = currentConnectionRefsResult.Items;
 
-        // Count secrets excluded before building the schema name set
-        var secretCount = currentEnvVars.Count(ev => ev.Type == "Secret");
-        if (secretCount > 0)
-        {
-            _logger.LogDebug("{SecretCount} secrets excluded from sync", secretCount);
-        }
-
         // Build current schema names sets
         var currentEnvVarNames = currentEnvVars
-            .Where(ev => ev.Type != "Secret")
             .Select(ev => ev.SchemaName)
             .ToHashSet(StringComparer.Ordinal);
 
@@ -108,15 +101,29 @@ public class DeploymentSettingsService : IDeploymentSettingsService
             .Select(cr => cr.LogicalName)
             .ToHashSet(StringComparer.Ordinal);
 
-        // Process environment variables
         var existingEnvVars = existingSettings?.EnvironmentVariables
             .ToDictionary(ev => ev.SchemaName, ev => ev, StringComparer.Ordinal)
             ?? new Dictionary<string, EnvironmentVariableEntry>(StringComparer.Ordinal);
 
+        var existingCRs = existingSettings?.ConnectionReferences
+            .ToDictionary(cr => cr.LogicalName, cr => cr, StringComparer.Ordinal)
+            ?? new Dictionary<string, ConnectionReferenceEntry>(StringComparer.Ordinal);
+
+        if (existingEnvVars.Count + existingCRs.Count > 0
+            && !existingEnvVars.Keys.Any(currentEnvVarNames.Contains)
+            && !existingCRs.Keys.Any(currentCRNames.Contains))
+        {
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                "The settings file was not changed: nothing in it is in the chosen solution, so a sync would remove every entry. " +
+                "Check the solution, or delete the file first to start again from this solution.");
+        }
+
+        // Process environment variables
+        var secretCount = 0;
         var syncedEnvVars = new List<EnvironmentVariableEntry>();
         var evStats = new SyncStatisticsBuilder();
 
-        foreach (var ev in currentEnvVars.Where(ev => ev.Type != "Secret"))
+        foreach (var ev in currentEnvVars)
         {
             if (existingEnvVars.TryGetValue(ev.SchemaName, out var existing))
             {
@@ -127,6 +134,11 @@ public class DeploymentSettingsService : IDeploymentSettingsService
                     Value = existing.Value
                 });
                 evStats.Preserved++;
+            }
+            else if (ev.Type == "Secret")
+            {
+                // A sync never adds a secret, but keeps an entry the file already has.
+                secretCount++;
             }
             else
             {
@@ -144,10 +156,6 @@ public class DeploymentSettingsService : IDeploymentSettingsService
         evStats.Removed = existingEnvVars.Keys.Count(name => !currentEnvVarNames.Contains(name));
 
         // Process connection references
-        var existingCRs = existingSettings?.ConnectionReferences
-            .ToDictionary(cr => cr.LogicalName, cr => cr, StringComparer.Ordinal)
-            ?? new Dictionary<string, ConnectionReferenceEntry>(StringComparer.Ordinal);
-
         var syncedCRs = new List<ConnectionReferenceEntry>();
         var crStats = new SyncStatisticsBuilder();
 
@@ -192,7 +200,7 @@ public class DeploymentSettingsService : IDeploymentSettingsService
         };
 
         _logger.LogDebug(
-            "Sync complete - EnvVars: +{EVAdded} -{EVRemoved} ={EVPreserved}, CRs: +{CRAdded} -{CRRemoved} ={CRPreserved}, {SecretCount} secrets excluded",
+            "Sync complete - EnvVars: +{EVAdded} -{EVRemoved} ={EVPreserved}, CRs: +{CRAdded} -{CRRemoved} ={CRPreserved}, {SecretCount} secrets not added",
             evStats.Added, evStats.Removed, evStats.Preserved,
             crStats.Added, crStats.Removed, crStats.Preserved,
             secretCount);

@@ -7,6 +7,7 @@ using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.DependencyInjection;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Models;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.DeploymentSettings;
 using PPDS.Cli.Services.EnvironmentVariables;
@@ -313,41 +314,85 @@ public class DeploymentSettingsServiceTests
         result.ConnectionReferences.Added.Should().Be(1);
     }
 
+    private static readonly EnvironmentVariableInfo TextVariable = new() { Id = Guid.NewGuid(), SchemaName = "cr_Url", Type = "String", CurrentValue = "from environment" };
+    private static readonly EnvironmentVariableInfo SecretVariable = new() { Id = Guid.NewGuid(), SchemaName = "cr_Secret", Type = "Secret" };
+
+    private static DeploymentSettingsService ServiceFor(EnvironmentVariableInfo[] variables, params ConnectionReferenceInfo[] references)
+    {
+        var envVarService = new Mock<IEnvironmentVariableService>();
+        envVarService.Setup(s => s.ListAsync(It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<EnvironmentVariableInfo> { Items = variables });
+        var connectionRefService = new Mock<IConnectionReferenceService>();
+        connectionRefService.Setup(s => s.ListAsync(It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<ConnectionReferenceInfo> { Items = references });
+        return new DeploymentSettingsService(envVarService.Object, connectionRefService.Object, new NullLogger<DeploymentSettingsService>());
+    }
+
+    private static DeploymentSettingsFile FileWith(params (string Name, string Value)[] variables) => new()
+    {
+        EnvironmentVariables = variables.Select(v => new EnvironmentVariableEntry { SchemaName = v.Name, Value = v.Value }).ToList()
+    };
+
     [Fact]
     public async Task SyncAsync_ReportsRemovedEntries()
     {
-        // Arrange
-        var envVarService = new Mock<IEnvironmentVariableService>();
-        envVarService.Setup(s => s.ListAsync(It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ListResult<EnvironmentVariableInfo> { Items = [] });
+        var settings = FileWith(("cr_Url", "typed"), ("cr_OldVar", "old-value"));
+        settings.ConnectionReferences.Add(new() { LogicalName = "cr_old_conn", ConnectionId = "old-id" });
 
-        var connectionRefService = new Mock<IConnectionReferenceService>();
-        connectionRefService.Setup(s => s.ListAsync(It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ListResult<ConnectionReferenceInfo> { Items = [] });
+        var result = await ServiceFor([TextVariable]).SyncAsync("TestSolution", settings);
 
-        var existingSettings = new DeploymentSettingsFile
-        {
-            EnvironmentVariables = new List<EnvironmentVariableEntry>
-            {
-                new() { SchemaName = "cr_OldVar", Value = "old-value" }
-            },
-            ConnectionReferences = new List<ConnectionReferenceEntry>
-            {
-                new() { LogicalName = "cr_old_conn", ConnectionId = "old-id" }
-            }
-        };
-
-        var logger = new NullLogger<DeploymentSettingsService>();
-        var service = new DeploymentSettingsService(envVarService.Object, connectionRefService.Object, logger);
-
-        // Act
-        var result = await service.SyncAsync("TestSolution", existingSettings);
-
-        // Assert
-        result.Settings.EnvironmentVariables.Should().BeEmpty();
+        result.Settings.EnvironmentVariables.Select(e => e.SchemaName).Should().Equal("cr_Url");
         result.Settings.ConnectionReferences.Should().BeEmpty();
         result.EnvironmentVariables.Removed.Should().Be(1);
         result.ConnectionReferences.Removed.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SyncAsync_WhenNoEntryIsInTheSolution_IsRefused(bool solutionHoldsOthers)
+    {
+        var settings = FileWith(("cr_OldVar", "typed"));
+        settings.ConnectionReferences.Add(new() { LogicalName = "cr_old_conn", ConnectionId = "typed" });
+        var service = ServiceFor(solutionHoldsOthers ? [TextVariable] : []);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => service.SyncAsync("TestSolution", settings));
+
+        error.ErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        error.UserMessage.Should().Contain("nothing in it is in the chosen solution");
+    }
+
+    [Fact]
+    public async Task SyncAsync_KeepsTheOtherList_WhenOnlyOneListMatches()
+    {
+        var settings = FileWith(("cr_OldVar", "typed"));
+        settings.ConnectionReferences.Add(new() { LogicalName = "cr_conn", ConnectionId = "typed" });
+
+        var result = await ServiceFor([], new ConnectionReferenceInfo { Id = Guid.NewGuid(), LogicalName = "cr_conn" }).SyncAsync("TestSolution", settings);
+
+        result.Settings.ConnectionReferences.Single().ConnectionId.Should().Be("typed");
+        result.EnvironmentVariables.Removed.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task SyncAsync_KeepsATypedEntryForASecret_AndNeverAddsOne()
+    {
+        var service = ServiceFor([TextVariable, SecretVariable]);
+
+        var kept = await service.SyncAsync("TestSolution", FileWith(("cr_Url", "typed"), ("cr_Secret", "typed reference")));
+        kept.Settings.EnvironmentVariables.Select(e => (e.SchemaName, e.Value)).Should().Equal(("cr_Secret", "typed reference"), ("cr_Url", "typed"));
+        (kept.EnvironmentVariables.Preserved, kept.EnvironmentVariables.Removed).Should().Be((2, 0));
+
+        var withoutOne = await service.SyncAsync("TestSolution", FileWith(("cr_Url", "typed")));
+        withoutOne.Settings.EnvironmentVariables.Select(e => e.SchemaName).Should().Equal("cr_Url");
+    }
+
+    [Fact]
+    public async Task SyncAsync_WithNoFileOrAnEmptyOne_StartsFromTheSolution()
+    {
+        foreach (var existing in new[] { null, new DeploymentSettingsFile() })
+            (await ServiceFor([TextVariable]).SyncAsync("TestSolution", existing)).EnvironmentVariables.Added.Should().Be(1);
+        (await ServiceFor([]).SyncAsync("TestSolution", null)).Settings.EnvironmentVariables.Should().BeEmpty();
     }
 
     [Fact]

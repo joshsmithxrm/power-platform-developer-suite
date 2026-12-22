@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using PPDS.Cli.Services.Solutions;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
@@ -96,8 +97,7 @@ public class FlowService : IFlowService
                 SolutionComponent.Fields.SolutionId,
                 Solution.Fields.SolutionId);
             solutionLink2.EntityAlias = "sol";
-            solutionLink2.LinkCriteria.AddCondition(
-                Solution.Fields.UniqueName, ConditionOperator.Equal, solutionName);
+            solutionLink2.LinkCriteria.AddCondition(SolutionReference.Matches(solutionName));
         }
 
         _logger.LogDebug("Querying cloud flows");

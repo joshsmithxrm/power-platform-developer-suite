@@ -8,6 +8,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.Solutions;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Models;
@@ -98,8 +99,7 @@ public class EnvironmentVariableService : IEnvironmentVariableService
                 SolutionComponent.Fields.SolutionId,
                 Solution.Fields.SolutionId);
             solutionLink2.EntityAlias = "sol";
-            solutionLink2.LinkCriteria.AddCondition(
-                Solution.Fields.UniqueName, ConditionOperator.Equal, solutionName);
+            solutionLink2.LinkCriteria.AddCondition(SolutionReference.Matches(solutionName));
         }
 
         if (!includeInactive)
