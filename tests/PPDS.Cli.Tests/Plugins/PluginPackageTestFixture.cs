@@ -98,8 +98,9 @@ internal static class PluginPackageTestFixture
         static key => Compile(new TestPackageAssembly(key, key + ".dll", "public class Marker { }"), new Dictionary<string, byte[]>()));
 
     /// <summary>An assembly of the given source, which can use the Dataverse SDK.</summary>
-    internal static byte[] CreateAssembly(string name, string source, bool referencesPpdsPlugins = false)
-        => Compile(new TestPackageAssembly(name, name + ".dll", source, ReferencesSdk: true, ReferencesPpdsPlugins: referencesPpdsPlugins), new Dictionary<string, byte[]>());
+    internal static byte[] CreateAssembly(string name, string source, bool referencesPpdsPlugins = false, bool signed = false)
+        => Compile(new TestPackageAssembly(name, name + ".dll", source, ReferencesSdk: true, ReferencesPpdsPlugins: referencesPpdsPlugins,
+            StrongNamePublicKey: signed ? typeof(object).Assembly.GetName().GetPublicKey() : null), new Dictionary<string, byte[]>());
 
     /// <summary>An assembly whose source uses <c>Missing.Base</c> or <c>Missing.IHelper</c>, from an assembly that is not provided.</summary>
     internal static byte[] CreateAssemblyMissingItsDependency(string name, string source)

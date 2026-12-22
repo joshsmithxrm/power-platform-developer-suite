@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // Emit markdown reference for the PPDS VS Code extension from its package.json.
-// Spec: specs/docs-generation.md — Surface-Specific §Extension, AC-18, AC-19.
 //
 // Usage:
 //   node scripts/docs-gen/ext-reflect/generate.js \

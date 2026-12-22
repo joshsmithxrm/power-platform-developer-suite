@@ -57,12 +57,26 @@ public sealed partial class PluginRegistrationService
         }
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var id = await SendUploadAsync("assembly", async () =>
+        try
         {
-            await ExecuteAsync(request, client, cancellationToken);
-            return assembly.Id;
-        });
-        return new NewAssemblyRegistration(id, unclassified);
+            var id = await SendUploadAsync("assembly", async () =>
+            {
+                await ExecuteAsync(request, client, cancellationToken);
+                return assembly.Id;
+            });
+            return new NewAssemblyRegistration(id, unclassified);
+        }
+        catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Plugin.UploadRefused && !IsSigned(content))
+        {
+            throw new PpdsException(ex.ErrorCode,
+                $"{ex.UserMessage} The assembly is not signed. Only a plug-in package (.nupkg) can contain an unsigned assembly: sign it, or register a package that contains it.", ex);
+        }
+    }
+
+    private static bool IsSigned(byte[] content)
+    {
+        using var peReader = new System.Reflection.PortableExecutable.PEReader(new MemoryStream(content, writable: false));
+        return !System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(peReader).GetAssemblyDefinition().PublicKey.IsNil;
     }
 
     /// <summary>The plug-in classes in an assembly file. A file without one is refused.</summary>

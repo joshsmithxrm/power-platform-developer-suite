@@ -15,7 +15,6 @@ namespace PPDS.Mcp.Tests.Tools;
 // Real tool/serializer with synthetic profile metadata and intercepted service factory.
 // This is not MCP transport or Dataverse proof. Strict stores/pool manager forbid auth.
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-113")]
 public sealed class MetadataCreateChoiceWarningTests
 {
     [Theory]

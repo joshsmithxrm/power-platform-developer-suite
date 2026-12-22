@@ -19,8 +19,8 @@ using Xunit.Sdk;
 namespace PPDS.LiveTests.Metadata;
 
 /// <summary>
-/// Live checks of the Dataverse behaviour the pre-release metadata fixes assume (specs/metadata-authoring.md AC-133,
-/// AC-134, AC-141, AC-142, AC-145, AC-146, AC-147, "Option colours" and "Label languages"). Run against a DEVELOPMENT environment only:
+/// Live checks of the Dataverse behaviour the pre-release metadata fixes assume
+/// (option colours and label languages; see docs/design/metadata-changes.md, "Check what was stored"). Run against a DEVELOPMENT environment only:
 /// <code>
 /// dotnet test tests/PPDS.LiveTests/PPDS.LiveTests.csproj -f net8.0 --filter "FullyQualifiedName~MetadataGlobalChoiceLiveTests" --logger "console;verbosity=detailed"
 /// </code>

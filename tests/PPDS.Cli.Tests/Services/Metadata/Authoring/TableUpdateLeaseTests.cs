@@ -19,7 +19,6 @@ namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
 {
     [Fact]
-    [Trait("AC", "AC-93")]
     public async Task SingleSlot_UpdateAndPublish_ReturnsMutationLeaseBeforeFollowup()
     {
         using var h = new Harness(publish: true);
@@ -42,7 +41,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-93")]
     public async Task UpdateWithoutPublish_ReturnsLeaseBeforeCacheAndSuccess()
     {
         using var h = new Harness(publish: false);
@@ -63,8 +61,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-93")]
-    [Trait("AC", "AC-96")]
     public async Task TwoSlotControl_CompletesSameUpdateAndPublication()
     {
         using var h = new Harness(publish: true, capacity: 2);
@@ -96,7 +92,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
 
     [Theory]
     [MemberData(nameof(Failures))]
-    [Trait("AC", "AC-94")]
     public async Task FailureAtEachBoundary_PreservesStageContractAndStopsLaterWork(string boundary, string kind)
     {
         // Two slots let the original code reach each injected boundary without incidental saturation.
@@ -161,7 +156,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     [InlineData("confirm-sdk", "timeout")]
     [InlineData("confirm-sdk", "auth")]
     [InlineData("not-stored", null)]
-    [Trait("AC", "AC-148")]
     public async Task LabelReadBackFailure_IsWriteNotConfirmed_AndSkipsPublication(string boundary, string? kind)
     {
         using var h = new Harness(publish: true, capacity: 2, failureBoundary: boundary == "not-stored" ? null : boundary, failureKind: kind);
@@ -206,7 +200,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     /// </summary>
     [Theory]
     [MemberData(nameof(ReadFailures))]
-    [Trait("AC", "AC-147")]
     public async Task LabelReadFailure_KeepsItsClassification_AndStopsBeforeTheUpdate(string boundary, string kind)
     {
         using var h = new Harness(publish: true, capacity: 2, failureBoundary: boundary, failureKind: kind);
@@ -248,7 +241,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
 
     /// <summary>AC-147: a read that returns no table metadata stops the update with a coded error.</summary>
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task LabelReadWithoutTableMetadata_StopsBeforeTheUpdate()
     {
         using var h = new Harness(publish: false, capacity: 2, emptyRead: true);
@@ -263,7 +255,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     [Theory]
     [InlineData("cache-list")]
     [InlineData("cache-entity")]
-    [Trait("AC", "AC-94")]
     public async Task CacheFailure_AfterReturnedMutationLease_PreservesCauseAndStopsPublication(string boundary)
     {
         using var h = new Harness(publish: true, failureBoundary: boundary, failureKind: "ordinary");
@@ -288,7 +279,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     [InlineData("missing-entity")]
     [InlineData("guard")]
     [InlineData("null")]
-    [Trait("AC", "AC-95")]
     public async Task DryRunValidationAndGuard_DoNotAcquire(string scenario)
     {
         using var h = new Harness(publish: true, blocked: scenario == "guard");
@@ -311,7 +301,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-96")]
     public async Task PayloadAndSuccessMessages_RemainUnchanged(bool publish)
     {
         using var h = new Harness(publish, capacity: 2);

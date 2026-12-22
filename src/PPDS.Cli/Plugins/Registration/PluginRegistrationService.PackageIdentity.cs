@@ -12,9 +12,13 @@ namespace PPDS.Cli.Plugins.Registration;
 public sealed partial class PluginRegistrationService
 {
     /// <inheritdoc />
-    public async Task<PluginPackageResolution> ResolvePackageAsync(byte[] nupkgContent,
+    public Task<PluginPackageResolution> ResolvePackageAsync(byte[] nupkgContent,
         string? solutionName = null, string? existingSelector = null,
         CancellationToken cancellationToken = default, IProgressReporter? progress = null)
+        => ResolvePackageAsync(nupkgContent, solutionName, existingSelector, createOnly: false, cancellationToken, progress);
+
+    private async Task<PluginPackageResolution> ResolvePackageAsync(byte[] nupkgContent, string? solutionName, string? existingSelector,
+        bool createOnly, CancellationToken cancellationToken, IProgressReporter? progress)
     {
         try
         {
@@ -22,7 +26,7 @@ public sealed partial class PluginRegistrationService
             var metadata = PluginPackageMetadataReader.Read(nupkgContent);
             return await ResolvePackageIdentityAsync(metadata.Id, metadata.Version,
                 Convert.ToHexString(SHA256.HashData(nupkgContent)), solutionName, existingSelector,
-                cancellationToken, progress);
+                cancellationToken, progress, createOnly: createOnly);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -170,7 +174,7 @@ public sealed partial class PluginRegistrationService
 
     private async Task<PluginPackageResolution> ResolvePackageIdentityAsync(string artifactId, string artifactVersion,
         string artifactHash, string? solutionName, string? existingSelector, CancellationToken cancellationToken,
-        IProgressReporter? progress, bool isCleanupLookup = false)
+        IProgressReporter? progress, bool isCleanupLookup = false, bool createOnly = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         progress?.ReportPhase("Resolving plugin package identity", artifactId);
@@ -238,6 +242,9 @@ public sealed partial class PluginRegistrationService
             return NewResolution(canonical, canonical, null, null);
         }
 
+        if (createOnly)
+            throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                $"Package '{artifactId}' is already registered as '{selected.UniqueName ?? selected.Name}'. Nothing was uploaded. To replace its content, update that package.");
         if (selected.Id == Guid.Empty)
             throw new PpdsException(ErrorCodes.Plugin.PackageIdentityMismatch, "The selected package has no valid record identity.");
         var current = await GetPackageByIdAsync(selected.Id, cancellationToken)

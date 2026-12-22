@@ -37,7 +37,6 @@ public sealed class GlobalChoiceNotFoundCommandTests
 
     [Theory]
     [MemberData(nameof(AuthoringCommands))]
-    [Trait("AC", "AC-134")]
     public async Task Json_UnknownChoice_IsOperationNotFound_Exit6(string command)
     {
         using var fake = new GlobalChoiceServerFake();
@@ -51,7 +50,6 @@ public sealed class GlobalChoiceNotFoundCommandTests
     [Theory]
     [InlineData("optionset update --solution Sol --name mayo_Missing --display-name X")]
     [InlineData("optionset delete --solution Sol --name mayo_Missing --force")]
-    [Trait("AC", "AC-134")]
     public async Task Text_UnknownChoice_NamesTheChoice_Exit6(string command)
     {
         using var fake = new GlobalChoiceServerFake();
@@ -64,7 +62,6 @@ public sealed class GlobalChoiceNotFoundCommandTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    [Trait("AC", "AC-134")]
     public async Task Get_UnknownChoice_IsNotFound_Exit6_InTextAndJson(bool json)
     {
         var query = new Mock<IMetadataQueryService>(MockBehavior.Strict);
@@ -81,7 +78,6 @@ public sealed class GlobalChoiceNotFoundCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task Get_OtherFailure_StillReportsTheOriginalClassification()
     {
         // Only a confirmed-absent name is not-found: any other failure keeps its own error code and the failure exit.

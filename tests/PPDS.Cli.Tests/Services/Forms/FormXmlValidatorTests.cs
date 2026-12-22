@@ -14,7 +14,6 @@ public class FormXmlValidatorTests
     [InlineData(1)]
     [InlineData(5)]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-35")]
     public void Validate_TimelineConfiguration_AmongExistingParameters(int position)
     {
         var doc = XDocument.Parse(TimelineFormFixture.Xml);
@@ -39,7 +38,6 @@ public class FormXmlValidatorTests
     [InlineData("parameters", "<UnknownTimelineParameter />")]
     [InlineData("columns", "<bogusElement />")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-37")]
     public void Validate_TimelineConfiguration_InvalidContentRejected(string element, string content)
     {
         var doc = XDocument.Parse(TimelineFormFixture.Xml);

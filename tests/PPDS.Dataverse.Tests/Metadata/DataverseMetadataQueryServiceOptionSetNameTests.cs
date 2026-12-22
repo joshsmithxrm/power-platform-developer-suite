@@ -21,7 +21,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     private const string Stored = "mayo_airequesttype";
 
     [Fact]
-    [Trait("AC", "AC-133")]
     public async Task ExactName_RetrievesOnce_WithoutListing()
     {
         var f = new Fixture();
@@ -33,7 +32,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     }
 
     [Fact]
-    [Trait("AC", "AC-133")]
     public async Task CaseVariant_ResolvesToStoredName()
     {
         var f = new Fixture();
@@ -49,7 +47,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     [Theory]
     [InlineData("mayo_missing")]   // nothing matches
     [InlineData("statuscode")]     // entity-scoped name: absent from the global catalog too
-    [Trait("AC", "AC-134")]
     public async Task Unresolvable_IsReportedAsOptionSetNotFound(string name)
     {
         // #1759: the fault says not found and the listed catalog holds no such choice in any spelling.
@@ -64,7 +61,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task AmbiguousVariants_KeepOriginalServerFault()
     {
         var f = new Fixture { Catalog = [Choice("MAYO_X"), Choice("mayo_x")] };
@@ -75,7 +71,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     [Theory]
     [InlineData("mayo_airequesttype")]
     [InlineData("mayo_AIRequestType")]
-    [Trait("AC", "AC-134")]
     public async Task OtherServerFault_DoesNotList_OrRetry(string name)
     {
         var privilege = new FaultException<OrganizationServiceFault>(
@@ -92,7 +87,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     [InlineData("Could not find solution with name SharedOptionSets")]
     [InlineData("Could not find an optionset with name mayo_other")]
     [InlineData("Could not find option value 5 in optionset mayo_AIRequestType")]
-    [Trait("AC", "AC-134")]
     public async Task NearMissNotFoundFault_DoesNotList_OrRetry(string message)
     {
         // The text fallback only applies to faults that do not carry the ObjectDoesNotExist code.
@@ -107,7 +101,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     [InlineData("Could not find solution with name SharedOptionSets")]
     [InlineData("Could not find an optionset with name mayo_other")]
     [InlineData("Could not find option value 5 in optionset mayo_AIRequestType")]
-    [Trait("AC", "AC-134")]
     public async Task NearMissText_WithObjectDoesNotExist_ListsOnce_AndReadsTheStoredName(string message)
     {
         // The code decides, not the text: a read under the single stored case variant follows the one listing.
@@ -120,7 +113,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     }
 
     [Fact]
-    [Trait("AC", "AC-133")]
     public async Task NonEnglishNotFoundFault_ResolvesByFaultCode()
     {
         var f = new Fixture { NotFoundMessage = name => $"Impossible de trouver un groupe d'options nommé {name}" };
@@ -132,7 +124,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     }
 
     [Fact]
-    [Trait("AC", "AC-133")]
     public async Task EnglishWordingWithAnotherCode_StillResolves()
     {
         var f = new Fixture { NotFoundCode = 0x80040203 };
@@ -142,7 +133,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task NonEnglishFaultWithAnotherCode_DoesNotList()
     {
         var f = new Fixture { NotFoundMessage = name => $"Impossible de trouver un groupe d'options nommé {name}", NotFoundCode = 0x80040203 };
@@ -151,7 +141,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     }
 
     [Fact]
-    [Trait("AC", "AC-133")]
     public async Task UnnamedNotFoundWording_TriggersResolution()
     {
         // The wording quoted in #1535 echoes no name; it must still resolve the stored spelling.
@@ -164,7 +153,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task CatalogLookupFailure_KeepsTheOriginalFault()
     {
         var f = new Fixture { CatalogFailure = _ => new TimeoutException("Synthetic catalog timeout") };
@@ -175,7 +163,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task NonCallerCancellationDuringListing_KeepsTheOriginalFault()
     {
         var f = new Fixture { CatalogFailure = _ => new TaskCanceledException("Synthetic HTTP-layer timeout") };
@@ -185,7 +172,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task CallerCancellationDuringListing_Propagates()
     {
         var f = new Fixture();
@@ -196,7 +182,6 @@ public sealed class DataverseMetadataQueryServiceOptionSetNameTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task NonFaultFailure_DoesNotList()
     {
         var timeout = new TimeoutException("Synthetic timeout");

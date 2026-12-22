@@ -119,6 +119,9 @@ public sealed class DeleteFileCommandTests : IDisposable
     public async Task DuringAShakedown_ADeleteIsRefused_AndADryRunStillWorks()
     {
         _shakedown = new ActiveFakeShakedownGuard();
+        _query.Setup(q => q.PreviewChangeAsync(It.IsAny<DataChange>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DataChange change, CancellationToken _) => new DataChangePreview(
+                change, change.Records.Select(r => new UpdatePreviewRecord(r.Id, null, true, [])).ToList(), "delete-code", null));
         var content = $"accountid\n{Child1}\n";
 
         var (refused, output) = await Run(content, ".csv");

@@ -8,7 +8,6 @@ namespace PPDS.Cli.Tests.Services.Forms;
 
 // Fixed-only additive API tests. They are not included in the B3 before-run inventory.
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-66")]
 public sealed class FormAddOutcomeContractTests
 {
     [Fact]

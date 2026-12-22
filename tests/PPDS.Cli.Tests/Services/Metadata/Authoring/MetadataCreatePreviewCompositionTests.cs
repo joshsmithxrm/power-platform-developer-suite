@@ -34,8 +34,6 @@ public sealed class MetadataCreatePreviewCompositionTests(ITestOutputHelper outp
 
     [Theory]
     [MemberData(nameof(Cases))]
-    [Trait("AC", "AC-108")]
-    [Trait("AC", "AC-122")]
     public async Task InitialCreate_ReportsOnlyCompletedProvisionalAllocation(string route, string scenario, bool json)
     {
         using var f = new Fixture(route, scenario);

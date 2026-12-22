@@ -20,7 +20,6 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 // The text-mode deploy case swaps Console.Error, so the class joins the console-capture collection.
 [Collection(nameof(ConsoleCaptureCollection))]
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-139")]
 public sealed class PluginImageNameMatchingTests
 {
     private const string StoredName = "before";

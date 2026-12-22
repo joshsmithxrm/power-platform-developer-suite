@@ -48,7 +48,6 @@ public sealed class LabelNoticeCommandTests
 
     [Theory]
     [MemberData(nameof(Commands))]
-    [Trait("AC", "AC-145")]
     public async Task Text_WarnsThatOnlyTheEnglishLabelIsWritten(string command)
     {
         var (exit, stdout, stderr) = await Invoke(command, Notice);
@@ -59,7 +58,6 @@ public sealed class LabelNoticeCommandTests
 
     [Theory]
     [MemberData(nameof(Commands))]
-    [Trait("AC", "AC-145")]
     public async Task Json_ReportsTheNoticeInValidationMessages(string command)
     {
         var (exit, stdout, _) = await Invoke(command + " --output-format json", Notice);
@@ -72,7 +70,6 @@ public sealed class LabelNoticeCommandTests
 
     [Theory]
     [MemberData(nameof(Commands))]
-    [Trait("AC", "AC-145")]
     public async Task NoNotice_AddsNothing(string command)
     {
         var (_, stdout, _) = await Invoke(command + " --output-format json", MetadataLabelWriteResult.None);
@@ -101,7 +98,6 @@ public sealed class LabelNoticeCommandTests
     [InlineData("attribute", "update", "--description")]
     [InlineData("column", "update", "--display-name")]
     [InlineData("column", "update", "--description")]
-    [Trait("AC", "AC-145")]
     public void Help_SaysTheLabelIsInTheBaseLanguage(string group, string verb, string option)
     {
         var command = MetadataCommandGroup.Create(null).Subcommands.Single(c => c.Name == group).Subcommands.Single(c => c.Name == verb);
@@ -112,7 +108,6 @@ public sealed class LabelNoticeCommandTests
     [InlineData("optionset update-option --solution Sol --name new_choice --value 1")]
     [InlineData("attribute update-option --solution Sol --entity new_table --column new_pick --value 1")]
     [InlineData("entity update-statusreason --solution Sol --entity new_table --value 1")]
-    [Trait("AC", "AC-146")]
     public async Task UpdateOption_WithNothingToChange_IsAValidationErrorBeforeConnecting(string command)
     {
         var (exit, stdout, stderr) = await Invoke(command + " --output-format json", MetadataLabelWriteResult.None);

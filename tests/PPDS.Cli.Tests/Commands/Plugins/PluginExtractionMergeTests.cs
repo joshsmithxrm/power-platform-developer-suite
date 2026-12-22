@@ -225,7 +225,6 @@ public sealed class PluginExtractionMergeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public void ImageIdentity_CaseOnlyRenameKeepsInheritedResetsAndMetadata()
     {
         var previous = Step();
@@ -238,7 +237,6 @@ public sealed class PluginExtractionMergeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public void ImageIdentity_SeveralCaseVariantsWithoutExactMatchRefuseArbitraryInheritance()
     {
         var previous = Step();
@@ -252,7 +250,6 @@ public sealed class PluginExtractionMergeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public void ExtractedImageNamesCollidingIgnoringCase_AreReportedAgainstTheSourceAttributes()
     {
         var previous = Step(); previous.Images.Add(new() { Name = "Pre", ResetFields = ["attributes"] });

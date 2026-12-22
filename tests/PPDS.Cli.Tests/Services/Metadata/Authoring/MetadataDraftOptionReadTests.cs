@@ -107,7 +107,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", "cancel")]
     [InlineData("choice", "timeout")]
     [InlineData("choice", "cancel")]
-    [Trait("AC", "AC-146")]
     public async Task InsertThatTimesOutOrIsCancelled_SaysTheOutcomeIsUnknown(string kind, string interruption)
     {
         Exception failure = interruption == "timeout" ? new TimeoutException("synthetic") : new OperationCanceledException("synthetic");
@@ -173,7 +172,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-72")]
     public async Task UpdateAndRemove_TargetResolutionReadsDrafts(string kind, bool remove)
     {
         // #1531: 10001 exists only in unpublished (draft) metadata. It used to fail with OptionNotFound.
@@ -197,7 +195,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-72")]
     public async Task AddThenUpdateOrRemove_WithoutPublish_TargetsTheNewOption(string kind, bool remove)
     {
         using var f = new Fixture(kind);
@@ -218,7 +215,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-72")]
     public async Task UpdateAndRemove_MissingFromDrafts_StillOptionNotFound(string kind, bool remove)
     {
         using var f = new Fixture(kind);
@@ -235,7 +231,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-140")]
     public async Task LabelTarget_PublishedAndDraftDisagree_IsRefusedAndNothingIsWritten(string kind, bool remove)
     {
         // Review scenario: published 1="Open", 2="Closed"; drafts relabel 1="Closed", 2="Done".
@@ -256,7 +251,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-140")]
     public async Task LabelTarget_SameOptionInDraftsButSeveralInPublished_IsRefused(string kind, bool remove)
     {
         // Drafts: only 1 is "Open". Published listing shows "Open" on 1 and 2.
@@ -273,7 +267,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-140")]
     public async Task LabelTarget_OnlyInPublishedView_IsRefused(string kind, bool remove)
     {
         // Published 1="Open"; drafts relabel it "Reopened". --label Open would be OPTION_NOT_FOUND in drafts,
@@ -289,7 +282,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("choice", false)]
     [InlineData("choices", true)]
     [InlineData("status", true)]
-    [Trait("AC", "AC-140")]
     public async Task LabelTarget_AgreeingOrDraftOnly_Proceeds(string kind, bool remove)
     {
         // "Same" resolves to 1 in both views; "Fresh" exists only in drafts (unpublished relabel/add).
@@ -307,7 +299,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("choice", false)]
     [InlineData("status", true)]
     [InlineData("choice", true)]
-    [Trait("AC", "AC-136")]
     public async Task UpdateAndRemove_CallerCancellation_PropagatesInsteadOfSdkFailure(string kind, bool remove)
     {
         var f = new Fixture(kind);
@@ -325,7 +316,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("choice", false)]
     [InlineData("status", true)]
     [InlineData("choice", true)]
-    [Trait("AC", "AC-136")]
     public async Task UpdateAndRemove_NonCallerCancellation_KeepsSdkFailure(string kind, bool remove)
     {
         // A transport-level cancellation (caller's token not cancelled) may hide a committed write, so it keeps
@@ -343,7 +333,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("choice", false)]
     [InlineData("status", true)]
     [InlineData("choice", true)]
-    [Trait("AC", "AC-136")]
     public async Task UpdateAndRemove_SdkFault_SurfacesFaultCodeOnly(string kind, bool remove)
     {
         const string serverText = "Synthetic server diagnostic that must stay private.";

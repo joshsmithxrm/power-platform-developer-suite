@@ -31,7 +31,6 @@ public class MetadataAuthoringRpcTests
     #region Label notices (AC-147)
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public void MapLabelNotices_CarriesFieldRuleAndMessage_AndIsOmittedWithoutNotices()
     {
         var notice = new ValidationMessage

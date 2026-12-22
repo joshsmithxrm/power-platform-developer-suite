@@ -42,7 +42,7 @@ Windows, where the POSIX shim cannot run. No test signs in, reaches Dataverse or
 
 ### Button order: what is asserted and what is only recorded
 
-`specs/data-explorer.md` ("Buttons") says the product lists Show Full Statement first so that
+The policy is that the product lists Show Full Statement first so that
 VS Code makes it the primary action, and that Escape or closing the dialog never executes. The
 tests assert that policy's rendered consequence on both surfaces, but not on every DML modal.
 Cases 1+5 and 1+2 show nine DML modals per surface; four of them are checked for primary and

@@ -50,13 +50,11 @@ public sealed class MetadataDeleteReadFailureContractTests(ITestOutputHelper out
 
     [Theory]
     [MemberData(nameof(ReadCases))]
-    [Trait("AC", "AC-118")]
     public Task RawReadFailures_PreserveClassificationCauseAndPrivateOutput(string stage, string failure)
         => Check(stage, failure, acquisition: false);
 
     [Theory]
     [MemberData(nameof(AcquisitionCases))]
-    [Trait("AC", "AC-118")]
     public Task RawAcquisitionFailures_RetainExistingFriendlyMapping(string stage, string failure)
         => Check(stage, failure, acquisition: true);
 

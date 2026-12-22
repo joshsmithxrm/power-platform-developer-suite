@@ -56,7 +56,6 @@ def _has_inline_py_backslash_path(line: str) -> bool:
 def _examples():
     sources = sorted(RUNBOOKS.rglob("*.md"))
     guides = [REPO_ROOT / "docs" / "SAFE-SHAKEDOWN.md",
-              REPO_ROOT / "specs" / "spec-governance.md",
               REPO_ROOT / "CONTRIBUTING.md"]
     sources.extend(guides)
     expected = {RUNBOOKS / "verification.md", *guides}

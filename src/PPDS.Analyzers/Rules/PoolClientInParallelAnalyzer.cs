@@ -22,7 +22,7 @@ public sealed class PoolClientInParallelAnalyzer : DiagnosticAnalyzer
         isEnabledByDefault: true,
         description: "Holding a pooled IPooledClient across multiple sequential await calls " +
                      "blocks a pool slot during idle time between operations, defeating parallelism. " +
-                     "Get a fresh client for each operation. See Constitution D2.");
+                     "Get a fresh client for each operation. See AGENTS.md.");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Rule);
