@@ -360,6 +360,15 @@ public class ModelDrivenAppServiceTests
         /// <summary>The sitemapnameunique passed to CreateAsync when a new sitemap was created, if any.</summary>
         public string? CreatedSitemapName { get; private set; }
 
+        /// <summary>The sitemapname passed to CreateAsync when a new sitemap was created, if any.</summary>
+        public string? CreatedSitemapDisplayName { get; private set; }
+
+        /// <summary>The sitemapname of the sitemap that <see cref="Setup"/> supplies.</summary>
+        public string? ExistingSitemapDisplayName { get; init; }
+
+        /// <summary>The sitemapname written by the last update of the sitemap record, if any.</summary>
+        public string? WrittenSitemapDisplayName { get; private set; }
+
         /// <summary>All organization requests passed to ExecuteAsync (for Add/RemoveAppComponents assertions).</summary>
         public List<OrganizationRequest> ExecutedRequests { get; } = new();
 
@@ -493,7 +502,8 @@ public class ModelDrivenAppServiceTests
                                     {
                                         RowVersion = "418",
                                         ["sitemapid"] = SitemapId,
-                                        ["sitemapxml"] = WrittenSitemapXml ?? sitemapXml
+                                        ["sitemapxml"] = WrittenSitemapXml ?? sitemapXml,
+                                        ["sitemapname"] = ExistingSitemapDisplayName
                                     }
                                 })
                             }
@@ -508,6 +518,7 @@ public class ModelDrivenAppServiceTests
                 .Callback<OrganizationRequest, CancellationToken>((request, _) =>
                 {
                     var e = ((UpdateRequest)request).Target;
+                    WrittenSitemapDisplayName = e.GetAttributeValue<string>("sitemapname");
                     if (e.LogicalName == "sitemap" && e.Contains("sitemapxml"))
                     {
                         WrittenSitemapXml = (string)e["sitemapxml"];
@@ -584,6 +595,7 @@ public class ModelDrivenAppServiceTests
                         CreatedSitemapXml = (string)e["sitemapxml"];
                     if (e.LogicalName == "sitemap" && e.Contains("sitemapnameunique"))
                         CreatedSitemapName = (string)e["sitemapnameunique"];
+                    CreatedSitemapDisplayName = e.GetAttributeValue<string>("sitemapname");
                 })
                 .ReturnsAsync(SitemapId);
         }
@@ -1232,6 +1244,33 @@ public class ModelDrivenAppServiceTests
         // The created sitemap must share the app's uniquename so a later run discovers it via Tier 2
         // instead of minting a duplicate (which Dataverse rejects: "App can't have multiple site maps").
         h.CreatedSitemapName.Should().Be(AppUniqueName);
+        // Without a display name, Dataverse refuses to import a solution with the app (GH #2406).
+        h.CreatedSitemapDisplayName.Should().Be(AppName);
+    }
+
+    [Theory]
+    [InlineData("add", null, AppName)]
+    [InlineData("remove", null, AppName)]
+    [InlineData("set", null, AppName)]
+    [InlineData("set", "", AppName)]
+    [InlineData("add", "Maker's name", null)]
+    [InlineData("remove", "Maker's name", null)]
+    [InlineData("set", "Maker's name", null)]
+    public async Task SitemapWrite_NamesOnlyASitemapWithoutAName(string write, string? existing, string? written)
+    {
+        var h = new Harness { ExistingSitemapDisplayName = existing };
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var service = h.Build();
+
+        await (write switch
+        {
+            "add" => service.AddTableAsync(AppName, ["contact"], new AddTableOptions(null, null, null, null, false), null, default),
+            "remove" => service.RemoveTableAsync(AppName, "account", new(null, false), null, default),
+            _ => service.SetSitemapXmlAsync(AppName, SitemapWithAccount, new(null, false), null, default)
+        });
+
+        h.WrittenSitemapXml.Should().NotBeNull();
+        h.WrittenSitemapDisplayName.Should().Be(written);
     }
 
     // ── add-table: maker-created draft sitemap found via uniquename (Tier 2) ────
