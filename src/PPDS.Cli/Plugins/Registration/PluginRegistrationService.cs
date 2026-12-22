@@ -1176,9 +1176,21 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         }
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        return results.Entities.FirstOrDefault()?.Id;
+        try
+        {
+            var results = await RetrieveMultipleAsync(query, client, cancellationToken);
+            return results.Entities.FirstOrDefault()?.Id;
+        }
+        // Dataverse refuses the query for a table it does not have, instead of finding no row (GH #2314).
+        catch (FaultException<OrganizationServiceFault> ex) when (IsUnknownTable(ex, primaryEntity) || IsUnknownTable(ex, secondaryEntity))
+        {
+            return null;
+        }
     }
+
+    private static bool IsUnknownTable(Exception fault, string? table) => !string.IsNullOrEmpty(table) &&
+        fault.Message.Contains("MetadataCache", StringComparison.Ordinal) &&
+        fault.Message.Contains($"'{table}'", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Formats the error for a message/entity combination that has no SDK message filter row —

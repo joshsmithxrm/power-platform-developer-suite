@@ -24,21 +24,21 @@ export interface WritePlan {
 }
 
 /** A write that cannot be offered for confirmation. */
-export class WriteRefusal extends Error {}
+class WriteRefusal extends Error {}
 
-export function registerStepParams(handler: StepHandler, step: StepRegistration): PluginsRegisterStepParams {
+function registerStepParams(handler: StepHandler, step: StepRegistration): PluginsRegisterStepParams {
     return { ...step, eventHandlerId: handler.id, eventHandlerType: handler.type };
 }
 
-export function updateStepParams({ executionOrder, ...changes }: StepChanges): PluginsUpdateStepParams {
+function updateStepParams({ executionOrder, ...changes }: StepChanges): PluginsUpdateStepParams {
     return executionOrder === undefined ? changes : { ...changes, rank: executionOrder };
 }
 
-export function registerImageParams(stepId: string, image: ImageRegistration): PluginsRegisterImageParams {
+function registerImageParams(stepId: string, image: ImageRegistration): PluginsRegisterImageParams {
     return { ...image, stepId };
 }
 
-export function updateImageParams({ attributes, ...changes }: ImageChanges): PluginsUpdateImageParams {
+function updateImageParams({ attributes, ...changes }: ImageChanges): PluginsUpdateImageParams {
     return attributes === undefined ? changes : { ...changes, imageAttributes: attributes };
 }
 

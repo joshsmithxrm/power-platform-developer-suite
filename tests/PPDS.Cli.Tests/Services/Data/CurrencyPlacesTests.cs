@@ -7,6 +7,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Progress;
 using Xunit;
