@@ -29,7 +29,7 @@ public sealed class MetadataFaultCodePrivacyTests
             yield return [kind, wrapped, code, hex];
     }
 
-    [Theory, MemberData(nameof(TypedFaultCases)), Trait("AC", "AC-131")]
+    [Theory, MemberData(nameof(TypedFaultCases))]
     public async Task TypedFault_ExposesOnlyNumericCodeAcrossErrorBoundaries(string kind, bool wrapped, int code, string hex)
     {
         Exception original = Fault(code);
@@ -40,7 +40,7 @@ public sealed class MetadataFaultCodePrivacyTests
         fixture.AssertComplete();
     }
 
-    [Theory, Trait("AC", "AC-132")]
+    [Theory]
     [InlineData("status", false)]
     [InlineData("status", true)]
     [InlineData("choice", false)]
@@ -58,7 +58,7 @@ public sealed class MetadataFaultCodePrivacyTests
         fixture.AssertComplete();
     }
 
-    [Theory, Trait("AC", "AC-132")]
+    [Theory]
     [InlineData("status")]
     [InlineData("choice")]
     [InlineData("choices")]

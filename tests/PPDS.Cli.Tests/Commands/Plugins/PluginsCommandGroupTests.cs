@@ -98,7 +98,6 @@ public class PluginsCommandGroupTests
     }
 
     [Fact]
-    [Trait("AC", "AC-137")]
     public void OrphanedStepGuidance_NamesACommandThatParses()
     {
         // Deploy/clean help and the version 2.0 orphaned-step warning point users at this exact command.
@@ -113,7 +112,6 @@ public class PluginsCommandGroupTests
     }
 
     [Fact]
-    [Trait("AC", "AC-137")]
     public void DeployCleanAndExtractHelp_DescribeVersionsAndSecureConfiguration()
     {
         var deploy = _command.Subcommands.Single(c => c.Name == "deploy").Description!;
@@ -132,7 +130,6 @@ public class PluginsCommandGroupTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
     public void DiffAndDeployHelp_DescribeTheTwoPropertiesAlwaysComparedUnderVersion1()
     {
         var diff = _command.Subcommands.Single(c => c.Name == "diff").Description!;

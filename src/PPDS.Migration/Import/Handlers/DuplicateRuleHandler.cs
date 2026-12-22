@@ -11,10 +11,13 @@ using PPDS.Migration.Progress;
 namespace PPDS.Migration.Import.Handlers
 {
     /// <summary>
-    /// Handles duplicate rule records during import.
-    /// Remaps Entity Type Codes during transform and publishes rules after import.
+    /// Publishes duplicate detection rules after import.
     /// </summary>
-    public class DuplicateRuleHandler : IRecordTransformer, IPostImportHandler
+    /// <remarks>
+    /// A rule needs no change before it is written. <c>baseentityname</c> and <c>matchingentityname</c> name its tables, and
+    /// Dataverse sets the type codes from them. The type code columns are read-only, so they are never sent.
+    /// </remarks>
+    public class DuplicateRuleHandler : IPostImportHandler
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ILogger<DuplicateRuleHandler>? _logger;
@@ -33,20 +36,6 @@ namespace PPDS.Migration.Import.Handlers
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)
             => entityLogicalName.Equals("duplicaterule", StringComparison.OrdinalIgnoreCase);
-
-        /// <inheritdoc />
-        public Entity Transform(Entity record, ImportContext context)
-        {
-            // Remap baseentitytypecode and matchingentitytypecode.
-            // These are stored as integer Entity Type Codes that differ between environments.
-            if (context.TargetEntityTypeCodes != null)
-            {
-                RemapEtc(record, "baseentitytypecode", context);
-                RemapEtc(record, "matchingentitytypecode", context);
-            }
-
-            return record;
-        }
 
         /// <inheritdoc />
         public async Task ExecuteAsync(string entityLogicalName, ImportContext context, CancellationToken cancellationToken)
@@ -92,21 +81,6 @@ namespace PPDS.Migration.Import.Handlers
                 {
                     if (client != null)
                         await ClientRelease.ReleaseAsync(client, _logger).ConfigureAwait(false);
-                }
-            }
-        }
-
-        private static void RemapEtc(Entity record, string fieldName, ImportContext context)
-        {
-            if (record.Contains(fieldName))
-            {
-                var sourceEtc = record.GetAttributeValue<int>(fieldName);
-                // Look up the logical name for this ETC in source, then get target ETC
-                if (context.SourceEntityTypeCodes != null &&
-                    context.SourceEntityTypeCodes.TryGetValue(sourceEtc, out var logicalName) &&
-                    context.TargetEntityTypeCodes!.TryGetValue(logicalName, out var targetEtc))
-                {
-                    record[fieldName] = targetEtc;
                 }
             }
         }

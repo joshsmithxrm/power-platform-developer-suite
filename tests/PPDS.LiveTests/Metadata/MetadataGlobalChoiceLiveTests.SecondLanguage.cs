@@ -20,7 +20,7 @@ namespace PPDS.LiveTests.Metadata;
 /// <para>
 /// Second-language setup labels are set with <see cref="SetSecondLanguageAsync"/>: Dataverse was observed to acknowledge
 /// metadata writes and drop their second-language labels for stretches of several minutes after other metadata activity
-/// (specs/metadata-authoring.md "Label languages", "Second-language labels dropped for a while"); the helper waits up to
+/// (<see cref="MetadataSecondLanguageWindowLiveTests"/> pins that behaviour); the helper waits up to
 /// 12 minutes for it to pass, then fails saying the precondition could not be set up.
 /// </para>
 /// </summary>

@@ -62,7 +62,6 @@ public class ViewMetadataCorrectnessTests
     }
 
     [Fact]
-    [Trait("AC", "AC-26")]
     public void ParseLayoutXml_DirectColumnDoesNotInheritUnaliasedLinkMetadata()
     {
         var columns = ViewService.ParseLayoutXml(Layout, Fetch.Replace(" alias='contact'", ""));
@@ -145,7 +144,6 @@ public class ViewMetadataCorrectnessTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    [Trait("AC", "AC-25")]
     public async Task AddDirectColumn_RepairsProjection(bool inLayout, bool allAttributes)
     {
         var h = new Harness();
@@ -164,7 +162,6 @@ public class ViewMetadataCorrectnessTests
     }
 
     [Fact]
-    [Trait("AC", "AC-26")]
     public async Task RelatedColumns_RoundTripDistinctIdentities()
     {
         var h = new Harness();
@@ -204,7 +201,6 @@ public class ViewMetadataCorrectnessTests
     [InlineData("missing")]
     [InlineData("partial")]
     [InlineData("noop-missing")]
-    [Trait("AC", "AC-27")]
     public async Task WriteVerification_RejectsIncorrectState(string mode)
     {
         var h = new Harness();
@@ -223,7 +219,6 @@ public class ViewMetadataCorrectnessTests
     }
 
     [Fact]
-    [Trait("AC", "AC-28")]
     public async Task WriteVerification_NormalizesPlatformAnnotation()
     {
         var h = new Harness();
@@ -246,7 +241,6 @@ public class ViewMetadataCorrectnessTests
     }
 
     [Fact]
-    [Trait("AC", "AC-28")]
     public async Task WriteVerification_UnavailableReadIsExplicit()
     {
         var h = new Harness { ReadBack = () => throw new InvalidOperationException("Read denied") };

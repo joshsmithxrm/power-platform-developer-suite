@@ -58,8 +58,8 @@ Import facts worth knowing (all real flags, see reference):
 
 `load` / `update` / `delete` / `truncate` are single-entity and filter- or
 file-driven — distinct from the schema-driven export/import loop above. Each
-previews with `--dry-run`; `update` / `delete` / `truncate` take `--force` to
-run non-interactively, only after the user has seen the preview.
+previews with `--dry-run`. Run `update` / `delete` with `--reviewed` (next
+section), and `truncate` with `--force`, only after the user has seen the preview.
 
 ```bash
 # CSV → table; upsert on an alternate key so re-runs don't duplicate rows
@@ -82,6 +82,33 @@ specifically want the SQL/FetchXML DML path (see ppds-query). `truncate` is
 the command behind "wipe this table" asks — never run it without naming the
 entity, the record count (`ppds query sql "SELECT COUNT(*) FROM <entity>"`),
 and the environment to the user, then getting explicit confirmation.
+
+## Correct records that a query selects
+
+Use this when a join or a subquery decides which records are wrong.
+`--reviewed` needs CLI 2.0; check `ppds data update --help`.
+
+```bash
+# 1. Select the ids and the new values. For a delete, select only the ids.
+ppds query sql "SELECT c.contactid, 'Former customer' AS jobtitle FROM contact c JOIN account a ON c.parentcustomerid = a.accountid WHERE a.statecode = 1" -f csv > fix.csv
+# 2. Preview: every record with its current and new value, and a reviewCode
+ppds data update --entity contact --file fix.csv --dry-run -f json
+```
+
+3. Show the user the environment, the records and both values. Get approval for
+   this change; approval to update is not approval to delete.
+4. Run step 1 again into a second file and compare. If the rows differ, start
+   over: the review code covers the listed records, and cannot see that a
+   related record, such as the parent account, changed.
+5. Run the command of step 2 with `--reviewed <reviewCode>` in place of
+   `--dry-run`. If it exits with `Operation.SelectionChanged`, nothing was
+   written and `changedRecords` names the records known to differ: go back to
+   step 1. Never switch to `--force`, which compares nothing.
+6. Check the result with a query that also counts records that should not change.
+
+If step 1 fails with `Query.ResultIncomplete`, there are more rows than the
+default limit: raise `--top`. If you gave `--top` and stderr says that the row
+limit cut the result, the file is incomplete: raise it and start over.
 
 ## Common mistakes (do not invent these)
 

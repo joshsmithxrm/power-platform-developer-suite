@@ -15,8 +15,7 @@ namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 
 /// <summary>
 /// The base language every label is written in: <c>organization.languagecode</c>, read once per environment on its
-/// own lease, cached only after a successful read, with classified failures (specs/metadata-authoring.md "Label
-/// languages", AC-142).
+/// own lease, cached only after a successful read, with classified failures.
 /// </summary>
 [Trait("Category", "Unit")]
 public sealed class OrganizationBaseLanguageProviderTests

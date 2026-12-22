@@ -758,6 +758,181 @@ public class TieredImporterLaterPhaseTests
         from continueOnError in new[] { true, false }
         select new object[] { step, continueOnError };
 
+    private static readonly DateTime Due = new(2026, 3, 2, 9, 30, 0, DateTimeKind.Utc);
+
+    /// <summary>An archive with a due date and an unmarked date in two tables, written and read back (#2082).</summary>
+    private static async Task<MigrationData> DatedArchive(DateMode mode, DateTime exportedAt, ImportMode? tableMode = null, DateTime? due = null)
+    {
+        EntitySchema Table(string name) => new()
+        {
+            LogicalName = name, DisplayName = name, PrimaryIdField = name + "id", PrimaryNameField = "name", ImportMode = tableMode,
+            Fields = new[]
+            {
+                new FieldSchema { LogicalName = "due", DisplayName = "Due", Type = "datetime", DateMode = mode },
+                new FieldSchema { LogicalName = "born", DisplayName = "Born", Type = "datetime" }
+            }
+        };
+        Entity Row(string name) => new(name, Guid.NewGuid()) { ["due"] = due ?? Due, ["born"] = Due };
+        using var stream = new MemoryStream();
+        await new CmtDataWriter().WriteAsync(new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new[] { Table("account"), Table("contact") } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { ["account"] = new[] { Row("account") }, ["contact"] = new[] { Row("contact") } },
+            ExportedAt = exportedAt
+        }, stream);
+        stream.Position = 0;
+        return await new CmtDataReader(new CmtSchemaReader()).ReadAsync(stream);
+    }
+
+    private static readonly ImportOptions CreateRows = new() { Mode = ImportMode.Create, UseBulkApis = true };
+
+    [Theory]
+    [InlineData(DateMode.Absolute, 0)]
+    [InlineData(DateMode.Relative, 21 * 24)]
+    [InlineData(DateMode.RelativeDaily, 18 * 24)]
+    [InlineData(DateMode.RelativeExact, 17 * 24 + 14)]
+    public async Task AgedArchive_MovesTheMarkedDates_ByTheTimeSinceTheExport_AlikeInEveryTable(DateMode mode, int hours)
+    {
+        var data = await DatedArchive(mode, DateTime.UtcNow.AddDays(-17).AddHours(-14));
+
+        var result = await CreateImporter().ImportAsync(data, Plan(tables: new[] { "account", "contact" }), CreateRows);
+
+        result.Success.Should().BeTrue();
+        _creates.Should().HaveCount(2);
+        var dates = _creates.Select(row => row.GetAttributeValue<DateTime>("due")).Distinct().ToList();
+        dates.Should().ContainSingle("every table moves by the same amount")
+            .Which.Should().BeCloseTo(Due.AddHours(hours), TimeSpan.FromMinutes(5));
+        _creates.Should().OnlyContain(row => row.GetAttributeValue<DateTime>("born") == Due);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RelativeDates_WithoutAUsableExportTime_AreRefusedBeforeAnyWrite(bool inTheFuture)
+    {
+        var data = await DatedArchive(DateMode.Relative, DateTime.UtcNow.AddDays(-30));
+        data.ExportedAt = inTheFuture ? DateTime.UtcNow.AddDays(2) : default;
+
+        var act = () => CreateImporter().ImportAsync(data, Plan(tables: new[] { "account", "contact" }), CreateRows);
+
+        var refusal = (await act.Should().ThrowAsync<ImportRefusedException>()).Which;
+        refusal.Reason.Should().Be("ExportTimeUnknown");
+        refusal.Message.Should().Contain("account.due").And.Contain("contact.due").And.Contain("Nothing was imported").And.NotContain("born");
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(DateMode.Absolute, null)]
+    [InlineData(DateMode.Relative, ImportMode.Skip)]
+    public async Task NoExportTime_IsAccepted_WhenNoTableToImportMovesDates(DateMode mode, ImportMode? tableMode)
+    {
+        var data = await DatedArchive(mode, DateTime.UtcNow, tableMode);
+        data.ExportedAt = default;
+
+        var result = await CreateImporter().ImportAsync(data, Plan(tables: new[] { "account", "contact" }), CreateRows);
+
+        result.Success.Should().BeTrue();
+        _creates.Should().OnlyContain(row => row.GetAttributeValue<DateTime>("due") == Due);
+    }
+
+    [Fact]
+    public async Task ExportClockSlightlyAhead_MovesNothing()
+    {
+        var data = await DatedArchive(DateMode.RelativeExact, DateTime.UtcNow.AddMinutes(10));
+
+        await CreateImporter().ImportAsync(data, Plan(tables: new[] { "account", "contact" }), CreateRows);
+
+        _creates.Should().HaveCount(2).And.OnlyContain(row => row.GetAttributeValue<DateTime>("due") == Due);
+    }
+
+    [Fact]
+    public async Task DateThatWouldPassTheLastPossibleYear_IsRefusedBeforeAnyWrite()
+    {
+        var data = await DatedArchive(DateMode.Relative, DateTime.UtcNow.AddDays(-30), due: new DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc));
+
+        var act = () => CreateImporter().ImportAsync(data, Plan(tables: new[] { "account", "contact" }), CreateRows);
+
+        var refusal = (await act.Should().ThrowAsync<ImportRefusedException>()).Which;
+        refusal.Reason.Should().Be("DateOutOfRange");
+        refusal.Message.Should().Contain("account.due");
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(ImportMode.Create, "task", "activityid", "activityid")]
+    [InlineData(ImportMode.Update, "task", "activityid", "activityid")]
+    [InlineData(ImportMode.Upsert, "task", "activityid", "activityid")]
+    [InlineData(ImportMode.Upsert, "account", "accountid", "accountid")]
+    [InlineData(ImportMode.Upsert, "account", "", "accountid")]
+    public async Task RecordId_IsSentInTheTablesOwnKeyColumn(ImportMode mode, string table, string schemaKey, string expected)
+    {
+        // An activity has no "taskid": Dataverse refuses the whole request when it is sent (#2447).
+        var upserts = new List<Entity>();
+        _bulk.Setup(x => x.UpsertMultipleAsync(It.IsAny<string>(), It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<Entity> r, BulkOperationOptions _, DataverseClientOptions _, IProgress<ProgressSnapshot> _, CancellationToken _) =>
+            {
+                upserts.AddRange(r);
+                return new BulkOperationResult { SuccessCount = 1, Errors = Array.Empty<BulkOperationError>() };
+            });
+        var id = Guid.NewGuid();
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new[] { new EntitySchema { LogicalName = table, PrimaryIdField = schemaKey } } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { [table] = new[] { new Entity(table, id) { ["subject"] = "S" } } }
+        };
+
+        await CreateImporter().ImportAsync(data, Plan(tables: table), new ImportOptions { Mode = mode, UseBulkApis = true });
+
+        var written = _creates.Concat(_updates).Concat(upserts).Should().ContainSingle().Subject;
+        written.Attributes.Keys.Should().BeEquivalentTo(expected, "subject");
+        written[expected].Should().Be(id);
+    }
+
+    [Theory]
+    [InlineData(ImportMode.Create)]
+    [InlineData(ImportMode.Upsert)]
+    public async Task DuplicateRule_IsWrittenWithItsTableNamesAndNotWithTheSourcesTypeCodes(ImportMode mode)
+    {
+        // The type code of a custom table differs between environments. The column rules are those Dataverse reports.
+        var fields = new Dictionary<string, FieldValidity>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["name"] = new(true, false), ["baseentityname"] = new(true, false), ["matchingentityname"] = new(true, false),
+            ["baseentitytypecode"] = new(false, false), ["matchingentitytypecode"] = new(false, false)
+        };
+        _validator.Setup(v => v.LoadTargetFieldMetadataAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FieldMetadataCollection(new Dictionary<string, Dictionary<string, FieldValidity>> { ["duplicaterule"] = fields }));
+        var rules = new SchemaValidator(_pool.Object);
+        _validator.Setup(v => v.ShouldIncludeField(It.IsAny<string>(), It.IsAny<ImportMode>(), It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny))
+            .Returns((string field, ImportMode m, IReadOnlyDictionary<string, FieldValidity>? metadata, out string? reason) => rules.ShouldIncludeField(field, m, metadata, out reason));
+        var sent = new List<Entity>();
+        _bulk.Setup(x => x.UpsertMultipleAsync(It.IsAny<string>(), It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<Entity> r, BulkOperationOptions _, DataverseClientOptions _, IProgress<ProgressSnapshot> _, CancellationToken _) =>
+            {
+                sent.AddRange(r);
+                return new BulkOperationResult { SuccessCount = sent.Count, Errors = Array.Empty<BulkOperationError>() };
+            });
+        var rule = new Entity("duplicaterule", Guid.NewGuid())
+        {
+            ["name"] = "R", ["baseentityname"] = "new_city", ["matchingentityname"] = "new_state",
+            ["baseentitytypecode"] = new OptionSetValue(10840), ["matchingentitytypecode"] = new OptionSetValue(10841)
+        };
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new[] { new EntitySchema { LogicalName = "duplicaterule", PrimaryIdField = "duplicateruleid" } } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { ["duplicaterule"] = new[] { rule } }
+        };
+
+        var result = await CreateImporter(probe: new DuplicateRuleHandler(_pool.Object)).ImportAsync(
+            data, Plan(tables: "duplicaterule"), new ImportOptions { Mode = mode });
+
+        result.Success.Should().BeTrue();
+        var written = (mode == ImportMode.Create ? _creates : sent.AsEnumerable()).Should().ContainSingle().Subject;
+        written.GetAttributeValue<string>("baseentityname").Should().Be("new_city");
+        written.GetAttributeValue<string>("matchingentityname").Should().Be("new_state");
+        written.Attributes.Keys.Should().NotContain(new[] { "baseentitytypecode", "matchingentitytypecode" });
+        _writes.Should().ContainSingle(w => w.What == "PublishDuplicateRule");
+    }
+
     [Theory]
     [MemberData(nameof(FailingSteps))]
     public async Task FailedLaterStep_FailsTheImportAndNamesTableRecordAndPhase(FailingStep step, bool continueOnError)

@@ -28,7 +28,6 @@ public sealed class MetadataDeleteDependencyDetailTests
     [InlineData(26)]
     [InlineData(70)]
     [InlineData(10377)]
-    [Trait("AC", "AC-116")]
     public async Task KnownComponentNames_UseExactTypedIdOrMinimalNameQuery(int type)
     {
         using var f = new Fixture(type); var preview = await f.Preview();
@@ -41,7 +40,6 @@ public sealed class MetadataDeleteDependencyDetailTests
     [Theory]
     [InlineData(90000)]
     [InlineData(10377)]
-    [Trait("AC", "AC-116")]
     public async Task UnknownOrUnverifiedModernType_KeepsIdentityAndNeverQueriesGuessedTable(int type)
     {
         using var f = new Fixture(type, "unverified"); var preview = await f.Preview();
@@ -51,7 +49,6 @@ public sealed class MetadataDeleteDependencyDetailTests
     }
 
     [Fact]
-    [Trait("AC", "AC-116")]
     public async Task DuplicateDependencyEdges_AreRetainedButNamesReadOncePerIdentity()
     {
         using var f = new Fixture(26, "duplicates"); var preview = await f.Preview();
@@ -64,7 +61,6 @@ public sealed class MetadataDeleteDependencyDetailTests
     [InlineData("partial-total")]
     [InlineData("partial-more")]
     [InlineData("partial-limit")]
-    [Trait("AC", "AC-117")]
     public async Task PartialCollection_RetainsKnownEdgesAndRemainsIncomplete(string scenario)
     {
         using var f = new Fixture(26, scenario); var preview = await f.Preview();
@@ -75,7 +71,6 @@ public sealed class MetadataDeleteDependencyDetailTests
     [Theory]
     [InlineData("column")]
     [InlineData("key")]
-    [Trait("AC", "AC-114")]
     public async Task ConflictingReturnedParent_FailsBeforeDependencyRead(string family)
     {
         using var f = new Fixture(26, "wrong-parent");
@@ -89,7 +84,6 @@ public sealed class MetadataDeleteDependencyDetailTests
     [InlineData("partial-name")]
     [InlineData("wrong-name-row")]
     [InlineData("limited-name")]
-    [Trait("AC", "AC-116")]
     public async Task IncompleteNameResult_NeverClearsTheKnownBlocker(string scenario)
     {
         using var f = new Fixture(26, scenario); var preview = await f.Preview();
@@ -98,7 +92,6 @@ public sealed class MetadataDeleteDependencyDetailTests
     }
 
     [Fact]
-    [Trait("AC", "AC-118")]
     public async Task OptionalNameAuthFailure_PreservesClassificationAndCauseWithoutProviderText()
     {
         using var f = new Fixture(26, "auth-name"); var preview = await f.Preview();
@@ -117,7 +110,6 @@ public sealed class MetadataDeleteDependencyDetailTests
     [InlineData(26)]
     [InlineData(70)]
     [InlineData(10377)]
-    [Trait("AC", "AC-118")]
     public async Task OptionalNameCancellation_PropagatesExactExceptionAndReturnsEveryLease(int type)
     {
         using var f = new Fixture(type, "cancel-name");

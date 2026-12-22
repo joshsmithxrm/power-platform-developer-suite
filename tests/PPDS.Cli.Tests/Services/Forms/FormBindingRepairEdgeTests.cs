@@ -45,7 +45,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Theory]
-    [Trait("AC", "AC-73")]
     [MemberData(nameof(SpliceShapes))]
     public void Splice_ReplacesExactlyTheBindingValues(string shape, string template)
     {
@@ -58,7 +57,6 @@ public sealed class FormBindingRepairEdgeTests
     private static int CountOf(string text, string part) => (text.Length - text.Replace(part, "").Length) / part.Length;
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public void ControlsOutsideTheFormLayout_AreReportedAndNeverRewritten()
     {
         // A cell/control look-alike inside custom-control parameters (the XSD allows any content there).
@@ -77,7 +75,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public void UnboundRelatedEventsAndHiddenData_FollowTheirRules()
     {
         var raw = Form("\n",
@@ -95,7 +92,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public void ColumnsDifferingOnlyByCase_ExactBindingIsKept_AndOtherSpellingIsAmbiguous()
     {
         var raw = Form("\n", Row("<control id=\"c1\" datafieldname=\"name\" />") + Row("<control id=\"c2\" datafieldname=\"Name\" />"));
@@ -107,7 +103,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public void DoctypeAndEmptyXml_AreRefused()
     {
         var doctype = "<!DOCTYPE form [<!ENTITY c \"<control id='c1' datafieldname='Name' />\">]>" + Form("\n", "<row><cell>&c;</cell></row>");
@@ -120,7 +115,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public void LocateAttributeValue_FailsClosed_WithoutLineInfoOrWhenTheTextDisagrees()
     {
         var raw = Form("\n", Row("<control id=\"c1\" datafieldname=\"Name\" />"));
@@ -133,7 +127,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task EmptyStoredFormXml_FailsWithoutWriting()
     {
         using var cts = new CancellationTokenSource();
@@ -147,7 +140,6 @@ public sealed class FormBindingRepairEdgeTests
     // ── Read-back verification ──────────────────────────────────────────────
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBack_VerifiesRewrittenControls_AndReportsNewlyRepairableOnesWithoutFailing()
     {
         // TELEPHONE1 is stored with a character reference, so it is reported, not rewritten. The synthetic server then
@@ -165,7 +157,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Theory]
-    [Trait("AC", "AC-77")]
     [InlineData("reverted", "is bound to 'Name', not 'name'")]
     [InlineData("removed", "is missing")]
     public async Task ReadBack_ThatDoesNotShowARewrittenControl_IsNotVerified(string change, string expected)
@@ -191,7 +182,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBack_ThatThrows_IsNotVerified_AndSaysTheUpdateWasSubmitted()
     {
         using var cts = new CancellationTokenSource();
@@ -206,7 +196,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task CancellationDuringReadBack_IsNotVerified_AndSaysTheUpdateWasSubmitted()
     {
         using var cts = new CancellationTokenSource();
@@ -222,7 +211,6 @@ public sealed class FormBindingRepairEdgeTests
     // ── Errors after or around the write keep their classification and say what state was reached ──
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task Success_WithSolutionAndPublish_RunsUpdateReadBackAssociationPublicationInOrder()
     {
         using var cts = new CancellationTokenSource();
@@ -237,7 +225,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task AssociationFailureAfterAVerifiedWrite_KeepsItsClassification_AndSaysTheBindingsWereWritten()
     {
         using var cts = new CancellationTokenSource();
@@ -261,7 +248,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task PublicationFailure_IsReportedWithItsOwnCode_AfterWriteOrNoOp()
     {
         using var cts = new CancellationTokenSource();
@@ -281,7 +267,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task UpdateTimeout_IsAnUnknownOutcome_ClassifiedAsATimeout_WithNoSideEffects()
     {
         using var cts = new CancellationTokenSource();
@@ -297,7 +282,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task MetadataReadTimeout_KeepsItsClassification_AndSaysNothingWasWritten()
     {
         using var cts = new CancellationTokenSource();

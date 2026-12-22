@@ -23,8 +23,8 @@ using SdkUpdateOptionValue = Microsoft.Xrm.Sdk.Messages.UpdateOptionValueRequest
 namespace PPDS.LiveTests.Metadata;
 
 /// <summary>
-/// Live checks for a caller whose UI language is not the organisation's base language (specs/metadata-authoring.md
-/// "Label languages", AC-142, AC-145, AC-147, AC-133). Each test builds throwaway components as the usual base-language
+/// Live checks for a caller whose UI language is not the organisation's base language.
+/// Each test builds throwaway components as the usual base-language
 /// caller, then switches the CALLING user's <c>usersettings.uilanguageid</c> to PPDS_TEST_SECOND_LCID with
 /// <see cref="CallerUiLanguageSwitch"/>, runs its checks, and restores the original value in a finally block before the
 /// components are deleted. Opt-in only (PPDS_TEST_SWITCH_UI_LANGUAGE=1, <see cref="MetadataLiveSwitchUiLanguageFactAttribute"/>);

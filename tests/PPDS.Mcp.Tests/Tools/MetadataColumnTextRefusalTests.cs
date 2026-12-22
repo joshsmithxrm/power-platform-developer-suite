@@ -56,6 +56,21 @@ public sealed class MetadataColumnTextRefusalTests
         Assert.Empty(fx.Requests);
     }
 
+    /// <summary>The column type is read by name: a number or a list of names is not one (#1947).</summary>
+    [Theory]
+    [InlineData("1")]
+    [InlineData("String,Integer")]
+    public async Task AddColumn_TypeGivenAsNumberOrList_IsRefused_AndNothingIsRead(string type)
+    {
+        using var fx = await Fixture.CreateAsync();
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => new MetadataAddColumnTool(fx.Context)
+            .ExecuteAsync("Sol", "new_table", "new_Thing", "Thing", type));
+
+        Assert.StartsWith("Invalid column type", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(fx.Requests);
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "ppds-cascade-1919-" + Guid.NewGuid().ToString("N"));

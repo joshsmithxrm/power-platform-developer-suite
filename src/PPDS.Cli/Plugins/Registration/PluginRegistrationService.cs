@@ -1343,14 +1343,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         catch (FaultException<OrganizationServiceFault> ex)
             when (!ServiceProtectionException.IsServiceProtectionError(ex.Detail?.ErrorCode ?? 0))
         {
-            var reason = GuidPattern().Replace(ex.Detail?.Message ?? ex.Message, "<id>");
-            throw new PpdsException(ErrorCodes.Plugin.UploadRefused, $"Dataverse refused the {what}: {reason}", ex);
+            throw new PpdsException(ErrorCodes.Plugin.UploadRefused, $"Dataverse refused the {what}: {DataverseRefusal.Text(ex)}", ex);
         }
     }
-
-    [System.Text.RegularExpressions.GeneratedRegex(
-        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")]
-    private static partial System.Text.RegularExpressions.Regex GuidPattern();
 
     /// <summary>
     /// Reads the simple assembly name from a .NET assembly's metadata, without loading it.

@@ -107,7 +107,9 @@ namespace PPDS.Dataverse.Security
         private static Regex BuildSensitivePattern()
         {
             // Build pattern: (ClientSecret|Password|Secret|...)=([^;]*|"[^"]*")
-            var keyPattern = string.Join("|", SensitiveKeys);
+            // The PublicKeyToken in an assembly's full name is public. Taking it for a secret would also cut off the
+            // rest of the message, which says what is wrong with the assembly.
+            var keyPattern = string.Join("|", SensitiveKeys).Replace("|Token|", @"|(?<!\bPublicKey)Token|");
 
             // Match: Key=Value or Key="Quoted Value"
             // Captures: key (the sensitive key name), separator (=), and value

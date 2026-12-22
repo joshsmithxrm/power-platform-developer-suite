@@ -8,6 +8,12 @@
 import type { QueryResultResponse, CompletionItemDto, MetadataEntityDetailDto, WebResourceInfoDto, MetadataGlobalChoiceSummaryDto, MetadataOptionSetDto, MetadataAuthoringResult, MetadataDeleteResult } from '../../../types.js';
 import type { SentTopN } from './result-status.js';
 
+/**
+ * The panel is loading its list. With `environmentChanged` it does so for another environment, and the page first
+ * drops everything it holds of the previous one.
+ */
+export type LoadingMessage = { command: 'loading'; environmentChanged?: true };
+
 // ── Query Panel ─────────────────────────────────────────────────────────────
 
 /** Messages the Query Panel webview sends to the extension host. */
@@ -38,10 +44,8 @@ export type QueryPanelHostToWebview =
     | { command: 'loadQuery'; sql: string }
     | { command: 'updateEnvironment'; name: string; url: string | null; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'executionStarted' }
-    /** dmlFailure: set when a DML execution reported failed rows (counts and reason, shown as an error). */
-    | { command: 'queryResult'; data: QueryResultResponse; dmlFailure?: string; sentTopN?: SentTopN }
-    /** message: why nothing ran (declined, review dismissed); the webview shows it instead of the default text. */
-    | { command: 'queryCancelled'; message?: string }
+    | { command: 'queryResult'; data: QueryResultResponse; sentTopN?: SentTopN }
+    | { command: 'queryCancelled' }
     /** The cancel was sent to the daemon, which has not answered yet; message states no outcome. */
     | { command: 'queryCancelling'; message: string }
     | { command: 'queryError'; error: string; diagnostics?: Array<{ start: number; length: number; severity: string; message: string }> }
@@ -108,7 +112,7 @@ export type SolutionsPanelHostToWebview =
     | { command: 'solutionsLoaded'; solutions: SolutionViewDto[]; totalCount: number; filtersApplied: string[] }
     | { command: 'componentsLoading'; uniqueName: string }
     | { command: 'componentsLoaded'; uniqueName: string; groups: ComponentGroupDto[] }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
 
@@ -142,7 +146,7 @@ export type ImportJobsPanelWebviewToHost =
 export type ImportJobsPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'importJobsLoaded'; jobs: ImportJobViewDto[]; totalCount: number }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
 
@@ -259,7 +263,7 @@ export type PluginTracesPanelHostToWebview =
     | { command: 'traceLevelLoaded'; level: string; levelValue: number }
     | { command: 'deleteComplete'; deletedCount: number }
     | { command: 'selectTraceById'; id: string }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
 
@@ -303,7 +307,7 @@ export type MetadataBrowserPanelHostToWebview =
     | { command: 'globalChoiceDetailLoading'; name: string }
     | { command: 'authoringResult'; result: MetadataAuthoringResult }
     | { command: 'deleteResult'; result: MetadataDeleteResult }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
 
@@ -383,7 +387,7 @@ export type ConnectionReferencesPanelWebviewToHost =
 /** Messages the extension host sends to the Connection References Panel webview. */
 export type ConnectionReferencesPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'connectionReferencesLoaded'; references: ConnectionReferenceViewDto[]; totalCount: number; filtersApplied: string[] }
     | { command: 'connectionReferenceDetailLoaded'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'analyzeResult'; result: ConnectionReferencesAnalyzeViewDto }
@@ -444,7 +448,7 @@ export type EnvironmentVariablesPanelWebviewToHost =
 /** Messages the extension host sends to the Environment Variables Panel webview. */
 export type EnvironmentVariablesPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'environmentVariablesLoaded'; variables: EnvironmentVariableViewDto[]; totalCount: number; filtersApplied: string[] }
     | { command: 'environmentVariableDetailLoaded'; detail: EnvironmentVariableDetailViewDto }
     | { command: 'editVariableDialog'; schemaName: string; displayName: string | null; type: string; currentValue: string | null }
@@ -480,7 +484,7 @@ export type WebResourcesPanelHostToWebview =
     | { command: 'webResourcesLoaded'; resources: WebResourceInfoDto[]; requestId: number; totalCount: number }
     | { command: 'webResourcesPage'; resources: WebResourceInfoDto[]; requestId: number; loadedSoFar: number; totalCount: number }
     | { command: 'webResourcesLoadComplete'; requestId: number; totalCount: number }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'filterState'; solutionId: string | null; textOnly: boolean }
     | { command: 'publishResult'; count: number; error?: string }

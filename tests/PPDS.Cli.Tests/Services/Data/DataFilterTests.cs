@@ -126,6 +126,9 @@ public class DataFilterTests
         var second = XElement.Parse(bound.ToFetchXml(2, "<cookie page=\"1\" />"));
         second.Attribute("page")!.Value.Should().Be("2");
         second.Attribute("paging-cookie")!.Value.Should().Be("<cookie page=\"1\" />");
+        bound.ToFetchXml(2, "c").Should().Be(
+            "<fetch page=\"2\" count=\"5000\" paging-cookie=\"c\"><entity name=\"account\"><attribute name=\"accountid\" />" +
+            "<order attribute=\"accountid\" />" + bound.Filter.ToString(SaveOptions.DisableFormatting) + "</entity></fetch>");
     }
 
     /// <summary>Refused by the structure or the text alone, before any connection.</summary>

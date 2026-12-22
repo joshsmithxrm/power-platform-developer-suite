@@ -24,9 +24,6 @@ public sealed class FormMoveRowSpanRegressionTests
 
     [Theory]
     [MemberData(nameof(Moves))]
-    [Trait("AC", "AC-67")]
-    [Trait("AC", "AC-68")]
-    [Trait("AC", "AC-69")]
     public async Task Move_PreservesGeometryAndRefusesCrossedSpans(string scenario, bool service, bool reject, bool noop, string? span)
     {
         using var cancel = new CancellationTokenSource();

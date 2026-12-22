@@ -26,7 +26,6 @@ public sealed class MetadataCreateOptionAllocationTests(ITestOutputHelper output
     [InlineData("choice")]
     [InlineData("choices")]
     [InlineData("global")]
-    [Trait("AC", "AC-106")]
     public async Task OmittedValues_AreDistinctAndDoNotMutateCaller(string route)
     {
         using var f = new Fixture(route);
@@ -44,7 +43,6 @@ public sealed class MetadataCreateOptionAllocationTests(ITestOutputHelper output
     [InlineData("choice")]
     [InlineData("choices")]
     [InlineData("global")]
-    [Trait("AC", "AC-106")]
     public async Task ExplicitZero_IsPreservedAlongsideOmittedAndReservedValues(string route)
     {
         using var f = new Fixture(route);
@@ -63,7 +61,6 @@ public sealed class MetadataCreateOptionAllocationTests(ITestOutputHelper output
     [InlineData("choices", 0)]
     [InlineData("global", 0)]
     [InlineData("global", 718980007)]
-    [Trait("AC", "AC-107")]
     public async Task DuplicateExplicitValues_RejectBeforeCreate(string route, int value)
     {
         using var f = new Fixture(route);
@@ -84,7 +81,6 @@ public sealed class MetadataCreateOptionAllocationTests(ITestOutputHelper output
     [InlineData("global", 718990000, true)]
     [InlineData("choice", 718980000, false)]
     [InlineData("global", 718989999, false)]
-    [Trait("AC", "AC-108")]
     public async Task ExplicitRange_WarnsWithoutRejectingOrRewriting(string route, int value, bool warning)
     {
         using var f = new Fixture(route);
@@ -105,7 +101,6 @@ public sealed class MetadataCreateOptionAllocationTests(ITestOutputHelper output
     [Theory]
     [InlineData("choice")]
     [InlineData("global")]
-    [Trait("AC", "AC-108")]
     public async Task DryRun_OmittedValuesValidateWithoutCreateOrCallerMutation(string route)
     {
         using var f = new Fixture(route);
@@ -128,7 +123,6 @@ public sealed class MetadataCreateOptionAllocationTests(ITestOutputHelper output
     [InlineData("global", 3)]
     [InlineData("global", 4)]
     [InlineData("global", 5)]
-    [Trait("AC", "AC-109")]
     public async Task CancellationAtEverySdkStage_PreservesIdentityAndCaller(string route, int stage)
     {
         using var f = new Fixture(route) { CancelAt = stage };
@@ -145,7 +139,6 @@ public sealed class MetadataCreateOptionAllocationTests(ITestOutputHelper output
     [Theory]
     [InlineData("choice")]
     [InlineData("global")]
-    [Trait("AC", "AC-109")]
     public async Task CreateSdkFailure_PreservesExistingCauseWithoutMutatingCaller(string route)
     {
         using var f = new Fixture(route) { FailCreate = true };
@@ -161,8 +154,6 @@ public sealed class MetadataCreateOptionAllocationTests(ITestOutputHelper output
     [InlineData("choice")]
     [InlineData("global")]
     [InlineData("choice-legacy-csv")] // #1530: attribute/column create --options "Automatic,..." no longer drops bare labels.
-    [Trait("AC", "AC-110")]
-    [Trait("AC", "AC-137")]
     public async Task ActualCliParser_LabelOnlyAndZero_ReachRealService(string route)
     {
         using var f = new Fixture(route);

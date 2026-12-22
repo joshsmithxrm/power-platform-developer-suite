@@ -12,7 +12,6 @@ namespace PPDS.DocsGen.Libs;
 /// Reflects over a single PPDS library assembly and emits one markdown file
 /// per customer-facing public type plus a per-package index. Missing summaries
 /// remain explicit fallback notes; they do not remove public types or members.
-/// See <c>specs/docs-generation.md</c> Surface-Specific §Libraries (AC-16, AC-19).
 /// </summary>
 public sealed class LibraryReferenceGenerator : IReferenceGenerator
 {

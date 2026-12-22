@@ -65,6 +65,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Query.TdsIncompatible` | Query can't run on the TDS endpoint — drop `--tds` and let it transpile to FetchXML. |
 | `Query.TdsConnectionFailed` | TDS endpoint unreachable/disabled in the org — fall back to FetchXML path. |
 | `Query.SubqueryMultipleRows` | Scalar subquery returned >1 row — fix the SQL. |
+| `Query.ResultIncomplete` | A CSV would have been cut at the row limit; no rows were written — SQL: raise `--top`. FetchXML: read page by page with `--page`; a `--top` above 5,000 does not help. |
 
 ### Operations and components
 
@@ -72,6 +73,8 @@ Codes are `Category.Name` strings. The most actionable ones:
 |------|------------------------|
 | `Operation.PartialFailure` | Batch partially failed — report exact counts; never claim full success. |
 | `Operation.InProgress` | Conflicting operation already running — wait, don't double-submit. |
+| `Operation.ConfirmationRequired` | The command asks first and nobody can answer (redirected input); nothing was changed — show the user what it would do, and add `--force` only after they agree. |
+| `Operation.SelectionChanged` | The records of a `data update` or `data delete` changed after the preview; nothing was written — preview again and show the user the new preview, never retry with `--force`. |
 | `Plugin.HasChildren` | Unregistering something with children — remove children first (message lists them). |
 | `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--force` does not help. |
 | `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--force` does not help. |

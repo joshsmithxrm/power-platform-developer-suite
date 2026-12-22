@@ -63,6 +63,20 @@ internal static class PluginExtractionMergeService
     private static PpdsException InvalidStructure() => new(ErrorCodes.Validation.InvalidValue,
         "Extraction merge requires non-null registration collections and entries with valid identity names.");
 
+    /// <summary>
+    /// The assemblies of the merged file: every one of <paramref name="existing"/>, in its order, with
+    /// <paramref name="fresh"/> in the place of the one it replaces, or last when the file did not have it.
+    /// Extraction reads one assembly, so it says nothing about the others.
+    /// </summary>
+    internal static List<PluginAssemblyConfig> WithOtherAssemblies(PluginAssemblyConfig fresh, PluginRegistrationConfig existing)
+    {
+        var assemblies = existing.Assemblies.ToList();
+        var index = assemblies.FindIndex(a => SameComponent(a.Name, fresh.Name));
+        if (index < 0) assemblies.Add(fresh);
+        else assemblies[index] = fresh;
+        return assemblies;
+    }
+
     private static void MergeCore(PluginAssemblyConfig fresh, PluginRegistrationConfig existing, bool reconcile)
     {
         var oldAssembly = Unique(existing.Assemblies.Where(a => SameComponent(a.Name, fresh.Name)),

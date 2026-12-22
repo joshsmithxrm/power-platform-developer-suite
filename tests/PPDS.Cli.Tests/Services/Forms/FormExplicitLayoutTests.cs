@@ -7,9 +7,6 @@ namespace PPDS.Cli.Tests.Services.Forms;
 
 // New additive APIs: these are fixed-only. The shared contributor tests carry the bug before/after proof.
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-61")]
-[Trait("AC", "AC-62")]
-[Trait("AC", "AC-64")]
 public sealed class FormExplicitLayoutTests
 {
     [Fact]

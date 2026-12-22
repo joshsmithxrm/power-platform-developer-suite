@@ -25,7 +25,6 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 public sealed class DeployReconciliationVerificationTests
 {
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task Version2_SuppliedSecureConfiguration_DeploySucceedsAndVerificationIsComplete()
     {
         using var fixture = new CommandFixture("2.0");
@@ -47,7 +46,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-136")]
     public async Task Version2_DryRunCleanText_ListsPlannedImageDeletionsWithPlannedCount()
     {
         using var fixture = new CommandFixture("2.0");
@@ -66,7 +64,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public async Task Version1_AdvisoryFailure_NeverChangesWritesSuccessOrExit()
     {
         using var fixture = new CommandFixture("1.0");
@@ -97,7 +94,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public async Task Version1_TextAndJson_ReportPreservedValuesThatVersion2WouldChange()
     {
         using var fixture = new CommandFixture("1.0");
@@ -122,7 +118,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
     public async Task Version1_Notice_ListsDiffComparedValuesUnderTheirOwnHeadingWithoutChangingExit()
     {
         using var fixture = new CommandFixture("1.0");
@@ -347,7 +342,6 @@ public sealed class DeployReconciliationVerificationTests
     [InlineData("2.0", "empty-steps")]
     [InlineData("2.0", "empty-types")]
     [InlineData("1.0", "configured-step")]
-    [Trait("AC", "AC-137")]
     public async Task OrphanStepWarning_UsesCleanupGuidanceForTheSelectedFileVersion(string version, string shape)
     {
         using var fixture = new CommandFixture(version);

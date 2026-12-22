@@ -21,8 +21,7 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
 {
     private readonly CloudEnvironment _cloud;
     private readonly string? _tenantId;
-    private readonly string? _username;
-    private readonly string? _homeAccountId;
+    private ExpectedAccount ProfileAccount { get; init; }
     private readonly Action<DeviceCodeInfo>? _deviceCodeCallback;
 
     private IPublicClientApplication? _msalClient;
@@ -33,6 +32,9 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
     private volatile AuthenticationResult? _cachedResult;
     private volatile string? _cachedResultUrl;
     private bool _disposed;
+
+    /// <summary>The account to sign in with: the profile's, or the one that this provider has signed in with.</summary>
+    private ExpectedAccount Account => ProfileAccount.Or(_cachedResult);
 
     /// <inheritdoc />
     public AuthMethod AuthMethod => AuthMethod.DeviceCode;
@@ -63,7 +65,7 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
     /// </summary>
     /// <param name="cloud">The cloud environment.</param>
     /// <param name="tenantId">Optional tenant ID (defaults to "organizations" for multi-tenant).</param>
-    /// <param name="username">Optional username for silent auth lookup.</param>
+    /// <param name="username">Optional username. Only this user's account is used, and a sign-in as another user is refused.</param>
     /// <param name="homeAccountId">Optional MSAL home account identifier for precise account lookup.</param>
     /// <param name="deviceCodeCallback">Optional callback for displaying device code (defaults to console output).</param>
     public DeviceCodeCredentialProvider(
@@ -75,8 +77,7 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
     {
         _cloud = cloud;
         _tenantId = tenantId;
-        _username = username;
-        _homeAccountId = homeAccountId;
+        ProfileAccount = new ExpectedAccount(homeAccountId, tenantId, username);
         _deviceCodeCallback = deviceCodeCallback;
     }
 
@@ -95,7 +96,10 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
             profile.TenantId,
             profile.Username,
             profile.HomeAccountId,
-            deviceCodeCallback);
+            deviceCodeCallback)
+        {
+            ProfileAccount = ExpectedAccount.Of(profile)
+        };
     }
 
     /// <inheritdoc />
@@ -210,7 +214,7 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
         using var prompt = Pooling.ConnectionAttempt.BeginPrompt();
         InteractiveSignInGuard.ThrowIfBlocked("device code");
         AuthDebugLog.WriteLine("  Starting device code authentication...");
-        _cachedResult = await _msalClient!
+        _cachedResult = MsalAccountHelper.RequireAccount(await _msalClient!
             .AcquireTokenWithDeviceCode(scopes, deviceCodeResult =>
             {
                 if (_deviceCodeCallback != null)
@@ -235,7 +239,7 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
                 return Task.CompletedTask;
             })
             .ExecuteAsync(cancellationToken)
-            .ConfigureAwait(false);
+            .ConfigureAwait(false), Account);
         _cachedResultUrl = environmentUrl;
 
         if (_deviceCodeCallback == null)
@@ -254,7 +258,7 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
     /// Finds the correct cached account for this profile.
     /// </summary>
     private Task<IAccount?> FindAccountAsync()
-        => MsalAccountHelper.FindAccountAsync(_msalClient!, _homeAccountId, _tenantId, _username);
+        => MsalAccountHelper.FindAccountAsync(_msalClient!, Account);
 
     /// <summary>
     /// Ensures the MSAL client is initialized with token cache.

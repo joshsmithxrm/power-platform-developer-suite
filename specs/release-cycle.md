@@ -25,7 +25,7 @@ prepare CHANGELOGs and versions, obtain each approval and verify publication.
 - Replacing the release runbook ceremony — this spec extends it, not replaces it
 - Auto-publishing to NuGet or Marketplace on merge — too risky for a multi-surface product
 - Release trains or calendar-driven minor releases — wrong for a solo maintainer
-- Cross-repo docs generation automation — covered by `specs/docs-generation.md`
+- Cross-repo docs generation automation
 
 ---
 
@@ -485,12 +485,6 @@ claim. This change does not certify every installed component against all adviso
 | --- | --- | --- | --- |
 | AC-65 | The repository SDK floor is a serviced 10.0.1xx patch and retains latestPatch; an older floor or a different feature band is rejected | `test_repository_sdk_floor_is_serviced`, `test_unsafe_repository_sdk_policy_is_rejected` | ✅ offline contract |
 | AC-66 | Every checkout build/test job declares an SDK compatible with the repository floor; a 4xx-only install, missing setup or vulnerable pinned SDK is rejected | `test_checkout_jobs_install_compatible_serviced_sdks`, `test_incompatible_or_vulnerable_installations_are_rejected`, `test_missing_sdk_installation_is_rejected` | ✅ offline contract |
-
-## Related Specs
-
-- [docs-generation.md](./docs-generation.md) - Manual preview via `docs-release.yml`
-
----
 
 ## Changelog
 

@@ -283,6 +283,52 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
+    /// Works out, without writing, the name a package would be registered with for the first time in a solution.
+    /// A package that is already registered is refused.
+    /// </summary>
+    [JsonRpcMethod("plugins/resolveNewPackage")]
+    public async Task<PluginsResolveNewPackageResponse> PluginsResolveNewPackageAsync(
+        string content,
+        string solutionName,
+        string? environmentUrl = null,
+        string? profileName = null,
+        CancellationToken cancellationToken = default)
+    {
+        var bytes = DecodeUploadContent(content);
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        {
+            var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+            var resolved = await PassOnPpdsErrorsAsync(() => registrationService.ResolveNewPackageAsync(bytes, solutionName, ct));
+            return new PluginsResolveNewPackageResponse { RegisteredName = resolved.RegisteredName, UnderOtherPublishers = [.. resolved.UnderOtherPublishers] };
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Registers a plugin package for the first time, from base64-encoded .nupkg content, with the name that
+    /// plugins/resolveNewPackage gave. It only creates: a package that is already registered is refused.
+    /// </summary>
+    [JsonRpcMethod("plugins/registerNewPackage")]
+    public async Task<PluginsRegisterNewPackageResponse> PluginsRegisterNewPackageAsync(
+        string content,
+        string solutionName,
+        string registeredName,
+        string? environmentUrl = null,
+        string? profileName = null,
+        CancellationToken cancellationToken = default)
+    {
+        var bytes = DecodeUploadContent(content);
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        {
+            var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+            var registered = await PassOnPpdsErrorsAsync(() => registrationService.RegisterNewPackageAsync(bytes, solutionName, registeredName, ct));
+            return new PluginsRegisterNewPackageResponse
+            {
+                Id = registered.Id.ToString(), PluginTypeCount = registered.PluginTypeCount, ReadBackProblem = registered.ReadBackProblem
+            };
+        }, cancellationToken);
+    }
+
+    /// <summary>
     /// Registers or updates a plugin package from base64-encoded .nupkg content. With <paramref name="name"/>
     /// (the root .nuspec ID) the package is resolved from the file; with <paramref name="id"/> the content of
     /// that one existing package is replaced, and it is never created.
@@ -1151,6 +1197,34 @@ public class PluginsRegisterNewAssemblyResponse : PluginsRegisterResponse
     /// <summary>Classes left out because their base class is in an assembly that is not in the file.</summary>
     [JsonPropertyName("unclassifiedTypeNames")]
     public List<string> UnclassifiedTypeNames { get; set; } = [];
+}
+
+/// <summary>
+/// Response for plugins/resolveNewPackage.
+/// </summary>
+public class PluginsResolveNewPackageResponse
+{
+    /// <summary>The name the package would get. It cannot be changed later.</summary>
+    [JsonPropertyName("registeredName")]
+    public string RegisteredName { get; set; } = "";
+
+    /// <summary>Registered packages with the same ID after another publisher's prefix.</summary>
+    [JsonPropertyName("underOtherPublishers")]
+    public List<string> UnderOtherPublishers { get; set; } = [];
+}
+
+/// <summary>
+/// Response for plugins/registerNewPackage.
+/// </summary>
+public class PluginsRegisterNewPackageResponse : PluginsRegisterResponse
+{
+    /// <summary>How many plug-in types Dataverse found in the package, or null when it could not be read back.</summary>
+    [JsonPropertyName("pluginTypeCount")]
+    public int? PluginTypeCount { get; set; }
+
+    /// <summary>Why the package could not be read back. It was created all the same.</summary>
+    [JsonPropertyName("readBackProblem")]
+    public string? ReadBackProblem { get; set; }
 }
 
 /// <summary>

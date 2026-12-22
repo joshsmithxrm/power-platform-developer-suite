@@ -566,7 +566,6 @@ public class UpdateCheckServiceTests : IDisposable
     [InlineData("not-a-version", "1.4.0,2.0.0-rc.1", false, "1.4.0")]
     // Up to date.
     [InlineData("1.4.0", "1.4.0", null, null)]
-    [Trait("AC", "AC-28")]
     public async Task SelectUpdateTargetAsync_CurrentChannel_FollowsSemVerLabel(
         string installed, string feed, bool? expectedPreRelease, string? expectedVersion)
     {
@@ -597,8 +596,6 @@ public class UpdateCheckServiceTests : IDisposable
     // Explicit --stable from a pre-release install still switches to the latest stable.
     [InlineData("2.0.0-rc.1", "1.4.0,2.0.0-rc.1,2.0.0-rc.2", UpdateChannel.Stable, false, "1.4.0")]
     [InlineData("1.5.0-rc.1", "1.4.0,1.5.0-rc.1,1.6.0", UpdateChannel.Stable, false, "1.6.0")]
-    [Trait("AC", "AC-29")]
-    [Trait("AC", "AC-30")]
     public async Task SelectUpdateTargetAsync_ExplicitChannel_Unchanged(
         string installed, string feed, UpdateChannel channel, bool expectedPreRelease, string expectedVersion)
     {
@@ -658,7 +655,6 @@ public class UpdateCheckServiceTests : IDisposable
     [InlineData("2.0.0-beta", true)]
     [InlineData("not-a-version", false)]
     [InlineData(null, false)]
-    [Trait("AC", "AC-28")]
     public void IsPreReleaseTrack_UsesSemVerLabelNotMinorParity(string? installed, bool expected)
     {
         UpdateTrack.IsPreReleaseTrack(installed).Should().Be(expected);

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
+using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
 
 namespace PPDS.Cli.Commands.Query;
@@ -15,7 +16,10 @@ public static class FetchCommand
     /// <summary>
     /// Creates the 'fetch' command.
     /// </summary>
-    public static Command Create()
+    public static Command Create() => Create(connect: null);
+
+    /// <summary>Creates the command. <paramref name="connect"/> replaces the profile connection in tests.</summary>
+    internal static Command Create(Func<CancellationToken, Task<ServiceProvider>>? connect)
     {
         var fetchXmlArgument = new Argument<string?>("fetchxml")
         {
@@ -86,7 +90,7 @@ public static class FetchCommand
                 fetchXml, file, stdin,
                 profile, environment,
                 top, page, pagingCookie, count,
-                globalOptions, cancellationToken);
+                globalOptions, cancellationToken, connect);
         });
 
         return command;
@@ -103,7 +107,8 @@ public static class FetchCommand
         string? pagingCookie,
         bool count,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? connect)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
@@ -112,19 +117,21 @@ public static class FetchCommand
             // Get the FetchXML from the appropriate source
             var query = await GetFetchXmlAsync(fetchXml, file, stdin, cancellationToken);
 
-            // Inject top attribute if specified and not already present
+            // --top replaces the query's own top or count
             if (top.HasValue)
             {
-                query = InjectTopAttribute(query, top.Value);
+                query = FetchXmlPageSize.WithTop(query, top.Value);
             }
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfileAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken: cancellationToken);
+            await using var serviceProvider = connect is not null
+                ? await connect(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfileAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken: cancellationToken);
 
             var queryExecutor = serviceProvider.GetRequiredService<IQueryExecutor>();
 
@@ -149,10 +156,10 @@ public static class FetchCommand
                     writer.WriteSuccess(result);
                     break;
                 case OutputFormat.Csv:
-                    WriteCsvOutput(result);
+                    QueryResultFormatter.WriteCsvOutput(result, IsTheRequestedPart(result, query, page, pagingCookie));
                     break;
                 default:
-                    WriteTableOutput(result);
+                    QueryResultFormatter.WriteTableOutput(result, globalOptions.Verbose);
                     break;
             }
 
@@ -191,157 +198,13 @@ public static class FetchCommand
         throw new InvalidOperationException("No FetchXML source provided.");
     }
 
-    private static string InjectTopAttribute(string fetchXml, int top)
-    {
-        // Simple injection - find the first <fetch and add/update the top attribute
-        var fetchIndex = fetchXml.IndexOf("<fetch", StringComparison.OrdinalIgnoreCase);
-        if (fetchIndex < 0)
-        {
-            return fetchXml;
-        }
-
-        var endOfFetch = fetchXml.IndexOf('>', fetchIndex);
-        if (endOfFetch < 0)
-        {
-            return fetchXml;
-        }
-
-        var fetchElement = fetchXml.Substring(fetchIndex, endOfFetch - fetchIndex);
-
-        // Check if top is already specified
-        if (fetchElement.Contains("top=", StringComparison.OrdinalIgnoreCase))
-        {
-            // Replace existing top value
-            var topPattern = "top=\"";
-            var topStart = fetchElement.IndexOf(topPattern, StringComparison.OrdinalIgnoreCase);
-            if (topStart >= 0)
-            {
-                var valueStart = topStart + topPattern.Length;
-                var valueEnd = fetchElement.IndexOf('"', valueStart);
-                if (valueEnd > valueStart)
-                {
-                    var prefix = fetchXml.Substring(0, fetchIndex + topStart + topPattern.Length);
-                    var suffix = fetchXml.Substring(fetchIndex + valueEnd);
-                    return prefix + top + suffix;
-                }
-            }
-        }
-        else
-        {
-            // Insert top attribute
-            var insertPoint = fetchIndex + "<fetch".Length;
-            return fetchXml.Substring(0, insertPoint) + $" top=\"{top}\"" + fetchXml.Substring(insertPoint);
-        }
-
-        return fetchXml;
-    }
-
-    internal static void WriteTableOutput(QueryResult result)
-    {
-        Console.WriteLine();
-
-        if (result.Count == 0)
-        {
-            Console.WriteLine("No records found.");
-            return;
-        }
-
-        Console.WriteLine($"Entity: {result.EntityLogicalName}");
-        Console.WriteLine($"Records: {result.Count}");
-
-        if (result.TotalCount.HasValue)
-        {
-            Console.WriteLine($"Total Count: {result.TotalCount}");
-        }
-
-        if (result.MoreRecords)
-        {
-            Console.Error.WriteLine(QueryResultFormatter.MoreRecordsHint);
-        }
-
-        Console.WriteLine($"Execution Time: {result.ExecutionTimeMs}ms");
-        Console.WriteLine();
-
-        // Print table header
-        var columns = result.Columns;
-        var columnWidths = QueryResultFormatter.GetColumnWidths(result);
-
-        // Header row
-        var header = string.Join(" | ", columns.Select((c, i) =>
-            (c.Alias ?? c.LogicalName).PadRight(columnWidths[i])));
-        Console.WriteLine(header);
-        Console.WriteLine(new string('-', header.Length));
-
-        // Data rows
-        foreach (var record in result.Records)
-        {
-            var row = new List<string>();
-            for (var i = 0; i < columns.Count; i++)
-            {
-                var columnName = columns[i].Alias ?? columns[i].LogicalName;
-                if (record.TryGetValue(columnName, out var queryValue) && queryValue != null)
-                {
-                    var displayValue = queryValue.FormattedValue ?? queryValue.Value?.ToString() ?? "";
-                    row.Add(QueryResultFormatter.FormatCell(displayValue, columnWidths[i], shorten: columns.Count > 1));
-                }
-                else
-                {
-                    row.Add("".PadRight(columnWidths[i]));
-                }
-            }
-
-            Console.WriteLine(string.Join(" | ", row));
-        }
-
-        if (result.MoreRecords && !string.IsNullOrEmpty(result.PagingCookie))
-        {
-            Console.WriteLine();
-            Console.WriteLine($"Paging cookie (for continuation):");
-            Console.WriteLine(result.PagingCookie);
-        }
-    }
-
-    internal static void WriteCsvOutput(QueryResult result)
-    {
-        // Nothing to emit without a schema. When columns are known the header is
-        // written even for zero rows, so CSV consumers still get column names
-        // rather than silent zero-byte output (#1078).
-        if (result.Columns.Count == 0)
-        {
-            return;
-        }
-
-        // Header row (emitted even when there are no records)
-        var headers = result.Columns.Select(c => EscapeCsvField(c.Alias ?? c.LogicalName));
-        Console.WriteLine(string.Join(",", headers));
-
-        // Data rows
-        foreach (var record in result.Records)
-        {
-            var values = result.Columns.Select(c =>
-            {
-                var key = c.Alias ?? c.LogicalName;
-                if (record.TryGetValue(key, out var qv) && qv != null)
-                {
-                    return EscapeCsvField(qv.FormattedValue ?? qv.Value?.ToString() ?? "");
-                }
-                return "";
-            });
-            Console.WriteLine(string.Join(",", values));
-        }
-
-        if (result.MoreRecords)
-        {
-            Console.Error.WriteLine(QueryResultFormatter.MoreRecordsHint);
-        }
-    }
-
-    private static string EscapeCsvField(string value)
-    {
-        if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
-        {
-            return $"\"{value.Replace("\"", "\"\"")}\"";
-        }
-        return value;
-    }
+    /// <summary>
+    /// Whether the user asked for one page, or for a number of rows and got that many. Dataverse sends at most 5,000 rows
+    /// per request, so a query that asks for 10,000 can come back with fewer although there are more.
+    /// </summary>
+    internal static bool IsTheRequestedPart(QueryResult result, string fetchXml, int? page, string? pagingCookie) =>
+        page.HasValue
+        || !string.IsNullOrEmpty(pagingCookie)
+        || FetchXmlPageSize.NamesItsOwnPage(fetchXml)
+        || result.Count >= FetchXmlPageSize.RequestedRows(fetchXml);
 }

@@ -127,6 +127,7 @@ export type PluginWrite =
     | { command: 'registerImage'; stepId: string; image: ImageRegistration }
     | { command: 'updateImage'; id: string; currentName: string; changes: ImageChanges }
     | { command: 'registerAssembly'; fileName: string; content: string }
+    | { command: 'registerPackage'; fileName: string; content: string; solutionName: string }
     | { command: 'updateAssemblyContent'; id: string; fileName: string; content: string }
     | { command: 'updatePackageContent'; id: string; fileName: string; content: string }
     | { command: 'registerServiceEndpoint'; endpoint: EndpointRegistration }
@@ -137,8 +138,8 @@ export type PluginWriteMessage = PluginWrite & { requestId: number; target: Plug
 
 // ── What the forms' pickers offer ───────────────────────────────────────────
 
-/** A list a form can offer: every message, every table, or one table's columns. */
-export type ChoiceQuery = { list: 'messages' } | { list: 'tables' } | { list: 'columns'; table: string };
+/** A list a form can offer: every message, every table, every unmanaged solution, or one table's columns. */
+export type ChoiceQuery = { list: 'messages' } | { list: 'tables' } | { list: 'solutions' } | { list: 'columns'; table: string };
 
 /** A name to choose. `label`: its display name, where it has another one. */
 export interface Choice { value: string; label?: string }

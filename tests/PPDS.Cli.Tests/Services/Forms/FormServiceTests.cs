@@ -173,7 +173,6 @@ public class FormServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-36")]
     public async Task SetFormXml_TimelineConfiguration_PreservesXml()
     {
         var (poolMock, clientMock) = CreateMocks();
@@ -191,7 +190,6 @@ public class FormServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-36")]
     public async Task UpdateTab_TimelineConfiguration_PreservesControl()
     {
         var (poolMock, clientMock) = CreateMocks();
@@ -215,7 +213,6 @@ public class FormServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-38")]
     public async Task SetFormXml_MalformedXml_DoesNotWrite()
     {
         var (poolMock, clientMock) = CreateMocks();
@@ -232,7 +229,6 @@ public class FormServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-38")]
     public async Task SetFormXml_EntityExpansionLimit_DoesNotWrite()
     {
         var (poolMock, clientMock) = CreateMocks();
