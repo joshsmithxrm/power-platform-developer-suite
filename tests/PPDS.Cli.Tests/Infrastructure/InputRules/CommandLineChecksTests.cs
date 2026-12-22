@@ -24,7 +24,7 @@ public sealed class CommandLineChecksTests
         Console.SetError(error);
         try
         {
-            return (OptionValueRules.Refusal(Root.Value.Parse(args)), error.ToString());
+            return (OptionValueRules.Refusal(Program.Parse(Root.Value, args)), error.ToString());
         }
         finally
         {
@@ -101,13 +101,93 @@ public sealed class CommandLineChecksTests
         Assert.Equal(ExitCodes.InvalidArguments, Refuse("publish", "--type", "entity", "\u2014environment", "X").Exit);
     }
 
-    [Fact]
-    public void ValueAfterAMisspelledOption_IsNotRepeated()
+    [Theory]
+    [InlineData("solutions export --clientsecrt=hunter2")]
+    [InlineData("solutions export --clientsecrt hunter2")]
+    [InlineData("solutions export --a --clientsecrt=hunter2")]
+    [InlineData("solutions export MySolution --clientsecrt hunter2")]
+    [InlineData("auth create --clientsecrt=hunter2")]
+    [InlineData("auth create --clientsecrt hunter2")]
+    [InlineData("auth creat --clientsecret hunter2")]
+    [InlineData("auth creat --clientsecret=hunter2")]
+    [InlineData("data schema --entities account --clientsecrt hunter2")]
+    public void ValueAfterAMisspelledOption_IsNotRepeated(string line)
     {
-        var (exit, error) = Refuse("solutions", "export", "--clientsecrt=hunter2");
+        var (exit, error) = Refuse(line.Split(' '));
 
         Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.NotEmpty(error);
         Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MisspelledCommand_IsTheOnlyThingReported()
+    {
+        var (_, error) = Refuse("auth", "creat", "--clientsecret", "hunter2");
+
+        Assert.Contains("'creat'", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("is not an option", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ATextLeftOverBeforeAMisspelledOption_IsStillReported()
+        => Assert.Contains("'B'", Refuse("solutions", "export", "A", "B", "--bogus").Error, StringComparison.Ordinal);
+
+    // The parser would read -environment as -e nvironment.
+    [Theory]
+    [InlineData("data schema --entities account -environment X")]
+    [InlineData("data delete -environment=X")]
+    [InlineData("data delete -environment X")]
+    [InlineData("publish --type entity account -environment X")]
+    public void OneDashInsteadOfTwo_IsRefused_AndTheRightOptionNamed(string line)
+    {
+        var (exit, error) = Refuse(line.Split(' '));
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Contains("'-environment' is not an option of this command; the closest is '--environment'", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AValueWithOneDash_DoesNotBecomeShortOptions()
+        => Assert.Equal(ExitCodes.InvalidArguments, Refuse("environment-variables", "set", "new_x", "-hunter2").Exit);
+
+    [Theory]
+    [InlineData("-env", "X")]
+    [InlineData("-env=X")]
+    [InlineData("--environment", "X", "-f", "json")]
+    [InlineData("--environment:X", "-f=json")]
+    public void ShortOptions_StillWork(params string[] options)
+    {
+        string[] line = ["query", "sql", "SELECT name FROM account", .. options];
+
+        Assert.Null(Refuse(line).Exit);
+        var parsed = Program.Parse(Root.Value, line);
+        Assert.Empty(parsed.Errors);
+        var environment = parsed.CommandResult.Command.Options.Single(option => option.Name == "--environment");
+        Assert.Equal("X", parsed.GetResult(environment)!.Tokens.Single().Value);
+    }
+
+    [Theory]
+    [InlineData("publish --type entity -- -x --environment Y account", "--environment")]
+    [InlineData("publish --type entity -- account --environment=Y", "--environment")]
+    [InlineData("publish --type entity -- account -env Y", "-env")]
+    public void AnOptionOfTheCommandAfterTheSeparator_IsNotTakenAsAName(string line, string name)
+    {
+        var (exit, error) = Refuse(line.Split(' '));
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Contains($"'{name}' comes after '--', so it would be taken as a name. Put the options before '--'.", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OtherNamesAfterTheSeparator_AreAccepted()
+        => Assert.Null(Refuse("publish", "--type", "entity", "--environment", "Y", "--", "-x", "account").Exit);
+
+    [Fact]
+    public void TheAdvice_SaysThatOptionsGoFirst_OnlyWhereAValueIsPossible()
+    {
+        Assert.Contains("If it is a value, put the options first, then '--' and the value.", Refuse("solutions", "export", "--bogus").Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("'--' and the value", Refuse("auth", "list", "--bogus").Error, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -216,7 +296,7 @@ public sealed class CommandLineChecksTests
         Console.SetError(captured);
         try
         {
-            Assert.Equal(ExitCodes.InvalidArguments, await Program.InvokeAsync(Root.Value.Parse(["flows", "list", "--state", state])));
+            Assert.Equal(ExitCodes.InvalidArguments, await Program.InvokeAsync(Program.Parse(Root.Value, ["flows", "list", "--state", state])));
         }
         finally
         {

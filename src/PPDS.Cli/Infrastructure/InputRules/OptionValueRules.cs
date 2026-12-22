@@ -64,10 +64,8 @@ internal static class OptionValueRules
             return null;
         }
 
-        // Reference comparison: the same text may stand both before and after '--'.
-        var literals = parseResult.Tokens.SkipWhile(token => token.Type != TokenType.DoubleDash)
-            .ToHashSet<Token>(ReferenceEqualityComparer.Instance);
-        var refusals = new List<string>();
+        var unknown = CommandLineChecks.FindUnknownOptions(parseResult);
+        var refusals = unknown.Problems.Select(problem => Sentence(problem) + NotRun).ToList();
         for (SymbolResult? result = parseResult.CommandResult; result is not null; result = result.Parent)
         {
             if (result is not CommandResult command)
@@ -88,12 +86,12 @@ internal static class OptionValueRules
                     refusals.AddRange(Messages(child, rule));
                 }
 
-                refusals.AddRange(CommandLineChecks.Problems(parseResult, child, literals)
+                refusals.AddRange(CommandLineChecks.Problems(parseResult, child)
                     .Select(problem => Sentence(problem) + NotRun));
             }
         }
 
-        if (refusals.Count == 0)
+        if (refusals.Count == 0 && unknown.Withheld.Count == 0)
         {
             return null;
         }
@@ -104,7 +102,8 @@ internal static class OptionValueRules
         }
 
         foreach (var error in parseResult.Errors.Where(e => !refusals.Contains(e.Message) &&
-            !refusals.Contains(Sentence(e.Message) + NotRun)))
+            !refusals.Contains(Sentence(e.Message) + NotRun) &&
+            !unknown.Withheld.Any(text => e.Message.Contains($"'{text}'", StringComparison.Ordinal))))
         {
             Console.Error.WriteLine($"Error: {error.Message}");
         }

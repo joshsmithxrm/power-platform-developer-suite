@@ -1005,7 +1005,9 @@ select an entity is deprecated and prints a notice on stderr, so prefer `--entit
 `--environment` in scripts. Use `--environment` or `-env` for environments.
 
 A mistyped option, or an empty `--environment` or `--profile`, stops the command with exit code 3 before it connects.
-To pass a value that starts with a dash, put `--` before it: `ppds query sql -- "--a value"`.
+To pass a value that starts with a dash, put the options first, then `--` and the value:
+`ppds environment-variables set new_x --environment <url> -- -abc`. Everything after `--` is a value, also an option.
+Short options cannot be joined: write `-f json`, not `-fjson`.
 
 ---
 
