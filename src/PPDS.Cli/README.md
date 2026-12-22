@@ -543,12 +543,14 @@ cat query.xml | ppds query fetch --stdin
 ppds query fetch --file query.xml -f csv > results.csv
 ```
 
+Dataverse sends at most 5,000 rows per request. With `-f csv`, the command fails and writes no rows when there are more, unless you ask for one page (`--page`) or for no more rows than you get (`--top`).
+
 Options:
 - `--file` - Read FetchXML from file
 - `--stdin` - Read FetchXML from stdin
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
-- `--top`, `-t` - Limit number of results
+- `--top`, `-t` - Limit number of results (at most 5,000 per request)
 - `--page` - Page number (1-based)
 - `--paging-cookie` - Paging cookie for continuation
 - `--count`, `-c` - Include total record count
@@ -577,6 +579,8 @@ ppds query sql "SELECT name, revenue FROM account" -f csv > accounts.csv
 # Read further into a large result
 ppds query sql "SELECT name FROM account ORDER BY name, accountid OFFSET 5000 ROWS FETCH NEXT 5000 ROWS ONLY"
 ```
+
+With `-f csv`, the command fails and writes no rows when the default limit of 5,000 rows would cut the result. Raise the limit with `--top`.
 
 Options:
 - `--file` - Read SQL from file

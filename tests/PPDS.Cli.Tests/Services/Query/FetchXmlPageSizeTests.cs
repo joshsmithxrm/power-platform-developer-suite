@@ -18,6 +18,15 @@ public class FetchXmlPageSizeTests
         => Assert.Equal(expected, FetchXmlPageSize.ApplyDefault(fetchXml, 100));
 
     [Theory]
+    [InlineData("<fetch><entity name='a' /></fetch>", "<fetch top=\"7\"><entity name=\"a\" /></fetch>")]
+    [InlineData("<fetch top='10'><entity name='a' /></fetch>", "<fetch top=\"7\"><entity name=\"a\" /></fetch>")]
+    [InlineData("<fetch count='10'><entity name='a' /></fetch>", "<fetch top=\"7\"><entity name=\"a\" /></fetch>")]
+    [InlineData("<!-- was <fetch> --><fetch><entity name='a' /></fetch>", "<fetch top=\"7\"><entity name=\"a\" /></fetch>")]
+    [InlineData("not FetchXML", "not FetchXML")]
+    public void ATop_ReplacesTheOneOfTheQuery(string fetchXml, string expected)
+        => Assert.Equal(expected, FetchXmlPageSize.WithTop(fetchXml, 7));
+
+    [Theory]
     [InlineData("<fetch page='2'><entity name='a' /></fetch>", true)]
     [InlineData("<fetch count='5' paging-cookie='x'><entity name='a' /></fetch>", true)]
     [InlineData("<!-- <fetch page='2'> --><fetch count='5'><entity name='a'><attribute name='page' /></entity></fetch>", false)]

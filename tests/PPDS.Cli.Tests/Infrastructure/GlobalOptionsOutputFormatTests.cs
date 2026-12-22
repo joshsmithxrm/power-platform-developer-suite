@@ -365,21 +365,29 @@ public class GlobalOptionsOutputFormatTests
             Assert.Equal(ExitCodes.Failure, ExceptionMapper.ToExitCode(refusal));
             Assert.Contains("more than the 5,000 rows", refusal.Message);
             Assert.Contains(hint, refusal.Message);
-            Assert.EndsWith("add --top 5000.", refusal.Message);
+            Assert.EndsWith("use --top 5000.", refusal.Message);
+            Assert.Equal(hint == QueryResultFormatter.MoreRecordsHint, refusal.Message.Contains("A higher --top does not help"));
         }
     }
 
     [Theory]
-    [InlineData("<fetch><entity name='account'/></fetch>", null, null, null, false)]
-    [InlineData("<fetch distinct='true'><entity name='account'><attribute name='count'/></entity></fetch>", null, null, null, false)]
-    [InlineData("<fetch count='10'><entity name='account'/></fetch>", null, null, null, true)]
-    [InlineData("<fetch top='10'><entity name='account'/></fetch>", null, null, null, true)]
-    [InlineData("<fetch page='2'><entity name='account'/></fetch>", null, null, null, true)]
-    [InlineData("<fetch><entity name='account'/></fetch>", 5, null, null, true)]
-    [InlineData("<fetch><entity name='account'/></fetch>", null, 1, null, true)]
-    [InlineData("<fetch><entity name='account'/></fetch>", null, null, "<cookie/>", true)]
-    public void Fetch_KnowsWhetherTheUserAskedForAPart(string fetchXml, int? top, int? page, string? cookie, bool expected)
-        => Assert.Equal(expected, FetchCommand.AsksForAPart(fetchXml, top, page, cookie));
+    [InlineData("<fetch><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch distinct='true'><entity name='account'><attribute name='count'/></entity></fetch>", null, null, false)]
+    [InlineData("<!-- was <fetch count='10'> --><fetch><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch count='5000'><entity name='account'/></fetch>", null, null, true)]
+    [InlineData("<fetch top='5000'><entity name='account'/></fetch>", null, null, true)]
+    [InlineData("<fetch count='5001'><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch top='10000'><entity name='account'/></fetch>", null, null, false)]
+    [InlineData("<fetch count='10000' page='2'><entity name='account'/></fetch>", null, null, true)]
+    [InlineData("<fetch page='2'><entity name='account'/></fetch>", null, null, true)]
+    [InlineData("<fetch top='10000'><entity name='account'/></fetch>", 1, null, true)]
+    [InlineData("<fetch><entity name='account'/></fetch>", null, "<cookie/>", true)]
+    public void Fetch_KnowsWhetherTheUserGotThePartTheyAskedFor(string fetchXml, int? page, string? cookie, bool expected)
+    {
+        var fullPage = new QueryResult { EntityLogicalName = "account", Columns = [], Records = [], Count = 5000, MoreRecords = true };
+
+        Assert.Equal(expected, FetchCommand.IsTheRequestedPart(fullPage, fetchXml, page, cookie));
+    }
 
     // ---- A part the user asked for is never silent: CSV holds only rows, so stderr says so (#2301) ----
 

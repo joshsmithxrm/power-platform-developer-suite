@@ -65,7 +65,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Query.TdsIncompatible` | Query can't run on the TDS endpoint — drop `--tds` and let it transpile to FetchXML. |
 | `Query.TdsConnectionFailed` | TDS endpoint unreachable/disabled in the org — fall back to FetchXML path. |
 | `Query.SubqueryMultipleRows` | Scalar subquery returned >1 row — fix the SQL. |
-| `Query.ResultIncomplete` | A CSV would have been cut at the row limit; no rows were written — raise `--top`, or page through the result. |
+| `Query.ResultIncomplete` | A CSV would have been cut at the row limit; no rows were written — SQL: raise `--top`. FetchXML: read page by page with `--page`; a `--top` above 5,000 does not help. |
 
 ### Operations and components
 

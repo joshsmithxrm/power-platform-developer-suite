@@ -122,7 +122,7 @@ public static class QueryResultFormatter
     /// asked for a part, stderr says so; otherwise the result is refused before anything is written.
     /// </summary>
     /// <param name="result">The query result to output as CSV.</param>
-    /// <param name="partRequested">Whether the caller said how many rows, or which page, to read.</param>
+    /// <param name="partRequested">Whether these are the rows, or the page, that the caller asked for.</param>
     /// <param name="pagingHint">What to say when rows were left out.</param>
     /// <exception cref="PpdsException"><c>Query.ResultIncomplete</c>: rows were left out that the caller did not limit.</exception>
     public static void WriteCsvOutput(QueryResult result, bool partRequested, string? pagingHint = null)
@@ -162,14 +162,16 @@ public static class QueryResultFormatter
         }
     }
 
-    /// <summary>Refuses a result that was cut without the caller having asked for a part of it.</summary>
+    /// <summary>Refuses a result that was cut without the caller having asked for that part.</summary>
     internal static void EnsureCsvComplete(QueryResult result, bool partRequested, string? pagingHint = null)
     {
         if (result.MoreRecords && !partRequested)
         {
+            // Only SQL names its own hint, and only SQL can read more than one page at once.
+            var higherTop = pagingHint is null ? " A higher --top does not help: Dataverse sends at most 5,000 rows per request." : "";
             throw new PpdsException(ErrorCodes.Query.ResultIncomplete,
                 $"The query has more than the {result.Count.ToString("N0", CultureInfo.InvariantCulture)} rows that were read, so the CSV would be incomplete. " +
-                $"No rows were written. {(pagingHint ?? PagingHint(result)).TrimEnd('.')}. To get only these rows, add --top {result.Count.ToString(CultureInfo.InvariantCulture)}.");
+                $"No rows were written. {(pagingHint ?? PagingHint(result)).TrimEnd('.')}.{higherTop} To get only these rows, use --top {result.Count.ToString(CultureInfo.InvariantCulture)}.");
         }
     }
 
