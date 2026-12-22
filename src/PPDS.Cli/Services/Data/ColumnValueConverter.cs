@@ -295,9 +295,6 @@ public static class ColumnValueConverter
 
     private const int MaxDigits = 28;
 
-    /// <summary>The most places a currency value is sent with, whatever its precision says.</summary>
-    private const int MaxMoneyPlaces = 4;
-
     /// <summary>
     /// The significant digits (no leading or trailing zeros, <c>"0"</c> for zero), with the sign, and the power of ten of
     /// the last digit, of a number spelled <c>[-+]digits[.digits][E[-+]digits]</c>.
