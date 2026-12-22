@@ -33,11 +33,14 @@ public static class ImportCommand
             Description = "Ask Dataverse to activate the classic workflows in the solution. A new cloud flow is on or off as in the solution, and an existing one keeps its state, with or without this option"
         };
 
+        var confirmOption = EnvironmentConfirmation.CreateOption();
+
         var command = new Command("import", "Import a solution from a ZIP file")
         {
             fileArgument,
             overwriteOption,
             publishWorkflowsOption,
+            confirmOption,
             SolutionsCommandGroup.ProfileOption,
             SolutionsCommandGroup.EnvironmentOption
         };
@@ -49,11 +52,12 @@ public static class ImportCommand
             var file = parseResult.GetValue(fileArgument)!;
             var overwrite = parseResult.GetValue(overwriteOption);
             var publishWorkflows = parseResult.GetValue(publishWorkflowsOption);
+            var confirmedEnvironment = parseResult.GetValue(confirmOption);
             var profile = parseResult.GetValue(SolutionsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(SolutionsCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(file, overwrite, publishWorkflows, profile, environment, globalOptions, cancellationToken, connect);
+            return await ExecuteAsync(file, overwrite, publishWorkflows, confirmedEnvironment, profile, environment, globalOptions, cancellationToken, connect);
         });
 
         return command;
@@ -63,6 +67,7 @@ public static class ImportCommand
         FileInfo file,
         bool overwrite,
         bool publishWorkflows,
+        string? confirmedEnvironment,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -103,6 +108,13 @@ public static class ImportCommand
                 var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
                 ConsoleHeader.WriteConnectedAs(connectionInfo);
                 Console.Error.WriteLine();
+            }
+
+            await EnvironmentConfirmation.EnsureAsync(
+                serviceProvider, "solutions.import", confirmedEnvironment, mayAsk: !globalOptions.IsJsonMode, cancellationToken);
+
+            if (!globalOptions.IsJsonMode)
+            {
                 Console.Error.WriteLine($"Importing solution: {file.Name}...");
                 Console.Error.WriteLine($"  {DescribeOverwrite(managed, overwrite)}");
                 Console.Error.WriteLine($"  Activating classic workflows: {(publishWorkflows ? "requested" : "not requested")} (--publish-workflows)");

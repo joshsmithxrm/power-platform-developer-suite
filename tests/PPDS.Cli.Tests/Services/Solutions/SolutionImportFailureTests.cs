@@ -9,6 +9,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.SolutionComponents;
 using PPDS.Cli.Services.Solutions;
 using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Metadata;
@@ -161,6 +162,7 @@ public class SolutionImportFailureTests
         pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(client.Object);
         return new SolutionService(pool.Object, new InactiveFakeShakedownGuard(), NullLogger<SolutionService>.Instance,
-            Mock.Of<IMetadataQueryService>(), Mock.Of<IComponentNameResolver>(), Mock.Of<ICachedMetadataProvider>());
+            Mock.Of<IMetadataQueryService>(), Mock.Of<IComponentNameResolver>(), Mock.Of<ICachedMetadataProvider>(),
+            TestEnvironmentConfirmation.Create());
     }
 }
