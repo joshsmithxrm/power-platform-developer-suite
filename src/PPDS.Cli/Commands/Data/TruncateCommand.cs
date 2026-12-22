@@ -216,7 +216,7 @@ public static class TruncateCommand
             // Confirmation prompt (unless --force)
             if (!force)
             {
-                if (!Console.IsInputRedirected)
+                if (!DataCommandGroup.IsInputRedirected())
                 {
                     Console.ForegroundColor = ConsoleColor.Yellow;
                     Console.Error.WriteLine($"WARNING: This will permanently delete ALL {count:N0} records from '{entity}'.");

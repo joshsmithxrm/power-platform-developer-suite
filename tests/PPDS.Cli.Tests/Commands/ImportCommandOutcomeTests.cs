@@ -28,6 +28,8 @@ public sealed class ImportCommandOutcomeTests : IDisposable
 {
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ppds-import-");
     private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
+    private ImportOptions? _importOptions;
+    private bool _failOnClose;
 
     public enum Scenario
     {
@@ -141,23 +143,36 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         Assert.Empty(parsed.Errors);
 
         using var output = new StringWriter();
-        var stderr = Console.Error;
+        using var written = new StringWriter();
+        var (stdout, stderr) = (Console.Out, Console.Error);
         int exit;
         try
         {
+            Console.SetOut(written);
             Console.SetError(output);
             exit = await parsed.InvokeAsync(cancellationToken: cancellation.Token);
         }
         finally
         {
+            Console.SetOut(stdout);
             Console.SetError(stderr);
         }
+        var result = written.ToString();
 
         pool.Verify(p => p.DisposeAsync(), Times.Once);
         importer.Verify(i => i.ImportAsync(file, It.IsAny<ImportOptions>(),
             It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal(scenario is Scenario.Invalid or Scenario.SchemaMismatch or Scenario.Cancelled or Scenario.OccupiedReport ? 0 : 1, writes);
-        Assert.Equal(scenario == Scenario.Success && !cleanupFails ? 0 : 2, exit);
+        var refused = scenario is Scenario.Invalid or Scenario.SchemaMismatch or Scenario.OccupiedReport;
+        Assert.Equal(scenario switch
+        {
+            // Nothing was written, so a failed cleanup does not change what is reported.
+            Scenario.Invalid or Scenario.SchemaMismatch => 3,
+            _ when cleanupFails => 2,
+            Scenario.Success => 0,
+            Scenario.Rejected or Scenario.Partial => 1,
+            _ => 2
+        }, exit);
         AssertFiles(paths, scenario, report);
 
         var completed = !cleanupFails && scenario is Scenario.Success or Scenario.Rejected;
@@ -174,16 +189,26 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                     && text.Contains(paths.ProgressPath)
                     && text.Contains(paths.SummaryPath));
             }
-            var terminal = Assert.Single(events, e => e.GetProperty("phase").GetString() is "complete" or "error");
-            Assert.Equal(events[^1], terminal);
-            Assert.Equal(completed ? "complete" : "error", terminal.GetProperty("phase").GetString());
-            text = terminal.GetRawText();
+            if (refused)
+            {
+                // The error is the command's one result, on stdout; no progress event repeats it.
+                Assert.DoesNotContain(events, e => e.GetProperty("phase").GetString() is "complete" or "error");
+                text = result;
+            }
+            else
+            {
+                var terminal = Assert.Single(events, e => e.GetProperty("phase").GetString() is "complete" or "error");
+                Assert.Equal(events[^1], terminal);
+                Assert.Equal(completed ? "complete" : "error", terminal.GetProperty("phase").GetString());
+                text = terminal.GetRawText();
+            }
         }
         else
         {
             Assert.Equal(completed && scenario == Scenario.Success, text.Contains("Import succeeded."));
             Assert.Equal(completed && scenario == Scenario.Rejected, text.Contains("Import completed with errors."));
-            Assert.Equal(completed || scenario == Scenario.SchemaMismatch ? 0 : 1, text.Split("ERROR: ").Length - 1);
+            Assert.Equal(completed || refused ? 0 : 1, text.Split("ERROR: ").Length - 1);
+            Assert.Equal(refused ? 1 : 0, text.Split("Error: ").Length - 1);
         }
 
         Assert.DoesNotContain("private-cleanup-details", text);
@@ -401,15 +426,16 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         _shakedown = new ActiveFakeShakedownGuard();
         var imported = false;
 
-        var (exit, output) = await InvokeAsync(Path.Combine(_directory.FullName, "report"), report: false, json: true, cleanupFails: false,
+        var (exit, _, stdout) = await WithStdoutAsync(() => InvokeAsync(
+            Path.Combine(_directory.FullName, "report"), report: false, json: true, cleanupFails: false,
             (_, _, _) =>
             {
                 imported = true;
                 return new ImportResult { Success = true };
-            });
+            }));
 
         Assert.NotEqual(0, exit);
-        Assert.Contains("refused: shakedown session is active", output);
+        Assert.Contains("refused: shakedown session is active", stdout);
         Assert.False(imported);
     }
 
@@ -419,14 +445,14 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         _shakedown = new ActiveFakeShakedownGuard();
         var imported = false;
 
-        var (exit, output) = await InvokeCopyAsync(json: true, _ =>
+        var (exit, _, stdout) = await WithStdoutAsync(() => InvokeCopyAsync(json: true, _ =>
         {
             imported = true;
             return new ImportResult { Success = true };
-        });
+        }));
 
         Assert.NotEqual(0, exit);
-        Assert.Contains("refused: shakedown session is active", output);
+        Assert.Contains("refused: shakedown session is active", stdout);
         Assert.False(imported);
     }
 
@@ -516,7 +542,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             ? await InvokeCopyAsync(json, Finish)
             : await InvokeAsync(Path.Combine(_directory.FullName, "report"), false, json, false, (_, progress, _) => Finish(progress));
 
-        Assert.Equal(2, exit);
+        Assert.Equal(1, exit);
         var terminal = Terminal(output, json, "complete");
         if (json)
         {
@@ -579,6 +605,98 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         Assert.Contains("remove it from the schema", output);
     }
 
+    public static TheoryData<bool, bool, Exception, string, int> Refusals()
+    {
+        var data = new TheoryData<bool, bool, Exception, string, int>();
+        foreach (var copy in new[] { false, true })
+        foreach (var json in new[] { false, true })
+        {
+            data.Add(copy, json, new ArchiveValueFormatException("A value is not a number.", "account", "revenue", "money", 1), "Validation.ArchiveValueInvalid", 3);
+            data.Add(copy, json, new InvalidDataException("Data archive does not contain data.xml"), "Validation.SchemaInvalid", 3);
+            data.Add(copy, json, new System.Xml.XmlException("Unexpected end of file."), "Validation.SchemaInvalid", 3);
+            data.Add(copy, json, new SchemaMismatchException("Missing column address", new() { ["account"] = ["address"] }), "Validation.SchemaInvalid", 3);
+            data.Add(copy, json, new ImportRefusedException("ModeNotImplemented", "Unsupported import mode."), "Validation.SchemaInvalid", 3);
+            data.Add(copy, json, new PPDS.Dataverse.Security.DataverseConnectionException("Could not connect."), "Connection.Failed", 4);
+            data.Add(copy, json, new InvalidOperationException("Something else."), "Operation.Internal", 2);
+        }
+        return data;
+    }
+
+    // Before a write nothing can be partly done, so the error is reported by its code, as every other command does (#2118).
+    [Theory]
+    [MemberData(nameof(Refusals), DisableDiscoveryEnumeration = true)]
+    public async Task AnErrorBeforeTheFirstWrite_HasItsCodeAndItsExitCode(bool copy, bool json, Exception error, string code, int expected)
+    {
+        var (exit, stderr, stdout) = await WithStdoutAsync(() => copy
+            ? InvokeCopyAsync(json, _ => throw error)
+            : InvokeAsync(Path.Combine(_directory.FullName, "report"), false, json, false, (_, _, _) => throw error));
+
+        Assert.Equal(expected, exit);
+        if (json)
+        {
+            using var result = JsonDocument.Parse(stdout);
+            var reported = result.RootElement.GetProperty("error");
+            Assert.Equal((code, error.Message), (reported.GetProperty("code").GetString(), reported.GetProperty("message").GetString()));
+            Assert.Contains("Nothing was written", reported.GetProperty("details").GetString());
+        }
+        else
+        {
+            Assert.Contains($"Error: {error.Message}", stderr);
+            Assert.Contains($"  Code: {code}", stderr);
+            Assert.Contains("Nothing was written to the target environment.", stderr);
+        }
+    }
+
+    [Theory]
+    [CombinatorialFlags]
+    public async Task AnImport_StopsAtTheFirstError_UnlessToldToContinue(bool copy, bool continueOnError)
+    {
+        string[] options = continueOnError ? ["--continue-on-error"] : [];
+        ImportResult Done() => new() { Success = true };
+
+        var (exit, _) = copy
+            ? await InvokeCopyAsync(false, _ => Done(), options)
+            : await InvokeAsync(Path.Combine(_directory.FullName, "report"), false, false, false, (_, _, _) => Done(), options);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(continueOnError, _importOptions!.ContinueOnError);
+    }
+
+    // Closing the connections can fail after the import: then something was written, and the error must not deny it.
+    [Fact]
+    public async Task ACopyThatFailsAfterTheImport_DoesNotSayThatNothingWasWritten()
+    {
+        _failOnClose = true;
+
+        var (exit, output) = await InvokeCopyAsync(false, _ => new ImportResult { Success = true, RecordsImported = 1 });
+
+        Assert.Equal(2, exit);
+        Assert.Contains("Copy failed", output);
+        Assert.DoesNotContain("Nothing was written", output);
+    }
+
+    private static async Task<(int Exit, string Stderr, string Stdout)> WithStdoutAsync(Func<Task<(int Exit, string Output)>> run)
+    {
+        var original = Console.Out;
+        using var stdout = new StringWriter();
+        try
+        {
+            Console.SetOut(stdout);
+            var (exit, stderr) = await run();
+            return (exit, stderr, stdout.ToString());
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+    }
+
+    private sealed class FailsOnClose : IShakedownGuard, IDisposable
+    {
+        public void EnsureCanMutate(string operationDescription) { }
+        public void Dispose() => throw new IOException("The connection could not be closed.");
+    }
+
     private sealed class CombinatorialFlagsAttribute : Xunit.Sdk.DataAttribute
     {
         public override IEnumerable<object[]> GetData(System.Reflection.MethodInfo testMethod) =>
@@ -587,7 +705,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             select new object[] { copy, json };
     }
 
-    private async Task<(int Exit, string Output)> InvokeCopyAsync(bool json, Func<IProgressReporter, ImportResult> finish)
+    private async Task<(int Exit, string Output)> InvokeCopyAsync(bool json, Func<IProgressReporter, ImportResult> finish, params string[] options)
     {
         var schemaPath = Path.Combine(_directory.FullName, "schema.xml");
         File.WriteAllText(schemaPath, """<entities><entity name="account"/></entities>""");
@@ -602,14 +720,15 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         var importer = new Mock<IImporter>(MockBehavior.Strict);
         importer.Setup(i => i.ImportAsync(It.IsAny<string>(), It.IsAny<ImportOptions>(),
                 It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
-            .Returns((string path, ImportOptions _, IProgressReporter progress, CancellationToken _) =>
+            .Returns((string path, ImportOptions importOptions, IProgressReporter progress, CancellationToken _) =>
             {
+                _importOptions = importOptions;
                 Assert.Equal("synthetic payload", File.ReadAllText(path));
                 return Task.FromResult(finish(progress));
             });
 
         ServiceProvider Provider<T>(T instance, string url) where T : class =>
-            new ServiceCollection().AddSingleton(instance).AddSingleton(_shakedown).AddSingleton(new ResolvedConnectionInfo
+            new ServiceCollection().AddSingleton(instance).AddSingleton<IShakedownGuard>(_ => _failOnClose ? new FailsOnClose() : _shakedown).AddSingleton(new ResolvedConnectionInfo
             {
                 Profile = new AuthProfile(), EnvironmentUrl = url
             }).BuildServiceProvider();
@@ -617,7 +736,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         const string source = "https://source.invalid", target = "https://target.invalid";
         var parsed = CopyCommand.Create(() => Provider(exporter.Object, source), () => Provider(importer.Object, target))
             .Parse(["--schema", schemaPath, "--temp-dir", _directory.FullName, "--source-env", source,
-                "--target-env", target, "--output-format", json ? "json" : "text"]);
+                "--target-env", target, "--output-format", json ? "json" : "text", .. options]);
         Assert.Empty(parsed.Errors);
         using var output = new StringWriter();
         var stderr = Console.Error;
@@ -651,7 +770,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
     }
 
     private async Task<(int Exit, string Output)> InvokeAsync(string reportBase, bool report, bool json, bool cleanupFails,
-        Func<ImportOptions, IProgressReporter, CancellationTokenSource, ImportResult> import)
+        Func<ImportOptions, IProgressReporter, CancellationTokenSource, ImportResult> import, params string[] extra)
     {
         var file = CreateArchive();
 
@@ -670,6 +789,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                 It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
             .Returns((string _, ImportOptions options, IProgressReporter progress, CancellationToken _) =>
             {
+                _importOptions = options;
                 Assert.Equal(report, options.OutputManager != null);
                 options.OutputManager?.LogProgress("start");
                 return Task.FromResult(import(options, progress, cancellation));
@@ -686,6 +806,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
 
         var command = ImportCommand.Create(() => Task.FromResult(services.BuildServiceProvider()));
         var args = new List<string> { "--data", file };
+        args.AddRange(extra);
         if (json) args.AddRange(new[] { "--output-format", "json" });
         if (report) args.AddRange(new[] { "--error-report", reportBase + ".json" });
         var parsed = command.Parse(args.ToArray());

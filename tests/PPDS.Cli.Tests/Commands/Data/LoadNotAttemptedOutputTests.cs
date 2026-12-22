@@ -21,7 +21,7 @@ namespace PPDS.Cli.Tests.Commands.Data;
 /// <summary>
 /// <c>data load</c> through the real bulk executor against a fake that answers as Dataverse does (#1944): records
 /// whose batch got no answer are unconfirmed, so succeeded + failed + unconfirmed is the number of records
-/// sent, and the load is not reported as a success (exit 1); a load that goes one batch at a time and is cancelled
+/// sent, and the load is not reported as a success (exit 12); a load that goes one batch at a time and is cancelled
 /// with records left unanswered is reported as a cancellation (exit 2) with its counts so far, in text and in JSON.
 /// </summary>
 [Trait("Category", "Unit")]
@@ -65,7 +65,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
 
         var (exit, stdout, _) = await RunAsync(fake, parallelism, json: true, CancellationToken.None);
 
-        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.Equal(ExitCodes.Incomplete, exit);
         using var output = JsonDocument.Parse(stdout);
         var root = output.RootElement;
         Assert.False(root.GetProperty("success").GetBoolean());
@@ -96,7 +96,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
 
         var (exit, _, stderr) = await RunAsync(fake, parallelism, json: false, CancellationToken.None);
 
-        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.Equal(ExitCodes.Incomplete, exit);
         Assert.Contains("Load complete", stderr);
         Assert.Contains("Successful: 2", stderr);
         Assert.Contains("Unconfirmed: 2 (verify the target before retrying)", stderr);
@@ -154,6 +154,21 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALoad_StopsAtTheFirstError_UnlessToldToContinue(bool continueOnError)
+    {
+        var fake = Fake(1);
+        fake.FailingNames.Add("r1");
+
+        var (exit, _, stderr) = await RunAsync(fake, 1, json: false, CancellationToken.None, continueOnError ? ["--continue-on-error"] : []);
+
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.Equal(continueOnError ? ["r0", "r2", "r3"] : [], fake.WrittenNames.Order());
+        Assert.Equal(!continueOnError, stderr.Contains("Stopped at the first error. Use --continue-on-error"));
+    }
+
     private static FakeBulkDataverse Fake(int parallelism)
     {
         var fake = new FakeBulkDataverse(parallelism);
@@ -171,7 +186,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
                 : Task.CompletedTask;
 
     private async Task<(int Exit, string Stdout, string Stderr)> RunAsync(
-        FakeBulkDataverse fake, int parallelism, bool json, CancellationToken cancellationToken)
+        FakeBulkDataverse fake, int parallelism, bool json, CancellationToken cancellationToken, params string[] options)
     {
         Task<ServiceProvider> Provider(string? profile, string? environment, CancellationToken ct) =>
             Task.FromResult(new ServiceCollection()
@@ -189,7 +204,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         {
             Console.SetOut(stdout);
             Console.SetError(stderr);
-            string[] args = ["--entity", "account", "--file", _csvPath, "--batch-size", "2"];
+            string[] args = ["--entity", "account", "--file", _csvPath, "--batch-size", "2", .. options];
             string[] all = json ? [.. args, "--output-format", "json"] : args;
             var parsed = LoadCommand.Create(Provider).Parse(all);
             Assert.Empty(parsed.Errors);
