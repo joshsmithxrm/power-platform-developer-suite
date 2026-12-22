@@ -7,27 +7,16 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def artifact_selection(field):
-    """Plugins may never fall back to the keyless build when output is absent."""
-    return ("${{ startsWith(github.ref, 'refs/tags/Plugins-v') && "
-            f"needs.verify-signed-plugins.outputs.{field} || "
-            "(!startsWith(github.ref, 'refs/tags/Plugins-v') && "
-            f"needs.build-package.outputs.{field} || '') " + "}}")
+    return f"${{{{ needs.build-package.outputs.{field} }}}}"
 
 
 def assert_closed_publish_routing(workflow):
+    """Every package, Plugins included, comes from this run's one build job."""
+    assert set(workflow['jobs']) == {'build-package', 'publish', 'verify-public-artifact'}
     publisher = workflow['jobs']['publish']
-    assert publisher['needs'] == ['build-package', 'verify-signed-plugins']
-    expected_gate = (
-        "always() && needs.build-package.result == 'success' && "
-        "((startsWith(github.ref, 'refs/tags/Plugins-v') && "
-        "needs.verify-signed-plugins.result == 'success' && "
-        "needs.verify-signed-plugins.outputs.artifact-id != '') || "
-        "(!startsWith(github.ref, 'refs/tags/Plugins-v') && "
-        "needs.verify-signed-plugins.result == 'skipped' && "
-        "needs.build-package.outputs.artifact-id != '')) && "
-    )
-    # Compare the complete result gate, not isolated substrings that an OR can bypass.
-    assert ' '.join(publisher['if'].split('github.repository', 1)[0].split()) == expected_gate.strip()
+    # A plain dependency: a failed or skipped build skips publishing. A status function would override that.
+    assert publisher['needs'] == 'build-package'
+    assert not re.search(r'\b(always|failure|cancelled|success)\s*\(', publisher['if'])
     steps = publisher['steps']
     downloads = [s for s in steps if s.get('uses', '').startswith('actions/download-artifact@')]
     assert len(downloads) == 1
@@ -47,15 +36,11 @@ def assert_upload_only(workflow):
     for step in publisher['steps']:
         command = step.get('run', '')
         assert not re.search(r'\bdotnet\s+(restore|build|pack|test|publish|msbuild|tool)\b', command)
-        assert 'PLUGINS_SNK_BASE64' not in str(step)
         assert not str(step.get('uses', '')).startswith(('./', 'docker://'))
     assert_closed_publish_routing(workflow)
     assert workflow['jobs']['build-package']['permissions'] == {'contents': 'read'}
-    assert 'secrets.' not in str(workflow['jobs']['build-package'])
-    for name in ('sign-plugins', 'verify-signed-plugins'):
-        assert workflow['jobs'][name]['permissions'] == {'contents': 'read', 'actions': 'read'}
-    assert workflow['jobs']['sign-plugins']['needs'] == 'build-package'
-    assert workflow['jobs']['verify-signed-plugins']['needs'] == ['build-package', 'sign-plugins']
+    assert 'secrets.' not in str(workflow)
+
 
 def test_oidc_publisher_has_no_build_or_package_execution():
     assert_upload_only(yaml.safe_load((ROOT/'.github/workflows/publish-nuget.yml').read_text(encoding='utf-8')))
