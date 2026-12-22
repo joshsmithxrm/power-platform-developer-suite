@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A certificate file is no longer copied to the Windows key and certificate stores. Its private key stays in memory while PPDS uses it. Earlier versions left copies: [Remove what earlier versions left](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/authentication.md#remove-what-earlier-versions-left) says how to find and delete them, and what to keep.
 - **Breaking:** `ppds_connection_references_list` and `ppds_environment_variables_list` refuse a solution that does not exist with `Operation.NotFound`, instead of returning an empty list. `solutionId` accepts a unique name or an id (#2295).
 - Set `PPDS_NO_INTERACTIVE_SIGN_IN=1` to keep the MCP server from prompting for sign-in. (#2265)
 - **Breaking:** `ppds_plugin_traces_delete` refuses unrestricted filters, undeclared argument names, and invalid record IDs before connecting. Supply exactly one deletion mode, omit unused text filters, and use nonzero hyphenated IDs, optionally in braces. Tool validation errors reach the client with a code and message. Protected targets still require `confirmEnvironment` on every call (#1823, #1939).

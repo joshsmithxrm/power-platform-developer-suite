@@ -28,6 +28,7 @@ Will be the first published 1.2.x version. 1.2.0 was tagged but never published 
 
 ### Fixed
 
+- A certificate file is no longer copied to the Windows key and certificate stores. Its private key stays in memory while it is used. Earlier versions left copies: [Remove what earlier versions left](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/authentication.md#remove-what-earlier-versions-left) says how to find and delete them, and what to keep. `CertificateFileCredentialProvider` gives the Dataverse client a certificate of its own, so the client can renew its token after the provider is disposed.
 - `PowerPlatformTokenProvider` accepts managed identity, GitHub and Azure DevOps federation, and user name with password (#2363). It refused them, so SQL queries and API requests did not work with such profiles.
 - A profile with Azure DevOps federation signs its request with the pipeline's `SYSTEM_ACCESSTOKEN`. It sent the request address in its place, which Azure DevOps cannot accept. Map `SYSTEM_ACCESSTOKEN: $(System.AccessToken)` in the pipeline step; without it, sign-in stops with a message that says so (#2363).
 - `PowerPlatformTokenProvider` accepts certificate profiles, from a file or from the Windows certificate store. It refused them with `Auth method CertificateStore is not supported for Power Platform API tokens`. The certificate is loaded when the first token is requested (#2350).
