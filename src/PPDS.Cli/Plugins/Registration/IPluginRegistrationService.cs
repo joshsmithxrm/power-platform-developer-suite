@@ -339,6 +339,16 @@ public interface IPluginRegistrationService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Registers a plugin assembly for the first time (classic DLL assemblies only), with a plugin type for
+    /// each plug-in class in the file. All of it is created, or nothing. It never changes an existing
+    /// assembly: a name that is taken is refused with <c>Operation.Duplicate</c>.
+    /// </summary>
+    /// <param name="content">The assembly DLL content. The assembly's name is read from it.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The new assembly's ID, and the classes left out because it is not known whether they are plug-ins.</returns>
+    Task<NewAssemblyRegistration> RegisterNewAssemblyAsync(byte[] content, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Replaces the content of one existing plugin package chosen by an explicit selector (its ID,
     /// unique name or an unambiguous name). It never creates a package, and the selected package's
     /// stored artifact must have the same root .nuspec ID as the new file.

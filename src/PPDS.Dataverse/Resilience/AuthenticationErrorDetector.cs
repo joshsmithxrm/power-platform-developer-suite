@@ -65,9 +65,11 @@ public static class AuthenticationErrorDetector
                 return true;
             }
 
-            // Check message for auth-related keywords. An assembly's full name holds "PublicKeyToken", which
-            // is no sign-in token: Dataverse names it when it refuses a plug-in assembly (GH #2162).
-            var message = fault.Message?.ToLowerInvariant().Replace("publickeytoken", "", StringComparison.Ordinal) ?? "";
+            // Check message for auth-related keywords. An assembly's public key token is no sign-in token:
+            // Dataverse names it ("PublicKeyToken", "public key token") when it refuses a plug-in assembly (GH #2162).
+            var message = fault.Message?.ToLowerInvariant()
+                .Replace("publickeytoken", "", StringComparison.Ordinal)
+                .Replace("public key token", "", StringComparison.Ordinal) ?? "";
             if (message.Contains("authentication") ||
                 message.Contains("authorization") ||
                 message.Contains("token") ||

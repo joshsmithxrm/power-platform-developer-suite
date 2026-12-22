@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 const WRITES = [
-    'pluginsRegisterStep', 'pluginsUpdateStep', 'pluginsRegisterImage', 'pluginsUpdateImage', 'pluginsRegisterAssembly',
+    'pluginsRegisterStep', 'pluginsUpdateStep', 'pluginsRegisterImage', 'pluginsUpdateImage', 'pluginsRegisterNewAssembly', 'pluginsRegisterAssembly',
     'pluginsRegisterPackage', 'serviceEndpointsRegister', 'serviceEndpointsUpdate',
 ] as const;
 
@@ -59,7 +59,7 @@ function open(answer: 'confirm' | 'dismiss' = 'confirm') {
         metadataEntities: vi.fn().mockResolvedValue({ entities: [{ logicalName: 'account', displayName: 'Account' }, { logicalName: 'new_x', displayName: '' }] }),
         pluginsEntityAttributes: vi.fn().mockResolvedValue({ attributes: [{ logicalName: 'name', displayName: 'Account Name' }, { logicalName: 'fax', displayName: 'fax' }] }),
         pluginsGet: vi.fn(async (type: string): Promise<object> => ({ [type]: { id: ID, name: `Contoso ${type}` } })),
-        ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
+        ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID, unclassifiedTypeNames: [] })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
     };
     const panel: any = PluginsPanel.show({} as vscode.Uri, daemon as unknown as DaemonClient, TARGET.environmentUrl, 'Dev');
     panel.profileName = TARGET.profileName;
@@ -96,6 +96,9 @@ const CASES: [string, PluginWrite, string, unknown[], string][] = [
     ['updates an image: the daemon calls its columns imageAttributes',
         { command: 'updateImage', id: ID, currentName: 'pre', changes: { attributes: 'name,telephone1' } }, 'Update image "pre"?',
         ['pluginsUpdateImage', ID, { imageAttributes: 'name,telephone1' }, ...TO], ID],
+    ['registers an assembly for the first time',
+        { command: 'registerAssembly', fileName: 'C.dll', content: 'TVqQ' }, 'Register the assembly in "C.dll", with every plug-in class in it?',
+        ['pluginsRegisterNewAssembly', 'TVqQ', ...TO], NEW_ID],
     ['uploads an assembly to the selected record',
         { command: 'updateAssemblyContent', id: ID, fileName: 'C.dll', content: 'TVqQ' }, 'Upload "C.dll" as the new content of assembly "Contoso assembly"?',
         ['pluginsRegisterAssembly', { id: ID }, 'TVqQ', undefined, ...TO], NEW_ID],
@@ -181,6 +184,14 @@ describe('the Plugins panel\'s writes', () => {
         expect(ask).not.toHaveBeenCalled();
         expect(sent()).toEqual([]);
         expect(posted()[0]).toMatchObject({ ok: false, message: expect.stringContaining('The panel has moved') });
+    });
+
+    it('says which classes a new assembly was registered without', async () => {
+        const { save, daemon, ask, posted } = open();
+        daemon.pluginsRegisterNewAssembly.mockResolvedValue({ id: NEW_ID, unclassifiedTypeNames: ['C.One', 'C.Two'] });
+        await save({ command: 'registerAssembly', fileName: 'C.dll', content: 'TVqQ' });
+        expect(ask.mock.calls.at(-1)).toEqual([expect.stringContaining('registered without these classes: C.One, C.Two.')]);
+        expect(posted().at(-1)).toMatchObject({ command: 'treeLoaded', selectNodeId: NEW_ID });
     });
 
     it.each([

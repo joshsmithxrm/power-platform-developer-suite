@@ -64,6 +64,21 @@ export function columnPicker(
     });
     toggle.classList.add('column-picker-toggle');
 
+    const stale = note('');
+    stale.setAttribute('role', 'status');
+    stale.hidden = true;
+    /** The table the field's columns were last chosen or typed for. */
+    let chosenFor = table();
+    const showStale = (): void => {
+        const now = table();
+        stale.hidden = !area.value.trim() || !chosenFor || !now || now === chosenFor;
+        if (!stale.hidden) stale.textContent = `These columns were chosen for ${chosenFor}. Check that ${now} has them.`;
+    };
+    const columnsChanged = (): void => {
+        chosenFor = table();
+        showStale();
+    };
+
     /** The table whose columns are listed; undefined while the list is closed. */
     let openTable: string | undefined;
     let rows: { choice: Choice; box: HTMLInputElement; row: HTMLElement }[] = [];
@@ -97,7 +112,10 @@ export function columnPicker(
             if (openTable !== wanted || rows.length > 0) return;
             rows = choices.map(choice => {
                 const box = checkbox(false);
-                box.addEventListener('change', () => { area.value = withColumn(area.value, choice.value, box.checked); });
+                box.addEventListener('change', () => {
+                    area.value = withColumn(area.value, choice.value, box.checked);
+                    columnsChanged();
+                });
                 const row = document.createElement('label');
                 row.className = 'column-row';
                 const name = document.createElement('span');
@@ -113,7 +131,10 @@ export function columnPicker(
         }
     };
     search.addEventListener('input', filter);
-    area.addEventListener('input', showChosen);
+    area.addEventListener('input', () => {
+        showChosen();
+        columnsChanged();
+    });
     // Escape closes the list and not the form around it.
     panel.addEventListener('keydown', event => {
         if (event.key !== 'Escape') return;
@@ -125,11 +146,12 @@ export function columnPicker(
 
     const element = document.createElement('div');
     element.className = 'column-field';
-    element.append(field(label, area), toggle, panel);
+    element.append(field(label, area), stale, toggle, panel);
     return {
         element,
         refresh: () => {
             const now = table();
+            showStale();
             toggle.disabled = area.disabled || !now;
             toggle.title = now || area.disabled ? '' : noTable;
             if (openTable !== undefined && (toggle.disabled || openTable !== now)) close();
