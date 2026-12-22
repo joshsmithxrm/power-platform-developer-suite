@@ -78,13 +78,13 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Gets or sets the user mappings for remapping user references.
-        /// If null, user references are not remapped.
+        /// Mappings and configured fallbacks apply to owners and other user references.
         /// </summary>
         public UserMappingCollection? UserMappings { get; set; }
 
         /// <summary>
-        /// Gets or sets whether to disable plugins on entities marked with disableplugins=true in schema.
-        /// Default: true (respects schema setting)
+        /// When true (default), refuse an active table requesting shared plug-in changes.
+        /// Set false to ignore that legacy setting and run normal logic.
         /// </summary>
         public bool RespectDisablePluginsSetting { get; set; } = true;
 
@@ -180,15 +180,13 @@ namespace PPDS.Migration.Import
         public bool ResolveExternalLookups { get; set; } = false;
 
         /// <summary>
-        /// Gets or sets whether a lookup the importer cannot resolve is left unset and reported
+        /// Gets or sets whether an optional lookup the importer cannot resolve is left unset and reported
         /// instead of failing the record.
         /// </summary>
         /// <remarks>
         /// <para>
         /// A deferred lookup (a self-referencing or circular lookup set after all records are written)
-        /// is resolved only when the entity phase of this import wrote the record it references; it is
-        /// unresolved when that record is not in the data, was skipped by a filter or a skipped entity, or
-        /// its write failed, even if it already exists in the target. A record the entity phase did not
+        /// requires a confirmed write for the referenced record. A record the entity phase did not
         /// write gets no deferred update, whatever this setting. When the outcome of a write cannot be
         /// matched to its records (a failure that names no record, a record with no reported outcome, or
         /// too few successes), none of its records counts as written: they get no deferred update, and each deferred
@@ -203,13 +201,16 @@ namespace PPDS.Migration.Import
         /// lookup, file upload, state transition, post-import handler or many-to-many association is applied.
         /// </para>
         /// <para>
-        /// When true, the unresolved lookup is not written, the record's other deferred lookups are set,
+        /// When true, an unresolved optional lookup is omitted, the record's other deferred lookups are set,
         /// and each skipped lookup is listed in <see cref="ImportResult.Warnings"/> and counted in
         /// <see cref="ImportResult.UnresolvedLookupsSkipped"/>.
         /// </para>
         /// <para>
-        /// A lookup set in the entity phase is sent with the referenced record's ID; if that record
-        /// does not exist in the target, Dataverse rejects the record whatever this setting is.
+        /// Immediate lookups use user mappings first, then confirmed writes. An attempted but unconfirmed
+        /// write leaves the lookup unresolved. All other references keep their source ID.
+        /// Required references cannot be skipped. An unresolved immediate reference fails its row before
+        /// submission unless it is optional and this setting allows it to be omitted. With
+        /// <see cref="ContinueOnError"/> false, this stops preparation before any row of the table is sent.
         /// </para>
         /// Default: false
         /// </remarks>
