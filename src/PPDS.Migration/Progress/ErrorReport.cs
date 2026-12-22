@@ -127,6 +127,35 @@ namespace PPDS.Migration.Progress
         public int FailureCount { get; set; }
 
         /// <summary>
+        /// Gets or sets writes known not to have run, excluded from the attempted total.
+        /// </summary>
+        public int? NotAttemptedCount { get; set; }
+
+        /// <summary>Confirmed primary writes.</summary>
+        public int RecordsImported { get; set; }
+
+        /// <summary>Confirmed deferred updates.</summary>
+        public int RecordsUpdated { get; set; }
+
+        /// <summary>Primary writes awaiting verification.</summary>
+        public int? RecordsUnconfirmed { get; set; }
+
+        /// <summary>Deferred updates awaiting verification.</summary>
+        public int? DeferredUpdatesUnconfirmed { get; set; }
+
+        /// <summary>Primary writes known not to have run.</summary>
+        public int? RecordsNotAttempted { get; set; }
+
+        /// <summary>Deferred updates known not to have run.</summary>
+        public int? DeferredUpdatesNotAttempted { get; set; }
+
+        /// <summary>Confirmed associations, excluded from record totals.</summary>
+        public int? RelationshipsProcessed { get; set; }
+
+        /// <summary>Rejected associations, excluded from record totals.</summary>
+        public int? RelationshipsFailed { get; set; }
+
+        /// <summary>
         /// Gets or sets the total import duration.
         /// </summary>
         public TimeSpan Duration { get; set; }
