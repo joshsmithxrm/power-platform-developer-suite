@@ -160,6 +160,41 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         Assert.Equal(["First", "Last"], result.RootElement.GetProperty("data").GetProperty("keptAssemblies").EnumerateArray().Select(a => a.GetString()));
     }
 
+    // deploy and clean read the Custom APIs at the root of the file, and extraction never writes there.
+    [Fact]
+    public async Task Extract_Merging_KeepsTheRootCustomApis()
+    {
+        var output = Path.Combine(_scratch, "registrations.json");
+        await File.WriteAllTextAsync(output, """
+            {"version":"1.0","assemblies":[],"customApis":[{"uniqueName":"contoso_Approve","displayName":"Approve","pluginTypeName":"Other.Plugin"}]}
+            """);
+
+        var (exit, stdout, stderr) = await InvokeAsync(["--input", CompileDll(), "--output", output]);
+
+        Assert.True(exit == 0, stderr + stdout);
+        using var file = JsonDocument.Parse(await File.ReadAllTextAsync(output));
+        var api = Assert.Single(file.RootElement.GetProperty("customApis").EnumerateArray());
+        Assert.Equal(("contoso_Approve", "Approve", "Other.Plugin"), (api.GetProperty("uniqueName").GetString(),
+            api.GetProperty("displayName").GetString(), api.GetProperty("pluginTypeName").GetString()));
+    }
+
+    [Theory]
+    [InlineData("1.0", "2.0", true, true)]
+    [InlineData("1.0", "1.0", true, false)]
+    [InlineData("2.0", "2.0", true, false)]
+    [InlineData("1.0", "2.0", false, false)]
+    public async Task Extract_ChangingTheVersion_SaysWhatItMeansForTheKeptAssemblies(string from, string to, bool other, bool says)
+    {
+        var output = Path.Combine(_scratch, "registrations.json");
+        var kept = other ? """{"name":"Other","type":"Assembly","path":"o.dll","types":[]}""" : "";
+        await File.WriteAllTextAsync(output, $$"""{"version":"{{from}}","assemblies":[{{kept}}]}""");
+
+        var (exit, stdout, stderr) = await InvokeAsync(["--input", CompileDll(), "--output", output, "--registration-version", to]);
+
+        Assert.True(exit == 0, stderr + stdout);
+        Assert.Equal(says, stderr.Contains("the next deploy also resets values left out for: Other"));
+    }
+
     private static string WithoutTime(string json)
     {
         var root = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();

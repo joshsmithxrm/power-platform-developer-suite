@@ -107,7 +107,7 @@ class SingleFileExtractionTests(unittest.TestCase):
     def extract(self, source, *args, succeeds=True):
         result = subprocess.run(
             [str(self.binary), "plugins", "extract", "--input", str(source),
-             "--output-format", "json", "--quiet", *map(str, args)],
+             "--stdout", "--output-format", "json", "--quiet", *map(str, args)],
             cwd=self.case, env=self.env, capture_output=True, text=True,
             encoding="utf-8", timeout=90, check=False,
         )

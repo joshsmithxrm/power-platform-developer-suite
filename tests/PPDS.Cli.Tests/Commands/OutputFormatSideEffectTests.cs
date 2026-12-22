@@ -9,15 +9,19 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services.History;
 using PPDS.Cli.Services.PluginTraces;
+using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Dataverse.Models;
 using Xunit;
 using TraceDelete = PPDS.Cli.Commands.PluginTraces.DeleteCommand;
+using WebResourceGet = PPDS.Cli.Commands.WebResources.GetCommand;
+using WebResourceInfo = PPDS.Cli.Services.WebResources.WebResourceInfo;
 
 namespace PPDS.Cli.Tests.Commands;
 
 /// <summary>
 /// The output format changes what is printed, never what is done (#1707): the same questions are asked and the same files
-/// are written with text and with JSON output. <c>plugins extract</c> has its own tests, ExtractOutputFormatTests.
+/// are written with text and with JSON output. <c>plugins extract</c> has its own tests, in ExtractSchemaUrlTests.
 /// </summary>
 [Collection(nameof(ConsoleCaptureCollection))]
 [Trait("Category", "Unit")]
@@ -108,6 +112,36 @@ public sealed class OutputFormatSideEffectTests : IDisposable
 
         Assert.Equal(ExitCodes.Success, await DownloadAsync(package, format, path, force: true));
         Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(path));
+    }
+
+    [Theory]
+    [InlineData(OutputFormat.Text)]
+    [InlineData(OutputFormat.Json)]
+    public async Task WebResourceGet_WithOutput_WritesTheFile_AndDoesNotPrintTheContent(OutputFormat format)
+    {
+        var resource = new WebResourceInfo(Guid.NewGuid(), "new_/app.js", null, 3, false, null, null, null, null);
+        var service = new Mock<IWebResourceService>(MockBehavior.Strict);
+        service.Setup(s => s.ListAsync(It.IsAny<Guid?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<WebResourceInfo> { Items = [resource], TotalCount = 1 });
+        service.Setup(s => s.GetContentAsync(resource.Id, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebResourceContent(resource.Id, resource.Name, 3, "let written = 1;", null));
+        var path = Path.Combine(_folder.FullName, "app.js");
+
+        WebResourceGet.ConnectOverride.Value = _ => Task.FromResult(Services().AddSingleton(service.Object).BuildServiceProvider());
+        try
+        {
+            var parsed = WebResourceGet.Create().Parse([resource.Name, "--output", path, "--output-format", format.ToString()]);
+            Assert.Empty(parsed.Errors);
+            Assert.Equal(ExitCodes.Success, await parsed.InvokeAsync());
+        }
+        finally
+        {
+            WebResourceGet.ConnectOverride.Value = null;
+        }
+
+        Assert.Equal("let written = 1;", await File.ReadAllTextAsync(path));
+        Assert.DoesNotContain("let written", _out.ToString());
+        if (format == OutputFormat.Json) Assert.Contains(System.Text.Json.JsonEncodedText.Encode(path).ToString(), _out.ToString());
     }
 
     private Task<int> DeleteAsync(string command, OutputFormat format, bool force, bool redirected, string? answer = null)

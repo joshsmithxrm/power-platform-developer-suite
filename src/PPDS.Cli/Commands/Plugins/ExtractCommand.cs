@@ -175,6 +175,7 @@ public static class ExtractCommand
             // Check for existing file and merge if not forced
             PluginRegistrationConfig config;
             var excludedSecrets = 0;
+            var resetsFromNowOn = false;
             List<PluginAssemblyConfig> assemblies = [assemblyConfig];
             var existingFile = new FileInfo(outputPath);
 
@@ -194,12 +195,15 @@ public static class ExtractCommand
                 }
 
                 var version = registrationVersion ?? existingConfig?.Version ?? "1.0";
+                resetsFromNowOn = version == PluginRegistrationContract.ReconciliationVersion && existingConfig?.Version != version;
                 config = new PluginRegistrationConfig
                 {
                     Schema = PublishedSchemas.PluginRegistrationUrlFor(version),
                     Version = version,
                     GeneratedAt = DateTimeOffset.UtcNow,
                     Assemblies = assemblies,
+                    // Extraction puts an assembly's Custom APIs under the assembly, so it says nothing about these.
+                    CustomApis = existingConfig?.CustomApis,
                     ExtensionData = existingConfig?.ExtensionData
                 };
             }
@@ -222,6 +226,11 @@ public static class ExtractCommand
 
             var stepCount = assemblyConfig.Types.Sum(t => t.Steps.Count);
             if (!toStdout) File.WriteAllText(outputPath, jsonContent);
+
+            // The version belongs to the whole file, so changing it also changes what a deploy does to the others.
+            if (resetsFromNowOn && kept.Length > 0)
+                Console.Error.WriteLine("Registration version 2.0 applies to the whole file: the next deploy also resets values left out for: " +
+                    string.Join(", ", kept));
 
             if (writer is JsonOutputWriter jsonWriter)
             {

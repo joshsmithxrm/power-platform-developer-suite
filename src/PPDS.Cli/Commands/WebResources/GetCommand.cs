@@ -35,7 +35,7 @@ public static class GetCommand
 
         var outputOption = new Option<string?>("--output", "-o")
         {
-            Description = "Write content to file instead of stdout"
+            Description = "Write content to file instead of stdout. With JSON output the result then has the path, not the content"
         };
 
         var command = new Command("get", "Get web resource content")
@@ -175,6 +175,11 @@ public static class GetCommand
                     $"Dataverse returned web resource '{resource.Name}' without its content. Retry the read.");
             }
 
+            if (outputPath != null)
+            {
+                await File.WriteAllTextAsync(outputPath, content.Content, cancellationToken);
+            }
+
             if (globalOptions.IsJsonMode)
             {
                 var output = new GetOutput
@@ -182,14 +187,14 @@ public static class GetCommand
                     Id = resource.Id,
                     Name = resource.Name,
                     Type = resource.TypeName,
-                    Content = content.Content,
+                    Content = outputPath == null ? content.Content : null,
+                    Path = outputPath == null ? null : Path.GetFullPath(outputPath),
                     ModifiedOn = content.ModifiedOn
                 };
                 writer.WriteSuccess(output);
             }
             else if (outputPath != null)
             {
-                await File.WriteAllTextAsync(outputPath, content.Content, cancellationToken);
                 Console.Error.WriteLine($"Written to {outputPath} ({content.Content.Length} characters)");
             }
             else
@@ -222,7 +227,12 @@ public static class GetCommand
         public string Type { get; set; } = string.Empty;
 
         [JsonPropertyName("content")]
-        public string Content { get; set; } = string.Empty;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Content { get; set; }
+
+        [JsonPropertyName("path")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Path { get; set; }
 
         [JsonPropertyName("modifiedOn")]
         public DateTime? ModifiedOn { get; set; }
