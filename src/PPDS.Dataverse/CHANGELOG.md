@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `BulkOperationOptions.StopRequested`: a function that is asked before each batch is sent. Once it returns true, no further batch is sent, and the records left are counted in `NotAttemptedCount`. Calls that run side by side can use it to stop together (#2403).
 - `BulkOperationError.RefusedBatch`: set when Dataverse refused the whole batch of the record with one error, so the record is not necessarily the wrong one. It has the number of records, whether it is certain that none of them was written, and whether the error contains an ID of this record (#1708).
 - `CurrencyPlaces` (`PPDS.Dataverse.Metadata`): reads the organization's pricing precision and the precision of each currency, and says how many decimal places a currency column keeps for a record (#2330).
 - **Breaking:** `IDataverseClient` has a new member, `SendWebApiAsync`, which a class that implements the interface must add. It sends one request to the Dataverse Web API and returns the response body. A refused request throws what the organization service throws for the same refusal: `FaultException<OrganizationServiceFault>` with the error code and message, or `HttpRequestException` when the answer holds no Dataverse error (#2272).
