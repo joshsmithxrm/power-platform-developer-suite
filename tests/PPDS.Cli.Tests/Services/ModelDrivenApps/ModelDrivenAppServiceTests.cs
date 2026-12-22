@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk.Messages;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -58,6 +59,43 @@ public class ModelDrivenAppServiceTests
         var before = XDocument.Parse(LocalizedSitemap).Descendants("Titles").ToList();
         written.Descendants("Titles").Zip(before).Should().OnlyContain(pair => XNode.DeepEquals(pair.First, pair.Second));
         written.Descendants("SubArea").Should().Contain(s => (string?)s.Attribute("Entity") == "contact");
+    }
+
+    [Fact]
+    public async Task SetSitemap_VersionReadFaultReportsGetFailedBeforeUpdate()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var service = h.Build();
+        var fault = new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault());
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sitemap"
+                && q.ColumnSet.Columns.Single() == "versionnumber" && Equals(q.Criteria.Conditions.Single().Values.Single(), SitemapId)),
+            It.IsAny<CancellationToken>())).ThrowsAsync(fault);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => service.SetSitemapXmlAsync(AppName, SitemapWithAccount, new(null, false), null, default));
+
+        Assert.Equal(ModelDrivenAppErrorCodes.GetFailed, error.ErrorCode);
+        Assert.Same(fault, error.InnerException);
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetSitemapRefusesStaleOrMissingVersion(bool missing)
+    {
+        var h = new Harness { PublishedVersion = missing ? null : "444" };
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var service = h.Build();
+        h.Client.Setup(c => c.ExecuteAsync(It.Is<UpdateRequest>(r => r.Target.Id == SitemapId && r.Target.RowVersion == "444"
+                && r.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147088254 }));
+        var error = await Assert.ThrowsAsync<PpdsException>(() => service.SetSitemapXmlAsync(AppName, SitemapWithAccount, new("solution", true), null, default));
+        Assert.Equal(ModelDrivenAppErrorCodes.StaleDraft, error.ErrorCode);
+        Assert.Contains("Nothing was written", error.Message);
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(missing ? 0 : 1));
+        Assert.DoesNotContain(h.ExecutedRequests, r => r is AddSolutionComponentRequest or PublishXmlRequest);
     }
 
     [Fact]
@@ -311,6 +349,9 @@ public class ModelDrivenAppServiceTests
         /// <summary>The XML written by the last UpdateAsync on the sitemap record, if any.</summary>
         public string? WrittenSitemapXml { get; private set; }
 
+        /// <summary>False when the component query cannot see the app, as for an app that was never published.</summary>
+        public bool TableComponentVisible { get; init; } = true;
+
         /// <summary>The sitemapxml passed to CreateAsync when a new sitemap was created, if any.</summary>
         public string? CreatedSitemapXml { get; private set; }
 
@@ -320,8 +361,12 @@ public class ModelDrivenAppServiceTests
         /// <summary>All organization requests passed to ExecuteAsync (for Add/RemoveAppComponents assertions).</summary>
         public List<OrganizationRequest> ExecutedRequests { get; } = new();
 
+        public string? PublishedVersion { get; set; } = "444";
+
         public ModelDrivenAppService Build()
         {
+            Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sitemap" && q.ColumnSet.Columns.Single() == "versionnumber"),
+                It.IsAny<CancellationToken>())).ReturnsAsync(() => new EntityCollection([new Entity("sitemap", SitemapId) { RowVersion = PublishedVersion }]));
             // Resolve the env type lazily so a test can set EnvType before Build() (or anytime before the call).
             EnvConfig.Setup(e => e.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => new EnvironmentConfig { Url = TestEnvUrl, Type = EnvType });
@@ -384,6 +429,13 @@ public class ModelDrivenAppServiceTests
                         && c.Values.Count == 1
                         && Convert.ToInt32(c.Values[0]) == 62);
 
+                    if (TableComponentVisible
+                        && qe.Criteria.Conditions.Any(c => c.AttributeName == "componenttype" && Equals(c.Values.Single(), 1))
+                        && qe.Criteria.Conditions.Any(c => c.AttributeName == "objectid" && Equals(c.Values.Single(), AccountMetadataId))
+                        && qe.LinkEntities.Any(l => l.LinkToEntityName == "appmodule" &&
+                            l.LinkCriteria.Conditions.Any(c => c.AttributeName == "appmoduleid" && Equals(c.Values.Single(), AppModuleId))))
+                        return new EntityCollection([new Entity("appmodulecomponent") { ["objectid"] = AccountMetadataId }]);
+
                     if (isSitemapLookup)
                     {
                         return new EntityCollection(new List<Entity>
@@ -435,8 +487,9 @@ public class ModelDrivenAppServiceTests
                                 {
                                     new("sitemap")
                                     {
+                                        RowVersion = "418",
                                         ["sitemapid"] = SitemapId,
-                                        ["sitemapxml"] = sitemapXml
+                                        ["sitemapxml"] = WrittenSitemapXml ?? sitemapXml
                                     }
                                 })
                             }
@@ -447,15 +500,16 @@ public class ModelDrivenAppServiceTests
                 });
 
             // PatchSitemapAsync → capture the written XML.
-            Client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-                .Callback<Entity, CancellationToken>((e, _) =>
+            Client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<OrganizationRequest, CancellationToken>((request, _) =>
                 {
+                    var e = ((UpdateRequest)request).Target;
                     if (e.LogicalName == "sitemap" && e.Contains("sitemapxml"))
                     {
                         WrittenSitemapXml = (string)e["sitemapxml"];
                     }
                 })
-                .Returns(Task.CompletedTask);
+                .ReturnsAsync(new UpdateResponse());
         }
 
         /// <summary>
@@ -590,6 +644,7 @@ public class ModelDrivenAppServiceTests
                                     {
                                         new("sitemap")
                                         {
+                                            RowVersion = "418",
                                             ["sitemapid"] = SitemapId,
                                             ["sitemapxml"] = sitemapXml
                                         }
@@ -603,13 +658,14 @@ public class ModelDrivenAppServiceTests
                 });
 
             // PatchSitemapAsync → capture the written XML.
-            Client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-                .Callback<Entity, CancellationToken>((e, _) =>
+            Client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<OrganizationRequest, CancellationToken>((request, _) =>
                 {
+                    var e = ((UpdateRequest)request).Target;
                     if (e.LogicalName == "sitemap" && e.Contains("sitemapxml"))
                         WrittenSitemapXml = (string)e["sitemapxml"];
                 })
-                .Returns(Task.CompletedTask);
+                .ReturnsAsync(new UpdateResponse());
         }
     }
 
@@ -886,6 +942,55 @@ public class ModelDrivenAppServiceTests
         entityRefRemoved.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task RemoveTable_RefusedSitemapSaveDoesNotRemoveComponents()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        h.Client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147088254 }));
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => h.Build().RemoveTableAsync(AppName, "account", new(null, false), null, default));
+
+        Assert.Equal(ModelDrivenAppErrorCodes.StaleDraft, error.ErrorCode);
+        Assert.DoesNotContain(h.ExecutedRequests, r => r.RequestName == "RemoveAppComponents");
+    }
+
+    [Fact]
+    public async Task RemoveTable_RetryAfterComponentFailureFinishesWithoutAnotherSitemapWrite()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var service = h.Build();
+        var attempts = 0;
+        h.Client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r.RequestName == "RemoveAppComponents"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((OrganizationRequest r, CancellationToken _) =>
+            {
+                Assert.Equal(AppModuleId, r["AppId"]);
+                var table = Assert.Single((EntityReferenceCollection)r["Components"]);
+                Assert.Equal(AccountMetadataId, table.Id);
+                Assert.Equal("account", table.LogicalName);
+                if (++attempts == 1) throw new InvalidOperationException("Component removal failed.");
+                return new OrganizationResponse();
+            });
+        var options = new ModifyOptions("solution", true);
+        var error = await Assert.ThrowsAsync<PpdsException>(() => service.RemoveTableAsync(AppName, "account", options, null, default));
+
+        Assert.Equal(ModelDrivenAppErrorCodes.UpdateFailed, error.ErrorCode);
+        Assert.Contains("no longer in the sitemap", error.Message);
+        Assert.Contains("components may still be in app", error.Message);
+        Assert.Contains("Run the command again", error.Message);
+        Assert.DoesNotContain(XDocument.Parse(h.WrittenSitemapXml!).Descendants("SubArea"), s => (string?)s.Attribute("Entity") == "account");
+        Assert.DoesNotContain(h.ExecutedRequests, r => r is AddSolutionComponentRequest or PublishXmlRequest);
+
+        await service.RemoveTableAsync(AppName, "account", options, null, default);
+
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(2, attempts);
+        Assert.Contains(h.ExecutedRequests, r => r is AddSolutionComponentRequest);
+        Assert.Contains(h.ExecutedRequests, r => r is PublishXmlRequest);
+    }
+
     // ── remove-table: entity not in app throws EntityNotInApp ──────────────────
 
     [Fact]
@@ -905,6 +1010,19 @@ public class ModelDrivenAppServiceTests
 
         var ex = await act.Should().ThrowAsync<PpdsException>();
         ex.Which.ErrorCode.Should().Be(ModelDrivenAppErrorCodes.EntityNotInApp);
+        Assert.DoesNotContain(h.ExecutedRequests, r => r is UpdateRequest);
+    }
+
+    [Fact]
+    public async Task RemoveTable_AppNeverPublished_StillRemovesTheTableComponent()
+    {
+        var h = new Harness { TableComponentVisible = false };
+        h.Setup(SitemapWithAccount, DefaultEntities);
+
+        await h.Build().RemoveTableAsync(AppName, "account", new(null, false), null, default);
+
+        var removed = Assert.Single(h.ExecutedRequests, r => r.RequestName == "RemoveAppComponents");
+        Assert.Equal(AccountMetadataId, Assert.Single((EntityReferenceCollection)removed["Components"]).Id);
     }
 
     // ── set-forms/views/charts: --all XOR named component validation (fix e) ───
@@ -990,7 +1108,7 @@ public class ModelDrivenAppServiceTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(new List<Entity>
             {
-                new("savedquery") { ["savedqueryid"] = viewId, ["name"] = viewName }
+                new("savedquery") { RowVersion = "418", ["savedqueryid"] = viewId, ["name"] = viewName }
             }));
 
         var service = h.Build();
@@ -1348,7 +1466,7 @@ public class ModelDrivenAppServiceTests
                         {
                             ["EntityCollection"] = new EntityCollection(new List<Entity>
                             {
-                                new("sitemap") { ["sitemapid"] = SitemapId, ["sitemapxml"] = sitemapXml }
+                                new("sitemap") { RowVersion = "418", ["sitemapid"] = SitemapId, ["sitemapxml"] = sitemapXml }
                             })
                         }
                     };
@@ -1464,6 +1582,7 @@ public class ModelDrivenAppServiceTests
         objectId!.LogicalName.Should().Be("bot");
         objectId.Id.Should().Be(CopilotBotId);
 
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         result.AppElementId.Should().Be(newId);
@@ -1509,7 +1628,7 @@ public class ModelDrivenAppServiceTests
                         {
                             ["EntityCollection"] = new EntityCollection(new List<Entity>
                             {
-                                new("sitemap") { ["sitemapid"] = SitemapId, ["sitemapxml"] = SitemapWithAccount }
+                                new("sitemap") { RowVersion = "418", ["sitemapid"] = SitemapId, ["sitemapxml"] = SitemapWithAccount }
                             })
                         }
                     };
@@ -1552,6 +1671,7 @@ public class ModelDrivenAppServiceTests
         result.BotId.Should().Be(CopilotBotId);
         result.UniqueName.Should().Be(ExpectedCopilotUniqueName);
         h.Client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -1814,7 +1934,7 @@ public class ModelDrivenAppServiceTests
                         {
                             ["EntityCollection"] = new EntityCollection(new List<Entity>
                             {
-                                new("sitemap") { ["sitemapid"] = SitemapId, ["sitemapxml"] = SitemapWithAccount }
+                                new("sitemap") { RowVersion = "418", ["sitemapid"] = SitemapId, ["sitemapxml"] = SitemapWithAccount }
                             })
                         }
                     };
@@ -2095,6 +2215,7 @@ public class ModelDrivenAppServiceTests
         // The diagnostic is read-only: no create/update/delete, and the only Execute is the
         // read-only RetrieveUnpublishedMultiple used to resolve the app — never a mutating message.
         h.Client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.ExecuteAsync(

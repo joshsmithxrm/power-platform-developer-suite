@@ -386,7 +386,7 @@ export type ConnectionReferencesPanelHostToWebview =
     | { command: 'connectionReferencesLoaded'; references: ConnectionReferenceViewDto[]; totalCount: number; filtersApplied: string[] }
     | { command: 'connectionReferenceDetailLoaded'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'analyzeResult'; result: ConnectionReferencesAnalyzeViewDto }
-    | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[] }
+    | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[]; selectedSolutionId: string | null }
     | { command: 'deploymentSettingsSynced'; filePath: string; envVars: DeploymentSettingsSyncStatsDto; connectionRefs: DeploymentSettingsSyncStatsDto }
     | { command: 'connectionsLoaded'; logicalName: string; connections: ConnectionPickerOptionDto[] }
     | { command: 'connectionBound'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
@@ -447,7 +447,7 @@ export type EnvironmentVariablesPanelHostToWebview =
     | { command: 'environmentVariableDetailLoaded'; detail: EnvironmentVariableDetailViewDto }
     | { command: 'editVariableDialog'; schemaName: string; displayName: string | null; type: string; currentValue: string | null }
     | { command: 'variableSaved'; schemaName: string; success: boolean }
-    | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[] }
+    | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[]; selectedSolutionId: string | null }
     | { command: 'deploymentSettingsExported'; filePath: string }
     | { command: 'deploymentSettingsSynced'; filePath: string; envVars: DeploymentSettingsSyncStatsDto; connectionRefs: DeploymentSettingsSyncStatsDto }
     | { command: 'error'; message: string }

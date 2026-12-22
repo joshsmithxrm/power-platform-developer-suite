@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using PPDS.Cli.Services.Solutions;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
@@ -86,20 +87,17 @@ public class FlowService : IFlowService
         // Filter by solution if specified
         if (!string.IsNullOrEmpty(solutionName))
         {
+            Guid solutionId;
+            await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
+                solutionId = await SolutionReference.RequireIdAsync(client, solutionName, cancellationToken);
             var solutionLink = query.AddLink(
                 SolutionComponent.EntityLogicalName,
                 Workflow.Fields.WorkflowId,
                 SolutionComponent.Fields.ObjectId);
             solutionLink.EntityAlias = "sc";
             solutionLink.LinkCriteria.AddCondition(SolutionComponent.Fields.ComponentType, ConditionOperator.Equal, 29);
-
-            var solutionLink2 = solutionLink.AddLink(
-                Solution.EntityLogicalName,
-                SolutionComponent.Fields.SolutionId,
-                Solution.Fields.SolutionId);
-            solutionLink2.EntityAlias = "sol";
-            solutionLink2.LinkCriteria.AddCondition(
-                Solution.Fields.UniqueName, ConditionOperator.Equal, solutionName);
+            solutionLink.LinkCriteria.AddCondition(
+                SolutionComponent.Fields.SolutionId, ConditionOperator.Equal, solutionId);
         }
 
         _logger.LogDebug("Querying cloud flows");
