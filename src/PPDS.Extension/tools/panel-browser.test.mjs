@@ -1,0 +1,45 @@
+import { existsSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+
+import { expect, it } from 'vitest';
+
+import { createVsCode, FILES_ORIGIN } from './panel-browser-vscode.mjs';
+import { EXTENSION, loadPanel, openPanel, showPanel } from './panel-browser.mjs';
+
+const panels = readdirSync(path.join(EXTENSION, 'src', 'panels'))
+    .filter(f => f.endsWith('Panel.ts')).map(f => path.basename(f, '.ts'));
+
+it('finds the panels', () => expect(panels).toContain('SolutionsPanel'));
+
+it.each(panels)('opens %s without VS Code', async name => {
+    const { api, state } = createVsCode(EXTENSION);
+    const { Panel } = await loadPanel(name, api);
+    const daemon = { onDidReconnect: () => ({ dispose() {} }) };
+
+    const host = showPanel(name, Panel, daemon, 'https://example.crm.dynamics.com', 'Example');
+
+    expect(state.panels).toHaveLength(1);
+    expect(host.environmentUrl).toBe('https://example.crm.dynamics.com');
+    const { html } = state.panels[0].webview;
+    expect(html).toContain('id="env-picker-name"');
+    expect(html).toContain('id="status-text"');
+    expect(html).toContain(`src="${FILES_ORIGIN}/dist/`);
+    state.panels[0].dispose();
+});
+
+it('records each question and gives it the scripted answer', async () => {
+    const { api, state } = createVsCode(EXTENSION);
+    expect(await api.window.showWarningMessage('Delete?', { modal: true, detail: 'Gone.' }, 'Delete')).toBeUndefined();
+    state.answer = dialog => dialog.items[0];
+    expect(await api.window.showWarningMessage('Delete?', { modal: true }, 'Delete')).toBe('Delete');
+    expect(state.dialogs).toEqual([
+        { kind: 'warning', message: 'Delete?', detail: 'Gone.', modal: true, items: ['Delete'], answer: undefined },
+        { kind: 'warning', message: 'Delete?', detail: undefined, modal: true, items: ['Delete'], answer: 'Delete' },
+    ]);
+});
+
+it('refuses an unknown panel and a missing target before starting anything', async () => {
+    await expect(openPanel({ panel: 'NoSuchPanel', profile: 'p', environmentUrl: 'https://e' })).rejects.toThrow('There is no panel');
+    await expect(openPanel({ panel: 'SolutionsPanel', profile: 'p' })).rejects.toThrow('Name the profile');
+    expect(existsSync(path.join(EXTENSION, 'src', 'panels', 'NoSuchPanel.ts'))).toBe(false);
+});
