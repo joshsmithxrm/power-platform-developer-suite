@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.Plugins;
 using System.Text.Json;
 using Moq;
 using PPDS.Cli.Commands;
@@ -28,7 +29,7 @@ public class PluginReleaseRegressionTests
     public async Task Deploy_DoubleFault_PreservesStepAndCleanupErrorsInJson()
     {
         var file = Path.Combine(Path.GetTempPath(), $"deploy-double-fault-{Guid.NewGuid():N}.dll");
-        await File.WriteAllBytesAsync(file, [0x4d, 0x5a]);
+        await File.WriteAllBytesAsync(file, PluginPackageTestFixture.CreateAssembly("Example"));
         try
         {
             var typeId = Guid.NewGuid();

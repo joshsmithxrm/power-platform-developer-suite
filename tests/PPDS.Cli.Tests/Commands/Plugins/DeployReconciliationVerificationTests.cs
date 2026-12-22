@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.Plugins;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -435,7 +436,7 @@ public sealed class DeployReconciliationVerificationTests
             Directory.CreateDirectory(_directory);
             // Existing DeployPreviewTests uses this local artifact seam: bytes are buffered,
             // passed to the mock, and never loaded or uploaded by these tests.
-            File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), [0x4d, 0x5a]);
+            File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), PluginPackageTestFixture.CreateAssembly("LocalFixture"));
             File.WriteAllText(Path.Combine(_directory, "registrations.json"), $$"""
                 {"version":"{{version}}","assemblies":[{"name":"LocalFixture","type":"Assembly","path":"fixture.dll",
                   "types":[{"typeName":"Contoso.Handler","steps":[{"name":"Update account","message":"Update",
@@ -469,7 +470,7 @@ public sealed class DeployReconciliationVerificationTests
             Service.Setup(s => s.ResolveRunAsUserAsync(null, CancellationToken.None)).ReturnsAsync(callingUserId);
             Service.Setup(s => s.ValidateStepFieldCapabilitiesAsync(It.IsAny<PluginStepConfig>(),
                     It.IsAny<Guid?>(), CancellationToken.None, null)).Returns(Task.CompletedTask);
-            Service.Setup(s => s.UpsertAssemblyAsync("LocalFixture", It.Is<byte[]>(b => b.SequenceEqual(new byte[] { 0x4d, 0x5a })), null, CancellationToken.None))
+            Service.Setup(s => s.UpsertAssemblyAsync("LocalFixture", It.Is<byte[]>(b => b.SequenceEqual(PluginPackageTestFixture.CreateAssembly("LocalFixture"))), null, CancellationToken.None))
                 .Callback(() => Events.Add("write-assembly")).ReturnsAsync(_assemblyId);
             Service.Setup(s => s.UpsertPluginTypeAsync(_assemblyId, "Contoso.Handler", null, CancellationToken.None))
                 .Callback(() => Events.Add("write-type")).ReturnsAsync(_typeId);

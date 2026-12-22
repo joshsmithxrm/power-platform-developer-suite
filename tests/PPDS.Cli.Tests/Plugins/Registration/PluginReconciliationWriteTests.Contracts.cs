@@ -231,7 +231,7 @@ public partial class PluginReconciliationWriteTests
     public async Task DeployUserPreflight_FailureBeforeArtifactUpload_ForPreviewAndReal(bool dryRun)
     {
         var path = Path.Combine(Path.GetTempPath(), "ppds-user-preflight-" + Guid.NewGuid().ToString("N") + ".dll");
-        await File.WriteAllBytesAsync(path, [1, 2, 3]);
+        await File.WriteAllBytesAsync(path, PluginPackageTestFixture.CreateAssembly("Research"));
         try
         {
             var step = Step(); step.RunAsUser = "missing@example.invalid";
