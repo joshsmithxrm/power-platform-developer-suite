@@ -18,7 +18,7 @@ CHECKOUT_JOBS = (
     ("full-verification.yml", "python"),
     ("docs-release.yml", "release"),
     ("docs-smoke.yml", "smoke"),
-    ("extension-publish.yml", "publish"),
+    ("extension-publish.yml", "package"),
     ("publish-nuget.yml", "build-package"),
     ("reference-cache-trust.yml", "native"),
     ("release-cli.yml", "build"),

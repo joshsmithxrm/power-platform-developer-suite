@@ -398,14 +398,21 @@ class TestPublisherOrdering:
     def test_marketplace_publishes_only_validated_archive(self):
         workflow = self.workflow("extension-publish.yml")
         assert "marketplace-vacant" in json.dumps(workflow["jobs"]["preflight"])
-        steps = workflow["jobs"]["publish"]["steps"]
-        gate = next(i for i,s in enumerate(steps) if "verify_release_inputs.py vsix" in s.get("run",""))
-        for i, step in enumerate(steps):
-            if "vsce publish" in step.get("run",""):
-                assert i > gate
-                assert "--packagePath ppds-"+chr(36)+"{{ matrix.target }}.vsix" in step["run"]
-                assert "--target" not in step["run"]
-        assert any("marketplace-vacant" in s.get("run","") and "--target" in s["run"] for s in steps)
+        package = workflow["jobs"]["package"]["steps"]
+        gate = next(i for i,s in enumerate(package) if "verify_release_inputs.py vsix" in s.get("run",""))
+        saved = next(i for i,s in enumerate(package) if str(s.get("uses","")).startswith("actions/upload-artifact@"))
+        assert gate < saved
+        assert "vsce publish" not in json.dumps(package)
+        publish = workflow["jobs"]["publish"]
+        assert publish["needs"] == "package"
+        steps = publish["steps"]
+        fetched = next(i for i,s in enumerate(steps) if str(s.get("uses","")).startswith("actions/download-artifact@"))
+        assert steps[fetched]["with"]["name"] == package[saved]["with"]["name"]
+        vacant = next(i for i,s in enumerate(steps) if "marketplace-vacant" in s.get("run","") and "--target" in s["run"])
+        uploads = [i for i,s in enumerate(steps) if "vsce publish" in s.get("run","")]
+        assert len(uploads) == 1 and fetched < vacant < uploads[0]
+        assert "--packagePath ppds-"+chr(36)+"{{ matrix.target }}.vsix" in steps[uploads[0]]["run"]
+        assert "--target" not in steps[uploads[0]]["run"]
 
     def test_cli_guards_and_curated_notes_precede_mutations(self):
         workflow = self.workflow("release-cli.yml")

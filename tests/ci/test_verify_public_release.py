@@ -474,9 +474,11 @@ def test_marketplace_verification_waits_for_full_publish_matrix() -> None:
     assert workflow["permissions"] == {"contents": "read"}
     publish = workflow["jobs"]["publish"]
     matrix_targets = {
-        item["target"] for item in publish["strategy"]["matrix"]["include"]
+        item["target"] for item in workflow["jobs"]["package"]["strategy"]["matrix"]["include"]
     }
     assert matrix_targets == set(verifier.MARKETPLACE_TARGETS)
+    assert set(publish["strategy"]["matrix"]["target"]) == matrix_targets
+    assert publish["needs"] == "package"
 
     verification = workflow["jobs"]["verify-public-artifacts"]
     assert_isolated_verifier_job(

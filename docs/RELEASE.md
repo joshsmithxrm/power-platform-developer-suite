@@ -110,9 +110,9 @@ discrepancy and actual login/upload remain unverified; an Active policy with
 matching subjects alone is not proof it can publish these packages. Keep the
 exact seven IDs; do not broaden them.
 
-The workflow currently has no GitHub environment. Keep the matching policy's
-environment blank unless a separately reviewed coordinated environment change
-is approved. Only the upload-only `publish` job requests `id-token: write`; public
+The publishing job uses the GitHub environment `release`, which accepts release tags only. nuget.org checks
+the repository, the workflow file name and, when the policy names one, the environment. It does not check the branch, so
+the policy must name `release`. Only the upload-only `publish` job requests `id-token: write`; public
 verification remains read-only. The permission is available to every step in
 that job, so it remains upload-only: no restore/build/pack or signing runs there.
 The artifact-integrity handoff checks the producer and its output before login.
@@ -134,10 +134,10 @@ and [official login action](https://github.com/NuGet/login).
 
 | Surface | Signing or publishing credential | Workflow |
 |---|---|---|
-| NuGet packages and symbols | Temporary API key from NuGet trusted publishing (OIDC via `NuGet/login`, [above](#nuget-trusted-publishing)). The current workflow reads no stored NuGet key; tags cut before this workflow still carry the historical publisher that used the `NUGET_API_KEY` secret, so a rerun of such a tag uses that secret | `.github/workflows/publish-nuget.yml` |
+| NuGet packages and symbols | Temporary API key from NuGet trusted publishing (OIDC via `NuGet/login`, [above](#nuget-trusted-publishing)). The current workflow reads no stored NuGet key; tags cut before this workflow still carry the historical publisher that used the `NUGET_API_KEY` secret, so a rerun of such a tag fails once that secret is deleted; release a new version instead | `.github/workflows/publish-nuget.yml` |
 | PPDS.Plugins assembly strong name | `PLUGINS_SNK_BASE64` secret, read only by the isolated `sign-plugins` job's signing step on `Plugins-v*` tags, and blocked until the signing policy is activated ([Isolated Plugins signing preparation](#isolated-plugins-signing-preparation)) | `.github/workflows/publish-nuget.yml` |
 | Other .NET assemblies | Not strong-name signed | n/a |
-| VS Code Extension | `ADO_MARKETPLACE_PAT` secret, passed to `vsce` as `VSCE_PAT` | `.github/workflows/extension-publish.yml` |
+| VS Code Extension | Short-lived credential from [Marketplace trusted publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) (`vsce publish --oidc`). The Marketplace policy names this repository, `extension-publish.yml` and the `release` environment. No token is stored. Tags cut before this workflow use the `ADO_MARKETPLACE_PAT` secret, so a rerun of such a tag fails once it is deleted; release a new version instead | `.github/workflows/extension-publish.yml` |
 | CLI GitHub release and binaries | The workflow's `GITHUB_TOKEN` | `.github/workflows/release-cli.yml` |
 | Windows code signing of CLI `.exe` files | **Not implemented.** `release-cli.yml` ships unsigned executables, so users may see SmartScreen warnings. There is no `signtool` step and no signing-certificate secret; adding Authenticode signing is a follow-up. | n/a |
 | macOS notarization | Not implemented. If added, it would run as a post-sign step in `release-cli.yml`, which builds the macOS binaries. | n/a |

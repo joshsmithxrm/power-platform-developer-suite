@@ -873,8 +873,10 @@ maintainer fixes the credential where it lives:
   the workflow's identity
   ([NuGet trusted publishing](../RELEASE.md#nuget-trusted-publishing)).
 - **NuGet, tag on an older commit:** a rerun executes that tag's historical
-  publisher, which reads the `NUGET_API_KEY` repository secret.
-- **Extension:** the `ADO_MARKETPLACE_PAT` repository secret.
+  publisher, which reads the `NUGET_API_KEY` repository secret. It fails once that secret is
+  deleted; release a new version instead.
+- **Extension:** there is no stored token. A failure points at the trusted publishing policy on the publisher's Marketplace page.
+  A rerun of an older tag reads the `ADO_MARKETPLACE_PAT` repository secret and fails once that is deleted.
 - **Plugins signing:** the `PLUGINS_SNK_BASE64` repository secret, once the
   signing policy is active.
 

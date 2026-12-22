@@ -44,7 +44,7 @@ def test_oidc_is_publishing_job_only(workflow):
         if name != 'publish':
             expected = {'contents': 'read', 'actions': 'read'} if name in {'require-full-verification', 'sign-plugins', 'verify-signed-plugins'} else {'contents': 'read'}
             assert job.get('permissions', workflow['permissions']) == expected
-    assert 'environment' not in publishing(workflow)
+    assert publishing(workflow)['environment'] == 'release'
 
 
 def test_pinned_login_uses_explicit_creator_configuration(workflow):
