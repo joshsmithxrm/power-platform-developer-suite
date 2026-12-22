@@ -654,7 +654,7 @@ Manage Power Platform solutions.
 | `ppds solutions list` | List solutions (supports `--include-managed`, `--filter`) |
 | `ppds solutions get <name>` | Get solution details by unique name |
 | `ppds solutions export <name>` | Export solution as ZIP file (supports `--managed`) |
-| `ppds solutions import <file>` | Import solution ZIP file (supports `--overwrite`, `--publish-workflows`) |
+| `ppds solutions import <file>` | Import solution ZIP file. A managed solution keeps unmanaged customizations in the target unless you add `--overwrite`; an unmanaged solution always replaces them. `--publish-workflows` asks for classic workflows to be activated; cloud flows do not depend on it |
 | `ppds solutions components <name>` | List solution components (supports `--type`) |
 | `ppds solutions publish` | Publish all customizations |
 | `ppds solutions url <name>` | Get Maker portal URL for a solution |

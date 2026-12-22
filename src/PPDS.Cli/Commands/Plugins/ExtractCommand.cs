@@ -37,6 +37,11 @@ public static class ExtractCommand
             Description = "Overwrite existing file without merging"
         };
 
+        var stdoutOption = new Option<bool>("--stdout")
+        {
+            Description = "Print the configuration instead of writing the file. It is what would be written, so it is merged with an existing file unless --force is given"
+        };
+
         var registrationVersionOption = new Option<string?>("--registration-version")
         {
             Description = "Registration contract: 1.0 (legacy: deploy preserves omitted optional properties) or 2.0 " +
@@ -64,6 +69,7 @@ public static class ExtractCommand
             outputOption,
             solutionOption,
             forceOption,
+            stdoutOption,
             referenceDirOption,
             registrationVersionOption
         };
@@ -83,7 +89,7 @@ public static class ExtractCommand
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
             return await ExecuteWithVersionAsync(input, output, solution, force, referenceDirs, globalOptions, cancellationToken,
-                parseResult.GetValue(registrationVersionOption));
+                parseResult.GetValue(registrationVersionOption), parseResult.GetValue(stdoutOption));
         });
 
         return command;
@@ -102,7 +108,7 @@ public static class ExtractCommand
     private static Task<int> ExecuteWithVersionAsync(
         FileInfo input, FileInfo? output, string? solution, bool force,
         IReadOnlyList<string>? referenceDirs, GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken, string? registrationVersion)
+        CancellationToken cancellationToken, string? registrationVersion, bool toStdout = false)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
@@ -137,7 +143,7 @@ public static class ExtractCommand
                 return Task.FromResult(ExitCodes.InvalidArguments);
             }
 
-            // Every path (first extract, --force, JSON output, merge) applies the image-name rule deploy and
+            // Every path (first extract, --force, --stdout, merge) applies the image-name rule deploy and
             // diff apply, before anything is written, so extract never produces a file they refuse (#1753).
             PluginImageNames.EnsureUniqueConfigured(assemblyConfig, extracted: true);
 
@@ -169,9 +175,11 @@ public static class ExtractCommand
             // Check for existing file and merge if not forced
             PluginRegistrationConfig config;
             var excludedSecrets = 0;
+            var resetsFromNowOn = false;
+            List<PluginAssemblyConfig> assemblies = [assemblyConfig];
             var existingFile = new FileInfo(outputPath);
 
-            if (existingFile.Exists && !force && !globalOptions.IsJsonMode)
+            if (existingFile.Exists && !force)
             {
                 Console.Error.WriteLine("Merging with existing configuration...");
 
@@ -183,15 +191,19 @@ public static class ExtractCommand
                 {
                     // Merge: preserve deployment settings from existing, update code-derived values from fresh
                     PluginExtractionMergeService.MergeAssemblyConfig(assemblyConfig, existingConfig, registrationVersion);
+                    assemblies = PluginExtractionMergeService.WithOtherAssemblies(assemblyConfig, existingConfig);
                 }
 
                 var version = registrationVersion ?? existingConfig?.Version ?? "1.0";
+                resetsFromNowOn = version == PluginRegistrationContract.ReconciliationVersion && existingConfig?.Version != version;
                 config = new PluginRegistrationConfig
                 {
                     Schema = PublishedSchemas.PluginRegistrationUrlFor(version),
                     Version = version,
                     GeneratedAt = DateTimeOffset.UtcNow,
-                    Assemblies = [assemblyConfig],
+                    Assemblies = assemblies,
+                    // Extraction puts an assembly's Custom APIs under the assembly, so it says nothing about these.
+                    CustomApis = existingConfig?.CustomApis,
                     ExtensionData = existingConfig?.ExtensionData
                 };
             }
@@ -207,25 +219,45 @@ public static class ExtractCommand
                 };
             }
 
-            excludedSecrets += PluginRegistrationJson.CountExcludedSecrets(config);
+            // Those of the other assemblies were counted with the existing file.
+            excludedSecrets += PluginRegistrationJson.CountExcludedSecrets(new PluginRegistrationConfig { Assemblies = [assemblyConfig] });
+            var kept = assemblies.Where(a => a != assemblyConfig).Select(a => a.Name).ToArray();
             var jsonContent = PluginRegistrationJson.SerializeForOutput(config);
 
-            if (globalOptions.IsJsonMode)
+            var stepCount = assemblyConfig.Types.Sum(t => t.Steps.Count);
+            if (!toStdout) File.WriteAllText(outputPath, jsonContent);
+
+            // The version belongs to the whole file, so changing it also changes what a deploy does to the others.
+            if (resetsFromNowOn && kept.Length > 0)
+                Console.Error.WriteLine("Registration version 2.0 applies to the whole file: the next deploy also resets values left out for: " +
+                    string.Join(", ", kept));
+
+            // Both are kept, because they can differ. Extraction writes its own entry again, so the other one has to go.
+            foreach (var repeated in CustomApiDeploymentPlanner.FindRepeated(config))
             {
-                // Output to stdout for tool integration
-                if (writer is JsonOutputWriter jsonWriter)
+                var others = repeated.Assemblies.Where(a => a != assemblyConfig.Name).Distinct().ToArray();
+                if (others.Length == 0 || others.Length == repeated.Assemblies.Count) continue;
+                Console.Error.WriteLine($"{repeated.Describe()} plugins deploy refuses that. Delete " +
+                    $"{string.Join(" and ", others.Select(a => $"the one {CustomApiDeploymentPlanner.RepeatedCustomApi.Place(a)}"))}; " +
+                    $"extract writes the one under {assemblyConfig.Name} again.");
+            }
+
+            if (writer is JsonOutputWriter jsonWriter)
+            {
+                if (toStdout)
                     jsonWriter.WriteSuccess(PluginRegistrationJson.ToOutputElement(config), new { excludedSecrets });
                 else
-                    writer.WriteSuccess(PluginRegistrationJson.ToOutputElement(config));
+                    jsonWriter.WriteSuccess(new { path = outputPath, version = config.Version, assembly = assemblyConfig.Name,
+                        typeCount = assemblyConfig.Types.Count, stepCount, keptAssemblies = kept }, new { excludedSecrets });
             }
             else
             {
+                if (toStdout) Console.Out.WriteLine(jsonContent);
                 if (excludedSecrets > 0) Console.Error.WriteLine($"{excludedSecrets} secure configuration value(s) excluded from output.");
-                // Write to file
-                File.WriteAllText(outputPath, jsonContent);
                 Console.Error.WriteLine();
-                Console.Error.WriteLine($"Found {assemblyConfig.Types.Count} plugin type(s) with {assemblyConfig.Types.Sum(t => t.Steps.Count)} step(s)");
-                Console.Error.WriteLine($"Output: {outputPath}");
+                Console.Error.WriteLine($"Found {assemblyConfig.Types.Count} plugin type(s) with {stepCount} step(s)");
+                if (kept.Length > 0) Console.Error.WriteLine($"Also in the file, not extracted: {string.Join(", ", kept)}");
+                if (!toStdout) Console.Error.WriteLine($"Output: {outputPath}");
             }
 
             return Task.FromResult(ExitCodes.Success);

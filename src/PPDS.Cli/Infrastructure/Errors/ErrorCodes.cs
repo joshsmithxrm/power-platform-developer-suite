@@ -120,6 +120,9 @@ public static class ErrorCodes
         /// <summary>The saved token cache could not be read.</summary>
         public const string TokenCacheUnavailable = "Auth.TokenCacheUnavailable";
 
+        /// <summary>The user signed in with another account than the profile's.</summary>
+        public const string WrongAccount = "Auth.WrongAccount";
+
         /// <summary>User lacks required permissions.</summary>
         public const string InsufficientPermissions = "Auth.InsufficientPermissions";
 
@@ -288,6 +291,12 @@ public static class ErrorCodes
         /// The records a <c>--filter</c> matches changed between the preview and the write, so nothing was written.
         /// </summary>
         public const string SelectionChanged = "Operation.SelectionChanged";
+
+        /// <summary>
+        /// The command asks before it goes on, and standard input is redirected, so nobody can answer. Nothing was
+        /// changed. Exit code 11.
+        /// </summary>
+        public const string ConfirmationRequired = "Operation.ConfirmationRequired";
     }
 
     /// <summary>

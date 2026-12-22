@@ -9,7 +9,7 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 
 /// <summary>
 /// #1753: <c>plugins extract</c> rejects image names that are equal ignoring case on one step on every
-/// path (first extract, <c>--force</c>, JSON output, merge), with the message deploy and diff give, so it
+/// path (first extract, <c>--force</c>, JSON output, <c>--stdout</c>, merge), with the message deploy and diff give, so it
 /// never writes a registration file those commands refuse. Runs the real command against plugin
 /// assemblies compiled at test time; no Dataverse connection is involved.
 /// </summary>
@@ -104,6 +104,7 @@ public sealed class ExtractImageNameUniquenessTests : IDisposable
     [InlineData("force")]
     [InlineData("merge")]
     [InlineData("json")]
+    [InlineData("stdout")]
     public async Task DistinctImageNames_StillExtract(string path)
     {
         var dll = CompileDll(DistinctImages);
@@ -113,13 +114,14 @@ public sealed class ExtractImageNameUniquenessTests : IDisposable
         {
             "force" => ["--input", dll, "--output", output, "--force"],
             "json" => ["--input", dll, "--output", output, "--output-format", "json"],
+            "stdout" => ["--input", dll, "--output", output, "--stdout"],
             _ => ["--input", dll, "--output", output]
         };
 
         var (exit, stdout, stderr) = await InvokeAsync(args);
 
         Assert.True(exit == 0, stderr + stdout);
-        var written = path == "json" ? stdout : await File.ReadAllTextAsync(output);
+        var written = path == "stdout" ? stdout : await File.ReadAllTextAsync(output);
         Assert.Contains("\"PreImage\"", written);
         Assert.Contains("\"PostImage\"", written);
     }

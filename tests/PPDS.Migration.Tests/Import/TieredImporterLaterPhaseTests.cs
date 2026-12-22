@@ -759,6 +759,51 @@ public class TieredImporterLaterPhaseTests
         select new object[] { step, continueOnError };
 
     [Theory]
+    [InlineData(ImportMode.Create)]
+    [InlineData(ImportMode.Upsert)]
+    public async Task DuplicateRule_IsWrittenWithItsTableNamesAndNotWithTheSourcesTypeCodes(ImportMode mode)
+    {
+        // The type code of a custom table differs between environments. The column rules are those Dataverse reports.
+        var fields = new Dictionary<string, FieldValidity>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["name"] = new(true, false), ["baseentityname"] = new(true, false), ["matchingentityname"] = new(true, false),
+            ["baseentitytypecode"] = new(false, false), ["matchingentitytypecode"] = new(false, false)
+        };
+        _validator.Setup(v => v.LoadTargetFieldMetadataAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FieldMetadataCollection(new Dictionary<string, Dictionary<string, FieldValidity>> { ["duplicaterule"] = fields }));
+        var rules = new SchemaValidator(_pool.Object);
+        _validator.Setup(v => v.ShouldIncludeField(It.IsAny<string>(), It.IsAny<ImportMode>(), It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny))
+            .Returns((string field, ImportMode m, IReadOnlyDictionary<string, FieldValidity>? metadata, out string? reason) => rules.ShouldIncludeField(field, m, metadata, out reason));
+        var sent = new List<Entity>();
+        _bulk.Setup(x => x.UpsertMultipleAsync(It.IsAny<string>(), It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<Entity> r, BulkOperationOptions _, DataverseClientOptions _, IProgress<ProgressSnapshot> _, CancellationToken _) =>
+            {
+                sent.AddRange(r);
+                return new BulkOperationResult { SuccessCount = sent.Count, Errors = Array.Empty<BulkOperationError>() };
+            });
+        var rule = new Entity("duplicaterule", Guid.NewGuid())
+        {
+            ["name"] = "R", ["baseentityname"] = "new_city", ["matchingentityname"] = "new_state",
+            ["baseentitytypecode"] = new OptionSetValue(10840), ["matchingentitytypecode"] = new OptionSetValue(10841)
+        };
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new[] { new EntitySchema { LogicalName = "duplicaterule", PrimaryIdField = "duplicateruleid" } } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { ["duplicaterule"] = new[] { rule } }
+        };
+
+        var result = await CreateImporter(probe: new DuplicateRuleHandler(_pool.Object)).ImportAsync(
+            data, Plan(tables: "duplicaterule"), new ImportOptions { Mode = mode });
+
+        result.Success.Should().BeTrue();
+        var written = (mode == ImportMode.Create ? _creates : sent.AsEnumerable()).Should().ContainSingle().Subject;
+        written.GetAttributeValue<string>("baseentityname").Should().Be("new_city");
+        written.GetAttributeValue<string>("matchingentityname").Should().Be("new_state");
+        written.Attributes.Keys.Should().NotContain(new[] { "baseentitytypecode", "matchingentitytypecode" });
+        _writes.Should().ContainSingle(w => w.What == "PublishDuplicateRule");
+    }
+
+    [Theory]
     [MemberData(nameof(FailingSteps))]
     public async Task FailedLaterStep_FailsTheImportAndNamesTableRecordAndPhase(FailingStep step, bool continueOnError)
     {
