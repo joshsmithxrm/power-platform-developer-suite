@@ -614,26 +614,38 @@ public static class UpdateCommand
 
         foreach (var change in record.Changes)
         {
-            var current = change.CurrentUnknown ? "(not readable)" : Describe(change.Current);
+            var start = FirstShownCharacter(change.Current, change.New);
+            var current = change.CurrentUnknown && !change.Current.IsNotShown ? "(empty or not readable)" : Describe(change.Current, start);
             Console.Error.WriteLine(change.IsUnchanged
                 ? $"    {change.Field}: {current} (unchanged)"
-                : $"    {change.Field}: {current} -> {Describe(change.New)}");
+                : $"    {change.Field}: {current} -> {Describe(change.New, start)}");
         }
     }
 
-    private static string Describe(UpdatePreviewValue value) => value switch
+    /// <summary>Two long texts that start alike are shown from just before their first difference, so that it can be seen.</summary>
+    private static int FirstShownCharacter(UpdatePreviewValue current, UpdatePreviewValue next)
     {
+        const int before = 20;
+        if (current is not { IsText: true, Value: { } a } || next is not { IsText: true, Value: { } b } || a == b) return 0;
+        var same = a.AsSpan().CommonPrefixLength(b);
+        return same <= MaxShownText - before ? 0 : same - before;
+    }
+
+    private static string Describe(UpdatePreviewValue value, int start) => value switch
+    {
+        { IsNotShown: true } => "(a value that cannot be shown here)",
         { Value: null } => "(empty)",
-        { IsText: true } => $"\"{Shorten(value.Value)}\"",
+        { IsText: true } => $"\"{Shorten(value.Value, start)}\"",
         { Label: { Length: > 0 } label } => $"{Shorten(label)} ({value.Value})",
         _ => value.Value
     };
 
-    /// <summary>One line of at most 100 characters: a stored text can hold line breaks, and characters that change what a terminal shows.</summary>
-    private static string Shorten(string text)
+    private const int MaxShownText = 100;
+
+    /// <summary>One line of at most 100 characters from <paramref name="start"/>: a stored text can hold line breaks, and characters that change what a terminal shows.</summary>
+    private static string Shorten(string text, int start = 0)
     {
-        const int maxLength = 100;
-        var line = string.Concat(text.Take(maxLength).Select(c => c switch
+        var line = string.Concat(text.Skip(start).Take(MaxShownText).Select(c => c switch
         {
             '\r' => "\\r",
             '\n' => "\\n",
@@ -641,7 +653,9 @@ public static class UpdateCommand
             _ when char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format => $"\\u{(int)c:X4}",
             _ => c.ToString()
         }));
-        return text.Length > maxLength ? $"{line}... ({text.Length:N0} characters)" : line;
+        if (start > 0) line = "..." + line;
+        if (text.Length > start + MaxShownText) line += "...";
+        return text.Length > MaxShownText ? $"{line} ({text.Length.ToString("N0", CultureInfo.InvariantCulture)} characters)" : line;
     }
 
     private static UpdateSampleRecord ToSampleRecord(UpdatePreviewRecord record) => new()

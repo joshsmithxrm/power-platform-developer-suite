@@ -116,7 +116,49 @@ public sealed class UpdatePreviewCommandTests
 
         var (_, _, stderr) = await RunAsync(null, "--id", id.ToString(), "--dry-run", "--set", "secret=x,writeonly=y,code=z");
 
-        Lines(stderr).Should().Contain(["secret: (not readable) -> \"x\"", "writeonly: (not readable) -> \"y\"", "code: (empty) -> \"z\""]);
+        Lines(stderr).Should().Contain(["secret: (empty or not readable) -> \"x\"", "writeonly: (empty or not readable) -> \"y\"", "code: (empty) -> \"z\""]);
+    }
+
+    [Fact]
+    public async Task ClearingAColumn_ShowsWhatIsLost()
+    {
+        var id = _fake.Add("a", ("name", "Contoso"),
+            ("interests", new OptionSetValueCollection { new(1), new(9), new(2) }), ("entityimage", new byte[] { 1, 2 }),
+            ("partylist", new EntityCollection([new Entity("activityparty")])), ("morechoices", new OptionSetValueCollection()));
+        string[] args = ["--id", id.ToString(), "--dry-run", "--set", "interests=null,entityimage=null,partylist=null,morechoices=null"];
+
+        var (exit, _, stderr) = await RunAsync(null, args);
+
+        exit.Should().Be(ExitCodes.Success);
+        Lines(stderr).Should().Contain([
+            "interests: Sports, 9, Music (1,9,2) -> (empty)",
+            "entityimage: (a value that cannot be shown here) -> (empty)",
+            "partylist: (a value that cannot be shown here) -> (empty)",
+            "morechoices: (empty) (unchanged)"
+        ]);
+
+        var (_, stdout, _) = await RunAsync(null, [.. args, "--output-format", "json"]);
+        using var output = JsonDocument.Parse(stdout);
+        var changes = output.RootElement.GetProperty("sample")[0].GetProperty("changes");
+        changes[0].GetProperty("currentValue").GetString().Should().Be("1,9,2");
+        changes[0].GetProperty("currentLabel").GetString().Should().Be("Sports, 9, Music");
+        changes[0].GetProperty("currentValueUnknown").GetBoolean().Should().BeFalse();
+        changes[1].GetProperty("currentValueUnknown").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task LongTexts_AreShownWhereTheyDiffer()
+    {
+        var same = new string('a', 150);
+        var id = _fake.Add("a", ("name", "Contoso"), ("description", same + "OLD" + new string('b', 200)), ("accountnumber", new string('c', 120)));
+
+        var (_, _, stderr) = await RunAsync(null, "--id", id.ToString(), "--dry-run", "--set",
+            $"description={same}NEW{new string('b', 200)},accountnumber=d");
+
+        Lines(stderr).Should().Contain([
+            $"description: \"...{new string('a', 20)}OLD{new string('b', 77)}... (353 characters)\" -> \"...{new string('a', 20)}NEW{new string('b', 77)}... (353 characters)\"",
+            $"accountnumber: \"{new string('c', 100)}... (120 characters)\" -> \"d\""
+        ]);
     }
 
     [Fact]
@@ -210,10 +252,15 @@ public sealed class UpdatePreviewCommandTests
             });
 
         // Columns as the preview reads them, with labels, one that is write-only and one with column-level security.
-        var read = FilterTestColumns.Account().Where(c => c.LogicalName != "industrycode").Append(
+        var read = FilterTestColumns.Account().Where(c => c.LogicalName is not ("industrycode" or "interests")).Append(
                 FilterTestColumns.Column("industrycode", "Picklist", b => b.Options =
                     [new OptionValueDto { Value = 1, Label = "Retail" }, new OptionValueDto { Value = 2, Label = "Finance" }]))
-            .Append(FilterTestColumns.Column("writeonly", "String", b => b.IsValidForRead = false)).ToList();
+            .Append(FilterTestColumns.Column("writeonly", "String", b => b.IsValidForRead = false))
+            .Append(FilterTestColumns.Column("interests", "MultiSelectPicklist", b => b.Options =
+                [new OptionValueDto { Value = 1, Label = "Sports" }, new OptionValueDto { Value = 2, Label = "Music" }]))
+            .Append(FilterTestColumns.Column("morechoices", "MultiSelectPicklist"))
+            .Append(FilterTestColumns.Column("entityimage", "Image"))
+            .Append(FilterTestColumns.Column("partylist", "PartyList")).ToList();
         var written = ColumnValueTestSupport.PoolWithColumns("account",
             ColumnValueTestSupport.Text("name"), ColumnValueTestSupport.Text("description"), ColumnValueTestSupport.Text("accountnumber"),
             ColumnValueTestSupport.Text("secret"), ColumnValueTestSupport.Text("writeonly"), ColumnValueTestSupport.Text("code"),
@@ -221,7 +268,8 @@ public sealed class UpdatePreviewCommandTests
             ColumnValueTestSupport.Decimal("price", 2), ColumnValueTestSupport.Lookup("primarycontactid", "contact"),
             ColumnValueTestSupport.Date("birthdate", DateTimeBehavior.DateOnly, DateTimeFormat.DateOnly),
             ColumnValueTestSupport.Date("createdon", DateTimeBehavior.UserLocal, DateTimeFormat.DateAndTime),
-            ColumnValueTestSupport.YesNo("donotemail"));
+            ColumnValueTestSupport.YesNo("donotemail"), ColumnValueTestSupport.MultiChoice("interests"), ColumnValueTestSupport.MultiChoice("morechoices"),
+            new ImageAttributeMetadata { LogicalName = "entityimage" }, new LookupAttributeMetadata { LogicalName = "partylist" });
         return Task.FromResult(new ServiceCollection()
             .AddSingleton<IDataQueryService>(new DataQueryService(
                 _fake.CreatePool(), FilterTestColumns.Provider(read), NullLogger<DataQueryService>.Instance))

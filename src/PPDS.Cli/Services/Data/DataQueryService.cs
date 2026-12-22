@@ -277,11 +277,12 @@ public sealed class DataQueryService : IDataQueryService
                     {
                         var column = columns.GetValueOrDefault(change.Key);
                         var value = current != null && current.Contains(change.Key) ? current[change.Key] : null;
+                        var currentValue = UpdatePreviewValue.From(value, column);
                         return new UpdatePreviewChange(
                             change.Key,
-                            UpdatePreviewValue.From(value, column),
+                            currentValue,
                             UpdatePreviewValue.From(change.Value, column),
-                            CurrentUnknown: current == null ||
+                            CurrentUnknown: current == null || currentValue.IsNotShown ||
                                 (value == null && (column is not { IsValidForRead: true } || column.IsSecured)));
                     }).ToList()));
             }
