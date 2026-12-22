@@ -57,8 +57,7 @@ public sealed class FormsManagedRoundTripLiveTests(ITestOutputHelper output)
         await SaveManifestAsync();
         using var store = new ProfileStore();
         using var credentials = new NativeCredentialStore();
-        await using var pools = new McpConnectionPoolManager(profileStore: store);
-        using var context = new McpToolContext(pools, store, credentials, new() { Profile = profileName, Environment = url });
+        using var context = new McpToolContext(store, credentials, new() { Profile = profileName, Environment = url });
         await context.InitializeAsync();
         await using var provider = await context.CreateServiceProviderAsync();
         await provider.GetRequiredService<IEnvironmentConfirmationService>().EnsureConfirmedAsync("provision isolated form validation fixtures", url);

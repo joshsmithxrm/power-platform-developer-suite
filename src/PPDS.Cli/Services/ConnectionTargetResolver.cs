@@ -105,7 +105,7 @@ internal sealed class ConnectionTargetResolver
         CancellationToken cancellationToken)
     {
         var tokenProvider = await PowerPlatformTokenProvider
-            .FromProfileAsync(profile, credentialStore, cancellationToken).ConfigureAwait(false);
+            .FromProfileAsync(profile, credentialStore, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return new ConnectionService(tokenProvider, profile.Cloud, environmentId, logger);
     }

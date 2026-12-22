@@ -137,6 +137,9 @@ public sealed class ManagedIdentityCredentialProvider : ICredentialProvider
         return client;
     }
 
+    /// <summary>The credential, for callers that need a token for another resource.</summary>
+    internal TokenCredential Credential => _credential;
+
     /// <summary>
     /// Gets an access token for the Dataverse environment.
     /// </summary>
@@ -167,7 +170,7 @@ public sealed class ManagedIdentityCredentialProvider : ICredentialProvider
         catch (AuthenticationFailedException ex)
         {
             throw new AuthenticationException(
-                $"Managed identity authentication failed: {SensitiveValueRedactor.Redact(ex.Message)}", ex);
+                $"Managed identity authentication failed: {SignInFailure.Describe(ex)}", ex);
         }
     }
 

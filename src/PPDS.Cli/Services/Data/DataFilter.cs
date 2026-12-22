@@ -4,6 +4,7 @@ using System.Xml.Linq;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Metadata.Models;
+using PPDS.Query.Parsing;
 
 namespace PPDS.Cli.Services.Data;
 
@@ -63,7 +64,7 @@ public static class DataFilter
     /// <see cref="ErrorCodes.Validation.FilterNotSupported"/> for a part the list does not admit;
     /// <see cref="ErrorCodes.Validation.RequiredField"/> for an empty filter;
     /// <see cref="ErrorCodes.Validation.InvalidValue"/> for an entity name that is not a logical name;
-    /// <see cref="ErrorCodes.Query.ParseError"/> for text that is not a SQL condition.
+    /// <see cref="ErrorCodes.Query.ParseError"/> for text that is not a SQL condition, or that cannot be read to its end.
     /// </exception>
     public static AdmittedDataFilter Translate(string entity, string? filter)
     {
@@ -108,6 +109,12 @@ public static class DataFilter
             var where = first is null ? "" : $" at line {first.Line}, column {first.Column}";
             throw new PpdsException(ErrorCodes.Query.ParseError,
                 $"The filter is not a SQL condition{where}. Write a condition such as \"name = N'Contoso' AND numberofemployees > 10\".");
+        }
+
+        // The parser can stop before the end without an error; the conditions after that point would be left out (#1955).
+        if (UnreadText.Find(filter, condition.ScriptTokenStream) is { } unread)
+        {
+            throw new PpdsException(ErrorCodes.Query.ParseError, $"The filter is refused. {unread.Message}");
         }
 
         // The parser drops comments, and "-- ..." hides the rest of its line: a filter joined onto one line would lose a part.

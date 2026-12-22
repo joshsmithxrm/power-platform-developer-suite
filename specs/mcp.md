@@ -29,7 +29,6 @@ Environment selection checks explicit URLs against the captured current target a
 
 - **AI Integration**: Enable AI assistants to query and analyze Dataverse data naturally
 - **Full Dataverse Access**: Expose metadata, querying, and plugin diagnostics through MCP tools
-- **Performance**: Maintain long-lived connection pools across tool invocations
 
 ### Non-Goals
 
@@ -58,18 +57,9 @@ Environment selection checks explicit URLs against the captured current target a
 │                                 │                                         │
 │  ┌──────────────────────────────┴────────────────────────────────────┐   │
 │  │                     McpToolContext                                 │   │
-│  │  ┌──────────────┐ ┌──────────────────┐ ┌───────────────────────┐  │   │
-│  │  │ GetActive    │ │ GetPoolAsync     │ │ CreateServiceProvider │  │   │
-│  │  │ ProfileAsync │ │ (cached pools)   │ │ Async (full DI)       │  │   │
-│  │  └──────────────┘ └────────┬─────────┘ └───────────────────────┘  │   │
-│  └────────────────────────────┼──────────────────────────────────────┘   │
-│                               │                                           │
-│  ┌────────────────────────────┴──────────────────────────────────────┐   │
-│  │              IMcpConnectionPoolManager                             │   │
-│  │  ConcurrentDictionary<"profiles|url", Lazy<Task<CachedPoolEntry>>>│   │
-│  │  5-minute timeout for device code flow                             │   │
-│  └────────────────────────────┬──────────────────────────────────────┘   │
-│                               │                                           │
+│  │  GetActiveProfileAsync       the session's captured profile       │   │
+│  │  CreateServiceProviderAsync  a new provider and pool for each call│   │
+│  └───────────────────────────────────────────────────────────────────┘   │
 └──────────────────────────────────────────────────────────────────────────┘
                                 │
                                 ▼
@@ -84,10 +74,8 @@ Environment selection checks explicit URLs against the captured current target a
 | Component | Responsibility |
 |-----------|----------------|
 | `Program.cs` | Entry point, DI registration, stdout→stderr redirection |
-| `IMcpConnectionPoolManager` | Caches connection pools by profile+environment key |
-| `McpConnectionPoolManager` | Race-safe pool creation with `Lazy<Task<T>>` pattern |
 | `McpToolBase` | Abstract base class for all tools: parameter validation before service provider |
-| `McpToolContext` | Unified context for tools: profiles, pools, service provider |
+| `McpToolContext` | Session context for tools: profile, target, service provider |
 | `ProfileConnectionSourceAdapter` | Bridges `ProfileConnectionSource` → `IConnectionSource` |
 | 32 Tool classes | Individual MCP tool implementations (all inherit `McpToolBase`) |
 
@@ -178,10 +166,9 @@ See also: [CONSTITUTION.md — Session Laws](./CONSTITUTION.md#session-laws)
 
 1. **Stdout reserved for MCP protocol**: All console output redirected to stderr before any logging
 2. **Auto-discovery of tools**: Classes with `[McpServerToolType]` discovered at startup
-3. **Long-lived pools**: Connection pools persist across tool invocations within a session
-4. **Profile-environment isolation**: Separate pools for each profile+environment combination
-5. **Strict start-up arguments**: An argument the server does not accept refuses start-up on stderr with exit code 3 before the host is built (see [Command-Line Arguments](#command-line-arguments))
-6. **Read-only unless `--allow-writes`**: Only an exact, stand-alone `--allow-writes` makes the session writable, so a misspelled, merged or swallowed argument never starts a writable server (#1786)
+3. **One provider per call**: Each tool call builds its own service provider and connection pool for the captured profile and environment, and disposes it afterwards
+4. **Strict start-up arguments**: An argument the server does not accept refuses start-up on stderr with exit code 3 before the host is built (see [Command-Line Arguments](#command-line-arguments))
+5. **Read-only unless `--allow-writes`**: Only an exact, stand-alone `--allow-writes` makes the session writable, so a misspelled, merged or swallowed argument never starts a writable server (#1786)
 
 ### Primary Flows
 
@@ -189,22 +176,13 @@ See also: [CONSTITUTION.md — Session Laws](./CONSTITUTION.md#session-laws)
 
 1. **Request received**: MCP client sends JSON-RPC request over stdin
 2. **Tool dispatched**: Framework matches tool name to `[McpServerTool]` method
-3. **Context accessed**: Tool uses `McpToolContext` to get profile/pool/services
+3. **Context accessed**: Tool uses `McpToolContext` to get the profile and services
 4. **Operation executed**: Tool calls Dataverse services via DI
 5. **Response returned**: Result serialized as JSON via stdout
-
-**Pool Creation:**
-
-1. **First tool request**: `GetPoolAsync()` called for profile+environment
-2. **Cache miss**: `Lazy<Task<CachedPoolEntry>>` created and added to dictionary
-3. **Pool built**: ProfileConnectionSource created, wrapped, registered with DI
-4. **Cached**: Subsequent requests return same pool immediately
-5. **Timeout**: 5-minute timeout allows device code authentication
 
 ### Constraints
 
 - Maximum pool size: 52 connections per Application User
-- Pool creation timeout: 5 minutes (device code flow)
 - Tool results must be JSON-serializable
 - All tools must be stateless across invocations
 
@@ -223,35 +201,15 @@ See also: [CONSTITUTION.md — Session Laws](./CONSTITUTION.md#session-laws)
 
 ## Core Types
 
-### IMcpConnectionPoolManager
-
-Manages cached connection pools keyed by profile+environment combination ([`IMcpConnectionPoolManager.cs:10-38`](../src/PPDS.Mcp/Infrastructure/IMcpConnectionPoolManager.cs#L10-L38)).
-
-```csharp
-public interface IMcpConnectionPoolManager : IAsyncDisposable
-{
-    Task<IDataverseConnectionPool> GetOrCreatePoolAsync(
-        IReadOnlyList<string> profileNames,
-        string environmentUrl,
-        Action<DeviceCodeInfo>? deviceCodeCallback = null,
-        CancellationToken cancellationToken = default);
-
-    void InvalidateProfile(string profileName);
-    void InvalidateEnvironment(string environmentUrl);
-}
-```
-
 ### McpToolContext
 
-Shared context injected into all tools providing access to profiles and pools ([`McpToolContext.cs:24-229`](../src/PPDS.Mcp/Infrastructure/McpToolContext.cs#L24-L229)).
+Shared context injected into all tools providing the captured profile, its target and a service provider ([`McpToolContext.cs`](../src/PPDS.Mcp/Infrastructure/McpToolContext.cs)).
 
 ```csharp
 public sealed class McpToolContext
 {
     Task<AuthProfile> GetActiveProfileAsync(CancellationToken ct);
-    Task<IDataverseConnectionPool> GetPoolAsync(CancellationToken ct);
     Task<ServiceProvider> CreateServiceProviderAsync(CancellationToken ct);
-    void InvalidateEnvironment(string environmentUrl);
 }
 ```
 
@@ -338,7 +296,6 @@ Response:
 |-------|-----------|----------|
 | `InvalidOperationException` | No active profile | Run `ppds auth create` |
 | `InvalidOperationException` | No environment selected | Run `ppds env select <url>` |
-| `TimeoutException` | Pool creation timeout (5 min) | Retry; check device code flow |
 | `ArgumentException` | Invalid/missing parameters | Check tool description for requirements |
 | `SqlParseException` | Invalid SQL syntax | Fix SQL query |
 | `Environment.ReadOnly` | A write tool (or SQL DML) called in a session started without `--allow-writes` (#1786); the message ends by naming `--allow-writes`. Write tools refuse before creating a service scope, so before any connection. `ppds_query_sql` creates its service scope first (the connection pool is registered in it but not opened), then parses the SQL and refuses DML, so no sign-in, network call or Dataverse request happens before the refusal | Do not retry; the session cannot write. The operator restarts the server with `--allow-writes` if writing is intended |
@@ -352,17 +309,13 @@ Response:
 ### Recovery Strategies
 
 - **Profile errors**: User must configure profile via CLI before using MCP
-- **Pool timeout**: Check network; device code may require browser interaction
 - **Query errors**: Tool returns structured error message for AI to interpret
 
 ### Edge Cases
 
 | Scenario | Expected Behavior |
 |----------|-------------------|
-| Multiple callers request same pool | Second caller awaits first caller's creation |
-| Pool creation fails | Failed entry removed from cache; next caller retries |
-| Environment changed mid-session | `InvalidateEnvironment()` clears cached pool |
-| Profile deleted | `InvalidateProfile()` removes all pools using that profile |
+| Environment changed mid-session | Calls already running keep their target; later calls use the new one |
 
 ---
 
@@ -382,54 +335,6 @@ Response:
 **Consequences:**
 - Positive: Zero network configuration required
 - Negative: Cannot serve multiple clients simultaneously
-
-### Why Profile-Keyed Pool Caching?
-
-**Context:** Tools need connection pools, but creating pools is expensive (authentication, MSAL token acquisition).
-
-**Decision:** Captured-session pools are keyed by a hash of the captured profile snapshot plus canonical environment URL. They never reload a mutable profile name. The legacy multi-profile API retains its sorted-name cache key for existing callers.
-
-**Implementation:** The pool manager ([`McpConnectionPoolManager.cs:31`](../src/PPDS.Mcp/Infrastructure/McpConnectionPoolManager.cs#L31)) uses `ConcurrentDictionary<string, Lazy<Task<CachedPoolEntry>>>`.
-
-**Cache key formats:** captured session `"{profile_snapshot_hash}|{canonical_url}"`; legacy API `"{sorted_profiles}|{canonical_url}"`.
-
-**Alternatives considered:**
-- Per-request pools: Rejected—too slow (authentication overhead per request)
-- Single global pool: Rejected—different profiles may target different environments
-
-**Consequences:**
-- Positive: Fast subsequent tool calls (cached pool reuse)
-- Negative: Memory usage grows with unique profile+environment combinations
-
-### Why Lazy<Task<T>> for Pool Creation?
-
-**Context:** Multiple concurrent tool calls may request the same pool simultaneously.
-
-**Decision:** Use `Lazy<Task<T>>` with `LazyThreadSafetyMode.ExecutionAndPublication` ([`McpConnectionPoolManager.cs:93-95`](../src/PPDS.Mcp/Infrastructure/McpConnectionPoolManager.cs#L93-L95)).
-
-**Rationale:**
-- First caller initiates creation, subsequent callers await same Task
-- Prevents duplicate authentication attempts
-- Device code callback captured by first caller, shared with others
-
-**Consequences:**
-- Positive: Race-safe, single authentication attempt per key
-- Negative: First caller's cancellation token cannot cancel creation for others
-
-### Why 5-Minute Pool Creation Timeout?
-
-**Context:** Device code flow requires user to visit URL and authenticate.
-
-**Decision:** Default timeout of 5 minutes ([`McpConnectionPoolManager.cs:29`](../src/PPDS.Mcp/Infrastructure/McpConnectionPoolManager.cs#L29)).
-
-**Rationale:**
-- Device code typically expires in 15 minutes
-- 5 minutes provides reasonable user experience
-- On timeout, cache entry removed for retry
-
-**Consequences:**
-- Positive: Allows interactive authentication flows
-- Negative: Long-running requests tie up resources
 
 ---
 
@@ -480,7 +385,6 @@ public sealed class NewOperationResult
 | Profile | File | Yes | `~/.ppds/profiles.json` | Active profile determines credentials |
 | Log level | Arg / Env | No | Warning | Minimum log level (`--log-level`, else `PPDS_MCP_LOG_LEVEL`) |
 | Max pool size | Code | No | 52 | Connections per Application User |
-| Pool timeout | Code | No | 5 min | Device code flow timeout |
 
 ---
 
@@ -489,10 +393,6 @@ public sealed class NewOperationResult
 ### Acceptance Criteria
 
 - [ ] Tool auto-discovery finds all attributed tools at startup
-- [ ] Pool reuse: Second query reuses cached pool (no re-authentication)
-- [ ] Pool isolation: Different profiles get different pools
-- [ ] Invalidation: `InvalidateProfile()` removes correct pools
-- [ ] Timeout: Pool creation fails gracefully after 5 minutes
 - [ ] Stdout purity: No logging or output corrupts MCP protocol
 
 ### Edge Cases
@@ -503,34 +403,6 @@ public sealed class NewOperationResult
 | SQL syntax error | `ppds_query_sql("SELEC...")` | InvalidOperationException with parse error |
 | Empty result set | Valid query, no matches | `{ records: [], count: 0 }` |
 | Large result capped | Query returning 10000 rows | Capped to `maxRows` (default 100, max 5000) |
-
-### Test Examples
-
-```csharp
-[Fact]
-public async Task GetOrCreatePoolAsync_ConcurrentCalls_SingleCreation()
-{
-    // Arrange
-    var creationCount = 0;
-    var manager = new McpConnectionPoolManager(
-        loadProfilesAsync: async _ =>
-        {
-            Interlocked.Increment(ref creationCount);
-            await Task.Delay(100); // Simulate slow creation
-            return CreateTestProfileCollection();
-        });
-
-    // Act - 10 concurrent requests for same pool
-    var tasks = Enumerable.Range(0, 10)
-        .Select(_ => manager.GetOrCreatePoolAsync(
-            new[] { "test" }, "https://test.crm.dynamics.com"));
-    var pools = await Task.WhenAll(tasks);
-
-    // Assert
-    Assert.Equal(1, creationCount);
-    Assert.All(pools, p => Assert.Same(pools[0], p));
-}
-```
 
 ---
 

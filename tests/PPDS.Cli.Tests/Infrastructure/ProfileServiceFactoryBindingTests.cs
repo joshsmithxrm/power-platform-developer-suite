@@ -30,12 +30,46 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
     {
         foreach (var key in new[] { ProfilePaths.ConfigDirEnvVar, EnvironmentVariableAuth.ClientIdVar,
             EnvironmentVariableAuth.ClientSecretVar, EnvironmentVariableAuth.TenantIdVar,
-            EnvironmentVariableAuth.EnvironmentUrlVar, EnvironmentVariableAuth.CloudVar })
+            EnvironmentVariableAuth.EnvironmentUrlVar, EnvironmentVariableAuth.CloudVar,
+            PPDS.Auth.Credentials.CredentialProviderFactory.SpnSecretEnvVar })
         {
             _original.Add(key, Environment.GetEnvironmentVariable(key));
             Environment.SetEnvironmentVariable(key, null);
         }
         Environment.SetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar, _directory.FullName);
+    }
+
+    /// <summary>SQL and API requests get their own token, so the secret of the sign-in variables must reach them too (#2363).</summary>
+    [Fact]
+    public async Task UnattendedVariables_SignInSqlAndApiRequests()
+    {
+        SetAmbient(AppQ, B);
+        await using var provider = await ProfileServiceFactory.CreateFromProfileAsync(null, null);
+
+        Assert.NotNull(provider.GetRequiredService<PPDS.Dataverse.Query.ITdsQueryExecutor>());
+        Assert.NotNull(provider.GetRequiredService<PPDS.Cli.Services.WebApi.IRawWebApiService>());
+    }
+
+    /// <summary>The connections commands also need an environment ID, which the variables do not give, so this sets one.</summary>
+    [Fact]
+    public async Task TheSecretOfTheSignInVariables_ReachesTheConnectionsCommands()
+    {
+        await using var with = Services(SecretMarker);
+        await using var without = Services(null);
+
+        Assert.NotNull(with.GetRequiredService<PPDS.Cli.Services.IConnectionService>());
+        Assert.Throws<PPDS.Auth.Credentials.AuthenticationException>(() => without.GetRequiredService<PPDS.Cli.Services.IConnectionService>());
+
+        static ServiceProvider Services(string? secret) => PPDS.Cli.Services.ServiceRegistration.AddCliApplicationServices(new ServiceCollection().AddLogging())
+            .AddSingleton(Moq.Mock.Of<PPDS.Auth.Credentials.ISecureCredentialStore>())
+            .AddSingleton(new ResolvedConnectionInfo
+            {
+                Profile = new AuthProfile { Name = "q", AuthMethod = AuthMethod.ClientSecret, ApplicationId = AppQ, TenantId = Tenant },
+                ClientSecret = secret,
+                EnvironmentUrl = B,
+                EnvironmentId = "env-id"
+            })
+            .BuildServiceProvider();
     }
 
     [Theory]

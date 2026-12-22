@@ -27,11 +27,9 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
         return MetadataBrowserPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): MetadataBrowserPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): MetadataBrowserPanel | undefined {
         if (MetadataBrowserPanel.instances.length >= MetadataBrowserPanel.MAX_PANELS) {
-            const oldest = MetadataBrowserPanel.instances[0];
-            oldest.panel?.reveal();
-            return oldest;
+            return MetadataBrowserPanel.showOpenPanel(MetadataBrowserPanel.instances, envUrl, envDisplayName, profileName);
         }
         const panel = new MetadataBrowserPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;
