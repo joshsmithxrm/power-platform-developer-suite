@@ -59,7 +59,8 @@ public class ImportJobService : IImportJobService
 
         if (!string.IsNullOrWhiteSpace(solutionName))
         {
-            query.Criteria.AddCondition(ImportJob.Fields.SolutionName, ConditionOperator.Contains, solutionName);
+            // Contains needs a full-text index, which this table does not have.
+            query.Criteria.AddCondition(ImportJob.Fields.SolutionName, ConditionOperator.Like, $"%{solutionName}%");
         }
 
         _logger.LogDebug("Querying import jobs with solutionName filter: {SolutionName}", solutionName);

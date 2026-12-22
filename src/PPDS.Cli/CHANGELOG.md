@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `import-jobs list --solution` works. It failed every time with "Condition Operator Contains is not valid". It lists the jobs whose solution name contains the text.
 - `solutions import` gives Dataverse's reason when an import fails. It said only "Failed to import solution into Dataverse". When Dataverse gives no answer, it says that the outcome is not known and how to check it (#2244).
 - `import-jobs get` and `import-jobs list` say whether an import succeeded or failed. A failed import read "Complete". The JSON has a new `status`: `Succeeded`, `Failed` or `In Progress`. `get` reads the import's own result, like `import-jobs wait`. `list` goes by the progress: an import that ended below 100 percent is listed as failed (#2244).
 - **Breaking: `import-jobs wait` fails when the import failed.** It printed "Import job completed" and exited 0 for every finished job. Now it exits 0 only when the job's own result says success or warning. Otherwise it exits 2 with `Solution.ImportFailed` and the reason, also in JSON. For an import that succeeded with warnings it says so (JSON `hasWarnings`). (#2244)

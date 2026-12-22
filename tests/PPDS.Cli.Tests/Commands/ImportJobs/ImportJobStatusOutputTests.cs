@@ -1,10 +1,15 @@
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Cli.Commands.ImportJobs;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.ImportJobs;
 using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Pooling;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.ImportJobs;
@@ -60,6 +65,26 @@ public class ImportJobStatusOutputTests
     [InlineData(null, "Failed")]
     public async Task Get_AtFullProgress_GoesByTheResult(string? data, string status) =>
         await ReadStatusAsync(Job(100, true), data, status);
+
+    // Dataverse refuses Contains on this column, which has no full-text index.
+    [Fact]
+    public async Task ListBySolution_AsksForNamesThatContainTheText()
+    {
+        QueryExpression? sent = null;
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Callback((QueryBase query, CancellationToken _) => sent = (QueryExpression)query)
+            .ReturnsAsync(new EntityCollection());
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+
+        await new ImportJobService(pool.Object, NullLogger<ImportJobService>.Instance).ListAsync("ontos");
+
+        var condition = sent!.Criteria.Conditions.Should().ContainSingle().Which;
+        (condition.AttributeName, condition.Operator, condition.Values.Single()).Should()
+            .Be(("solutionname", ConditionOperator.Like, "%ontos%"));
+    }
 
     private static async Task<string> ReadStatusAsync(ImportJobInfo job, string? data, string expected)
     {
