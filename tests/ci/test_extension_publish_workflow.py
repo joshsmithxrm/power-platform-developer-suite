@@ -112,6 +112,8 @@ def test_only_the_publish_job_can_publish(workflow: dict) -> None:
     runs = [step["run"] for step in publish["steps"] if "run" in step]
     assert [run for run in runs if run.startswith("npm ")] == ["npm ci --ignore-scripts"]
     assert "--oidc" in runs[-1]
+    # A failed upload must not cancel the other platforms halfway.
+    assert publish["strategy"]["fail-fast"] is False
 
 
 def test_release_builds_restore_no_shared_cache(workflow: dict) -> None:

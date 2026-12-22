@@ -875,14 +875,25 @@ Each credential is listed in
 [Signing and credentials](../RELEASE.md#signing-and-credentials). Then the
 maintainer may authorize recovery only after reconciling every prior attempt
 and checking for partial uploads under [release authority](#release-authority).
-Recheck the existing tag and use the verified run ID. **Maintainer runs:**
+Recheck the existing tag and use the verified run ID.
+
+For NuGet, rerun the whole run rather than a single publisher job. **Maintainer runs:**
 
 ```bash
 gh run rerun <run-id>
 ```
 
-Rerun the whole run rather than a single NuGet publisher job, and remember that a
-rerun executes the workflow as it was at that tag; both behaviors are explained in
+For the extension, rerun only what failed. It uploads the missing platforms from the VSIX files that were already
+validated, which are kept for 30 days. Rerunning everything is refused once one platform is public. **Maintainer runs:**
+
+```bash
+gh run rerun <run-id> --failed
+```
+
+If a platform is public although its upload job failed, the rerun refuses that platform. Check the public files by hand
+then ([Step 10](#10-verify-publishes)).
+
+Remember that a rerun executes the workflow as it was at that tag; both behaviors are explained in
 [Publishing pipeline](../RELEASE.md#publishing-pipeline) and
 [NuGet trusted publishing](../RELEASE.md#nuget-trusted-publishing).
 

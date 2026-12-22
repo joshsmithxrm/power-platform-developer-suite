@@ -214,6 +214,8 @@ jobs:
       contents: read
       id-token: write
     strategy:
+      # One failed upload must not cancel the others halfway.
+      fail-fast: false
       matrix:
         target: [win32-x64, linux-x64, darwin-x64, darwin-arm64]
     steps:
