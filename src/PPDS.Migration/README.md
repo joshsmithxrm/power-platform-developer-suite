@@ -146,7 +146,7 @@ data.zip → DependencyGraphBuilder → ExecutionPlanBuilder → TieredImporter
 | UseBulkApis | true | Use CreateMultiple/UpsertMultiple |
 | BypassCustomPluginExecution | false | Skip custom plugins |
 | BypassPowerAutomateFlows | false | Skip flows |
-| ContinueOnError | true | Continue on individual failures. With `false`, no further table is started after a rejected or unconfirmed row |
+| ContinueOnError | true | Continue on individual failures. With `false`, no further batch is sent and no further table is started after a rejected or unconfirmed row |
 | Mode | Upsert | Create, Update, or Upsert |
 
 ## Performance

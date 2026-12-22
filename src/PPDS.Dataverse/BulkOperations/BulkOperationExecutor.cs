@@ -700,17 +700,7 @@ namespace PPDS.Dataverse.BulkOperations
                 // Deletes follow the same rule as creates, updates and upserts.
                 catch (Exception ex) when (dispatched && WriteTransport.IsUnconfirmed(ex))
                 {
-                    return new BulkOperationResult
-                    {
-                        FailureCount = batch.Count,
-                        WasCancelled = cancellationToken.IsCancellationRequested,
-                        Errors = batch.Select((record, index) => UnconfirmedWrite(index, record switch
-                        {
-                            Entity entity => entity.Id,
-                            Guid id => id,
-                            _ => Guid.Empty
-                        })).ToList()
-                    };
+                    return AllUnconfirmed(batch, cancelled: cancellationToken.IsCancellationRequested);
                 }
                 catch (Exception ex) when (AuthenticationErrorDetector.IsAuthenticationFailure(ex))
                 {
@@ -736,6 +726,20 @@ namespace PPDS.Dataverse.BulkOperations
                     if (AuthenticationErrorDetector.RequiresReauthentication(ex))
                     {
                         _connectionPool.InvalidateSeed(failedConnection);
+                    }
+
+                    // HTTP 401 and 403 and a rejected token turn the request away before it runs. A server fault can come
+                    // later, and only on a standard table is it certain that nothing of the batch was written.
+                    if (dispatched && ServerAnswer(ex) is { } answer)
+                    {
+                        // Reading the kind of table needs a connection of its own.
+                        if (client != null) await client.DisposeAsync();
+                        client = null;
+                        if (options.ElasticTable || !await IsStandardTableAsync(entityLogicalName, clientOptions, cancellationToken))
+                        {
+                            return AllUnconfirmed(batch, answer is FaultException<OrganizationServiceFault> fault
+                                ? FormatCleanFaultMessage(fault) : answer.Message);
+                        }
                     }
 
                     if (authAttempts >= maxRetries)
@@ -1104,13 +1108,22 @@ namespace PPDS.Dataverse.BulkOperations
                 _logger.LogError(
                     "A request with separate writes failed as a whole, so it is not known which were applied. BatchSize: {BatchSize}. {Error}",
                     ids.Count, answer);
-                return (null, new BulkOperationResult
-                {
-                    FailureCount = ids.Count,
-                    Errors = ids.Select((id, index) => UnconfirmedWrite(index, id, answer)).ToList()
-                });
+                return (null, AllUnconfirmed(ids, answer));
             }
         }
+
+        /// <summary>The result of a batch of which it is not known what was written.</summary>
+        private static BulkOperationResult AllUnconfirmed<T>(IReadOnlyCollection<T> batch, string? serverAnswer = null, bool cancelled = false) => new()
+        {
+            FailureCount = batch.Count,
+            WasCancelled = cancelled,
+            Errors = batch.Select((record, index) => UnconfirmedWrite(index, record switch
+            {
+                Entity entity => entity.Id,
+                Guid id => id,
+                _ => Guid.Empty
+            }, serverAnswer)).ToList()
+        };
 
         /// <summary>The server's fault, also when the pooled client handed it on as a sign-in failure; null for any other exception.</summary>
         private static FaultException? ServerAnswer(Exception ex) =>
