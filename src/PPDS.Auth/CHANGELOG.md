@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **Breaking:** `ProfileEncryption.AllowCleartext` (#1742). Any code in the process could use it to store secrets in cleartext on macOS and Linux. The environment variable `PPDS_ALLOW_CLEARTEXT` still allows it, for CI jobs.
 - **Breaking:** `EnvironmentConfig.SafetySettings`, `QuerySafetySettings`, `BypassPluginMode`, `CrossEnvironmentDmlPolicy` and `DateTimeMode`. They were settings of the SQL engine that PPDS no longer has (#2301). A configuration file that still holds `safety_settings` loads. The settings are ignored, and removed from every environment in the file the next time the file is saved. `EnvironmentConfig.Protection` still decides whether the writes that read it need a confirmation.
 
 ### Fixed
