@@ -82,5 +82,5 @@ requiring a live environment.
 
 When you are ready to connect, follow the [authentication guide](../guides/authentication.md).
 For skill corrections and reference updates, edit
-[`skills/` in the product repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/develop/skills)
-and open a pull request against `develop`.
+[`skills/` in the product repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/skills)
+and open a pull request against `main`.

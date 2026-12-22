@@ -30,7 +30,7 @@ def make_pr(**fields):
         "user": {"login": "dependabot[bot]", "type": "Bot", "id": 49699333},
         "head": {"ref": "dependabot/nuget/example", "sha": "a" * 40,
                  "repo": {"full_name": REPO}},
-        "base": {"ref": "develop", "sha": "b" * 40, "repo": {"full_name": REPO}},
+        "base": {"ref": "main", "sha": "b" * 40, "repo": {"full_name": REPO}},
         "title": "Bump example from 1 to 2", "body": "", "changed_files": 1,
         "labels": [{"name": "dependencies"}],
         **fields,
