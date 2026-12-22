@@ -28,3 +28,4 @@ PPDS.Auth.Profiles.ProfileStoreLockException
 override PPDS.Auth.Profiles.ProfileStoreLockException.ErrorCode.get -> string!
 const PPDS.Auth.Profiles.ProfileStoreLockException.Code = "Profile.Locked" -> string!
 PPDS.Auth.Profiles.ProfileStore.UpdateProfileAsync(PPDS.Auth.Profiles.AuthProfile! expected, System.Action<PPDS.Auth.Profiles.AuthProfile!>! updateAction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+static PPDS.Auth.Credentials.PowerPlatformTokenProvider.FromProfileAsync(PPDS.Auth.Profiles.AuthProfile! profile, PPDS.Auth.Credentials.ISecureCredentialStore! credentialStore, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Auth.Credentials.PowerPlatformTokenProvider!>!
