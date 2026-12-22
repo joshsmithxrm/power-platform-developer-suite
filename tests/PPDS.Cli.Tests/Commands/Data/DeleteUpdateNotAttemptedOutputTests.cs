@@ -7,6 +7,8 @@ using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Data;
+using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Tests.Services.Data;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.BulkOperations;
@@ -279,6 +281,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             .ReturnsAsync(new EntityMetadataDto { LogicalName = "account", SchemaName = "Account", DisplayName = "Account", PrimaryIdAttribute = "accountid" });
         return Task.FromResult(new ServiceCollection()
             .AddSingleton(_query.Object)
+            .AddSingleton<IShakedownGuard>(new InactiveFakeShakedownGuard())
             .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(
                 ColumnValueTestSupport.PoolWithColumns("account", ColumnValueTestSupport.Text("name")).Object))
             .AddSingleton<IBulkOperationExecutor>(_fake.CreateExecutor())

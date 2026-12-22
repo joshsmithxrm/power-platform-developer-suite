@@ -7,6 +7,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Query;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Query.Parsing;
 using Xunit;
 
@@ -67,6 +68,7 @@ public sealed class EnvironmentConfigFileErrorSurfaceTests : IDisposable
     {
         using var store = new EnvironmentConfigStore(_path);
         var gate = new EnvironmentConfirmationService(
+            new InactiveFakeShakedownGuard(),
             new EnvironmentConfirmationContext("session", "identity", Url, false), new EnvironmentConfigService(store),
             new EnvironmentAcknowledgementStore());
 

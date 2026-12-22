@@ -12,6 +12,7 @@ using Moq;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.Flows;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.DependencyInjection;
 using PPDS.Dataverse.Pooling;
@@ -29,7 +30,7 @@ public class ConnectionReferenceServiceTests
         var logger = new NullLogger<ConnectionReferenceService>();
 
         // Act
-        var act = () => new ConnectionReferenceService(null!, flowService, logger);
+        var act = () => new ConnectionReferenceService(new InactiveFakeShakedownGuard(), null!, flowService, logger);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
@@ -44,7 +45,7 @@ public class ConnectionReferenceServiceTests
         var logger = new NullLogger<ConnectionReferenceService>();
 
         // Act
-        var act = () => new ConnectionReferenceService(pool, null!, logger);
+        var act = () => new ConnectionReferenceService(new InactiveFakeShakedownGuard(), pool, null!, logger);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
@@ -59,7 +60,7 @@ public class ConnectionReferenceServiceTests
         var flowService = new Mock<IFlowService>().Object;
 
         // Act
-        var act = () => new ConnectionReferenceService(pool, flowService, null!);
+        var act = () => new ConnectionReferenceService(new InactiveFakeShakedownGuard(), pool, flowService, null!);
 
         // Assert
         act.Should().Throw<ArgumentNullException>()
@@ -75,7 +76,7 @@ public class ConnectionReferenceServiceTests
         var logger = new NullLogger<ConnectionReferenceService>();
 
         // Act
-        var service = new ConnectionReferenceService(pool, flowService, logger);
+        var service = new ConnectionReferenceService(new InactiveFakeShakedownGuard(), pool, flowService, logger);
 
         // Assert
         service.Should().NotBeNull();
@@ -126,7 +127,7 @@ public class ConnectionReferenceServiceTests
         pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(client.Object);
         var flowService = new Mock<IFlowService>().Object;
-        var service = new ConnectionReferenceService(pool.Object, flowService, NullLogger<ConnectionReferenceService>.Instance);
+        var service = new ConnectionReferenceService(new InactiveFakeShakedownGuard(), pool.Object, flowService, NullLogger<ConnectionReferenceService>.Instance);
         return (service, client);
     }
 
@@ -139,6 +140,19 @@ public class ConnectionReferenceServiceTests
         entity["connectorid"] = connectorId;
         entity["statecode"] = new OptionSetValue(0);
         return entity;
+    }
+
+    [Fact]
+    public async Task BindAsync_DuringAShakedown_IsRefusedBeforeConnecting()
+    {
+        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+        var service = new ConnectionReferenceService(new ActiveFakeShakedownGuard(), pool.Object, Mock.Of<IFlowService>(),
+            NullLogger<ConnectionReferenceService>.Instance);
+
+        var act = async () => await service.BindAsync("cr", "conn-123");
+
+        (await act.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(ErrorCodes.Safety.ShakedownActive);
+        pool.VerifyNoOtherCalls();
     }
 
     [Fact]

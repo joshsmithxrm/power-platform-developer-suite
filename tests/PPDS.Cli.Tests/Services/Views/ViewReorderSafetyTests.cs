@@ -145,6 +145,7 @@ public sealed class ViewReorderSafetyTests
         config.Setup(c => c.GetConfigAsync(ViewConfirmationCoverageTests.Target, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EnvironmentConfig { Type = EnvironmentType.Test, Protection = ProtectionLevel.Test });
         return new EnvironmentConfirmationService(
+            new InactiveFakeShakedownGuard(),
             new EnvironmentConfirmationContext("views-combination", "fixture-identity", ViewConfirmationCoverageTests.Target, false),
             config.Object, new EnvironmentAcknowledgementStore());
     }

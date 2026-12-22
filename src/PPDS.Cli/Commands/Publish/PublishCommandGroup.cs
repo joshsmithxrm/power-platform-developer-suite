@@ -8,6 +8,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.Pooling;
 using PPDS.Cli.Services.Solutions;
 using PPDS.Cli.Services.WebResources;
@@ -365,6 +366,8 @@ public static class PublishCommandGroup
             Console.Error.WriteLine("Specify entity logical names to publish. Example: ppds publish --type entity account contact");
             return ExitCodes.InvalidArguments;
         }
+
+        serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("metadata.publish");
 
         var entityNames = names.ToList();
 

@@ -5,6 +5,7 @@ using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Security;
@@ -461,6 +462,8 @@ public static class ImportCommand
                     debug,
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken);
+
+            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.import");
 
             if (outputFormat != OutputFormat.Json)
             {

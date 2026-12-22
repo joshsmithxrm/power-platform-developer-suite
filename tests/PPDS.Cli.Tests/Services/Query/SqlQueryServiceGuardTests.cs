@@ -20,8 +20,8 @@ namespace PPDS.Cli.Tests.Services.Query;
 /// Placement contract (see Phase C.5 of the shakedown-guard plan):
 /// the guard call lives in <see cref="SqlQueryService.ExecuteAsync"/> AFTER
 /// <c>PrepareExecutionAsync</c> returns and BEFORE
-/// <c>_planExecutor.ExecuteAsync</c>, gated on an executing result whose
-/// internal DML classification is true.
+/// <c>_planExecutor.ExecuteAsync</c>, gated on the statement itself holding
+/// DML, whether or not the request carries safety options.
 ///
 /// The test uses a <see cref="RecordingShakedownGuard"/> test double to
 /// observe whether <c>EnsureCanMutate</c> was invoked. The plan-executor
@@ -35,6 +35,13 @@ public class SqlQueryServiceGuardTests
     [InlineData("SELECT name FROM account", true, false, false)]
     [InlineData("DELETE FROM account WHERE name = 'x'", true, false, true)]
     [InlineData("DELETE FROM account WHERE name = 'x'", true, true, false)]
+    // A replay from the query history and some daemon clients send no safety options.
+    [InlineData("SELECT name FROM account", false, false, false)]
+    [InlineData("DELETE FROM account WHERE name = 'x'", false, false, true)]
+    [InlineData("DELETE FROM account", false, false, true)]
+    [InlineData("UPDATE account SET name = 'y' WHERE name = 'x'", false, false, true)]
+    [InlineData("INSERT INTO account (name) VALUES ('x')", false, false, true)]
+    [InlineData("SELECT name FROM account; DELETE FROM account WHERE name = 'x'", false, false, true)]
     public async Task DmlBranch_Blocks_AndSelectBranch_DoesNot(
         string sql,
         bool useDmlSafety,
@@ -87,8 +94,10 @@ public class SqlQueryServiceGuardTests
         }
     }
 
-    [Fact]
-    public async Task StreamingDmlBranch_InvokesShakedownGuardBeforeExecution()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StreamingDmlBranch_InvokesShakedownGuardBeforeExecution(bool useDmlSafety)
     {
         var guard = new RecordingShakedownGuard();
         var service = new SqlQueryService(
@@ -100,7 +109,7 @@ public class SqlQueryServiceGuardTests
         var request = new SqlQueryRequest
         {
             Sql = "DELETE FROM account WHERE name = 'x'",
-            DmlSafety = new DmlSafetyOptions { IsConfirmed = true }
+            DmlSafety = useDmlSafety ? new DmlSafetyOptions { IsConfirmed = true } : null
         };
 
         var exception = await Assert.ThrowsAsync<PpdsException>(async () =>
