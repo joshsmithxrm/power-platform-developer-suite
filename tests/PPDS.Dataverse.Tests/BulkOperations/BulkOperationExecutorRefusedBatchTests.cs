@@ -243,6 +243,65 @@ public class BulkOperationExecutorRefusedBatchTests
     }
 
     [Theory]
+    [InlineData(false)] // it loses the sign-in too, only later
+    [InlineData(true)] // Dataverse answers it
+    public async Task BatchUnderWayWhenAnotherLosesTheSignIn_IsNotTakenForCancelled(bool answered)
+    {
+        var bothSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = 0;
+        var fake = new FakeBulkDataverse(2) { BreaksOffOnCancel = true };
+        fake.BeforeAnswer = async (request, _) =>
+        {
+            if (Interlocked.Increment(ref sent) == 2) bothSent.SetResult();
+            await bothSent.Task;
+            if (((CreateMultipleRequest)request).Targets.Entities.Any(e => (string)e["name"] == "r0"))
+            {
+                // Long enough for the other batch to give up.
+                await Task.Delay(150);
+                if (answered) return;
+            }
+            throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.");
+        };
+        var records = Enumerable.Range(0, 8).Select(i => new Entity("account") { ["name"] = $"r{i}" }).ToList();
+
+        var thrown = await FluentActions.Awaiting(() => fake.CreateExecutor(2).CreateMultipleAsync(
+            "account", records, new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = 2, ContinueOnError = true }))
+            .Should().ThrowAsync<DataverseConnectionException>();
+
+        var done = thrown.Which.PartialResult!;
+        done.WasCancelled.Should().BeFalse();
+        (done.SuccessCount, done.FailureCount, done.NotAttemptedCount).Should().Be(answered ? (2, 0, 6) : (0, 0, 8));
+        fake.WrittenNames.Should().BeEquivalentTo(answered ? ["r0", "r1"] : Array.Empty<string>());
+    }
+
+    [Fact]
+    public async Task BatchThatMayHaveRunAndWaitsWhenAnotherLosesTheSignIn_IsUnconfirmed()
+    {
+        const int deadlock = -2147204784;
+        var refused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new FakeBulkDataverse(2);
+        fake.BeforeAnswer = async (request, _) =>
+        {
+            if (((CreateMultipleRequest)request).Targets.Entities.Any(e => (string)e["name"] == "r0"))
+            {
+                refused.TrySetResult();
+                throw Fault("Transaction was deadlocked", deadlock);
+            }
+            await refused.Task;
+            throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.");
+        };
+        var records = Enumerable.Range(0, 4).Select(i => new Entity("account") { ["name"] = $"r{i}" }).ToList();
+
+        var thrown = await FluentActions.Awaiting(() => fake.CreateExecutor(2).CreateMultipleAsync(
+            "account", records, new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = 2, ContinueOnError = true }))
+            .Should().ThrowAsync<DataverseConnectionException>();
+
+        var done = thrown.Which.PartialResult!;
+        done.Errors.Select(e => (e.Index, e.IsUnconfirmed)).Should().Equal((0, true), (1, true));
+        (done.NotAttemptedCount, done.WasCancelled).Should().Be((2, false));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task BatchThatMayHaveRunBeforeTheSignInWasLost_IsUnconfirmed(bool serviceDown)
