@@ -27,6 +27,53 @@ public class ConsoleProgressReporterTests : IDisposable
 
     private string GetOutput() => _capturedStdErr.ToString();
 
+    [Fact]
+    public void Ids_AreShortenedInEveryListOfAnImport_AndNotInOtherErrors()
+    {
+        var id = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var reporter = new ConsoleProgressReporter { OperationName = "Import" };
+        var error = new MigrationError
+        {
+            Phase = MigrationPhase.Importing, EntityLogicalName = "account", RecordId = id,
+            Message = $"account With Id = {id:D} and {other:N} Does Not Exist"
+        };
+
+        reporter.Report(new ProgressEventArgs
+        {
+            Phase = MigrationPhase.Importing, Entity = "account", Current = 1, Total = 1, FailureCount = 1, ErrorSamples = [error]
+        });
+        reporter.Complete(new MigrationResult { Success = false, FailureCount = 1, Errors = [error] });
+        reporter.Error(new ImportFailureException(error), "Import failed");
+
+        var output = GetOutput();
+        output.Should().Contain(id.ToString("D")[..8] + "...").And.Contain(other.ToString("N")[..8] + "...");
+        output.Should().NotContain(id.ToString("D")).And.NotContain(other.ToString("N"));
+
+        reporter.Error(new InvalidOperationException($"No profile {id:D}"), null);
+        GetOutput().Should().Contain($"No profile {id:D}", "the reader needs the full id to act on it");
+    }
+
+    [Fact]
+    public void Complete_SaysWhichRecordsAreIncompleteAndWhichTablesHadNothing()
+    {
+        var id = Guid.NewGuid();
+        MigrationError Missed(MigrationPhase phase) =>
+            new() { Phase = phase, EntityLogicalName = "account", RecordId = id, Message = "Refused" };
+
+        new ConsoleProgressReporter { OperationName = "Import" }.Complete(new MigrationResult
+        {
+            Success = false, SuccessCount = 1, FailureCount = 2, RecordsIncomplete = 1,
+            EmptyTables = ["contact"], SkippedTables = ["task", "lead"],
+            Errors = [Missed(MigrationPhase.ProcessingFiles), Missed(MigrationPhase.ProcessingStateTransitions)]
+        });
+
+        var output = GetOutput();
+        output.Should().Contain("1 imported record(s) incomplete");
+        output.Should().Contain("account: 1 incomplete").And.NotContain("account: 2");
+        output.Should().Contain("Tables with no records: contact").And.Contain("Tables marked skip: task, lead");
+    }
+
     #region Complete() — Source vs Imported Comparison (#280)
 
     [Fact]

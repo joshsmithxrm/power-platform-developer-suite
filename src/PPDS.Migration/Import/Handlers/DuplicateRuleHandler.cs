@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
+using PPDS.Migration.Progress;
 
 namespace PPDS.Migration.Import.Handlers
 {
@@ -70,6 +72,13 @@ namespace PPDS.Migration.Import.Handlers
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _logger?.LogWarning(ex, "Failed to publish duplicate rule {RuleId}", targetId);
+                    context.HandlerErrors.Enqueue(new MigrationError
+                    {
+                        Phase = MigrationPhase.ProcessingStateTransitions,
+                        EntityLogicalName = entityLogicalName,
+                        RecordId = sourceId,
+                        Message = "Duplicate rule was not published: " + ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
+                    });
                 }
             }
         }

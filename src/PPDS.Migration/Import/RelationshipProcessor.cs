@@ -108,7 +108,8 @@ namespace PPDS.Migration.Import
 
             // Track all exceptions for non-ContinueOnError mode
             var exceptions = new ConcurrentBag<Exception>();
-            var errors = new ConcurrentQueue<MigrationError>();
+            var outcomes = context.RelationshipOutcomes ?? new RelationshipTally();
+            var failedTargets = 0;
             var shouldStop = false;
 
             // The first tracked reporting interruption of this run, captured where the tick throws it (#2218).
@@ -202,32 +203,73 @@ namespace PPDS.Migration.Import
                     // Get client from pool - each parallel operation gets its own client
                     await using var client = await _connectionPool.GetClientAsync(null, cancellationToken: ct).ConfigureAwait(false);
 
-                    var relatedEntities = new EntityReferenceCollection();
-                    foreach (var targetId in mappedTargetIds)
+                    var requests = new Queue<IReadOnlyList<Guid>>();
+                    requests.Enqueue(mappedTargetIds);
+                    while (requests.TryDequeue(out var targetIds))
                     {
-                        relatedEntities.Add(new EntityReference(m2mData.TargetEntityName, targetId));
-                    }
+                        if (shouldStop)
+                            return;
 
-                    var request = new AssociateRequest
-                    {
-                        Target = new EntityReference(entityName, sourceNewId),
-                        RelatedEntities = relatedEntities,
-                        Relationship = new Relationship(resolvedRelationshipName)
-                    };
-                    request.ApplyBypassOptions(context.Options);
+                        var relatedEntities = new EntityReferenceCollection();
+                        foreach (var targetId in targetIds)
+                        {
+                            relatedEntities.Add(new EntityReference(m2mData.TargetEntityName, targetId));
+                        }
 
-                    var accepted = false;
-                    try
-                    {
-                        await client.ExecuteAsync(request).ConfigureAwait(false);
-                        accepted = true;
-                        var newSuccess = Interlocked.Add(ref successCount, mappedTargetIds.Count);
-                        // Settled before the notice, so an interrupted import still reports it.
-                        context.RelationshipOutcomes?.AddSucceeded(mappedTargetIds.Count);
-                        var current = Interlocked.Add(ref processedAssociations, mappedTargetIds.Count);
+                        var request = new AssociateRequest
+                        {
+                            Target = new EntityReference(entityName, sourceNewId),
+                            RelatedEntities = relatedEntities,
+                            Relationship = new Relationship(resolvedRelationshipName)
+                        };
+                        request.ApplyBypassOptions(context.Options);
+
+                        try
+                        {
+                            await client.ExecuteAsync(request).ConfigureAwait(false);
+                        }
+                        // One link that already exists rejects the whole request, so its other links were not made.
+                        // Send each link on its own to find out which ones exist.
+                        catch (Exception ex) when (targetIds.Count > 1 && IsDuplicateAssociationError(ex))
+                        {
+                            foreach (var targetId in targetIds)
+                                requests.Enqueue(new[] { targetId });
+                            continue;
+                        }
+                        // The desired state (the association exists) is already achieved.
+                        catch (Exception ex) when (IsDuplicateAssociationError(ex))
+                        {
+                            _logger?.LogDebug("Association already exists for {Source} via {Relationship} - treating as success",
+                                sourceNewId, m2mData.RelationshipName);
+                            Interlocked.Increment(ref skippedDuplicateCount);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.LogDebug(ex, "Failed to associate {Source} with {TargetCount} targets via {Relationship}",
+                                sourceNewId, targetIds.Count, m2mData.RelationshipName);
+                            Interlocked.Increment(ref failureCount);
+                            Interlocked.Add(ref failedTargets, targetIds.Count);
+                            outcomes.AddFailed(DescribeFailure(entityName, m2mData, targetIds, ex));
+
+                            if (!context.Options.ContinueOnError)
+                            {
+                                shouldStop = true;
+                                exceptions.Add(ex);
+                                return;
+                            }
+                            continue;
+                        }
+
+                        // Settled before the notice, so an interrupted import still reports it, and a failing notice
+                        // can no longer change it.
+                        var newSuccess = Interlocked.Add(ref successCount, targetIds.Count);
+                        outcomes.AddSucceeded(targetIds.Count);
+                        var current = Interlocked.Add(ref processedAssociations, targetIds.Count);
 
                         // Report progress (throttled to reduce log verbosity)
-                        if (ShouldReportProgress(current, totalTargetAssociations))
+                        if (!ShouldReportProgress(current, totalTargetAssociations))
+                            continue;
+                        try
                         {
                             ReportAssociationProgress(context, new ProgressEventArgs
                             {
@@ -240,56 +282,16 @@ namespace PPDS.Migration.Import
                                 Message = $"[M2M] {resolvedRelationshipName}"
                             }, interruption, cancellationToken);
                         }
-                    }
-                    // A failure to notify about a settled association is not an association outcome. It
-                    // escapes: this import's own report-write failure always, a cancellation the progress
-                    // observer threw always, and any other progress observer failure after a settled file
-                    // rejection (the tick lets through only what it does not drop).
-                    catch (Exception ex) when (!IsNotificationFailure(context, ex))
-                    {
-                        // Check if this is a "duplicate key" error - association already exists
-                        // This is idempotent success: the desired state (association exists) is achieved
-                        if (IsDuplicateAssociationError(ex))
+                        // This import's own report-write failure and a cancellation the observer threw always escape.
+                        // Any other observer failure is not an association outcome: the target accepted the link.
+                        catch (Exception ex) when (!IsNotificationFailure(context, ex))
                         {
-                            _logger?.LogDebug("Association already exists for {Source} via {Relationship} - treating as success",
-                                sourceNewId, m2mData.RelationshipName);
-
-                            // Count as success since the association exists (idempotent)
-                            var newSuccess = Interlocked.Add(ref successCount, mappedTargetIds.Count);
-                            context.RelationshipOutcomes?.AddSucceeded(mappedTargetIds.Count);
-                            var current = Interlocked.Add(ref processedAssociations, mappedTargetIds.Count);
-                            Interlocked.Increment(ref skippedDuplicateCount);
-
-                            // Report progress (throttled to reduce log verbosity)
-                            if (ShouldReportProgress(current, totalTargetAssociations))
-                            {
-                                ReportAssociationProgress(context, new ProgressEventArgs
-                                {
-                                    Phase = MigrationPhase.ProcessingRelationships,
-                                    Entity = entityName,
-                                    Relationship = resolvedRelationshipName,
-                                    Current = current,
-                                    Total = totalTargetAssociations,
-                                    SuccessCount = newSuccess,
-                                    Message = $"[M2M] {resolvedRelationshipName}"
-                                }, interruption, cancellationToken);
-                            }
-                        }
-                        else
-                        {
-                            // Genuine failure - log and potentially stop
-                            _logger?.LogDebug(ex, "Failed to associate {Source} with {TargetCount} targets via {Relationship}",
-                                sourceNewId, mappedTargetIds.Count, m2mData.RelationshipName);
-                            Interlocked.Increment(ref failureCount);
-                            context.RelationshipOutcomes?.AddFailed();
-                            // A progress observer can also fail here, after the target accepted the link.
-                            if (!accepted)
-                                errors.Enqueue(DescribeFailure(entityName, m2mData, mappedTargetIds, ex));
-
+                            _logger?.LogWarning(ex, "Could not report association progress");
                             if (!context.Options.ContinueOnError)
                             {
                                 shouldStop = true;
                                 exceptions.Add(ex);
+                                return;
                             }
                         }
                     }
@@ -311,9 +313,13 @@ namespace PPDS.Migration.Import
             if (!exceptions.IsEmpty)
             {
                 var allExceptions = exceptions.ToArray();
-                throw allExceptions.Length == 1
+                var stop = allExceptions.Length == 1
                     ? allExceptions[0]
                     : new AggregateException("Multiple M2M association failures", allExceptions);
+                // The rows are recorded above. Say how many links were not sent.
+                if (outcomes.Failed > 0)
+                    context.RejectionStop = new RejectionStop(stop, totalTargetAssociations - processedAssociations - failedTargets);
+                throw stop;
             }
 
             // Report final completion (parallel counting may not hit exact total)
@@ -358,7 +364,7 @@ namespace PPDS.Migration.Import
                 SuccessCount = successCount,
                 FailureCount = failureCount,
                 Duration = stopwatch.Elapsed,
-                Errors = errors.ToArray()
+                Errors = outcomes.Errors
             };
         }
 

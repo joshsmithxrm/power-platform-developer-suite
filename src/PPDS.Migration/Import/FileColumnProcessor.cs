@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using PPDS.Dataverse.Security;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 
@@ -69,6 +70,8 @@ namespace PPDS.Migration.Import
             var stopwatch = Stopwatch.StartNew();
             var successCount = 0;
             var failureCount = 0;
+            var total = context.Data.FileData.Sum(table => table.Value.Count);
+            var withheld = 0; // files of records that were not written
 
             context.TrackedProgress.Report(new ProgressEventArgs
             {
@@ -86,29 +89,32 @@ namespace PPDS.Migration.Import
                     if (context.WrittenRecords != null && !context.WrittenRecords.Contains(entityName, fileData.RecordId)
                         && context.Data.EntityData.TryGetValue(entityName, out var rows)
                         && rows.Any(row => row.Id == fileData.RecordId))
+                    {
+                        withheld++;
                         continue;
+                    }
                     if (!context.TryGetWrittenId(entityName, fileData.RecordId, out var targetRecordId))
                     {
                         _logger?.LogWarning(
                             "No ID mapping found for file column upload: {Entity}/{RecordId}/{Field}",
                             entityName, fileData.RecordId, fileData.FieldName);
 
-                        if (context.Options.ContinueOnError)
+                        failureCount++;
+                        errors.Add(new MigrationError
                         {
-                            failureCount++;
-                            errors.Add(new MigrationError
-                            {
-                                Phase = MigrationPhase.Importing,
-                                EntityLogicalName = entityName,
-                                RecordId = fileData.RecordId,
-                                Message = $"No ID mapping for file column '{fileData.FieldName}' upload — record may not have been imported"
-                            });
-                            ReportError(context, errors[^1]);
+                            Phase = MigrationPhase.ProcessingFiles,
+                            EntityLogicalName = entityName,
+                            RecordId = fileData.RecordId,
+                            Message = $"No ID mapping for file column '{fileData.FieldName}' upload — record may not have been imported"
+                        });
+                        ReportError(context, errors[^1]);
+                        if (context.Options.ContinueOnError)
                             continue;
-                        }
 
-                        throw new InvalidOperationException(
+                        var stop = new InvalidOperationException(
                             $"No ID mapping found for {entityName}/{fileData.RecordId}. Cannot upload file column '{fileData.FieldName}'.");
+                        context.RejectionStop = new RejectionStop(stop, total - withheld - successCount - failureCount);
+                        throw stop;
                     }
 
                     try
@@ -137,16 +143,18 @@ namespace PPDS.Migration.Import
                         failureCount++;
                         var error = new MigrationError
                         {
-                            Phase = MigrationPhase.Importing,
+                            Phase = MigrationPhase.ProcessingFiles,
                             EntityLogicalName = entityName,
                             RecordId = fileData.RecordId,
-                            Message = $"File column '{fileData.FieldName}' upload failed: {ex.Message}"
+                            Message = $"File column '{fileData.FieldName}' upload failed: " +
+                                ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
                         };
                         errors.Add(error);
                         ReportError(context, error);
 
                         if (!context.Options.ContinueOnError)
                         {
+                            context.RejectionStop = new RejectionStop(ex, total - withheld - successCount - failureCount);
                             throw;
                         }
                     }

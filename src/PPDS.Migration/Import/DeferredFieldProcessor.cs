@@ -243,8 +243,17 @@ namespace PPDS.Migration.Import
                     Message = $"Updating deferred fields: {fieldList}"
                 });
 
-                var result = await ExecuteUpdatesAsync(
-                    entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
+                BulkOperationResult result;
+                try
+                {
+                    result = await ExecuteUpdatesAsync(
+                        entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (outcomes.IsMarkedStop(ex) && !outcomes.IsCleanupStop(ex))
+                {
+                    outcomes.AddNotAttempted(pending.Skip(group + 1).Sum(item => item.Updates.Count));
+                    throw;
+                }
 
                 if (result.WasCancelled)
                     throw new OperationCanceledException(cancellationToken);
@@ -488,29 +497,25 @@ namespace PPDS.Migration.Import
                         Message = ConnectionStringRedactor.RedactExceptionMessage(rejection.Message)
                     });
 
-                    // A strict stop reports the rejection itself.
-                    if (context.Options.ContinueOnError)
-                    {
-                        outcomes.AddRejection(entityName, sourceIds[i],
-                            (rejection as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail?.ErrorCode,
-                            rejection.Message);
-                    }
-                    else
+                    outcomes.AddRejection(entityName, sourceIds[i],
+                        (rejection as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail?.ErrorCode,
+                        rejection.Message);
+                    if (!context.Options.ContinueOnError)
                     {
                         // A strict rejection is the primary outcome and stops the phase, once, even when the
                         // release then threw a cancellation or this import's own report failure (#2218). That
                         // secondary interruption is logged, not thrown. The rejection is marked so the importer
-                        // keeps the confirmed counts the interruption would have kept; it is still one failed
-                        // record, so it is not a cleanup diagnostic. Without such a release interruption the
-                        // strict stop is unchanged (#1945) and nothing is marked.
+                        // keeps the confirmed counts and the row recorded above (#1945). It is still one failed
+                        // record, so it is not a cleanup diagnostic.
                         if (interruption != null)
                         {
                             _logger?.LogDebug(interruption.SourceException,
                                 "Releasing the client for {Entity} record {RecordId} was interrupted after its update failed",
                                 entityName, updates[i].Id);
-                            outcomes.MarkStop(rejection, cleanupDiagnostic: false);
                         }
 
+                        outcomes.AddNotAttempted(updates.Count - i - 1);
+                        outcomes.MarkStop(rejection, cleanupDiagnostic: false);
                         ExceptionDispatchInfo.Throw(rejection);
                     }
                 }

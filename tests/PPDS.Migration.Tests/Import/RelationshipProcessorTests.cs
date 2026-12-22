@@ -71,6 +71,99 @@ public class RelationshipProcessorTests
         result.FailureCount.Should().Be(failedOperations);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProcessAsync_OneOfSeveralLinksExists_MakesTheOthers(bool continueOnError)
+    {
+        // Dataverse refuses the whole request when one of its links exists, so none of the others is made by it.
+        var (source, existing, second, third) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var context = LinkContext(source, continueOnError, null, existing, second, third);
+        var made = new HashSet<Guid> { existing };
+        SetupLinks(request =>
+        {
+            var targets = request.RelatedEntities.Select(r => r.Id).ToList();
+            if (targets.Any(made.Contains)) throw new InvalidOperationException("Cannot insert duplicate key");
+            made.UnionWith(targets);
+        });
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        made.Should().BeEquivalentTo(new[] { existing, second, third });
+        result.Success.Should().BeTrue();
+        result.SuccessCount.Should().Be(3);
+        result.FailureCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_OneOfSeveralLinksExistsAndAnotherIsRefused_NamesTheRefusedLink()
+    {
+        var (source, existing, refused) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var context = LinkContext(source, true, null, existing, refused);
+        SetupLinks(request => throw new InvalidOperationException(
+            request.RelatedEntities.Any(r => r.Id == existing) ? "Cannot insert duplicate key" : "Refused by a rule"));
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.SuccessCount.Should().Be(1);
+        result.FailureCount.Should().Be(1);
+        var error = result.Errors.Should().ContainSingle().Subject;
+        error.RecordId.Should().Be(source);
+        error.Message.Should().Contain(refused.ToString()).And.Contain("Refused by a rule").And.NotContain(existing.ToString());
+    }
+
+    [Theory]
+    [InlineData("reporter failed")]
+    [InlineData("Cannot insert duplicate key")]
+    public async Task ProcessAsync_ReporterFailsAfterAnAcceptedLink_KeepsTheLinkAsMade(string text)
+    {
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Relationship != null && e.SuccessCount > 0 && e.Message != "[M2M] Completed")))
+            .Throws(new InvalidOperationException(text));
+        var context = LinkContext(Guid.NewGuid(), true, progress.Object, Guid.NewGuid());
+        var sent = 0;
+        SetupLinks(_ => sent++);
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        progress.Verify(p => p.Report(It.IsAny<ProgressEventArgs>()), Times.AtLeastOnce);
+        sent.Should().Be(1);
+        result.Success.Should().BeTrue();
+        result.SuccessCount.Should().Be(1);
+        result.FailureCount.Should().Be(0);
+        result.Errors.Should().BeEmpty();
+    }
+
+    private void SetupLinks(Action<AssociateRequest> receive) =>
+        _client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is AssociateRequest)))
+            .Returns((OrganizationRequest r) =>
+            {
+                try { receive((AssociateRequest)r); }
+                catch (Exception ex) { return Task.FromException<OrganizationResponse>(ex); }
+                return Task.FromResult(new OrganizationResponse());
+            });
+
+    private ImportContext LinkContext(Guid source, bool continueOnError, IProgressReporter? progress, params Guid[] targets)
+    {
+        var ids = new IdMappingCollection();
+        ids.AddMapping("account", source, source);
+        foreach (var target in targets) ids.AddMapping("contact", target, target);
+        var context = CreateContext(new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+        {
+            ["account"] =
+            [
+                new ManyToManyRelationshipData
+                {
+                    RelationshipName = "account_contacts", SourceEntityName = "account", SourceId = source,
+                    TargetEntityName = "contact", TargetIds = targets.ToList()
+                }
+            ]
+        }, ids, progress);
+        context.Options.ContinueOnError = continueOnError;
+        return context;
+    }
+
     #region ProcessAsync — basic M2M association
 
     [Fact]

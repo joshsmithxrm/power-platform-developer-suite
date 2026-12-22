@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Threading;
+using PPDS.Migration.Progress;
 
 namespace PPDS.Migration.Import
 {
@@ -11,6 +13,7 @@ namespace PPDS.Migration.Import
     /// </summary>
     internal sealed class RelationshipTally
     {
+        private readonly ConcurrentQueue<MigrationError> _errors = new();
         private int _succeeded;
         private int _failed;
 
@@ -22,7 +25,13 @@ namespace PPDS.Migration.Import
 
         internal void AddSucceeded(int targets) => Interlocked.Add(ref _succeeded, targets);
 
-        internal void AddFailed() => Interlocked.Increment(ref _failed);
+        internal void AddFailed(MigrationError error)
+        {
+            _errors.Enqueue(error);
+            Interlocked.Increment(ref _failed);
+        }
+
+        internal MigrationError[] Errors => _errors.ToArray();
 
         /// <summary>The settled counts as a phase result, for an interrupted import only.</summary>
         internal PhaseResult Snapshot()
@@ -34,7 +43,8 @@ namespace PPDS.Migration.Import
                 Success = failed == 0,
                 RecordsProcessed = succeeded + failed,
                 SuccessCount = succeeded,
-                FailureCount = failed
+                FailureCount = failed,
+                Errors = Errors
             };
         }
     }

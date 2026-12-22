@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
@@ -133,6 +134,12 @@ namespace PPDS.Migration.Import
         // outside the importer.
         internal DeferredTally? DeferredOutcomes { get; set; }
 
+        // Set by the file and relationship phases when a rejection stops them. Matched by reference.
+        internal RejectionStop? RejectionStop { get; set; }
+
+        // Failures of a post-import handler that do not stop it. The importer adds them to its errors.
+        internal ConcurrentQueue<MigrationError> HandlerErrors { get; } = new();
+
         /// <summary>
         /// Gets or sets the warning collector shared across the import pipeline.
         /// Phase processors write non-fatal warnings here (e.g., skipped role mappings)
@@ -155,4 +162,11 @@ namespace PPDS.Migration.Import
         /// </summary>
         public Dictionary<string, int>? TargetEntityTypeCodes { get; set; }
     }
+
+    /// <summary>
+    /// The exception a phase stopped with, after it recorded the rejection as an error that names the record.
+    /// </summary>
+    /// <param name="Exception">The exception that the phase throws.</param>
+    /// <param name="NotAttempted">Work of this phase that was not sent.</param>
+    internal sealed record RejectionStop(Exception Exception, int NotAttempted);
 }

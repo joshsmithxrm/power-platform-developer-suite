@@ -74,9 +74,8 @@ namespace PPDS.Migration.Import
         /// <summary>
         /// Marks, by reference, the exception a strict run's deferred phase is about to stop with, so the importer
         /// keeps the confirmed counts for it (#2218). A release failure after a confirmed update and a
-        /// bulk interruption after a settled probe are run diagnostics. A rejection whose client release
-        /// was interrupted is still a failed record. Other strict ordinary stops retain the phase's own
-        /// outcome (#1945). The exception is never matched by type or message.
+        /// bulk interruption after a settled probe are run diagnostics. A rejection is still a failed record, and
+        /// is already listed (#1945). The exception is never matched by type or message.
         /// </summary>
         internal void MarkStop(Exception stop, bool cleanupDiagnostic)
         {

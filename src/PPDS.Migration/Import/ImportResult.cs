@@ -41,6 +41,13 @@ namespace PPDS.Migration.Import
         internal int? StoppedWriteFailureCount { get; set; }
 
         /// <summary>
+        /// Records that were written and then missed a deferred lookup, file upload, state or status change or duplicate
+        /// rule publication. Each is counted once, and also in <see cref="RecordsImported"/>. <see cref="Errors"/>
+        /// has one entry per failed step.
+        /// </summary>
+        public int RecordsIncomplete { get; set; }
+
+        /// <summary>
         /// Gets or sets the number of records updated (deferred fields).
         /// </summary>
         public int RecordsUpdated { get; set; }
