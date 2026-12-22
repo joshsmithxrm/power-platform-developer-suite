@@ -120,5 +120,3 @@ end_of_line = lf
 [Dockerfile*]
 end_of_line = lf
 
-[devcontainer.json]
-end_of_line = lf
