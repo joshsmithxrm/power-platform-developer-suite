@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking for clients that match `Operation.Internal` on a refused read: the answer now says why.** `ppds_query_fetch`, `ppds_data_schema`, `ppds_data_analyze` and `ppds_metadata_entity` answered "An internal error occurred", so an agent could not correct its request. They now report `Query.ExecutionFailed` with Dataverse's reason, `Query.InvalidFetchXml` for FetchXML that cannot be read, and, for the three tools that take a table, `Operation.NotFound` for one that does not exist (#2357).
 - **Breaking:** `ppds_connection_references_list` and `ppds_environment_variables_list` refuse a solution that does not exist with `Operation.NotFound`, instead of returning an empty list. `solutionId` accepts a unique name or an id (#2295).
 - Set `PPDS_NO_INTERACTIVE_SIGN_IN=1` to keep the MCP server from prompting for sign-in. (#2265)
 - **Breaking:** `ppds_plugin_traces_delete` refuses unrestricted filters, undeclared argument names, and invalid record IDs before connecting. Supply exactly one deletion mode, omit unused text filters, and use nonzero hyphenated IDs, optionally in braces. Tool validation errors reach the client with a code and message. Protected targets still require `confirmEnvironment` on every call (#1823, #1939).

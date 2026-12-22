@@ -1,7 +1,10 @@
+using System.ServiceModel;
 using System.Text.Json;
+using Microsoft.Xrm.Sdk;
 using ModelContextProtocol;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Metadata.Authoring;
+using PPDS.Dataverse.Security;
 
 namespace PPDS.Mcp.Infrastructure;
 
@@ -83,6 +86,38 @@ public static class McpToolErrorHelper
 
         var json = JsonSerializer.Serialize(payload, SerializerOptions);
         throw new McpException(json, McpErrorCode.InternalError);
+    }
+
+    /// <summary>Dataverse's code for a record or table that does not exist (0x80040217).</summary>
+    private const int ObjectDoesNotExist = unchecked((int)0x80040217);
+
+    /// <summary>
+    /// For a tool that only reads what the caller named: says why Dataverse refused the read, so an agent can correct
+    /// its request (#2357). Dataverse's text is about the query, its tables and columns; known secret keys are redacted
+    /// from it, as the CLI does. Every other failure is reported as <see cref="ThrowStructuredError(Exception)"/> does.
+    /// </summary>
+    /// <param name="ex">The originating exception.</param>
+    /// <param name="table">The table the caller named, for a tool that reads one table.</param>
+    /// <exception cref="McpException">Always thrown.</exception>
+    public static void ThrowReadError(Exception ex, string? table = null)
+    {
+        for (var cause = ex; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is not FaultException<OrganizationServiceFault> fault)
+                continue;
+
+            if (table is not null && fault.Detail?.ErrorCode == ObjectDoesNotExist)
+            {
+                ThrowStructuredError(new PpdsException(ErrorCodes.Operation.NotFound,
+                    $"Table '{table}' does not exist in this environment. Give its logical name, such as 'account'; " +
+                    "ppds_metadata_entities lists them.", ex));
+            }
+
+            ThrowStructuredError(new PpdsException(ErrorCodes.Query.ExecutionFailed,
+                $"Dataverse refused the request: {ConnectionStringRedactor.RedactExceptionMessage(fault.Message)}", ex));
+        }
+
+        ThrowStructuredError(ex);
     }
 
     /// <summary>
