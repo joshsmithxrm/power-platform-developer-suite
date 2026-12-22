@@ -147,7 +147,7 @@ public static class PushCommand
 
             if (result.Conflicts.Count > 0)
             {
-                var (summary, guidance) = DescribeConflicts(path, result.Conflicts, result.OtherEnvironment);
+                var (summary, guidance) = DescribeConflicts(result.Conflicts, result.OtherEnvironment);
                 if (globalOptions.IsJsonMode)
                 {
                     var conflictError = new StructuredError(
@@ -243,7 +243,7 @@ public static class PushCommand
     /// times are known and differ.
     /// </summary>
     internal static (string Summary, string Guidance) DescribeConflicts(
-        string path, IReadOnlyList<ConflictResource> conflicts, bool otherEnvironment)
+        IReadOnlyList<ConflictResource> conflicts, bool otherEnvironment)
     {
         var unknown = conflicts.Count(c => !c.ChangedDuringUpload && c.ServerModifiedOn is null);
         var changed = conflicts.Count(IsKnownServerChange);
