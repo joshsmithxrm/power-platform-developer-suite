@@ -218,14 +218,8 @@ Measure first-pass success, duplicate gate runs per source head, queue time and
 failed-job retry latency from actual workflow records; do not infer improvement
 from a green aggregate badge or from test counts alone.
 
-Release documentation edits select Python contracts without rebuilding native
-artifacts. Changes to actual native inputs or their workflows still select the
-complete five-native/four-VSIX matrix. For final artifact qualification, the
-read-only `Test` workflow accepts manual dispatch on the selected ref and binds
-checkout/provenance to its resolved commit. It also runs Python contracts; it
-does not establish full .NET or Extension-suite qualification. Its distinct
-`Native candidate qualification` check and concurrency group preserve automatic
-required checks and active runs. This prepares a route; it does not dispatch it.
+The pull request to `main` runs Full verification. To run it separately, dispatch it on a branch or tag that points at
+the release commit; this works once `full-verification.yml` is on `main`. Verify the resolved SHA and the native and VSIX results.
 A reused artifact keeps its original compiled Git/MinVer identity.
 
 ## Release Scope Analysis
@@ -288,7 +282,7 @@ is in the [release runbook](runbooks/release.md).
 
 A breaking pull request carries the `breaking-change` label. The Changelog
 Check fails when the label and the description's breaking statement disagree
-(see [Merge Policy](MERGE-POLICY.md#changelog-check-not-required)).
+(see [contributor instructions](../CONTRIBUTING.md#process)).
 
 The label reaches the release plan as a file. `--breaking-prs-file` takes the
 JSON that `gh pr list --state merged --label breaking-change --json
@@ -417,11 +411,6 @@ the same way. CLI prereleases do not require a Marketplace refresh; malformed
 CLI or Extension release tags are reported as diagnostics and cannot outrank a
 valid tag. This automation only manages advisory issues. It never creates a tag,
 publishes an artifact, or invokes a release workflow.
-
-The weekly cadence check similarly validates release-looking tags through the
-shared strict SemVer implementation, discovers valid package tag prefixes from
-the release graph, and normalizes git's ISO-strict timestamps and the current
-time to UTC before calculating elapsed weeks.
 
 ## Automated Public Artifact Verification
 

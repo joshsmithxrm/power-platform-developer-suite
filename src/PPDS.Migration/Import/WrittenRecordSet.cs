@@ -49,10 +49,13 @@ namespace PPDS.Migration.Import
             var failedIds = new HashSet<Guid>();
             var failuresById = new Dictionary<Guid, int>();
             var attributedFailures = 0;
+            var key = entityName.ToLowerInvariant();
             foreach (var error in result.Errors)
             {
                 if (error.RecordId is { } id && id != Guid.Empty && sentIds.Contains(id))
                 {
+                    // An explicitly unconfirmed row is excluded from successes and remains unknown.
+                    if (error.IsUnconfirmed) _unknown[(key, id)] = 0;
                     failedIds.Add(id);
                     failuresById[id] = failuresById.TryGetValue(id, out var n) ? n + 1 : 1;
                     attributedFailures++;
@@ -74,7 +77,6 @@ namespace PPDS.Migration.Import
                 successesOwed += Math.Max(0, sends - failures);
             }
 
-            var key = entityName.ToLowerInvariant();
             if (result.FailureCount > attributedFailures
                 || result.SuccessCount < sent.Count - Math.Min(attributedFailures, result.FailureCount)
                 || result.SuccessCount < successesOwed)

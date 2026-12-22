@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace PPDS.Dataverse.BulkOperations
 {
@@ -14,7 +15,7 @@ namespace PPDS.Dataverse.BulkOperations
         public int SuccessCount { get; init; }
 
         /// <summary>
-        /// Gets the number of failed operations.
+        /// Gets the number of unsuccessful operations, including writes marked unconfirmed in Errors.
         /// </summary>
         public int FailureCount { get; init; }
 
@@ -34,7 +35,7 @@ namespace PPDS.Dataverse.BulkOperations
         public bool IsSuccess => FailureCount == 0;
 
         /// <summary>
-        /// Gets the total number of operations attempted.
+        /// Gets the total number of operations attempted, including unconfirmed entity writes.
         /// </summary>
         public int TotalCount => SuccessCount + FailureCount;
 
@@ -63,6 +64,12 @@ namespace PPDS.Dataverse.BulkOperations
     public class BulkOperationError
     {
         /// <summary>
+        /// Gets whether a dispatched write lacked a confirmed response. Verify the target before retrying.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsUnconfirmed { get; init; }
+
+        /// <summary>
         /// Gets the zero-based index of the record in the input collection passed to the bulk operation,
         /// counted across all batches (not the record's position within its own batch).
         /// </summary>
@@ -72,6 +79,13 @@ namespace PPDS.Dataverse.BulkOperations
         /// Gets the record ID, if available.
         /// </summary>
         public Guid? RecordId { get; init; }
+
+        /// <summary>
+        /// Occurrences of each known target ID in one failed standard-table UpdateMultiple request.
+        /// Shared by its row errors. These IDs identify request membership only.
+        /// </summary>
+        [JsonIgnore]
+        public IReadOnlyDictionary<Guid, int>? SharedUpdateTargetCounts { get; init; }
 
         /// <summary>
         /// Gets the error code.

@@ -5,6 +5,12 @@ description: Connect to a Dataverse environment and read one account from a note
 
 Read one account from an environment where you have permission to view accounts. Have its Dataverse URL ready. Choose the path you want to use.
 
+:::warning[Data-correctness notice]
+
+SQL run through PPDS 1.x can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions. Read the [data-correctness notice](../reference/releases/data-correctness-1x.md).
+
+:::
+
 ## In VS Code
 
 1. Install [PPDS for VS Code](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite). The extension includes its own CLI.

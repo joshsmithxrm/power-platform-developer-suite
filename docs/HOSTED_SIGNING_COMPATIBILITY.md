@@ -209,7 +209,7 @@ publish passes one (`dotnet publish -r <rid>`) and restore hands it on to the
 referenced PPDS.Plugins project. The committed lock file has no runtime
 sections, so such a restore writes its own lock file under `obj/` instead. That
 covers the CLI release binaries (`release-cli.yml`), the single-file test job
-(`test.yml`) and the extension's bundled CLI
+(`full-verification.yml`) and the extension's bundled CLI
 (`src/PPDS.Extension/tools/bundle-cli.mjs`). The
 `PPDS.Plugins.dll` inside the released CLI therefore still comes from an
 unlocked restore. Locking the CLI and the other published packages is a later
