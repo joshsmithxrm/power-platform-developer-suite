@@ -69,7 +69,7 @@ public static class FilterTranspiler
         }
 
         return SqlTextThread.Run(expression, $"The filter for '{entityName}'", ErrorCodes.Validation.InvalidValue,
-            () => TranspileCore(entityName, expression));
+            () => TranspileCore(entityName, expression), "Split the work into several commands.");
     }
 
     private static string TranspileCore(string entityName, string expression)

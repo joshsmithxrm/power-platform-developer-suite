@@ -17,8 +17,9 @@ internal static class SqlTextThread
     internal const int MaxLength = 200_000;
 
     /// <summary>
-    /// The most parentheses that may be open at one place. The parser's time grows with the square of it: 90,000 took
-    /// half a minute, and this many take less than a second.
+    /// The most parentheses that may be open at one place. The parser's time grows with the square of it: around a
+    /// condition, 90,000 took half a minute, and this many take less than a second. Around joined tables it is far slower:
+    /// 2,000 took half a minute.
     /// </summary>
     internal const int MaxOpenParentheses = 5_000;
 
@@ -57,11 +58,12 @@ internal static class SqlTextThread
     /// <param name="name">What the text is, for the refusal, such as "The filter".</param>
     /// <param name="errorCode">The code of the refusal.</param>
     /// <param name="work">The work. Its exceptions reach the caller as they are.</param>
-    internal static T Run<T>(string text, string name, string errorCode, Func<T> work)
+    /// <param name="advice">What the user can do about a refusal, as a sentence.</param>
+    internal static T Run<T>(string text, string name, string errorCode, Func<T> work, string? advice = null)
     {
         if (WhyNotRead(text) is { } reason)
         {
-            throw new PpdsException(errorCode, $"{name} {reason}.");
+            throw new PpdsException(errorCode, $"{name} {reason}.{(advice is null ? "" : " " + advice)}");
         }
 
         T result = default!;

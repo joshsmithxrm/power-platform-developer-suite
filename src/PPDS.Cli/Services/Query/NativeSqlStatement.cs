@@ -42,7 +42,7 @@ internal sealed class NativeSqlStatement
     /// (<see cref="ErrorCodes.Query.TdsIncompatible"/>).
     /// </exception>
     internal static NativeSqlStatement Read(string sql)
-        => SqlTextThread.Run(sql, "The SQL text", ErrorCodes.Query.TdsIncompatible, () => ReadCore(sql));
+        => SqlTextThread.Run(sql, "The SQL text", ErrorCodes.Query.TdsIncompatible, () => ReadCore(sql), "Split it into several queries.");
 
     private static NativeSqlStatement ReadCore(string sql)
     {

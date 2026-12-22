@@ -1,5 +1,6 @@
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Data;
+using PPDS.Cli.Services.Query;
 using PPDS.Cli.Services.Query.Intellisense;
 using PPDS.Cli.Services.Query.Parsing;
 using PPDS.Dataverse.Metadata.Models;
@@ -59,6 +60,23 @@ public class DeeplyNestedSqlTests
         Assert.Equal(1_999, fetchXml.Split("<condition ").Length - 1);
     }
 
+    /// <summary>IS NULL holds no value, so only the length and the parentheses limit how deep these go.</summary>
+    [Theory]
+    [InlineData("a IS NULL", " OR a IS NULL", 15_300, "")]
+    [InlineData("a IS NULL", " OR a IS NULL AND (a IS NULL", SqlTextThread.MaxOpenParentheses, ")")]
+    public void TheDataFilter_BuildsTheDeepestFilterWithoutValues(string first, string next, int times, string close)
+    {
+        var filter = first + Repeat(next, times) + Repeat(close, times);
+        Assert.InRange(filter.Length, SqlTextThread.MaxLength / 2, SqlTextThread.MaxLength);
+
+        var bound = OnSmallStack(() => DataFilter.Translate("account", filter)
+            .Bind([Column("accountid", isPrimaryId: true), Column("a", isPrimaryId: false)]));
+        var pages = OnSmallStack(() => new[] { bound.ToFetchXml(1, null), bound.ToFetchXml(2, "cookie") });
+
+        Assert.All(pages, page => Assert.Equal(bound.ConditionCount, page.Split("<condition ").Length - 1));
+        Assert.Contains(" paging-cookie=\"cookie\"><entity ", pages[1]);
+    }
+
     [Theory]
     [MemberData(nameof(Deep))]
     public void Completion_ReadsDeepNesting(string name)
@@ -98,8 +116,11 @@ public class DeeplyNestedSqlTests
     {
         var text = "a = 1" + new string(character, times);
 
-        Assert.Contains(reason, Assert.Throws<PpdsException>(() => DataFilter.Translate("account", text)).UserMessage);
+        var data = Assert.Throws<PpdsException>(() => DataFilter.Translate("account", text)).UserMessage;
+        Assert.Contains(reason, data);
+        Assert.EndsWith("pass them with --file.", data);
         Assert.Contains(reason, Assert.Throws<PpdsException>(() => FilterTranspiler.TranspileToFetchXmlFilter("account", text)).UserMessage);
+        Assert.EndsWith("Split it into several queries.", Assert.Throws<PpdsException>(() => NativeSqlStatement.Read(text)).UserMessage);
         Assert.Contains(reason, Assert.Single(SqlValidator.Validate(text)).Message);
         Assert.Equal(SqlCompletionContextKind.None, SqlCursorContext.Analyze(text, 0).Kind);
     }
