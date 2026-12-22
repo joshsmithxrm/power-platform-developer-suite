@@ -580,7 +580,8 @@ public class PluginTraceAgeDeleteTests
                 {
                     if (DeletesReportMissing)
                     {
-                        return Task.FromException(new InvalidOperationException($"plugintracelog With Id = {id} does not exist"));
+                        return Task.FromException(new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, $"Entity 'PluginTraceLog' With Id = {id} Does Not Exist"));
                     }
 
                     lock (_gate)
