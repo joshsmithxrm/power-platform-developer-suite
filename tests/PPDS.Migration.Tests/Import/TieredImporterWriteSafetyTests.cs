@@ -12,6 +12,7 @@ using PPDS.Migration.Import;
 using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Import;
@@ -35,6 +36,7 @@ public class TieredImporterWriteSafetyTests
     public TieredImporterWriteSafetyTests()
     {
         _pool.Setup(p => p.Statistics).Returns(new PoolStatistics());
+        _pool.AnswerTableTypes();
         _pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(_client.Object);
 

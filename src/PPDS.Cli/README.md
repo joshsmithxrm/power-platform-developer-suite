@@ -239,6 +239,8 @@ ppds data import --data data.zip --mode Upsert
 
 Import and copy refuse the whole data, before anything is written, if the target would round a decimal, floating point or currency value in it. The message names the table, column and record. For a currency column whose places come from the record's currency (`transactioncurrencyid`), the fewest decimal places of any currency count if that currency is missing from the data or from the target, if the import sets it only after the amount, or if `--skip-unresolved-lookups` may leave it out. The message says which, and what to do.
 
+Import and copy do not support elastic tables. If the schema has one, or a table that is missing in the environment, nothing is written and the message names it. Set `importMode="skip"` on the table to go on without it.
+
 The data commands that write (`load`, `update`, `delete`, `truncate`, `import` and `copy`) stop at the first error unless you add `--continue-on-error`. They exit 0 when every record was written, 1 when records failed, 12 when Dataverse did not answer for a write, and 2 when the run was cancelled or something other than a record stopped it. An archive or schema that is refused before the first write exits 3. After a 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 
 Options:

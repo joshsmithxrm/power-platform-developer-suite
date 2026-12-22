@@ -10,6 +10,7 @@ using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Import;
@@ -48,6 +49,7 @@ public class TeamReferenceRemapTests
     public TeamReferenceRemapTests()
     {
         _connectionPool.Setup(p => p.Statistics).Returns(new PoolStatistics());
+        _connectionPool.AnswerTableTypes();
 
         var prober = new BulkOperationProber(_bulkExecutor.Object);
         _sut = new TieredImporter(
