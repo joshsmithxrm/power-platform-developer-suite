@@ -119,7 +119,7 @@
           "scope": "commands",
           "any": [
             "pac ",
-            "ppds import-jobs",
+            "ppds importjobs",
             "ppds importjob "
           ],
           "priority": "P1"
@@ -163,7 +163,7 @@
             "pac ",
             "ppds env-vars",
             "ppds envvars",
-            "ppds environment-variables"
+            "ppds environmentvariables"
           ],
           "priority": "P1"
         },

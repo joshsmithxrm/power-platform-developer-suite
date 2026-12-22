@@ -75,7 +75,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Operation.InProgress` | Conflicting operation already running — wait, don't double-submit. |
 | `Operation.ConfirmationRequired` | The command asks first and nobody can answer (redirected input); nothing was changed — show the user what it would do, and add `--force` only after they agree. |
 | `Operation.NotFound` | The named record or solution does not exist in this environment; nothing was changed — check the name and the environment. |
-| `Operation.Duplicate` | The name is taken; nothing was written. The message gives the existing record's id — update that record instead. |
+| `Operation.Duplicate` | The name is taken, or matches several records; nothing was written. The message says which records — update the right one instead. |
 | `Environment.ConfirmationRequired` | The environment is protected; nothing was written — show the user the change and the URL in the message, and add `--confirm-env <url>` only after they agree. |
 | `Operation.SelectionChanged` | The records of a `data update` or `data delete` changed after the preview; nothing was written — preview again and show the user the new preview, never retry with `--force`. |
 | `Plugin.HasChildren` | Unregistering something with children — remove children first (message lists them). |
@@ -83,13 +83,14 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--force` does not help. |
 | `Solution.ImportFailed` | The import failed — `ppds import-jobs get <id>` gives the reason. |
 | `Solution.ImportUnconfirmed` | It is not known whether the import ran — look with `ppds import-jobs list` before you import again. |
-| `WebResource.Conflict` | Server copy changed since pull — re-pull, merge, then push. |
+| `WebResource.Conflict` | Server copy changed since pull — pull into a second folder, put the edits into the files there, and push that folder. |
 | `View.StaleDraft`, `Forms.StaleDraft`, `ModelDrivenApp.StaleDraft` | Someone else saved it after PPDS read it; nothing was written — look at the new draft, then run the command again. |
 | `View.ManagedComponentNotEditable` | Dataverse refused the edit of a managed view — make it in the source (unmanaged) environment. |
 | `Safety.ShakedownActive` | A PPDS safety session has mutations locked — do not work around it. |
 
 Full category list also includes: `Validation.*`, `External.*`,
 `PluginTrace.*`, `UpdateCheck.*`, `ServiceEndpoint.*`, `CustomApi.*`,
-`DataProvider.*`, `DataSource.*`, `View.*`, `Forms.*`, `WebResource.*`.
+`DataProvider.*`, `DataSource.*`, `MetadataAuthoring.*`, `View.*`, `Forms.*`,
+`WebResource.*`.
 When you hit an unfamiliar code, trust the `message` field —
 it is written to be actionable — and report it verbatim to the user.

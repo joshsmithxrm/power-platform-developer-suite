@@ -40,8 +40,9 @@ Key behaviors:
 - `push` detects **server conflicts** (someone edited since your pull) and
   **environment mismatch** (folder pulled from a different environment than
   the current connection), and refuses both. On a conflict
-  (`WebResource.Conflict`), pull into a second folder and merge. Pulling again
-  into the same folder keeps your edited files; `--force` there discards them.
+  (`WebResource.Conflict`), pull into a second folder, put your edits into the
+  files there, and push that folder. The first folder stays refused: pulling
+  into it again keeps your edited files, and `--force` there discards them.
 - Two options override one check each, only if the user accepts it:
   `--overwrite-conflicts` replaces the other person's edits, and
   `--allow-other-environment` pushes to an environment the folder did not come
@@ -64,7 +65,8 @@ Key behaviors:
 | `ppds webresources push --file app.js` | push takes the tracked **folder**: `ppds webresources push ./webres` |
 | Forgetting publish | `push --publish`, or `ppds webresources publish <names>` afterward |
 | `--web-resource-type 3` (numeric API codes) | human types: `--type js`, `--type css`, ... |
-| Editing managed web resources | `WebResource.NotEditable` — change them in the unmanaged source solution |
+| Editing managed web resources | nothing refuses it, and it leaves an unmanaged customization in that environment — change them in the unmanaged source solution |
+| `ppds webresources update` on a PNG or other binary file | `WebResource.NotEditable`; `push` skips such files — replace them in the Maker portal |
 
 ## Skill boundaries
 
