@@ -30,6 +30,8 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 - The plugins skill explains registration version 2.0, which new
   `registrations.json` files have: settings that the file leaves out are reset,
   and `--clean` deletes only images.
+- Examples that move something between environments name the source or the target
+  in every command. Without that, `ppds data import` could write to the source.
 
 ### Removed
 

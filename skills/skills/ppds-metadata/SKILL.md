@@ -60,7 +60,8 @@ aliases** of entity, attribute, and optionset — prefer the canonical names.
 ## Cross-environment schema comparison
 
 ```bash
-ppds schema compare --help                # compare environments / data packages
+ppds schema compare --source-env <source-url> --target-env <target-url>
+ppds schema compare --data ./data.zip --environment <target-url>   # a data package
 ```
 
 Use this before solution import to spot drift between source and target.

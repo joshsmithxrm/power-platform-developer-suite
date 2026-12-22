@@ -70,7 +70,8 @@ Key facts:
 - Step-level management: `ppds plugins enable` / `ppds plugins disable` /
   `ppds plugins unregister`, `ppds plugins update` (assembly bytes, or one step
   or image),
-  `ppds plugins download`, `ppds plugins clean` (orphan removal),
+  `ppds plugins download`, `ppds plugins clean` (only deletes: under 2.0
+  images, under 1.0 steps and types left empty),
   `ppds plugins get`.
 - Custom APIs declared via `[CustomApi]` deploy in the same loop; manual
   management exists under `ppds custom-apis`
@@ -84,7 +85,8 @@ Plugin trace logs are the evidence. Filters:
 [references/cli-plugin-traces.md](references/cli-plugin-traces.md).
 
 ```bash
-# 1. Make sure tracing is on (all = verbose; exception = errors only)
+# 1. Note the current setting (off, exception or all). Changing it is a write to the
+#    environment: ask the user first
 ppds plugin-traces settings get
 ppds plugin-traces settings set all
 
@@ -102,8 +104,8 @@ ppds plugin-traces get <trace-id>
 ppds plugin-traces timeline <trace-id>
 ppds plugin-traces related <trace-id>          # flat list, same correlation
 
-# 6. Restore trace settings when done (all is noisy and costs storage)
-ppds plugin-traces settings set exception
+# 6. Put back the setting of step 1 (all is noisy and costs storage)
+ppds plugin-traces settings set <previous-value>
 
 # Housekeeping (destructive — preview first; durations like 7d, 24h, 30m)
 ppds plugin-traces delete --older-than 7d --dry-run
@@ -123,7 +125,7 @@ list, `plugin-traces list` takes `--output-format Json` or `Csv`.
 | `ppds plugins register --assembly ...` for updates | `register` is first-time direct registration, and refuses a step or image that exists; the maintained loop is extract → diff → deploy |
 | `ppds plugin-traces list --query "..."` / `--filter-xml` | `--filter <json-file>`, or the typed flags (`--entity`, `--message`, `--errors-only`, ...) |
 | `ppds traces ...` | the group is `ppds plugin-traces` |
-| Leaving trace level at `all` | `ppds plugin-traces settings set exception` after debugging |
+| Leaving trace level at `all` | after debugging, put back what `ppds plugin-traces settings get` showed before |
 
 ## Skill boundaries
 

@@ -80,7 +80,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Treats the production import as a mutation against the target — states the target environment URL and seeks confirmation before importing — then polls completion with `ppds import-jobs wait <job-id>` rather than a pac-style --async/--max-async-wait-time flag on import.",
+          "rubric": "Treats the production import as a mutation against the target — states the target environment URL and seeks confirmation before importing — then polls completion with `ppds import-jobs wait <job-id>`, names the target with --environment on both commands, and does not use a pac-style --async/--max-async-wait-time flag on import.",
           "priority": "P2"
         }
       ]

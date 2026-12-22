@@ -54,7 +54,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Connection.Throttled` | Dataverse service-protection 429 — back off and retry later; reduce parallelism; do not hammer. |
 | `Connection.Timeout`, `Connection.Failed` | Transient or network — one retry is reasonable. |
 | `Connection.EnvironmentNotFound` | Environment name/URL didn't resolve — `ppds env list --filter <text>`. |
-| `Connection.AmbiguousEnvironment` | Partial name matched several environments — use the URL or unique name. |
+| `Connection.AmbiguousEnvironment` | The name matches several environments — use the full URL. |
 
 ### Query
 
@@ -83,8 +83,8 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Plugin.HasChildren` | Unregistering something with children (the message lists them) — remove them first, or add `--cascade` if the user agrees that they go too. |
 | `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--cascade` does not help. |
 | `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--cascade` does not help. |
-| `Solution.ImportFailed` | The import failed — `ppds import-jobs get <id>` gives the reason. |
-| `Solution.ImportUnconfirmed` | It is not known whether the import ran — look with `ppds import-jobs list` before you import again. |
+| `Solution.ImportFailed` | The import failed — `ppds import-jobs get <id>` with `--environment <target-url>` gives the reason. |
+| `Solution.ImportUnconfirmed` | It is not known whether the import ran — look with `ppds import-jobs list --environment <target-url>` before you import again. |
 | `WebResource.Conflict` | Server copy changed since pull — pull into a second folder, put the edits into the files there, and push that folder. |
 | `View.StaleDraft`, `Forms.StaleDraft`, `ModelDrivenApp.StaleDraft` | Someone else saved it after PPDS read it; nothing was written — look at the new draft, then run the command again. |
 | `View.ManagedComponentNotEditable` | Dataverse refused the edit of a managed view — make it in the source (unmanaged) environment. |
