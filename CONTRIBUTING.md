@@ -35,7 +35,7 @@ minimum VS Code version in `src/PPDS.Extension/package.json`; CI checks both.
 ## Get the code
 
 ```bash
-git clone --branch develop https://github.com/joshsmithxrm/power-platform-developer-suite.git
+git clone https://github.com/joshsmithxrm/power-platform-developer-suite.git
 cd power-platform-developer-suite
 ```
 
@@ -89,8 +89,8 @@ the checkout where you plan to commit.
 
 Inside the container, check `git worktree list`, `git status --ignored`
 and `git branch -vv`. For an ordinary contribution, start from the
-verified `origin/develop` after syncing. For example, at the repository
-root, use `git worktree add --no-track -b <feature> .worktrees/<feature> origin/develop`
+verified `origin/main` after syncing. For example, at the repository
+root, use `git worktree add --no-track -b <feature> .worktrees/<feature> origin/main`
 with a new, simple branch name. Substitute your own names for placeholders.
 
 The picker offers registered direct children of `.worktrees` whose Git
@@ -104,10 +104,10 @@ Create a new worktree and recover intended edits from your backup.
 
 To update an existing private feature branch, first save and back up
 your work, including ignored files. Confirm the checkout and intended
-base with `git branch --show-current` and `git log --oneline --left-right HEAD...origin/develop`.
+base with `git branch --show-current` and `git log --oneline --left-right HEAD...origin/main`.
 Start with a clean worktree. Create a recovery ref with
 `git branch <unused-backup-name> HEAD`. If you choose to replay your own
-commits, use `git rebase --no-update-refs --no-autostash origin/develop`
+commits, use `git rebase --no-update-refs --no-autostash origin/main`
 on a Git version that supports those options. Stop on errors. For a
 conflict, inspect `git status` and use `git rebase --abort` to abandon
 an in-progress rebase. Avoid rewriting shared branches.
@@ -305,10 +305,8 @@ unclear, check with whoever manages the hooks before editing anything.
 
 ## Making changes
 
-Create a branch from `develop` (`feat/...`, `fix/...` or `chore/...`), keep commits
+Create a branch from `main` (`feat/...`, `fix/...` or `chore/...`), keep commits
 focused, follow the patterns in the surrounding code, and add or update tests.
-`main` is reserved for release promotion, so do not branch from it or target it
-for ordinary contributions.
 
 Maintainers follow the shared [contributor lifecycle](docs/CONTRIBUTOR-LIFECYCLE.md)
 when choosing where work lands, verifying actual squash credit, and assigning
@@ -377,22 +375,19 @@ description so a maintainer can, and say in the PR what changed and why.
 ### Checks
 
 GitHub requires `build-status`, `test-status` and resolved conversations on
-`develop` and `main`. The workflows select suites based on the change. Check
+`main`. The workflows select suites based on the change. Check
 which jobs ran. A passing aggregate alone cannot show that a particular test ran.
 
 The [operating rules](docs/MERGE-POLICY.md) cover the rest. The maintainer decides on outside contributions.
 
 ### Process
 
-1. Open the PR against `develop` and fill in the template with a summary, what you
-   ran to test it, and any breaking changes. GitHub preselects `main`, so set the
-   base explicitly, for example with `gh pr create --base develop`. Put `Closes #N`
-   on its own line for each issue the PR resolves. This reference is for human
-   readers. GitHub ignores closing keywords on PRs that target a non-default branch
-   such as `develop`, so it will not link the issue or close it on merge. Use
-   conventional-commit form, `type(scope): summary` (for example `fix(cli): ...` or
+1. Open the PR against `main` and fill in the template with a summary, what you
+   ran to test it, and any breaking changes. Put `Closes #N` on its own line for
+   each issue the PR resolves, and GitHub closes it on merge. Write `Refs #N` if
+   work remains. Use conventional-commit form, `type(scope): summary` (for example `fix(cli): ...` or
    `docs: ...`), for the PR title and for your commit subjects. PRs are
-   squash-merged, and the squash commit on `develop` takes its subject from the PR
+   squash-merged, and the squash commit on `main` takes its subject from the PR
    title, or from the commit subject when the PR has a single commit.
 2. For each package with a user-visible change, add an entry to its
    `src/<package>/CHANGELOG.md` under the right heading (Added, Changed, Fixed and
@@ -408,9 +403,7 @@ The [operating rules](docs/MERGE-POLICY.md) cover the rest. The maintainer decid
    changes with no user-visible effect, never alongside `breaking-change`.
 4. Respond to review comments and check CI after revisions. Maintainers
    [verify and squash](docs/MERGE-POLICY.md#every-change) the final
-   change. After landing on `develop`, an authorized maintainer checks the
-   linked issues against their acceptance criteria and closes only those
-   resolved, with a reference to the landed change.
+   change.
 
 Workflow changes must follow the [Actions token permission policy](docs/CI-PERMISSIONS.md).
 Never commit secrets (`.env` files, credentials, certificates or key files).

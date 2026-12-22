@@ -18,7 +18,7 @@ BOTH = {"website", "skills"}
 
 def test_every_event_reaches_the_selector_and_only_explicit_false_skips_a_package():
     triggers = WORKFLOW.get("on", WORKFLOW.get(True))
-    assert triggers == {event: {"branches": ["develop", "main"]} for event in ("push", "pull_request")}
+    assert triggers == {event: {"branches": ["main"]} for event in ("push", "pull_request")}
     checkout, selector = JOBS["changes"]["steps"]
     assert checkout["uses"].startswith("actions/checkout@")
     assert checkout["with"] == {

@@ -389,15 +389,16 @@ def test_sync_transaction_preserves_tracking_head_and_dirty_work_on_failure(tmp_
         git(folder, "commit", "--allow-empty", "-m", folder.name)
     git(src, "branch", "second")
     git(dst, "update-ref", "refs/remotes/origin/main", "HEAD")
-    git(dst, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    git(dst, "update-ref", "refs/remotes/origin/second", "HEAD")
     git(dst, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     (dst / "unsaved").write_bytes(b"keep")
     local_head = git(dst, "rev-parse", "HEAD").stdout
     before = git(dst, "show-ref").stdout
     # A stale contribution base must never be reported as freshly fetched.
+    git(src, "branch", "-m", "main", "renamed")
     assert git(dst, *args, check=False).returncode != 0
     assert git(dst, "show-ref").stdout == before
-    git(src, "branch", "develop")
+    git(src, "branch", "-m", "renamed", "main")
     # A lock on the second branch must leave the first one untouched.
     lock = dst / ".git/refs/remotes/origin/second.lock"
     lock.touch()
@@ -406,7 +407,7 @@ def test_sync_transaction_preserves_tracking_head_and_dirty_work_on_failure(tmp_
     lock.unlink()
     git(dst, *args)
     assert git(dst, "rev-parse", "origin/main").stdout == git(src, "rev-parse", "HEAD").stdout
-    assert git(dst, "rev-parse", "origin/develop").stdout == git(src, "rev-parse", "HEAD").stdout
+    assert git(dst, "rev-parse", "origin/second").stdout == git(src, "rev-parse", "HEAD").stdout
     assert git(dst, "symbolic-ref", "refs/remotes/origin/HEAD").stdout.strip() == "refs/remotes/origin/main"
     assert git(dst, "rev-parse", "HEAD").stdout == local_head
     assert (dst / "unsaved").read_bytes() == b"keep"
