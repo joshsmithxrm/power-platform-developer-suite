@@ -372,11 +372,11 @@ public partial class RpcMethodHandler : IDisposable
     /// <summary>
     /// Maps a PpdsException (or subclass) to an RpcException with structured error data.
     /// Preserves subclass-specific properties (RequiresReauthentication, RetryAfter, etc.).
+    /// The message includes Dataverse's reason when there is one (#2418).
     /// </summary>
-    private static RpcException MapPpdsToRpcException(PpdsException ex) => MapPpdsToRpcException(ex, ex.UserMessage);
-
-    private static RpcException MapPpdsToRpcException(PpdsException ex, string message)
+    private static RpcException MapPpdsToRpcException(PpdsException ex)
     {
+        var message = DataverseRefusal.Message(ex);
         var data = new RpcErrorData { Code = ex.ErrorCode, Message = message };
 
         switch (ex)
@@ -538,7 +538,7 @@ public partial class RpcMethodHandler : IDisposable
                 correlationId,
                 Environment.TickCount64 - startTicks,
                 refusal.ErrorCode);
-            throw MapPpdsToRpcException(refusal, DataverseRefusal.Message(refusal));
+            throw MapPpdsToRpcException(refusal);
         }
         catch (OperationCanceledException)
         {

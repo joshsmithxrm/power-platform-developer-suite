@@ -42,9 +42,22 @@ public static partial class DataverseRefusal
             ? ErrorCodes.External.MissingPrivilege
             : ErrorCodes.External.DataverseRefused;
 
-    /// <summary>Why Dataverse refused. A missing privilege is named without the ids Dataverse puts around it.</summary>
+    /// <summary>Why Dataverse refused, as a message of its own.</summary>
     /// <param name="fault">The fault that Dataverse returned.</param>
     public static string Reason(FaultException<OrganizationServiceFault> fault)
+    {
+        ArgumentNullException.ThrowIfNull(fault);
+
+        var text = Text(fault);
+        if (text == NoReason(fault))
+            return $"Dataverse refused the request and gave {text}";
+        return MissingPrivilege().IsMatch(Searched(fault)) ? text : $"Dataverse refused the request: {text}";
+    }
+
+    /// <summary>
+    /// Dataverse's text for use in a longer message. A missing privilege is named without the ids Dataverse puts around it.
+    /// </summary>
+    internal static string Text(FaultException<OrganizationServiceFault> fault)
     {
         var text = Searched(fault);
         if (MissingPrivilege().Match(text) is { Success: true } missing)
@@ -54,15 +67,20 @@ public static partial class DataverseRefusal
                 "An administrator can add it to one of the user's security roles.";
         }
 
-        if (string.IsNullOrWhiteSpace(text))
-            return $"Dataverse refused the request and gave no reason (error 0x{fault.Detail?.ErrorCode ?? 0:X8}).";
-
         text = RecordId().Replace(ConnectionStringRedactor.RedactExceptionMessage(StackTrace().Replace(text, "")), "(id)");
-        return "Dataverse refused the request: " + (text.Length > MaxReasonLength ? text[..MaxReasonLength] + " (cut off)" : text);
+        if (string.IsNullOrWhiteSpace(text))
+            return NoReason(fault);
+        return text.Length > MaxReasonLength ? text[..MaxReasonLength] + " (cut off)" : text;
     }
 
+    private static string NoReason(FaultException<OrganizationServiceFault> fault) => $"no reason (error 0x{fault.Detail?.ErrorCode ?? 0:X8}).";
+
     private static string Searched(FaultException<OrganizationServiceFault> fault)
-        => fault.Message is { Length: > MaxSearchedLength } text ? text[..MaxSearchedLength] : fault.Message ?? string.Empty;
+        => Original(fault) is { Length: > MaxSearchedLength } text ? text[..MaxSearchedLength] : Original(fault);
+
+    /// <summary>Dataverse sends its text in two places. Without the fault's reason, .NET puts a sentence of its own there.</summary>
+    private static string Original(FaultException<OrganizationServiceFault> fault)
+        => fault.Detail?.Message is { } detail && !string.IsNullOrWhiteSpace(detail) ? detail : fault.Message ?? string.Empty;
 
     /// <summary>
     /// The message of a PPDS refusal, followed by what it leaves out: the names of the components that block a
@@ -84,14 +102,17 @@ public static partial class DataverseRefusal
         if (Find(ex) is not { } fault)
             return message;
 
-        var reason = Reason(fault);
-        if (message.Contains(reason, StringComparison.Ordinal))
-            return message;
-
         // A message that already quotes Dataverse gets the same text without ids in its place.
-        return !string.IsNullOrWhiteSpace(fault.Message) && message.Contains(fault.Message, StringComparison.Ordinal)
-            ? message.Replace(fault.Message, reason, StringComparison.Ordinal)
-            : $"{message} {reason}";
+        var text = Text(fault);
+        foreach (var original in new[] { Original(fault), fault.Message })
+        {
+            if (!string.IsNullOrWhiteSpace(original))
+                message = message.Replace(original, text, StringComparison.Ordinal);
+        }
+
+        // PPDS already says that the record does not exist; Dataverse's text only repeats it.
+        var isNotFound = ex is PpdsNotFoundException || ex.ErrorCode.EndsWith(".NotFound", StringComparison.Ordinal);
+        return isNotFound || message.Contains(text, StringComparison.Ordinal) ? message : $"{message} {Reason(fault)}";
     }
 
     /// <summary>

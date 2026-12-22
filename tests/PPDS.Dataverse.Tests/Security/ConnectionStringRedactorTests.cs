@@ -134,6 +134,27 @@ public class ConnectionStringRedactorTests
         Assert.False(result);
     }
 
+    // It is part of an assembly's full name, and what follows says what is wrong.
+    [Theory]
+    [InlineData("PublicKeyToken=31bf3856ad364e35")]
+    [InlineData("publickeytoken = null")]
+    public void PublicKeyToken_IsNotASecret(string token)
+    {
+        var text = $"Could not load 'Contoso.Shared, Version=1.0.0.0, {token}' or one of its dependencies.";
+
+        Assert.Equal(text, ConnectionStringRedactor.RedactExceptionMessage(text));
+        Assert.False(ConnectionStringRedactor.ContainsSensitiveData(text));
+    }
+
+    [Theory]
+    [InlineData("Token=abc123", "Token=***REDACTED***")]
+    [InlineData("PublicKeyToken=null, Token=abc123", "PublicKeyToken=null, Token=***REDACTED***")]
+    [InlineData("PublicKeyToken=null, Password=abc123", "PublicKeyToken=null, Password=***REDACTED***")]
+    [InlineData("MyPublicKeyToken=abc123", "MyPublicKeyToken=***REDACTED***")]
+    [InlineData("PublicKeyAccessToken=abc123", "PublicKeyAccessToken=***REDACTED***")]
+    public void OtherTokens_AreStillRedacted(string text, string expected)
+        => Assert.Equal(expected, ConnectionStringRedactor.RedactExceptionMessage(text));
+
     [Theory]
     [InlineData("Token")]
     [InlineData("AccessToken")]

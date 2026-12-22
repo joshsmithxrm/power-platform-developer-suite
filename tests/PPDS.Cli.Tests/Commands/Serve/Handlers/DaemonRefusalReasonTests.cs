@@ -117,6 +117,7 @@ public class DaemonRefusalReasonTests
     [Theory]
     [InlineData("")]
     [InlineData("  ")]
+    [InlineData("\r\n   at Microsoft.Crm.Upload.Run(String name)")]
     public async Task ARefusalWithoutAReason_ShowsTheErrorCode(string text)
         => Assert.Equal("Dataverse refused the request and gave no reason (error 0x80044363).", (await Refuse(Fault(text))).Message);
 
@@ -133,14 +134,29 @@ public class DaemonRefusalReasonTests
     [Fact]
     public async Task ARefusalByPpds_AddsDataversesReason_Once()
     {
-        const string reason = "Dataverse refused the request: Could not find an attribute new_gone with id (id)";
+        const string reason = "Could not find an attribute new_gone with id (id)";
         var fault = Fault($"Could not find an attribute new_gone with id {Id}");
         var added = await Refuse(new PpdsException(MetadataErrorCodes.SdkOperationFailed, "Could not inspect deletion metadata or dependencies.", fault));
         var had = await Refuse(new PpdsException(MetadataErrorCodes.SdkOperationFailed, "Failed: " + fault.Message, fault));
 
         Assert.Equal(MetadataErrorCodes.SdkOperationFailed, added.StructuredErrorCode);
-        Assert.Equal("Could not inspect deletion metadata or dependencies. " + reason, added.Message);
+        Assert.Equal("Could not inspect deletion metadata or dependencies. Dataverse refused the request: " + reason, added.Message);
         Assert.Equal("Failed: " + reason, had.Message);
+        Assert.Equal("Failed: " + reason, (await Refuse(new PpdsException(MetadataErrorCodes.SdkOperationFailed, "Failed: " + reason, fault))).Message);
+    }
+
+    [Fact]
+    public async Task ATextThatIsOnlyInTheDetail_IsShown()
+        => Assert.Equal("Dataverse refused the request: Not unique.",
+            (await Refuse(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = "Not unique." }))).Message);
+
+    [Fact]
+    public async Task ANotFoundByPpds_IsNotRepeatedInDataversesWords()
+    {
+        var fault = Fault($"webresource With Id = {Id} Does Not Exist");
+
+        Assert.Equal("Web resource 'a.js' was not found.",
+            (await Refuse(new PpdsException(ErrorCodes.Operation.NotFound, "Web resource 'a.js' was not found.", fault))).Message);
     }
 
     [Theory]
