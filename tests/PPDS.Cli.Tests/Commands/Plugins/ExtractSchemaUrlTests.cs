@@ -195,6 +195,29 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         Assert.Equal(says, stderr.Contains("the next deploy also resets values left out for: Other"));
     }
 
+    // The deploy refuses a name that is in the file twice, and only the entry extraction does not write can go for good.
+    [Theory]
+    [InlineData(null, """{"assemblies":[],"customApis":[API]}""", "at the root", "the one at the root")]
+    [InlineData("json", """{"assemblies":[],"customApis":[API]}""", "at the root", "the one at the root")]
+    [InlineData(null, """{"assemblies":[{"name":"Other","type":"Assembly","path":"o.dll","types":[],"customApis":[API]}]}""", "under Other", "the one under Other")]
+    [InlineData(null, """{"assemblies":[{"name":"Contoso.SchemaPlugins","type":"Assembly","path":"c.dll","types":[],"customApis":[API]}]}""", null, null)]
+    public async Task Extract_ThatRepeatsACustomApiOfTheFile_SaysWhichOneToDelete(string? format, string existing, string? where, string? delete)
+    {
+        var output = Path.Combine(_scratch, "registrations.json");
+        await File.WriteAllTextAsync(output, existing.Replace("API", """{"uniqueName":"contoso_approve","displayName":"Approve","pluginTypeName":"Contoso.Plugins.AccountPlugin"}"""));
+        var dll = CompileDll(classAttribute: """[CustomApi(UniqueName = "contoso_Approve", DisplayName = "Approve")]""");
+
+        var (exit, stdout, stderr) = await InvokeAsync(["--input", dll, "--output", output, .. format == null ? Array.Empty<string>() : ["--output-format", format]]);
+
+        Assert.True(exit == 0, stderr + stdout);
+        if (where == null)
+            Assert.DoesNotContain("is in the file", stderr);
+        else
+            Assert.Contains($"is in the file 2 times: {where} and under Contoso.SchemaPlugins. plugins deploy refuses that. " +
+                $"Delete {delete}; extract writes the one under Contoso.SchemaPlugins again.", stderr);
+        Assert.DoesNotContain("is in the file", stdout);
+    }
+
     private static string WithoutTime(string json)
     {
         var root = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
@@ -295,7 +318,7 @@ public sealed class ExtractSchemaUrlTests : IDisposable
     }
 
     // The extra arguments are C# source appended to the step attribute's argument list.
-    private string CompileDll(string extraStepArguments = "")
+    private string CompileDll(string extraStepArguments = "", string classAttribute = "")
     {
         // Not included in the package, so the fixture writes the compiled assembly into the scratch directory.
         PluginPackageTestFixture.Create(_scratch, "unused.nupkg", "Unused", new TestPackageAssembly(
@@ -308,6 +331,7 @@ public sealed class ExtractSchemaUrlTests : IDisposable
             namespace Contoso.Plugins
             {
                 [PluginStep(Message = "Update", EntityLogicalName = "account", Stage = PluginStage.PostOperation{{extraStepArguments}})]
+                {{classAttribute}}
                 public sealed class AccountPlugin : IPlugin
                 {
                     public void Execute(IServiceProvider serviceProvider) { }

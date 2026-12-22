@@ -232,6 +232,16 @@ public static class ExtractCommand
                 Console.Error.WriteLine("Registration version 2.0 applies to the whole file: the next deploy also resets values left out for: " +
                     string.Join(", ", kept));
 
+            // Both are kept, because they can differ. Extraction writes its own entry again, so the other one has to go.
+            foreach (var repeated in CustomApiDeploymentPlanner.FindRepeated(config))
+            {
+                var others = repeated.Assemblies.Where(a => a != assemblyConfig.Name).Distinct().ToArray();
+                if (others.Length == 0 || others.Length == repeated.Assemblies.Count) continue;
+                Console.Error.WriteLine($"{repeated.Describe()} plugins deploy refuses that. Delete " +
+                    $"{string.Join(" and ", others.Select(a => $"the one {CustomApiDeploymentPlanner.RepeatedCustomApi.Place(a)}"))}; " +
+                    $"extract writes the one under {assemblyConfig.Name} again.");
+            }
+
             if (writer is JsonOutputWriter jsonWriter)
             {
                 if (toStdout)
