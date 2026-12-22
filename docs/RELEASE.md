@@ -417,8 +417,10 @@ Every build signs it with
 assembly is. It does not prove who published it: the nuget.org account and its
 [trusted publishing](#nuget-trusted-publishing) policy do that. Microsoft
 [suggests checking the key in](https://learn.microsoft.com/dotnet/standard/library-guidance/strong-naming)
-for open-source libraries. A committed key cannot be lost, and a secret scanner
-that reports this file is not reporting a leak.
+for open-source libraries, except when the key has granted special permissions
+in a partial-trust setup. Nothing in this repository or its history does that. A
+committed key cannot be lost, and a secret scanner that reports this file is not
+reporting a leak.
 
 **Never replace it.** The `PublicKeyToken` (`0b0809faff135778`) comes from this
 key, and every assembly built against PPDS.Plugins refers to that token. A new
@@ -435,8 +437,10 @@ procedure, and the key being public is not a reason to make one.
 ## Isolated Plugins signing preparation
 
 **Retired.** Plugins is signed during the build with the committed key, and no
-workflow uses this route. The scripts and this section are kept only until a
-follow-up pull request deletes them.
+publishing workflow uses this route. The manual `plugin-signing-compatibility.yml`
+workflow still runs the old scripts, but a full run now always refuses, because it
+does not accept a source tree that contains a `.snk` file. The workflow, the scripts and this
+section are kept only until a follow-up pull request deletes them.
 
 `plugin-signing-policy.json` starts inactive. The workflow must not be activated
 by changing a boolean without the recorded acceptance and key-use authorization.

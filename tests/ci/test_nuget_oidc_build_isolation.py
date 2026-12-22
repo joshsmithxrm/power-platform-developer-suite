@@ -16,7 +16,7 @@ def assert_closed_publish_routing(workflow):
     publisher = workflow['jobs']['publish']
     # A plain dependency: a failed or skipped build skips publishing. A status function would override that.
     assert publisher['needs'] == 'build-package'
-    assert not re.search(r'\b(always|failure|cancelled|success)\s*\(', publisher['if'])
+    assert not re.search(r'\b(always|failure|cancelled|success)\s*\(', publisher['if'], re.I)
     steps = publisher['steps']
     downloads = [s for s in steps if s.get('uses', '').startswith('actions/download-artifact@')]
     assert len(downloads) == 1

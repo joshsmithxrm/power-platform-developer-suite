@@ -169,7 +169,7 @@ def test_fresh_publisher_checkout_download_and_login_order_is_source_pinned():
     assert 'python -I scripts/ci/verify_nuget_handoff.py verify' in steps[gate]['run']
 
 
-@pytest.mark.parametrize('status',['always()','!cancelled()','failure()'])
+@pytest.mark.parametrize('status',['always()','Always ()','!cancelled()','failure()'])
 def test_publisher_cannot_run_after_a_failed_build(status):
     workflow=yaml.safe_load((ROOT/'.github/workflows/publish-nuget.yml').read_text())
     publisher=workflow['jobs']['publish']

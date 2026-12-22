@@ -1,6 +1,7 @@
 """Every release workflow stops unless its exact commit passed Full verification."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -152,4 +153,5 @@ def test_nuget_publish_cannot_run_when_the_gate_stopped_the_build():
     assert jobs["publish"]["needs"] == "build-package"
     for name, job in jobs.items():
         condition = str(job.get("if", ""))
-        assert not any(call in condition for call in ("always(", "failure(", "cancelled(")), name
+        # GitHub ignores case and allows a space before the bracket.
+        assert not re.search(r"\b(always|failure|cancelled)\s*\(", condition, re.I), name

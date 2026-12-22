@@ -339,7 +339,9 @@ lookup failures stop for review; there is no automated rollback or repair.
 
 **Retired.** PPDS.Plugins is signed during the build with its committed key and takes the same publishing
 route as every other package ([Strong-Name Keys](../docs/RELEASE.md#strong-name-keys)). The rest of this
-section describes scripts that no workflow uses, kept until a follow-up pull request deletes them.
+section describes scripts that no publishing workflow uses. The manual `plugin-signing-compatibility.yml`
+workflow still runs them, but a full run now always refuses because the source contains a `.snk` file. All of it is
+kept until a follow-up pull request deletes it.
 
 Plugins release preparation builds and packs `net462` with the repository public
 key and delay signing. The build job has no private key. A fresh signer job admits
