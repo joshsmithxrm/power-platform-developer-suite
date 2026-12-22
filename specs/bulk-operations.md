@@ -123,7 +123,7 @@ The bulk operations system provides high-throughput data manipulation using Data
 
 1. **Standard tables**: Use `ExecuteMultiple` with individual `DeleteRequest` (no native bulk delete)
 2. **Elastic tables**: Use native `DeleteMultiple` API
-3. **ContinueOnError**: For standard tables, controls `ExecuteMultipleSettings.ContinueOnError`
+3. **ContinueOnError**: For standard tables, controls `ExecuteMultipleSettings.ContinueOnError`. When it is off, Dataverse stops a batch at its first fault and the requests after it get no response; they are counted in `NotAttemptedCount`, never as succeeded
 
 ### Constraints
 
@@ -190,9 +190,12 @@ public record BulkOperationResult
 {
     public int SuccessCount { get; init; }
     public int FailureCount { get; init; }
+    public int NotAttemptedCount { get; init; }  // Known unexecuted rows only
+    public bool WasCancelled { get; init; }  // The caller's cancellation cut a batch short (not a timeout, not a fault)
     public IReadOnlyList<BulkOperationError> Errors { get; init; }
     public TimeSpan Duration { get; init; }
-    public bool IsSuccess => FailureCount == 0;
+    public bool IsSuccess => FailureCount == 0 && NotAttemptedCount == 0;
+    public int TotalCount => SuccessCount + FailureCount;  // Attempts, including unconfirmed writes
     public IReadOnlyList<Guid>? CreatedIds { get; init; }  // Create only
     public int? CreatedCount { get; init; }  // Upsert only
     public int? UpdatedCount { get; init; }  // Upsert only
@@ -299,7 +302,9 @@ Each diagnostic includes a `Suggestion` field with resolution guidance.
 | Single record | Execute as single-item batch |
 | All fail (elastic) | Return with all errors, FailureCount = Total |
 | Batch fails (standard) | Entire batch counts as failure |
-| Cancellation during batch | Return partial results |
+| Fault with ContinueOnError off (standard delete) | The faulted record fails; the records after it in the batch have no response and count as `NotAttemptedCount` |
+| Cancellation during batch (sequential) | A returned partial result distinguishes known unexecuted rows from requests already submitted without confirmation. Caller cancellation sets `WasCancelled`. A timeout alone does not. Cancellation during initial client acquisition or retry backoff can propagate as `OperationCanceledException`. |
+| Cancellation (parallel) | `OperationCanceledException` is thrown |
 
 ---
 

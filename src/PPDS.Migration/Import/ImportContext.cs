@@ -34,6 +34,7 @@ namespace PPDS.Migration.Import
             IdMappings = idMappings ?? throw new ArgumentNullException(nameof(idMappings));
             TargetFieldMetadata = targetFieldMetadata ?? throw new ArgumentNullException(nameof(targetFieldMetadata));
             Progress = progress ?? IProgressReporter.Silent;
+            TrackedProgress = Progress;
         }
 
         /// <summary>
@@ -45,8 +46,6 @@ namespace PPDS.Migration.Import
         /// Gets the execution plan defining tier order and deferred fields.
         /// </summary>
         public ExecutionPlan Plan { get; }
-
-        internal int TiersStarted { get; set; }
 
         /// <summary>
         /// Gets the import options.
@@ -68,6 +67,8 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Gets the progress reporter (never null; defaults to <see cref="IProgressReporter.Silent"/>).
+        /// This is the same object the caller passed in, never a wrapper, so handlers, filters and
+        /// transformers can cast it to the caller's reporter type.
         /// </summary>
         public IProgressReporter Progress { get; }
 
@@ -99,6 +100,36 @@ namespace PPDS.Migration.Import
         internal bool TryGetWrittenId(string entityName, Guid id, out Guid newId) =>
             IdMappings.TryGetNewId(entityName, id, out newId)
             && (WrittenRecords == null || WrittenRecords.Contains(entityName, id));
+
+        // Set by TieredImporter. Records which exceptions this import's observers threw and whether a file
+        // rejection is settled. When null (a context built without the importer), phases report and invoke
+        // the error callback directly, as before. Setting it also sets TrackedProgress; Progress never changes.
+        private ObserverFailureTracker? _observerFailures;
+
+        internal ObserverFailureTracker? ObserverFailures
+        {
+            get => _observerFailures;
+            set
+            {
+                _observerFailures = value;
+                TrackedProgress = value?.Track(Progress) ?? Progress;
+            }
+        }
+
+        // Internal only, never handed to public code. The file, state-transition and relationship phases
+        // and the importer's Complete call report through it, so an exception the caller's reporter throws
+        // there is recorded by reference in ObserverFailures. It forwards every call to Progress unchanged.
+        // Without ObserverFailures it is Progress itself.
+        internal IProgressReporter TrackedProgress { get; private set; }
+
+        // Set by TieredImporter, one per import. The relationship phase adds each settled association
+        // outcome here before notifying, so an interrupted import still reports it. Null outside the importer.
+        internal RelationshipTally? RelationshipOutcomes { get; set; }
+
+        // Set by TieredImporter, one per import. The deferred phase records each confirmed update and each
+        // unresolved lookup it finds with ContinueOnError, so an interrupted import still reports them. Null
+        // outside the importer.
+        internal DeferredTally? DeferredOutcomes { get; set; }
 
         /// <summary>
         /// Gets or sets the warning collector shared across the import pipeline.

@@ -58,7 +58,9 @@ namespace PPDS.Migration.Import
             var totalTransitions = transitions.Count;
             var processed = 0;
 
-            context.Progress?.Report(new ProgressEventArgs
+            // TrackedProgress forwards to context.Progress; inside the importer it also records, by
+            // reference, an exception the caller's reporter throws.
+            context.TrackedProgress.Report(new ProgressEventArgs
             {
                 Phase = MigrationPhase.ProcessingStateTransitions,
                 Message = $"Processing {totalTransitions} state transitions across {entityNames.Count} entities..."
@@ -135,7 +137,7 @@ namespace PPDS.Migration.Import
 
                     if (processed % 50 == 0)
                     {
-                        context.Progress?.Report(new ProgressEventArgs
+                        context.TrackedProgress.Report(new ProgressEventArgs
                         {
                             Phase = MigrationPhase.ProcessingStateTransitions,
                             Current = processed,
