@@ -51,28 +51,52 @@ function enclosingFunction(node: ts.Node): ts.Node {
 }
 
 /** The names in an object literal, and the names of the variables spread into it. */
-function readLiteral(literal: ts.ObjectLiteralExpression): { names: string[]; spreads: string[] } {
-    const names: string[] = [];
+function readLiteral(literal: ts.ObjectLiteralExpression): Sent & { spreads: string[] } {
+    const always: string[] = [];
+    const sometimes: string[] = [];
     const spreads: string[] = [];
     for (const property of literal.properties) {
         if (ts.isSpreadAssignment(property)) {
-            if (!ts.isIdentifier(property.expression)) throw new Error(`Cannot read ${property.getText()}`);
-            spreads.push(property.expression.text);
+            if (ts.isIdentifier(property.expression)) {
+                spreads.push(property.expression.text);
+                continue;
+            }
+            const returned = readReturned(property);
+            always.push(...returned.always);
+            sometimes.push(...returned.sometimes);
         } else if (property.name && ts.isIdentifier(property.name)) {
-            names.push(property.name.text);
+            always.push(property.name.text);
         } else {
             throw new Error(`Cannot read ${property.getText()}`);
         }
     }
-    return { names, spreads };
+    return { always, sometimes, spreads };
+}
+
+/** The fields of `...f(x)`, where `f` is a function in the same file that returns one of two object literals. */
+function readReturned(spread: ts.SpreadAssignment): Sent {
+    const unreadable = new Error(`Cannot read ${spread.getText()}`);
+    const { expression } = spread;
+    if (!ts.isCallExpression(expression)) throw unreadable;
+    const called = find(spread.getSourceFile(), ts.isFunctionDeclaration).find(f => f.name?.text === expression.expression.getText());
+    const returns = called ? find(called, ts.isReturnStatement) : [];
+    const value = returns.length === 1 ? returns[0].expression : undefined;
+    if (!value || !ts.isConditionalExpression(value)) throw unreadable;
+    const branches = [value.whenTrue, value.whenFalse].map(branch => {
+        if (!ts.isObjectLiteralExpression(branch)) throw unreadable;
+        const fields = readLiteral(branch);
+        if (fields.sometimes.length > 0 || fields.spreads.length > 0) throw unreadable;
+        return fields.always;
+    });
+    const always = branches[0].filter(name => branches[1].includes(name));
+    return { always, sometimes: branches.flat().filter(name => !always.includes(name)) };
 }
 
 /** A local variable that starts as an object literal, with the fields assigned to it afterwards. */
 function readVariable(name: string, scope: ts.Node): (Sent & { spreads: string[] }) | undefined {
     const declaration = find(scope, ts.isVariableDeclaration).find(d => ts.isIdentifier(d.name) && d.name.text === name);
     if (!declaration?.initializer || !ts.isObjectLiteralExpression(declaration.initializer)) return undefined;
-    const { names, spreads } = readLiteral(declaration.initializer);
-    const sometimes: string[] = [];
+    const { always, sometimes, spreads } = readLiteral(declaration.initializer);
     for (const assignment of find(scope, ts.isBinaryExpression)) {
         const { left, operatorToken } = assignment;
         if (operatorToken.kind !== ts.SyntaxKind.EqualsToken) continue;
@@ -81,7 +105,7 @@ function readVariable(name: string, scope: ts.Node): (Sent & { spreads: string[]
             throw new Error(`Cannot read ${assignment.getText()}`);
         }
     }
-    return { always: names, sometimes, spreads };
+    return { always, sometimes, spreads };
 }
 
 function readRequests(client: ts.SourceFile): Request[] {
@@ -128,8 +152,8 @@ function readArgument(
     };
 
     if (ts.isObjectLiteralExpression(argument)) {
-        const { names, spreads } = readLiteral(argument);
-        return withSpreads({ always: names, sometimes: [] }, spreads);
+        const { always, sometimes, spreads } = readLiteral(argument);
+        return withSpreads({ always, sometimes }, spreads);
     }
     const variable = readVariable(argument.getText(), scope);
     if (variable) return withSpreads({ always: variable.always, sometimes: variable.sometimes }, variable.spreads);
@@ -152,7 +176,7 @@ function readCallers(callers: ts.SourceFile[], request: Request): (Sent | undefi
         .map(call => {
             const argument = call.arguments[request.freeFormArgument!];
             const sent = ts.isObjectLiteralExpression(argument)
-                ? { ...readLiteral(argument), always: readLiteral(argument).names, sometimes: [] }
+                ? readLiteral(argument)
                 : readVariable(argument.getText(), enclosingFunction(call));
             return sent && sent.spreads.length === 0 ? sent : undefined;
         });
@@ -222,8 +246,6 @@ describe('requests to the daemon', () => {
         expect(result.problems).toEqual([
             'env/config/set: the daemon does not accept profileName', // #1730
             'importJobs/list: the daemon does not accept top', // No caller passes it.
-            'plugins/registerAssembly: name is required and not always sent', // Fixed by #2151.
-            'plugins/registerPackage: name is required and not always sent', // Fixed by #2151.
         ]);
     });
 
@@ -268,6 +290,17 @@ describe('the comparison', () => {
         expect(problems(`const params = { ...fields }; ${send}`, 'fields: Record<string, unknown>',
             ['function f() { const p = { id: 1, extra: 2 }; daemon.things(p); }']))
             .toEqual(['things/list: the daemon does not accept extra']);
+    });
+
+    it('reads the fields a function in the client returns', () => {
+        const read = (branch: string): string[] => compare(
+            `function pick(t: T) { return 'id' in t ? { id: t.id } : { ${branch} }; }
+            ${client(`const params = { ...pick(t) }; ${send}`)}`, [], daemon).problems;
+        expect(read('id: t.other')).toEqual([]);
+        expect(read('extra: t.extra')).toEqual([
+            'things/list: id is required and not always sent',
+            'things/list: the daemon does not accept extra',
+        ]);
     });
 
     it('finds a required parameter that is missing or sent only sometimes', () => {
