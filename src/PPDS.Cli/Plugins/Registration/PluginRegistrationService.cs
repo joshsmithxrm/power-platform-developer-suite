@@ -1720,6 +1720,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                     $"A step named '{stepConfig.Name}' already exists here ({existing.Id}). Nothing was written. " +
                     "Give another name to add a step, or update the existing one.");
             }
+            // A step is added to its solution after it is created, and registering again is refused: a solution
+            // that cannot take it must stop the registration while there is nothing to clean up.
+            if (!string.IsNullOrEmpty(solutionName)) await RequireUnmanagedSolutionAsync(solutionName, client, cancellationToken);
         }
         else if (identity.ExistingStepId is { } existingStepId)
         {
@@ -2882,6 +2885,18 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 ex.Message);
             return 0;
         }
+    }
+
+    private async Task RequireUnmanagedSolutionAsync(string solutionName, IOrganizationService client, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(Solution.EntityLogicalName) { ColumnSet = new ColumnSet(Solution.Fields.IsManaged) };
+        query.Criteria.AddCondition(Solution.Fields.UniqueName, ConditionOperator.Equal, solutionName);
+        var solution = (await RetrieveMultipleAsync(query, client, cancellationToken)).Entities.FirstOrDefault()
+            ?? throw new PpdsException(ErrorCodes.Solution.NotFound,
+                $"Solution '{solutionName}' was not found. Give its unique name, not its display name. Nothing was written.");
+        if (solution.GetAttributeValue<bool?>(Solution.Fields.IsManaged) == true)
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"Solution '{solutionName}' is managed, so a step cannot be added to it. Nothing was written.");
     }
 
     private async Task<Guid> CreateWithSolutionAsync(

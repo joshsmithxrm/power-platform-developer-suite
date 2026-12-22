@@ -179,7 +179,7 @@ public sealed class StepImageNameResolutionTests
             "unregister image" => UnregisterCommand.ExecuteAsync("image", nameOrId, false, null, null, options, token, provider, writer),
             "update step" => UpdateCommand.ExecuteStepUpdateAsync(nameOrId, null, null, 2, null, null, null, null, null, null, null, null, options, token, provider, writer),
             "update image" => UpdateCommand.ExecuteImageUpdateAsync(nameOrId, null, "Renamed", null, null, null, null, options, token, provider, writer),
-            "register image" => RegisterCommand.ExecuteImageAsync(nameOrId, "PreImage", "pre", null, null, null, null, options, token, provider, writer),
+            "register image" => RegisterCommand.ExecuteImageAsync(nameOrId, "PreImage", "pre", null, null, null, options, token, provider, writer),
             "get step" => GetCommand.ExecuteAsync("step", nameOrId, null, null, options, token, provider, writer),
             "get image" => GetCommand.ExecuteAsync("image", nameOrId, null, null, options, token, provider, writer),
             _ => throw new InvalidOperationException(command)

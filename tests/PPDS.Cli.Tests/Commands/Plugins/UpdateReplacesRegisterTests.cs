@@ -81,6 +81,14 @@ public class UpdateReplacesRegisterTests
     [InlineData("image x --type post --reset-fields attributes")]
     public void TheOptionsParse(string line) => Assert.Empty(UpdateCommand.Create().Parse(line).Errors);
 
+    [Fact]
+    public void RegisterImage_RefusesASolution_WhichAnImageDoesNotHave()
+    {
+        const string line = "image x --name pre --type pre";
+        Assert.Empty(RegisterCommand.Create().Parse(line).Errors);
+        Assert.NotEmpty(RegisterCommand.Create().Parse(line + " --solution s").Errors);
+    }
+
     private static Func<CancellationToken, Task<ServiceProvider>> Provider(Mock<IPluginRegistrationService> registration) =>
         _ => Task.FromResult(new ServiceCollection().AddSingleton(registration.Object).BuildServiceProvider());
 }

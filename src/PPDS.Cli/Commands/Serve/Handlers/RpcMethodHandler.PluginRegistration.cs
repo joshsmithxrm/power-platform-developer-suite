@@ -340,7 +340,7 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Registers or updates a plugin step.
+    /// Registers a new plugin step. A name that is in use is refused, and the existing step stays as it is.
     /// </summary>
     [JsonRpcMethod("plugins/registerStep")]
     public async Task<PluginsRegisterResponse> PluginsRegisterStepAsync(

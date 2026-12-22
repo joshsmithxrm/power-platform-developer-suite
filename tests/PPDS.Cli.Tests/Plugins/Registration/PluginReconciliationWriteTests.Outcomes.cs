@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Commands.Plugins;
@@ -33,6 +35,36 @@ public partial class PluginReconciliationWriteTests
         Assert.Contains(outcomes, o => o.Phase == "row" && o.RecordId == rowId && o.Outcome == "acknowledged" && o.Operation == (create ? "create" : "update"));
         Assert.Contains(outcomes, o => o.Phase == "solution" && o.Outcome == "unknown");
         Assert.DoesNotContain("DO-NOT-ECHO", JsonSerializer.Serialize(outcomes));
+    }
+
+    [Theory]
+    [InlineData(null, ErrorCodes.Solution.NotFound)]
+    [InlineData(true, ErrorCodes.Validation.InvalidValue)]
+    [InlineData(false, null)]
+    public async Task RegisterStep_SolutionThatCannotTakeIt_IsRefusedBeforeAnyWrite(bool? managed, string? expected)
+    {
+        var solution = new Entity("solution", Guid.NewGuid()) { ["ismanaged"] = managed };
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase q, CancellationToken _) =>
+                ((QueryExpression)q).EntityName == "solution" && managed is not null ? new EntityCollection([solution]) : new EntityCollection());
+        var created = new List<string>();
+        _client.Setup(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((e, _) => created.Add(e.LogicalName)).ReturnsAsync(Guid.NewGuid());
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<AddSolutionComponentRequest>(), It.IsAny<CancellationToken>()))
+            .Callback(() => created.Add("solution membership")).ReturnsAsync(new OrganizationResponse());
+        var step = Step(); step.SecureConfiguration = "PRIVATE-SECRET";
+        var register = () => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null, "typo");
+
+        if (expected is null)
+        {
+            await register();
+            Assert.Equal(["sdkmessageprocessingstepsecureconfig", "sdkmessageprocessingstep", "solution membership"], created);
+            return;
+        }
+        var error = await Assert.ThrowsAsync<PpdsException>(register);
+        Assert.Equal(expected, error.ErrorCode);
+        Assert.Contains("'typo'", error.UserMessage);
+        Assert.Empty(created);
     }
 
     [Fact]

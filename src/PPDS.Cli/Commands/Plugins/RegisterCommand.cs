@@ -684,8 +684,7 @@ public static class RegisterCommand
             typeOption,
             attributesOption,
             PluginsCommandGroup.ProfileOption,
-            PluginsCommandGroup.EnvironmentOption,
-            PluginsCommandGroup.SolutionOption
+            PluginsCommandGroup.EnvironmentOption
         };
 
         GlobalOptions.AddToCommand(command);
@@ -698,10 +697,9 @@ public static class RegisterCommand
             var attributes = parseResult.GetValue(attributesOption);
             var profile = parseResult.GetValue(PluginsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginsCommandGroup.EnvironmentOption);
-            var solution = parseResult.GetValue(PluginsCommandGroup.SolutionOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteImageAsync(stepName, name, type, attributes, profile, environment, solution, globalOptions, cancellationToken);
+            return await ExecuteImageAsync(stepName, name, type, attributes, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -723,7 +721,6 @@ public static class RegisterCommand
         string? attributes,
         string? profile,
         string? environment,
-        string? solution,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
