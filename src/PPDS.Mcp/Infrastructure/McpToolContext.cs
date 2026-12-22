@@ -41,6 +41,9 @@ public sealed partial class McpToolContext : IDisposable
     private readonly FormMutationCoordinator _formMutations = new();
     // A protocol-test seam: production always creates the real provider from captured connection sources.
     internal Func<ResolvedConnectionInfo, IEnvironmentConfirmationContext, EnvironmentAcknowledgementStore, FormMutationCoordinator, ServiceProvider>? ServiceProviderFactory { get; init; }
+
+    /// <summary>Replaces the connection pool in tests that check which connection a provider would use.</summary>
+    internal Func<IConnectionSource[], IDataverseConnectionPool>? PoolFactory { get; init; }
     private readonly SemaphoreSlim _lockGate = new(1, 1);
 
     /// <summary>
@@ -305,8 +308,8 @@ public sealed partial class McpToolContext : IDisposable
         services.AddMcpSafetyPolicies();
 
         // Connection pool with factory delegate.
-        services.AddSingleton<IDataverseConnectionPool>(sp =>
-            new DataverseConnectionPool(
+        services.AddSingleton<IDataverseConnectionPool>(sp => PoolFactory?.Invoke(sources)
+            ?? new DataverseConnectionPool(
                 sources,
                 sp.GetRequiredService<IThrottleTracker>(),
                 poolOptions,

@@ -104,6 +104,42 @@ public sealed class McpSessionSnapshotTests
         (await fixture.Store.LoadAsync()).ActiveProfile!.Environment!.Url.Should().Be("https://initial.example.test");
     }
 
+    [Theory]
+    [InlineData(null, false, "https://initial.example.test")]
+    [InlineData("https://override.example.test", false, "https://override.example.test")]
+    [InlineData(null, true, "https://next.example.test")]
+    [InlineData("https://override.example.test", true, "https://next.example.test")]
+    public async Task ConnectionPool_UsesTheEnvironmentAndProfileTheSessionReports(string? startupEnvironment, bool switched, string expected)
+    {
+        using var fixture = new Fixture();
+        await fixture.SaveAsync();
+        var received = new List<IConnectionSource[]>();
+        var options = new McpSessionOptions { Environment = startupEnvironment, AllowedEnvironments = ["https://next.example.test"] };
+        using var context = new McpToolContext(fixture.Store, Mock.Of<ISecureCredentialStore>(), options)
+        {
+            PoolFactory = sources =>
+            {
+                received.Add(sources);
+                return Mock.Of<IDataverseConnectionPool>();
+            }
+        };
+        await context.InitializeAsync();
+        if (switched)
+            await context.SwitchEnvironmentAsync(new() { Url = "https://next.example.test" });
+
+        await using var provider = await context.CreateServiceProviderAsync();
+        provider.GetRequiredService<IDataverseConnectionPool>();
+
+        // The source is what the pool connects with, so this is where a tool writes.
+        var source = received.Should().ContainSingle().Which.Should().ContainSingle().Which
+            .Should().BeOfType<ProfileConnectionSourceAdapter>().Which.Source;
+        source.EnvironmentUrl.Should().Be(expected);
+        source.Profile.Username.Should().Be("original@invalid.test");
+        provider.GetRequiredService<ResolvedConnectionInfo>().EnvironmentUrl.Should().Be(expected);
+        provider.GetRequiredService<IEnvironmentConfirmationService>().Context.EnvironmentUrl.Should().Be(expected);
+        source.Dispose();
+    }
+
     [Fact]
     public async Task SameEnvironmentIsAllowed_UnknownSwitchRejected_AndOptionsAreCopied()
     {
