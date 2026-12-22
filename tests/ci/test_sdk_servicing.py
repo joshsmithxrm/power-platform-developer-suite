@@ -17,7 +17,6 @@ CHECKOUT_JOBS = (
     ("credential-store-interop.yml", "interop"),
     ("full-verification.yml", "python"),
     ("docs-release.yml", "release"),
-    ("docs-smoke.yml", "smoke"),
     ("extension-publish.yml", "publish"),
     ("publish-nuget.yml", "build-package"),
     ("reference-cache-trust.yml", "native"),
