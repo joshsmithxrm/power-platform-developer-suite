@@ -105,7 +105,11 @@ namespace PPDS.Dataverse.Client
         /// <exception cref="System.ServiceModel.FaultException{OrganizationServiceFault}">
         /// Dataverse refused the request: the same exception the organization service methods throw, with the same error code.
         /// </exception>
-        /// <exception cref="HttpRequestException">The request failed without a Dataverse error code.</exception>
+        /// <exception cref="HttpRequestException">
+        /// The request failed without a Dataverse error code: no connection, or an answer that is not from Dataverse, such
+        /// as the error page of a gateway. The HTTP status is often not known then, because ServiceClient does not pass it on.
+        /// </exception>
+        /// <exception cref="TimeoutException">There was no answer in time. A write may have been carried out.</exception>
         /// <exception cref="NotSupportedException">Strong consistency was asked for and this Dataverse version has none.</exception>
         Task<string> SendWebApiAsync(HttpMethod method, string path, string? body,
             IReadOnlyDictionary<string, string>? headers, CancellationToken ct);

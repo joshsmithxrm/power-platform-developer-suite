@@ -40,12 +40,28 @@ public partial class DataverseMetadataAuthoringService
         ApplyGivenSettings(definition, request, update, requiredLevel, baseLanguage);
 
         ct.ThrowIfCancellationRequested();
-        await client.SendWebApiAsync(HttpMethod.Put, path, definition.ToJsonString(), new Dictionary<string, string>
+        try
         {
-            // The definition carries only base-language text for a given label. Preserve other translations.
-            ["MSCRM.MergeLabels"] = "true",
-            ["MSCRM.SolutionUniqueName"] = request.SolutionUniqueName
-        }, ct).ConfigureAwait(false);
+            await client.SendWebApiAsync(HttpMethod.Put, path, definition.ToJsonString(), new Dictionary<string, string>
+            {
+                // The definition carries only base-language text for a given label. Preserve other translations.
+                ["MSCRM.MergeLabels"] = "true",
+                ["MSCRM.SolutionUniqueName"] = request.SolutionUniqueName
+            }, ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is { } status && (int)status < 500)
+        {
+            throw NormalizeColumnLabelSdkFailure(ex, $"The column update was refused with HTTP status {(int)status} and no reason from Dataverse. Nothing was changed.");
+        }
+        catch (Exception ex) when (IsIndeterminate(ex) || ex is HttpRequestException)
+        {
+            // Sent, and no answer from Dataverse itself: it may have been carried out.
+            _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+            var interruption = ex is TimeoutException ? "timed out"
+                : IsIndeterminate(ex) ? Interruption(ex) : "failed without an answer from Dataverse";
+            throw NormalizeColumnLabelSdkFailure(ex,
+                $"The update of column '{request.ColumnLogicalName}' on '{request.EntityLogicalName}' {interruption}, so the column may already have changed. Nothing was published. Check the column before trying again.");
+        }
     }
 
     private static async Task<JsonObject> ReadColumnDefinitionAsync(IPooledClient client, string path, string logicalName, CancellationToken ct)

@@ -312,6 +312,18 @@ namespace PPDS.Dataverse.Client
                     retryAfter = values?.FirstOrDefault();
                 throw WebApiFailure.ToException(ex.Response?.StatusCode, ex.Response?.Content, retryAfter, ex);
             }
+            catch (Exception ex) when (ex is NullReferenceException || ex.Source == "Newtonsoft.Json")
+            {
+                // ServiceClient reads every refusal as Dataverse's JSON error while it logs it. On anything else, such as
+                // the error page of a gateway, that fails and its own parsing error replaces the refusal and its status.
+                throw new HttpRequestException(
+                    "The Dataverse Web API request failed with an answer that is not from Dataverse, such as the error page of a gateway.", ex);
+            }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                // HttpClient reports its own timeout as a cancellation, although the caller cancelled nothing.
+                throw new TimeoutException("The Dataverse Web API did not answer in time.", ex);
+            }
             finally
             {
                 if (strong && !before)

@@ -216,6 +216,54 @@ public sealed class ColumnRequiredLevelWebApiTests
         Assert.Equal(ReadGetPutConfirm[..3], env.Requests.Select(r => r.RequestName));
     }
 
+    public static TheoryData<Exception, string, string> UnansweredPuts() => new()
+    {
+        { new TimeoutException("SENTINEL"), "timed out", ErrorCodes.Connection.Timeout },
+        { new HttpRequestException("SENTINEL", null, System.Net.HttpStatusCode.BadGateway), "failed without an answer", MetadataErrorCodes.SdkOperationFailed },
+        { new HttpRequestException("SENTINEL"), "failed without an answer", MetadataErrorCodes.SdkOperationFailed },
+        { new OperationCanceledException("SENTINEL"), "was cancelled", MetadataErrorCodes.SdkOperationFailed },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnansweredPuts))]
+    public async Task PutWithoutAnAnswer_SaysTheColumnMayHaveChanged(Exception failure, string what, string code)
+    {
+        var env = new FakeColumnEnvironment(Text(AttributeRequiredLevel.None));
+        env.WebFaults[FakeColumnEnvironment.WebPut] = failure;
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => env.Service.UpdateColumnAsync(Update(r => { r.RequiredLevel = "Required"; r.Publish = true; })));
+
+        Assert.Equal(code, ex.ErrorCode);
+        Assert.Contains(what, ex.UserMessage);
+        Assert.Contains("may already have changed", ex.UserMessage);
+        Assert.DoesNotContain("SENTINEL", ex.UserMessage);
+        Assert.Equal(ReadGetPutConfirm[..3], env.Requests.Select(r => r.RequestName));
+    }
+
+    [Fact]
+    public async Task ReadThatTimedOut_IsATimeoutAndChangedNothing()
+    {
+        var env = new FakeColumnEnvironment(Text(AttributeRequiredLevel.None));
+        env.WebFaults[FakeColumnEnvironment.WebGet] = new TimeoutException("SENTINEL");
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => env.Service.UpdateColumnAsync(Update(r => r.RequiredLevel = "Required")));
+
+        Assert.Equal(ErrorCodes.Connection.Timeout, ex.ErrorCode);
+        Assert.Contains("Nothing was changed", ex.UserMessage);
+    }
+
+    [Fact]
+    public async Task PutRefusedByAGateway_NamesTheStatusAndChangedNothing()
+    {
+        var env = new FakeColumnEnvironment(Text(AttributeRequiredLevel.None));
+        env.WebFaults[FakeColumnEnvironment.WebPut] = new HttpRequestException("SENTINEL", null, System.Net.HttpStatusCode.Forbidden);
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => env.Service.UpdateColumnAsync(Update(r => r.RequiredLevel = "Required")));
+
+        Assert.Contains("403", ex.UserMessage);
+        Assert.Contains("Nothing was changed", ex.UserMessage);
+    }
+
     private static FaultException<OrganizationServiceFault> Fault(string message)
         => new(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060888), Message = message }, new FaultReason(message));
 

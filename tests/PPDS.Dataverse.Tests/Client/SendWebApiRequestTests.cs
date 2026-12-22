@@ -76,6 +76,43 @@ public sealed class SendWebApiRequestTests
         Assert.Empty(recorder.Requests);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.BadGateway, "<html>Bad gateway</html>")]
+    [InlineData(HttpStatusCode.Forbidden, "<html>Forbidden</html>")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "")]
+    [InlineData(HttpStatusCode.Forbidden, "[]")]
+    [InlineData(HttpStatusCode.Forbidden, "{\"message\":\"Blocked.\"}")]
+    [InlineData(HttpStatusCode.Forbidden, "{\"error\":\"Blocked.\"}")]
+    public async Task AnswerThatIsNotFromDataverse_IsAnHttpErrorThatSaysSo(HttpStatusCode status, string page)
+    {
+        var recorder = new Recorder { Status = status, Answer = page };
+        using var service = Service(recorder);
+        using var client = new DataverseClient(service);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.SendWebApiAsync(HttpMethod.Put, "x", "{}", null, CancellationToken.None));
+
+        Assert.Contains("not from Dataverse", ex.Message);
+    }
+
+    [Fact]
+    public async Task Timeout_IsNotReportedAsACancellation()
+    {
+        using var service = Service(new Recorder { Failure = new TaskCanceledException("timeout", new TimeoutException()) });
+        using var client = new DataverseClient(service);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => client.SendWebApiAsync(HttpMethod.Put, "x", "{}", null, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CancellationByTheCaller_StaysOne()
+    {
+        using var cancel = new CancellationTokenSource();
+        using var service = Service(new Recorder { OnSend = cancel.Cancel });
+        using var client = new DataverseClient(service);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.SendWebApiAsync(HttpMethod.Put, "x", "{}", null, cancel.Token));
+    }
+
     [Fact]
     public async Task Put_SendsTheBodyAndTheHeadersOfAColumnUpdate()
     {
@@ -104,6 +141,8 @@ public sealed class SendWebApiRequestTests
         internal List<Sent> Requests { get; } = [];
         internal HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
         internal string Answer { get; init; } = "{}";
+        internal Exception? Failure { get; init; }
+        internal Action? OnSend { get; init; }
 
         private bool _started;
 
@@ -118,6 +157,9 @@ public sealed class SendWebApiRequestTests
                 request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken),
                 request.Content?.Headers.ContentType?.MediaType,
                 request.Headers.ToDictionary(h => h.Key, h => string.Join(",", h.Value), StringComparer.OrdinalIgnoreCase)));
+            OnSend?.Invoke();
+            if (Failure != null)
+                throw Failure;
             return new HttpResponseMessage(Status) { Content = new StringContent(Answer, Encoding.UTF8, "application/json"), RequestMessage = request };
         }
     }
