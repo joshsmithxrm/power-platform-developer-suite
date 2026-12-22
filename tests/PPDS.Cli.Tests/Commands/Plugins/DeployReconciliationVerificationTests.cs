@@ -503,7 +503,7 @@ public sealed class DeployReconciliationVerificationTests
                     It.IsAny<Guid?>(), CancellationToken.None, null)).Returns(Task.CompletedTask);
             Service.Setup(s => s.UpsertAssemblyAsync("LocalFixture", It.Is<byte[]>(b => b.SequenceEqual(PluginPackageTestFixture.CreateAssembly("LocalFixture"))), null, CancellationToken.None))
                 .Callback(() => Events.Add("write-assembly")).ReturnsAsync(_assemblyId);
-            Service.Setup(s => s.UpsertPluginTypeAsync(_assemblyId, "Contoso.Handler", null, CancellationToken.None))
+            Service.Setup(s => s.UpsertPluginTypeAsync(_assemblyId, "Contoso.Handler", CancellationToken.None))
                 .Callback(() => Events.Add("write-type")).ReturnsAsync(_typeId);
             Service.Setup(s => s.UpsertStepAsync(_typeId, "pluginType", It.IsAny<PluginStepConfig>(),
                     _messageId, _filterId, null, It.IsAny<StepIdentityResolution?>(), CancellationToken.None))

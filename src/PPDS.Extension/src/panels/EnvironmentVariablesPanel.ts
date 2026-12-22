@@ -35,11 +35,9 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
         return EnvironmentVariablesPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, context: vscode.ExtensionContext, envUrl?: string, envDisplayName?: string, profileName?: string): EnvironmentVariablesPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, context: vscode.ExtensionContext, envUrl?: string, envDisplayName?: string, profileName?: string): EnvironmentVariablesPanel | undefined {
         if (EnvironmentVariablesPanel.instances.length >= EnvironmentVariablesPanel.MAX_PANELS) {
-            const oldest = EnvironmentVariablesPanel.instances[0];
-            oldest.panel?.reveal();
-            return oldest;
+            return EnvironmentVariablesPanel.showOpenPanel(EnvironmentVariablesPanel.instances, envUrl, envDisplayName, profileName);
         }
         const panel = new EnvironmentVariablesPanel(extensionUri, daemon, context, envUrl, envDisplayName, profileName);
         return panel;

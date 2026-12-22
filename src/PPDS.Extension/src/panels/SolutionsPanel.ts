@@ -32,11 +32,9 @@ export class SolutionsPanel extends WebviewPanelBase<SolutionsPanelWebviewToHost
         return SolutionsPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): SolutionsPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): SolutionsPanel | undefined {
         if (SolutionsPanel.instances.length >= SolutionsPanel.MAX_PANELS) {
-            const oldest = SolutionsPanel.instances[0];
-            oldest.panel?.reveal();
-            return oldest;
+            return SolutionsPanel.showOpenPanel(SolutionsPanel.instances, envUrl, envDisplayName, profileName);
         }
         const panel = new SolutionsPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;
