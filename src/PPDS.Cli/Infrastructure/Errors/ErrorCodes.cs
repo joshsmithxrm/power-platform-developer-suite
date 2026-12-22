@@ -288,6 +288,12 @@ public static class ErrorCodes
         /// The records a <c>--filter</c> matches changed between the preview and the write, so nothing was written.
         /// </summary>
         public const string SelectionChanged = "Operation.SelectionChanged";
+
+        /// <summary>
+        /// The command asks before it goes on, and standard input is redirected, so nobody can answer. Nothing was
+        /// changed. Exit code 11.
+        /// </summary>
+        public const string ConfirmationRequired = "Operation.ConfirmationRequired";
     }
 
     /// <summary>

@@ -55,23 +55,26 @@ public sealed class ExtractSchemaUrlTests : IDisposable
     [InlineData("merge", null, "2.0", "2.0")]
     [InlineData("merge", "2.0", "1.0", "1.0")]
     [InlineData("json", null, null, "1.0")]
-    [InlineData("json", null, "2.0", "2.0")]
+    [InlineData("json", "2.0", null, "2.0")]
+    [InlineData("stdout", null, null, "1.0")]
+    [InlineData("stdout", null, "2.0", "2.0")]
     public async Task Extract_WritesAndMatchesTheSchemaOfTheOutputMajor(
         string path, string? existingVersion, string? requestedVersion, string outputVersion)
     {
         var dll = CompileDll();
         var output = Path.Combine(_scratch, "registrations.json");
-        if (path is "force" or "merge") await File.WriteAllTextAsync(output, ExistingFileWithOldUrl(existingVersion));
+        if (path is "force" or "merge" || existingVersion != null) await File.WriteAllTextAsync(output, ExistingFileWithOldUrl(existingVersion));
         List<string> args = ["--input", dll, "--output", output];
         if (path == "force") args.Add("--force");
-        if (path == "json") args.AddRange(["--output-format", "json"]);
+        if (path is "json" or "stdout") args.AddRange(["--output-format", "json"]);
+        if (path == "stdout") args.Add("--stdout");
         if (requestedVersion != null) args.AddRange(["--registration-version", requestedVersion]);
 
         var (exit, stdout, stderr) = await InvokeAsync([.. args]);
 
         Assert.True(exit == 0, stderr + stdout);
-        using var document = JsonDocument.Parse(path == "json" ? stdout : await File.ReadAllTextAsync(output));
-        var root = path == "json" ? document.RootElement.GetProperty("data") : document.RootElement;
+        using var document = JsonDocument.Parse(path == "stdout" ? stdout : await File.ReadAllTextAsync(output));
+        var root = path == "stdout" ? document.RootElement.GetProperty("data") : document.RootElement;
         var (url, schemaFile) = outputVersion == "2.0"
             ? (PublishedSchemas.PluginRegistrationV2Url, PublishedSchemaFiles.PluginRegistrationV2)
             : (PublishedSchemas.PluginRegistrationV1Url, PublishedSchemaFiles.PluginRegistrationV1);
@@ -85,6 +88,45 @@ public sealed class ExtractSchemaUrlTests : IDisposable
             // The 1.x file was read: its deployment setting survived the merge.
             Assert.Equal("ContosoSolution", root.GetProperty("assemblies")[0].GetProperty("solution").GetString());
         }
+    }
+
+    // The output format never decides what happens to the file (#1707): only --stdout does.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Extract_WritesTheSameFileInEveryFormat_AndNoneWithStdout(bool force)
+    {
+        var dll = CompileDll();
+        var output = Path.Combine(_scratch, "registrations.json");
+        var existing = ExistingFileWithOldUrl("1.0");
+        string[] args = force ? ["--input", dll, "--output", output, "--force"] : ["--input", dll, "--output", output];
+
+        await File.WriteAllTextAsync(output, existing);
+        var text = await InvokeAsync(args);
+        Assert.Equal((0, ""), (text.Exit, text.Stdout));
+        var written = WithoutTime(await File.ReadAllTextAsync(output));
+        Assert.Equal(!force, written.Contains("ContosoSolution", StringComparison.Ordinal));
+
+        await File.WriteAllTextAsync(output, existing);
+        var json = await InvokeAsync([.. args, "--output-format", "json"]);
+        Assert.Equal(0, json.Exit);
+        Assert.Equal(written, WithoutTime(await File.ReadAllTextAsync(output)));
+        using var document = JsonDocument.Parse(json.Stdout);
+        var data = document.RootElement.GetProperty("data");
+        Assert.Equal(output, data.GetProperty("path").GetString());
+        Assert.Equal((1, 1), (data.GetProperty("typeCount").GetInt32(), data.GetProperty("stepCount").GetInt32()));
+
+        await File.WriteAllTextAsync(output, existing);
+        var printed = await InvokeAsync([.. args, "--stdout"]);
+        Assert.Equal((0, written), (printed.Exit, WithoutTime(printed.Stdout)));
+        Assert.Equal(existing, await File.ReadAllTextAsync(output));
+    }
+
+    private static string WithoutTime(string json)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+        Assert.True(root.Remove("generatedAt"));
+        return root.ToJsonString();
     }
 
     [Fact]

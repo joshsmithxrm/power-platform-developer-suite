@@ -37,6 +37,11 @@ public static class ExtractCommand
             Description = "Overwrite existing file without merging"
         };
 
+        var stdoutOption = new Option<bool>("--stdout")
+        {
+            Description = "Print the configuration instead of writing the file. It is what would be written, so it is merged with an existing file unless --force is given"
+        };
+
         var registrationVersionOption = new Option<string?>("--registration-version")
         {
             Description = "Registration contract: 1.0 (legacy: deploy preserves omitted optional properties) or 2.0 " +
@@ -64,6 +69,7 @@ public static class ExtractCommand
             outputOption,
             solutionOption,
             forceOption,
+            stdoutOption,
             referenceDirOption,
             registrationVersionOption
         };
@@ -83,7 +89,7 @@ public static class ExtractCommand
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
             return await ExecuteWithVersionAsync(input, output, solution, force, referenceDirs, globalOptions, cancellationToken,
-                parseResult.GetValue(registrationVersionOption));
+                parseResult.GetValue(registrationVersionOption), parseResult.GetValue(stdoutOption));
         });
 
         return command;
@@ -102,7 +108,7 @@ public static class ExtractCommand
     private static Task<int> ExecuteWithVersionAsync(
         FileInfo input, FileInfo? output, string? solution, bool force,
         IReadOnlyList<string>? referenceDirs, GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken, string? registrationVersion)
+        CancellationToken cancellationToken, string? registrationVersion, bool toStdout = false)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
@@ -137,7 +143,7 @@ public static class ExtractCommand
                 return Task.FromResult(ExitCodes.InvalidArguments);
             }
 
-            // Every path (first extract, --force, JSON output, merge) applies the image-name rule deploy and
+            // Every path (first extract, --force, --stdout, merge) applies the image-name rule deploy and
             // diff apply, before anything is written, so extract never produces a file they refuse (#1753).
             PluginImageNames.EnsureUniqueConfigured(assemblyConfig, extracted: true);
 
@@ -171,7 +177,7 @@ public static class ExtractCommand
             var excludedSecrets = 0;
             var existingFile = new FileInfo(outputPath);
 
-            if (existingFile.Exists && !force && !globalOptions.IsJsonMode)
+            if (existingFile.Exists && !force)
             {
                 Console.Error.WriteLine("Merging with existing configuration...");
 
@@ -210,22 +216,24 @@ public static class ExtractCommand
             excludedSecrets += PluginRegistrationJson.CountExcludedSecrets(config);
             var jsonContent = PluginRegistrationJson.SerializeForOutput(config);
 
-            if (globalOptions.IsJsonMode)
+            var stepCount = assemblyConfig.Types.Sum(t => t.Steps.Count);
+            if (!toStdout) File.WriteAllText(outputPath, jsonContent);
+
+            if (writer is JsonOutputWriter jsonWriter)
             {
-                // Output to stdout for tool integration
-                if (writer is JsonOutputWriter jsonWriter)
+                if (toStdout)
                     jsonWriter.WriteSuccess(PluginRegistrationJson.ToOutputElement(config), new { excludedSecrets });
                 else
-                    writer.WriteSuccess(PluginRegistrationJson.ToOutputElement(config));
+                    jsonWriter.WriteSuccess(new { path = outputPath, version = config.Version, assembly = assemblyConfig.Name,
+                        typeCount = assemblyConfig.Types.Count, stepCount }, new { excludedSecrets });
             }
             else
             {
+                if (toStdout) Console.Out.WriteLine(jsonContent);
                 if (excludedSecrets > 0) Console.Error.WriteLine($"{excludedSecrets} secure configuration value(s) excluded from output.");
-                // Write to file
-                File.WriteAllText(outputPath, jsonContent);
                 Console.Error.WriteLine();
-                Console.Error.WriteLine($"Found {assemblyConfig.Types.Count} plugin type(s) with {assemblyConfig.Types.Sum(t => t.Steps.Count)} step(s)");
-                Console.Error.WriteLine($"Output: {outputPath}");
+                Console.Error.WriteLine($"Found {assemblyConfig.Types.Count} plugin type(s) with {stepCount} step(s)");
+                if (!toStdout) Console.Error.WriteLine($"Output: {outputPath}");
             }
 
             return Task.FromResult(ExitCodes.Success);
