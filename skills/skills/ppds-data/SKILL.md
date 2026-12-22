@@ -63,7 +63,7 @@ Import facts worth knowing (all real flags, see reference):
   got no answer: check the target before retrying.
 - Export format: `--format Cmt` (default, CMT-compatible) or `Json`.
 - Throughput: multiple app-user profiles multiply API quota. `import` and
-  `export` take `-p app1,app2,app3`; `copy` takes `--target-profile app1,app2`
+  `export` take `--profile app1,app2,app3`; `copy` takes `--target-profile app1,app2`
   (one `--source-profile`). Import has no parallelism flags; `export` takes
   `--parallel`, `--batch-size`, `--page-parallel`; `copy` takes the first two.
 
@@ -109,9 +109,9 @@ Use this when a join or a subquery decides which records are wrong.
 
 ```bash
 # 1. Select the ids and the new values. For a delete, select only the ids.
-ppds query sql "SELECT c.contactid, 'Former customer' AS jobtitle FROM contact c JOIN account a ON c.parentcustomerid = a.accountid WHERE a.statecode = 1" -f csv > fix.csv
+ppds query sql "SELECT c.contactid, 'Former customer' AS jobtitle FROM contact c JOIN account a ON c.parentcustomerid = a.accountid WHERE a.statecode = 1" --output-format Csv > fix.csv
 # 2. Preview: every record with its current and new value, and a reviewCode
-ppds data update --entity contact --file fix.csv --dry-run -f json
+ppds data update --entity contact --file fix.csv --dry-run --output-format Json
 ```
 
 3. Show the user the environment, the records and both values. Get approval for

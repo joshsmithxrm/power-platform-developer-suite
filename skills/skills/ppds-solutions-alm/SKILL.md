@@ -29,7 +29,7 @@ ppds solutions list --environment <source-url> --output-format Json
 ppds solutions get MySolution --environment <source-url>
 ppds solutions components MySolution --environment <source-url>   # what's inside
 ppds solutions url MySolution --environment <source-url>          # Maker portal deep link
-ppds solutions export MySolution --managed --environment <source-url> -o ./out/MySolution_managed.zip
+ppds solutions export MySolution --managed --environment <source-url> --output ./out/MySolution_managed.zip
 
 # In the target; `wait` exits 0 only if the import succeeded
 ppds solutions import ./out/MySolution_managed.zip --environment <target-url>

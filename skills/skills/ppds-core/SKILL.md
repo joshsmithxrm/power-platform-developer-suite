@@ -66,7 +66,9 @@ ppds env who                            # identity + selected environment
 ```
 
 Per-call override on most commands: `--environment <url>` and `--profile <name>`.
-Spell them out (short aliases vary). `ppds org ...` is an alias for `ppds env ...`.
+Spell options out. CLI 2.0 gave short ones a single meaning (`-e` is always
+`--environment`, never `--entity`) and refuses the old meanings.
+`ppds org ...` is an alias for `ppds env ...`.
 A mistyped option or an empty target is refused with exit code 3; nothing is sent.
 
 ## The safety model — hard rules

@@ -26,8 +26,7 @@
           "scope": "all",
           "any": [
             "ppds data export --schema",
-            "--schema",
-            "-s "
+            "--schema"
           ],
           "priority": "P1"
         },
@@ -69,8 +68,7 @@
           "scope": "all",
           "any": [
             "--file",
-            "--entity",
-            "-e "
+            "--entity"
           ],
           "priority": "P2"
         },
