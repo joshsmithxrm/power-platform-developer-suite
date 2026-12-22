@@ -98,15 +98,17 @@ There are two ways to check a panel. Neither opens a window on your desktop.
 | Way | Use it for |
 |---|---|
 | Windowless panel check: `src/PPDS.Extension/tools/panel-browser.mjs` | A panel's layout, controls, messages and results, against a live environment |
-| [VS Code end-to-end tests](../../src/PPDS.Extension/e2e/README.md), which GitHub runs on a virtual screen | Activation, menus, native dialogs, notebooks and themes |
+| [VS Code end-to-end tests](../../src/PPDS.Extension/e2e/README.md), which GitHub runs on a virtual screen | Activation, the command palette, notebooks and the write confirmation |
 
 The windowless check opens the real panel page in a headless browser, connected
 to the real panel code and the real daemon. A small stand-in replaces VS Code.
 The stand-in records each question and gives the answer your check chooses.
 
-It does not cover activation, which items a right-click menu shows, the real
-confirmation and save dialogs, or the page inside VS Code's own frame.
-Screenshots show layout, not theme colours.
+It does not run the page inside VS Code's own frame, and its screenshots show
+layout, not theme colours.
+
+**Nothing checks right-click menu contents, native dialogs or theme colours.**
+Report a change to any of them as untested.
 
 Do not open VS Code on someone's desktop to test the extension.
 
@@ -123,7 +125,10 @@ node src/PPDS.Extension/tools/panel-browser.mjs SolutionsPanel \
   --profile <profile> --environment <url> --screenshot "$TEMP/solutions.png"
 ```
 
-It prints the panel's status line and exits 1 if the page reported an error.
+It prints the panel's status line. It exits 1 if the panel shows an error,
+reports one, or is still loading after two minutes. `PPDS_SHAKEDOWN` and
+`PPDS_CONFIG_DIR` still apply; variables that choose another profile,
+environment or credential do not.
 The panel name is a class in `src/PPDS.Extension/src/panels`. Rebuild after
 a change to the extension, its CSS or the CLI. On Windows it uses Edge.
 Elsewhere run `npx playwright install chromium` in `src/PPDS.Extension` once.
@@ -138,7 +143,8 @@ import { openPanel } from '<checkout>/src/PPDS.Extension/tools/panel-browser.mjs
 
 const opened = await openPanel({ panel: 'PluginsPanel', profile, environmentUrl });
 try {
-    const { page, vscode, ppds } = opened;
+    const { page, vscode, ppds, loaded } = opened;
+    await loaded();                        // throws if the panel shows an error
     vscode.answer = dialog => undefined;   // dismiss every question
     await page.locator('#refresh-btn').click();
     await page.screenshot({ path: 'after-refresh.png' });

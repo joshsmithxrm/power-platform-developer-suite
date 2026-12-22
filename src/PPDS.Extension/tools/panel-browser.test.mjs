@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, it } from 'vitest';
 
 import { createVsCode, FILES_ORIGIN } from './panel-browser-vscode.mjs';
-import { EXTENSION, loadPanel, openPanel, showPanel } from './panel-browser.mjs';
+import { dropOtherTargets, EXTENSION, loadPanel, openPanel, showPanel, waitUntilLoaded } from './panel-browser.mjs';
 
 const panels = readdirSync(path.join(EXTENSION, 'src', 'panels'))
     .filter(f => f.endsWith('Panel.ts')).map(f => path.basename(f, '.ts'));
@@ -36,6 +36,26 @@ it('records each question and gives it the scripted answer', async () => {
         { kind: 'warning', message: 'Delete?', detail: 'Gone.', modal: true, items: ['Delete'], answer: undefined },
         { kind: 'warning', message: 'Delete?', detail: undefined, modal: true, items: ['Delete'], answer: 'Delete' },
     ]);
+});
+
+it('keeps read-only mode and an isolated store, and drops what would choose another target', () => {
+    const environment = { PATH: 'p', PPDS_SHAKEDOWN: '1', PPDS_CONFIG_DIR: 'isolated', PPDS_PROFILE: 'x',
+        PPDS_ENVIRONMENT_URL: 'x', PPDS_CLIENT_ID: 'x', PPDS_CLIENT_SECRET: 'x', PPDS_TENANT_ID: 'x', PPDS_CLOUD: 'x',
+        PPDS_SPN_SECRET: 'x', PPDS_TEST_CLIENT_SECRET: 'x' };
+    dropOtherTargets(environment);
+    expect(environment).toEqual({ PATH: 'p', PPDS_SHAKEDOWN: '1', PPDS_CONFIG_DIR: 'isolated' });
+});
+
+it('fails a panel that shows an error, reports one, or never finishes loading', async () => {
+    const page = (loading, shown = []) => ({ locator: selector => selector === '.error-state'
+        ? { allTextContents: async () => shown }
+        : { filter: () => ({ waitFor: async () => { if (loading) throw new Error('timeout'); } }), textContent: async () => 'Loading...' } });
+    const quiet = { dialogs: [{ kind: 'information', message: 'Done' }] };
+    await waitUntilLoaded(page(false), quiet, []);
+    await expect(waitUntilLoaded(page(true), quiet, [])).rejects.toThrow('still loading');
+    await expect(waitUntilLoaded(page(false, ['Refused']), quiet, [])).rejects.toThrow('Refused');
+    await expect(waitUntilLoaded(page(false), { dialogs: [{ kind: 'error', message: 'Failed' }] }, [])).rejects.toThrow('Failed');
+    await expect(waitUntilLoaded(page(false), quiet, ['Script error'])).rejects.toThrow('Script error');
 });
 
 it('refuses an unknown panel and a missing target before starting anything', async () => {

@@ -22,6 +22,36 @@ const PPDS = process.platform === 'win32' ? 'ppds.exe' : 'ppds';
 const PAGE = 'https://panel.test/';
 const BLOCK_SIGN_IN = 'PPDS.BlockInteractiveSignIn';
 
+/**
+ * Variables that would choose a profile, environment or credential other than the ones the check names.
+ * The rest stay: PPDS_SHAKEDOWN keeps the daemon read-only, and PPDS_CONFIG_DIR keeps it on an isolated store.
+ */
+const OTHER_TARGETS = ['PPDS_PROFILE', 'PPDS_ENVIRONMENT_URL', 'PPDS_CLIENT_ID', 'PPDS_CLIENT_SECRET', 'PPDS_TENANT_ID',
+    'PPDS_CLOUD', 'PPDS_SPN_SECRET', 'PPDS_TEST_CLIENT_SECRET'];
+
+export function dropOtherTargets(environment) {
+    for (const name of OTHER_TARGETS) delete environment[name];
+}
+
+/**
+ * Waits until the panel has finished its first load, and throws when it shows an error, reported one, or is still loading.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {{dialogs: {kind: string, message: string}[]}} vscode
+ * @param {string[]} errors
+ */
+export async function waitUntilLoaded(page, vscode, errors, timeout = 120_000) {
+    const status = page.locator('#status-text');
+    try {
+        await status.filter({ hasNotText: /loading/i }).waitFor({ timeout });
+    } catch {
+        throw new Error(`The panel is still loading after ${timeout / 1000} seconds: ${await status.textContent()}`);
+    }
+    const problems = [...await page.locator('.error-state').allTextContents(),
+        ...vscode.dialogs.filter(d => d.kind === 'error').map(d => d.message), ...errors];
+    if (problems.length) throw new Error(`The panel shows an error: ${problems.join('\n')}`);
+}
+
 /** Bundles one panel and the daemon client, and loads them with the VS Code stand-in. */
 export async function loadPanel(panel, vscode) {
     const bundle = await build({
@@ -93,8 +123,7 @@ export async function openPanel({ panel: name, profile, environmentUrl, environm
     if (!existsSync(path.join(EXTENSION, 'dist', 'extension.js'))) {
         throw new Error('The extension is not built. Run: npm run ext:compile');
     }
-    // The daemon inherits this process's variables. Only the saved profile and the named environment may decide the target.
-    for (const key of Object.keys(process.env)) if (key.startsWith('PPDS_')) delete process.env[key];
+    dropOtherTargets(process.env); // The daemon inherits this process's variables.
 
     const { api, state } = createVsCode(EXTENSION);
     const errors = [];
@@ -165,7 +194,9 @@ export async function openPanel({ panel: name, profile, environmentUrl, environm
             cli.ppds, [...args, '--profile', profile, '--environment', environmentUrl],
             { encoding: 'utf8', timeout: 180_000, windowsHide: true, maxBuffer: 100_000_000 })).stdout;
 
-        return { page, Panel, host, daemon, vscode: state, errors, log, ppds, close };
+        const loaded = timeout => waitUntilLoaded(page, state, errors, timeout);
+
+        return { page, Panel, host, daemon, vscode: state, errors, log, loaded, ppds, close };
     } catch (e) {
         await close();
         throw e;
@@ -178,15 +209,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } });
     const opened = await openPanel({ panel, profile: values.profile, environmentUrl: values.environment });
     try {
-        await opened.page.waitForLoadState('networkidle');
-        await opened.page.waitForTimeout(5_000); // The first load has no common end marker across panels.
+        await opened.loaded();
         console.log(await opened.page.locator('#status-text').textContent());
-        if (values.screenshot) await opened.page.screenshot({ path: values.screenshot });
-        if (opened.errors.length) {
-            console.error(opened.errors.join('\n'));
-            process.exitCode = 1;
-        }
+    } catch (e) {
+        console.error(e.message);
+        process.exitCode = 1;
     } finally {
+        if (values.screenshot) await opened.page.screenshot({ path: values.screenshot });
         await opened.close();
     }
 }
