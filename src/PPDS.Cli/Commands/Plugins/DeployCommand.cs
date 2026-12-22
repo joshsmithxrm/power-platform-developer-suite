@@ -160,6 +160,7 @@ public static class DeployCommand
             await PluginRegistrationPlanningService.ValidateStepFieldCapabilitiesAsync(registrationService, config.Assemblies ?? [],
                 packageResolutions, cancellationToken);
             var customApiService = serviceProvider.GetRequiredService<ICustomApiService>();
+            var customApiPlans = await PlanCustomApisAsync(registrationService, customApiService, config, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
             {
@@ -222,6 +223,8 @@ public static class DeployCommand
                     registrationService,
                     customApiService,
                     allCustomApis,
+                    customApiPlans,
+                    results,
                     assemblySolutions,
                     DeployedTypeNames(config.Assemblies ?? [], results),
                     dryRun,
@@ -1059,10 +1062,39 @@ public static class DeployCommand
                 .Concat(string.Equals(pair.First.Type, "Nuget", StringComparison.OrdinalIgnoreCase) ? pair.First.AllTypeNames : []))
             .ToHashSet(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Plans the file's Custom APIs before the first write. A root-level Custom API needs a plug-in type that is
+    /// registered or that this deployment registers first; a nested one gets its type from its own assembly later.
+    /// A single assembly's allTypeNames are not registered. Dataverse registers a package's types itself, also those
+    /// the file does not list, so with a package only the later check applies to a type the file does not name.
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<CustomApiConfig, CustomApiDeploymentPlan>> PlanCustomApisAsync(
+        IPluginRegistrationService registrationService, ICustomApiService customApiService,
+        PluginRegistrationConfig config, CancellationToken cancellationToken)
+    {
+        var assemblies = config.Assemblies ?? [];
+        var packages = assemblies.Where(a => string.Equals(a.Type, "Nuget", StringComparison.OrdinalIgnoreCase)).ToList();
+        var registeredFirst = assemblies.SelectMany(a => a.Types.Select(t => t.TypeName))
+            .Concat(packages.SelectMany(p => p.AllTypeNames)).ToHashSet(StringComparer.Ordinal);
+        var onlyListed = assemblies.Except(packages).SelectMany(a => a.AllTypeNames).ToHashSet(StringComparer.Ordinal);
+        foreach (var api in config.CustomApis ?? [])
+            if (!registeredFirst.Contains(api.PluginTypeName) &&
+                (packages.Count == 0 || onlyListed.Contains(api.PluginTypeName)) &&
+                await registrationService.GetPluginTypeByNameAsync(api.PluginTypeName, cancellationToken) is null)
+                throw PluginTypeNotRegistered(api);
+        return await CustomApiDeploymentPlanner.PlanAsync(customApiService,
+            [.. config.CustomApis ?? [], .. assemblies.SelectMany(a => a.CustomApis ?? [])], cancellationToken);
+    }
+
+    private static PpdsException PluginTypeNotRegistered(CustomApiConfig api) => new(ErrorCodes.CustomApi.PluginTypeNotFound,
+        $"Custom API '{api.UniqueName}' was not deployed: plugin type '{api.PluginTypeName}' is not registered.");
+
     private static async Task DeployCustomApisAsync(
         IPluginRegistrationService registrationService,
         ICustomApiService customApiService,
         List<(CustomApiConfig Api, Guid? AssemblyId)> customApis,
+        IReadOnlyDictionary<CustomApiConfig, CustomApiDeploymentPlan> plans,
+        IReadOnlyList<DeploymentResult> results,
         IReadOnlyDictionary<Guid, string?> assemblySolutions,
         IReadOnlySet<string> deployedTypeNames,
         bool dryRun,
@@ -1089,58 +1121,49 @@ public static class DeployCommand
             string? assemblySolution = null;
             var canRegisterType = assemblyId is Guid owner && assemblySolutions.TryGetValue(owner, out assemblySolution);
             if (pluginType is null && !canRegisterType && !(dryRun && deployedTypeNames.Contains(apiConfig.PluginTypeName)))
-                throw new PpdsException(ErrorCodes.CustomApi.PluginTypeNotFound,
-                    $"Custom API '{apiConfig.UniqueName}' was not deployed: plugin type '{apiConfig.PluginTypeName}' is not registered.");
+                throw PluginTypeNotRegistered(apiConfig);
+
+            var plan = plans[apiConfig];
+            foreach (var warning in plan.Warnings)
+            {
+                // JSON output has a place for warnings per assembly only; a root-level one goes to stderr.
+                var assemblyResult = results.FirstOrDefault(r => assemblyId is not null && r.TargetIdentity?.AssemblyId == assemblyId);
+                assemblyResult?.Warnings.Add(warning);
+                if (assemblyResult is null || !globalOptions.IsJsonMode)
+                    Console.Error.WriteLine($"  [!] Warning: {warning}");
+            }
+            var typeChanged = pluginType is null || pluginType.Id != plan.Existing?.PluginTypeId;
 
             if (dryRun)
             {
-                // Deploy creates Custom APIs and refuses one that exists, so the preview does too.
-                if (await customApiService.GetAsync(apiConfig.UniqueName, cancellationToken) is not null)
-                    throw new PpdsException(ErrorCodes.CustomApi.NameInUse,
-                        $"A Custom API with unique name '{apiConfig.UniqueName}' already exists.");
                 if (!globalOptions.IsJsonMode)
-                    Console.Error.WriteLine($"  [Dry-Run] Would register custom API: {apiConfig.UniqueName}");
+                    Console.Error.WriteLine(plan.Existing is null ? $"  [Dry-Run] Would register custom API: {apiConfig.UniqueName}"
+                        : plan.HasChanges || typeChanged ? $"  [Dry-Run] Would update custom API: {apiConfig.UniqueName}"
+                        : $"  Custom API unchanged: {apiConfig.UniqueName}");
                 continue;
             }
 
             var pluginTypeId = pluginType?.Id ?? await registrationService.UpsertPluginTypeAsync(
                 assemblyId!.Value, apiConfig.PluginTypeName, assemblySolution, cancellationToken);
 
-            // Build parameter registrations
-            List<CustomApiParameterRegistration>? parameters = null;
-            if (apiConfig.Parameters != null && apiConfig.Parameters.Count > 0)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (plan.Existing is not { } existing)
             {
-                parameters = apiConfig.Parameters
-                    .Select(p => new CustomApiParameterRegistration(
-                        UniqueName: p.UniqueName ?? p.Name,
-                        DisplayName: p.DisplayName ?? p.Name,
-                        Name: p.Name,
-                        Description: p.Description,
-                        Type: p.Type,
-                        LogicalEntityName: p.LogicalEntityName,
-                        IsOptional: p.IsOptional,
-                        Direction: p.Direction))
-                    .ToList();
+                var apiId = await customApiService.RegisterAsync(plan.Registration with { PluginTypeId = pluginTypeId }, cancellationToken: cancellationToken);
+                if (!globalOptions.IsJsonMode)
+                    Console.Error.WriteLine($"  Custom API registered: {apiConfig.UniqueName} ({apiId})");
+                continue;
             }
 
-            var registration = new CustomApiRegistration(
-                UniqueName: apiConfig.UniqueName,
-                DisplayName: apiConfig.DisplayName,
-                Name: apiConfig.Name,
-                Description: apiConfig.Description,
-                PluginTypeId: pluginTypeId,
-                BindingType: apiConfig.BindingType,
-                BoundEntity: apiConfig.BoundEntity,
-                IsFunction: apiConfig.IsFunction,
-                IsPrivate: apiConfig.IsPrivate,
-                ExecutePrivilegeName: apiConfig.ExecutePrivilegeName,
-                AllowedProcessingStepType: apiConfig.AllowedProcessingStepType,
-                Parameters: parameters);
-
-            cancellationToken.ThrowIfCancellationRequested();
-            var apiId = await customApiService.RegisterAsync(registration, cancellationToken: cancellationToken);
+            var update = plan.Update with { PluginTypeId = typeChanged ? pluginTypeId : null };
+            if (update != new CustomApiUpdateRequest())
+                await customApiService.UpdateAsync(existing.Id, update, cancellationToken);
+            foreach (var (parameterId, request) in plan.ParameterUpdates)
+                await customApiService.UpdateParameterAsync(parameterId, request, cancellationToken);
+            foreach (var parameter in plan.NewParameters)
+                await customApiService.AddParameterAsync(existing.Id, parameter, cancellationToken);
             if (!globalOptions.IsJsonMode)
-                Console.Error.WriteLine($"  Custom API registered: {apiConfig.UniqueName} ({apiId})");
+                Console.Error.WriteLine($"  Custom API {(plan.HasChanges || typeChanged ? "updated" : "unchanged")}: {apiConfig.UniqueName}");
         }
 
         cancellationToken.ThrowIfCancellationRequested();

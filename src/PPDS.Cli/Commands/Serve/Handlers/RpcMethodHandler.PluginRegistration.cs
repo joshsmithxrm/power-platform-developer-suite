@@ -161,7 +161,16 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
-            var attributes = await registrationService.ListEntityAttributesAsync(entityLogicalName, ct);
+            List<AttributeMetadataInfo> attributes;
+            try
+            {
+                attributes = await registrationService.ListEntityAttributesAsync(entityLogicalName, ct);
+            }
+            catch (PpdsException ex)
+            {
+                throw MapPpdsToRpcException(ex);
+            }
+
             return new PluginsEntityAttributesResponse
             {
                 Attributes = attributes.Select(a => new AttributeInfoDto

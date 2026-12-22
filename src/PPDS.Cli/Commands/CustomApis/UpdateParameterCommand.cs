@@ -26,6 +26,8 @@ public static class UpdateParameterCommand
             Description = "Parameter unique name to update"
         };
 
+        var directionOption = CustomApiParameterSelector.CreateDirectionOption();
+
         var displayNameOption = new Option<string?>("--display-name")
         {
             Description = "New display name for the parameter"
@@ -40,6 +42,7 @@ public static class UpdateParameterCommand
         {
             apiNameArgument,
             paramNameArgument,
+            directionOption,
             displayNameOption,
             descriptionOption,
             CustomApisCommandGroup.ProfileOption,
@@ -52,13 +55,14 @@ public static class UpdateParameterCommand
         {
             var apiName = parseResult.GetValue(apiNameArgument)!;
             var paramName = parseResult.GetValue(paramNameArgument)!;
+            var direction = parseResult.GetValue(directionOption);
             var displayName = parseResult.GetValue(displayNameOption);
             var description = parseResult.GetValue(descriptionOption);
             var profile = parseResult.GetValue(CustomApisCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(CustomApisCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(apiName, paramName, displayName, description, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(apiName, paramName, direction, displayName, description, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -67,6 +71,7 @@ public static class UpdateParameterCommand
     private static async Task<int> ExecuteAsync(
         string apiName,
         string paramName,
+        string? direction,
         string? displayName,
         string? description,
         string? profile,
@@ -115,10 +120,7 @@ public static class UpdateParameterCommand
                 return ExitCodes.NotFoundError;
             }
 
-            // Look up in request parameters then response properties
-            var allParams = api.RequestParameters.Concat(api.ResponseProperties).ToList();
-            var param = allParams.FirstOrDefault(p =>
-                string.Equals(p.UniqueName, paramName, StringComparison.OrdinalIgnoreCase));
+            var param = CustomApiParameterSelector.Find(api, paramName, direction);
 
             if (param == null)
             {
