@@ -1,161 +1,101 @@
-"""Tests for the release runbook content (AC-06, AC-07, AC-13, AC-16).
-
-These verify that docs/runbooks/release.md documents the single-package
-patch flow, the stabilization branch escape hatch, the security review
-gate for stable releases, and the unified tag convention. docs/runbooks/release.md IS the
-canonical release runbook; when it changes, these tests catch
-regressions in the documented process.
-
-Run with: python -m pytest tests/test_release_runbook_content.py -v
-"""
+"""The release runbook says what the maintainer has to know before pushing a tag (docs/runbooks/release.md)."""
 from __future__ import annotations
 
+import re
+import subprocess
+import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-RUNBOOK_PATH = REPO_ROOT / "docs" / "runbooks" / "release.md"
+from scripts.ci.verify_nuget_handoff import RELEASES
 
-
-@pytest.fixture(scope="module")
-def runbook_text() -> str:
-    """Read the release runbook once per module."""
-    if not RUNBOOK_PATH.exists():
-        pytest.fail(f"Release runbook not found at {RUNBOOK_PATH}")
-    return RUNBOOK_PATH.read_text(encoding="utf-8")
+ROOT = Path(__file__).resolve().parents[1]
+RUNBOOK = (ROOT / "docs/runbooks/release.md").read_text(encoding="utf-8")
+REFERENCE = (ROOT / "docs/RELEASE.md").read_text(encoding="utf-8")
 
 
-def test_patch_procedure_documented(runbook_text: str) -> None:
-    """AC-06: The release runbook contains a 'Patch Release Procedure' section
-    documenting the abbreviated single-package flow.
-    """
-    # Heading present
-    assert "## Patch Release Procedure" in runbook_text, (
-        "Expected '## Patch Release Procedure' heading in docs/runbooks/release.md"
-    )
-    # Key terms in the section content (case-insensitive)
-    lowered = runbook_text.lower()
-    assert "single-package" in lowered or "single package" in lowered, (
-        "Patch Release Procedure should mention single-package scope"
-    )
-    assert "abbreviated" in lowered, (
-        "Patch Release Procedure should describe the flow as abbreviated"
-    )
-    assert "changelog" in lowered, (
-        "Patch Release Procedure should reference CHANGELOG updates"
-    )
+def tag_block() -> str:
+    blocks = [block for block in re.findall(r"```bash\n(.+?)```", RUNBOOK, re.DOTALL) if "git tag " in block]
+    assert len(blocks) == 1
+    return blocks[0]
 
 
-def test_stabilization_branch_documented(runbook_text: str) -> None:
-    """AC-07: The release runbook contains a 'Stabilization Branch' section
-    documenting when to create one and how to merge back.
-    """
-    # Heading present
-    assert "## Stabilization Branch" in runbook_text, (
-        "Expected '## Stabilization Branch' heading in docs/runbooks/release.md"
-    )
-    lowered = runbook_text.lower()
-    # Branch naming convention
-    assert "release/x.y" in lowered, (
-        "Stabilization Branch section should document release/X.Y naming"
-    )
-    # Cherry-pick discipline
-    assert "cherry-pick" in lowered, (
-        "Stabilization Branch section should describe cherry-pick discipline"
-    )
-    # Merge-back path
-    assert "merge back" in lowered or "merge-back" in lowered or "merge back to main" in lowered, (
-        "Stabilization Branch section should describe merging back to main"
-    )
+def test_the_reference_names_every_package_of_every_release_tag():
+    table = REFERENCE.split("## Tags and versions", 1)[1].split("\n\n- ", 1)[0]
+    for prefix, packages in RELEASES.items():
+        row = next(line for line in table.splitlines() if line.startswith(f"| `{prefix}") and "publish-nuget.yml" in line)
+        assert set(re.findall(r"PPDS\.\w+", row)) == set(packages)
 
 
-def test_patch_procedure_appears_before_known_gotchas(runbook_text: str) -> None:
-    """The new sections should be inside the Process documentation, before
-    the troubleshooting/recovery sections. Catches accidental placement at
-    the very end of the file."""
-    patch_idx = runbook_text.find("## Patch Release Procedure")
-    gotchas_idx = runbook_text.find("## Known Gotchas")
-    assert patch_idx > 0, "Patch Release Procedure section missing"
-    assert gotchas_idx > 0, "Known Gotchas section missing"
-    assert patch_idx < gotchas_idx, (
-        "Patch Release Procedure should appear before Known Gotchas"
-    )
+def test_the_documented_tags_are_the_ones_that_start_a_workflow():
+    documented = set(re.findall(r"^\| `([A-Za-z-]*v)\d", REFERENCE, re.MULTILINE))
+    started = set()
+    for name in ("publish-nuget.yml", "release-cli.yml", "extension-publish.yml"):
+        workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+        started |= {tag.removesuffix("*") for tag in workflow[True]["push"]["tags"]}
+    assert documented == started == {"v", "Plugins-v", "Extension-v"}
 
 
-def test_stabilization_branch_appears_before_known_gotchas(runbook_text: str) -> None:
-    """Symmetric check for the Stabilization Branch section placement."""
-    stab_idx = runbook_text.find("## Stabilization Branch")
-    gotchas_idx = runbook_text.find("## Known Gotchas")
-    assert stab_idx > 0, "Stabilization Branch section missing"
-    assert gotchas_idx > 0, "Known Gotchas section missing"
-    assert stab_idx < gotchas_idx, (
-        "Stabilization Branch should appear before Known Gotchas"
-    )
+def test_a_stable_release_needs_a_security_review():
+    assert "cannot proceed without a security review" in RUNBOOK
+    assert "docs/qa/security-review" in RUNBOOK
+    assert "Patches and pre-releases are\n   exempt" in RUNBOOK
 
 
-def test_security_review_gate_documented(runbook_text: str) -> None:
-    """AC-13: The release runbook enforces security review gate for stable releases.
-
-    The prerequisite and pre-merge verification sections must require a
-    security review artifact (docs/qa/security-review-*.md) for stable
-    releases (vX.Y.0) and explicitly exempt patches/prereleases.
-    """
-    lowered = runbook_text.lower()
-    assert "security review" in lowered, (
-        "The release runbook should mention security review"
-    )
-    assert "security-review" in lowered, (
-        "The release runbook should reference the /security-review artifact path"
-    )
-    assert "docs/qa/security-review" in runbook_text, (
-        "The release runbook should specify the artifact path docs/qa/security-review-*.md"
-    )
-    assert "enforced" in lowered or "cannot proceed" in lowered, (
-        "The release runbook should use enforcement language (not just 'should')"
-    )
-    assert "patch" in lowered, (
-        "The release runbook should mention that patches are exempt from the gate"
-    )
+def test_the_next_version_section_is_opened():
+    assert "Open the next version" in RUNBOOK and "`## [X.Y.Z] - Unreleased`" in RUNBOOK
 
 
-def test_unified_tag_convention_documented(runbook_text: str) -> None:
-    """AC-16: The release runbook documents the unified v* tag convention alongside
-    per-package tags.
-    """
-    assert "Unified v* Tag" in runbook_text or "unified tag" in runbook_text.lower(), (
-        "The release runbook should have a section documenting the unified v* tag"
-    )
-    assert "docs-release.yml" in runbook_text
-    assert "Hold unified tags" in runbook_text
-    assert "runs only by manual dispatch" in runbook_text
-    assert "per-package" in runbook_text.lower(), (
-        "The release runbook should contrast unified tags with per-package tags"
-    )
-    assert "v1.1.0" in runbook_text or "vX.Y.0" in runbook_text, (
-        "The release runbook should show an example of a unified tag"
-    )
+def test_the_maintainer_pushes_the_tags_and_a_stopped_upload_is_continued():
+    assert "The maintainer creates and pushes every tag and makes every publication" in RUNBOOK
+    assert "gh run rerun <run-id> --failed" in RUNBOOK
 
 
-def test_explained_release_scope_advisory_documented(runbook_text: str) -> None:
-    """AC-19: the release runbook uses the same explained public model."""
-    assert "scripts/ci/release_plan.py" in runbook_text
-    assert "direct product changes" in runbook_text.lower()
-    assert "downstream deliverables" in runbook_text.lower()
-    assert "same-commit minver tag prerequisites" in runbook_text.lower()
-    assert "advisory only" in runbook_text.lower()
+@pytest.fixture
+def checkout(tmp_path):
+    def git(*args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    git("init", "-q", "--bare", "-b", "main", str(origin))
+    git("init", "-q", "-b", "main", str(work))
+    git("config", "user.email", "test@example.invalid", cwd=work)
+    git("config", "user.name", "Test", cwd=work)
+    git("config", "commit.gpgsign", "false", cwd=work)
+    git("config", "tag.gpgsign", "false", cwd=work)
+    git("remote", "add", "origin", origin.as_posix(), cwd=work)
+    commits = {}
+    for name in ("release", "newer"):
+        git("commit", "-q", "--allow-empty", "-m", name, cwd=work)
+        commits[name] = git("rev-parse", "HEAD", cwd=work)
+    git("push", "-q", "origin", "main", cwd=work)
+    git("commit", "-q", "--allow-empty", "-m", "not on main", cwd=work)
+    commits["unmerged"] = git("rev-parse", "HEAD", cwd=work)
+
+    def push(tag, commit, url=origin.as_posix()):
+        script = (tag_block().replace("<verified-PPDS-origin-url>", url)
+                  .replace("<release-commit-full-sha>", commits[commit]).replace("<approved-tag-name>", tag))
+        bash = shutil.which("bash")
+        assert bash, "Git Bash is required to run the documented block"
+        result = subprocess.run([bash, "--noprofile", "--norc", "-c", script], cwd=work, capture_output=True, text=True, timeout=60)
+        tags = dict(reversed(line.split("\t")) for line in git("ls-remote", "--refs", "--tags", str(origin)).splitlines())
+        return result.returncode, tags
+    return push, commits
 
 
-def test_refname_sort_is_rejected_for_semver_selection(runbook_text: str) -> None:
-    """AC-17: version selection is delegated to strict SemVer ordering."""
-    assert "Do not substitute `git --sort=-v:refname`" in runbook_text
-    assert "beta.10" in runbook_text
+@pytest.mark.parametrize("tag", ["v2.0.0", "v2.0.0-rc.1", "Extension-v1.9.0", "Plugins-v3.1.1"])
+def test_the_tag_block_pushes_the_reviewed_commit_also_when_main_has_moved_on(checkout, tag):
+    push, commits = checkout
+    assert push(tag, "release") == (0, {f"refs/tags/{tag}": commits["release"]})
 
 
-def test_patch_flow_reviews_minver_prerequisites(runbook_text: str) -> None:
-    """AC-20: focused stable patches account for same-commit dependencies."""
-    patch_section = runbook_text.split("## Patch Release Procedure", 1)[1]
-    patch_section = patch_section.split("## Stabilization Branch", 1)[0]
-    assert "MinVer prerequisites" in patch_section
-    assert "Dataverse-v" in patch_section
-    assert "Migration-v" in patch_section
+def test_the_tag_block_refuses_a_commit_outside_main_an_old_tag_name_and_another_repository(checkout):
+    push, commits = checkout
+    assert push("v2.0.0", "unmerged") == (1, {})
+    for name in ("Cli-v2.0.0", "v2", "v2.0", "v2.0.0.1", "v2.0.0-", "vnext", "Extension-v2.0"):
+        assert push(name, "release") == (1, {})
+    assert push("v2.0.0", "release", url="https://example.invalid/other.git") == (1, {})
+    assert push("v2.0.0", "release")[0] == 0
+    # The tag exists now, so it cannot be moved to another commit.
+    assert push("v2.0.0", "newer") == (1, {"refs/tags/v2.0.0": commits["release"]})

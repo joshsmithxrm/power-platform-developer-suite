@@ -20,10 +20,6 @@
          framework-specific APIs, so cross-framework reference is safe. -->
     <NoWarn>$(NoWarn);NU1702</NoWarn>
 
-    <!-- MinVer Configuration -->
-    <MinVerTagPrefix>Cli-v</MinVerTagPrefix>
-    <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
-
     <!-- .NET Tool Configuration -->
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>ppds</ToolCommandName>

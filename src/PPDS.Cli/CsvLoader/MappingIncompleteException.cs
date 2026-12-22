@@ -42,6 +42,6 @@ public sealed class MappingIncompleteException : Exception
         var unmatchedCount = unmatched.Count;
         return $"Auto-mapping incomplete: {matched}/{total} columns matched. " +
                $"{unmatchedCount} column(s) could not be mapped. " +
-               "Use --generate-mapping to create a mapping file, or --force to skip unmatched columns.";
+               "Use --generate-mapping to create a mapping file, or --skip-unmapped to leave the unmatched columns out.";
     }
 }

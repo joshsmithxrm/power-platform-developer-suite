@@ -27,10 +27,9 @@ an update to the test allowlist and this table.
 | --- | --- | --- |
 | `codeql.yml` / `analyze` | `security-events: write` | Upload CodeQL results; retain its existing read scopes. |
 | `dependabot-label.yml` / `label-major-updates` | `issues: write`, `pull-requests: write` | Reconcile the evaluation label on open, same-repository Dependabot PRs using scheduled default-branch code. |
-| `publish-nuget.yml` / `publish` | `id-token: write` | Proposed trusted publishing for canonical repository component-tag pushes; activation requires the reviewed NuGet policy and confirmed individual creator configuration. |
+| `publish-nuget.yml` / `publish` | `id-token: write` | Trusted publishing for pushes of a release tag, from the `release` environment. |
 | `extension-publish.yml` / `publish` | `id-token: write` | Marketplace trusted publishing from the `release` environment. |
 | `milestone-release-check.yml` / `check-milestone-completion` | `issues: write` | Maintain release-tracking issues. |
-| `post-merge-release-check.yml` / `extension-corelease-detection` | `issues: write` | Maintain release-tracking issues. |
 | `full-verification.yml` / `csharp` | `security-events: write` | Upload C# analysis. |
 | `full-verification.yml` / `report` | `issues: write` | Open or update the nightly failure issue. |
 | `nightly.yml` / `full` | `security-events: write`, `issues: write` | Allow the reusable jobs to request these scopes. |

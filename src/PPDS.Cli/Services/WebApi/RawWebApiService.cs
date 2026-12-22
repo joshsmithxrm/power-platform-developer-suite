@@ -4,24 +4,24 @@ using Microsoft.Extensions.Logging;
 using PPDS.Auth.Credentials;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
-using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.Environment;
 
 namespace PPDS.Cli.Services.WebApi;
 
 public sealed class RawWebApiService : IRawWebApiService, IDisposable
 {
-    private readonly IShakedownGuard _shakedown;
+    private readonly IEnvironmentConfirmationService _confirmation;
     private readonly IPowerPlatformTokenProvider _tokenProvider;
     private readonly HttpClient _httpClient;
     private readonly ILogger<RawWebApiService> _logger;
 
     public RawWebApiService(
-        IShakedownGuard shakedown,
+        IEnvironmentConfirmationService confirmation,
         IPowerPlatformTokenProvider tokenProvider,
         HttpClient httpClient,
         ILogger<RawWebApiService> logger)
     {
-        _shakedown = shakedown ?? throw new ArgumentNullException(nameof(shakedown));
+        _confirmation = confirmation ?? throw new ArgumentNullException(nameof(confirmation));
         _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -33,14 +33,7 @@ public sealed class RawWebApiService : IRawWebApiService, IDisposable
         CancellationToken cancellationToken = default)
     {
         if (WebApiWriteGuard.IsMutating(request.Method))
-            _shakedown.EnsureCanMutate("api.request");
-
-        if (WebApiWriteGuard.IsBlocked(request.Method, request.ProtectionLevel, request.IsConfirmed))
-        {
-            throw new PpdsException(
-                "Api.WriteBlocked",
-                WebApiWriteGuard.DescribeBlocked(request.EnvironmentUrl, request.MissingTypeNote));
-        }
+            await _confirmation.EnsureConfirmedAsync("api.request", cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var baseUrl = request.EnvironmentUrl.TrimEnd('/');
         var path = request.Path.StartsWith('/') ? request.Path : "/" + request.Path;

@@ -183,7 +183,7 @@ public static class ServiceRegistration
                 PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore, connectionInfo.ClientSecret).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
 
-            return new RawWebApiService(sp.GetRequiredService<IShakedownGuard>(), tokenProvider, new HttpClient(), logger);
+            return new RawWebApiService(sp.GetRequiredService<IEnvironmentConfirmationService>(), tokenProvider, new HttpClient(), logger);
         });
 
         // Update check service — singleton, manages its own cache file
@@ -269,13 +269,11 @@ public static class ServiceRegistration
         services.AddSingleton<SitemapXmlValidator>(sp =>
             new SitemapXmlValidator(sp.GetRequiredService<SitemapSchemaResources>()));
         services.AddTransient<IModelDrivenAppService>(sp => new ModelDrivenAppService(
-            sp.GetRequiredService<IShakedownGuard>(),
             sp.GetRequiredService<IDataverseConnectionPool>(),
             sp.GetRequiredService<ICachedMetadataProvider>(),
             sp.GetRequiredService<SitemapXmlValidator>(),
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ModelDrivenAppService>>(),
-            sp.GetRequiredService<PPDS.Cli.Services.Environment.IEnvironmentConfigService>(),
-            sp.GetRequiredService<PPDS.Cli.Infrastructure.ResolvedConnectionInfo>()));
+            sp.GetRequiredService<IEnvironmentConfirmationService>()));
         services.AddTransient<IViewService>(sp => new ViewService(
             sp.GetRequiredService<IDataverseConnectionPool>(),
             sp.GetRequiredService<ICachedMetadataProvider>(),

@@ -45,6 +45,7 @@ public static class PushCommand
             folderArgument,
             WebResourcesCommandGroup.ProfileOption,
             WebResourcesCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option,
             overwriteConflictsOption,
             allowOtherEnvironmentOption,
             dryRunOption,
@@ -121,6 +122,8 @@ public static class PushCommand
         try
         {
             await using var serviceProvider = await connect(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "webresources.push", globalOptions, cancellationToken);
 
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
 

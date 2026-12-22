@@ -13,13 +13,15 @@ internal static class TestEnvironmentConfirmation
     public const string Url = "https://contoso.crm.dynamics.com";
 
     /// <param name="type">The saved type; null when the environment has no saved entry.</param>
-    public static IEnvironmentConfirmationService Create(EnvironmentType? type = EnvironmentType.Development)
+    /// <param name="shakedown">The shakedown guard; inactive when left out.</param>
+    public static IEnvironmentConfirmationService Create(
+        EnvironmentType? type = EnvironmentType.Development, IShakedownGuard? shakedown = null)
     {
         var config = new Mock<IEnvironmentConfigService>();
         config.Setup(c => c.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(type is null ? null : new EnvironmentConfig { Url = Url, Type = type });
         return new EnvironmentConfirmationService(
-            new InactiveFakeShakedownGuard(), new EnvironmentConfirmationContext("session", "identity", Url),
+            shakedown ?? new InactiveFakeShakedownGuard(), new EnvironmentConfirmationContext("session", "identity", Url),
             config.Object, new EnvironmentAcknowledgementStore());
     }
 

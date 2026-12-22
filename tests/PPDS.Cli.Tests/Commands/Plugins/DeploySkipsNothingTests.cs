@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -478,7 +479,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
             _ =>
             {
                 _connected = true;
-                return Task.FromResult(new ServiceCollection().AddSingleton(_registration.Object)
+                return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(_registration.Object)
                     .AddSingleton(_customApis.Object).BuildServiceProvider());
             },
             outputWriter: new JsonOutputWriter(output));

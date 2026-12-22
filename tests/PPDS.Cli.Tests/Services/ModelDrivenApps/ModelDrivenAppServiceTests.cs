@@ -18,6 +18,7 @@ using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.ModelDrivenApps;
 using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
 using PPDS.Dataverse.Pooling;
@@ -327,17 +328,15 @@ public class ModelDrivenAppServiceTests
 
     // ── Mock harness ──────────────────────────────────────────────────────────
 
-    private const string TestEnvUrl = "https://test.crm.dynamics.com/";
 
     private sealed class Harness
     {
         public Mock<IDataverseConnectionPool> Pool { get; } = new();
         public Mock<IPooledClient> Client { get; } = new();
         public Mock<ICachedMetadataProvider> Metadata { get; } = new();
-        public Mock<IEnvironmentConfigService> EnvConfig { get; } = new();
 
         /// <summary>
-        /// The environment type the mocked <see cref="IEnvironmentConfigService"/> reports. Defaults to
+        /// The environment type the environment has saved. Defaults to
         /// Sandbox (Development protection) so write operations are not blocked. Flip to Production to
         /// exercise the #1195 write guard.
         /// </summary>
@@ -368,30 +367,24 @@ public class ModelDrivenAppServiceTests
         public List<OrganizationRequest> ExecutedRequests { get; } = new();
 
         public IShakedownGuard Shakedown { get; set; } = new InactiveFakeShakedownGuard();
+
+        private IEnvironmentConfirmationService? _confirmation;
+
+        /// <summary>The real check, over <see cref="EnvType"/> and <see cref="Shakedown"/> as they are at its first use.</summary>
+        public IEnvironmentConfirmationService Confirmation => _confirmation ??= TestEnvironmentConfirmation.Create(EnvType, Shakedown);
+
         public string? PublishedVersion { get; set; } = "444";
 
         public ModelDrivenAppService Build()
         {
             Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sitemap" && q.ColumnSet.Columns.Single() == "versionnumber"),
                 It.IsAny<CancellationToken>())).ReturnsAsync(() => new EntityCollection([new Entity("sitemap", SitemapId) { RowVersion = PublishedVersion }]));
-            // Resolve the env type lazily so a test can set EnvType before Build() (or anytime before the call).
-            EnvConfig.Setup(e => e.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(() => new EnvironmentConfig { Url = TestEnvUrl, Type = EnvType });
-
-            var connectionInfo = new ResolvedConnectionInfo
-            {
-                Profile = new AuthProfile(),
-                EnvironmentUrl = TestEnvUrl
-            };
-
             return new ModelDrivenAppService(
-                Shakedown,
                 Pool.Object,
                 Metadata.Object,
                 new SitemapXmlValidator(new SitemapSchemaResources()),
                 new NullLogger<ModelDrivenAppService>(),
-                EnvConfig.Object,
-                connectionInfo);
+                Confirmation);
         }
 
         /// <summary>
@@ -1377,24 +1370,16 @@ public class ModelDrivenAppServiceTests
 
     // ── Constructor guards ─────────────────────────────────────────────────────
 
-    private static ResolvedConnectionInfo TestConnectionInfo() => new()
-    {
-        Profile = new AuthProfile(),
-        EnvironmentUrl = TestEnvUrl
-    };
-
     [Fact]
     [Trait("Category", "Unit")]
     public void Constructor_ThrowsOnNullPool()
     {
         var act = () => new ModelDrivenAppService(
-            new InactiveFakeShakedownGuard(),
             null!,
             new Mock<ICachedMetadataProvider>().Object,
             new SitemapXmlValidator(new SitemapSchemaResources()),
             new NullLogger<ModelDrivenAppService>(),
-            new Mock<IEnvironmentConfigService>().Object,
-            TestConnectionInfo());
+            TestEnvironmentConfirmation.Create());
 
         act.Should().Throw<ArgumentNullException>().WithParameterName("pool");
     }
@@ -1404,31 +1389,27 @@ public class ModelDrivenAppServiceTests
     public void Constructor_ThrowsOnNullMetadata()
     {
         var act = () => new ModelDrivenAppService(
-            new InactiveFakeShakedownGuard(),
             new Mock<IDataverseConnectionPool>().Object,
             null!,
             new SitemapXmlValidator(new SitemapSchemaResources()),
             new NullLogger<ModelDrivenAppService>(),
-            new Mock<IEnvironmentConfigService>().Object,
-            TestConnectionInfo());
+            TestEnvironmentConfirmation.Create());
 
         act.Should().Throw<ArgumentNullException>().WithParameterName("metadata");
     }
 
     [Fact]
     [Trait("Category", "Unit")]
-    public void Constructor_ThrowsOnNullEnvConfig()
+    public void Constructor_ThrowsOnNullConfirmation()
     {
         var act = () => new ModelDrivenAppService(
-            new InactiveFakeShakedownGuard(),
             new Mock<IDataverseConnectionPool>().Object,
             new Mock<ICachedMetadataProvider>().Object,
             new SitemapXmlValidator(new SitemapSchemaResources()),
             new NullLogger<ModelDrivenAppService>(),
-            null!,
-            TestConnectionInfo());
+            null!);
 
-        act.Should().Throw<ArgumentNullException>().WithParameterName("envConfig");
+        act.Should().Throw<ArgumentNullException>().WithParameterName("confirmation");
     }
 
     // ── Copilot wiring (add/remove/list) ───────────────────────────────────────
@@ -1851,7 +1832,7 @@ public class ModelDrivenAppServiceTests
             AppName, CopilotBotName, new CopilotOptions(Publish: false, DryRun: false), progress: null, CancellationToken.None);
 
         var ex = await act.Should().ThrowAsync<PpdsException>();
-        ex.Which.ErrorCode.Should().Be(ModelDrivenAppErrorCodes.WriteBlockedOnProduction);
+        ex.Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
         h.Client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -1869,9 +1850,10 @@ public class ModelDrivenAppServiceTests
         h.Client.Setup(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(newId);
 
+        await h.Confirmation.EnsureConfirmedAsync("test", TestEnvironmentConfirmation.Url);
         var service = h.Build();
         var result = await service.AddCopilotAsync(
-            AppName, CopilotBotName, new CopilotOptions(Publish: false, DryRun: false, Force: false, Confirm: true),
+            AppName, CopilotBotName, new CopilotOptions(Publish: false, DryRun: false),
             progress: null, CancellationToken.None);
 
         result.AppElementId.Should().Be(newId);
@@ -1917,15 +1899,14 @@ public class ModelDrivenAppServiceTests
             CancellationToken.None);
 
         var ex = await act.Should().ThrowAsync<PpdsException>();
-        ex.Which.ErrorCode.Should().Be(ModelDrivenAppErrorCodes.WriteBlockedOnProduction);
-        ex.Which.Message.Should().Be(
-            $"Mutating request blocked on Production environment '{TestEnvUrl}'. Add --confirm to proceed.{reason}");
+        ex.Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
+        ex.Which.Message.Should().Contain($"--confirm-env {TestEnvironmentConfirmation.Url}").And.EndWith(reason);
         h.WrittenSitemapXml.Should().BeNull();
     }
 
     [Fact]
     [Trait("Category", "Unit")]
-    public async Task AddTable_DuringAShakedown_IsRefusedEvenWithConfirm()
+    public async Task AddTable_DuringAShakedown_IsRefused()
     {
         var h = new Harness { Shakedown = new ActiveFakeShakedownGuard() };
         h.Setup(SitemapWithAccount, DefaultEntities);
@@ -1933,7 +1914,7 @@ public class ModelDrivenAppServiceTests
         var act = async () => await h.Build().AddTableAsync(
             AppName,
             new[] { "contact" },
-            new AddTableOptions(Group: null, Area: null, Title: null, Solution: null, Publish: false, Confirm: true),
+            new AddTableOptions(Group: null, Area: null, Title: null, Solution: null, Publish: false),
             progress: null,
             CancellationToken.None);
 
@@ -1947,12 +1928,13 @@ public class ModelDrivenAppServiceTests
     {
         var h = new Harness { EnvType = EnvironmentType.Production };
         h.Setup(SitemapWithAccount, DefaultEntities);
+        await h.Confirmation.EnsureConfirmedAsync("test", TestEnvironmentConfirmation.Url);
         var service = h.Build();
 
         await service.AddTableAsync(
             AppName,
             new[] { "contact" },
-            new AddTableOptions(Group: null, Area: null, Title: null, Solution: null, Publish: false, Confirm: true),
+            new AddTableOptions(Group: null, Area: null, Title: null, Solution: null, Publish: false),
             progress: null,
             CancellationToken.None);
 
@@ -2057,7 +2039,7 @@ public class ModelDrivenAppServiceTests
 
         var service = h.Build();
         var result = await service.AddCopilotAsync(
-            AppName, CopilotBotName, new CopilotOptions(Publish: false, DryRun: false, Force: true, Confirm: false),
+            AppName, CopilotBotName, new CopilotOptions(Publish: false, DryRun: false, Force: true),
             progress: null, CancellationToken.None);
 
         result.Forced.Should().BeTrue();

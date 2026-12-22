@@ -14,7 +14,8 @@ public static class PublishCommand
         var command = new Command("publish", "Publish all customizations (alias for ppds publish --all)")
         {
             SolutionsCommandGroup.ProfileOption,
-            SolutionsCommandGroup.EnvironmentOption
+            SolutionsCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
