@@ -75,6 +75,11 @@ internal static class WebResourceReadFailure
             case DataverseAuthenticationException:
                 return Denied(what, ex);
 
+            // No token, and nothing shows that the sign-in was refused: there is no connection.
+            case var _ when AuthenticationErrorDetector.IsTokenFailure(cause)
+                            && ExceptionMapper.Map(cause).Code == ErrorCodes.Connection.Failed:
+                return Unreachable(what, ex);
+
             case var _ when AuthenticationErrorDetector.IsAuthenticationFailure(cause):
                 return AuthenticationErrorDetector.RequiresReauthentication(cause) ? Expired(what, ex) : Denied(what, ex);
 
@@ -88,13 +93,16 @@ internal static class WebResourceReadFailure
             case SocketException:
             case CommunicationException:
             case var _ when cause.InnerException is HttpRequestException or SocketException:
-                return new PpdsException(ErrorCodes.Connection.Failed,
-                    $"Could not reach Dataverse, so {what} could not be read. Check the connection and try again.", ex);
+                return Unreachable(what, ex);
 
             default:
                 return null;
         }
     }
+
+    private static PpdsException Unreachable(string what, Exception ex)
+        => new(ErrorCodes.Connection.Failed,
+            $"Could not reach Dataverse, so {what} could not be read. Check the connection and try again.", ex);
 
     private static PpdsAuthException Expired(string what, Exception ex)
         => new(ErrorCodes.Auth.Expired,

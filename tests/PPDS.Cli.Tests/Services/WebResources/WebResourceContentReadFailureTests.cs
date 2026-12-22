@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Auth.Credentials;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Solutions;
 using PPDS.Cli.Services.WebResources;
@@ -82,6 +83,9 @@ public sealed class WebResourceContentReadFailureTests
         { "connection: HTTP request failed", ErrorCodes.Connection.Failed },
         { "connection: socket", ErrorCodes.Connection.Failed },
         { "connection: pool could not connect", ErrorCodes.Connection.Failed },
+        { "connection: no token, network error hidden", ErrorCodes.Connection.Failed },
+        { "connection: sign-in service not reached", ErrorCodes.Connection.Failed },
+        { "sign-in refused (no token)", ErrorCodes.Auth.Expired },
         { "connection: WCF channel", ErrorCodes.Connection.Failed },
         { "timeout", ErrorCodes.Connection.Timeout },
         { "timeout: HTTP request cancelled by its own timer", ErrorCodes.Connection.Timeout },
@@ -233,6 +237,13 @@ public sealed class WebResourceContentReadFailureTests
         "connection: HTTP request failed" => new HttpRequestException("No such host is known."),
         "connection: socket" => new SocketException((int)SocketError.ConnectionReset),
         "connection: pool could not connect" => new DataverseConnectionException("conn", "Could not connect", new HttpRequestException("refused")),
+        // Offline with a certificate profile: the SDK hides the network error.
+        "connection: no token, network error hidden" => new DataverseConnectionException("conn", "Failed to create seed",
+            new AuthenticationException("Failed to connect to Dataverse", new ArgumentNullException("authority"))),
+        "connection: sign-in service not reached" => new DataverseConnectionException("conn", "Failed to create seed",
+            new AuthenticationException("No token", new HttpRequestException("refused", new SocketException((int)SocketError.ConnectionRefused)))),
+        "sign-in refused (no token)" => new DataverseConnectionException("conn", "Failed to create seed",
+            new AuthenticationException("No token", new Microsoft.Identity.Client.MsalServiceException("invalid_client", "expired", 401))),
         "connection: WCF channel" => new CommunicationException("The underlying connection was closed."),
         "timeout" => new TimeoutException("The request channel timed out."),
         "timeout: HTTP request cancelled by its own timer" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout", new TimeoutException()),
