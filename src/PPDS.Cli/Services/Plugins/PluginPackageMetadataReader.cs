@@ -89,11 +89,19 @@ internal static class PluginPackageMetadataReader
                     found.Equals(supported, StringComparison.OrdinalIgnoreCase)))
                 .FirstOrDefault(found => found != null);
 
+            // .NET SDK 11 builds a plug-in package like this for a project that targets a supported framework.
+            if (packageFrameworks.Length == 0)
+            {
+                throw new PpdsException(
+                    ErrorCodes.Validation.InvalidValue,
+                    "This plug-in package contains no plug-in DLL: it has no DLL in a lib/<framework> folder, and Dataverse needs one in " +
+                    "lib/net462, lib/net471 or lib/net48. .NET SDK 11 can leave the DLL out when it builds a plug-in package. " +
+                    "Select .NET SDK 10 in the project's global.json and build the package again.");
+            }
+
             if (targetFramework == null)
             {
-                var found = packageFrameworks.Length == 0
-                    ? "none"
-                    : string.Join(", ", packageFrameworks.Select(framework => $"lib/{framework}"));
+                var found = string.Join(", ", packageFrameworks.Select(framework => $"lib/{framework}"));
 
                 throw new PpdsException(
                     ErrorCodes.Validation.InvalidValue,
