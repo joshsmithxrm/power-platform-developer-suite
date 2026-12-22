@@ -28,7 +28,7 @@ public class PluginRegistrationConfigTests
         Assert.Contains("Orders", error.Message);
         Assert.Contains("PPDS.Tools 1.x", error.Message);
         Assert.Contains("ppds plugins extract", error.Message);
-        Assert.Contains("--force", error.Message);
+        Assert.Contains("--overwrite", error.Message);
     }
 
     [Theory]

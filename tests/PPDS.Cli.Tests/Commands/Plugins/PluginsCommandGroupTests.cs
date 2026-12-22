@@ -101,7 +101,7 @@ public class PluginsCommandGroupTests
     public void OrphanedStepGuidance_NamesACommandThatParses()
     {
         // Deploy/clean help and the version 2.0 orphaned-step warning point users at this exact command.
-        var parsed = _command.Parse(["unregister", "step", Guid.NewGuid().ToString("D"), "--force"]);
+        var parsed = _command.Parse(["unregister", "step", Guid.NewGuid().ToString("D"), "--cascade"]);
         Assert.Empty(parsed.Errors);
         var deployClean = _command.Subcommands.Single(c => c.Name == "deploy").Options.Single(o => o.Name == "--clean").Description!;
         Assert.Contains("ppds plugins unregister step <step-id>", deployClean);

@@ -537,6 +537,10 @@ public static class DeleteCommand
             }
             return ExitCodes.Failure;
         }
+        catch (PPDS.Dataverse.Security.DataverseConnectionException ex) when (ex.PartialResult is { } done)
+        {
+            return DataWriteOutcome.WriteBrokenOff(ex, done, "delete", "Deleted", globalOptions.IsJsonMode, globalOptions.Debug, JsonOptions);
+        }
         catch (RecordsChangedException ex)
         {
             return ReviewedChange.WriteRefusal(ex, globalOptions.IsJsonMode, globalOptions.Debug, JsonOptions);

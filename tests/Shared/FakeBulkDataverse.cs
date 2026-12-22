@@ -74,6 +74,9 @@ internal sealed class FakeBulkDataverse
     /// </summary>
     public Func<OrganizationRequest, int, Task>? BeforeAnswer { get; set; }
 
+    /// <summary>A request whose token is cancelled during <see cref="BeforeAnswer"/> ends without an answer and is not applied.</summary>
+    public bool BreaksOffOnCancel { get; set; }
+
     /// <summary>Runs after a request was applied and before its answer arrives; may throw, so that the answer is lost.</summary>
     public Action<OrganizationRequest>? BeforeReply { get; set; }
 
@@ -192,6 +195,13 @@ internal sealed class FakeBulkDataverse
             {
                 ct.ThrowIfCancellationRequested();
                 lastRequest = request;
+                return AsPooledClientAsync(request, ct);
+            });
+        client
+            .Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) =>
+            {
+                lastRequest = request;
                 return AsPooledClientAsync(request);
             });
         if (RetrieveMultiple != null)
@@ -205,11 +215,11 @@ internal sealed class FakeBulkDataverse
     }
 
     /// <summary>As the real pooled client does, hands a sign-in failure on as a <see cref="DataverseAuthenticationException"/>.</summary>
-    private async Task<OrganizationResponse> AsPooledClientAsync(OrganizationRequest request)
+    private async Task<OrganizationResponse> AsPooledClientAsync(OrganizationRequest request, CancellationToken ct = default)
     {
         try
         {
-            var answer = await AnswerAsync(request);
+            var answer = await AnswerAsync(request, ct);
             BeforeReply?.Invoke(request);
             return answer;
         }
@@ -219,13 +229,14 @@ internal sealed class FakeBulkDataverse
         }
     }
 
-    private async Task<OrganizationResponse> AnswerAsync(OrganizationRequest request)
+    private async Task<OrganizationResponse> AnswerAsync(OrganizationRequest request, CancellationToken ct)
     {
         Requests.Enqueue(request);
 
         if (BeforeAnswer != null)
         {
             await BeforeAnswer(request, Interlocked.Increment(ref _attempt));
+            if (BreaksOffOnCancel) ct.ThrowIfCancellationRequested();
         }
 
         switch (request)

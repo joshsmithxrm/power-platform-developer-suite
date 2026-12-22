@@ -160,7 +160,7 @@ public class WebResourceSyncServiceTests : IDisposable
         progress.ProgressCalls.Should().OnlyContain(c => c.Total == 6);
     }
 
-    /// <summary>AC-WR-39: pull without --force skips files with local hash drift.</summary>
+    /// <summary>AC-WR-39: pull without --overwrite skips files with local hash drift.</summary>
     [Fact]
     public async Task PullSkipsLocallyModifiedFiles()
     {
@@ -178,7 +178,7 @@ public class WebResourceSyncServiceTests : IDisposable
         (await File.ReadAllTextAsync(localFile)).Should().Be("alert('modified locally');");
     }
 
-    /// <summary>AC-WR-40: --force overwrites locally modified files.</summary>
+    /// <summary>AC-WR-40: --overwrite overwrites locally modified files.</summary>
     [Fact]
     public async Task PullForceOverwritesModifiedFiles()
     {
@@ -498,7 +498,7 @@ public class WebResourceSyncServiceTests : IDisposable
                 && ex.Message.Contains("pulled from 'https://org-A.crm.dynamics.com'. Connect to the environment the folder was pulled from, or use --allow-other-environment")
                 && ex.Message.Contains("The conflict check still runs against the connected environment")
                 && !ex.Message.Contains("--overwrite-conflicts")
-                && !ex.Message.Contains("--force"));
+                && !ex.Message.Contains("--overwrite"));
     }
 
     /// <summary>#1716 review: a tracking file without an environment URL is refused with wording that says so.</summary>

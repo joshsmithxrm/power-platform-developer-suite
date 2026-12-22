@@ -549,13 +549,13 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
                 throw new PpdsException(ModelDrivenAppErrorCodes.CopilotAppUnsupported,
                     $"App '{appName}' does not support the model-driven app assistant agent: {eligibilityReason} " +
                     "See https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/add-app-assistant-agent (Limitations). " +
-                    "Re-run with --force to wire it anyway.");
+                    "Re-run with --ignore-eligibility to wire it anyway.");
             }
 
             forced = true;
             // Surface the override on stderr (command) and the daemon/RPC log.
             _logger.LogWarning(
-                "add-copilot eligibility check overridden by --force for app '{App}': {Reason}", appName, eligibilityReason);
+                "add-copilot eligibility check overridden by --ignore-eligibility for app '{App}': {Reason}", appName, eligibilityReason);
         }
 
         // A protected environment has to be confirmed first (#1195, #1015).
@@ -870,7 +870,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
     // Known first-party / template apps that do not support the model-driven app assistant agent (#1192).
     // Matched case-insensitively against the app display name AND unique name. The support matrix changes,
-    // so this is best-effort and bypassable with --force; Microsoft's doc remains the source of truth.
+    // so this is best-effort and bypassable with --ignore-eligibility; Microsoft's doc remains the source of truth.
     // More specific tokens precede their substrings so the reported reason names the closest match.
     // Ref: https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/add-app-assistant-agent
     private static readonly string[] UnsupportedAppTokens =

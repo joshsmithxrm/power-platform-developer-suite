@@ -10,7 +10,7 @@ The PPDS.Tools PowerShell module is retired. Published versions stay installable
 :::caution[Re-extract 1.1.0 registrations before using the CLI]
 PPDS.Tools 1.1.0 writes steps under each assembly's `plugins` property. The CLI reads `types`. CLI 2.0 refuses the old file with exit code 3 before connecting. CLI 1.4.2 and 1.4.3 accept it, see no configured steps, and can delete **every existing step of each listed assembly** with `plugins clean` or `plugins deploy --clean`.
 
-Save a copy of the old file. Extract reads step attributes only from projects built with PPDS.Plugins 3.0.0 or later, so upgrade the package and rebuild first. Run `ppds plugins extract --input <dll-or-nupkg> --output registrations.json --force`. Check that each assembly has the expected types and steps under `types`, then reapply hand-edited settings before diff, deploy, or clean. The 1.2.0-alpha module already writes `types`.
+Save a copy of the old file. Extract reads step attributes only from projects built with PPDS.Plugins 3.0.0 or later, so upgrade the package and rebuild first. Run `ppds plugins extract --input <dll-or-nupkg> --output registrations.json --overwrite` (`--force` in CLI 1.4.2). Check that each assembly has the expected types and steps under `types`, then reapply hand-edited settings before diff, deploy, or clean. The 1.2.0-alpha module already writes `types`.
 
 The old removal cmdlet asked for confirmation. Neither CLI cleanup command asks about the deletions. From CLI 2.0.0, both need the address of an environment that is saved as Production or has no saved type: with `--confirm-env <url>`, or typed at the terminal. Preview the same operation with `--dry-run` and review the deletions before applying it. With a missing registration version or `"1.0"`, cleanup removes orphaned steps. With registration version `"2.0"`, cleanup removes only owned images on configured steps. To remove a step explicitly, use `ppds plugins unregister step <step-id>`.
 :::
@@ -68,7 +68,7 @@ Stable module 1.1.0 implements five cmdlets: connect, extract, deploy, diff, and
 |---|---|---|
 | `plugins extract` | `-InputPath`, `-AssemblyPath` | `--input` |
 | `plugins extract` | `-OutputPath` | `--output` |
-| `plugins extract` | `-Force` | `--force` |
+| `plugins extract` | `-Force` | `--overwrite` (`--force` in CLI 1.4.2) |
 | `plugins extract`, `plugins deploy` | `-Solution` | `--solution` |
 | `plugins deploy`, `plugins diff`, `plugins clean` | `-ConfigPath` | `--config` |
 | `plugins deploy` | `-RegistrationFile` | `--config` |
@@ -93,7 +93,7 @@ Stable module 1.1.0 implements five cmdlets: connect, extract, deploy, diff, and
 | `data copy` | `-TargetEnvironment` | `--target-env` |
 | `data copy` | `-TempDirectory` | `--temp-dir` |
 
-Use the long `--force` option for extract. The short `-f` varies by version. Without `--force`, CLI 2.0 refuses to merge into a 1.1.0 file and leaves it intact.
+Without `--overwrite`, CLI 2.0 refuses to merge into a 1.1.0 file and leaves it intact.
 
 ## Update PowerShell scripts
 

@@ -367,7 +367,7 @@ public sealed class DeployReconciliationVerificationTests
             Assert.Contains("separately", warning, StringComparison.OrdinalIgnoreCase);
             // The guidance names the real removal command and the orphan's own ID, and states the exit-code effect.
             Assert.Contains("'ppds plugins unregister step <step-id>'", warning, StringComparison.Ordinal);
-            Assert.Contains("--force", warning, StringComparison.Ordinal);
+            Assert.Contains("--cascade", warning, StringComparison.Ordinal);
             var orphanId = shape == "configured-step" ? fixture.AdditionalStoredSteps[0].Id : fixture.StoredStep.Id;
             Assert.Contains($"id {orphanId:D}", warning, StringComparison.Ordinal);
             Assert.Contains("reports drift and exits 1", warning, StringComparison.Ordinal);
