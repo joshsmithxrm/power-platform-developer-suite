@@ -139,11 +139,11 @@ public class CmtDataReaderValueFormatTests
             ("bigint", "-9223372036854775808", long.MinValue),
             // A leading U+2212 minus sign, as PPDS wrote whole numbers before #1943 under Swedish, Norwegian or Finnish.
             ("integer", "−5", -5), ("bigint", "−9000000000", -9000000000L),
-            ("decimal", "1.5", 1.5m), ("decimal", "-1234.5678", -1234.5678m), ("decimal", "100", 100m), ("money", "100.0000", 100.0000m),
+            ("decimal", "1.5", 1.5m), ("decimal", "-1234.5678", -1234.5678m), ("decimal", "100", 100m), ("money", "100.0000", new Money(100.0000m)),
             ("decimal", "1.50000000000000000000000000000", 1.5m),
-            ("money", "-0001.50000000000000000000000000000", -1.5m),
+            ("money", "-0001.50000000000000000000000000000", new Money(-1.5m)),
             ("decimal", "0.0000000000000000000000000001", 0.0000000000000000000000000001m),
-            ("money", "+79228162514264337593543950335.00", decimal.MaxValue),
+            ("money", "+79228162514264337593543950335.00", new Money(decimal.MaxValue)),
             ("float", "1.5", 1.5d), ("float", "-1234.5", -1234.5d), ("float", "1E-05", 1E-05d), ("float", "1.5E+20", 1.5E+20d),
             ("double", "2.5e3", 2500d), ("float", "0.0", 0d), ("float", "0e-400", 0d),
             ("boolean", "True", true), ("boolean", "False", false), ("boolean", "true", true), ("bool", "1", true), ("bool", "0", false),
@@ -541,7 +541,7 @@ public class CmtDataReaderValueFormatTests
         record["new_count"].Should().Be(1234567);
         record["new_bignumber"].Should().Be(-9000000000L);
         record["new_rate"].Should().Be(-1234.5678m);
-        record["revenue"].Should().Be(1234.50m, "a money column is read as its decimal amount, as before");
+        record["revenue"].Should().Be(new Money(1234.50m), "the SDK value for a money column is Money");
         record["new_ratio"].Should().Be(1E-05d);
         record["new_large"].Should().Be(-1.5E+20d);
         record["new_plain"].Should().Be(1234.5d);
@@ -653,7 +653,7 @@ public class CmtDataReaderValueFormatTests
 
             var record = result.EntityData["account"].Single();
             record["numberofemployees"].Should().Be(250);
-            record["revenue"].Should().Be(1500000m);
+            record["revenue"].Should().Be(new Money(1500000m));
             record["new_rate"].Should().Be(0.075m);
             record["new_ratio"].Should().Be(0.25d);
             record["donotemail"].Should().Be(true);

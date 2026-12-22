@@ -1904,6 +1904,7 @@ public class DeployCommandTests : IDisposable
         var result = new DeployCommand.DeploymentResult
         {
             AssemblyName = assembly.Name,
+            TargetIdentity = assemblySucceeded ? new(Guid.NewGuid(), null) : null,
             Success = assemblySucceeded,
             ErrorCode = assemblySucceeded ? null : ErrorCodes.Plugin.PackageAssemblyMismatch
         };
@@ -1912,7 +1913,11 @@ public class DeployCommandTests : IDisposable
 
         Assert.Equal(expectedCount, selected.Count);
         if (assemblySucceeded)
-            Assert.Same(customApi, Assert.Single(selected));
+        {
+            var selection = Assert.Single(selected);
+            Assert.Equal(customApi, selection.Api);
+            Assert.Equal(result.TargetIdentity!.AssemblyId, selection.AssemblyId);
+        }
     }
 
     [Fact]
