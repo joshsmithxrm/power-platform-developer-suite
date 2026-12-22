@@ -7,6 +7,7 @@ using Azure.Identity;
 using FluentAssertions;
 using Moq;
 using PPDS.Auth.Credentials;
+using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
 using Xunit;
 
@@ -141,6 +142,22 @@ public sealed class PowerPlatformTokenProviderSignInTests : IDisposable
 
         using var given = await PowerPlatformTokenProvider.FromProfileAsync(profile, Store(), "given-secret");
         SecretOf(given).Should().Be("given-secret");
+    }
+
+    /// <summary>Discovery and the connection that follows it must sign in with the same secret.</summary>
+    [Fact]
+    public async Task EnvironmentDiscovery_AlsoTakesTheEnvironmentVariableBeforeTheStore()
+    {
+        var store = new Mock<ISecureCredentialStore>();
+        store.Setup(s => s.GetAsync("app-id", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoredCredential { ApplicationId = "app-id", ClientSecret = "stored-secret" });
+
+        using (await BapEnvironmentService.FromProfileAsync(Profile(AuthMethod.ClientSecret), store.Object))
+            store.Verify(s => s.GetAsync("app-id", It.IsAny<CancellationToken>()), Times.Once);
+
+        Environment.SetEnvironmentVariable(CredentialProviderFactory.SpnSecretEnvVar, "variable-secret");
+        using (await BapEnvironmentService.FromProfileAsync(Profile(AuthMethod.ClientSecret), store.Object))
+            store.Verify(s => s.GetAsync("app-id", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private static object? SecretOf(PowerPlatformTokenProvider provider) => typeof(PowerPlatformTokenProvider)

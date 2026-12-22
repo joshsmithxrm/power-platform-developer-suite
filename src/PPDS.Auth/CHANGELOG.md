@@ -29,6 +29,7 @@ Will be the first published 1.2.x version. 1.2.0 was tagged but never published 
 ### Fixed
 
 - `PowerPlatformTokenProvider` accepts managed identity, GitHub and Azure DevOps federation, and user name with password (#2363). It refused them, so SQL queries and API requests did not work with such profiles.
+- Environment discovery with a client secret takes `PPDS_SPN_SECRET` before the stored secret, as connections do. With both set, discovery and the connection could sign in with different secrets (#2363).
 - A profile with Azure DevOps federation signs its request with the pipeline's `SYSTEM_ACCESSTOKEN`. It sent the request address in its place, which Azure DevOps cannot accept. Map `SYSTEM_ACCESSTOKEN: $(System.AccessToken)` in the pipeline step; without it, sign-in stops with a message that says so (#2363).
 - `PowerPlatformTokenProvider` accepts certificate profiles, from a file or from the Windows certificate store. It refused them with `Auth method CertificateStore is not supported for Power Platform API tokens`. The certificate is loaded when the first token is requested (#2350).
 - A command could open the browser up to three times even with a valid saved sign-in. Concurrent commands now reuse the sign-in and report an unreadable cache before opening a browser. (#2265)
