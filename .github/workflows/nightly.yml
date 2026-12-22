@@ -1,0 +1,18 @@
+name: Nightly verification
+# Install this caller on main, where GitHub reads schedules. The jobs follow develop.
+on:
+  schedule:
+    - cron: '23 3 * * *'
+
+jobs:
+  full:
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+      security-events: write
+      issues: write
+    uses: joshsmithxrm/power-platform-developer-suite/.github/workflows/full-verification.yml@develop
+    with:
+      ref: develop
+      report_failure: true
