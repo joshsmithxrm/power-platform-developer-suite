@@ -284,16 +284,33 @@ public partial class RpcMethodHandler : IDisposable
     /// Every method that takes a profile resolves it here.
     /// </summary>
     private static AuthProfile ResolveProfile(ProfileCollection collection, string? profileName)
-        => string.IsNullOrWhiteSpace(profileName)
+    {
+        RefuseBlank(profileName, "profileName", "the active profile");
+        return profileName is null
             ? collection.ActiveProfile
                 ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured")
             : RpcProfileIdentity.Resolve(collection, profileName)
                 ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
+    }
+
+    /// <summary>
+    /// Refuses a profile or environment that was given but is blank. The caller meant one and lost its name, so using
+    /// <paramref name="whenLeftOut"/> would act on one that nobody named (#2062).
+    /// </summary>
+    private static void RefuseBlank(string? value, string parameter, string whenLeftOut)
+    {
+        if (value is not null && string.IsNullOrWhiteSpace(value))
+        {
+            throw new RpcException(ErrorCodes.Validation.InvalidArguments,
+                $"The '{parameter}' parameter was given without a value. Give one, or leave it out for {whenLeftOut}.");
+        }
+    }
 
     /// <summary>
     /// Executes an action with the specified (or active) profile's credentials against a specific environment.
     /// If profileName is provided, resolves that profile (see <see cref="ResolveProfile"/>); otherwise uses the active profile.
     /// If environmentUrl is provided, uses it; otherwise falls back to the resolved profile's saved environment.
+    /// A blank profileName or environmentUrl is refused.
     /// </summary>
     private Task<T> WithProfileAndEnvironmentAsync<T>(
         string? profileName,
@@ -306,6 +323,8 @@ public partial class RpcMethodHandler : IDisposable
         return SafeExecuteAsync(callerName, async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
+            RefuseBlank(profileName, "profileName", "the active profile");
+            RefuseBlank(environmentUrl, "environmentUrl", "the profile's saved environment");
 
             var store = _authServices.GetRequiredService<ProfileStore>();
             var collection = await store.LoadAsync(cancellationToken);
@@ -316,7 +335,7 @@ public partial class RpcMethodHandler : IDisposable
 
             // Resolve environment: explicit URL wins, else profile's saved environment
             string resolvedUrl;
-            if (!string.IsNullOrWhiteSpace(environmentUrl))
+            if (environmentUrl is not null)
             {
                 resolvedUrl = environmentUrl;
             }
