@@ -652,7 +652,7 @@ namespace PPDS.Migration.Export
                             throw new InvalidOperationException("Bounded export requires a nonempty paging cookie before continuation; simple paging is not supported.");
                     }
 
-                    records.AddRange(response.Entities);
+                    records.AddRange(WithoutUnrequestedParties(response.Entities, entitySchema));
 
                     // Report progress at intervals
                     if (records.Count - lastReportedCount >= options.ProgressInterval || !response.MoreRecords)
@@ -837,7 +837,7 @@ namespace PPDS.Migration.Export
                     response = await client.RetrieveMultipleAsync(new FetchExpression(pagedFetchXml)).ConfigureAwait(false);
                 }
 
-                records.AddRange(response.Entities);
+                records.AddRange(WithoutUnrequestedParties(response.Entities, entitySchema));
 
                 if (!response.MoreRecords)
                 {
@@ -1271,6 +1271,21 @@ namespace PPDS.Migration.Export
             fetch.Element("entity")!.Add(SchemaFilter.Read(entitySchema));
 
             return fetch.ToString(SaveOptions.DisableFormatting);
+        }
+
+        /// <summary>
+        /// Asked for one party column of an activity, Dataverse returns all of them. Those the schema does not name
+        /// are not part of the export.
+        /// </summary>
+        private static IEnumerable<Entity> WithoutUnrequestedParties(IEnumerable<Entity> records, EntitySchema entitySchema)
+        {
+            var requested = entitySchema.Fields.Select(f => f.LogicalName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var record in records)
+            {
+                foreach (var name in record.Attributes.Where(a => a.Value is EntityCollection && !requested.Contains(a.Key)).Select(a => a.Key).ToList())
+                    record.Attributes.Remove(name);
+                yield return record;
+            }
         }
 
         internal const string NoConditionsSummary = "(filter — no conditions)";

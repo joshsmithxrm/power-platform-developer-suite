@@ -76,6 +76,34 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         Assert.DoesNotContain(progress.Messages, m => m.Contains("No output file", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("to", true)]
+    [InlineData("cc", false)]
+    public async Task PartyColumn_FailsTheExportOnlyWhenTheSchemaNamesIt(string column, bool fails)
+    {
+        // Asked for one party column, Dataverse returns all of them: here "to" with a party and an empty "cc".
+        var harness = new Harness(entity =>
+        {
+            var rows = Rows(entity, 1);
+            rows.Entities[0]["to"] = new EntityCollection(new List<Entity> { new("activityparty") });
+            rows.Entities[0]["cc"] = new EntityCollection();
+            return rows;
+        });
+        var email = new EntitySchema
+        {
+            LogicalName = "email",
+            PrimaryIdField = "activityid",
+            Fields = new[] { new FieldSchema { LogicalName = column, Type = "partylist" } }
+        };
+
+        var result = await harness.Exporter.ExportAsync(Schema(email), OutputPath);
+
+        Assert.Equal(!fails, result.Success);
+        Assert.Equal(!fails, File.Exists(OutputPath));
+        if (fails)
+            Assert.Contains("email.to (activity parties", Assert.Single(result.Errors).Message);
+    }
+
     [Fact]
     public async Task FileColumnsAreNotDownloadedAfterATableFailed()
     {

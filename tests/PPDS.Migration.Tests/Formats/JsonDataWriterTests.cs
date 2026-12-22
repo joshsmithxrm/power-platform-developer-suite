@@ -21,6 +21,25 @@ public class JsonDataWriterTests
     }
 
     [Fact]
+    public async Task WriteAsync_Choices_AreAnArrayOfNumbers()
+    {
+        var choices = new OptionSetValueCollection { new OptionSetValue(100000000), new OptionSetValue(100000001) };
+
+        using var json = await WriteAndParseAsync(CmtDataWriterTests.OneValue(choices));
+
+        json.RootElement.GetRawText().Replace(" ", "").Replace("\r", "").Replace("\n", "")
+            .Should().Contain("\"testfield\":{\"value\":[100000000,100000001]}");
+    }
+
+    [Fact]
+    public async Task WriteAsync_Image_Fails()
+    {
+        var act = async () => await WriteAndParseAsync(CmtDataWriterTests.OneValue(new byte[] { 1 }));
+
+        (await act.Should().ThrowAsync<NotSupportedException>()).Which.Message.Should().Contain("test.testfield (image)");
+    }
+
+    [Fact]
     public async Task WriteAsync_ThrowsWhenDataIsNull()
     {
         var writer = new JsonDataWriter();
