@@ -2,7 +2,7 @@
 
 **Status:** Draft
 **Last Updated:** 2026-12-14
-**Code:** [scripts/docs-gen/](../scripts/docs-gen/), [src/PPDS.Analyzers/Rules/](../src/PPDS.Analyzers/Rules/), [.github/workflows/docs-smoke.yml](../.github/workflows/docs-smoke.yml), [.github/workflows/docs-release.yml](../.github/workflows/docs-release.yml)
+**Code:** [scripts/docs-gen/](../scripts/docs-gen/), [src/PPDS.Analyzers/Rules/](../src/PPDS.Analyzers/Rules/), [.github/workflows/docs-release.yml](../.github/workflows/docs-release.yml)
 **Surfaces:** CLI | Libraries | MCP | Extension
 
 ---
@@ -55,7 +55,6 @@ ppds monorepo                                                      ppds-docs rep
 │  PublicAPI.{Shipped,Unshipped}.txt per library              │    │                        │
 │                                                             │    │                        │
 │  .github/workflows/                                         │    │                        │
-│    docs-smoke.yml    (PR gate + tag trigger)                │◀── │ (workflow_call)        │
 │    docs-release.yml  (manual → review artifact)             │    │                        │
 └─────────────────────────────────────────────────────────────┘    └────────────────────────┘
 ```
@@ -74,7 +73,6 @@ ppds monorepo                                                      ppds-docs rep
 | `scripts/docs-gen/ext-reflect` | Node script: reads `src/PPDS.Extension/package.json` `contributes` → `extension/commands.md` table |
 | `scripts/docs-gen/smoke` | C# console tool: extracts fenced `csharp` blocks from a ppds-docs checkout and `dotnet build`s them against current assemblies |
 | `scripts/docs-gen/lint-extension-contributions.js` | Extension lint checks each `contributes.commands[]` entry for `command`, `title` and `category` |
-| `.github/workflows/docs-smoke.yml` | Runs `smoke` on ppds-docs PRs and on this repo's release tags |
 | `.github/workflows/docs-release.yml` | Manual reference preview with downloadable evidence |
 
 ### Dependencies
@@ -130,15 +128,6 @@ this coverage change does not expand or claim completion of that rollout.
 4. Workflow runs `cli-reflect`, ordinary single-directory `libs-reflect`, `mcp-reflect` and `ext-reflect` sequentially. A complete stable library handoff separately uses the reviewed opt-in coverage manifest described below; this change does not activate that route in the workflow.
 5. Check for Markdown on all four surfaces and upload the reference tree, surface summary and local rollover diff.
 6. Separately check for prior rollovers and review the product baseline PR or verify a no-op. The preview never writes to either repository.
-
-**Docs guide PR modifies a code sample:**
-
-1. Contributor edits `ppds-docs/docs/guides/authentication.md`, changes a fenced `csharp` block
-2. Contributor opens PR in ppds-docs
-3. `ppds-docs`'s workflow calls this repo's `docs-smoke.yml` via `workflow_call` (pinned to `main`)
-4. `smoke` tool checks out this repo, builds libraries + CLI assemblies, extracts every `csharp` block from the docs PR branch, writes each to a temporary `.csproj`, runs `dotnet build`
-5. Any compile failure fails the check with a pointer to the offending file and line
-6. Contributor fixes the sample or the product; re-push re-runs the smoke
 
 ### Surface-Specific Behavior
 
@@ -275,7 +264,6 @@ Test projects follow the convention `tests/PPDS.DocsGen.{Surface}.Tests/` for ge
 | AC-27 | The separate `check-open-rollover.sh` preflight checks every page of open PRs and aborts when a prior baseline rollover PR exists, listing the matching PRs. GitHub/API failures or malformed responses also abort; only a successful complete query without matching PRs permits continuation. | `PPDS.DocsGen.Workflow.Tests/DocsReleaseWorkflowTests.AbortsOnOpenPriorRolloverPr`; `tests/ci/test_rollover_guard.py::test_blocks_rollover_beyond_first_hundred`, `test_allows_only_after_all_pages_are_checked`, `test_empty_success_is_clean`, `test_api_failures_fail_closed`, `test_late_page_failure_fails_closed`, `test_invalid_api_responses_fail_closed`, `test_malformed_later_page_fails_closed`, `test_non_200_success_status_fails_closed` | ✅ |
 | AC-28 | After Phase 0 completes, `dotnet build` of each of the four library projects produces zero errors with CS1591 as an error (all four, via `.editorconfig`) and RS0016/RS0017 as errors (via `WarningsAsErrors` in each library that references PublicApiAnalyzers; today only PPDS.Auth) | No automated test yet; checked by building each library (the CS1591 part was clean for all four on 2026-11-19, see Phase 0 Rollout Status) | 🔲 |
 | AC-29 | `Microsoft.CodeAnalysis.PublicApiAnalyzers` returns zero RS0016/RS0017 diagnostics against the committed source of each of the four library projects — gated by Phase 0 completion across all four libs (Phase 0 is currently pilot-only: PPDS.Auth has baselines; PPDS.Dataverse / PPDS.Migration / PPDS.Plugins baselines are pending). AC tracked at 🔲 until all four libs reach zero-diagnostic state. | No automated test yet | 🔲 |
-| AC-30 | `docs-smoke.yml` runs as `workflow_call` from a caller repository, accepts the caller's docs path as input, and fails the check with stdout pointing at the offending block when compilation fails | `PPDS.DocsGen.Workflow.Tests/DocsSmokeWorkflowTests.FailsOnBadBlockViaWorkflowCall` | 🔲 |
 | AC-31 | The CLI reflector exits nonzero without writing output when the input cannot load, a command factory fails, or no command pages are generated; valid inputs still emit reference pages successfully. | `PPDS.DocsGen.Cli.Tests/CliReflectProcessTests` | ✅ |
 | AC-32 | Release reference generation selects a runtime compatible with the workflow's net10.0 input assemblies, even when .NET 8 is also installed. | `tests/ci/test_docs_release_workflow.py::test_reflectors_use_runtime_compatible_with_net10_input` | ✅ |
 | AC-33 | MCP input reference omits server-injected `CancellationToken` and `IProgress<ProgressNotificationValue>` parameters while retaining real user inputs and deterministic golden output. | `PPDS.DocsGen.Mcp.Tests/McpReflectTests.ExcludesServerInjectedParameters`; `EmitsExpectedMarkdownForFixtureToolSet` | ✅ |
@@ -450,23 +438,6 @@ foreach (var file in result.Files) File.WriteAllText(Path.Combine(input.OutputRo
 - Positive: no abandonment risk
 - Negative: less polished output in Phase 1 (no inheritance diagrams, thinner cross-linking); acceptable trade for Phase 1, can layer on later
 - Negative: we have to write type-walking logic ourselves; cost absorbed by sharing infrastructure with the other generators
-
-### Why CI-Only Smoke Test (No Test Project)?
-
-**Context:** Fenced-block compilation is inherently a cross-repo concern — the blocks live in ppds-docs, the product lives here.
-
-**Decision:** Implement as a GitHub Actions workflow (`docs-smoke.yml`) that checks out both repositories and runs a small extraction-and-compile tool. No dedicated test project.
-
-**Alternatives considered:**
-
-- **`tests/PPDS.Docs.Smoke.Tests/` project in this repo:** Rejected — a test project would run in unit-test-time CI but still require the cross-repo checkout; adds ceremony without value
-- **Test project in ppds-docs that consumes this repo via NuGet:** Rejected — PR against unreleased product changes couldn't be smoke-tested, because the NuGet package lags
-
-**Consequences:**
-
-- Positive: minimal footprint; no new project scaffolding
-- Positive: smoke works on in-flight changes in either repo via `workflow_call`
-- Negative: slightly harder to run locally than a test project; mitigation is `scripts/docs-gen/smoke` runnable standalone with a repo path argument
 
 ### Historical GitHub App decision (superseded by artifact-only preview)
 

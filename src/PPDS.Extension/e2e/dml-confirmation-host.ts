@@ -17,8 +17,8 @@ import { DAEMON_PROTOCOL_VERSION } from '../src/daemonProtocol.js';
  * script that calls `runPeer(stateDir)`.
  */
 
-export const PEER_CONTROL_FILE = 'control.json';
-export const PEER_LOG_FILE = 'peer-log.jsonl';
+const PEER_CONTROL_FILE = 'control.json';
+const PEER_LOG_FILE = 'peer-log.jsonl';
 
 /** How the peer answers one kind of `query/sql` request. */
 export type SqlAnswer =
