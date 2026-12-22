@@ -56,6 +56,23 @@ namespace PPDS.Cli.Commands.Serve.Handlers;
 
 public partial class RpcMethodHandler
 {
+    internal List<EnvironmentInfo>? ReadDiscoveredEnvironments(string profileKey, AuthProfile profile)
+    {
+        if (!_envCacheByProfile.TryGetValue(profileKey, out var cached) || DateTime.UtcNow.Ticks >= cached.expiry)
+            return null;
+
+        var current = DaemonConnectionPoolManager.MatchConnectionFingerprint(profile, cached.identity);
+        if (current is null)
+            return null;
+
+        // Once sign-in proves the account, bind this result to its recorded ID for subsequent reads.
+        return current == cached.identity || _envCacheByProfile.TryUpdate(profileKey, (cached.environments, cached.expiry, current), cached)
+            ? cached.environments : null;
+    }
+
+    internal void CacheDiscoveredEnvironments(string profileKey, string identity, List<EnvironmentInfo> environments)
+        => _envCacheByProfile[profileKey] = (environments, (DateTime.UtcNow + DiscoveryCacheTtl).Ticks, identity);
+
     #region Environment Methods
 
     /// <summary>
@@ -87,21 +104,20 @@ public partial class RpcMethodHandler
 
         var selectedUrl = profile.Environment?.Url?.TrimEnd('/').ToLowerInvariant();
         var profileKey = profile.Name ?? profile.DisplayIdentifier;
+        var identity = DaemonConnectionPoolManager.CreateConnectionFingerprint(profile);
 
         // 1. Get discovered environments (cached per profile, unless forceRefresh)
         List<EnvironmentInfo> discovered;
-        if (!forceRefresh
-            && _envCacheByProfile.TryGetValue(profileKey, out var cached)
-            && DateTime.UtcNow.Ticks < cached.expiry)
+        if (!forceRefresh && ReadDiscoveredEnvironments(profileKey, profile) is { } cached)
         {
-            discovered = cached.environments;
+            discovered = cached;
         }
         else
         {
             discovered = new List<EnvironmentInfo>();
             try
             {
-                using var gds = GlobalDiscoveryService.FromProfile(profile);
+                using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
                 var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
                 discovered = environments.Select(e => new EnvironmentInfo
                 {
@@ -125,7 +141,7 @@ public partial class RpcMethodHandler
                 // Discovery may fail for SPNs or when offline — continue with configured only
                 _logger.LogDebug(ex, "Environment discovery failed, using configured environments only");
             }
-            _envCacheByProfile[profileKey] = (discovered, (DateTime.UtcNow + DiscoveryCacheTtl).Ticks);
+            CacheDiscoveredEnvironments(profileKey, identity, discovered);
         }
 
         // 2. Get configured environments from environments.json and tag discovered envs with profile

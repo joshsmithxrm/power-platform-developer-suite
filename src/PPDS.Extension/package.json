@@ -324,6 +324,21 @@
         "icon": "$(arrow-down)"
       },
       {
+        "command": "ppds.pluginTreeRegisterStep",
+        "title": "Register Step...",
+        "category": "PPDS"
+      },
+      {
+        "command": "ppds.pluginTreeRegisterImage",
+        "title": "Register Image...",
+        "category": "PPDS"
+      },
+      {
+        "command": "ppds.pluginTreeUpdate",
+        "title": "Update...",
+        "category": "PPDS"
+      },
+      {
         "command": "ppds.pluginTreeEnableStep",
         "title": "Enable Step",
         "category": "PPDS"
@@ -516,6 +531,21 @@
       ],
       "webview/context": [
         {
+          "command": "ppds.pluginTreeUpdate",
+          "when": "webviewSection == 'pluginTreeNode' && nodeType =~ /^(step|image|serviceEndpoint)$/",
+          "group": "0_edit@1"
+        },
+        {
+          "command": "ppds.pluginTreeRegisterStep",
+          "when": "webviewSection == 'pluginTreeNode' && nodeType =~ /^(type|serviceEndpoint)$/",
+          "group": "0_edit@2"
+        },
+        {
+          "command": "ppds.pluginTreeRegisterImage",
+          "when": "webviewSection == 'pluginTreeNode' && nodeType == 'step'",
+          "group": "0_edit@3"
+        },
+        {
           "command": "ppds.pluginTreeEnableStep",
           "when": "webviewSection == 'pluginTreeNode' && nodeType == 'step'",
           "group": "1_actions"
@@ -556,6 +586,9 @@
         { "command": "ppds.openEnvironmentVariablesForEnv", "when": "false" },
         { "command": "ppds.openWebResourcesForEnv", "when": "false" },
         { "command": "ppds.openPluginsForEnv", "when": "false" },
+        { "command": "ppds.pluginTreeRegisterStep", "when": "false" },
+        { "command": "ppds.pluginTreeRegisterImage", "when": "false" },
+        { "command": "ppds.pluginTreeUpdate", "when": "false" },
         { "command": "ppds.pluginTreeEnableStep", "when": "false" },
         { "command": "ppds.pluginTreeDisableStep", "when": "false" },
         { "command": "ppds.pluginTreeUnregister", "when": "false" },

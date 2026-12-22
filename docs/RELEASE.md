@@ -3,7 +3,7 @@
 Tool-neutral reference for the release model and policy: tags, channels and
 package lineage, the closeout ledger, release scope analysis, CLI/Extension
 co-release reconciliation, publisher input checks, public artifact verification,
-signing and key custody, strong-name rotation, and the distributed native
+signing and credentials, the strong-name key, and the distributed native
 runtime. Automation may advise what should be released. The maintainer creates
 and pushes every tag and makes every publication; neither automation nor an agent
 session does ([VERSIONING.md](VERSIONING.md#9-decisions-in-documents), rule 9.2).
@@ -64,12 +64,12 @@ Lineage:
 
 ## Publishing pipeline
 
-NuGet restore, build and pack run in `build-package` without private signing keys
-or OIDC permission. Non-Plugins packages continue directly to full release-input
-validation. Plugins packages are delay-signed with the public key, admitted to a
-fresh `sign-plugins` worker, and verified/repackaged by `verify-signed-plugins`
-without the key. A fresh `publish` job downloads only the selected final package
-artifact. Before login, an isolated
+NuGet restore, build and pack run in `build-package` without secrets or OIDC
+permission, followed by full release-input validation. All seven packages take
+this one route: PPDS.Plugins is signed during the build with its committed
+[strong-name key](#strong-name-keys), and the validation compares the packaged
+assembly's whole public key and forces `sn.exe -vf`. A fresh `publish` job
+downloads only the validated package artifact. Before login, an isolated
 standard-library verifier checks the immutable event source, successful producer
 job/attempt, artifact service identity/digest, raw manifest/package hashes,
 package identity, current tag target and public version vacancy. It never loads
@@ -77,13 +77,7 @@ assemblies or invokes MSBuild. Only then may the pinned login and NuGet pushes r
 An individual publisher-job rerun cannot reuse an earlier attempt's build artifact;
 this intentionally fails closed rather than mixing attempts.
 
-The Plugins production policy remains **UNSELECTED**. Its early gate fails before
-the secret-bearing step, and the publisher independently requires the accepted
-source policy. No private-key operation or real Windows signing compatibility is
-established by the offline fixture tests. Activation requires a reviewed producer
-assurance choice, accepted signer binary hash/version, real compatibility receipt,
-and separate authorization for key use and release. Signature validity does not
-prove that a compromised producer built trustworthy source.
+A valid strong-name signature shows which library an assembly is. It does not prove who built it.
 
 ## NuGet trusted publishing
 
@@ -135,7 +129,7 @@ and [official login action](https://github.com/NuGet/login).
 | Surface | Signing or publishing credential | Workflow |
 |---|---|---|
 | NuGet packages and symbols | Temporary API key from NuGet trusted publishing (OIDC via `NuGet/login`, [above](#nuget-trusted-publishing)). The current workflow reads no stored NuGet key; tags cut before this workflow still carry the historical publisher that used the `NUGET_API_KEY` secret, so a rerun of such a tag uses that secret | `.github/workflows/publish-nuget.yml` |
-| PPDS.Plugins assembly strong name | `PLUGINS_SNK_BASE64` secret, read only by the isolated `sign-plugins` job's signing step on `Plugins-v*` tags, and blocked until the signing policy is activated ([Isolated Plugins signing preparation](#isolated-plugins-signing-preparation)) | `.github/workflows/publish-nuget.yml` |
+| PPDS.Plugins assembly strong name | No secret: the committed `src/PPDS.Plugins/PPDS.Plugins.snk`, public on purpose ([Strong-Name Keys](#strong-name-keys)) | Every build |
 | Other .NET assemblies | Not strong-name signed | n/a |
 | VS Code Extension | `ADO_MARKETPLACE_PAT` secret, passed to `vsce` as `VSCE_PAT` | `.github/workflows/extension-publish.yml` |
 | CLI GitHub release and binaries | The workflow's `GITHUB_TOKEN` | `.github/workflows/release-cli.yml` |
@@ -415,37 +409,37 @@ publishing secrets are confined to the preceding publish jobs.
 
 PPDS.Plugins is the only strong-named product assembly (`SignAssembly` in
 `src/PPDS.Plugins/PPDS.Plugins.csproj`); the other packages are not strong-named.
-The key custody model is:
+Every build signs it with
+`src/PPDS.Plugins/PPDS.Plugins.snk`, the key pair committed beside the project.
 
-| Artifact | Where it lives | Tracked in git? |
-|----------|----------------|-----------------|
-| `*.PublicKey` files (e.g. `src/PPDS.Plugins/PPDS.Plugins.PublicKey`) | Repo | Yes |
-| `*.snk` private keypair | GitHub Actions secret `PLUGINS_SNK_BASE64` | **No — never commit** |
-| Public signing default; separate release delay-sign overrides | Project/workflow | Yes |
+**The key is public on purpose.** A strong name tells .NET which library an
+assembly is. It does not prove who published it: the nuget.org account and its
+[trusted publishing](#nuget-trusted-publishing) policy do that. Microsoft
+[suggests checking the key in](https://learn.microsoft.com/dotnet/standard/library-guidance/strong-naming)
+for open-source libraries, except when the key has granted special permissions
+in a partial-trust setup. Nothing in this repository or its history does that. A
+committed key cannot be lost, and a secret scanner that reports this file is not
+reporting a leak.
 
-**Public-only signing for local builds.** The Plugins csproj declares
-`<PublicSign>true</PublicSign>` so local `dotnet build` succeeds against the
-public key alone. Plugins release preparation selects `PublicSign=false` and
-`DelaySign=true` for both build and no-build pack. These modes are mutually
-exclusive. The private key is used only by the isolated post-build signer.
+**Never replace it.** The `PublicKeyToken` (`0b0809faff135778`) comes from this
+key, and every assembly built against PPDS.Plugins refers to that token. A new
+key makes a different library and breaks all of them, so there is no rotation
+procedure, and the key being public is not a reason to make one.
 
-### Why the .snk is sacred
-
-The assembly's `PublicKeyToken` is derived from the keypair. Every consumer
-of `PPDS.Plugins` binds against
-the existing `PublicKeyToken`. Rotating the keypair changes the token,
-which is a **SemVer breaking change** for every downstream consumer — they
-must rebuild against the new identity.
-
-For this reason:
-
-- The `.snk` is treated like a production secret.
-- Regenerating it is an incident-response procedure, not a routine release task.
-- A **PreToolUse hook** (`.claude/hooks/snk-protect.py`) blocks Claude from
-  writing or editing any `.snk` file. Bypassing it requires deliberate
-  intent (delete the hook, or disable the matcher in `.claude/settings.json`).
+- `PPDS.Plugins.PublicKey` is the public half. The release-input check and the
+  live-test fixtures use it, and `tests/ci/test_plugins_strong_name_key.py`
+  checks that the two files match.
+- `.gitignore` still ignores every other `.snk` file.
+- `.claude/hooks/snk-protect.py` blocks agents from writing or editing any `.snk`
+  file, so the key cannot be regenerated by accident.
 
 ## Isolated Plugins signing preparation
+
+**Retired.** Plugins is signed during the build with the committed key, and no
+publishing workflow uses this route. The manual `plugin-signing-compatibility.yml`
+workflow still runs the old scripts, but a full run now always refuses, because it
+does not accept a source tree that contains a `.snk` file. The workflow, the scripts and this
+section are kept only until a follow-up pull request deletes them.
 
 `plugin-signing-policy.json` starts inactive. The workflow must not be activated
 by changing a boolean without the recorded acceptance and key-use authorization.
@@ -543,80 +537,6 @@ driver guards and orchestration only. Real compatibility, accepted hosted tool
 identity, production producer assurance, key custody, activation and release
 authorization remain separate. The production entrypoint cannot bootstrap this
 experiment because it already requires the completed compatibility receipt.
-
-## Manual Strong-Name Rotation (Incident Response Only)
-
-Rotate the keypair only when one of the following is true:
-
-- The `.snk` has been disclosed (committed, leaked, exposed in a log).
-- A signing-algorithm migration is required (e.g. SHA1 -> SHA256, already done).
-- A planned major-version bump where breaking the assembly identity is
-  acceptable and announced to consumers.
-
-**Never rotate as a routine cadence.** Each rotation breaks every consumer.
-
-### Procedure
-
-1. **Inform consumers ahead of time.** A rotation is a SemVer major bump
-   for affected packages. Coordinate with the next planned release.
-
-2. **Generate the new keypair.**
-
-   ```bash
-   # On a workstation with .NET SDK installed.
-   sn -k PPDS.Plugins.new.snk
-
-   # Verify the new public key.
-   sn -p PPDS.Plugins.new.snk PPDS.Plugins.new.PublicKey
-   sn -tp PPDS.Plugins.new.PublicKey
-   ```
-
-3. **Update the public key in the repo.**
-
-   Replace `src/PPDS.Plugins/PPDS.Plugins.PublicKey` with the new public
-   key file. Verify any csproj `<AssemblyOriginatorKeyFile>` references
-   point at the new file. Commit the change to a `feat/strong-name-rotate`
-   branch.
-
-4. **Update the GitHub Actions secret.**
-
-   ```bash
-   base64 -w0 < PPDS.Plugins.new.snk
-   # Copy the output. Set it as PLUGINS_SNK_BASE64 in:
-   #   GitHub repo settings -> Secrets and variables -> Actions
-   ```
-
-5. **Securely destroy the old keypair.**
-
-   ```bash
-   shred -u PPDS.Plugins.new.snk      # also the new one once it is in the secret
-   shred -u PPDS.Plugins.old.snk      # any locally cached copy
-   ```
-
-   Workstation copies should never persist past the rotation.
-
-6. **Bump major versions** for all packages that re-sign with the new key.
-   This is mandatory — a `PublicKeyToken` change is a binary-incompatible
-   change.
-
-7. **Follow the [release runbook](runbooks/release.md)** to publish the new
-   majors with the rotation noted in CHANGELOG.
-
-8. **Post-release verification.** Confirm `sn -T <published.dll>` shows
-   the new `PublicKeyToken` matching `PPDS.Plugins.new.PublicKey`.
-
-### Why a hook, not just a runbook
-
-Past incidents (and the ppds-prelaunch retro) found that
-"please-don't-do-X" instructions in CLAUDE.md were ignored under stress.
-The PreToolUse hook (`snk-protect.py`) makes accidental regeneration
-mechanically impossible — an agent attempting to write a `.snk` file
-hits exit code 2 and a rationale message pointing back at this doc.
-
-For the rare valid case (a deliberate rotation), the operator removes the
-matcher entry from `.claude/settings.json` for the duration of the
-rotation, performs the steps above, and restores it. This is friction by
-design.
 
 ## Related
 

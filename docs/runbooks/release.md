@@ -78,8 +78,8 @@ Not for:
   [Patch Release Procedure](#patch-release-procedure) and its scope advisory
   before choosing tags
 - Documentation-only changes, which do not need a release
-- Strong-name key rotation, which is an incident procedure
-  ([docs/RELEASE.md](../RELEASE.md#manual-strong-name-rotation-incident-response-only))
+- Changing the strong-name key, which is never done
+  ([docs/RELEASE.md](../RELEASE.md#strong-name-keys))
 
 ## Prerequisites
 
@@ -479,11 +479,6 @@ single-tag block above. Report verification before handing over a later wave.
 The Extension tag push publishes to its inferred channel by itself. The
 maintainer does not also dispatch `extension-publish.yml` for the same version.
 
-Plugins: the Plugins publish path stays blocked until its signing policy is
-activated; check
-[Isolated Plugins signing preparation](../RELEASE.md#isolated-plugins-signing-preparation)
-before preparing a `Plugins-v*` tag.
-
 #### First NuGet publish through trusted publishing
 
 Temporary note: remove this subsection after the first successful
@@ -873,8 +868,6 @@ maintainer fixes the credential where it lives:
 - **NuGet, tag on an older commit:** a rerun executes that tag's historical
   publisher, which reads the `NUGET_API_KEY` repository secret.
 - **Extension:** the `ADO_MARKETPLACE_PAT` repository secret.
-- **Plugins signing:** the `PLUGINS_SNK_BASE64` repository secret, once the
-  signing policy is active.
 
 Each credential is listed in
 [Signing and credentials](../RELEASE.md#signing-and-credentials). Then the
@@ -906,7 +899,7 @@ affected package.
 - Reuse a version number for different content. SemVer consumers treat the tag
   and version as immutable identity.
 - Skip CI monitoring and public verification.
-- Commit a strong-name `.snk` file
+- Replace the committed strong-name key, or commit another `.snk` file
   ([Strong-Name Keys](../RELEASE.md#strong-name-keys)).
 - Expose a release secret anywhere outside the repository's Actions secrets
   ([Signing and credentials](../RELEASE.md#signing-and-credentials)).

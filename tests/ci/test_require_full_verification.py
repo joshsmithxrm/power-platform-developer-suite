@@ -1,6 +1,7 @@
 """Every release workflow stops unless its exact commit passed Full verification."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -147,6 +148,10 @@ def test_every_release_job_waits_for_the_gate(name, gate_job):
 
 
 def test_nuget_publish_cannot_run_when_the_gate_stopped_the_build():
-    # publish uses always(), so a stopped build has to be refused explicitly.
-    condition = workflow("publish-nuget.yml")["jobs"]["publish"]["if"]
-    assert condition.startswith("always() && needs.build-package.result == 'success' &&")
+    # Without a status function GitHub skips a job whose needed job did not succeed.
+    jobs = workflow("publish-nuget.yml")["jobs"]
+    assert jobs["publish"]["needs"] == "build-package"
+    for name, job in jobs.items():
+        condition = str(job.get("if", ""))
+        # GitHub ignores case and allows a space before the bracket.
+        assert not re.search(r"\b(always|failure|cancelled)\s*\(", condition, re.I), name

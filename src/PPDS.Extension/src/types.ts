@@ -805,3 +805,174 @@ export interface WebResourceDetailDto {
     content?: string;
     modifiedOn?: string;
 }
+
+// ── Plugin registration ─────────────────────────────────────────────────────
+
+export type PluginStepStage = 'PreValidation' | 'PreOperation' | 'PostOperation';
+export type PluginStepMode = 'Synchronous' | 'Asynchronous';
+export type PluginStepDeployment = 'ServerOnly' | 'Offline' | 'Both';
+export type PluginImageType = 'PreImage' | 'PostImage' | 'Both';
+export type WebhookAuthType = 'WebhookKey' | 'HttpHeader' | 'HttpQueryString';
+export type ServiceBusAuthType = 'SASKey' | 'SASToken';
+export type ServiceBusContractType = 'Queue' | 'Topic' | 'EventHub';
+export type ServiceBusMessageFormat = 'BinaryXML' | 'TextXML' | 'Json';
+export type ServiceBusUserClaim = 'None' | 'UserId';
+
+/**
+ * A step as `plugins/get` returns it. `stage`, `mode` and `deployment` are text: Dataverse can hold a
+ * value the daemon has no name for, which it returns as a number.
+ */
+export interface PluginStepDetail {
+    id: string;
+    name: string;
+    message: string;
+    /** `none` for a step without a table. */
+    primaryEntity: string;
+    secondaryEntity?: string;
+    stage: string;
+    mode: string;
+    executionOrder: number;
+    filteringAttributes?: string;
+    configuration?: string;
+    isEnabled: boolean;
+    description?: string;
+    deployment: string;
+    asyncAutoDelete: boolean;
+    /** Left out when the environment does not return the value. */
+    canBeBypassed?: boolean;
+    /** Left out when the environment does not return the value. */
+    canUseReadOnlyConnection?: boolean;
+    /** Whether a secure configuration is stored; its value is never returned. */
+    hasSecureConfiguration: boolean;
+    isManaged: boolean;
+    isCustomizable: boolean;
+}
+
+/** A step image as `plugins/get` returns it. */
+export interface PluginImageDetail {
+    id: string;
+    name: string;
+    entityAlias?: string;
+    imageType: string;
+    attributes?: string;
+    messagePropertyName?: string;
+    description?: string;
+    stepId?: string;
+    stepName?: string;
+    isManaged: boolean;
+    isCustomizable: boolean;
+}
+
+/** A webhook or Service Bus endpoint as `serviceEndpoints/get` returns it (never its secrets). */
+export interface ServiceEndpointDetail {
+    id: string;
+    name: string;
+    description?: string | null;
+    contractType: string;
+    isWebhook: boolean;
+    url?: string | null;
+    namespaceAddress?: string | null;
+    path?: string | null;
+    authType: string;
+    messageFormat?: string | null;
+    userClaim?: string | null;
+    isManaged: boolean;
+}
+
+// The named parameters of the daemon's registration methods, without environmentUrl and profileName.
+// The daemon refuses a request with a parameter it does not declare, so nothing else may be sent:
+// pluginRpcContract.test.ts and ExtensionRpcContractTests.cs check every member against its handlers.
+
+/** `plugins/registerStep`. */
+export interface PluginsRegisterStepParams {
+    eventHandlerId: string;
+    eventHandlerType: 'pluginType' | 'serviceEndpoint';
+    message: string;
+    /** `none` for a step without a table. */
+    entity: string;
+    secondaryEntity?: string;
+    stage: PluginStepStage;
+    mode: PluginStepMode;
+    executionOrder: number;
+    deployment: PluginStepDeployment;
+    name?: string;
+    description?: string;
+    filteringAttributes?: string;
+    unsecureConfiguration?: string;
+    secureConfiguration?: string;
+    asyncAutoDelete?: boolean;
+    canBeBypassed?: boolean;
+    canUseReadOnlyConnection?: boolean;
+}
+
+/** `plugins/updateStep`: only what changes. `resetFields` names the optional values to clear. */
+export interface PluginsUpdateStepParams {
+    name?: string;
+    stage?: PluginStepStage;
+    mode?: PluginStepMode;
+    rank?: number;
+    deployment?: PluginStepDeployment;
+    description?: string;
+    filteringAttributes?: string;
+    unsecureConfiguration?: string;
+    asyncAutoDelete?: boolean;
+    canBeBypassed?: boolean;
+    canUseReadOnlyConnection?: boolean;
+    resetFields?: PluginStepResetField[];
+}
+export type PluginStepResetField = 'description' | 'filteringAttributes' | 'unsecureConfiguration';
+
+/** `plugins/registerImage`. */
+export interface PluginsRegisterImageParams {
+    stepId: string;
+    name: string;
+    imageType: PluginImageType;
+    entityAlias?: string;
+    attributes?: string;
+    description?: string;
+    messagePropertyName?: string;
+}
+
+/** `plugins/updateImage`: only what changes. `resetFields` names the optional values to clear. */
+export interface PluginsUpdateImageParams {
+    name?: string;
+    imageType?: PluginImageType;
+    entityAlias?: string;
+    imageAttributes?: string;
+    description?: string;
+    messagePropertyName?: string;
+    resetFields?: PluginImageResetField[];
+}
+export type PluginImageResetField = 'attributes' | 'description';
+
+/** `serviceEndpoints/register` for a webhook. */
+export interface WebhookRegisterParams {
+    contractType: 'Webhook';
+    name: string;
+    url: string;
+    authType: WebhookAuthType;
+    authValue?: string;
+}
+
+/** `serviceEndpoints/register` for a queue, topic or event hub. */
+export interface ServiceBusRegisterParams {
+    contractType: ServiceBusContractType;
+    name: string;
+    namespaceAddress: string;
+    path: string;
+    authType: ServiceBusAuthType;
+    sasKeyName?: string;
+    sasKey?: string;
+    sasToken?: string;
+    messageFormat: ServiceBusMessageFormat;
+    userClaim: ServiceBusUserClaim;
+}
+
+/** `serviceEndpoints/update`. */
+export interface ServiceEndpointsUpdateParams {
+    name?: string;
+    description?: string;
+    url?: string;
+    authType?: WebhookAuthType;
+    authValue?: string;
+}
