@@ -197,7 +197,7 @@ public class ExtensionRpcContractTests
         // The form shows this message and keeps what was typed; before, it arrived as Operation.Internal.
         var refusal = new PpdsException("Contoso.Refused", "The value is not allowed.");
         var registration = new Mock<IPluginRegistrationService>();
-        registration.Setup(s => s.UpsertImageAsync(It.IsAny<Guid>(), It.IsAny<PluginImageConfig>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+        registration.Setup(s => s.UpsertImageAsync(It.IsAny<Guid>(), It.IsAny<PluginImageConfig>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(refusal);
         registration.Setup(s => s.UpdateStepAsync(It.IsAny<Guid>(), It.IsAny<StepUpdateRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
         var endpoints = new Mock<IServiceEndpointService>();

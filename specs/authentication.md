@@ -1,6 +1,6 @@
 # Authentication
 
-**Status:** Implemented (BAP discovery: draft, env var auth: draft)
+**Status:** Implemented (BAP discovery: draft)
 **Last Updated:** 2026-04-25
 **Code:** [src/PPDS.Auth/](../src/PPDS.Auth/)
 **Surfaces:** All
@@ -160,10 +160,11 @@ The authentication system provides secure credential management, multi-method au
 **Environment Variable Authentication (Stateless):**
 
 1. **Check env vars**: `EnvironmentVariableAuth.TryCreateProfile()` checks for `PPDS_CLIENT_ID`, `PPDS_CLIENT_SECRET`, `PPDS_TENANT_ID`, `PPDS_ENVIRONMENT_URL`
-2. **Partial detection**: If any of the four are set but not all, throw `PpdsException` with `Auth.IncompleteEnvironmentConfig` listing which vars are missing
-3. **Synthesize profile**: Construct an in-memory `AuthProfile` with `AuthMethod.ClientSecret`, bound environment — no disk I/O, no ProfileStore. Cloud defaults to `Public`; override via optional `PPDS_CLOUD` env var (values: `Public`, `UsGov`, `UsGovHigh`, `UsGovDod`, `China`)
-4. **Priority**: `ConnectionResolver` calls `EnvironmentVariableAuth.TryCreateProfile()` before `ProfileResolver`. Env vars take precedence over all profile-based auth
-5. **No side effects**: No profile written to disk, no MSAL cache interaction, no credential store interaction. The synthetic profile flows through `CredentialProviderFactory` → `ClientSecretCredentialProvider`. The env var secret bypasses the credential store via the same mechanism as `PPDS_SPN_SECRET`: `CredentialProviderFactory.GetSpnSecretFromEnvironment()` already returns env var secrets and `ShouldBypassCredentialStore()` gates store access. The synthetic profile sets `PPDS_SPN_SECRET` in-process (or the factory is extended to accept a direct secret parameter) so no credential store lookup occurs
+2. Treat whitespace as unset. With one to three required variables set, refuse with `Auth.IncompleteEnvironmentConfig` and list the missing names, even if a profile was requested. The optional `PPDS_CLOUD` defaults to `Public`.
+3. With no explicit profile, the CLI uses the in-memory client-secret profile if all four variables are set, or the active saved profile if all four are absent. The in-memory profile needs no profile or credential store lookup.
+4. With one or more explicit selectors, resolve every saved profile by name or index. With all four variables set, every profile must use client-secret authentication and match the application ID, tenant and cloud. Use the supplied secret. Refuse any mismatch before connecting.
+5. An explicit environment overrides the saved target for all selected profiles. With unattended variables set, pass a full URL matching `PPDS_ENVIRONMENT_URL`. The CLI refuses a friendly name or ID before discovery. Without an override, every selected profile must have the same normalized saved URL, which must also match the unattended URL if present.
+6. Commands supporting profile pools trim comma-separated selectors and reject empty entries, ambiguous selectors and duplicate connection identities (case-insensitive identity display names). Commands accepting a single selector reject lists.
 
 ### Constraints
 
@@ -617,10 +618,10 @@ public class MyCredentialProvider : ICredentialProvider
 | AC-04 | Profile CRUD operations persist correctly | `ProfileStoreTests` | ✅ |
 | AC-05 | Cloud endpoints return correct URLs per environment | `CloudEndpointsTests` | ✅ |
 | AC-06 | Global discovery returns accessible environments | Integration tests | ✅ |
-| AC-07 | All four env vars set → `TryCreateProfile` returns synthetic `AuthProfile` with `AuthMethod.ClientSecret` and bound environment | `EnvironmentVariableAuthTests.AllVarsSet_ReturnsSyntheticProfile` | 🔲 |
-| AC-08 | No env vars set → `TryCreateProfile` returns null, profile resolution proceeds normally | `EnvironmentVariableAuthTests.NoVarsSet_ReturnsNull` | 🔲 |
-| AC-09 | Partial env vars (1-3 of 4) → throws `PpdsException` with `Auth.IncompleteEnvironmentConfig` listing missing vars | `EnvironmentVariableAuthTests.PartialVars_ThrowsWithMissingList` | 🔲 |
-| AC-10 | Env var auth takes precedence over `PPDS_PROFILE` and active profile | `EnvironmentVariableAuthTests.EnvVarAuth_TakesPrecedence` | 🔲 |
+| AC-07 | All four env vars set → `TryCreateProfile` returns synthetic `AuthProfile` with `AuthMethod.ClientSecret` and bound environment | `EnvironmentVariableAuthTests.TryCreateProfile_AllVarsSet_ReturnsSyntheticProfile` | ✅ |
+| AC-08 | No env vars set → `TryCreateProfile` returns null, profile resolution proceeds normally | `EnvironmentVariableAuthTests.TryCreateProfile_NoVarsSet_ReturnsNull` | ✅ |
+| AC-09 | Partial env vars (1-3 of 4) → reports `Auth.IncompleteEnvironmentConfig` listing missing vars | `EnvironmentVariableAuthTests.TryCreateProfile_PartialVars_ThrowsWithMissingList` | ✅ |
+| AC-10 | With no explicit selector, unattended auth takes precedence over the active profile and `PPDS_PROFILE` | `ProfileServiceFactoryBindingTests.ActiveProfileAndExplicitSelector_BindTheirOwnTargets`, `EnvironmentVariableAuthTests.TryCreateProfile_EnvVarAuth_TakesPrecedence_OverPpdsProfile` | ✅ |
 | AC-11 | Synthetic profile produces working `ServiceClient` via `CredentialProviderFactory` | `EnvironmentVariableAuthTests.SyntheticProfile_CreatesProvider` | 🔲 |
 | AC-12 | No disk I/O: no profile written, no MSAL cache, no credential store access | `EnvironmentVariableAuthTests.NoSideEffects` | 🔲 |
 | AC-13 | `PPDS.Auth` assembly references no `Devlooped.*` assembly at runtime | `DependencyAuditTests.PpdsAuthAssembly_DoesNotReferenceDevlooped` | ✅ |
@@ -658,9 +659,9 @@ public class MyCredentialProvider : ICredentialProvider
 | Unreadable profiles file | Empty, truncated or invalid JSON, `null`, JSON that is not profiles, a v1 field of the wrong type, a repeated field, or invalid text encoding | `ProfilesFileException` from load, save, update and delete; file unchanged |
 | Managed identity outside Azure | ManagedIdentity auth | `CredentialUnavailableException` |
 | Certificate thumbprint invalid | CertificateStore auth | Clear error with thumbprint |
-| All four env vars set | `PPDS_CLIENT_ID`, `PPDS_CLIENT_SECRET`, `PPDS_TENANT_ID`, `PPDS_ENVIRONMENT_URL` | Synthetic profile, no disk I/O |
+| All four env vars set, no explicit profile | `PPDS_CLIENT_ID`, `PPDS_CLIENT_SECRET`, `PPDS_TENANT_ID`, `PPDS_ENVIRONMENT_URL` | Synthetic profile, no disk I/O |
 | Only `PPDS_CLIENT_ID` set | One of four vars | `PpdsException` listing 3 missing vars |
-| Env vars set + `--profile` flag | Both present | Env vars win (highest priority) |
+| Env vars set + `--profile` flag | Both present | Resolve the named profile and refuse any conflicting identity or target |
 | `PPDS_ENVIRONMENT_URL` missing scheme | `myorg.crm.dynamics.com` | `PpdsException` with `Auth.InvalidEnvironmentUrl` — must be full URL with `https://` |
 | Env var values are whitespace | `PPDS_CLIENT_ID=" "` | Treated as not set (trimmed) |
 | BAP API 403 (SPN not registered) | SPN without management app registration | `AuthenticationException` with `ErrorCode = Auth.BapApiForbidden` and guidance to run `New-PowerAppManagementApp` |

@@ -35,7 +35,7 @@ public sealed class InvocationSourceUpdateSurfaceTests
         var providerCalls = 0;
 
         var exit = await UpdateCommand.ExecuteStepUpdateAsync(
-            stepId.ToString(), null, null, null, null, null, null, null, "Parent", null, null,
+            stepId.ToString(), null, null, null, null, null, null, null, "Parent", null, null, null,
             new GlobalOptionValues { OutputFormat = OutputFormat.Json }, cancellation.Token,
             serviceProviderFactory: token =>
             {
@@ -79,7 +79,7 @@ public sealed class InvocationSourceUpdateSurfaceTests
         using var output = new StringWriter();
 
         var exit = await UpdateCommand.ExecuteStepUpdateAsync(
-            stepId.ToString(), null, null, null, null, null, null, null, "Parent", null, null,
+            stepId.ToString(), null, null, null, null, null, null, null, "Parent", null, null, null,
             new GlobalOptionValues { OutputFormat = OutputFormat.Json }, cancellation.Token,
             serviceProviderFactory: _ => Task.FromResult(new ServiceCollection()
                 .AddSingleton(registration.Object).BuildServiceProvider()),

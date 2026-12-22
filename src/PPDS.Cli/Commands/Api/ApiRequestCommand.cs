@@ -228,6 +228,10 @@ public static class ApiRequestCommand
             // inside RunRequestAsync; only auth/connectivity failures reach the catch below.
             return await RunRequestAsync(apiService, request, include, cancellationToken);
         }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(globalOptions));
+        }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");

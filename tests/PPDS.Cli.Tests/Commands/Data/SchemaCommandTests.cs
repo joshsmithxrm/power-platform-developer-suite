@@ -26,6 +26,15 @@ public class SchemaCommandTests
     #region ParseAndTranspileFilters
 
     [Fact]
+    public void Create_ProfileOption_DoesNotOfferAList()
+    {
+        var profile = SchemaCommand.Create().Options.Single(o => o.Name == "--profile");
+
+        Assert.Contains("-p", profile.Aliases);
+        Assert.DoesNotContain("comma", profile.Description);
+    }
+
+    [Fact]
     public void ParseAndTranspileFilters_ValidFilter_ReturnsDictionary()
     {
         var entitySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "account" };

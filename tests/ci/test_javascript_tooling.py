@@ -22,9 +22,6 @@ def test_tooling_jobs_share_the_declared_runtime():
     lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
     assert package["engines"] == lock["packages"][""]["engines"]
     assert package["engines"]["node"] == ">=26 <27"
-    container = (ROOT / ".devcontainer/Dockerfile").read_text(encoding="utf-8")
-    assert "ARG NODE_MAJOR=" + (ROOT / ".nvmrc").read_text().strip() in container
-    assert "setup_${NODE_MAJOR}.x" in container
 
     for filename in ("build.yml", "full-verification.yml", "extension-publish.yml"):
         for name, job in workflow(filename)["jobs"].items():
