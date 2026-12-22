@@ -24,23 +24,10 @@ public static class TdsQueryExecutorFactory
         ISecureCredentialStore credentialStore,
         ILogger<TdsQueryExecutor>? logger = null)
     {
-        IPowerPlatformTokenProvider tokenProvider;
-        if (profile.AuthMethod == AuthMethod.ClientSecret)
-        {
-            if (string.IsNullOrEmpty(profile.ApplicationId))
-                throw new AuthenticationException(
-                    $"Profile '{profile.DisplayIdentifier}' is configured for ClientSecret auth but has no ApplicationId.",
-                    "Auth.InvalidCredentials");
-
-#pragma warning disable PPDS012
-            var storedCredential = credentialStore.GetAsync(profile.ApplicationId).GetAwaiter().GetResult();
+#pragma warning disable PPDS012 // Sync-over-async: called from synchronous DI factories
+        IPowerPlatformTokenProvider tokenProvider =
+            PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
-            tokenProvider = PowerPlatformTokenProvider.FromProfileWithSecret(profile, storedCredential?.ClientSecret ?? "");
-        }
-        else
-        {
-            tokenProvider = PowerPlatformTokenProvider.FromProfile(profile);
-        }
 
         Func<CancellationToken, Task<string>> tdsTokenFunc = async ct =>
         {

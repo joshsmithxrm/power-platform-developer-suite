@@ -13,6 +13,7 @@ Will be the first published 1.2.x version. 1.2.0 was tagged but never published 
 
 ### Added
 
+- `PowerPlatformTokenProvider.FromProfileAsync` creates a token provider for a profile of any supported method and reads its client secret or certificate password from the credential store (#2350).
 - `EnvironmentConfigStore.SaveConfigAsync` overload with a `validate` callback, called with the entry as freshly read from the file and the entry about to be written; if it throws, nothing is written. `EnvironmentConfigStore.UpdateAsync` changes the freshly read collection and writes it when the callback returns true (#1829).
 - The AppContext switch `PPDS.BlockInteractiveSignIn`, for test hosts: when a host turns it on, browser and device-code sign-in are refused before they start (environment resolution reports the refusal as a failed result). It is off by default and changes nothing unless set; see "Blocking Interactive Sign-In (Test Hosts)" in the package README (#1757).
 
@@ -27,6 +28,7 @@ Will be the first published 1.2.x version. 1.2.0 was tagged but never published 
 
 ### Fixed
 
+- `PowerPlatformTokenProvider` accepts certificate profiles, from a file or from the Windows certificate store. It refused them with `Auth method CertificateStore is not supported for Power Platform API tokens`. The certificate is loaded when the first token is requested (#2350).
 - A command could open the browser up to three times even with a valid saved sign-in. Concurrent commands now reuse the sign-in and report an unreadable cache before opening a browser. (#2265)
 
 ## [1.2.0] - 2026-11-01 (tagged, not published)
