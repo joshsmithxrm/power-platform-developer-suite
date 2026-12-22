@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.Logging;
@@ -35,20 +34,12 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     private readonly ILogger<PluginRegistrationService> _logger;
 
     // Cache for entity type codes (ETCs) - some like pluginpackage vary by environment
-    private readonly ConcurrentDictionary<string, int> _entityTypeCodeCache = new();
 
     #region Dataverse Constants
 
     // Solution component type codes (from Microsoft.Crm.Sdk.Messages.ComponentType)
     private const int ComponentTypePluginAssembly = 91;
     private const int ComponentTypeSdkMessageProcessingStep = 92;
-
-    // Well-known component type codes that are consistent across all environments
-    private static readonly Dictionary<string, int> WellKnownComponentTypes = new()
-    {
-        [PluginAssembly.EntityLogicalName] = ComponentTypePluginAssembly,
-        [SdkMessageProcessingStep.EntityLogicalName] = ComponentTypeSdkMessageProcessingStep
-    };
 
     // Entity logical name for secure configuration (no early-bound class generated)
     private const string SecureConfigEntityName = "sdkmessageprocessingstepsecureconfig";
@@ -1594,7 +1585,6 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     public async Task<Guid> UpsertPluginTypeAsync(
         Guid assemblyId,
         string typeName,
-        string? solutionName = null,
         CancellationToken cancellationToken = default)
     {
         _guard.EnsureCanMutate("plugins.pluginType.upsert");
@@ -1631,7 +1621,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             Name = typeName
         };
 
-        return await CreateWithSolutionAsync(entity, solutionName, client, cancellationToken);
+        return await CreateAsync(entity, client, cancellationToken);
     }
 
     /// <summary>Checks target-dependent field writes without dispatching any mutation.</summary>
@@ -1915,7 +1905,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                     entity.SdkMessageProcessingStepSecureConfigId = new EntityReference(SecureConfigEntityName, secureConfigId);
                 }
 
-                stepId = await CreateWithSolutionAsync(entity, solutionName, client, cancellationToken, mutations);
+                stepId = await CreateStepAsync(entity, solutionName, client, cancellationToken, mutations);
 
                 // New steps are created enabled by default - disable if needed
                 if (!stepConfig.Enabled)
@@ -2894,62 +2884,6 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
     #region Private Helpers
 
-    /// <summary>
-    /// Gets the solution component type code for an entity.
-    /// Uses well-known values for system entities, queries metadata for custom entities like pluginpackage.
-    /// </summary>
-    private async Task<int> GetComponentTypeAsync(
-        string entityLogicalName,
-        IOrganizationService client,
-        CancellationToken cancellationToken = default)
-    {
-        // Check well-known types first (no API call needed)
-        if (WellKnownComponentTypes.TryGetValue(entityLogicalName, out var wellKnownType))
-        {
-            return wellKnownType;
-        }
-
-        // Check cache
-        if (_entityTypeCodeCache.TryGetValue(entityLogicalName, out var cachedType))
-        {
-            return cachedType;
-        }
-
-        // Query entity metadata to get ObjectTypeCode
-        var request = new RetrieveEntityRequest
-        {
-            LogicalName = entityLogicalName,
-            EntityFilters = EntityFilters.Entity
-        };
-
-        try
-        {
-            var response = (RetrieveEntityResponse)await ExecuteAsync(request, client, cancellationToken);
-            var objectTypeCode = response.EntityMetadata.ObjectTypeCode ?? 0;
-            _entityTypeCodeCache[entityLogicalName] = objectTypeCode;
-            return objectTypeCode;
-        }
-        catch (FaultException<OrganizationServiceFault> ex)
-        {
-            // Entity doesn't exist or user lacks metadata read permissions - skip solution addition
-            _logger.LogDebug(
-                "Could not retrieve component type for entity '{EntityLogicalName}': {ErrorMessage} (ErrorCode: {ErrorCode})",
-                entityLogicalName,
-                ex.Detail?.Message ?? ex.Message,
-                ex.Detail?.ErrorCode);
-            return 0;
-        }
-        catch (FaultException ex)
-        {
-            // Generic SOAP fault - entity may not exist in this environment
-            _logger.LogDebug(
-                "Could not retrieve component type for entity '{EntityLogicalName}': {ErrorMessage}",
-                entityLogicalName,
-                ex.Message);
-            return 0;
-        }
-    }
-
     private async Task RequireUnmanagedSolutionAsync(string solutionName, IOrganizationService client, CancellationToken cancellationToken)
     {
         var query = new QueryExpression(Solution.EntityLogicalName) { ColumnSet = new ColumnSet(Solution.Fields.IsManaged) };
@@ -2962,30 +2896,17 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 $"Solution '{solutionName}' is managed, so a step cannot be added to it. Nothing was written.");
     }
 
-    private async Task<Guid> CreateWithSolutionAsync(
-        Entity entity,
+    private async Task<Guid> CreateStepAsync(
+        SdkMessageProcessingStep step,
         string? solutionName,
         IOrganizationService client,
         CancellationToken cancellationToken,
-        PluginMutationJournal? mutations = null)
+        PluginMutationJournal mutations)
     {
-        var id = mutations == null
-            ? await CreateAsync(entity, client, cancellationToken)
-            : await mutations.RunAsync(entity.LogicalName, "create", "row", null, () => CreateAsync(entity, client, cancellationToken), cancellationToken);
-
+        var id = await mutations.RunAsync(step.LogicalName, "create", "row", null, () => CreateAsync(step, client, cancellationToken), cancellationToken);
         if (!string.IsNullOrEmpty(solutionName))
-        {
-            var componentType = await GetComponentTypeAsync(entity.LogicalName, client, cancellationToken);
-
-            if (componentType > 0)
-            {
-                if (mutations == null)
-                    await AddToSolutionAsync(id, componentType, solutionName, cancellationToken);
-                else
-                    await mutations.RunAsync(entity.LogicalName, "associate", "solution", id, () => AddToSolutionAsync(id, componentType, solutionName, cancellationToken), cancellationToken);
-            }
-        }
-
+            await mutations.RunAsync(step.LogicalName, "associate", "solution", id,
+                () => AddToSolutionAsync(id, ComponentTypeSdkMessageProcessingStep, solutionName, cancellationToken), cancellationToken);
         return id;
     }
 
