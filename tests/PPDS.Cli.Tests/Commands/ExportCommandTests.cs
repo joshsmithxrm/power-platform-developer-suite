@@ -1,10 +1,12 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using PPDS.Cli.Commands.Data;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands;
 
+[Collection(nameof(CurrentDirectoryMutatingCollection))]
 public class ExportCommandTests : IDisposable
 {
     private readonly Command _command;

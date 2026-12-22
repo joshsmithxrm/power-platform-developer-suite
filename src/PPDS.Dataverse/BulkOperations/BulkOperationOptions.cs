@@ -79,6 +79,10 @@ public class BulkOperationOptions
     /// record of a refused batch fails.
     /// </para>
     /// <para>Delete: when false, a batch stops at its first refused record.</para>
+    /// <para>
+    /// When false, no further batch is sent after one that failed or got no answer. Batches already sent finish. Records that
+    /// were not sent are counted in <see cref="BulkOperationResult.NotAttemptedCount"/>.
+    /// </para>
     /// Default: true
     /// </summary>
     public bool ContinueOnError { get; set; } = true;

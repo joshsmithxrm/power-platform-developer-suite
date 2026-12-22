@@ -2588,7 +2588,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     /// <summary>
     /// Unregisters a plugin type and optionally its steps and images.
     /// </summary>
-    public async Task<UnregisterResult> UnregisterPluginTypeAsync(Guid pluginTypeId, bool force = false, CancellationToken cancellationToken = default)
+    public Task<UnregisterResult> UnregisterPluginTypeAsync(Guid pluginTypeId, bool force = false, CancellationToken cancellationToken = default)
+        => UnregisterPluginTypeCoreAsync(pluginTypeId, force, alone: true, cancellationToken);
+
+    /// <param name="alone">False for one type of an assembly that is being unregistered: other types can be gone already.</param>
+    private async Task<UnregisterResult> UnregisterPluginTypeCoreAsync(Guid pluginTypeId, bool force, bool alone, CancellationToken cancellationToken)
     {
         _guard.EnsureCanMutate("plugins.pluginType.unregister");
         // Get type info
@@ -2625,13 +2629,46 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             result += stepResult;
         }
 
-        // Delete type
-        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        await DeleteAsync(PluginType.EntityLogicalName, pluginTypeId, client, cancellationToken);
+        if (alone && steps.Count == 0)
+        {
+            await DeleteWithoutStepsAsync("Type", pluginType.TypeName, PluginType.EntityLogicalName, pluginTypeId, cancellationToken);
+        }
+        else
+        {
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+            await DeleteAsync(PluginType.EntityLogicalName, pluginTypeId, client, cancellationToken);
+        }
         result.TypesDeleted = 1;
 
         return result;
     }
+
+    /// <summary>
+    /// Deletes a package, assembly or type that has no step, by that one record. Dataverse removes its assemblies and
+    /// types with it. When something else uses one of them, for example a data provider, it refuses and keeps them all.
+    /// Deleting the types first would lose them before that refusal.
+    /// </summary>
+    private async Task DeleteWithoutStepsAsync(
+        string entityType, string entityName, string logicalName, Guid id, CancellationToken cancellationToken)
+    {
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        try
+        {
+            await DeleteAsync(logicalName, id, client, cancellationToken);
+        }
+        catch (FaultException<OrganizationServiceFault> ex) when (ex.Detail?.ErrorCode == ComponentIsReferenced)
+        {
+            throw new UnregisterException(
+                $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. Something else still uses it, for example a data provider that uses " +
+                $"one of its plugin types. Nothing was deleted. Remove or change that first, then try again.",
+                entityName,
+                entityType,
+                ErrorCodes.Plugin.InUse);
+        }
+    }
+
+    /// <summary>Dataverse's code for "the component cannot be deleted because it is referenced by other components".</summary>
+    private const int ComponentIsReferenced = unchecked((int)0x8004F01F);
 
     /// <summary>
     /// Lists the steps of the types that are about to be deleted, and refuses when one is hidden (GH #2378). Dataverse
@@ -2642,22 +2679,25 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         string entityType, string entityName, IEnumerable<PluginTypeInfo> types, CancellationToken cancellationToken)
     {
         var steps = new List<PluginStepInfo>();
-        var hidden = new List<string>();
+        var hidden = new List<(PluginStepInfo Step, string TypeName)>();
         foreach (var type in types)
         {
             var typeSteps = await ListStepsForTypeAsync(type.Id, new PluginListOptions(IncludeHidden: true), cancellationToken);
             steps.AddRange(typeSteps);
-            hidden.AddRange(typeSteps.Where(step => step.IsHidden).Select(step => $"\"{step.Name}\" ({step.Id}) of {type.TypeName}"));
+            hidden.AddRange(typeSteps.Where(step => step.IsHidden).Select(step => (step, type.TypeName)));
         }
 
         if (hidden.Count > 0)
             throw new UnregisterException(
-                $"Hidden steps are in the way, and PPDS does not delete them for you: {string.Join(", ", hidden)}. Nothing was deleted. " +
+                $"Hidden steps are in the way, and PPDS does not delete them for you: {string.Join(", ", hidden.Select(h => $"\"{h.Step.Name}\" ({h.Step.Id}) of {h.TypeName}"))}. Nothing was deleted. " +
                 "Dataverse makes such a step for each Custom API. Remove the Custom API first with 'ppds custom-apis unregister', " +
                 "or a hidden step of your own with 'ppds plugins unregister step', then try again.",
                 entityName,
                 entityType,
-                ErrorCodes.Operation.NotSupported);
+                ErrorCodes.Plugin.HasHiddenSteps)
+            {
+                HiddenSteps = string.Join(", ", hidden.Select(h => $"\"{h.Step.Name}\" of {h.TypeName}"))
+            };
         return steps;
     }
 
@@ -2686,7 +2726,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         {
             throw new UnregisterException(
                 $"Cannot unregister assembly: {assembly.Name}. Assembly is owned by plugin package {assembly.PackageId.Value}. " +
-                $"Unregister the owning package instead: ppds plugins unregister package {assembly.PackageId.Value} --force.",
+                $"Unregister the owning package instead: ppds plugins unregister package {assembly.PackageId.Value}.",
                 assembly.Name,
                 "Assembly",
                 ErrorCodes.Operation.NotSupported);
@@ -2713,10 +2753,18 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             EntityType = "Assembly"
         };
 
+        if (totalSteps == 0 && deleteAssemblyDirectly)
+        {
+            await DeleteWithoutStepsAsync("Assembly", assembly.Name, PluginAssembly.EntityLogicalName, assemblyId, cancellationToken);
+            result.TypesDeleted = types.Count;
+            result.AssembliesDeleted = 1;
+            return result;
+        }
+
         // Delete types (and their steps/images) in sequence
         foreach (var type in types)
         {
-            var typeResult = await UnregisterPluginTypeAsync(type.Id, force: true, cancellationToken);
+            var typeResult = await UnregisterPluginTypeCoreAsync(type.Id, force: true, alone: false, cancellationToken);
             result += typeResult;
         }
 
@@ -2732,7 +2780,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     }
 
     /// <summary>
-    /// Unregisters a plugin package and optionally all its assemblies, types, steps, and images.
+    /// Unregisters a plugin package with its assemblies and types, and optionally their steps and images.
     /// </summary>
     public async Task<UnregisterResult> UnregisterPackageAsync(Guid packageId, bool force = false, CancellationToken cancellationToken = default)
     {
@@ -2748,14 +2796,24 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         // Get assemblies
         var assemblies = await ListAssembliesForPackageAsync(packageId, cancellationToken);
 
-        if (assemblies.Count > 0 && !force)
+        var types = new List<PluginTypeInfo>();
+        foreach (var assembly in assemblies)
+            types.AddRange(await ListTypesForAssemblyAsync(assembly.Id, cancellationToken));
+
+        // A hidden step in any assembly must stop this before the first assembly loses its types.
+        var steps = await ListStepsToUnregisterAsync("Package", package.Name, types, cancellationToken);
+
+        // A package always brings its assemblies and their types, so only steps, which someone added, need --force.
+        if (steps.Count > 0 && !force)
         {
             throw new UnregisterException(
-                $"Cannot unregister package: {package.Name}. Package has {assemblies.Count} assembly(ies). Use --force to cascade delete all children.",
+                $"Cannot unregister package: {package.Name}. Package has {assemblies.Count} assembly(ies) with {types.Count} plugin type(s) and {steps.Count} active step(s). Use --force to cascade delete all children.",
                 package.Name,
                 "Package",
                 ErrorCodes.Plugin.HasChildren,
-                assemblyCount: assemblies.Count);
+                assemblyCount: assemblies.Count,
+                typeCount: types.Count,
+                stepCount: steps.Count);
         }
 
         var result = new UnregisterResult
@@ -2764,9 +2822,14 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             EntityType = "Package"
         };
 
-        // A hidden step in any assembly must stop this before the first assembly loses its types.
-        foreach (var assembly in assemblies)
-            await ListStepsToUnregisterAsync("Package", package.Name, await ListTypesForAssemblyAsync(assembly.Id, cancellationToken), cancellationToken);
+        if (steps.Count == 0)
+        {
+            await DeleteWithoutStepsAsync("Package", package.Name, PluginPackage.EntityLogicalName, packageId, cancellationToken);
+            result.TypesDeleted = types.Count;
+            result.AssembliesDeleted = assemblies.Count;
+            result.PackagesDeleted = 1;
+            return result;
+        }
 
         // Package-owned assemblies cannot be deleted directly. Delete their manually
         // registered descendants, then let deleting the package cascade the assemblies.
@@ -3416,6 +3479,11 @@ public sealed class UnregisterException : PpdsException
     /// Number of child images that exist (for step).
     /// </summary>
     public int ImageCount { get; }
+
+    /// <summary>
+    /// The hidden steps in the way, by name and plugin type, for a client that words the refusal itself.
+    /// </summary>
+    public string? HiddenSteps { get; init; }
 
     public UnregisterException(
         string message,

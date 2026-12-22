@@ -143,7 +143,7 @@ public static class UnregisterCommand
             return ex.ErrorCode switch
             {
                 ErrorCodes.Plugin.NotFound => ExitCodes.NotFoundError,
-                ErrorCodes.Plugin.HasChildren => ExitCodes.PreconditionFailed,
+                ErrorCodes.Plugin.HasChildren or ErrorCodes.Plugin.HasHiddenSteps or ErrorCodes.Plugin.InUse => ExitCodes.PreconditionFailed,
                 _ => ExitCodes.Failure
             };
         }
@@ -270,6 +270,8 @@ public static class UnregisterCommand
 
         // Show cascade summary if applicable
         var cascadeParts = new List<string>();
+        if (result.PackagesDeleted > 0 && result.AssembliesDeleted > 0)
+            cascadeParts.Add($"{result.AssembliesDeleted} assembly(ies)");
         if (result.TypesDeleted > 0)
             cascadeParts.Add($"{result.TypesDeleted} plugin type(s)");
         if (result.StepsDeleted > 0)

@@ -321,7 +321,7 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     public static TheoryData<string, string> UnpublishedReadFailures => new()
     {
         { "throttled", ErrorCodes.Connection.Throttled },
-        { "privilege", ErrorCodes.Auth.InsufficientPermissions },
+        { "expired fault", ErrorCodes.Auth.Expired },
         { "privilege denied", ErrorCodes.Auth.InsufficientPermissions },
         { "HTTP 401", ErrorCodes.Auth.Expired },
         { "HTTP 403", ErrorCodes.Auth.InsufficientPermissions },
@@ -338,9 +338,9 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         {
             "throttled" => new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = -2147015902, Message = "Number of requests exceeded the limit" }, "throttled"),
-            "privilege" => new FaultException<OrganizationServiceFault>(
-                new OrganizationServiceFault { ErrorCode = -2147180286, Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
-            // Dataverse's PrivilegeDenied (0x80040220), which the shared authentication detector does not list.
+            "expired fault" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80041D52), Message = "ExpiredOAuthToken" }, "expired"),
+            // PrivilegeDenied (0x80040220) is about this table, so the shared authentication detector does not list it.
             "privilege denied" => new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220), Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
             "expired" => new PPDS.Dataverse.Resilience.DataverseAuthenticationException("Your session has expired.", requiresReauthentication: true),

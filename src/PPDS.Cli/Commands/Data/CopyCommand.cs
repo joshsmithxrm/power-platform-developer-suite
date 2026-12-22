@@ -364,6 +364,12 @@ public static class CopyCommand
 
             return ImportCommand.ToExitCode(importResult);
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            progressReporter.Error(ImportCommand.EndedWithoutAnswer(),
+                "Copy stopped, not by the user. Some writes may have committed. Check the target before retrying.");
+            return ExitCodes.Failure;
+        }
         catch (OperationCanceledException)
         {
             progressReporter.Error(new OperationCanceledException(), "Copy cancelled by user.");

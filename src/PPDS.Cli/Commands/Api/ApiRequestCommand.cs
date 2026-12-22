@@ -221,7 +221,8 @@ public static class ApiRequestCommand
                 Body = body,
                 Headers = parsedHeaders,
                 IsConfirmed = confirm,
-                ProtectionLevel = protectionLevel
+                ProtectionLevel = protectionLevel,
+                MissingTypeNote = WriteProtectionResolver.ExplainMissingType(envConfig)
             };
 
             // Write-guard blocks (exit 2) and HTTP response routing (exit 0/1) are handled

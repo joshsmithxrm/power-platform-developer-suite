@@ -234,7 +234,7 @@ public class ImportCommandTests : IDisposable
             {
                 Assert.Contains("Import reported errors", log.ToString());
                 Assert.Contains("Failed entity writes: 1", log.ToString());
-                Assert.Contains("Failed association operations: 2", log.ToString());
+                Assert.Contains("Association targets reported failed: 2", log.ToString());
             }
             else
             {

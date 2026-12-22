@@ -52,6 +52,14 @@ const PLUGIN_UNREGISTER_TYPES = new Set(['package', 'assembly', 'type', 'step', 
 /** Shown when the panel's environment or profile is no longer the one a form or a node came from. */
 const PANEL_MOVED = 'The panel has moved to another environment or profile. Nothing was changed.';
 
+/**
+ * A package's detail. Dataverse keeps the version a package was first registered with, whatever is
+ * uploaded later, so the version is labelled as that.
+ */
+function packageDetail({ version, ...rest }: Record<string, unknown>): Record<string, unknown> {
+    return { ...rest, versionWhenFirstRegistered: version };
+}
+
 export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, PluginsPanelHostToWebview> {
     private static instances: PluginsPanel[] = [];
     private static nextId = 1;
@@ -371,7 +379,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         const result = await this.daemon.pluginsGet(nodeType, id, environmentUrl, profileName);
         if (nodeType === 'step' && result.step) return { kind: 'step', detail: result.step };
         if (nodeType === 'image' && result.image) return { kind: 'image', detail: result.image };
-        const detail = result.assembly ?? result.package ?? result.pluginType;
+        const detail = result.assembly ?? (result.package && packageDetail(result.package)) ?? result.pluginType;
         if (!detail) throw new Error(`The daemon returned no ${nodeLabel(nodeType)}.`);
         return { kind: 'other', detail };
     }
@@ -427,14 +435,15 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     /**
      * Unregisters a tree node. Never forces a cascade (`force` is false): the daemon refuses a
-     * package with assemblies, an assembly whose plug-in types have steps, a type with steps, a step
-     * with images, a service endpoint with steps and a custom API with parameters. An assembly
-     * without steps is removed together with its plug-in types, and the confirmation says so.
+     * package or assembly whose plug-in types have steps, a type with steps, a step with images, a
+     * service endpoint with steps and a custom API with parameters. A package or assembly without
+     * steps is removed together with what it contains, and the confirmation says so.
      */
     private async handleUnregister(nodeId: string, nodeType: string, nodeName: string): Promise<void> {
         const id = recordIdOf(nodeId);
         const label = nodeLabel(nodeType);
-        const what = nodeType === 'assembly' ? `assembly "${nodeName}" and its plug-in types` : `${label} "${nodeName}"`;
+        const contents = nodeType === 'package' ? ' with its assemblies and their plug-in types' : nodeType === 'assembly' ? ' and its plug-in types' : '';
+        const what = `${label} "${nodeName}"${contents}`;
         const target = await this.confirmWrite(`Unregister ${what}? This cannot be undone.`, 'Unregister');
         if (!target) return;
 

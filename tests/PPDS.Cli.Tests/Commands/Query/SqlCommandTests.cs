@@ -11,7 +11,7 @@ using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Query;
 using PPDS.Dataverse.Query.Execution;
 using PPDS.Dataverse.Query.Planning;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Parsing;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Query;

@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -389,6 +389,9 @@ public partial class RpcMethodHandler : IDisposable
                 data.ValidationErrors = validationEx.Errors
                     .Select(e => new RpcValidationError { Field = e.Field, Message = e.Message })
                     .ToList();
+                break;
+            case UnregisterException { HiddenSteps: { } hiddenSteps }:
+                data.Target = hiddenSteps;
                 break;
             case PpdsNotFoundException notFoundEx:
                 data.ResourceType = notFoundEx.ResourceType;

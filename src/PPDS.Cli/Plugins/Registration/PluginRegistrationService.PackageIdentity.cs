@@ -195,7 +195,9 @@ public sealed partial class PluginRegistrationService
             }
             if (selected is null)
                 throw new PpdsException(ErrorCodes.Plugin.NotFound,
-                    $"The explicitly selected package '{existingSelector}' was not found; update cannot create a package.");
+                    matchKind == "ExplicitId"
+                        ? "The selected plugin package was not found. An update does not create a package. Refresh the list and select it again."
+                        : $"The plugin package '{existingSelector}' was not found. An update does not create a package.");
         }
         else
         {
@@ -255,7 +257,7 @@ public sealed partial class PluginRegistrationService
         var storedMetadata = PluginPackageMetadataReader.Read(stored.Content);
         if (!EqualsIdentity(storedMetadata.Id, artifactId))
             throw new PpdsException(ErrorCodes.Plugin.PackageIdentityMismatch,
-                $"Selected package '{current.Id}' contains artifact '{storedMetadata.Id}', not '{artifactId}'.");
+                $"The selected package '{current.Name}' contains artifact '{storedMetadata.Id}', not '{artifactId}'.");
         return NewResolution(current.Name, current.UniqueName, current.Id,
             Convert.ToHexString(SHA256.HashData(stored.Content)));
 

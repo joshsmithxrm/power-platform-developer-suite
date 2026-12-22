@@ -514,6 +514,7 @@ mirrors `api request`) unless `--confirm` is passed.
 **Notes:**
 - `--dry-run` performs no write, so it is never gated (consistent with read requests in `api request`).
 - Protection resolution is fail-safe: an unknown/undetectable environment type resolves to Production.
+  The refusal then says that no type is saved. It names no command that changes the type (#1829).
 
 ### App-eligibility preflight (#1192)
 

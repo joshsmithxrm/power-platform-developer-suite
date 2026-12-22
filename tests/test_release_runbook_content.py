@@ -158,4 +158,4 @@ def test_patch_flow_reviews_minver_prerequisites(runbook_text: str) -> None:
     patch_section = patch_section.split("## Stabilization Branch", 1)[0]
     assert "MinVer prerequisites" in patch_section
     assert "Dataverse-v" in patch_section
-    assert "Query-v" in patch_section
+    assert "Migration-v" in patch_section

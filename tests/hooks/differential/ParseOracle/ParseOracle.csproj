@@ -17,6 +17,5 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\src\PPDS.Cli\PPDS.Cli.csproj" />
     <ProjectReference Include="..\..\..\..\src\PPDS.Mcp\PPDS.Mcp.csproj" />
-    <ProjectReference Include="..\..\..\..\src\PPDS.Query\PPDS.Query.csproj" />
   </ItemGroup>
 </Project>

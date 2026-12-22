@@ -5,6 +5,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 
@@ -86,34 +88,42 @@ namespace PPDS.Migration.Import
                     if (context.WrittenRecords != null && !context.WrittenRecords.Contains(entityName, fileData.RecordId)
                         && context.Data.EntityData.TryGetValue(entityName, out var rows)
                         && rows.Any(row => row.Id == fileData.RecordId))
+                    {
                         continue;
+                    }
                     if (!context.TryGetWrittenId(entityName, fileData.RecordId, out var targetRecordId))
                     {
                         _logger?.LogWarning(
                             "No ID mapping found for file column upload: {Entity}/{RecordId}/{Field}",
                             entityName, fileData.RecordId, fileData.FieldName);
 
-                        if (context.Options.ContinueOnError)
+                        failureCount++;
+                        errors.Add(new MigrationError
                         {
-                            failureCount++;
-                            errors.Add(new MigrationError
-                            {
-                                Phase = MigrationPhase.Importing,
-                                EntityLogicalName = entityName,
-                                RecordId = fileData.RecordId,
-                                Message = $"No ID mapping for file column '{fileData.FieldName}' upload — record may not have been imported"
-                            });
-                            ReportError(context, errors[^1]);
+                            Phase = MigrationPhase.ProcessingFiles,
+                            EntityLogicalName = entityName,
+                            RecordId = fileData.RecordId,
+                            Message = $"No ID mapping for file column '{fileData.FieldName}' upload — record may not have been imported"
+                        });
+                        ReportError(context, errors[^1]);
+                        if (context.Options.ContinueOnError)
                             continue;
-                        }
 
-                        throw new InvalidOperationException(
+                        var stop = new InvalidOperationException(
                             $"No ID mapping found for {entityName}/{fileData.RecordId}. Cannot upload file column '{fileData.FieldName}'.");
+                        context.RejectionStop = stop;
+                        throw stop;
                     }
 
+                    var started = false;
+                    IPooledClient? client = null;
                     try
                     {
-                        await _transferHelper.UploadAsync(
+                        client = await _transferHelper.GetClientAsync(cancellationToken).ConfigureAwait(false);
+                        started = true;
+                        context.FileUploads.Start();
+                        await FileColumnTransferHelper.UploadAsync(
+                            client,
                             entityName,
                             targetRecordId,
                             fileData.FieldName,
@@ -122,6 +132,7 @@ namespace PPDS.Migration.Import
                             fileData.MimeType,
                             cancellationToken).ConfigureAwait(false);
 
+                        context.FileUploads.Settle();
                         successCount++;
 
                         _logger?.LogDebug(
@@ -134,21 +145,31 @@ namespace PPDS.Migration.Import
                             "Failed to upload file column {Field} for {Entity}/{RecordId}",
                             fileData.FieldName, entityName, targetRecordId);
 
+                        if (!started)
+                            context.FileUploads.Start();
+                        context.FileUploads.Settle();
                         failureCount++;
                         var error = new MigrationError
                         {
-                            Phase = MigrationPhase.Importing,
+                            Phase = MigrationPhase.ProcessingFiles,
                             EntityLogicalName = entityName,
                             RecordId = fileData.RecordId,
-                            Message = $"File column '{fileData.FieldName}' upload failed: {ex.Message}"
+                            Message = $"File column '{fileData.FieldName}' upload failed: " +
+                                ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
                         };
                         errors.Add(error);
                         ReportError(context, error);
 
                         if (!context.Options.ContinueOnError)
                         {
+                            context.RejectionStop = ex;
                             throw;
                         }
+                    }
+                    finally
+                    {
+                        if (client != null)
+                            await ClientRelease.ReleaseAsync(client, _logger).ConfigureAwait(false);
                     }
                 }
             }

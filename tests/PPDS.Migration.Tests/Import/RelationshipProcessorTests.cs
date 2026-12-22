@@ -43,9 +43,9 @@ public class RelationshipProcessorTests
 
     [Theory]
     [InlineData(false, 2, 0)]
-    [InlineData(true, 0, 1)]
-    public async Task ProcessAsync_CountsSuccessfulTargetsAndFailedOperationsSeparately(
-        bool reject, int successfulTargets, int failedOperations)
+    [InlineData(true, 0, 2)]
+    public async Task ProcessAsync_CountsLinksWhetherTheRequestSucceedsOrFails(
+        bool reject, int successfulTargets, int failedTargets)
     {
         var source = Guid.NewGuid();
         var targets = new List<Guid> { Guid.NewGuid(), Guid.NewGuid() };
@@ -68,7 +68,120 @@ public class RelationshipProcessorTests
         _client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r =>
             r is AssociateRequest && ((AssociateRequest)r).RelatedEntities.Count == 2)), Times.Once);
         result.SuccessCount.Should().Be(successfulTargets);
-        result.FailureCount.Should().Be(failedOperations);
+        result.FailureCount.Should().Be(failedTargets);
+        result.Errors.Should().HaveCount(reject ? 1 : 0, "one request gives one error");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProcessAsync_OneOfSeveralLinksExists_MakesTheOthers(bool continueOnError)
+    {
+        // Dataverse refuses the whole request when one of its links exists, so none of the others is made by it.
+        var (source, existing, second, third) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var context = LinkContext(source, continueOnError, null, existing, second, third);
+        var made = new HashSet<Guid> { existing };
+        SetupLinks(request =>
+        {
+            var targets = request.RelatedEntities.Select(r => r.Id).ToList();
+            if (targets.Any(made.Contains)) throw LinkFaults.Exists();
+            made.UnionWith(targets);
+        });
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        made.Should().BeEquivalentTo(new[] { existing, second, third });
+        result.Success.Should().BeTrue();
+        result.SuccessCount.Should().Be(3);
+        result.FailureCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_OneOfSeveralLinksExistsAndAnotherIsRefused_NamesTheRefusedLink()
+    {
+        var (source, existing, refused) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var context = LinkContext(source, true, null, existing, refused);
+        SetupLinks(request => throw (request.RelatedEntities.Any(r => r.Id == existing)
+            ? LinkFaults.Exists() : new InvalidOperationException("Refused by a rule")));
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.SuccessCount.Should().Be(1);
+        result.FailureCount.Should().Be(1);
+        var error = result.Errors.Should().ContainSingle().Subject;
+        error.RecordId.Should().Be(source);
+        error.Message.Should().Contain(refused.ToString()).And.Contain("Refused by a rule").And.NotContain(existing.ToString());
+    }
+
+    [Theory]
+    [InlineData(1, "The plug-in found a duplicate key in its own table.")]
+    [InlineData(2, "The plug-in found a duplicate key in its own table.")]
+    [InlineData(1, "Cannot insert duplicate key.")]
+    [InlineData(1, "Refused after 0x80040237")]
+    public async Task ProcessAsync_PlugInRefusalThatMentionsADuplicateKey_IsAFailure(int links, string text)
+    {
+        // 0x80040265: a plug-in refused the request. Only the code says whether the link exists.
+        var context = LinkContext(Guid.NewGuid(), true, null, Enumerable.Range(0, links).Select(_ => Guid.NewGuid()).ToArray());
+        SetupLinks(_ => throw LinkFaults.Fault(unchecked((int)0x80040265), text));
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.SuccessCount.Should().Be(0);
+        result.FailureCount.Should().Be(links);
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain(text);
+    }
+
+    [Theory]
+    [InlineData("reporter failed")]
+    [InlineData("Cannot insert duplicate key")]
+    public async Task ProcessAsync_ReporterFailsAfterAnAcceptedLink_KeepsTheLinkAsMade(string text)
+    {
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Relationship != null && e.SuccessCount > 0 && e.Message != "[M2M] Completed")))
+            .Throws(new InvalidOperationException(text));
+        var context = LinkContext(Guid.NewGuid(), true, progress.Object, Guid.NewGuid());
+        var sent = 0;
+        SetupLinks(_ => sent++);
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        progress.Verify(p => p.Report(It.IsAny<ProgressEventArgs>()), Times.AtLeastOnce);
+        sent.Should().Be(1);
+        result.Success.Should().BeTrue();
+        result.SuccessCount.Should().Be(1);
+        result.FailureCount.Should().Be(0);
+        result.Errors.Should().BeEmpty();
+    }
+
+    private void SetupLinks(Action<AssociateRequest> receive) =>
+        _client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is AssociateRequest)))
+            .Returns((OrganizationRequest r) =>
+            {
+                try { receive((AssociateRequest)r); }
+                catch (Exception ex) { return Task.FromException<OrganizationResponse>(ex); }
+                return Task.FromResult(new OrganizationResponse());
+            });
+
+    private ImportContext LinkContext(Guid source, bool continueOnError, IProgressReporter? progress, params Guid[] targets)
+    {
+        var ids = new IdMappingCollection();
+        ids.AddMapping("account", source, source);
+        foreach (var target in targets) ids.AddMapping("contact", target, target);
+        var context = CreateContext(new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+        {
+            ["account"] =
+            [
+                new ManyToManyRelationshipData
+                {
+                    RelationshipName = "account_contacts", SourceEntityName = "account", SourceId = source,
+                    TargetEntityName = "contact", TargetIds = targets.ToList()
+                }
+            ]
+        }, ids, progress);
+        context.Options.ContinueOnError = continueOnError;
+        return context;
     }
 
     #region ProcessAsync — basic M2M association
@@ -335,9 +448,8 @@ public class RelationshipProcessorTests
             },
             idMappings: idMappings);
 
-        // Simulate "Cannot insert duplicate key" error
         _client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is AssociateRequest)))
-            .ThrowsAsync(new Exception("Cannot insert duplicate key"));
+            .ThrowsAsync(LinkFaults.Exists());
 
         // Act
         var result = await _sut.ProcessAsync(context, CancellationToken.None);

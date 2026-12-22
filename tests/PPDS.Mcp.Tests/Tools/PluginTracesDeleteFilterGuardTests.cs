@@ -56,14 +56,15 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
     [Theory]
     [InlineData("%")]
     [InlineData("_")]
-    public async Task Delete_ATypeNameOfOnlyWildcards_IsRefusedByTheService_AndNothingIsDeleted(string typeName)
+    [InlineData("\u0421\u0447\u0435\u0442")]
+    public async Task Delete_ATypeNameWithoutALetterFromAToZOrADigit_IsRefused_AndNothingIsDeleted(string typeName)
     {
         using var fixture = await ToolFixture.CreateAsync();
 
         Func<Task> act = () => fixture.Tool.ExecuteAsync(typeName: typeName);
 
         var message = (await act.Should().ThrowAsync<Exception>()).Which.Message;
-        message.Should().Contain("Validation.InvalidValue");
+        message.Should().Contain("Validation.InvalidValue").And.Contain("typeName").And.Contain("needs at least one letter from A to Z or a digit");
         fixture.ScopesCreated.Should().Be(0);
         fixture.Table.AssertUntouched();
     }

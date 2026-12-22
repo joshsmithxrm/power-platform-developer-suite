@@ -397,6 +397,9 @@ public static class ErrorCodes
         /// <summary>Failed to import the solution into Dataverse.</summary>
         public const string ImportFailed = "Solution.ImportFailed";
 
+        /// <summary>A solution import was sent, and it is not known whether the solution was imported.</summary>
+        public const string ImportUnconfirmed = "Solution.ImportUnconfirmed";
+
         /// <summary>Failed to publish all customizations.</summary>
         public const string PublishFailed = "Solution.PublishFailed";
     }
@@ -465,6 +468,12 @@ public static class ErrorCodes
 
         /// <summary>Entity has child components that must be removed first.</summary>
         public const string HasChildren = "Plugin.HasChildren";
+
+        /// <summary>A hidden step, usually the one Dataverse makes for a Custom API, is in the way of an unregister. --force does not help.</summary>
+        public const string HasHiddenSteps = "Plugin.HasHiddenSteps";
+
+        /// <summary>Dataverse refused an unregister because something else, for example a data provider, uses the record or one of its plugin types. Nothing was deleted.</summary>
+        public const string InUse = "Plugin.InUse";
 
         /// <summary>Specified user for impersonation was not found.</summary>
         public const string UserNotFound = "Plugin.UserNotFound";
