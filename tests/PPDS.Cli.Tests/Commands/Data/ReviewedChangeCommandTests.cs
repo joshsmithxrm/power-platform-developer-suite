@@ -283,6 +283,15 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         _written.Should().BeEmpty();
     }
 
+    [Fact]
+    public void TheDeleteHelp_SaysThatAValueKeptInAnotherTableIsNotCompared()
+    {
+        static string? Help(System.CommandLine.Command command) => command.Options.Single(o => o.Name == "--reviewed").Description;
+
+        Help(DeleteCommand.Create()).Should().Contain("such as the address of an account");
+        Help(UpdateCommand.Create()).Should().NotContain("the address of an account", "an update compares the values it writes");
+    }
+
     [Theory]
     [InlineData("--reviewed", "x", "--dry-run")]
     [InlineData("--reviewed", "")]

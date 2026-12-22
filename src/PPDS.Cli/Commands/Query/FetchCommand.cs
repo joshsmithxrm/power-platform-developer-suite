@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
+using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
 
 namespace PPDS.Cli.Commands.Query;
@@ -112,10 +113,10 @@ public static class FetchCommand
             // Get the FetchXML from the appropriate source
             var query = await GetFetchXmlAsync(fetchXml, file, stdin, cancellationToken);
 
-            // Inject top attribute if specified and not already present
+            // --top replaces the query's own top or count
             if (top.HasValue)
             {
-                query = InjectTopAttribute(query, top.Value);
+                query = FetchXmlPageSize.WithTop(query, top.Value);
             }
 
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfileAsync(
@@ -149,7 +150,7 @@ public static class FetchCommand
                     writer.WriteSuccess(result);
                     break;
                 case OutputFormat.Csv:
-                    WriteCsvOutput(result);
+                    WriteCsvOutput(result, IsTheRequestedPart(result, query, page, pagingCookie));
                     break;
                 default:
                     WriteTableOutput(result);
@@ -189,51 +190,6 @@ public static class FetchCommand
         }
 
         throw new InvalidOperationException("No FetchXML source provided.");
-    }
-
-    private static string InjectTopAttribute(string fetchXml, int top)
-    {
-        // Simple injection - find the first <fetch and add/update the top attribute
-        var fetchIndex = fetchXml.IndexOf("<fetch", StringComparison.OrdinalIgnoreCase);
-        if (fetchIndex < 0)
-        {
-            return fetchXml;
-        }
-
-        var endOfFetch = fetchXml.IndexOf('>', fetchIndex);
-        if (endOfFetch < 0)
-        {
-            return fetchXml;
-        }
-
-        var fetchElement = fetchXml.Substring(fetchIndex, endOfFetch - fetchIndex);
-
-        // Check if top is already specified
-        if (fetchElement.Contains("top=", StringComparison.OrdinalIgnoreCase))
-        {
-            // Replace existing top value
-            var topPattern = "top=\"";
-            var topStart = fetchElement.IndexOf(topPattern, StringComparison.OrdinalIgnoreCase);
-            if (topStart >= 0)
-            {
-                var valueStart = topStart + topPattern.Length;
-                var valueEnd = fetchElement.IndexOf('"', valueStart);
-                if (valueEnd > valueStart)
-                {
-                    var prefix = fetchXml.Substring(0, fetchIndex + topStart + topPattern.Length);
-                    var suffix = fetchXml.Substring(fetchIndex + valueEnd);
-                    return prefix + top + suffix;
-                }
-            }
-        }
-        else
-        {
-            // Insert top attribute
-            var insertPoint = fetchIndex + "<fetch".Length;
-            return fetchXml.Substring(0, insertPoint) + $" top=\"{top}\"" + fetchXml.Substring(insertPoint);
-        }
-
-        return fetchXml;
     }
 
     internal static void WriteTableOutput(QueryResult result)
@@ -301,8 +257,20 @@ public static class FetchCommand
         }
     }
 
-    internal static void WriteCsvOutput(QueryResult result)
+    /// <summary>
+    /// Whether the user asked for one page, or for a number of rows and got that many. Dataverse sends at most 5,000 rows
+    /// per request, so a query that asks for 10,000 can come back with fewer although there are more.
+    /// </summary>
+    internal static bool IsTheRequestedPart(QueryResult result, string fetchXml, int? page, string? pagingCookie) =>
+        page.HasValue
+        || !string.IsNullOrEmpty(pagingCookie)
+        || FetchXmlPageSize.NamesItsOwnPage(fetchXml)
+        || result.Count >= FetchXmlPageSize.RequestedRows(fetchXml);
+
+    internal static void WriteCsvOutput(QueryResult result, bool partRequested)
     {
+        QueryResultFormatter.EnsureCsvComplete(result, partRequested);
+
         // Nothing to emit without a schema. When columns are known the header is
         // written even for zero rows, so CSV consumers still get column names
         // rather than silent zero-byte output (#1078).

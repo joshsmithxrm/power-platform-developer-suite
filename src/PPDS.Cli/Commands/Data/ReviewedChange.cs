@@ -16,9 +16,11 @@ internal static class ReviewedChange
     /// <param name="verb">What the command does: update or delete.</param>
     internal static Option<string?> CreateOption(string verb)
     {
+        // An update compares the current values too. A delete has no values to compare.
+        var keptElsewhere = verb == "delete" ? " This includes values that Dataverse keeps in another table, such as the address of an account." : "";
         var option = new Option<string?>("--reviewed")
         {
-            Description = $"The review code that --dry-run gave: {verb}s without a prompt, but only if it is the change of that preview and none of its records was written or deleted since; otherwise nothing is {verb}d, and the changed records are named when it can be told which they are. A change in a related table is not noticed: if the records were selected by one, run that query again first. Nor is a record written in the moment between this check and the {verb}. --bypass-plugins and --bypass-flows are not part of the code"
+            Description = $"The review code that --dry-run gave: {verb}s without a prompt, but only if it is the change of that preview and none of its records was written or deleted since; otherwise nothing is {verb}d, and the changed records are named when it can be told which they are. A change in a related table is not noticed: if the records were selected by one, run that query again first.{keptElsewhere} Nor is a record written in the moment between this check and the {verb}. --bypass-plugins and --bypass-flows are not part of the code"
         };
         option.Validators.Add(result =>
         {

@@ -333,6 +333,9 @@ public static class ErrorCodes
         /// read, so the filter's values cannot be checked against their columns' types; nothing was read or changed.
         /// </summary>
         public const string FilterMetadataUnavailable = "Query.FilterMetadataUnavailable";
+
+        /// <summary>The query has more rows than were read, and the output cannot say so; no rows were written.</summary>
+        public const string ResultIncomplete = "Query.ResultIncomplete";
     }
 
     /// <summary>
