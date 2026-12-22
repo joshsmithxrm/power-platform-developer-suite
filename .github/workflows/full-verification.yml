@@ -253,12 +253,6 @@ jobs:
       contents: read
     timeout-minutes: 60
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: ['tests/ --ignore=tests/hooks/differential', 'tests/hooks/differential']
-    env:
-      PPDS_DIFF_REQUIRE: '1'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -271,7 +265,7 @@ jobs:
         with:
           global-json-file: global.json
       - run: python -m pip install pytest pyyaml
-      - run: python -m pytest ${{ matrix.suite }} -q
+      - run: python -m pytest tests/ -q
 
   windows-tool-tests:
     permissions:

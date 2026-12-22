@@ -11,7 +11,7 @@ and report any gaps. Maintainers remain responsible for
 | VS Code panel, queries, data or daemon RPC | [Extension](#extension), including actual panel interaction, plus the relevant CLI and service tests |
 | MCP tools and server | [MCP](#mcp) through a client |
 | Shared Application Services | Trace all callers and check each affected surface |
-| Hooks, settings, scripts or guidance | [Tooling](#tooling) with synthetic fixtures |
+| Settings, scripts or guidance | [Tooling](#tooling) with synthetic fixtures |
 
 ## Before launching
 
@@ -29,8 +29,7 @@ can require downloads. Stop if a prerequisite is missing. For connected
 reads, complete [Phase 0](../SAFE-SHAKEDOWN.md#phase-0) before **any**
 network probe or client launch. Use the built binary directly or put `--`
 before application arguments in `dotnet run --project src/PPDS.Cli -- ...`.
-The optional host hook sees shell commands, not what scripts and long-lived
-processes do later. Never use a wrapper to avoid a refusal. Live write
+Never use a wrapper to avoid a refusal. Live write
 tests are separate. This guide grants no permission for them. Plan them
 with [live test design](#live-test-design).
 
@@ -211,34 +210,19 @@ and stop the server afterwards.
 
 ## Tooling
 
-Use Python and pytest against the relevant files. These examples cover
-registration paths, shell rules, signing-key protection, command decisions,
-the launcher and documentation. Review tests before running them. Use
-temporary homes and synthetic profiles and clear inherited credentials.
+Use Python and pytest against the relevant files. These examples cover the
+shared Claude Code settings and the documentation. Review tests before
+running them. Use temporary homes and synthetic profiles and clear
+inherited credentials.
 
 ```bash
-python -m pytest tests/test_hook_paths.py tests/test_settings_shell_rules.py tests/test_snk_protect.py -q -p no:cacheprovider
-python -m pytest tests/hooks/test_shakedown_safety.py tests/hooks/test_shakedown_safety_launcher.py -q -p no:cacheprovider
+python -m pytest tests/test_settings_shell_rules.py -q -p no:cacheprovider
 python -m pytest tests/test_skill_bash_portability.py tests/test_metadata_canonical_nouns.py -q -p no:cacheprovider
 ```
 
-Check that `.claude/settings.json` parses and its registered commands
-resolve from the worktree root. `snk-protect.py` handles Edit and Write.
-The safety launcher handles Bash and PowerShell. For synthetic hook
-envelopes, assert the precise refusal reason on stderr and exit 2 for a
-block or 0 for an expected pass. A crash is a failure. For example, send
-this input to the signing hook in the isolated workspace. It contains
-only a fabricated path and should be blocked without creating a key.
-
-```bash
-printf '%s\n' '{"tool_name":"Write","tool_input":{"file_path":"fixture.snk"}}' | python .claude/hooks/snk-protect.py
-```
-
-Inspect `$?` immediately. For the safety launcher, use the registered
-invocation and verify both shell tools with harmless controls as described
-in [Phase 0](../SAFE-SHAKEDOWN.md#phase-0). Tests of configuration alone
-cannot establish actual host behaviour. Run the full applicable CI suite
-and check the selected jobs.
+`.claude/settings.json` holds permission rules only and registers no hooks.
+Tests of configuration alone cannot establish actual host behaviour. Run the
+full applicable CI suite and check the selected jobs.
 
 ## Live test design
 

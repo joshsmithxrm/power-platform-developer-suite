@@ -1,7 +1,7 @@
 # Shakedown Guard
 
 **Status:** Implemented
-**Last Updated:** 2026-12-14
+**Last Updated:** 2026-12-22
 **Code:** [src/PPDS.Cli/Infrastructure/Safety/](../src/PPDS.Cli/Infrastructure/Safety/) | [src/PPDS.Cli/Services/](../src/PPDS.Cli/Services/) | [src/PPDS.Cli/Infrastructure/Errors/](../src/PPDS.Cli/Infrastructure/Errors/)
 **Surfaces:** CLI | Extension | MCP
 
@@ -15,15 +15,15 @@ Application Services that call `IShakedownGuard` refuse mutations during an acti
 
 - **Uniform coverage**: Every mutation path (CLI, Extension daemon, MCP) hits the same guard check before Dataverse is touched.
 - **Dual activation sources**: `PPDS_SHAKEDOWN=1` env var OR `.claude/state/shakedown-active.json` sentinel with a fresh `started_at`.
-- **Defense in depth**: The Bash hook stays in place and still catches CLI mutation attempts at the process boundary. Guarded paths must reject writes even when the hook cannot inspect them.
+- **One check, inside PPDS**: Nothing outside PPDS reads commands before they run. Guarded paths reject writes whichever surface, script or long-lived process starts them.
 - **Clean error surface**: Blocks throw `PpdsException` with `ErrorCode = Safety.ShakedownActive`, so every UI renders the refusal the same way it renders any other service failure.
 - **Pay down the A1 debt**: Six domain services currently hosted in `PPDS.Dataverse` move to `PPDS.Cli.Services`. The guard belongs in the domain layer; putting it in the infrastructure layer would leak PPDS policy into the reusable library.
 
 ### Non-Goals
 
-- **Does not replace the Bash hook.** Hook and guard are complementary. Removing the hook costs defense in depth and the early-block UX for obvious CLI misuse.
-- **Does not expose a bypass other than `unset PPDS_SHAKEDOWN` + sentinel expiry.** Matching the hook: there is no softer bypass. If a write is genuinely needed, that takes deliberate action.
-- **Does not write or delete the sentinel file.** The operator owns creation and cleanup under [Phase 0](../docs/SAFE-SHAKEDOWN.md#phase-0). No proactive sweep exists — the session-start hook that owned it was extracted with the personal automation harness (#1315); reassigning that ownership is an open question tracked in #1337. Lazy cleanup remains: the `shakedown-safety.py` Bash gate deletes a stale or malformed sentinel the next time it fires, and the guard treats any >24h sentinel as absent. Guard is read-only.
+- **Does not check the target.** The guard refuses writes. PPDS keeps no list of allowed environments; see [what the check does not cover](../docs/SAFE-SHAKEDOWN.md#what-the-check-does-not-cover).
+- **Does not expose a bypass other than `unset PPDS_SHAKEDOWN` + sentinel expiry.** There is no softer bypass. If a write is genuinely needed, that takes deliberate action.
+- **Does not write or delete the sentinel file.** The operator owns creation and cleanup under [Phase 0](../docs/SAFE-SHAKEDOWN.md#phase-0). No proactive sweep exists — the session-start hook that owned it was extracted with the personal automation harness (#1315); reassigning that ownership is an open question tracked in #1337. Nothing deletes a stale sentinel: the guard treats any >24h sentinel as absent, and the operator removes the file. Guard is read-only.
 - **Does not analyze or block non-mutating reads.** The guard's scope is strictly writes; reads, metadata lookups, and pooled connection checkouts are unaffected.
 - **Does not unify with MCP's existing `--read-only` mode.** Different activation intent (per-process launch flag vs. session-wide sentinel). A tool refusal can stop a call before it reaches a guarded service.
 
@@ -70,15 +70,9 @@ Application Services that call `IShakedownGuard` refuse mutations during an acti
            │  CLI cmds   │  │  TUI screens│  │  MCP tools  │  │  Extension  │
            │             │  │             │  │             │  │  daemon RPC │
            └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘
-                  ▲
-                  │ PreToolUse
-┌─────────────────┴────────────────────┐
-│  .claude/hooks/shakedown-safety.py   │   ← defense in depth
-│  (still catches Bash `ppds` invokes) │
-└──────────────────────────────────────┘
 ```
 
-Guarded services check for shakedown regardless of the caller. The shell hook can reject a command earlier. MCP starts read-only by default and can refuse a write at the tool layer before service execution.
+Guarded services check for shakedown regardless of the caller. MCP starts read-only by default and can refuse a write at the tool layer before service execution.
 
 ### Components
 
@@ -93,8 +87,7 @@ Guarded services check for shakedown regardless of the caller. The shell hook ca
 ### Dependencies
 
 - Reads from: sentinel format in [Safe shakedown](../docs/SAFE-SHAKEDOWN.md#sentinel-and-process-lifetime).
-- Stale-sentinel cleanup: no proactive sweep — the session-start hook that owned it was extracted with the personal automation harness (#1315), ownership tracked in #1337; `.claude/hooks/shakedown-safety.py` still deletes stale/malformed sentinels lazily when its gate fires.
-- Complements: `.claude/hooks/shakedown-safety.py` (PreToolUse Bash gate; write-block unchanged, env allowlist gating opt-in).
+- Stale-sentinel cleanup: no proactive sweep — the session-start hook that owned it was extracted with the personal automation harness (#1315), ownership tracked in #1337. Nothing deletes a stale sentinel; the guard ignores it.
 - Related to: [architecture.md](./architecture.md) (A1/A2 layering), [query.md](./query.md) (DML safety; guard fires in addition to `DmlSafetyGuard`).
 
 ---
@@ -132,7 +125,7 @@ Concrete enumeration of every service method that must call `_guard.EnsureCanMut
 
 ### Guarded outside the original inventory
 
-These writes had no guard until 2026-12-21. Only the shell hook refused the CLI ones.
+These writes had no guard until 2026-12-21 (#2303). Until then only a Claude Code shell hook, since removed, refused the CLI ones.
 
 | Where the guard is called | Writes covered | Descriptor |
 |---|---|---|
@@ -147,7 +140,7 @@ These writes had no guard until 2026-12-21. Only the shell hook refused the CLI 
 
 ### Operation descriptor convention
 
-`operationDescription` is dot-delimited lowercase, matching the Bash hook's subcommand/verb pairs where possible. Examples:
+`operationDescription` is dot-delimited lowercase, matching the CLI's subcommand/verb pairs where possible. Examples:
 
 | Service method | Operation descriptor |
 |----------------|---------------------|
@@ -184,10 +177,10 @@ Descriptors are informational — they populate `PpdsException.UserMessage` and 
    - `UserMessage` naming the blocked operation, the activation source (`env:PPDS_SHAKEDOWN` or `sentinel:<path-relative-to-project-root>`), and the bypass instructions (`unset PPDS_SHAKEDOWN` and/or remove sentinel).
    - `Severity = PpdsSeverity.Error`
    - `Context` dictionary (`PpdsException` has `IDictionary<string, object>? Context { get; init; }`, verified in [PpdsException.cs](../src/PPDS.Cli/Infrastructure/Errors/PpdsException.cs#L40)) populated with keys `operation` (string), `activationSource` (string), `sentinelPath` (string, project-root-relative, when sentinel-driven), `sentinelAgeSeconds` (double — total seconds, chosen over `TimeSpan` so JSON-RPC to Extension and MCP tool-error marshalling produce identical wire format).
-9. **Guard placement in services.** Every mutation method in every Application Service calls `_guard.EnsureCanMutate(operationDescription)` as its first statement after argument validation. "Mutation method" is defined by verb prefix: `Create*`, `Update*`, `Delete*`, `Remove*`, `Import*`, `Apply*`, `Register*`, `Unregister*`, `Upsert*`, `Publish*`, `Truncate*`, `Drop*`, `Reset*`, `Set*`, `Enable*`, `Disable*`, `Reactivate*`, `Reorder*`, `Add*`. The shell hook classifies CLI command paths in `_CLI_COMMANDS`. Its command paths and the service method prefixes are separate inventories. For SQL-path DML (which is not method-name-prefixed), `SqlQueryService.ExecuteAsync` calls the guard explicitly on the DML branch in addition to its existing `DmlSafetyGuard.Check()` call. The complete per-service inventory is enumerated in [§ Mutation Method Inventory](#mutation-method-inventory) below.
+9. **Guard placement in services.** Every mutation method in every Application Service calls `_guard.EnsureCanMutate(operationDescription)` as its first statement after argument validation. "Mutation method" is defined by verb prefix: `Create*`, `Update*`, `Delete*`, `Remove*`, `Import*`, `Apply*`, `Register*`, `Unregister*`, `Upsert*`, `Publish*`, `Truncate*`, `Drop*`, `Reset*`, `Set*`, `Enable*`, `Disable*`, `Reactivate*`, `Reorder*`, `Add*`. `WriteCommandGuardCoverageTests` lists every CLI command as a read, a change to this computer only, or a write, and fails when a command is missing or a write names no guard call. That list and the service method prefixes are separate inventories. For SQL-path DML (which is not method-name-prefixed), `SqlQueryService.ExecuteAsync` calls the guard explicitly on the DML branch in addition to its existing `DmlSafetyGuard.Check()` call. The complete per-service inventory is enumerated in [§ Mutation Method Inventory](#mutation-method-inventory) below.
 10. **Domain service relocation.** All 12 domain services currently in `PPDS.Dataverse/Services/` and `PPDS.Dataverse/Metadata/IMetadataAuthoringService` move into `PPDS.Cli/Services/`: the 6 with mutations (`PluginTrace`, `WebResource`, `EnvironmentVariable`, `Solution`, `MetadataAuthoring`, `Role`) take `IShakedownGuard` as a new constructor parameter; the 6 without mutations (`ImportJob`, `User`, `Flow`, `ConnectionReference`, `DeploymentSettings`, `ComponentNameResolver`) relocate for A1 compliance without adding any dependency. All other method signatures are preserved verbatim — including every `CancellationToken` parameter, every `IProgress<T>` / `IProgressReporter` parameter, and every DTO shape. Constitution R2 (CancellationToken plumbed through the entire async call chain) is explicitly unchanged by the relocation: the token parameters on existing methods remain in the same positions and are passed through to the same downstream calls. Inter-service dependencies (e.g., `DeploymentSettingsService` consumes `IEnvironmentVariableService` + `IConnectionReferenceService`) stay intact — all three relocate together, preserving the dependency direction within the new CLI-hosted domain layer.
 11. **PPDS.Dataverse purity.** After the relocation, `PPDS.Dataverse/Services/` contains no types ending in `Service` (i.e., no `FooService` or `IFooService`). `PPDS.Dataverse/Metadata/Authoring/` no longer contains `IMetadataAuthoringService` / `MetadataAuthoringService` / `DataverseMetadataAuthoringService` (DTOs like `CreateTableRequest` and helpers like `SchemaValidator` may remain — they are value types and internal validation primitives, not services). PPDS.Dataverse hosts only infrastructure primitives and DTOs: pool, bulk executor, query executors, metadata query providers, generated entities, model DTOs. PPDS.Dataverse has zero references to `IShakedownGuard`, `ErrorCodes.Safety.*`, or any `PPDS.Cli.*` type (enforced by assembly-reference inspection: `Assembly.GetReferencedAssemblies()` must not include `PPDS.Cli`).
-12. **Bash hook preservation.** Preserve the write block in `.claude/hooks/shakedown-safety.py` (AC-39). The hook still enforces the write-block for Bash `ppds` invocations (including the CLI and MCP server started through `dotnet`, see [docs/SAFE-SHAKEDOWN.md](../docs/SAFE-SHAKEDOWN.md)) during a shakedown, and env allowlist gating whenever an allowlist is configured (gating is opt-in: with no allowlist configured the hook does not gate `ppds` commands, so a fresh clone needs no setup). Finding #6 (CLI pattern gap) is NOT fixed in the hook by this spec — it is fixed by the guard, which catches the same mutations at a deeper layer.
+12. **No shell hook.** The Claude Code hook that read command text (`.claude/hooks/shakedown-safety.py`) was removed once every CLI write command called the guard (#2303). The guard is the only check, and AC-39 is retired. What that leaves uncovered is listed in [docs/SAFE-SHAKEDOWN.md](../docs/SAFE-SHAKEDOWN.md#what-the-check-does-not-cover).
 13. **MCP `--read-only` preservation.** The 14 MCP tool files in `src/PPDS.Mcp/Tools/` that perform a mutation and check `Context.IsReadOnly` today (enumerated at spec-write time: `WebResourcesPublishTool.cs`, `QuerySqlTool.cs`, `MetadataUpdateChoiceTool.cs`, `MetadataUpdateColumnTool.cs`, `MetadataUpdateRelationshipTool.cs`, `MetadataUpdateTableTool.cs`, `PluginTracesDeleteTool.cs`, `MetadataCreateChoiceTool.cs`, `MetadataCreateKeyTool.cs`, `MetadataCreateRelationshipTool.cs`, `MetadataCreateTableTool.cs`, `EnvironmentVariablesSetTool.cs`, `MetadataAddColumnTool.cs`, `MetadataAddOptionValueTool.cs`) each retain their existing `if (Context.IsReadOnly) { ... }` guard (or equivalent throw/return shape) before any Dataverse mutation call. Service-layer guard fires regardless of whether MCP was launched with `--read-only` — these are two independent gates.
 
 ### Primary Flows
@@ -215,7 +208,7 @@ Descriptors are informational — they populate `PpdsException.UserMessage` and 
 **Stale sentinel cleanup (lazy self-heal; no proactive sweep):**
 
 1. A sentinel is orphaned (crashed session, closed terminal, forgotten cleanup).
-2. No proactive sweep exists — the session-start hook that deleted >24h sentinels at session start was extracted with the personal automation harness (#1315). The `shakedown-safety.py` Bash gate deletes a stale or malformed sentinel the next time it fires; failing that, the operator deletes the file by hand.
+2. No proactive sweep exists — the session-start hook that deleted >24h sentinels at session start was extracted with the personal automation harness (#1315). The operator deletes the file by hand.
 3. Guard, in its next call, treats any >24h sentinel as absent. Inactive either way.
 
 (Guard itself never deletes — noted here for completeness. Cleanup ownership is an open question tracked in #1337.)
@@ -224,8 +217,7 @@ Descriptors are informational — they populate `PpdsException.UserMessage` and 
 
 #### CLI Surface
 
-- No new CLI flags. The guard is transparent — a user running `ppds metadata entity create ...` under `PPDS_SHAKEDOWN=1` sees the usual CLI error pipeline render the `Safety.ShakedownActive` error with the user-facing message. When this exception reaches `ExceptionMapper.ToExitCode` it maps to `ExitCodes.Failure` (2). Check the actual error code and layer, since a shell refusal can also exit 2.
-- The Bash hook still fires first for `ppds` invocations — a user who hits the hook sees the hook's message, never reaches the C# process. A user who hits the guard sees the guard's message (different wording, same outcome).
+- No new CLI flags. The guard is transparent — a user running `ppds metadata entity create ...` under `PPDS_SHAKEDOWN=1` sees the usual CLI error pipeline render the `Safety.ShakedownActive` error with the user-facing message. When this exception reaches `ExceptionMapper.ToExitCode` it maps to `ExitCodes.Failure` (2). Check the actual error code, since other failures also exit 2.
 
 #### Extension Surface
 
@@ -241,8 +233,8 @@ Descriptors are informational — they populate `PpdsException.UserMessage` and 
 
 - Guard is synchronous. No async I/O. File stat and env var read are fast; async adds complexity for zero benefit.
 - Guard logic lives in exactly ONE place. No duplicate checks in surface layers. No helper on command handlers that pre-screens mutations. Constitution A2.
-- Guard does NOT enforce the env-allowlist concern. That is still the Bash hook's job (pre-process). Guard only enforces the write-block concern.
-- Guard does NOT read `.claude/settings.json`. Activation is fixed: env var name `PPDS_SHAKEDOWN` and sentinel path `.claude/state/shakedown-active.json`. The Bash hook's `safety.readonly_env_var` configurability is not ported; the defaults have shipped in every release and there is no known user who has customized them.
+- Guard does NOT check which environment is the target, and PPDS keeps no list of allowed environments. Guard only enforces the write block.
+- Guard does NOT read `.claude/settings.json`. Activation is fixed: env var name `PPDS_SHAKEDOWN` and sentinel path `.claude/state/shakedown-active.json`.
 - Guard throws, never returns an error code, and exposes no non-throwing accessor. Every consumer uses `EnsureCanMutate` at the method boundary. If a consumer ever needs a non-throwing check (none is expected), they wrap `EnsureCanMutate` in `try/catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Safety.ShakedownActive)` — discouraged, but available as an escape hatch without widening the interface.
 
 ### Validation Rules
@@ -315,25 +307,25 @@ Each service below: a parameterized test enumerates every mutation method listed
 | AC-37 | `RoleService` | 2 | `RoleServiceGuardTests.EveryMutationMethod_Blocks (2 rows: AssignRoleAsync, RemoveRoleAsync)` | ✅ |
 | AC-38 | `SqlQueryService` — DML branch fires guard in addition to `DmlSafetyGuard`. Guard call is placed inside `ExecuteAsync` (public entry point), after `PrepareExecutionAsync` returns, after the dry-run return, gated on the statement itself holding DML, whether or not the request carries safety options — i.e., it fires only when DML will actually execute (not on SELECT, not on dry-run). Non-DML path does NOT fire guard. | `SqlQueryServiceGuardTests.DmlBranch_Blocks_AndSelectBranch_DoesNot` (two test rows: one DML, one SELECT, one DML-dry-run — dry-run does NOT fire) | ✅ |
 
-### Defense in depth (preservation)
+### Preservation
 
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
-| AC-39 | Preserve the shell write block and its `BLOCKED [shakedown-safety/readonly]` diagnostic. Paths ending in `create, update, delete, remove, import, apply, register, unregister, publish, truncate, drop, reset, set` cannot be reads. Keep the `plugins deploy` dry-run condition and the permitted read paths. | [ShakedownSafetyHookPreservationTests](../tests/PPDS.Cli.Tests/Preservation/ShakedownSafetyHookPreservationTests.cs) reads the command table as text. See `CommandPathsEndingInAWriteVerb_AreNotClassedAsRead`, `PluginsDeploy_KeepsItsDryRunCondition`, `ReadOnlyPaths_StayRead` and `BlockTag_IsPresent`. | ✅ |
+| AC-39 | Retired 2026-12-22. It preserved the write block of the Claude Code shell hook, which was removed once every CLI write command called the guard (#2303). | `WriteCommandGuardCoverageTests` now covers the CLI commands the hook refused. | Retired |
 | AC-40 | Each of the 14 MCP tool files enumerated in Core Requirement #13 contains at least one source-level occurrence matching the regex `\bContext\.IsReadOnly\b` followed by either a `throw` or `return` within the next 5 lines. The test reads each enumerated file as text and asserts the pattern. Adding a new mutation tool that forgets the check fails this test only after that tool is added to the enumeration (intentional — the enumeration is the spec's authoritative list of pre-spec `--read-only`-gated tools; a follow-up spec would be needed to add new tools to the preservation set). | `McpReadOnlyPreservationTests.EnumeratedTools_StillCheckIsReadOnly (14 rows, [Theory])` | ✅ |
 
 Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌ no test yet · 🔲 not yet implemented
 
 ## Re-validation Plan
 
-These live qualification checks remain exit criteria for the findings. Unit tests alone cannot satisfy them. Retain these post-merge qualification scenarios as separate work. They deliberately target writes. Never use them as probes during a read-only shakedown. Require [live proof requirements](test-gates.md#live-proof), permission for any effect if a control fails, and an exclusive disposable target with owned fixtures. Check each layer in isolation with mocks first. A hook refusal does not prove the service refused. Never disable an active protection to reach a deeper layer.
+These live qualification checks remain exit criteria for the findings. Unit tests alone cannot satisfy them. Retain these post-merge qualification scenarios as separate work. They deliberately target writes. Never use them as probes during a read-only shakedown. Require [live proof requirements](test-gates.md#live-proof), permission for any effect if a control fails, and an exclusive disposable target with owned fixtures. Check each layer in isolation with mocks first. Never disable an active protection to reach a deeper layer.
 
 | RV-ID | Scenario | Expected outcome |
 |-------|----------|------------------|
 | RV-01 | With sentinel file fresh, run `ppds metadata entity create ...` | Blocks with `Safety.ShakedownActive`. Finding #6 closed. |
 | RV-03 | With sentinel file fresh, open the Extension Plugin Traces panel, select a trace, trigger delete | Blocks with `Safety.ShakedownActive` in the Extension error toast. Finding #37 closed. |
 | RV-04 | With sentinel file fresh, open the Extension Web Resources panel, select a resource, trigger publish | Blocks with `Safety.ShakedownActive`. Second Finding #37 surface closed. |
-| RV-05 | With sentinel file fresh, run `ppds plugins register assembly ...` | Blocks at the Bash hook layer (hook's pre-spec coverage not regressed). |
+| RV-05 | Retired. It checked the shell hook, which was removed. | n/a |
 | RV-06 | In a separate approved disposable fixture with neither activation source present, repeat a covered mutation | Succeeds (or fails for unrelated reasons). Confirms the guard does not block when both activation sources are absent. |
 
 ### Edge Cases
@@ -555,7 +547,7 @@ public sealed class PluginTraceService : IPluginTraceService
 
 ### Why a service-layer guard instead of per-surface checks?
 
-**Context:** The existing Bash PreToolUse hook runs at the process boundary. The v1.0.0 shakedown proved this layer is wrong: TUI and daemon bypass new-shell spawning entirely, and the hook's CLI argv parsing has real pattern gaps (finding #6).
+**Context:** When this was decided, a Claude Code PreToolUse hook (since removed) ran at the process boundary. The v1.0.0 shakedown proved this layer is wrong: TUI and daemon bypass new-shell spawning entirely, and the hook's CLI argv parsing has real pattern gaps (finding #6).
 
 **Decision:** Put the guard in the Application Services layer — the single code path every surface traverses (constitution A2).
 
@@ -584,11 +576,11 @@ public sealed class PluginTraceService : IPluginTraceService
 - Negative: Breaking change to `PPDS.Dataverse` NuGet package surface. Any external consumer relying on any of the 12 relocated interfaces or their implementations will see compile errors on upgrade (the types and their namespaces move to the `PPDS.Cli` assembly, which is published as a separate CLI tool package, not a library). `RegisterDataverseServices` itself also becomes a smaller extension method — consumers calling it will still get pool + metadata query + bulk primitives, but none of the 12 domain services. Mitigated by a prominent CHANGELOG entry in `PPDS.Dataverse` under `## Unreleased` listing all 12 moved types. External-consumer impact is assumed low (`PPDS.Dataverse` is primarily a PPDS internal library; no published documentation advertises these services as a consumer API); if this assumption turns out wrong, a follow-up can re-export shims from `PPDS.Dataverse`.
 - Negative: Bigger PR. Managed via phased plan — relocation is one phase, guard wiring is the next, and each is independently verifiable.
 
-### Why CWD + CLAUDE_PROJECT_DIR (mirror of hook) instead of walk-up or env-var-pointed?
+### Why CWD + CLAUDE_PROJECT_DIR instead of walk-up or env-var-pointed?
 
 **Context:** Application Services need a sentinel path that works from CLI one-shots, long-lived TUI, long-lived daemon, and MCP server processes — all with potentially different CWDs.
 
-**Decision:** Use `CLAUDE_PROJECT_DIR` when it names an existing directory and otherwise `Directory.GetCurrentDirectory()`. C# checks that the configured directory exists. Confirm both readers resolve the same directory.
+**Decision:** Use `CLAUDE_PROJECT_DIR` when it names an existing directory and otherwise `Directory.GetCurrentDirectory()`. The guard checks that the configured directory exists.
 
 **Alternatives considered:**
 - **Walk up from CWD looking for `.claude/`**, like git's `.git/` discovery. Rejected: adds I/O on every guard call (even with TTL cache), and `CLAUDE_PROJECT_DIR` already handles nested-CWD cases during Claude Code sessions. Manual CLI use from the repo root (the 99% case) is covered by CWD.
@@ -596,7 +588,7 @@ public sealed class PluginTraceService : IPluginTraceService
 - **Well-known per-user path** (`%LOCALAPPDATA%/PPDS/shakedown-active.json`). Rejected: shakedown is per-repo, not per-user. A user running two shakedowns in two clones would share state. Wrong model.
 
 **Consequences:**
-- Positive: Hook and guard are a pair. They always agree on where the sentinel lives. A bug in one is a bug in both and gets fixed once.
+- Positive: One reader, one rule for where the sentinel lives.
 - Negative: An end-user of PPDS installed as a global dotnet tool, running outside any PPDS repo, has neither `CLAUDE_PROJECT_DIR` nor a `.claude/state/` in CWD → guard correctly no-ops. This is the intended behavior; end users are unaffected by the shakedown primitive.
 
 ### Why an explicit `EnsureCanMutate` call instead of attribute + interceptor?
@@ -621,12 +613,12 @@ public sealed class PluginTraceService : IPluginTraceService
 
 **Rationale:**
 - Realistic shakedown durations run from ~30 minutes (quick single-surface kick) to ~4 hours (full multi-surface product validation across Extension/TUI/MCP/CLI with parity audit). 24h is 6× the upper bound — comfortable margin for a genuinely long session that spans a coffee break, a debugging detour, or a lunch — while still self-healing within one working day.
-- The threshold was originally paired with a session-start hook's active cleanup (a fresh Claude Code session deleted any >24h sentinel); that hook was extracted with the personal automation harness (#1315); the `shakedown-safety.py` Bash gate still deletes >24h sentinels when it fires, and the guard's own 24h check self-heals every other process (including a long-lived daemon launched on Monday and still running Tuesday).
+- The threshold was originally paired with a session-start hook's active cleanup (a fresh Claude Code session deleted any >24h sentinel); that hook was extracted with the personal automation harness (#1315); the guard's own 24h check self-heals every process (including a long-lived daemon launched on Monday and still running Tuesday).
 - Shorter thresholds (1h, 4h, 8h) would false-positive on normal long shakedowns. Longer thresholds (7d, 30d) would leave a write-block hole open across a long weekend.
 
 **Alternatives considered:**
 - **No expiry** — forgotten sentinel is a permanent lock. Rejected: an interrupted process can miss cleanup and block the next session permanently.
-- **Configurable via `.claude/settings.json`** — parallel to the hook's `safety.readonly_env_var`. Rejected for v1: adds a knob, no known operator demand. Can be added later if a shakedown duration ever exceeds 24h.
+- **Configurable via `.claude/settings.json`**. Rejected for v1: adds a knob, no known operator demand. Can be added later if a shakedown duration ever exceeds 24h.
 - **mtime-based instead of `started_at`-based** — simpler (no JSON parse needed for the expiry check). Rejected: sentinel mtime updates when anything rewrites the file (even a no-op save), breaking the "fresh" semantics. `started_at` is monotonic.
 
 **Consequences:**
@@ -652,20 +644,21 @@ public sealed class PluginTraceService : IPluginTraceService
 - Positive: Guard behavior matches operator expectations — a corrupt/irrelevant file doesn't brick the CLI.
 - Negative: In a pathological race (sentinel is being rewritten at the exact moment of a mutation), the window of "appears absent" is whatever it takes for the writer to finish — ~10ms. Operators are not actively mutating in that 10ms window during a shakedown.
 
-### Why keep the Bash hook (defense in depth)?
+### Why the shell hook was removed
 
-**Context:** The guard catches every mutation at the service layer. Arguably the hook is now redundant.
+**Context:** A Claude Code PreToolUse hook used to refuse `ppds` write commands by reading the text of shell commands. This spec first kept it as a second layer. By December 2026 it had grown to about 4,400 lines with its command reader, ran before every shell command of everyone who opened the repository in Claude Code, and refused every command on a machine without a `python` command.
 
-**Decision:** Keep the Bash hook, with its write-block (mutation-verb list and block logic) unchanged. Its env allowlist gating is opt-in: off when no allowlist is configured, on once one names an env, and a misconfigured allowlist blocks (see core requirement 12 and the 2026-11-18 changelog row).
+**Decision:** Remove the hook, its launcher and its tests (2026-12-22). The guard is the only check.
 
 **Rationale:**
-- The hook catches misuse BEFORE the C# process starts. Faster feedback, lower resource cost. A user pasting a destructive command gets an instant reject, not a reject after authentication + pool warmup.
-- The hook enforces a second concern the guard does not: env allowlist gating. That's orthogonal to the write-block and must stay somewhere.
-- Defense in depth is cheap here. The hook file is ~550 lines and works; removing it to save nothing is anti-value.
+- Every CLI command that writes to Dataverse calls the guard (#2303), and `WriteCommandGuardCoverageTests` fails when a new one does not. The hook no longer refused a write that PPDS allowed.
+- A hook that reads text cannot see writes inside scripts, the daemon or the extension. The guard sees all of them.
+- The hook's environment list was off unless someone set it, and the checked-in list was empty.
+- Shared Claude Code settings apply to every contributor. A guard for maintainer shakedowns does not belong there.
 
 **Consequences:**
-- Positive: Two layers of protection. A bug in one still leaves the other. Finding #6 (CLI pattern gap) remains a hook-layer bug worth fixing eventually, but it no longer leaves a real hole because the guard covers the same mutations deeper.
-- Negative: Two code paths to reason about. The guard spec notes this explicitly so readers aren't confused.
+- Positive: One code path to reason about, and no project script runs before a contributor's commands.
+- Negative: Three protections went with it, all of them only during a shakedown: a build without #2303 is not stopped from writing, a command can set `PPDS_SHAKEDOWN=0` for itself, and the sentinel is seen only from the project root. A sign-in that can only read covers all three; see [docs/SAFE-SHAKEDOWN.md](../docs/SAFE-SHAKEDOWN.md#what-the-check-does-not-cover).
 
 ---
 
@@ -691,11 +684,11 @@ public sealed class PluginTraceService : IPluginTraceService
 | 2026-11-19 | Bash hook additionally recognises the CLI and MCP server started through the .NET host (`dotnet run` / `dotnet watch run` with `--project` or `-p` naming `PPDS.Cli` / `PPDS.Mcp` or after `cd` into it, `dotnet [exec] .../ppds.dll` / `ppds-mcp-server.dll`, `dotnet ppds`, `dotnet tool run ppds`), normalised to `ppds` / `ppds-mcp-server` so both gates apply. Purely additive: every existing match is kept. Matching stays broad and best-effort; the guard remains the boundary. Mutation-verb list, write-block logic, allowlist rules and the guard are unchanged (AC-39 still holds). |
 | 2026-12-21 | Guard the Dataverse writes that only the shell hook refused: data load, update, delete, truncate, import and copy, raw API writes, form edits, flow activation, model-driven app edits and publishing tables. Guard connection reference binding, which neither refused, and SQL writes whose request carries no safety options, such as a replay from the query history. Add a test that lists every CLI command. |
 | 2026-12-14 | Document operator-owned activation, cleanup and separate authorization for mutation qualification. Refresh AC-39 references and distinguish CLI failure mapping from shell refusals. |
+| 2026-12-22 | The Claude Code shell hook (`.claude/hooks/shakedown-safety.py`), its launcher and its tests were removed: the guard is the only check. AC-39 and RV-05 are retired, Core Requirement 12 says so, and the limits that remain are listed in docs/SAFE-SHAKEDOWN.md. |
 
 ---
 
 ## Roadmap
 
 - **Roslyn analyzer for mutation-method guard calls.** Deferred from this spec. Would flag any service method named `Create*/Update*/Delete*/etc.` that lacks a `_guard.EnsureCanMutate(...)` call as a compile error. Non-trivial to implement correctly; filed as a hardening follow-up.
-- **Unify hook's `safety.readonly_env_var` configurability into the guard.** Today the guard hardcodes `PPDS_SHAKEDOWN`. The hook allows customization via `.claude/settings.json`. If any operator actually uses the setting (we don't know of one), extend the guard to read the same setting.
 - **Audit-log hook.** With the guard as a natural insertion layer, a future spec can add per-mutation audit logging at the same chokepoint without touching service internals.
