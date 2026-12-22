@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Progress;
@@ -424,6 +425,8 @@ public static class UpdateCommand
                 }
                 return ExitCodes.Success;
             }
+
+            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.update");
 
             // Confirmation prompt (unless --force)
             if (!force)

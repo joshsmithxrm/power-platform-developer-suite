@@ -8,6 +8,8 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Data;
 using PPDS.Cli.Tests.Services.Data;
+using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Client;
@@ -51,6 +53,7 @@ public sealed class DataFilterRecheckCommandTests
             .AddSingleton<IDataQueryService>(new DataQueryService(
                 _fake.CreatePool(), FilterTestColumns.Provider(), NullLogger<DataQueryService>.Instance))
             .AddSingleton(bulk.Object)
+            .AddSingleton<IShakedownGuard>(new InactiveFakeShakedownGuard())
             .BuildServiceProvider());
     }
 

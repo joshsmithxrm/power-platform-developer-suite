@@ -4,20 +4,24 @@ using Microsoft.Extensions.Logging;
 using PPDS.Auth.Credentials;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
+using PPDS.Cli.Infrastructure.Safety;
 
 namespace PPDS.Cli.Services.WebApi;
 
 public sealed class RawWebApiService : IRawWebApiService, IDisposable
 {
+    private readonly IShakedownGuard _shakedown;
     private readonly IPowerPlatformTokenProvider _tokenProvider;
     private readonly HttpClient _httpClient;
     private readonly ILogger<RawWebApiService> _logger;
 
     public RawWebApiService(
+        IShakedownGuard shakedown,
         IPowerPlatformTokenProvider tokenProvider,
         HttpClient httpClient,
         ILogger<RawWebApiService> logger)
     {
+        _shakedown = shakedown ?? throw new ArgumentNullException(nameof(shakedown));
         _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -28,6 +32,9 @@ public sealed class RawWebApiService : IRawWebApiService, IDisposable
         IProgressReporter? progress = null,
         CancellationToken cancellationToken = default)
     {
+        if (WebApiWriteGuard.IsMutating(request.Method))
+            _shakedown.EnsureCanMutate("api.request");
+
         if (WebApiWriteGuard.IsBlocked(request.Method, request.ProtectionLevel, request.IsConfirmed))
         {
             throw new PpdsException(

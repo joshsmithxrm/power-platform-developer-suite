@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Progress;
@@ -294,6 +295,10 @@ public static class LoadCommand
                 DryRun = dryRun,
                 Force = force
             };
+
+            // A dry run writes nothing, so a shakedown allows it.
+            if (!dryRun)
+                serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.load");
 
             // Execute load
             var bulkExecutor = serviceProvider.GetRequiredService<IBulkOperationExecutor>();

@@ -105,7 +105,9 @@ successful reads and safe errors, navigation, sorting, filtering, counts
 and parity. Check registrations, reachability, logging, pool use and
 shared Application Services against [the constitution](../specs/CONSTITUTION.md).
 The hook sees command text, not every nested program or daemon action.
-Only guarded service paths enforce the C# block. See the
+The C# block covers every CLI command that writes to Dataverse. It does
+not cover commands that change only this computer, and it does not check
+which environment is the target. See the
 [guard spec](../specs/shakedown-guard.md) and review gaps #1895–#1900
 before relying on any path.
 

@@ -8,6 +8,8 @@ using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
@@ -160,6 +162,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         Task<ServiceProvider> Provider(string? profile, string? environment, CancellationToken ct) =>
             Task.FromResult(new ServiceCollection()
                 .AddSingleton(fake.Pool.Object)
+                .AddSingleton<IShakedownGuard>(new InactiveFakeShakedownGuard())
                 .AddSingleton<IBulkOperationExecutor>(fake.CreateExecutor(maxParallelBatches: parallelism))
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
                 .BuildServiceProvider());

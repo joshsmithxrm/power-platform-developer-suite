@@ -13,8 +13,10 @@ using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.ModelDrivenApps;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
 using PPDS.Dataverse.Pooling;
@@ -320,6 +322,8 @@ public class ModelDrivenAppServiceTests
         /// <summary>All organization requests passed to ExecuteAsync (for Add/RemoveAppComponents assertions).</summary>
         public List<OrganizationRequest> ExecutedRequests { get; } = new();
 
+        public IShakedownGuard Shakedown { get; set; } = new InactiveFakeShakedownGuard();
+
         public ModelDrivenAppService Build()
         {
             // Resolve the env type lazily so a test can set EnvType before Build() (or anytime before the call).
@@ -333,6 +337,7 @@ public class ModelDrivenAppServiceTests
             };
 
             return new ModelDrivenAppService(
+                Shakedown,
                 Pool.Object,
                 Metadata.Object,
                 new SitemapXmlValidator(new SitemapSchemaResources()),
@@ -1232,6 +1237,7 @@ public class ModelDrivenAppServiceTests
     public void Constructor_ThrowsOnNullPool()
     {
         var act = () => new ModelDrivenAppService(
+            new InactiveFakeShakedownGuard(),
             null!,
             new Mock<ICachedMetadataProvider>().Object,
             new SitemapXmlValidator(new SitemapSchemaResources()),
@@ -1247,6 +1253,7 @@ public class ModelDrivenAppServiceTests
     public void Constructor_ThrowsOnNullMetadata()
     {
         var act = () => new ModelDrivenAppService(
+            new InactiveFakeShakedownGuard(),
             new Mock<IDataverseConnectionPool>().Object,
             null!,
             new SitemapXmlValidator(new SitemapSchemaResources()),
@@ -1262,6 +1269,7 @@ public class ModelDrivenAppServiceTests
     public void Constructor_ThrowsOnNullEnvConfig()
     {
         var act = () => new ModelDrivenAppService(
+            new InactiveFakeShakedownGuard(),
             new Mock<IDataverseConnectionPool>().Object,
             new Mock<ICachedMetadataProvider>().Object,
             new SitemapXmlValidator(new SitemapSchemaResources()),
@@ -1755,6 +1763,24 @@ public class ModelDrivenAppServiceTests
 
         var ex = await act.Should().ThrowAsync<PpdsException>();
         ex.Which.ErrorCode.Should().Be(ModelDrivenAppErrorCodes.WriteBlockedOnProduction);
+        h.WrittenSitemapXml.Should().BeNull();
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task AddTable_DuringAShakedown_IsRefusedEvenWithConfirm()
+    {
+        var h = new Harness { Shakedown = new ActiveFakeShakedownGuard() };
+        h.Setup(SitemapWithAccount, DefaultEntities);
+
+        var act = async () => await h.Build().AddTableAsync(
+            AppName,
+            new[] { "contact" },
+            new AddTableOptions(Group: null, Area: null, Title: null, Solution: null, Publish: false, Confirm: true),
+            progress: null,
+            CancellationToken.None);
+
+        (await act.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(ErrorCodes.Safety.ShakedownActive);
         h.WrittenSitemapXml.Should().BeNull();
     }
 

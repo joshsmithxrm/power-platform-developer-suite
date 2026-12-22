@@ -7,6 +7,7 @@ using PPDS.Cli.Commands.Forms;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Tests.Services.Forms;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
@@ -201,7 +202,7 @@ public sealed class FormBindingRepairCommandTests
             var config = new Mock<IEnvironmentConfigService>();
             config.Setup(x => x.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EnvironmentConfig { Url = Target, Type = EnvironmentType.Production });
-            return new EnvironmentConfirmationService(new EnvironmentConfirmationContext("session", "identity", Target),
+            return new EnvironmentConfirmationService(new InactiveFakeShakedownGuard(), new EnvironmentConfirmationContext("session", "identity", Target),
                 config.Object, new EnvironmentAcknowledgementStore());
         }
 

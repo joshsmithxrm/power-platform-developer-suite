@@ -1,5 +1,6 @@
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 
 namespace PPDS.Cli.Services.Environment;
 
@@ -31,16 +32,19 @@ public sealed class EnvironmentAcknowledgementStore
 /// <summary>Enforces the effective write protection for a captured operation target.</summary>
 public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationService
 {
+    private readonly IShakedownGuard _shakedown;
     private readonly IEnvironmentConfigService _configuration;
     private readonly EnvironmentAcknowledgementStore _acknowledgements;
 
     public IEnvironmentConfirmationContext Context { get; }
 
     public EnvironmentConfirmationService(
+        IShakedownGuard shakedown,
         IEnvironmentConfirmationContext context,
         IEnvironmentConfigService configuration,
         EnvironmentAcknowledgementStore acknowledgements)
     {
+        _shakedown = shakedown ?? throw new ArgumentNullException(nameof(shakedown));
         Context = context ?? throw new ArgumentNullException(nameof(context));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _acknowledgements = acknowledgements ?? throw new ArgumentNullException(nameof(acknowledgements));
@@ -52,6 +56,8 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // Every caller is about to write, so a shakedown refuses here even when the environment is confirmed.
+        _shakedown.EnsureCanMutate(operation);
         if (Context.IsReadOnly)
             throw new PpdsException(EnvironmentConfirmationErrorCodes.ReadOnly,
                 $"'{operation}' is disabled because this session is read-only.");

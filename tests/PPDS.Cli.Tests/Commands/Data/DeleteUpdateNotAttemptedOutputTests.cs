@@ -7,6 +7,8 @@ using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Data;
+using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Metadata;
@@ -278,6 +280,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             .ReturnsAsync(new EntityMetadataDto { LogicalName = "account", SchemaName = "Account", DisplayName = "Account", PrimaryIdAttribute = "accountid" });
         return Task.FromResult(new ServiceCollection()
             .AddSingleton(_query.Object)
+            .AddSingleton<IShakedownGuard>(new InactiveFakeShakedownGuard())
             .AddSingleton<IBulkOperationExecutor>(_fake.CreateExecutor())
             .AddSingleton<IRecordIdFileService>(new RecordIdFileService(metadata.Object, NullLogger<RecordIdFileService>.Instance))
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
