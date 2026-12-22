@@ -223,6 +223,7 @@ namespace PPDS.Migration.Import
             var observers = new ObserverFailureTracker();
             var relationshipOutcomes = new RelationshipTally();
             var deferredOutcomes = new DeferredTally();
+            var stateChangeOutcomes = new StateChangeTally();
 
             // Create shared import context for phase processors
             var context = new ImportContext(data, plan, options, idMappings, targetFieldMetadata, progress)
@@ -232,7 +233,8 @@ namespace PPDS.Migration.Import
                 WrittenRecords = new WrittenRecordSet(),
                 ObserverFailures = observers,
                 RelationshipOutcomes = relationshipOutcomes,
-                DeferredOutcomes = deferredOutcomes
+                DeferredOutcomes = deferredOutcomes,
+                StateChanges = stateChangeOutcomes
             };
 
             context.Lookups = new LookupSchedule(context,
@@ -265,6 +267,7 @@ namespace PPDS.Migration.Import
             var fileErrors = new List<MigrationError>();
             var fileWarningAdded = false;
             var fileErrorsRecorded = false;
+            var stateChangesReturned = false;
             var step = LaterStep.None;
 
             // One warning per import, without file names, ids or messages. It is recorded when the
@@ -314,6 +317,13 @@ namespace PPDS.Migration.Import
                 RecordFileErrors();
                 if (stoppedByRejection && step == LaterStep.Files)
                     rejections = Array.Empty<MigrationError>();
+
+                // State changes refused before the phase stopped keep their errors. Once it returned, they are in errors.
+                if (step == LaterStep.StateChanges && !stateChangesReturned)
+                {
+                    foreach (var error in stateChangeOutcomes.Errors)
+                        errors.Add(error);
+                }
 
                 // Associations settled before a report write failure, an observer failure or a
                 // cancellation stopped the relationship phase keep their counts, in the phase's units.
@@ -440,6 +450,7 @@ namespace PPDS.Migration.Import
                     stateTransitionResult = PhaseResult.Skipped();
                 }
 
+                stateChangesReturned = true;
                 ReportPhaseErrors(stateTransitionResult);
 
                 // Run post-import handlers after state transitions
@@ -1098,9 +1109,9 @@ namespace PPDS.Migration.Import
             if (stoppedAt <= LaterStep.Files)
                 Add(stoppedAt == LaterStep.Files ? notSent : data.FileData.Sum(table =>
                     table.Value.Count(file => context.TryGetWrittenId(table.Key, file.RecordId, out _))), "file upload(s)");
-            if (stoppedAt < LaterStep.StateChanges)
+            if (stoppedAt <= LaterStep.StateChanges)
                 Add(context.StateTransitions.GetEntityNames().Sum(table => context.StateTransitions.GetTransitions(table)
-                    .Count(change => context.TryGetWrittenId(table, change.RecordId, out _))), "state or status change(s)");
+                    .Count(change => context.TryGetWrittenId(table, change.RecordId, out _))) - (context.StateChanges?.Attempted ?? 0), "state or status change(s)");
             if (stoppedAt < LaterStep.PostImportHandlers)
                 Add(data.Schema.Entities.Where(table => handlers.Any(handler => handler.CanHandle(table.LogicalName)))
                     .Sum(table => context.IdMappings.GetMappingsForEntity(table.LogicalName)?.Keys

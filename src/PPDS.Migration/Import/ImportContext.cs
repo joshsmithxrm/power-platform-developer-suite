@@ -134,6 +134,10 @@ namespace PPDS.Migration.Import
         // outside the importer.
         internal DeferredTally? DeferredOutcomes { get; set; }
 
+        // Set by TieredImporter, one per import. The state phase records each change here, so an interrupted import
+        // still reports the refused ones. Null outside the importer.
+        internal StateChangeTally? StateChanges { get; set; }
+
         // Set by the file and relationship phases when a rejection stops them. Matched by reference.
         internal RejectionStop? RejectionStop { get; set; }
 

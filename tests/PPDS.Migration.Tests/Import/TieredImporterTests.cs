@@ -1239,7 +1239,7 @@ public class TieredImporterTests
     {
         var import = CreateLaterPhaseImport(precedingRow: false, rejectFile);
         if (duplicate)
-            FailAssociations(import.Client, _ => true, new InvalidOperationException("Cannot insert duplicate key"));
+            FailAssociations(import.Client, _ => true, LinkFaults.Exists());
         using var root = new TemporaryReportDirectory();
         using var output = BreakableReport(root.Path);
         var logged = new List<MigrationError>();
@@ -3417,7 +3417,7 @@ public class TieredImporterTests
                     _caller.Cancel();
             }
             if (_duplicate)
-                throw new InvalidOperationException("Cannot insert duplicate key");
+                throw LinkFaults.Exists();
             return null!;
         }
 

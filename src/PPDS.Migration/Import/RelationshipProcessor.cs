@@ -585,32 +585,12 @@ namespace PPDS.Migration.Import
         /// <remarks>
         /// Dataverse throws "Cannot insert duplicate key" (error code 0x80040237) when attempting
         /// to create an association that already exists. This is treated as idempotent success
-        /// since the desired state (association exists) is achieved.
+        /// since the desired state (association exists) is achieved. Only the code decides: a plug-in can refuse a
+        /// link with a message that contains the same words.
         /// </remarks>
-        private static bool IsDuplicateAssociationError(Exception ex)
-        {
-            // Error code 0x80040237 = -2147220937 (Cannot insert duplicate key)
-            const int DuplicateKeyErrorCode = unchecked((int)0x80040237);
-
-            // Check for FaultException with OrganizationServiceFault
-            if (ex is System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> faultEx
-                && faultEx.Detail?.ErrorCode == DuplicateKeyErrorCode)
-            {
-                return true;
-            }
-
-            // Fallback: check message for common duplicate key patterns
-            var message = ex.Message;
-            if (message != null &&
-                (message.Contains("Cannot insert duplicate key", StringComparison.OrdinalIgnoreCase) ||
-                 message.Contains("duplicate key", StringComparison.OrdinalIgnoreCase) ||
-                 message.Contains("0x80040237", StringComparison.OrdinalIgnoreCase)))
-            {
-                return true;
-            }
-
-            return false;
-        }
+        private static bool IsDuplicateAssociationError(Exception ex) =>
+            ex is System.ServiceModel.FaultException<OrganizationServiceFault> fault
+            && fault.Detail?.ErrorCode == ImportErrorClassifier.DuplicateKeyCode;
 
         /// <summary>
         /// Determines if a progress report should be sent based on throttling rules.

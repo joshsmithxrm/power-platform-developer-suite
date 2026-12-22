@@ -83,7 +83,7 @@ public class RelationshipProcessorTests
         SetupLinks(request =>
         {
             var targets = request.RelatedEntities.Select(r => r.Id).ToList();
-            if (targets.Any(made.Contains)) throw new InvalidOperationException("Cannot insert duplicate key");
+            if (targets.Any(made.Contains)) throw LinkFaults.Exists();
             made.UnionWith(targets);
         });
 
@@ -100,8 +100,8 @@ public class RelationshipProcessorTests
     {
         var (source, existing, refused) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var context = LinkContext(source, true, null, existing, refused);
-        SetupLinks(request => throw new InvalidOperationException(
-            request.RelatedEntities.Any(r => r.Id == existing) ? "Cannot insert duplicate key" : "Refused by a rule"));
+        SetupLinks(request => throw (request.RelatedEntities.Any(r => r.Id == existing)
+            ? LinkFaults.Exists() : new InvalidOperationException("Refused by a rule")));
 
         var result = await _sut.ProcessAsync(context, CancellationToken.None);
 
@@ -111,6 +111,25 @@ public class RelationshipProcessorTests
         var error = result.Errors.Should().ContainSingle().Subject;
         error.RecordId.Should().Be(source);
         error.Message.Should().Contain(refused.ToString()).And.Contain("Refused by a rule").And.NotContain(existing.ToString());
+    }
+
+    [Theory]
+    [InlineData(1, "The plug-in found a duplicate key in its own table.")]
+    [InlineData(2, "The plug-in found a duplicate key in its own table.")]
+    [InlineData(1, "Cannot insert duplicate key.")]
+    [InlineData(1, "Refused after 0x80040237")]
+    public async Task ProcessAsync_PlugInRefusalThatMentionsADuplicateKey_IsAFailure(int links, string text)
+    {
+        // 0x80040265: a plug-in refused the request. Only the code says whether the link exists.
+        var context = LinkContext(Guid.NewGuid(), true, null, Enumerable.Range(0, links).Select(_ => Guid.NewGuid()).ToArray());
+        SetupLinks(_ => throw LinkFaults.Fault(unchecked((int)0x80040265), text));
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.SuccessCount.Should().Be(0);
+        result.FailureCount.Should().Be(1);
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain(text);
     }
 
     [Theory]
@@ -428,9 +447,8 @@ public class RelationshipProcessorTests
             },
             idMappings: idMappings);
 
-        // Simulate "Cannot insert duplicate key" error
         _client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is AssociateRequest)))
-            .ThrowsAsync(new Exception("Cannot insert duplicate key"));
+            .ThrowsAsync(LinkFaults.Exists());
 
         // Act
         var result = await _sut.ProcessAsync(context, CancellationToken.None);

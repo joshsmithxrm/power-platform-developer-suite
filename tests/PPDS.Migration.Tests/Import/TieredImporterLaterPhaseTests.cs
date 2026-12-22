@@ -69,6 +69,9 @@ public class TieredImporterLaterPhaseTests
     /// <summary>Requests of these names are refused by the target.</summary>
     private readonly HashSet<string> _rejectedRequests = new();
 
+    /// <summary>Runs before each state change is answered, with its number.</summary>
+    private Action<int>? _onStateChange;
+
     private const string RejectionReason = "Refused by a rule. Password=do-not-print;";
 
     public TieredImporterLaterPhaseTests()
@@ -169,6 +172,8 @@ public class TieredImporterLaterPhaseTests
         }
 
         _writes.Enqueue((request.RequestName, IdsIn(request).ToArray()));
+        if (request.RequestName == "SetState")
+            _onStateChange?.Invoke(_writes.Count(w => w.What == "SetState"));
         if (_rejectedRequests.Contains(request.RequestName))
         {
             throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
@@ -854,6 +859,80 @@ public class TieredImporterLaterPhaseTests
             .And.EndWith("To finish, import all of the data again in Upsert mode.");
         messages.Should().Contain("Warning: " + warning);
         receipt.Success.Should().BeFalse();
+    }
+
+    public enum StateStop { Cancelled, TimedOut, ReporterFailed }
+
+    [Theory]
+    [InlineData(StateStop.Cancelled, 2)]
+    [InlineData(StateStop.TimedOut, 2)]
+    [InlineData(StateStop.ReporterFailed, 50)]
+    public async Task StoppedDuringTheStateChanges_KeepsTheRefusedOnes(StateStop how, int stopAt)
+    {
+        // The first state change is refused. The import then stops at a later one, before the step returns.
+        var accounts = Enumerable.Range(0, 60).Select(i => new Entity("account", Guid.NewGuid())
+        {
+            ["name"] = $"A{i}", ["statecode"] = new OptionSetValue(1), ["statuscode"] = new OptionSetValue(2)
+        }).ToList();
+        using var stop = new CancellationTokenSource();
+        _onStateChange = number =>
+        {
+            if (number == 1)
+                throw LinkFaults.Fault(-2147220891, RejectionReason);
+            if (number == stopAt && how == StateStop.Cancelled)
+                stop.Cancel();
+            if (number == stopAt && how != StateStop.ReporterFailed)
+                throw new TaskCanceledException("No answer");
+        };
+        ImportResult? receipt = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.ProcessingStateTransitions && e.Current == 50)))
+            .Throws(new InvalidOperationException("reporter failed"));
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(r => receipt = r);
+
+        try
+        {
+            receipt = await CreateImporter().ImportAsync(AccountData(accounts), Plan(tables: "account"),
+                new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true }, progress.Object, stop.Token);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException)
+        {
+        }
+
+        _writes.Count(w => w.What == "SetState").Should().Be(stopAt);
+        receipt!.Success.Should().BeFalse();
+        receipt.RecordsImported.Should().Be(60);
+        receipt.RecordsIncomplete.Should().Be(1);
+        var error = receipt.Errors.Should().ContainSingle(e => e.RecordId != null).Subject;
+        error.RecordId.Should().Be(_writes.First(w => w.What == "SetState").Ids.Single(), "the first change was refused");
+        error.EntityLogicalName.Should().Be("account");
+        error.Phase.Should().Be(MigrationPhase.ProcessingStateTransitions);
+        error.Message.Should().Contain("Refused by a rule").And.NotContain("do-not-print");
+        receipt.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped)
+            .Which.Message.Should().Contain($"Not attempted: {60 - stopAt} state or status change(s).");
+    }
+
+    [Fact]
+    public async Task ErrorCallbackFailsOnARefusedStateChange_ListsItOnce()
+    {
+        var account = Guid.NewGuid();
+        _rejectedRequests.Add("SetState");
+        ImportResult? receipt = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(r => receipt = r);
+
+        try
+        {
+            receipt = await CreateImporter().ImportAsync(AccountData(new[] { InactiveAccount(account, account) }), Plan(tables: "account"),
+                new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true, ErrorCallback = _ => throw new InvalidOperationException("callback failed") },
+                progress.Object);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
+        receipt!.Errors.Should().ContainSingle(e => e.RecordId == account);
+        receipt.RecordsIncomplete.Should().Be(1);
     }
 
     [Fact]

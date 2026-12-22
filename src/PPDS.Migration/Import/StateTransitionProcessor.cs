@@ -54,7 +54,7 @@ namespace PPDS.Migration.Import
             var stopwatch = Stopwatch.StartNew();
             var successCount = 0;
             var failureCount = 0;
-            var errors = new List<MigrationError>();
+            var outcomes = context.StateChanges ?? new StateChangeTally();
             var entityNames = transitions.GetEntityNames().ToList();
             var totalTransitions = transitions.Count;
             var processed = 0;
@@ -76,6 +76,13 @@ namespace PPDS.Migration.Import
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     processed++;
+                    var attempted = false;
+                    void Attempt()
+                    {
+                        if (!attempted)
+                            outcomes.AddAttempted();
+                        attempted = true;
+                    }
 
                     try
                     {
@@ -94,10 +101,13 @@ namespace PPDS.Migration.Import
                         if (await IsAlreadyInTargetStateAsync(client, entityName, targetId, transition, cancellationToken).ConfigureAwait(false))
                         {
                             _logger?.LogDebug("Skipping already-in-target-state {Entity}/{Id}", entityName, targetId);
+                            Attempt();
                             successCount++; // Count as success - already in desired state
                             continue;
                         }
 
+                        cancellationToken.ThrowIfCancellationRequested();
+                        Attempt();
                         if (transition.SdkMessage == null)
                         {
                             // Default path: SetStateRequest (AC-06)
@@ -127,9 +137,10 @@ namespace PPDS.Migration.Import
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
+                        Attempt();
                         failureCount++;
                         _logger?.LogWarning(ex, "State transition failed for {Entity}/{Id}", entityName, transition.RecordId);
-                        errors.Add(new MigrationError
+                        outcomes.AddFailed(new MigrationError
                         {
                             Phase = MigrationPhase.ProcessingStateTransitions,
                             EntityLogicalName = entityName,
@@ -162,7 +173,7 @@ namespace PPDS.Migration.Import
                 SuccessCount = successCount,
                 FailureCount = failureCount,
                 Duration = stopwatch.Elapsed,
-                Errors = errors
+                Errors = outcomes.Errors
             };
         }
 
