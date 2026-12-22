@@ -56,6 +56,10 @@ export function unregisterFailure(nodeType: string, error: unknown, packageName:
         return `a hidden step is in the way: ${errorDatum(error, 'target') ?? 'its name is not known'}. `
             + 'Dataverse makes such a step for each custom API. Unregister that custom API first.';
     }
+    if (code === 'Plugin.InUse') {
+        return `something else still uses it${nodeType === 'type' ? '' : ' or one of its plug-in types'}, for example a data provider. `
+            + 'Nothing was deleted. Remove or change that first.';
+    }
     if (code !== undefined && NOT_FOUND_CODES.has(code)) return 'it no longer exists in this environment. Refresh the tree.';
     if (code === 'Operation.NotSupported' && nodeType === 'assembly') {
         const pkg = packageName ? `plug-in package "${packageName}"` : 'a plug-in package';

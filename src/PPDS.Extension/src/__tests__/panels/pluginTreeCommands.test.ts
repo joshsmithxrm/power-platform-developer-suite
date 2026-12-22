@@ -283,6 +283,19 @@ describe('plugin tree context-menu commands', () => {
     });
 
     it.each([
+        ['package', PKG_ID, 'it or one of its plug-in types'], ['assembly', ASM_ID, 'it or one of its plug-in types'], ['type', STEP_ID, 'it'],
+    ])('says that nothing was deleted when something else uses a %s', async (nodeType, nodeId, used) => {
+        const panel = openPanel(fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(refusal('Plugin.InUse', `Dataverse said: PluginType(${STEP_ID})`)) }));
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
+
+        expect(posted().find((m: any) => m.command === 'actionError').message).toContain(
+            `"S": something else still uses ${used}, for example a data provider. Nothing was deleted. Remove or change that first.`);
+        expect(posted().filter((m: any) => m.command === 'nodeRemoved')).toEqual([]);
+    });
+
+    it.each([
         ['assembly', ASM_ID, 'Plugin.NotFound', `Assembly with ID ${ASM_ID} not found.`],
         ['serviceEndpoint', `serviceendpoint:${SE_ID}`, 'ServiceEndpoint.NotFound', `Service endpoint with ID '${SE_ID}' was not found.`],
         ['customApi', `customapi:${API_ID}`, 'CustomApi.NotFound', `Custom API with ID '${API_ID}' was not found.`],
