@@ -715,6 +715,18 @@ public class ConsoleProgressReporterTests : IDisposable
     }
 
     [Fact]
+    public void Complete_CountsFailedLinksAsErrors()
+    {
+        new ConsoleProgressReporter { OperationName = "Import" }.Complete(new MigrationResult
+        {
+            Success = false, SuccessCount = 2, EntityFailureCount = 0, RelationshipsFailed = 1,
+            Errors = new[] { new MigrationError { Phase = MigrationPhase.ProcessingRelationships, Message = "Link refused" } }
+        });
+
+        GetOutput().Should().Contain("    1 Error(s)").And.Contain("Link refused").And.NotContain("0 Error(s)");
+    }
+
+    [Fact]
     public void Complete_ShowsErrorMessage_WhenFailed()
     {
         var reporter = new ConsoleProgressReporter { OperationName = "Import" };

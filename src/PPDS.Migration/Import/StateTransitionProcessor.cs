@@ -9,6 +9,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
 using PPDS.Migration.Progress;
 
 namespace PPDS.Migration.Import
@@ -78,6 +79,8 @@ namespace PPDS.Migration.Import
 
                     try
                     {
+                        if (context.WrittenRecords != null && !context.TryGetWrittenId(entityName, transition.RecordId, out _))
+                            continue;
                         // Resolve mapped record ID
                         var targetId = transition.RecordId;
                         if (context.IdMappings.TryGetNewId(entityName, transition.RecordId, out var mappedId))
@@ -131,7 +134,7 @@ namespace PPDS.Migration.Import
                             Phase = MigrationPhase.ProcessingStateTransitions,
                             EntityLogicalName = entityName,
                             RecordId = transition.RecordId,
-                            Message = ex.Message
+                            Message = "State change failed: " + ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
                         });
                     }
 

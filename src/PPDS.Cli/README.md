@@ -218,15 +218,17 @@ Options:
 ppds data import --data data.zip --mode Upsert
 ```
 
+If import or copy returns exit code 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
+
 Options:
 - `--data`, `-d` (required) - Path to data.zip
-- `--mode`, `-m` - Import mode: Create, Update, Upsert (default: Upsert)
+- `--mode`, `-m` - Named modes are Create, Update and Upsert (default). Use `importMode="skip"` only on individual tables.
 - `--profile`, `-p` - Profile name(s), comma-separated for pooling
 - `--environment`, `-env` - Override environment URL
 - `--user-mapping`, `-u` - User mapping XML file
 - `--strip-owner-fields` - Let Dataverse assign current user as owner
 - `--skip-missing-columns` - Skip columns not in target environment
-- `--skip-unresolved-lookups` - Leave a deferred (self-referencing or circular) lookup unset and list it, instead of failing the record, when the record it references was not written by the import: not in the data, filtered out, in a skipped entity, or its write failed, even if it already exists in the target (default: off; also on `data copy`). Without it such a record fails and the command exits 2; with `--continue-on-error false` (the default) the run stops after the records' first write, so no deferred lookup, file upload, state or status change, duplicate rule publication or many-to-many association is applied. Fix the data or pass this option and run again: in `Upsert` mode the same records are written again by ID, without duplicates. Whatever this option, when a table's write result cannot be matched to its records (for example a failure that names no record), its records get no deferred update and each of their deferred lookups is listed as a warning
+- `--skip-unresolved-lookups` leaves an unresolved optional lookup unset and reports it. By default an unresolved lookup fails its row. User mapping takes priority for immediate lookups. A confirmed write supplies the mapped ID. If this import tried to write the referenced row and could not confirm it, the lookup is unresolved. Otherwise the importer sends the source ID, including for filtered rows, skipped tables and rows still being processed. Deferred lookups require confirmed writes for both rows. With stop-on-error, a row rejected for an immediate lookup stops the import before any row of its table is sent. A rejection for a deferred lookup stops it after the primary writes and before any deferred update. The importer counts and lists every withheld link. A skipped source table or filtered source row is an expected skip. An unconfirmed source write or unresolved target makes the import unsuccessful. For a role it did not try to write, the importer checks the target by role ID. These rules also apply to `data copy`. After correcting the data, rerun in Upsert mode to update those records by ID. If a write outcome cannot be matched to its records, their deferred updates are withheld and their deferred lookups are listed as warnings regardless of this option.
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
 - `--error-report` - Use a new report base for each run, such as `reports/run-001`. The CLI removes a final extension and adds `.errors.jsonl`, `.progress.log` and `.summary.json`. For example, `run.001` and `run.002` both select `run`. Keep reports separate from input data and mappings. Existing outputs are refused after validation. A stream write failure stops the run and prevents a new summary. If the final progress line fails, a summary may already exist. When the command reports incomplete output, check the target before retrying with a fresh report name. A partial error file may omit failed rows.
@@ -267,7 +269,7 @@ Options:
 - `--entities` (required) - Entity logical names (comma-separated). `-e` still works but is deprecated for entities and prints a notice on stderr; use `--entities`
 - `--output`, `-o` (required) - Output schema file path
 - `--include-audit-fields` - Include createdon, createdby, etc.
-- `--disable-plugins` - Set disableplugins=true on all entities
+- `--disable-plugins` - Emit the legacy `disableplugins=true` attribute. For PPDS import and copy, regenerate without this option or set the attribute to false on each active table. PPDS leaves shared plug-in registrations untouched.
 - `--include-attributes`, `-a` - Whitelist specific attributes
 - `--exclude-attributes` - Blacklist specific attributes
 - `--output-format`, `-f` - Output format (Text or Json)
@@ -294,7 +296,7 @@ Options:
 
 A login may have changed hands. Check **both** the exit code and the generated file. The command includes disabled source users and considers only enabled target users. It prefers an exact Entra object ID. A unique domain match can still work when either ID is missing or all zeros.
 
-An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset whose references default to the importing user with `data import --user-mapping` under the generated settings. This count describes sources, even if the archive references only some of them. For ordinary unmapped references, `data copy` retains the source user ID. Both commands require a decision for conflicted references. It excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
+An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset whose references default to the importing user with `data import --user-mapping` under the generated settings. This count describes sources, even if the archive references only some of them. Without a configured mapping or fallback, immediate references to external users keep their source IDs, including owners. Both commands require a decision for conflicted references. It excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
 
 **Regenerate existing files and upgrade import and copy together.** Older files can contain an incorrect match. Older importers ignore conflict markers. For each affected source, keep its `identityConflict` entry and choose one of the following.
 
