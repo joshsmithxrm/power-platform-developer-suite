@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** the parts of the SQL engine: everything in `PPDS.Dataverse.Query.Planning`, `PPDS.Dataverse.Query.Execution.Functions` and `PPDS.Dataverse.Sql.Transpilation`, and `PlanExecutor`, `VariableScope`, `CompiledExpression`, `DmlValueCoercer`, `TdsCompatibilityChecker`, `IMetadataQueryExecutor` and `MetadataQueryExecutor`. Dataverse runs SQL itself (#2301). Use `TdsQueryExecutor` for a SELECT, `QueryExecutor` for FetchXML and `BulkOperationExecutor` to write.
 - **Breaking:** `ISourceTokenizer`, `SourceToken` and `SourceTokenType`, which coloured SQL in the retired terminal UI (#2301).
-- **Breaking:** the `QueryErrorCode` values that only the engine used: `ParseError`, `AggregateLimitExceeded`, `PlanTimeout`, `TypeMismatch`, `MemoryLimitExceeded`, `DmlBlocked`, `DmlRowCapExceeded` and `SubqueryMultipleRows`. `TdsQueryExecutor` refuses a statement that writes before it asks for a token.
+- **Breaking:** the `QueryErrorCode` values that only the engine used: `ParseError`, `AggregateLimitExceeded`, `PlanTimeout`, `TypeMismatch`, `MemoryLimitExceeded`, `DmlBlocked`, `DmlRowCapExceeded` and `SubqueryMultipleRows`. `TdsQueryExecutor` refuses text that starts with a statement that writes, before it asks for a token; Dataverse refuses the rest.
 
 ### Fixed
 

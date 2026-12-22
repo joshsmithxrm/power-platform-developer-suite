@@ -29,7 +29,7 @@ Will be the first published 1.2.x version. 1.2.0 was tagged but never published 
 
 ### Removed
 
-- **Breaking:** `EnvironmentConfig.SafetySettings`, `QuerySafetySettings`, `BypassPluginMode`, `CrossEnvironmentDmlPolicy` and `DateTimeMode`. They were settings of the SQL engine that PPDS no longer has (#2301). A configuration file that still holds `safety_settings` loads. The settings are ignored, and left out the next time that entry is saved. `EnvironmentConfig.Protection` still decides which writes need a confirmation.
+- **Breaking:** `EnvironmentConfig.SafetySettings`, `QuerySafetySettings`, `BypassPluginMode`, `CrossEnvironmentDmlPolicy` and `DateTimeMode`. They were settings of the SQL engine that PPDS no longer has (#2301). A configuration file that still holds `safety_settings` loads. The settings are ignored, and removed from every environment in the file the next time the file is saved. `EnvironmentConfig.Protection` still decides whether the writes that read it need a confirmation.
 
 ### Fixed
 

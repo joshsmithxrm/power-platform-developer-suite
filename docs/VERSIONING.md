@@ -37,7 +37,7 @@ Each package has its own version line and its own tag prefix. Versions follow Se
 | MCP server | Tool names; input schemas; result field names and types; error codes; server arguments | Tool descriptions |
 | Extension | Command identifiers; settings keys; the notebook file format; the URI scheme of its editors | Panel layout |
 | Daemon protocol | None. It is private to an extension and the CLI it bundles, and carries a protocol version that both sides check | |
-| Libraries | The public API recorded in each package's API baseline files | Anything not in the baseline. The query planner's nodes, the executor and the function library are internal |
+| Libraries | The public API recorded in each package's API baseline files | Anything not in the baseline |
 | CLI and MCP assemblies | None. They are tools, not libraries | |
 | Files | The `version` field and schema of the plugin registration file and the CSV mapping file; the JSON envelope version | |
 | SQL | A statement returns or changes what its text says, or fails with a clear error | A result that was silently wrong |
