@@ -70,7 +70,6 @@ that requires a real environment needs separate authorization.
 | Other NuGet dependencies | `dotnet test PPDS.sln --filter "Category!=Integration" -v q` |
 | Extension dependencies | From `src/PPDS.Extension` with locked dependencies installed, run `npm test` and `npm run typecheck`. |
 | Website dependencies | From `website` run `npm ci` and `npm run check`. |
-| Hosted signing helper dependencies | From `scripts/ci/hosted-signing-artifacts` run `npm ci` and `npm test`. |
 
 Include impacted consumers of centrally managed packages. For other ecosystems or directories,
 use the checks that exercise that dependency in its actual consumer. Record missing coverage

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.0] - Unreleased
 
+### Changed
+
+- **Breaking:** Before 2.0.0, a job with all four sign-in variables and a saved active profile ran against the saved profile’s environment when no target was specified. Connecting commands now use the variables when you omit `--profile` and refuse conflicting explicit settings. For unattended jobs, set all four variables and omit `--profile` or select a matching client-secret profile. If you pass `--environment`, use the full URL from `PPDS_ENVIRONMENT_URL`. To use saved credentials or discover an environment by name, clear the four variables. For pooled imports, remove empty entries and duplicate identities and select a common target with `--environment` (`--target-env` for `data copy`) when saved URLs differ. (#1822)
+
 ### Removed
 
 - **Breaking:** Removed the terminal UI and the `ppds interactive` command. Running `ppds` now prints help. Use the VS Code extension for visual exploration or `ppds query --help` for command-line queries. Existing profiles and environment settings are preserved.

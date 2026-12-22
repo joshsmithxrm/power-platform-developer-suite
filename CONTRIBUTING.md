@@ -43,125 +43,6 @@ Opening `ppds.code-workspace` in VS Code gives you solution navigation and the
 debug configurations below. You can also open the root folder for .NET-only work,
 or `src/PPDS.Extension/` for extension-only work.
 
-For a dev container, install Docker and the Dev Container CLI, then run
-`./scripts/devcontainer.ps1 up` followed by `./scripts/devcontainer.ps1 shell`
-in PowerShell. The helper clones the default branch into a separate Docker
-volume on first use. Use the helper before opening the container directly.
-It can retry an empty volume after a failed clone. If the volume contains
-an incomplete checkout or a different origin, inspect and back up its
-contents before repairing it. The helper leaves those files in place.
-Subsequent `up` calls leave existing branches and worktrees alone. In
-another host terminal, run `./scripts/devcontainer.ps1 sync` to fetch
-the public PPDS origin from inside the container. Like the first clone,
-this needs network access. It leaves local branches, working files and
-stale tracking refs in place.
-
-Inside the volume, keep the clone URL above as `origin` and add your fork
-as a separate remote. Even `shell root` requires that exact origin and a
-tracked `PPDS.sln` in the main checkout. This does not constrain your
-host checkout.
-
-### Worktree dashboard
-
-The optional `dev` shortcut shows local Git status for checkouts under
-`.worktrees`. Use Tab to complete a checkout name or `dev status <name>`
-for details. Ahead and behind counts use each checkout’s local tracking ref
-for `origin/main` or, if absent, `origin/master`. A question mark means
-the comparison is unavailable. The dashboard no longer
-reads personal workflow files or reports pipeline and PR state. The
-`dev pr` shortcut and `scripts/workflow-state.py` have been retired.
-To inspect a pull request, run `gh pr view --web` in its worktree or use GitHub.
-Existing ignored `.workflow` files stay local and are left untouched.
-
-### Working with existing container changes
-
-Use the direct launcher in the updated checkout. A previously loaded
-`dev` function, a personal copy or an older checkout can still start an
-older launcher. If you use the optional shortcut, review and dot-source
-`./scripts/dev-profile.ps1` again from the updated checkout. It now uses
-the adjacent `dev.ps1` without searching personal folders. Container
-shortcuts require that same checkout.
-
-The helper no longer provides `send`, `push`, `rebase` or `reset`.
-The `dev push` and `dev reset` shortcuts are also retired. Your host
-checkout and the container volume are independent. Prefer editing in
-the checkout where you plan to commit.
-
-Inside the container, check `git worktree list`, `git status --ignored`
-and `git branch -vv`. For an ordinary contribution, start from the
-verified `origin/main` after syncing. For example, at the repository
-root, use `git worktree add --no-track -b <feature> .worktrees/<feature> origin/main`
-with a new, simple branch name. Substitute your own names for placeholders.
-
-The picker offers registered direct children of `.worktrees` whose Git
-pointers match in both directions. Use `./scripts/devcontainer.ps1 shell root`
-on the host to open the main checkout even if a linked checkout is stale.
-If a directory is missing from the picker, back it up before inspecting
-`git worktree list --porcelain` and the checkout's `.git` file. A copied
-folder may still share the original's index. Avoid staging, pruning or
-repairing it until you have verified the original checkout and registration.
-Create a new worktree and recover intended edits from your backup.
-
-To update an existing private feature branch, first save and back up
-your work, including ignored files. Confirm the checkout and intended
-base with `git branch --show-current` and `git log --oneline --left-right HEAD...origin/main`.
-Start with a clean worktree. Create a recovery ref with
-`git branch <unused-backup-name> HEAD`. If you choose to replay your own
-commits, use `git rebase --no-update-refs --no-autostash origin/main`
-on a Git version that supports those options. Stop on errors. For a
-conflict, inspect `git status` and use `git rebase --abort` to abandon
-an in-progress rebase. Avoid rewriting shared branches.
-
-To move a change between them, use a feature branch on a remote you trust.
-
-1. In the source checkout, check `git status`, stage the intended paths and
-   review `git diff --cached` before committing. Check that the branch history
-   contains only work you intend to share.
-2. Check `git remote get-url --push --all <remote>`. Stop unless there is
-   exactly one intended, trusted push destination.
-   Preview with `git push --dry-run <remote> HEAD:refs/heads/<new-branch>`.
-   If the destination and commits are correct and you have permission, repeat
-   without `--dry-run`. Use a new branch name. Stop on rejection.
-   Record the source commit ID with `git rev-parse HEAD`.
-3. In the other checkout, verify the remote, fetch that branch with
-   `git fetch <remote> <new-branch>` and inspect `git log HEAD..FETCH_HEAD`
-   and `git diff HEAD...FETCH_HEAD`. Check that `git rev-parse FETCH_HEAD`
-   matches the recorded source commit ID. Review that ID in a new directory with
-   `git worktree add -b <new-local-branch> <new-directory> <commit-id>`.
-   Keep the original branches and any local changes intact.
-
-Use your own authenticated remote only in a trusted checkout. If you do
-not have credentials in the container, keep work there local or use the
-host for new work. Never mount your host credential store for this purpose.
-
-Setup restores the solution without requiring a host Git identity or a
-personal account. Configure your Git identity before committing.
-
-The container uses the fixed `vscode` user (UID and GID 1000) for its named
-volumes, independent of the host UID. Workspace, NuGet cache and PPDS
-profile volumes persist across rebuilds.
-Use them only with trusted code. Existing containers retain their original
-mounts. If you see a legacy mount warning, do not enter that container.
-Use one container and one host checkout at a time. Named volumes are shared
-across checkouts. An older launcher can still remove work from a shared
-volume. Stop using older launchers, including from linked checkouts.
-Inventory all mounts, including old session volumes and host bind mounts.
-Use Docker's volume backup tools to save each volume to a protected
-location outside Docker. Check `ppds-workspace`, `ppds-nuget-cache`,
-`ppds-auth-cache` and any additional volumes such as the legacy
-`ppds-claude-sessions`. Keep session data and profile backups private.
-Stop writers before backing up, and verify a restore to separate volumes
-before cleanup. Save any work outside the mounted volumes separately.
-
-For a rebuild, verify the container and its mounts in Docker first.
-From the host, `./scripts/devcontainer.ps1 down` forcibly removes the
-verified container for this checkout, including its writable layer, while
-retaining named volumes. If another container uses one of these volumes,
-even while stopped, inspect it separately. The helper refuses shared use.
-After a successful removal, run `./scripts/devcontainer.ps1 up` from
-the updated checkout. Inspect the resulting mounts and use `git status`
-in the new container to verify your work. No volume deletion is required.
-
 ### Debugging in VS Code
 
 | Debug configuration (F5) | Purpose |
@@ -185,7 +66,7 @@ dotnet test PPDS.sln --filter "Category!=Integration" -v q
 
 # One test project, which is much faster
 dotnet test tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj --filter "Category!=Integration"
-
+```
 
 To try your build as the installed `ppds` tool, run `pwsh scripts/Install-LocalCli.ps1`.
 It packs the CLI and reinstalls it as a global tool.
