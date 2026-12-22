@@ -57,10 +57,8 @@ public static class ServiceRegistration
         // Auth services (ProfileStore, EnvironmentConfigStore, NativeCredentialStore)
         services.AddAuthServices();
 
-        // One acknowledgement store per caller session. MCP injects its own store/context
-        // into child providers so acknowledgements survive per-tool DI scopes.
+        // One acknowledgement store per caller session. The MCP server registers its own context, which is read-only.
         services.TryAddSingleton<EnvironmentAcknowledgementStore>();
-        services.TryAddSingleton<FormMutationCoordinator>();
         services.TryAddSingleton<IEnvironmentConfirmationContext>(sp =>
         {
             var connection = sp.GetService<ResolvedConnectionInfo>();
@@ -286,7 +284,6 @@ public static class ServiceRegistration
             sp.GetRequiredService<IMetadataQueryService>(),
             sp.GetRequiredService<ILogger<FormService>>(),
             sp.GetRequiredService<IEnvironmentConfirmationService>(),
-            sp.GetRequiredService<FormMutationCoordinator>(),
             sp.GetRequiredService<IOrganizationBaseLanguageProvider>()));
 
         // Record selection for data delete --file (#1915) and the data truncate loop (#1922).

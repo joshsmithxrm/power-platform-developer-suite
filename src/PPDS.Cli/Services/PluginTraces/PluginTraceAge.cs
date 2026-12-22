@@ -69,7 +69,7 @@ public static class PluginTraceAge
     }
 
     /// <summary>
-    /// An age given as a whole number of days (the daemon and the MCP tool), checked before it
+    /// An age given as a whole number of days (the daemon), checked before it
     /// is converted, so a value too large for a <see cref="TimeSpan"/> is refused like any other.
     /// </summary>
     /// <param name="days">The age in days, from 1 to <see cref="MaxAgeDays"/>.</param>

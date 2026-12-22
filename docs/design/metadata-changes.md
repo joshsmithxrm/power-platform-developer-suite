@@ -8,8 +8,8 @@ described in [Editing metadata](../METADATA-EDITING.md).
 
 `IMetadataQueryService` reads and may answer from a cache. `IMetadataAuthoringService` writes, and it
 checks its input, needs a solution and clears the cache. Code that only reads cannot change a schema by
-mistake. The CLI, the daemon and the MCP server all use the same authoring service, so a rule added
-there applies to all of them.
+mistake. The CLI and the daemon use the same authoring service, so a rule added there applies to both. The
+MCP server only reads.
 
 ## Say which solution
 
@@ -66,9 +66,8 @@ four things stand in the way:
 
 Removing a single option or status reason asks for confirmation too, but has no dependency check.
 
-**The MCP server cannot delete metadata.** An assistant that deletes the wrong table does damage that
-is hard to repair, and typed confirmation means little when the assistant does the typing. Its tools
-create and update. For a delete, the assistant can give the person the command to run.
+**The MCP server cannot change metadata.** Its tools only read. An assistant that changes the schema
+runs the CLI, where the person sees the command.
 
 ## Names of the commands
 
@@ -96,4 +95,5 @@ copy of this rule would sooner or later give different numbers.
 - Put a rule in the service, not in a command, so that every caller gets it.
 - If Dataverse might ignore part of a write, read it back.
 - After a write, report failures as "written, not confirmed", never as if nothing happened.
-- Don't add a delete to the MCP server.
+- Don't add a tool that writes to the MCP server. A tool can be added in a minor release but removed
+  only in a major one.

@@ -18,7 +18,7 @@ public sealed partial class FormService
         if (request.DryRun && (request.Publish || request.SolutionUniqueName is not null))
             throw new PpdsValidationException("DryRun", "A dry run cannot be combined with publication or solution association (--publish / --solution).");
 
-        // A dry run plans only: like MCP draft dry runs it needs no acknowledgement and makes no request that writes.
+        // A dry run plans only: it needs no acknowledgement and makes no request that writes.
         // A target it was given must still match, so a dry run never silently reports on a different environment.
         if (request.DryRun)
             RequireMatchingTarget(request.ConfirmEnvironment);

@@ -83,12 +83,11 @@ the extension can ask. It asks once for each environment and profile in a window
 publishing ask every time, and so do the writes of the Plugins panel (`confirmedWrite.ts`). Every
 question shows the saved type, not the type in the panel, which may come from discovery or the address.
 
-On the command line, every command that writes checks this, and so do the MCP tools that write
+On the command line, every command that writes checks this
 ([#1704](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1704)). A change that
 lowers an environment's protection always needs a confirmation that names the environment. This
 stops a script or an agent from lowering protection blindly: that refusal never prints a ready-made
-command, piped or empty input does not count, and the MCP server refuses the change even when
-confirmed. It does not stop a local
+command, and piped or empty input does not count. It does not stop a local
 process that sends the confirmation on purpose, over the daemon's stdio or on the command line. Such
 a process already runs as the user and could edit `environments.json` itself. A confirmation is a
 deliberate act that shows in a script or log. It is not authentication.

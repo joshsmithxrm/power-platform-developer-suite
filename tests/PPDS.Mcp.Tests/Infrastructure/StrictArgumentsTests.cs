@@ -25,7 +25,7 @@ public sealed class StrictArgumentsTests
         await using var fixture = await Fixture.CreateAsync();
         var tools = await fixture.Server.ListToolsAsync();
         tools.Should().HaveCount(typeof(McpToolBase).Assembly.GetTypes().SelectMany(t => t.GetMethods())
-            .Count(m => m.GetCustomAttribute<McpServerToolAttribute>() is not null)).And.HaveCountGreaterThan(40);
+            .Count(m => m.GetCustomAttribute<McpServerToolAttribute>() is not null)).And.NotBeEmpty();
 
         foreach (var tool in tools)
         {
@@ -154,6 +154,28 @@ public sealed class StrictArgumentsTests
         text.Should().Contain("ppds_nothing").And.NotContain("more than once");
     }
 
+    [Fact]
+    public async Task ARemovedTool_SaysWhatToUseInstead_WhateverItsArguments()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+
+        foreach (var removed in RemovedTools.All)
+        {
+            foreach (var arguments in new[] { "{}", """{"a":1,"a":2}""" })
+            {
+                var (isError, text) = await fixture.Server.CallAsync(removed.Name, arguments);
+
+                isError.Should().BeTrue(removed.Name);
+                using var payload = JsonDocument.Parse(text[text.IndexOf('{')..]);
+                payload.RootElement.GetProperty("errorCode").GetString().Should().Be("Operation.NotSupported");
+                payload.RootElement.GetProperty("userMessage").GetString().Should()
+                    .Be("PPDS 2.0 removed this tool; nothing was run. " + removed.Instead);
+            }
+        }
+
+        fixture.ScopesCreated.Should().Be(0);
+    }
+
     private static string[] Declared(JsonElement tool)
         => tool.GetProperty("inputSchema").TryGetProperty("properties", out var properties)
             ? [.. properties.EnumerateObject().Select(p => p.Name)]
@@ -187,9 +209,9 @@ public sealed class StrictArgumentsTests
             Directory.CreateDirectory(f._directory);
             f._store = new ProfileStore(Path.Combine(f._directory, "profiles.json"));
             await f._store.SaveAsync(new() { ActiveProfileIndex = 1, Profiles = [new() { Index = 1, Name = "fixture", Environment = new() { Url = url } }] });
-            var context = new McpToolContext(f._store, Mock.Of<ISecureCredentialStore>(), new McpSessionOptions { ReadOnly = false })
+            var context = new McpToolContext(f._store, Mock.Of<ISecureCredentialStore>(), new McpSessionOptions())
             {
-                ServiceProviderFactory = (_, _, _, _) =>
+                ServiceProviderFactory = (_, _) =>
                 {
                     Interlocked.Increment(ref f._scopes);
                     throw new InvalidOperationException("The test has no connection.");
