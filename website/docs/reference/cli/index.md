@@ -185,7 +185,7 @@ Dataverse list services back CLI commands with a typed `ListResult<T>` containin
 
 ## Authentication via Environment Variables (CI/CD)
 
-For CI and headless scenarios, `ppds` can run fully stateless — no profile on disk — when four environment variables are set together:
+Starting with CLI 2.0.0, connecting commands with all four required variables and no `--profile` use the supplied credentials and URL, even with a saved active profile. No profile file is required.
 
 | Variable | Purpose |
 |----------|---------|
@@ -196,7 +196,7 @@ For CI and headless scenarios, `ppds` can run fully stateless — no profile on 
 | `PPDS_NO_INTERACTIVE_SIGN_IN` | Set to `1` to block interactive sign-in. Unset, empty, `0`, or `false` allows it. |
 | `PPDS_CLOUD` | Optional cloud: `Public` (default), `UsGov`, `UsGovHigh`, `UsGovDod`, `China` |
 
-All four of the first variables must be set. Setting one to three of four is a hard error. See the [authentication guide](/docs/guides/authentication) for the full precedence order between env-var auth, `--profile`, and the default active profile.
+Setting only one to three required variables is an error. With all four set, the CLI refuses a `--profile` whose client-secret identity or effective target conflicts with the variables. If given, `--environment` must be the full URL matching `PPDS_ENVIRONMENT_URL`. See the [authentication guide](/docs/guides/authentication).
 
 ## Next Steps
 

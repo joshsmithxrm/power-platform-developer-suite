@@ -80,11 +80,17 @@ public static class SchemaCommand
             DefaultValueFactory = _ => false
         };
 
+        // Its own option: the shared one offers a list of profiles, and reading metadata uses one connection.
+        var profileOption = new Option<string?>("--profile", "-p")
+        {
+            Description = "Authentication profile (defaults to active profile)"
+        };
+
         var command = new Command("schema", "Generate a migration schema from Dataverse metadata")
         {
             entitiesOption,
             outputOption,
-            DataCommandGroup.ProfileOption,
+            profileOption,
             DataCommandGroup.EnvironmentOption,
             includeAuditFieldsOption,
             disablePluginsOption,
@@ -100,7 +106,7 @@ public static class SchemaCommand
         {
             var entities = parseResult.GetValue(entitiesOption)!;
             var output = parseResult.GetValue(outputOption)!;
-            var profile = parseResult.GetValue(DataCommandGroup.ProfileOption);
+            var profile = parseResult.GetValue(profileOption);
             var environment = parseResult.GetValue(DataCommandGroup.EnvironmentOption);
             var includeAuditFields = parseResult.GetValue(includeAuditFieldsOption);
             var disablePlugins = parseResult.GetValue(disablePluginsOption);
@@ -273,6 +279,10 @@ public static class SchemaCommand
         {
             progressReporter.Error(new OperationCanceledException(), "Schema generation cancelled by user.");
             return ExitCodes.Failure;
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(outputWriter);
         }
         catch (Exception ex)
         {

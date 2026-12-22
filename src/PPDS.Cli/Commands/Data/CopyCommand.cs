@@ -19,7 +19,10 @@ public static class CopyCommand
 {
     public static Command Create() => Create(null, null);
 
-    internal static Command Create(Func<ServiceProvider>? sourceFactory, Func<ServiceProvider>? targetFactory)
+    internal static Command Create(
+        Func<ServiceProvider>? sourceFactory,
+        Func<ServiceProvider>? targetFactory,
+        Func<IServiceProvider, IExporter>? getExporter = null)
     {
         var schemaOption = new Option<FileInfo>("--schema", "-s")
         {
@@ -187,7 +190,7 @@ public static class CopyCommand
                 schema, tempDir, parallel, batchSize,
                 bypassPlugins, bypassFlows, skipMissingColumns,
                 continueOnError, stripOwnerFields, skipUnresolvedLookups, userMappingFile,
-                outputFormat, verbose, debug, sourceFactory, targetFactory, cancellationToken);
+                outputFormat, verbose, debug, sourceFactory, targetFactory, getExporter, cancellationToken);
         });
 
         return command;
@@ -229,6 +232,7 @@ public static class CopyCommand
         bool debug,
         Func<ServiceProvider>? sourceFactory,
         Func<ServiceProvider>? targetFactory,
+        Func<IServiceProvider, IExporter>? getExporter,
         CancellationToken cancellationToken)
     {
         string? tempDataFile = null;
@@ -250,14 +254,23 @@ public static class CopyCommand
             tempDataFile = Path.Combine(tempDirectory, $"ppds-copy-{Guid.NewGuid():N}.zip");
 
             // Create source service provider - factory handles environment resolution
-            await using var sourceProvider = sourceFactory?.Invoke() ?? await ProfileServiceFactory.CreateFromProfileAsync(
-                sourceProfileName,
+            await using var sourceProvider = sourceFactory?.Invoke() ?? await ProfileServiceFactory.CreateBoundProviderAsync(
+                sourceProfileName, allowList: false,
                 sourceEnv,
                 verbose,
                 debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 beforeInteractiveAuth: null,
-                cancellationToken);
+                cancellationToken, "--source-profile", "--source-env");
+
+            // Target supports comma-separated profiles for parallel import scaling
+            await using var targetProvider = targetFactory?.Invoke() ?? await ProfileServiceFactory.CreateBoundProviderAsync(
+                targetProfileName, allowList: true,
+                targetEnv,
+                verbose,
+                debug,
+                ProfileServiceFactory.DefaultDeviceCodeCallback, beforeInteractiveAuth: null,
+                cancellationToken, "--target-profile", "--target-env");
 
             // Before the export, so a refused copy does no work.
             sourceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.copy");
@@ -268,7 +281,7 @@ public static class CopyCommand
                 ConsoleHeader.WriteConnectedAsLabeled("Source", sourceConnectionInfo);
             }
 
-            var exporter = sourceProvider.GetRequiredService<IExporter>();
+            var exporter = getExporter?.Invoke(sourceProvider) ?? sourceProvider.GetRequiredService<IExporter>();
 
             var exportOptions = new ExportOptions
             {
@@ -288,15 +301,6 @@ public static class CopyCommand
 
             if (!PrepareImportPhase(exportResult, progressReporter, cancellationToken))
                 return ExitCodes.Failure;
-
-            // Target supports comma-separated profiles for parallel import scaling
-            await using var targetProvider = targetFactory?.Invoke() ?? await ProfileServiceFactory.CreateFromProfilesAsync(
-                targetProfileName,
-                targetEnv,
-                verbose,
-                debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -371,6 +375,10 @@ public static class CopyCommand
             Console.Error.WriteLine();
             Console.Error.WriteLine(ex.Message);
             return ExitCodes.Failure;
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
         }
         catch (ImportRefusedException ex)
         {
