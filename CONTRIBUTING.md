@@ -85,9 +85,11 @@ maintainer. See [Phase 0](docs/SAFE-SHAKEDOWN.md#phase-0) before any live read.
 
 ### Live and integration tests
 
-Leave tests marked `[Trait("Category", "Integration")]` to maintainers. Many
-require a real environment and skip when credentials are missing. No workflow
-runs them or uses Dataverse credentials. A skip provides no live evidence.
+Most tests marked `[Trait("Category", "Integration")]` require a real environment
+and skip when credentials are missing. Leave those to maintainers. No workflow
+uses Dataverse credentials, and a skip provides no live evidence. The daemon
+tests in `tests/PPDS.Cli.DaemonTests` have the same category but need no
+environment, and no workflow runs them. Run them when you change the daemon.
 
 A change that affects what PPDS reads from or writes to Dataverse is tested
 against a real development environment before it merges. If you have one, say
@@ -227,8 +229,8 @@ Never commit secrets (`.env` files, credentials, certificates or key files).
 
 ## Code standards
 
-The rules are in [AGENTS.md](AGENTS.md#rules-the-code-will-not-tell-you), and
-the reasons behind them are in the [architecture principles](specs/CONSTITUTION.md).
+The rules are in [AGENTS.md](AGENTS.md#rules-the-code-will-not-tell-you) and in
+Part 1 of the [architecture principles](specs/CONSTITUTION.md), which applies to all code.
 Trace a request from its surface through the shared Application Service and back.
 In addition:
 
