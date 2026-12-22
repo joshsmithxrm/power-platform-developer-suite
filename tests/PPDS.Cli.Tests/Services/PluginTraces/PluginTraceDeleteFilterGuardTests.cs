@@ -245,7 +245,7 @@ public sealed class DeleteCommandAllTests
                 profile: null, environment: null,
                 new GlobalOptionValues { OutputFormat = OutputFormat.Json },
                 CancellationToken.None,
-                connect: _ => Task.FromResult(new ServiceCollection()
+                connect: _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                     .AddSingleton<IPluginTraceService>(service)
                     .AddSingleton(new ResolvedConnectionInfo
                     {
