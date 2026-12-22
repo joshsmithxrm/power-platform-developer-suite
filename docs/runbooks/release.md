@@ -56,7 +56,7 @@ Use a **Maintainer runs** block with the actual versions and full commit hash.
 Each tag command must name that hash. Wait for confirmation that the maintainer
 completed each wave. Verify and report its public results before preparing the next wave.
 
-GitHub lets only the maintainer update `main`, so prepare a PR to `main` and hand it over to merge.
+The maintainer merges the release PR to `main`. Prepare it and hand it over.
 Get explicit maintainer approval separately for each release branch push,
 remote branch deletion, PR creation or transition to ready.
 The same applies to issue creation, comments, contributor replies, issue or
@@ -278,13 +278,13 @@ strong-name key change forces a major. Both rules are in the
 
 ### 6. Pre-Merge Verification
 
-The pull request to `main` runs Full verification. To run it separately, dispatch it on a branch or tag that points at
-the release commit; this works once `full-verification.yml` is on `main`. Confirm the resolved SHA and check every job.
+Pull requests do not run Full verification. Dispatch it on the release branch to find problems before the merge. Step 8
+runs it again on the landed commit, which is the run that counts.
 
 Run every gate below locally. Build and Test check PRs and pushes on
 `main`. A push of a short-lived release branch alone does not
-exercise those gates. For a PR to `main` the [test gates](../../specs/test-gates.md)
-require Full verification alongside the fast checks. Verify every
+exercise those gates. The [test gates](../../specs/test-gates.md)
+list what each one runs. Verify every
 affected job on the exact commit. Local verification remains required.
 
 ```bash
@@ -384,8 +384,8 @@ git ls-remote origin "refs/heads/<intended-release-ref>"
 ```
 
 Start Full verification on that commit and wait until it passes. Every publishing workflow refuses a tag whose exact
-commit has no passing run that was started this way. The run of the release pull request does not count, because it
-tested a temporary merge commit. One run covers every tag on the commit.
+commit has no passing run that was started this way. A run on a pull request does not count, because it
+tests a temporary merge commit. One run covers every tag on the commit.
 
 ```bash
 gh workflow run full-verification.yml --ref <intended-release-ref>
@@ -820,7 +820,7 @@ set `NuGetAuditMode=direct` in `Directory.Build.props` to unblock CI.
 
 **Prevention:** run all the Step 6 gates locally, then open the release PR as a
 draft and let its CI finish before marking it ready (Step 7), so these surface
-before the merge. PRs to `main` require Full verification (Step 6).
+before the merge.
 
 ### Large tag batches suppress GitHub Actions events
 

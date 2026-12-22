@@ -1,8 +1,7 @@
 # Docs release preview
 
 **Hold unified tags and publication** until the product publishing path is reviewed
-and approved. Older refs, including main until promotion, can still write to the
-frozen site repository. Never dispatch or rerun the legacy workflow. Verify that
+and approved. Older refs can still write to the frozen site repository. Never dispatch or rerun the legacy workflow. Verify that
 both the default branch and selected release ref contain the manual-only
 [workflow](../../.github/workflows/docs-release.yml) before any approved preview.
 

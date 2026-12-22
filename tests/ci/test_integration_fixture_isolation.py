@@ -153,4 +153,4 @@ def test_coverage_token_upload_stays_on_its_original_routes():
     workflow = load_workflow("full-verification.yml")
     step = next(step for step in workflow["jobs"]["dotnet"]["steps"]
                 if step.get("uses", "").startswith("codecov/codecov-action@"))
-    assert step["if"] == "runner.os == 'Windows' && (inputs.ref || github.base_ref || github.ref_name) == 'main'"
+    assert step["if"] == "runner.os == 'Windows' && github.ref_name == 'main'"
