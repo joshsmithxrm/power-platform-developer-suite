@@ -34,7 +34,15 @@ the connected exercise and record the gap. Never weaken a refusal to proceed.
    clients, daemons and any hook host. A new shell's export cannot change an
    already running parent. If `safety.readonly_env_var` overrides the Python
    hook's variable, set that one to `1` too. The C# name remains fixed.
-   Use the sentinel below for hosts that launch separate shells. Verify
+   Set it before the agent or client starts, and do not rely on the
+   sentinel below alone: PPDS finds that file only from the project root.
+   Never set the variable inside a command, because `PPDS_SHAKEDOWN=0`
+   there switches PPDS's own check off for that command.
+   Use a build that contains [#2303](https://github.com/joshsmithxrm/power-platform-developer-suite/pull/2303).
+   Older ones, including installed CLI 1.4.2 and earlier, run the `data` write
+   commands during a shakedown. Check which `ppds` the shell starts and its
+   version. A sign-in that can only read is the one protection that depends
+   on none of this. Verify
    each process inherits the intended state and resolves the correct root.
    Restart owned processes with the correct configuration if necessary.
 4. **Check enforcement without a write.** Inspect effective read-only
