@@ -14,14 +14,10 @@ Exact flags: [references/cli-metadata.md](references/cli-metadata.md),
 [references/cli-views.md](references/cli-views.md),
 [references/cli-forms.md](references/cli-forms.md).
 
-**Surface routing**: browsing is CLI or MCP; **schema authoring is one of
-the few places MCP is unusually strong** — the released server ships typed
-authoring tools (`ppds_metadata_create_table`, `ppds_metadata_add_column`,
-`ppds_metadata_update_column`, `ppds_metadata_create_relationship`,
-`ppds_metadata_create_choice`, `ppds_metadata_create_key`,
-`ppds_metadata_add_option_value`, and update variants). In a terminal the
-CLI equivalents live under the `ppds metadata` subgroups: entity, attribute,
-relationship, key, optionset.
+**Surface routing**: browsing is CLI or MCP. **Creating and changing** tables,
+columns, relationships, keys, choices, views and forms is **CLI-only**, under
+`ppds metadata`, `ppds views` and `ppds forms`. Without a shell, say that you
+cannot make the change.
 
 ## Browsing schema
 

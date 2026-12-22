@@ -17,11 +17,9 @@ Exact flags: [references/cli-solutions.md](references/cli-solutions.md),
 [references/cli-connections.md](references/cli-connections.md),
 [references/cli-publish.md](references/cli-publish.md).
 
-**Surface routing**: mutations (export/import/publish/set) are CLI-first.
-MCP read tools for shell-less hosts: `ppds_solutions_list`,
-`ppds_solutions_components`, `ppds_import_jobs_list`, `ppds_import_jobs_get`,
-`ppds_environment_variables_list/get/set`,
-`ppds_connection_references_list/get/analyze`.
+**Surface routing**: everything here is CLI. Without a shell you can only list
+solutions and what is in them: `ppds_solutions_list`,
+`ppds_solutions_components`. For the rest, say that it needs the CLI.
 
 ## Solution round-trip
 

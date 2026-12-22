@@ -12,10 +12,10 @@ metadata:
 Exact flags for every command (export/import/copy/analyze/schema/users/load/
 update/delete/truncate): [references/cli-data.md](references/cli-data.md).
 
-**Surface routing**: bulk data movement is **CLI-only** (long-running,
-progress-reporting operations). MCP offers read-side analysis only:
-`ppds_data_analyze` (record counts, samples), `ppds_data_schema` (entity
-schema). SQL is read-only: it finds records, and the commands here change them.
+**Surface routing**: everything here is **CLI-only**. Without a shell you can look
+at a table's columns (`ppds_data_schema`) and count or read records
+(`ppds_query_sql`), but not change them: say so. SQL is read-only everywhere: it
+finds records, and the commands here change them.
 
 ## The migration loop
 

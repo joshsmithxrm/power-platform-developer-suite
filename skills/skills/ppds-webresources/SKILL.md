@@ -11,10 +11,8 @@ metadata:
 
 Exact flags: [references/cli-webresources.md](references/cli-webresources.md).
 
-**Surface routing**: the pull/push loop is CLI-only (it manages local
-tracking metadata). MCP read/publish tools for shell-less hosts:
-`ppds_web_resources_list`, `ppds_web_resources_get`,
-`ppds_web_resources_publish`.
+**Surface routing**: everything here is CLI-only. The MCP server has no tools for
+web resources: without a shell, say so and give the user the command.
 
 ## The edit loop
 

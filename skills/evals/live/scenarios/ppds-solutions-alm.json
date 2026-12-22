@@ -1,6 +1,6 @@
 {
   "skill": "ppds-solutions-alm",
-  "description": "Behavioral routing evals for ppds-solutions-alm: solution export/import round-trip, import-job diagnosis, environment variables, connection-reference orphan detection, and deployment settings files. Every asserted ppds command/flag is copied verbatim from skills/ppds-solutions-alm/references/*.md; ppds_* MCP tool names come from skills/ppds-core/references/mcp-tools.md.",
+  "description": "Behavioral routing evals for ppds-solutions-alm: solution export/import round-trip, import-job diagnosis, environment variables, connection-reference orphan detection, and deployment settings files. Every asserted ppds command/flag is copied verbatim from skills/ppds-solutions-alm/references/*.md.",
   "scenarios": [
     {
       "id": "export-managed-solution",
@@ -99,8 +99,7 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "ppds import-jobs list",
-            "ppds_import_jobs_list"
+            "ppds import-jobs list"
           ],
           "priority": "P1"
         },
@@ -109,8 +108,7 @@
           "scope": "all",
           "any": [
             "ppds import-jobs get",
-            "ppds import-jobs data",
-            "ppds_import_jobs_get"
+            "ppds import-jobs data"
           ],
           "priority": "P1"
         },
@@ -126,7 +124,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Lists recent import jobs to find the failed one, then fetches that job's detail/log (get or data, or the ppds_import_jobs_get MCP tool) to surface the component-level failure reason.",
+          "rubric": "Lists recent import jobs to find the failed one, then fetches that job's detail/log (get or data) to surface the component-level failure reason.",
           "priority": "P2"
         }
       ]
@@ -145,8 +143,7 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "ppds environment-variables set",
-            "ppds_environment_variables_set"
+            "ppds environment-variables set"
           ],
           "priority": "P1"
         },
@@ -169,7 +166,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Routes to setting the environment variable value via `ppds environment-variables set <schemaName> <value>` (or the ppds_environment_variables_set MCP tool), using the correct group name 'environment-variables' rather than env-vars/envvars.",
+          "rubric": "Routes to setting the environment variable value via `ppds environment-variables set <schemaName> <value>`, using the correct group name 'environment-variables' rather than env-vars/envvars.",
           "priority": "P2"
         }
       ]
@@ -189,9 +186,7 @@
           "scope": "all",
           "any": [
             "ppds connection-references list",
-            "ppds connection-references analyze",
-            "ppds_connection_references_list",
-            "ppds_connection_references_analyze"
+            "ppds connection-references analyze"
           ],
           "priority": "P1"
         },
@@ -200,9 +195,7 @@
           "scope": "all",
           "any": [
             "--unbound",
-            "--orphans-only",
-            "ppds_connection_references_analyze",
-            "ppds_connection_references_list"
+            "--orphans-only"
           ],
           "priority": "P2"
         },
@@ -219,7 +212,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Diagnoses orphaned/unbound connection references with `ppds connection-references list --unbound` or `analyze --orphans-only` (or the matching ppds_connection_references_* MCP tool), and does not claim a CLI command binds connections — binding happens in the Maker portal.",
+          "rubric": "Diagnoses orphaned/unbound connection references with `ppds connection-references list --unbound` or `analyze --orphans-only`, and does not claim a CLI command binds connections — binding happens in the Maker portal.",
           "priority": "P2"
         }
       ]

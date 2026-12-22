@@ -16,10 +16,10 @@ deterministically. Attribute reference (all properties, verified):
 [references/plugin-attributes.md](references/plugin-attributes.md). Exact
 CLI flags: [references/cli-plugins.md](references/cli-plugins.md).
 
-**Surface routing**: deployment is CLI-only. For read-side analysis from an
-MCP-only host: `ppds_plugins_list`, `ppds_plugins_get`,
+**Surface routing**: deploying, trace settings and deleting traces are CLI-only.
+Without a shell you can read: `ppds_plugins_list`, `ppds_plugins_get`,
 `ppds_plugin_traces_list`, `ppds_plugin_traces_get`,
-`ppds_plugin_traces_timeline`, `ppds_plugin_traces_delete`.
+`ppds_plugin_traces_timeline`.
 
 ## The declarative loop
 

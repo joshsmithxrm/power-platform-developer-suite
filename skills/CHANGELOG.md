@@ -22,6 +22,9 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   `webresources push --force`, `--confirm-env` for views, forms and flows, exit
   code 12, new error codes, and the sign-in variables for CI jobs. The generated
   flag tables still show the published 1.4.2.
+- The MCP server only reads, with 15 tools, as in 2.0. The skills name only those
+  and use the CLI for everything else. An agent without a shell says that it
+  cannot make a change, and gives the command to run.
 
 ### Removed
 
