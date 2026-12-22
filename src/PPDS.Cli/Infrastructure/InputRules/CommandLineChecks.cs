@@ -40,6 +40,51 @@ internal static partial class CommandLineChecks
     private static partial Regex OptionLike();
 
     /// <summary>
+    /// The parser takes a word that starts with '@' for a file with more of the command line. Behind an option for a secret
+    /// it is the secret, so the two are joined with '=', where the parser does not look for a file.
+    /// </summary>
+    internal static IReadOnlyList<string> KeepSecretsAsTyped(IReadOnlyList<string> args)
+    {
+        var kept = new List<string>(args.Count);
+        var literal = false;
+        foreach (var arg in args)
+        {
+            if (!literal && arg.StartsWith('@') && kept.Count > 0 && SecretOptions.Contains(kept[^1]))
+            {
+                kept[^1] += "=" + arg;
+                continue;
+            }
+
+            literal |= arg == "--";
+            kept.Add(arg);
+        }
+
+        return kept;
+    }
+
+    /// <summary>
+    /// How a command line is read: short options are not bundled (#2121), and a file named with '@' that cannot be read is
+    /// refused without its name, which may be a secret behind a misspelled option.
+    /// </summary>
+    internal static ParserConfiguration ParserConfiguration()
+    {
+        var configuration = new ParserConfiguration { EnablePosixBundling = false };
+        var read = configuration.ResponseFileTokenReplacer!;
+        configuration.ResponseFileTokenReplacer = (string name, out IReadOnlyList<string>? words, out string? error) =>
+        {
+            if (read(name, out words, out error)) return true;
+            if (!string.IsNullOrWhiteSpace(error))
+            {
+                error = "A word that starts with '@' names a file with more of the command line, and that file cannot be read. " +
+                    "The word is not shown, because it may be a secret. To use it as the value of an option, write --option=@value.";
+            }
+
+            return false;
+        };
+        return configuration;
+    }
+
+    /// <summary>
     /// What is wrong with the values given to <paramref name="child"/>, one message each.
     /// </summary>
     public static IEnumerable<string> Problems(ParseResult parseResult, SymbolResult child)
@@ -141,13 +186,13 @@ internal static partial class CommandLineChecks
             {
                 lastSecret = secret.Contains(token.Value) ? token.Value : null;
             }
-            else if (token.Type == TokenType.Argument && token.Value.StartsWith("--", StringComparison.Ordinal) && OptionName(token.Value) is not null &&
-                leftOver.Contains(token.Value))
+            else if (token.Type == TokenType.Argument && !literals.Contains(token) && token.Value.StartsWith("--", StringComparison.Ordinal) &&
+                OptionName(token.Value) is not null && leftOver.Contains(token.Value))
             {
                 // More likely a misspelled option than a part of the secret, so it is named below. What follows it is not.
                 lastSecret = null;
             }
-            else if (lastSecret is not null && token.Type == TokenType.Argument && !literals.Contains(token) && leftOver.Contains(token.Value))
+            else if (lastSecret is not null && token.Type == TokenType.Argument && leftOver.Contains(token.Value))
             {
                 if (behindSecret.Count == 0)
                 {
@@ -175,7 +220,9 @@ internal static partial class CommandLineChecks
                     // option is then reported on the next run, which is better than showing a secret.
                     awaitingValue = token.Value.Length <= name.Length + 1;
                     // A secret can start with a dash, so what follows an unknown option is not named.
-                    if (!unknownCommand && !mayBeValue && Joined(secret, token.Value) is { } option)
+                    // "-password" is an option with a dash too few, not a value behind '-p'.
+                    var dashTooFew = own.Contains("--" + name.TrimStart('-'));
+                    if (!unknownCommand && !mayBeValue && !dashTooFew && Joined(secret, token.Value) is { } option)
                     {
                         problems.Add($"The text directly behind '{option}' is not shown, because it may be a secret. Put a space or '=' between an option and its value");
                         if (OldSpellings.Refusal(command, option) is { } moved) problems.Add(moved);

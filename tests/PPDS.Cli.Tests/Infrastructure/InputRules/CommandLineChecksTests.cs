@@ -157,6 +157,11 @@ public sealed class CommandLineChecksTests
     [InlineData("auth create --password my hunter2 -hunter2", "'--password'")]
     [InlineData("auth create --password=my hunter2 --name x", "'--password'")]
     [InlineData("auth create --clientSecret my --bogus hunter2", "'--bogus'")]
+    [InlineData("auth create --password my -- hunter2", "'--password'")]
+    [InlineData("auth create --password my -- --hunter2", "'--password'")]
+    [InlineData("auth create --pasword @hunter2", "'--pasword'")]
+    [InlineData("auth create --pasword @hunter2", "--option=@value")]
+    [InlineData("auth create -p @hunter2", "Use '--password'")]
     [InlineData("service-endpoints register webhook x --url https://example.test --auth-type WebhookKey --auth-value my hunter2", "'--auth-value'")]
     [InlineData("service-endpoints register webhook x --url https://example.test --auth-type WebhookKey --auth-valuehunter2", "'--auth-value'")]
     public void ASecretTypedInTheWrongPlace_IsNotRepeated(string line, string shown)
@@ -169,6 +174,57 @@ public sealed class CommandLineChecksTests
             Assert.Contains(shown, error, StringComparison.Ordinal);
             Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void ASecretThatStartsWithAnAt_IsTakenAsItIs()
+    {
+        foreach (var option in CommandLineChecks.SecretOptions)
+        {
+            var command = Commands().First(c => c.Command.Options.Any(o => o.Name == option));
+            var target = command.Command.Options.Single(o => o.Name == option);
+
+            var result = Program.Parse(Root.Value, [.. command.Path, option, "@hunter2", "--", option, "@hunter2"]);
+
+            Assert.Equal("@hunter2", Assert.Single(result.GetResult(target)!.Tokens).Value);
+        }
+    }
+
+    [Fact]
+    public void AFileWithOptionsThatIsMissing_IsNotNamed()
+    {
+        var error = Assert.Single(Program.Parse(Root.Value, ["auth", "create", "--password", "my", "@hunter2"]).Errors).Message;
+
+        Assert.Contains("--option=@value", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AFileWithOptions_IsStillRead()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, "--name\nfrom-file\n");
+            var result = Program.Parse(Root.Value, ["auth", "create", "@" + file]);
+
+            Assert.Empty(result.Errors);
+            var name = result.CommandResult.Command.Options.OfType<Option<string>>().Single(option => option.Name == "--name");
+            Assert.Equal("from-file", result.GetValue(name));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void AnOptionForASecretWithOneDash_IsNamed()
+    {
+        var (_, error) = Refuse("auth", "create", "-password", "hunter2");
+
+        Assert.Contains("the closest is '--password'", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
     }
 
     [Fact]

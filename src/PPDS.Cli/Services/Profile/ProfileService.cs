@@ -685,14 +685,18 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
     }
 
     /// <summary>
-    /// The error for a failed environment resolution on profile update: <c>Connection.AmbiguousEnvironment</c> when
-    /// the identifier names more than one environment exactly, otherwise <c>Connection.EnvironmentNotFound</c> (#1834).
+    /// The error for a failed environment resolution: <c>Connection.AmbiguousEnvironment</c> when the identifier names
+    /// more than one environment exactly (#1834), the code of a refused sign-in or lookup when the resolution has one,
+    /// otherwise <c>Connection.EnvironmentNotFound</c>.
     /// </summary>
     internal static PpdsException ResolutionFailure(EnvironmentResolutionResult result)
         => new(
-            result.ErrorCode == PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous
-                ? ErrorCodes.Connection.AmbiguousEnvironment
-                : ErrorCodes.Connection.EnvironmentNotFound,
+            result.ErrorCode switch
+            {
+                PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous => ErrorCodes.Connection.AmbiguousEnvironment,
+                null or PPDS.Auth.AuthErrorCodes.EnvironmentNotFound => ErrorCodes.Connection.EnvironmentNotFound,
+                var code => code,
+            },
             result.ErrorMessage ?? "Environment not found.");
 
     /// <summary>

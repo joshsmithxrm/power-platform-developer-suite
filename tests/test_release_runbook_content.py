@@ -66,8 +66,14 @@ def checkout(tmp_path):
     git("config", "tag.gpgsign", "false", cwd=work)
     git("remote", "add", "origin", origin.as_posix(), cwd=work)
     commits = {}
-    for name in ("release", "newer"):
-        git("commit", "-q", "--allow-empty", "-m", name, cwd=work)
+    check = work / "scripts/ci/check_changelog_entry.py"
+    check.parent.mkdir(parents=True)
+    shutil.copy(ROOT / "scripts/ci/check_changelog_entry.py", check)
+    # The newest commit has no date: only the changelog of the commit that gets the tag counts.
+    for name, heading in (("release", "## [2.0.0] - 2027-01-10"), ("newer", "## [2.0.0] - Unreleased")):
+        (work / "CHANGELOG.md").write_text(f"# Changelog\n\n{heading}\n\n- **Breaking:** x.\n", encoding="utf-8")
+        git("add", "-A", cwd=work)
+        git("commit", "-q", "-m", name, cwd=work)
         commits[name] = git("rev-parse", "HEAD", cwd=work)
     git("push", "-q", "origin", "main", cwd=work)
     git("commit", "-q", "--allow-empty", "-m", "not on main", cwd=work)
@@ -88,6 +94,24 @@ def checkout(tmp_path):
 def test_the_tag_block_pushes_the_reviewed_commit_also_when_main_has_moved_on(checkout, tag):
     push, commits = checkout
     assert push(tag, "release") == (0, {f"refs/tags/{tag}": commits["release"]})
+
+
+def test_the_tag_block_creates_no_tag_when_the_changelog_of_the_commit_does_not_fit(checkout):
+    push, commits = checkout
+    assert push("v2.0.0", "newer") == (1, {})  # no date
+    assert push("v2.0.1", "release") == (1, {})  # no section
+    # No tag was left behind in the checkout either, so the right commit can still be tagged.
+    assert push("v2.0.0", "release") == (0, {"refs/tags/v2.0.0": commits["release"]})
+    assert push("v2.0.0-rc.1", "newer")[0] == 0
+    # The extension and PPDS.Plugins have a changelog of their own.
+    assert push("Plugins-v3.1.1", "newer")[0] == 0
+
+
+def test_a_stop_at_the_changelog_check_is_explained_under_the_name_of_its_step():
+    for name in ("publish-nuget.yml", "release-cli.yml"):
+        workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+        step = next(s for s in workflow["jobs"]["require-full-verification"]["steps"] if "--tag" in s.get("run", ""))
+        assert f'**The release stopped at "{step["name"]}".**' in RUNBOOK.replace("\n", " ")
 
 
 def test_the_tag_block_refuses_a_commit_outside_main_an_old_tag_name_and_another_repository(checkout):

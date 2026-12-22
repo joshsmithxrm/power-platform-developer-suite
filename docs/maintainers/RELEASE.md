@@ -36,8 +36,11 @@ There is no calendar, and nothing is published by a merge. Releases are made fro
 
 Every release workflow first runs `scripts/ci/require_full_verification.py`. It stops unless the tagged commit is on
 `main` and Full verification passed on exactly that commit, in a run that was started by hand. Only a dry run of the
-extension skips it. The jobs that upload use the GitHub environment `release`, which accepts release tags only. A tag
-that the environment does not accept fails before anything is uploaded.
+extension skips it. A `v*` tag also stops when the root `CHANGELOG.md` has no section for its version, when the section of
+a stable version has no date, or when a breaking change is in a version that is not a new major
+(`scripts/ci/check_changelog_entry.py --tag`). The jobs that upload use the GitHub environment `release`, which accepts
+`v*`, `Extension-v*`, `Plugins-v*` and the tag names of 1.x. A tag that the environment does not accept fails before
+anything is uploaded.
 
 **NuGet.** The `build-package` job has no credentials. It runs `scripts/ci/pack_release.sh`, which builds every package of
 the tag and then checks, with `scripts/ci/verify_release_inputs.py`:
@@ -58,8 +61,10 @@ The last job takes every package from nuget.org like a user would. It compares i
 built, runs the tools, and compiles a small project against the libraries.
 
 **CLI binaries.** `release-cli.yml` owns the GitHub release: nobody creates it by hand. It drafts the release with the
-notes from the changelog, uploads the five binaries and `checksums.sha256`, and publishes it when they are complete. A
-re-run continues its own draft and replaces nothing. Afterwards it downloads and checks the public files.
+notes from the section of its version in the root `CHANGELOG.md`, uploads the five binaries and `checksums.sha256`, and
+publishes it when they are complete. GitHub allows 125,000 characters. For a longer section, the notes are its
+introduction, the number of changes of each package and a link to the whole section. A re-run continues its own draft and
+replaces nothing. Afterwards it downloads and checks the public files.
 
 **Extension.** `extension-publish.yml` checks the manifest, the channel, each VSIX and the CLI inside it, and publishes
 exactly those files. Afterwards it downloads and checks all four from the Marketplace. A stable extension never bundles a
@@ -79,12 +84,12 @@ fallback to one. The login user is **joshsmithxrm**, the nuget.org account that 
 checks `NUGET_PUBLISH_USER` uses the same name. NuGet's token service searches policies by their creator, so the login user
 must be the **individual policy creator**.
 
-A policy [covers only the packages its owner owns](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing).
-Create it while signed in as joshsmithxrm, and choose joshsmithxrm as its owner. Use repository owner `joshsmithxrm`,
-repository `power-platform-developer-suite`, workflow `publish-nuget.yml` and environment `release`. If nuget.org offers a
-package list, limit it to PPDS.Cli, PPDS.Dataverse, PPDS.Mcp, PPDS.Migration and PPDS.Plugins, new versions only. The
-first policy, `PPDS-GitHub-Actions`, was created under the account JoshSmithMSFT, which was seen in December 2026 to own no
-packages, so it could not have published any of them.
+The policy is active since 2026-12-22 for PPDS.Cli, PPDS.Dataverse, PPDS.Mcp, PPDS.Migration and PPDS.Plugins. If it ever
+has to be made again: a policy
+[covers only the packages its owner owns](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing), so create
+it while signed in as joshsmithxrm, and choose joshsmithxrm as its owner. Use repository owner `joshsmithxrm`, repository
+`power-platform-developer-suite`, workflow `publish-nuget.yml` and environment `release`. If nuget.org offers a package
+list, limit it to those five, new versions only.
 
 nuget.org checks the repository, the workflow file name and, when the policy names one, the environment. It does not check
 the branch, so the policy must name `release`. Only the `publish` job may request the token (`id-token: write`), and
@@ -101,10 +106,10 @@ References: [NuGet trusted publishing](https://learn.microsoft.com/en-us/nuget/n
 
 | Surface | Signing or publishing credential | Workflow |
 |---|---|---|
-| NuGet packages and symbols | Temporary API key from NuGet trusted publishing (OIDC via `NuGet/login`, [above](#nuget-trusted-publishing)). The current workflow reads no stored NuGet key; tags cut before this workflow still carry the historical publisher that used the `NUGET_API_KEY` secret, so a rerun of such a tag uses that secret and fails once it is deleted | `.github/workflows/publish-nuget.yml` |
-| PPDS.Plugins assembly strong name | No secret: the committed `src/PPDS.Plugins/PPDS.Plugins.snk`, public on purpose ([Strong-Name Keys](#strong-name-keys)) | Every build |
+| NuGet packages and symbols | Temporary API key from NuGet trusted publishing (OIDC via `NuGet/login`, [above](#nuget-trusted-publishing)). There is no stored NuGet key: the `NUGET_API_KEY` secret was deleted on 2026-12-22. A rerun of a tag from before this workflow fails, because its publisher used that secret | `.github/workflows/publish-nuget.yml` |
+| PPDS.Plugins assembly strong name | No secret (`PLUGINS_SNK_BASE64` was deleted on 2026-12-22): the committed `src/PPDS.Plugins/PPDS.Plugins.snk`, public on purpose ([Strong-Name Keys](#strong-name-keys)) | Every build |
 | Other .NET assemblies | Not strong-name signed | n/a |
-| VS Code Extension | Short-lived credential from [Marketplace trusted publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) (`vsce publish --oidc`). The Marketplace policy names this repository, `extension-publish.yml` and the `release` environment. The workflow uses no stored token. Tags cut before this workflow use the `ADO_MARKETPLACE_PAT` secret, so a rerun of such a tag fails once it is deleted; release a new version instead | `.github/workflows/extension-publish.yml` |
+| VS Code Extension | Short-lived credential from [Marketplace trusted publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) (`vsce publish --oidc`). The Marketplace policy names this repository, `extension-publish.yml` and the `release` environment. The workflow uses no stored token. The `ADO_MARKETPLACE_PAT` secret, which older tags use, stays until the first extension release through trusted publishing has worked. Delete it then. A rerun of an older tag fails after that; release a new version instead | `.github/workflows/extension-publish.yml` |
 | CLI GitHub release and binaries | The workflow's `GITHUB_TOKEN` | `.github/workflows/release-cli.yml` |
 | Windows code signing of CLI `.exe` files | **Not implemented.** `release-cli.yml` ships unsigned executables, so users may see SmartScreen warnings. There is no `signtool` step and no signing-certificate secret; adding Authenticode signing is a follow-up. | n/a |
 | macOS notarization | Not implemented. If added, it would run as a post-sign step in `release-cli.yml`, which builds the macOS binaries. | n/a |

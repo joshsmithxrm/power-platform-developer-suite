@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -145,16 +146,20 @@ namespace PPDS.Dataverse.DependencyInjection
                 {
                     // Explicit environment parameter - use that
                     var env = EnvironmentResolver.GetEnvironment(options, environment);
+                    RequireReadableConnections(section, options, env);
                     ApplyEnvironment(options, env);
                 }
                 else if (options.Environments.Count > 0)
                 {
                     // Environments defined but no explicit param - use default resolution
                     var env = EnvironmentResolver.GetDefaultEnvironment(options);
+                    RequireReadableConnections(section, options, env);
                     ApplyEnvironment(options, env);
                 }
                 else
                 {
+                    RequireReadableConnections(section.GetSection("Connections"));
+
                     // Root-level Connections - track source index (no environment)
                     TrackConnectionSources(options.Connections, environmentName: null);
                 }
@@ -176,6 +181,33 @@ namespace PPDS.Dataverse.DependencyInjection
             RegisterServices(services);
 
             return services;
+        }
+
+        private static void RequireReadableConnections(
+            IConfigurationSection section, DataverseOptions options, DataverseEnvironmentOptions env)
+        {
+            var name = options.Environments.First(e => ReferenceEquals(e.Value, env)).Key;
+            RequireReadableConnections(section.GetSection("Environments").GetSection(name).GetSection("Connections"));
+        }
+
+        /// <summary>
+        /// Refuses a connection with a value that cannot be converted, such as an unknown AuthType. Binding a list
+        /// leaves such an entry out without an error, so the pool would run without it. Binding the entry itself
+        /// reports the value and where it is.
+        /// </summary>
+        private static void RequireReadableConnections(IConfigurationSection connections)
+        {
+            foreach (var connection in connections.GetChildren())
+            {
+                try
+                {
+                    connection.Get<DataverseConnection>();
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new ConfigurationException($"A Dataverse connection in the configuration cannot be read. {ex.Message}", ex);
+                }
+            }
         }
 
         /// <summary>

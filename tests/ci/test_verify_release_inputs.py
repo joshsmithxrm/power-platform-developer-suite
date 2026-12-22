@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -366,6 +367,34 @@ class TestCliReleasePlan:
         assert guard.changelog_notes("## [2.0.0-rc.1]\n- candidate\n" + text, "2.0.0-rc.1") == "- candidate\n"
         with pytest.raises(guard.Error):
             guard.changelog_notes(text, "2.1.0-rc.1")
+
+    def test_a_section_that_fits_is_used_whole(self):
+        entry = "- " + "x" * 98 + "\n"
+        notes = guard.changelog_notes("## [2.1.0] - 2027-01-10\n\n" + entry * 1100, "2.1.0")
+        assert notes == entry * 1100
+
+    def test_a_section_too_long_for_github_gives_its_introduction_and_the_way_to_the_rest(self):
+        # GitHub refuses a release body of more than 125,000 characters, after the packages are already public.
+        text = ("## [2.0.0] - Unreleased\n\nRead the guide.\n\n### PPDS.Cli\n\n#### Fixed\n\n- **Breaking:** a.\n- "
+                + "x" * 125_000 + "\n  - a detail\n\n### PPDS.Mcp\n\n- b.\n\n## [PPDS.Cli 1.4.3] - 2026-12-22\n\n- old\n")
+        assert guard.changelog_notes(text, "2.0.0") == (
+            "Read the guide.\n\nThe full list is too long for this page. [Read it in the changelog]"
+            f"(https://github.com/{public.REPOSITORY}/blob/main/CHANGELOG.md#200---unreleased):\n\n"
+            "- PPDS.Cli: 2 changes, 1 of them breaking\n- PPDS.Mcp: 1 changes, 0 of them breaking\n")
+
+    def test_an_introduction_that_is_too_long_itself_fails(self):
+        with pytest.raises(guard.Error, match="introduction"):
+            guard.changelog_notes("## [2.0.0]\n\n" + "x" * 125_000 + "\n\n### PPDS.Cli\n\n- a\n", "2.0.0")
+
+    def test_the_notes_of_the_next_release_fit(self, tmp_path):
+        # The runbook leaves the section of the next version open, so the newest section is the next release.
+        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        version = re.search(r"(?m)^## \[(\d[^\]]*)\]", text).group(1)
+        notes = guard.changelog_notes(text, version)
+        cli_assets(tmp_path)
+        body = guard.cli_release_plan([[]], f"v{version}", SHA, "123", notes, tmp_path)["body"]
+        assert len(body) <= 125_000
+        assert "/blob/main/" not in body
 
     @pytest.mark.parametrize("text", ["## [Unreleased]\n- future", "## [1.5.0]\n## [1.5.0]\n- duplicate", "## [1.5.0]\n### Added\n", "## [1.5.0-beta.1]\n- prerelease"])
     def test_missing_empty_ambiguous_or_wrong_version_notes_fail(self, text):

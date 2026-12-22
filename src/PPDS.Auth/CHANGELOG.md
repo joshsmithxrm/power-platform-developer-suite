@@ -1,15 +1,15 @@
 # Changelog - PPDS.Auth
 
-All notable changes to PPDS.Auth will be documented in this file.
+The history of PPDS.Auth up to PPDS 2.0. Later changes are in the [shared changelog](../../CHANGELOG.md), under the CLI or the MCP server.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), under the rules in [docs/VERSIONING.md](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/VERSIONING.md).
 
 ## [Unreleased]
 
-## [1.2.1] - Unreleased
+## [1.2.1] - Not published
 
-**Breaking: PPDS.Auth is no longer published.** 1.1.2 is the last version on NuGet. The changes below, and those of 1.2.0, reach users with the CLI and the MCP server 2.0.0, which contain this library. A program that connects to Dataverse can use PPDS.Dataverse, which signs in by itself with a client secret, a certificate, a managed identity or OAuth.
+**Breaking: PPDS.Auth is no longer published.** 1.1.2 is the last version on NuGet. The changes below, and those of 1.2.0, reach users with the CLI and the MCP server 2.0.0, which contain this library. A program that connects to Dataverse can use PPDS.Dataverse, which signs in by itself with a client secret, a certificate or OAuth. For a managed identity and other ways, [get the token yourself](https://joshsmithxrm.github.io/ppds-docs/docs/guides/authentication#sign-in-from-c).
 
 ### Added
 
@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Linux, `NativeCredentialStore` finds, removes and clears a secret in the plain-text file also when it is opened without `allowCleartextFallback` (#2490). It looked only in libsecret. The file goes first, so a secret left in it by an earlier version wins over a newer one in the keyring. Storing a secret again without that option deletes the plain-text copy. When the keyring refuses, `RemoveAsync` and `ClearAsync` delete the plain-text copy and then fail with `Auth.CredentialStoreFailure`. The constructor no longer sets `GCM_CREDENTIAL_STORE` for the process.
 - `ProfileStore` refuses to change a profiles file that a newer PPDS version wrote, with `ProfilesFileException`. It can still read the file. Before, a save dropped every field this version does not know and marked the file as its own version.
 - **Breaking:** `ProfileCollection.GetByNameOrIndex("[2] name")` returns profile 2 only if it has that name. It ignored the name before (#2156).
 - `PowerPlatformTokenProvider` accepts managed identity, GitHub and Azure DevOps federation, and user name with password (#2363). It refused them, so SQL queries and API requests did not work with such profiles.

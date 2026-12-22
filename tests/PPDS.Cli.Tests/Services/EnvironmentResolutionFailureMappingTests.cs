@@ -56,6 +56,14 @@ public class EnvironmentResolutionFailureMappingTests
     }
 
     [Fact]
+    public void ARefusedLookup_KeepsItsOwnCode()
+    {
+        var refused = EnvironmentResolutionResult.Failed("BAP API access denied.", AuthErrorCodes.BapApiForbidden);
+
+        ProfileService.ResolutionFailure(refused).ErrorCode.Should().Be("Auth.BapApiForbidden");
+    }
+
+    [Fact]
     public void ProfileCreate_PartialName_IsEnvironmentNotFound_ListingNearMatch()
     {
         var environments = new List<DiscoveredEnvironment>

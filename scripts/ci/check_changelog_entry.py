@@ -4,9 +4,8 @@
 A pull request that changes a package under ``src/`` must, in the same pull
 request:
 
-1. add an entry to that package's ``src/<package>/CHANGELOG.md`` under the
-   package's ``## [X.Y.Z] - Unreleased`` section (not the empty
-   ``## [Unreleased]`` section; see CONTRIBUTING.md), and
+1. add an entry to the package's changelog under the ``## [X.Y.Z] - Unreleased``
+   section (not the empty ``## [Unreleased]`` section; see CONTRIBUTING.md), and
 2. say in its description whether it is breaking: a ``Breaking: yes`` or
    ``Breaking: no`` line, or the "Breaking changes" section of the pull
    request template.
@@ -14,7 +13,20 @@ request:
 The statement must agree with the ``breaking-change`` label, because the label
 is what whoever prepares a release searches for when choosing the version
 (docs/maintainers/runbooks/release.md). A breaking pull request's
-changelog entry must say "breaking", so the release notes say it too.
+changelog entry must start with "**Breaking", so the release notes say it too.
+
+**Which changelog.** PPDS.Cli, PPDS.Mcp, PPDS.Dataverse and PPDS.Migration are
+released together with one version and share the ``CHANGELOG.md`` at the root.
+A change to one of them needs an entry under its own ``### <package>`` heading
+there. PPDS.Auth is a part of the CLI and the MCP server, so its entry goes under
+the heading of whichever package shows the change. Every other package has
+``src/<package>/CHANGELOG.md``.
+
+**A breaking change needs a new major version** (docs/VERSIONING.md, rules 1.1
+and 3.3). In the shared changelog, an entry that starts with "**Breaking" may
+only be in the section of a version X.0.0. An entry that ships earlier under an
+exception names the rule: "docs/VERSIONING.md 3.4" or "3.5". This is checked for
+every pull request that changes the file, and with ``--tag`` before a release.
 
 **Reading the statement.** The statement is the whole "Breaking changes"
 section (HTML comments and a trailing "Generated with …" footer removed), or
@@ -33,7 +45,7 @@ Not checked:
   exists and is the maintainer's to apply;
 - Dependabot pull requests (a bot cannot write the entry or the statement);
 - files at the known test locations under ``src/`` (``NON_BEHAVIOUR_PATHS``),
-  ``*.md``/``*.mdx`` documentation, and the package's own CHANGELOG;
+  ``*.md``/``*.mdx`` documentation, and the changelogs;
 - paths under ``src/`` that belong to no package with a CHANGELOG
   (``src/PPDS.Analyzers`` is a build-time analyzer, never shipped).
 
@@ -54,6 +66,10 @@ Usage:
     #   {"files": [{"path": ..., "before": ..., "after": ...}],
     #    "labels": [...], "body": "...", "author": "..."}
     python scripts/ci/check_changelog_entry.py --input-json pr.json
+
+    # Before a release: the shared changelog has a dated section for this version, and
+    # no breaking change is in the section of a version that is not a new major.
+    python scripts/ci/check_changelog_entry.py --tag v2.0.0
 
 Exit codes:
     0 - passed, or not applicable
@@ -89,11 +105,23 @@ NON_BEHAVIOUR_PATHS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 SRC_PACKAGE_RE = re.compile(r"^src/(?P<package>[^/]+)/")
 CHANGELOG_RE = re.compile(r"^src/(?P<package>[^/]+)/CHANGELOG\.md$")
+SHARED_CHANGELOG = "CHANGELOG.md"
+# Released together with one version (docs/VERSIONING.md, rule 1.1).
+SHARED_PACKAGES = ("PPDS.Cli", "PPDS.Mcp", "PPDS.Dataverse", "PPDS.Migration")
+# Not published; a part of the shared packages (rule 1.2).
+EMBEDDED_PACKAGES = ("PPDS.Auth",)
 VERSION_UNRELEASED_RE = re.compile(
     r"^## \[(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\] - Unreleased\s*$"
 )
 EMPTY_UNRELEASED_RE = re.compile(r"^## \[Unreleased\]\s*$", re.IGNORECASE)
 SECTION_HEADING_RE = re.compile(r"^## ")
+PACKAGE_HEADING_RE = re.compile(r"^### (?P<package>\S+)\s*$")
+# Only a shared release: the 1.x sections are headed "## [PPDS.Cli 1.4.3]".
+SHARED_VERSION_RE = re.compile(r"^## \[(?P<version>(?P<core>\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?)\]")
+BREAKING_ENTRY_RE = re.compile(r"^\s*(?:[-*+]\s+)?\*\*Breaking\b", re.IGNORECASE)
+EXCEPTION_RE = re.compile(r"VERSIONING\.md(?:\)|,)? (?:rule )?3\.[45]\b")
+RELEASE_DATE_RE = re.compile(r"\] - \d{4}-\d{2}-\d{2}\s*$")
+TAG_RE = re.compile(r"^v(?P<version>(?P<core>\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?)$")
 BREAKING_HEADING_RE = re.compile(r"^#{2,3}\s+Breaking(\s+changes?)?\s*:?\s*$", re.IGNORECASE)
 BREAKING_LINE_RE = re.compile(r"^\s*[-*]?\s*\**Breaking\**\s*:\**\s*(?P<rest>.*)$", re.IGNORECASE)
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -137,13 +165,68 @@ class Result:
 
 
 def changelog_path(package: str) -> str:
+    if package in SHARED_PACKAGES or package in EMBEDDED_PACKAGES:
+        return SHARED_CHANGELOG
     return f"src/{package}/CHANGELOG.md"
+
+
+def package_headings(package: str) -> tuple[str, ...]:
+    """The ``### <package>`` headings that may hold an entry of ``package`` (none: any place in the section)."""
+    if package in SHARED_PACKAGES:
+        return (package,)
+    return SHARED_PACKAGES if package in EMBEDDED_PACKAGES else ()
+
+
+def breaking_version_errors(changelog: str) -> list[str]:
+    """Breaking entries of the shared changelog in a version that is not a new major."""
+    errors: list[str] = []
+    version = core = None
+    for number, line in enumerate(changelog.splitlines(), start=1):
+        if SECTION_HEADING_RE.match(line):
+            match = SHARED_VERSION_RE.match(line)
+            version, core = match.group("version", "core") if match else (None, None)
+        elif core and not core.endswith(".0.0") and BREAKING_ENTRY_RE.match(line) and not EXCEPTION_RE.search(line):
+            major = int(core.split(".")[0]) + 1
+            errors.append(
+                f"{SHARED_CHANGELOG}:{number}: a breaking change is in the section of {version}, which is not a "
+                f"new major version. The next version is {major}.0.0 instead (docs/VERSIONING.md, rule 3.3). If "
+                "it may ship earlier, name the rule in the entry: \"docs/VERSIONING.md 3.4\" or \"3.5\"."
+            )
+    return errors
+
+
+def check_release(changelog: str, tag: str) -> Result:
+    """The shared changelog fits the release of ``tag``.
+
+    A stable version needs a release date. A pre-release may use the open section of its version.
+    """
+    result = Result()
+    match = TAG_RE.match(tag)
+    if not match:
+        result.failures.append(f"{tag} is not the tag of a shared version, such as v2.0.0.")
+        return result
+    sections = {found.group("version"): line for line in changelog.splitlines()
+                if (found := SHARED_VERSION_RE.match(line))}
+    if not sections.keys() & {match.group("version"), match.group("core")}:
+        result.failures.append(
+            f"{SHARED_CHANGELOG} has no section for {match.group('version')}. Its newest changes are "
+            "under another version, or the section is missing."
+        )
+    elif tag == f"v{match.group('core')}" and not RELEASE_DATE_RE.search(sections[tag[1:]]):
+        result.failures.append(
+            f"The section of {tag[1:]} in {SHARED_CHANGELOG} has no release date: \"{sections[tag[1:]].strip()}\". "
+            "End its heading with the date (release runbook, step 2)."
+        )
+    result.failures.extend(breaking_version_errors(changelog))
+    if result.passed:
+        result.notes.append(f"{SHARED_CHANGELOG} fits {tag}.")
+    return result
 
 
 def non_behaviour_reason(path: str, package: str) -> Optional[str]:
     """Return why ``path`` is not a behaviour change, or None if it is one."""
-    if path == changelog_path(package):
-        return "package changelog"
+    if CHANGELOG_RE.match(path):
+        return "changelog"
     for pattern, reason in NON_BEHAVIOUR_PATHS:
         if pattern.search(path):
             return reason
@@ -176,12 +259,22 @@ def behaviour_packages(
     return found, notes
 
 
-def _section_of(lines: Sequence[str], index: int) -> str:
-    """Return the ``## `` heading line above ``lines[index]`` ('' if none)."""
+@dataclass(frozen=True)
+class Entry:
+    section: str  # the "## " heading line above it, "" if none
+    package: str  # the "### <package>" heading above it in that section, "" if none
+    line: str
+
+
+def _place_of(lines: Sequence[str], index: int) -> tuple[str, str]:
+    """Return the ``## `` heading line and the ``### `` name above ``lines[index]`` ('' if none)."""
+    package = ""
     for i in range(index, -1, -1):
         if SECTION_HEADING_RE.match(lines[i]):
-            return lines[i].rstrip()
-    return ""
+            return lines[i].rstrip(), package
+        if not package and (match := PACKAGE_HEADING_RE.match(lines[i])):
+            package = match.group("package")
+    return "", package
 
 
 def is_entry_text(line: str) -> bool:
@@ -192,40 +285,43 @@ def is_entry_text(line: str) -> bool:
     return bool(re.sub(r"^(?:[-*+]|\d+[.)])\s*", "", text).strip(" -*+"))
 
 
-def changed_lines(before: Optional[str], after: Optional[str]) -> tuple[list[tuple[str, str]], list[str]]:
-    """Return (added entry lines with their section heading, removed entry lines)."""
+def changed_lines(before: Optional[str], after: Optional[str]) -> tuple[list[Entry], list[str]]:
+    """Return (added entry lines with their place, removed entry lines)."""
     old = (before or "").splitlines()
     new = (after or "").splitlines()
-    added: list[tuple[str, str]] = []
+    added: list[Entry] = []
     removed: list[str] = []
     matcher = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag in {"delete", "replace"}:
             removed.extend(line for line in old[i1:i2] if is_entry_text(line))
         if tag in {"insert", "replace"}:
-            added.extend((_section_of(new, j), new[j]) for j in range(j1, j2) if is_entry_text(new[j]))
+            added.extend(Entry(*_place_of(new, j), new[j]) for j in range(j1, j2) if is_entry_text(new[j]))
     return added, removed
-
-
-def added_entries(before: Optional[str], after: Optional[str]) -> list[tuple[str, str]]:
-    return changed_lines(before, after)[0]
 
 
 def check_changelog(package: str, change: Optional[FileChange]) -> tuple[Optional[str], list[str]]:
     """Return ``(failure or None, entry lines under the version section)``."""
     path = changelog_path(package)
+    headings = package_headings(package)
+    under = " or ".join(f"`### {name}`" for name in headings)
+    place = f"under {under} in the" if headings else "under the package's"
     if change is None:
         return (
             f"{package}: behaviour changed but {path} was not changed. Add an entry "
-            f"under the package's `## [X.Y.Z] - Unreleased` section. {INTERNAL_HINT}",
+            f"{place} `## [X.Y.Z] - Unreleased` section. {INTERNAL_HINT}",
             [],
         )
     if change.after is None:
         return (f"{package}: the pull request deletes {path}; the package's changes still need an entry.", [])
     entries, removed = changed_lines(change.before, change.after)
-    in_version = [line for heading, line in entries if VERSION_UNRELEASED_RE.match(heading)]
+    in_version = [entry for entry in entries if VERSION_UNRELEASED_RE.match(entry.section)]
+    own = [entry.line for entry in in_version if not headings or entry.package in headings]
+    if own:
+        return None, own
     if in_version:
-        return None, in_version
+        return (f"{package}: {path} has a new entry, but not under {under}. Add one there that says what "
+                "changes for the users of that package.", [])
     has_version_section = any(VERSION_UNRELEASED_RE.match(line) for line in change.after.splitlines())
     if not has_version_section:
         return (
@@ -235,14 +331,14 @@ def check_changelog(package: str, change: Optional[FileChange]) -> tuple[Optiona
             "\"Open the next version\"). Ask for it; do not invent a version.",
             [],
         )
-    if any(EMPTY_UNRELEASED_RE.match(heading) for heading, _ in entries):
+    if any(EMPTY_UNRELEASED_RE.match(entry.section) for entry in entries):
         return (
             f"{package}: the entry in {path} is under the empty `## [Unreleased]` "
-            "section. Move it under the package's `## [X.Y.Z] - Unreleased` "
+            f"section. Move it {place} `## [X.Y.Z] - Unreleased` "
             "section (see CONTRIBUTING.md).",
             [],
         )
-    elsewhere = sorted({heading or "(no section)" for heading, _ in entries})
+    elsewhere = sorted({entry.section or "(no section)" for entry in entries})
     if elsewhere:
         return (
             f"{package}: {path} changed, but no entry was added under a "
@@ -258,7 +354,7 @@ def check_changelog(package: str, change: Optional[FileChange]) -> tuple[Optiona
         )
     return (
         f"{package}: {path} changed, but no entry line was added. Add an entry "
-        "under the package's `## [X.Y.Z] - Unreleased` section.",
+        f"{place} `## [X.Y.Z] - Unreleased` section.",
         [],
     )
 
@@ -342,6 +438,17 @@ def evaluate(
     label_set = {label.strip() for label in labels if label and label.strip()}
     by_path = {change.path: change for change in changes}
 
+    shared = by_path.get(SHARED_CHANGELOG)
+    if shared and shared.after is not None:
+        result.failures.extend(breaking_version_errors(shared.after))
+    for package in SHARED_PACKAGES:
+        old = by_path.get(f"src/{package}/CHANGELOG.md")
+        if old and old.after is not None:
+            result.failures.append(
+                f"{old.path} is not used any more. Move its entries to {SHARED_CHANGELOG}, under "
+                f"`### {package}`, and delete the file."
+            )
+
     if (author or "").strip().lower() in DEPENDABOT_AUTHORS:
         result.notes.append("Dependabot pull request: not checked.")
         return result
@@ -400,7 +507,7 @@ def evaluate(
         result.notes.append(f"Breaking statement: {statement}.")
 
     if statement == "yes" and packages and entry_lines and not any(
-        re.search(r"(?<!non-)(?<!non )\bbreaking\b", line, re.IGNORECASE) for line in entry_lines
+        BREAKING_ENTRY_RE.match(line) for line in entry_lines
     ):
         result.failures.append(
             "The change is breaking but no changelog entry says so. Start the entry "
@@ -414,7 +521,8 @@ def evaluate(
 # ---------------------------------------------------------------------------
 
 def discover_packages(repo_root: Path) -> list[str]:
-    return sorted(path.parent.name for path in (repo_root / "src").glob("*/CHANGELOG.md"))
+    own = {path.parent.name for path in (repo_root / "src").glob("*/CHANGELOG.md")}
+    return sorted(own | {*SHARED_PACKAGES, *EMBEDDED_PACKAGES})
 
 
 def _git(repo_root: Path, *args: str, allow_missing: bool = False) -> Optional[str]:
@@ -430,8 +538,8 @@ def _git(repo_root: Path, *args: str, allow_missing: bool = False) -> Optional[s
 
 
 def packages_at(repo_root: Path, *revisions: str) -> list[str]:
-    """Packages with a CHANGELOG at any of ``revisions``."""
-    found: set[str] = set()
+    """Packages with a CHANGELOG at any of ``revisions``, and those that share one."""
+    found: set[str] = {*SHARED_PACKAGES, *EMBEDDED_PACKAGES}
     for revision in revisions:
         listing = _git(repo_root, "ls-tree", "-r", "--name-only", revision, "--", "src") or ""
         for line in listing.splitlines():
@@ -506,11 +614,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--event", type=Path, help="GitHub pull_request event payload")
     source.add_argument("--input-json", type=Path, help="files, labels, body and author as JSON")
+    source.add_argument("--tag", help="release tag of the shared version, such as v2.0.0")
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
     repo_root = args.repo_root.resolve()
 
     try:
+        if args.tag:
+            result = check_release((repo_root / SHARED_CHANGELOG).read_text(encoding="utf-8"), args.tag)
+            report(result)
+            return 0 if result.passed else 1
         if args.event:
             event = read_event(args.event)
             if not event["base"] or not event["head"]:
