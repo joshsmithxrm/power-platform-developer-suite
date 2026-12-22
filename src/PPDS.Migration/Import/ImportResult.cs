@@ -143,8 +143,22 @@ namespace PPDS.Migration.Import
         /// <summary>An explicit per-table skip, even when the source contains no rows.</summary>
         public bool TableSkipped { get; set; }
 
-        /// <summary>At least one outcome was uncertain and could not authorize later writes.</summary>
+        /// <summary>
+        /// Later writes were withheld for at least one row, because its first write is uncertain or because only the
+        /// number of rows that never ran is known, not which ones.
+        /// </summary>
         public bool LaterPhasesSkipped { get; set; }
+
+        /// <summary>
+        /// At least one row may or may not have been written. Rows that were rejected or never ran do not set this.
+        /// </summary>
+        public bool OutcomeUncertain
+        {
+            get => _outcomeUncertain || UnconfirmedCount > 0;
+            set => _outcomeUncertain = value;
+        }
+
+        private bool _outcomeUncertain;
 
         /// <summary>
         /// Gets or sets the entity logical name.

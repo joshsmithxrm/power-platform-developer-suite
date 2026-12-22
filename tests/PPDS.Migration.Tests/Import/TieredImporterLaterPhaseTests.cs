@@ -402,6 +402,31 @@ public class TieredImporterLaterPhaseTests
         written.IsUnknown("account", b.Id).Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(0, 1, 2, true, true, false)]   // stopped at the first row: the others were not written
+    [InlineData(1, 1, 1, true, true, true)]    // one of the others was written, but not which one
+    [InlineData(0, 1, 1, true, false, true)]   // one row has no outcome
+    [InlineData(0, 1, 2, false, false, true)]  // the rejected row is not named
+    public void RowsThatNeverRan_AreNotAnUncertainOutcome(
+        int success, int failure, int notAttempted, bool named, bool accountedFor, bool othersUnknown)
+    {
+        var rows = Enumerable.Range(0, 3).Select(_ => new Entity("account", Guid.NewGuid())).ToArray();
+        var result = new BulkOperationResult
+        {
+            SuccessCount = success, FailureCount = failure, NotAttemptedCount = notAttempted,
+            Errors = new[] { new BulkOperationError { RecordId = named ? rows[0].Id : null } }
+        };
+
+        var written = new WrittenRecordSet();
+        written.MarkWritten("account", rows, result).Should().Be(accountedFor);
+        foreach (var other in rows.Skip(1))
+        {
+            written.Contains("account", other.Id).Should().BeFalse();
+            written.IsUnknown("account", other.Id).Should().Be(othersUnknown);
+            written.HasUnconfirmedAttempt("account", other.Id).Should().BeTrue("a lookup to it is not safe to send");
+        }
+    }
+
     [Fact]
     public async Task UnaccountedRecords_MakeTheImportNotASuccess_AndSaySo()
     {

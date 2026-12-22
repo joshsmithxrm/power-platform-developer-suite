@@ -59,7 +59,11 @@ namespace PPDS.Migration.Import
         /// to them are treated as unresolved, and the records not reported failed are remembered as
         /// unknown.
         /// </summary>
-        public void MarkWritten(string entityName, IReadOnlyList<Entity> sent, BulkOperationResult result)
+        /// <returns>
+        /// False when a row that no error names may or may not have been written. True when every row is accounted for as
+        /// written, rejected or never run, even if which rows never ran is not known.
+        /// </returns>
+        public bool MarkWritten(string entityName, IReadOnlyList<Entity> sent, BulkOperationResult result)
         {
             var key = entityName.ToLowerInvariant();
             var sentIds = new HashSet<Guid>();
@@ -106,15 +110,22 @@ namespace PPDS.Migration.Import
                 || result.SuccessCount < sent.Count - Math.Min(attributedFailures, result.FailureCount)
                 || result.SuccessCount < successesOwed)
             {
+                var accountedFor = result.NotAttemptedCount > 0 && result.FailureCount <= attributedFailures
+                    && result.SuccessCount + result.NotAttemptedCount >= successesOwed
+                    && result.SuccessCount + result.FailureCount + result.NotAttemptedCount >= sent.Count;
+                // With no success, every other row never ran. Otherwise only their number is known.
+                var noneWritten = accountedFor && result.SuccessCount == 0;
                 foreach (var record in sent)
                 {
-                    if (record.Id != Guid.Empty && !failedIds.Contains(record.Id))
-                    {
+                    if (record.Id == Guid.Empty || failedIds.Contains(record.Id))
+                        continue;
+                    if (noneWritten)
+                        MarkUnconfirmed(entityName, record.Id);
+                    else
                         _unconfirmedAttempts[(key, record.Id)] = true;
-                    }
                 }
 
-                return;
+                return accountedFor;
             }
 
             foreach (var record in sent)
@@ -124,6 +135,8 @@ namespace PPDS.Migration.Import
                     _written[(key, record.Id)] = 0;
                 }
             }
+
+            return true;
         }
 
         public bool Contains(string entityName, Guid id) =>
