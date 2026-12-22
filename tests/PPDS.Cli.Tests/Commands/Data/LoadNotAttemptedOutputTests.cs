@@ -63,7 +63,8 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         var fake = Fake(parallelism);
         TimeOutTheBatchWith(fake, "r2");
 
-        var (exit, stdout, _) = await RunAsync(fake, parallelism, json: true, CancellationToken.None);
+        // Side by side the second batch can be answered first; without the option the first one would then not be sent.
+        var (exit, stdout, _) = await RunAsync(fake, parallelism, json: true, CancellationToken.None, "--continue-on-error");
 
         Assert.Equal(ExitCodes.Incomplete, exit);
         using var output = JsonDocument.Parse(stdout);
@@ -94,7 +95,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         var fake = Fake(parallelism);
         TimeOutTheBatchWith(fake, "r2");
 
-        var (exit, _, stderr) = await RunAsync(fake, parallelism, json: false, CancellationToken.None);
+        var (exit, _, stderr) = await RunAsync(fake, parallelism, json: false, CancellationToken.None, "--continue-on-error");
 
         Assert.Equal(ExitCodes.Incomplete, exit);
         Assert.Contains("Load complete", stderr);
