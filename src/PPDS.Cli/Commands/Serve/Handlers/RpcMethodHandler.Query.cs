@@ -134,9 +134,7 @@ public partial class RpcMethodHandler
             return new QueryValidateResponse();
         }
 
-        // Parse-only mode: no metadata provider, no environment connection required.
-        var validator = new SqlValidator(metadataProvider: null);
-        var diagnostics = await validator.ValidateAsync(request.Sql, cancellationToken);
+        var diagnostics = SqlValidator.Validate(request.Sql);
 
         return new QueryValidateResponse
         {

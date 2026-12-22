@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `-- ppds:` comments such as `USE_TDS` and `MAX_ROWS`. They are ordinary comments now; use `--top`.
 - **Breaking:** the daemon's `query/explain`, and the `query/sql` parameters `page`, `pagingCookie`, `showFetchXml` and `useTds`. `dmlSafety` is accepted and has no effect. The protocol version is 2.
 - **Breaking:** the `PPDS.Query` package is retired. It held the SQL engine and the ADO.NET provider (`PpdsDbConnection`), and gets no new versions; the published ones stay on NuGet. To run SQL from .NET, use `Microsoft.Data.SqlClient` with the Dataverse SQL endpoint (#2301).
+- **Breaking:** `safety_settings` in `environments.json`, such as `max_result_rows` and `cross_env_dml_policy`. They only applied to the old SQL engine. A file that has them still loads; PPDS ignores them, and removes them from every environment in the file the next time it saves the file (#2301).
 
 ### Changed
 

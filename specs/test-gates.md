@@ -13,8 +13,7 @@ run unit tests on .NET 10, plus the single-framework test projects on their own 
 The test filter excludes the Integration category.
 
 Changes to .NET or extension inputs run extension checks. Extension inputs also run end-to-end
-tests on stable VS Code. Python tests run on every change. Changes to `.claude/`, the hook tests or the CLI also run
-the non-differential hook suites. Dependency review must pass on every pull request. The changelog check and
+tests on stable VS Code. Python tests run on every change. Dependency review must pass on every pull request. The changelog check and
 TypeScript CodeQL run separately. See the [operating rules](../docs/MERGE-POLICY.md).
 
 ## Full verification

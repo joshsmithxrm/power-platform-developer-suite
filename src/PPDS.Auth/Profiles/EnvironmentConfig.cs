@@ -47,13 +47,6 @@ public sealed class EnvironmentConfig
     public EnvironmentColor? Color { get; set; }
 
     /// <summary>
-    /// Per-environment query safety settings (DML thresholds, execution options).
-    /// Null means use defaults for all settings.
-    /// </summary>
-    [JsonPropertyName("safety_settings")]
-    public QuerySafetySettings? SafetySettings { get; set; }
-
-    /// <summary>
     /// Explicit protection level override. Null means auto-detect from Type.
     /// </summary>
     [JsonPropertyName("protection")]

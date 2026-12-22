@@ -316,23 +316,11 @@ public static class ErrorCodes
         /// <summary>Query execution failed.</summary>
         public const string ExecutionFailed = "Query.ExecutionFailed";
 
-        /// <summary>Aggregate query exceeded the Dataverse 50,000-record limit.</summary>
-        public const string AggregateLimitExceeded = "Query.AggregateLimitExceeded";
-
         /// <summary>DML statement blocked by safety guard (e.g., DELETE/UPDATE without WHERE).</summary>
         public const string DmlBlocked = "Query.DmlBlocked";
 
         /// <summary>DML operation would affect more rows than the configured cap.</summary>
         public const string DmlRowCapExceeded = "Query.DmlRowCapExceeded";
-
-        /// <summary>Query plan generation timed out.</summary>
-        public const string PlanTimeout = "Query.PlanTimeout";
-
-        /// <summary>Expression type mismatch (e.g., comparing string to int).</summary>
-        public const string TypeMismatch = "Query.TypeMismatch";
-
-        /// <summary>Query exceeded the in-memory working set limit.</summary>
-        public const string MemoryLimitExceeded = "Query.MemoryLimitExceeded";
 
         /// <summary>IntelliSense completion lookup failed.</summary>
         public const string CompletionFailed = "Query.CompletionFailed";
@@ -348,9 +336,6 @@ public static class ErrorCodes
 
         /// <summary>TDS Endpoint connection failed (endpoint may be disabled on environment).</summary>
         public const string TdsConnectionFailed = "Query.TdsConnectionFailed";
-
-        /// <summary>Subquery returned more than one row.</summary>
-        public const string SubqueryMultipleRows = "Query.SubqueryMultipleRows";
 
         /// <summary>
         /// The column metadata of the table a <c>data delete</c> or <c>data update</c> <c>--filter</c> names could not be

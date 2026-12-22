@@ -263,8 +263,7 @@ public static class ApiRequestCommand
     /// <summary>
     /// Resolves the effective protection level for the write guard.
     /// Fail-safe: an unknown/undetectable environment type resolves to Production so mutating
-    /// requests are blocked without --confirm. (DmlSafetyGuard.DetectProtectionLevel maps Unknown
-    /// to Development for SQL DML, which would fail open here — so api-request resolves Unknown locally.)
+    /// requests are blocked without --confirm.
     /// An explicit per-environment protection override always wins.
     /// Exposed internal for unit testing of the write-guard fail-safe.
     /// </summary>
