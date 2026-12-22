@@ -319,8 +319,9 @@ public sealed class GlobalChoiceNameResolutionTests
         // A timeout may hide a committed insert, so it must never trigger resolution and a second insert.
         var timeout = new TimeoutException("Synthetic timeout");
         using var f = new GlobalChoiceServerFake { InsertFailure = timeout };
-        var ex = await Assert.ThrowsAsync<TimeoutException>(() => f.Run("option-add", Typed));
-        Assert.Same(timeout, ex);
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => f.Run("option-add", Typed));
+        Assert.Same(timeout, ex.InnerException);
+        Assert.Contains("whether it was added is unknown", ex.Message);
         Assert.Single(f.Requests, r => r is InsertOptionValueRequest);
         Assert.DoesNotContain(f.Requests, r => r is RetrieveAllOptionSetsRequest);
     }

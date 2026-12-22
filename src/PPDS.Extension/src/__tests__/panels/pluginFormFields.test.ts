@@ -26,12 +26,20 @@ describe('registering a step', () => {
         expect(stepRegistration({
             message: 'Update', primaryEntity: 'account', secondaryEntity: 'contact', name: ' N ', description: 'd', stage: 'PostOperation',
             mode: 'Asynchronous', executionOrder: '4', filteringAttributes: ' name ', deployment: 'Both', unsecureConfiguration: ' u ',
-            secureConfiguration: ' s ', asyncAutoDelete: true, canBeBypassed: false, canUseReadOnlyConnection: true,
+            secureConfiguration: ' s ', asyncAutoDelete: true, canBeBypassed: true, canUseReadOnlyConnection: true,
         })).toEqual({
             message: 'Update', entity: 'account', secondaryEntity: 'contact', name: 'N', description: 'd', stage: 'PostOperation',
             mode: 'Asynchronous', executionOrder: 4, filteringAttributes: 'name', deployment: 'Both', unsecureConfiguration: ' u ',
-            secureConfiguration: ' s ', asyncAutoDelete: true, canBeBypassed: false, canUseReadOnlyConnection: true,
+            secureConfiguration: ' s ', asyncAutoDelete: true, canBeBypassed: true, canUseReadOnlyConnection: true,
         });
+    });
+
+    // Dataverse stores false for a value that is left out, so the form must not show anything else.
+    it.each(['asyncAutoDelete', 'canBeBypassed', 'canUseReadOnlyConnection'] as const)('%s starts off, and is sent when it is turned on', field => {
+        const values = { ...blank, message: 'Create', stage: 'PostOperation', mode: 'Asynchronous' };
+        expect(blank[field]).toBe(false);
+        expect(stepRegistration(values)).not.toHaveProperty(field);
+        expect(stepRegistration({ ...values, [field]: true })[field]).toBe(true);
     });
 
     it.each([

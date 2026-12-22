@@ -36,6 +36,9 @@ internal sealed class LabelWriteStore
     /// <summary>False leaves option colours as the fixture returns them (fixtures that model stored colours themselves).</summary>
     public bool OverlayColors { get; set; } = true;
 
+    /// <summary>What Dataverse keeps of a colour it was sent; null models a colour it dropped.</summary>
+    public Func<string, string?> KeepColor { get; set; } = color => color;
+
     private Moq.Mock<PPDS.Dataverse.Pooling.IPooledClient>? _attached;
     private int _replayed;
 
@@ -373,7 +376,7 @@ internal sealed class LabelWriteStore
             }
             option.Label = Overlay(option.Label, stored.Label);
             option.Description = Overlay(option.Description, stored.Description);
-            if (stored.Color != null && OverlayColors) option.Color = stored.Color;
+            if (stored.Color != null && OverlayColors) option.Color = KeepColor(stored.Color);
         }
     }
 }
