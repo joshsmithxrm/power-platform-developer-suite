@@ -234,19 +234,7 @@ Caught: 36 of 39 at CI size (the review counted 22 of 39 at a39e7e68). Counts ar
 
 ## Where it runs in CI
 
-`.github/workflows/workflow-tests.yml` runs `python -m pytest tests/ -q` on `ubuntu-latest` in three jobs, which `PPDS_TEST_SHARD` (`tests/ci_shard.py`) tells apart:
-
-| Job | These tests |
-|---|---|
-| `differential-args` | Every test that uses `args_report` (oracle 1) |
-| `differential-shell` | Every test that uses `shell_report` (oracle 2) |
-| `workflow-tests` | All the others, with the rest of the Python suite |
-
-- Every job installs the SDK that `global.json` pins and sets `PPDS_DIFF_REQUIRE=1`, so a missing SDK, `bash` or `pwsh` fails instead of skipping. Sizes, seeds, modes and limits are the defaults above; a job refuses to run with another `PPDS_DIFF_*` setting.
-- `differential-args` and `differential-shell` are left out only for a change to `develop` that is proven not to touch anything they read. The rules, the gate and the nightly full run are in [specs/test-gates.md](../../../specs/test-gates.md).
-- A test that asks for `args_report` or `shell_report` with `request.getfixturevalue` must take the fixture's name as a test parameter. Otherwise it lands in `workflow-tests` and fails there. Adding or removing a user of either fixture means updating the lists in `tests/ci/test_ci_shard.py` and the counts in `scripts/ci/check_python_shards.py`.
-- Shell ground truth starts one fresh `bash` and one fresh `pwsh` per text. On a heavily loaded machine a `pwsh` start can take tens of seconds; the CI sample of oracle 2 (700 random, 500 shell-feed and 400 round-4 texts) is sized for an unloaded runner. `differential.py shell --round4` runs only the round-4 blocks, all of them.
-- The timing oracle runs two hook runs at a time so the measured time is the hook's; on a loaded runner the budget check can fail for load alone. Each run is stopped 5 s after the registered timeout.
+Full verification runs this directory with the pinned SDK and `PPDS_DIFF_REQUIRE=1`.
 
 ## What is not covered
 
