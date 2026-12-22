@@ -590,6 +590,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         var response = (RetrieveEntityResponse)await ExecuteAsync(request, client, cancellationToken);
 
         return response.EntityMetadata.Attributes
+            // Dataverse fills these in from another column (the name of a lookup or choice), so a step cannot filter on them.
+            .Where(a => string.IsNullOrEmpty(a.AttributeOf))
             .Select(a => new AttributeMetadataInfo(
                 a.LogicalName,
                 a.DisplayName?.UserLocalizedLabel?.Label ?? a.LogicalName,

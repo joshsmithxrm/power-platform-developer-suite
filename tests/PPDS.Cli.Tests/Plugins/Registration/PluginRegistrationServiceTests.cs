@@ -3667,7 +3667,10 @@ public class PluginRegistrationServiceTests
 
         // Use reflection to set the read-only Attributes property on EntityMetadata
         var attributesProperty = typeof(EntityMetadata).GetProperty("Attributes");
-        attributesProperty!.SetValue(metadata, new AttributeMetadata[] { attr1, attr2 });
+        // The name Dataverse fills in for a lookup, which no step can filter on.
+        var derived = new StringAttributeMetadata("primarycontactidname") { LogicalName = "primarycontactidname" };
+        typeof(AttributeMetadata).GetProperty("AttributeOf")!.SetValue(derived, "primarycontactid");
+        attributesProperty!.SetValue(metadata, new AttributeMetadata[] { attr1, attr2, derived });
 
         var response = new RetrieveEntityResponse();
         response.Results["EntityMetadata"] = metadata;
@@ -3681,6 +3684,7 @@ public class PluginRegistrationServiceTests
 
         // Assert
         Assert.Equal(2, result.Count);
+        Assert.DoesNotContain(result, a => a.LogicalName == "primarycontactidname");
         Assert.Contains(result, a => a.LogicalName == "accountnumber");
         Assert.Contains(result, a => a.LogicalName == "name");
     }
