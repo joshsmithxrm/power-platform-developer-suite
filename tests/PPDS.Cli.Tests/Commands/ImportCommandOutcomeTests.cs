@@ -47,8 +47,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
     public async Task Invoke_ReportsOneOutcomeAfterCleanup(
         Scenario scenario, bool report, bool json, bool cleanupFails)
     {
-        var file = Path.Combine(_directory.FullName, "package.zip");
-        using (ZipFile.Open(file, ZipArchiveMode.Create)) { }
+        var file = CreateArchive();
         var reportBase = Path.Combine(_directory.FullName, "report");
         await using var paths = new ImportOutputManager(reportBase);
         if (scenario == Scenario.OccupiedReport)
@@ -384,11 +383,26 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         }
     }
 
+    // The command reads the archive's schema before it connects, so the archive needs one it can read.
+    private string CreateArchive()
+    {
+        var file = Path.Combine(_directory.FullName, "package.zip");
+        using var archive = ZipFile.Open(file, ZipArchiveMode.Create);
+        using var schema = new StreamWriter(archive.CreateEntry("data_schema.xml").Open());
+        schema.Write("""
+            <entities>
+              <entity name="account" displayname="Account" etc="1" primaryidfield="accountid" primarynamefield="name">
+                <fields><field name="name" displayname="Name" type="string" /></fields>
+              </entity>
+            </entities>
+            """);
+        return file;
+    }
+
     private async Task<(int Exit, string Output)> InvokeAsync(string reportBase, bool report, bool json, bool cleanupFails,
         Func<ImportOptions, IProgressReporter, CancellationTokenSource, ImportResult> import)
     {
-        var file = Path.Combine(_directory.FullName, "package.zip");
-        using (ZipFile.Open(file, ZipArchiveMode.Create)) { }
+        var file = CreateArchive();
 
         var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
         pool.SetupGet(p => p.SourceCount).Returns(1);
