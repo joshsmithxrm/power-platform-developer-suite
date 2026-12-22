@@ -100,7 +100,10 @@ public static class ExceptionMapper
             PpdsValidationException => ExitCodes.InvalidArguments,
             PpdsAuthException => ExitCodes.AuthError,
             PpdsThrottleException => ExitCodes.ConnectionError,
-            PpdsException { ErrorCode: PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired } => ExitCodes.ConfirmationRequired,
+            PpdsException { ErrorCode: PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired
+                or PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.Required
+                or PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.TargetMismatch } => ExitCodes.ConfirmationRequired,
+            PpdsException { ErrorCode: PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.InvalidUrl } => ExitCodes.InvalidArguments,
             PpdsException { ErrorCode: ErrorCodes.Operation.ConfirmationRequired } => ExitCodes.ConfirmationRequired,
             PpdsException { ErrorCode: ErrorCodes.Operation.Timeout } => ExitCodes.ConnectionError,
             PpdsException { ErrorCode: var code } when code.StartsWith("Plugin.") => ExitCodes.Failure,
