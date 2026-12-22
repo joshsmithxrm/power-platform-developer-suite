@@ -8,7 +8,6 @@ using System.Security;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -133,6 +132,10 @@ namespace PPDS.Migration.Export
 
             try
             {
+                // Every filter is checked before the first query, so that a bad one reads and writes nothing (#47).
+                foreach (var entity in schema.Entities)
+                    SchemaFilter.Read(entity);
+
                 if (options.MaxRecordsPerEntity.HasValue)
                 {
                     if (options.MaxRecordsPerEntity <= 0 || options.PageSize <= 0)
@@ -142,8 +145,6 @@ namespace PPDS.Migration.Export
                             field.Type.Equals("image", StringComparison.OrdinalIgnoreCase) ||
                             field.Type.Equals("binary", StringComparison.OrdinalIgnoreCase))))
                         throw new InvalidOperationException("Bounded export does not permit relationship or binary/file expansion.");
-                    foreach (var entity in schema.Entities)
-                        ValidateBoundedFilter(entity.FetchXmlFilter);
                 }
 
                 // Pre-fetch approximate record counts for partition routing.
@@ -546,31 +547,6 @@ namespace PPDS.Migration.Export
             long recordCount,
             CancellationToken cancellationToken)
         {
-            // Warn when schema has a <filter> element but it contains no conditions
-            if (!string.IsNullOrWhiteSpace(entitySchema.FetchXmlFilter))
-            {
-                var summary = SummarizeFilter(entitySchema.FetchXmlFilter);
-                if (summary == NoConditionsSummary)
-                {
-                    progress.Report(new ProgressEventArgs
-                    {
-                        Phase = MigrationPhase.Exporting,
-                        Entity = entitySchema.LogicalName,
-                        Message = $"Warning: {entitySchema.LogicalName} has a <filter> element in the schema but it contains no conditions — all records will be exported. Check the schema for a malformed filter."
-                    });
-                }
-            }
-            else if (entitySchema.FetchXmlFilter != null)
-            {
-                // FetchXmlFilter is empty/whitespace — <filter> element existed but was empty
-                progress.Report(new ProgressEventArgs
-                {
-                    Phase = MigrationPhase.Exporting,
-                    Entity = entitySchema.LogicalName,
-                    Message = $"Warning: {entitySchema.LogicalName} has a <filter> element in the schema but it is empty — all records will be exported (no filter applied). Check the schema for a malformed filter."
-                });
-            }
-
             var partitionCount = DeterminePartitionCount(recordCount, options);
 
             if (partitionCount > 1)
@@ -596,7 +572,7 @@ namespace PPDS.Migration.Export
             {
                 _logger?.LogDebug("Exporting entity {Entity} (sequential)", entitySchema.LogicalName);
 
-                var hasFilter = !string.IsNullOrWhiteSpace(entitySchema.FetchXmlFilter);
+                var hasFilter = entitySchema.FetchXmlFilter != null;
                 var filterDescription = hasFilter ? SummarizeFilter(entitySchema.FetchXmlFilter!) : null;
 
                 // Build FetchXML
@@ -721,7 +697,7 @@ namespace PPDS.Migration.Export
                 _logger?.LogInformation("Exporting entity {Entity} with {Partitions} partitions (page-level parallelism)",
                     entitySchema.LogicalName, partitionCount);
 
-                var hasFilter = !string.IsNullOrWhiteSpace(entitySchema.FetchXmlFilter);
+                var hasFilter = entitySchema.FetchXmlFilter != null;
                 var filterDescription = hasFilter ? SummarizeFilter(entitySchema.FetchXmlFilter!) : null;
 
                 var partitions = GuidPartitioner.CreatePartitions(partitionCount);
@@ -1255,71 +1231,9 @@ namespace PPDS.Migration.Export
                     entitySchema.Fields.Select(f => new XElement("attribute",
                         new XAttribute("name", f.LogicalName)))));
 
-            // Add filter if specified
-            if (!string.IsNullOrEmpty(entitySchema.FetchXmlFilter))
-            {
-                var filterDoc = XDocument.Parse($"<root>{entitySchema.FetchXmlFilter}</root>");
-                var entityElement = fetch.Element("entity");
-                if (filterDoc.Root != null)
-                {
-                    foreach (var child in filterDoc.Root.Elements())
-                    {
-                        entityElement?.Add(child);
-                    }
-                }
-            }
+            fetch.Element("entity")!.Add(SchemaFilter.Read(entitySchema));
 
             return fetch.ToString(SaveOptions.DisableFormatting);
-        }
-
-        private static void ValidateBoundedFilter(string? fragment)
-        {
-            if (string.IsNullOrWhiteSpace(fragment)) return;
-            const string error = "Bounded export permits only filter/condition/value XML; query expansion is not supported.";
-            XElement root;
-            try
-            {
-                using var source = new StringReader($"<root>{fragment}</root>");
-                using var reader = XmlReader.Create(source, new XmlReaderSettings
-                    { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
-                root = XDocument.Load(reader).Root!;
-            }
-            catch (XmlException) { throw new InvalidOperationException(error); }
-
-            static bool HasUnexpectedNodes(XElement element) => element.Nodes().Any(node =>
-                node is not XElement && (node is not XText text || !string.IsNullOrWhiteSpace(text.Value)));
-
-            if (!root.HasElements || root.Elements().Any(element => element.Name != "filter") || HasUnexpectedNodes(root))
-                throw new InvalidOperationException(error);
-            foreach (var element in root.Descendants())
-            {
-                if (element.Name.Namespace != XNamespace.None) throw new InvalidOperationException(error);
-                switch (element.Name.LocalName)
-                {
-                    case "filter":
-                        var type = (string?)element.Attribute("type");
-                        if (element.Attributes().Any(attribute => attribute.Name != "type") ||
-                            (type != null && type != "and" && type != "or") || HasUnexpectedNodes(element) ||
-                            element.Elements().Any(child => child.Name != "filter" && child.Name != "condition"))
-                            throw new InvalidOperationException(error);
-                        break;
-                    case "condition":
-                        var attributeName = (string?)element.Attribute("attribute");
-                        if (string.IsNullOrEmpty(attributeName) || !LogicalNamePattern.IsMatch(attributeName) ||
-                            string.IsNullOrWhiteSpace((string?)element.Attribute("operator")) ||
-                            element.Attributes().Any(attribute => attribute.Name != "attribute" && attribute.Name != "operator" && attribute.Name != "value") ||
-                            HasUnexpectedNodes(element) || element.Elements().Any(child => child.Name != "value") ||
-                            (element.Attribute("value") != null && element.HasElements))
-                            throw new InvalidOperationException(error);
-                        break;
-                    case "value":
-                        if (element.HasAttributes || element.Nodes().Any(node => node is not XText))
-                            throw new InvalidOperationException(error);
-                        break;
-                    default:
-                        throw new InvalidOperationException(error);
-                }
-            }
         }
 
         internal const string NoConditionsSummary = "(filter — no conditions)";
