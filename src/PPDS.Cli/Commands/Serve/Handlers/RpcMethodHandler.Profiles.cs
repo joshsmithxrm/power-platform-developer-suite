@@ -149,6 +149,8 @@ public partial class RpcMethodHandler
                 $"Invalid auth method '{authMethod}'. Valid values: {string.Join(", ", Enum.GetNames<AuthMethod>())}");
         }
 
+        RefuseBlank(environmentUrl, "environmentUrl", "a profile without an environment");
+
         var request = new ProfileCreateRequest
         {
             Name = name,
