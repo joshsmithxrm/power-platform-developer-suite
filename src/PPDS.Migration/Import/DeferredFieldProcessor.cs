@@ -45,6 +45,8 @@ namespace PPDS.Migration.Import
 
         private const string NotWrittenReason =
             "this import tried to write the referenced record and could not confirm it";
+        private const string NotStartedReason =
+            "the referenced record was not sent, because the import stopped before its table";
 
         /// <inheritdoc />
         public string PhaseName => "Deferred Fields";
@@ -64,6 +66,7 @@ namespace PPDS.Migration.Import
             var outcomes = context.DeferredOutcomes ?? new DeferredTally();
             var skipUnresolved = context.Options.SkipUnresolvedLookups;
             var unresolvedErrors = new List<MigrationError>();
+            var onlyNotStarted = true; // every unresolved lookup names a row of a table that was never started
             var pending = new List<(string EntityName, string FieldList, List<Entity> Updates, List<Guid> SourceIds)>();
 
             // Pass 1: build every entity's updates and find unresolved lookups before anything is written,
@@ -103,6 +106,7 @@ namespace PPDS.Migration.Import
                     var hasUpdates = false;
                     List<string>? unresolved = null;
                     var requiredMissing = false;
+                    var notStarted = true;
 
                     foreach (var fieldName in fields)
                     {
@@ -139,6 +143,7 @@ namespace PPDS.Migration.Import
                             else
                             {
                                 requiredMissing |= required?.Contains(fieldName) == true;
+                                notStarted &= context.WrittenRecords?.IsNotStarted(er.LogicalName, er.Id) == true;
                                 (unresolved ??= new List<string>()).Add(
                                     $"{fieldName} -> {er.LogicalName} {er.Id}");
                             }
@@ -147,6 +152,7 @@ namespace PPDS.Migration.Import
 
                     if (unresolved != null)
                     {
+                        var reason = notStarted ? NotStartedReason : NotWrittenReason;
                         if (skipUnresolved && !requiredMissing)
                         {
                             foreach (var lookup in unresolved)
@@ -156,7 +162,7 @@ namespace PPDS.Migration.Import
                                     Code = ImportWarningCodes.UnresolvedLookupSkipped,
                                     Entity = entityName,
                                     Message = $"Record {record.Id}: lookup {lookup} could not be resolved " +
-                                              $"({NotWrittenReason}) and was left unset.",
+                                              $"({reason}) and was left unset.",
                                     Impact = "1 lookup left unset"
                                 });
                             }
@@ -169,14 +175,16 @@ namespace PPDS.Migration.Import
                                 EntityLogicalName = entityName,
                                 RecordId = record.Id,
                                 Message = $"Lookup {string.Join("; ", unresolved)} could not be resolved: " +
-                                          $"{NotWrittenReason}. None of the record's " +
+                                          $"{reason}. None of the record's " +
                                           $"deferred lookups ({fieldList}) was set; they are not part of the record's " +
                                           "entity-phase write. " +
-                                          (requiredMissing
+                                          (notStarted ? "Correct the row that stopped the import, then import again."
+                                              : requiredMissing
                                               ? "A required lookup cannot be skipped."
                                               : "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups (--skip-unresolved-lookups).")
                             };
                             unresolvedErrors.Add(unresolvedError);
+                            onlyNotStarted &= notStarted;
 
                             // Recorded once, where it is found, so an import interrupted later in this phase still
                             // reports it. A strict run stops below and reports it through its exception instead.
@@ -208,7 +216,13 @@ namespace PPDS.Migration.Import
 
             if (unresolvedErrors.Count > 0 && !context.Options.ContinueOnError)
             {
-                throw new UnresolvedLookupException(unresolvedErrors);
+                // The import has already stopped writing tables. Rows that wait for a table it did not start are
+                // reported, and every other written row still gets its later steps.
+                if (!onlyNotStarted)
+                    throw new UnresolvedLookupException(unresolvedErrors);
+
+                foreach (var error in unresolvedErrors)
+                    outcomes.AddUnresolved(error);
             }
 
             // Pass 2: write the deferred lookups.

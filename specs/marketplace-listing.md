@@ -82,7 +82,7 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 | `src/PPDS.Extension/README.md` | Marketplace listing body. Extension-centric hero, Features, CLI section, AI section, platform signpost. | Exists; must be rewritten to conform to Specification. |
 | `src/PPDS.Extension/package.json` marketplace fields | `displayName`, `description`, `categories`, `keywords`, `galleryBanner`, `preview`, `qna`, `icon`, `repository`, `bugs`, `homepage`. | Implemented. The manifest uses the Duplex icon and dark banner and links to the public docs. |
 | `src/PPDS.Extension/CHANGELOG.md` | Release notes. Each release's version block may carry a "please rate" CTA. | Exists; must be updated to add CTA line. |
-| `src/PPDS.Extension/media/*.png` | Three reviewed screenshots of the extension with synthetic content. | The Duplex overview banner is published in the README. The three product screenshots are placeholders until verified captures are available. |
+| `src/PPDS.Extension/media/*.png` | Three reviewed screenshots of the extension with synthetic content. | The Duplex overview banner is published in the README. The three product screenshots have not been captured. |
 | `README.md` (repo root) | GitHub landing page. Platform-centric pitch; separate audience from extension README. | Exists at 370 lines; polish pass per Surface-Specific Behavior. |
 | `.github/workflows/extension-publish.yml` | Packages and publishes the 4 platform-specific VSIX files. Packaging pins `--baseImagesUrl` to the tag SHA; publishing uses the exact validated archive through `--packagePath`. | Implemented; pre-upload identity gates are specified in `release-cycle.md`. |
 
@@ -115,7 +115,7 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 15. `package.json` MUST set `"qna": false` (routes Marketplace Q&A to the GitHub Issues tracker via the existing `bugs.url`).
 16. `package.json` `description` MUST align with the extension README hero: mentions the platform, bundled CLI, and AI/MCP integration. MUST NOT lead with generic phrasing like "comprehensive toolkit."
 17. `package.json` `displayName` MUST remain "Power Platform Developer Suite" (brand retained per investigation).
-18. The `src/PPDS.Extension/media/` directory MUST contain the three release-gated PNGs: `notebook-hero.png`, `metadata-browser.png`, `plugin-traces.png`. PNG format only; dimensions uniform across the three.
+18. Product screenshots in `src/PPDS.Extension/media/` are named `notebook-hero.png`, `metadata-browser.png` and `plugin-traces.png`. PNG format only; dimensions uniform across the three.
 19. Each PNG MUST show the actual extension running with synthetic content. A reviewer MUST approve the three final images and their provenance before tagging a release. Placeholders and mockups do not qualify.
 20. The `CHANGELOG.md` version block for any stable release MAY include a single "please rate" CTA line as the first line of the version block (before any prose). For v1.0.0 specifically, this CTA MUST be present.
 21. The packaging step MUST invoke `vsce package --target <matrix.target> --baseImagesUrl https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/<release-tag-commit-sha>/src/PPDS.Extension/`, pinning images to the release commit. The publish step uploads that validated archive via `vsce publish --packagePath`; it MUST NOT repackage different bytes. The tag MUST exist before packaging; the SHA in `--baseImagesUrl` MUST match the tag commit.
@@ -231,9 +231,9 @@ Scripts under `tests/extension_listing/` verify AC-01 through AC-29. AC-30 requi
 | AC-16 | `src/PPDS.Extension/package.json` `qna` field is present and equals `false`. | `tests/extension_listing/test_package_json.py` | ✅ |
 | AC-17 | `src/PPDS.Extension/package.json` `description` (case-insensitive) contains "Power Platform" AND "Dataverse" AND at least one of "MCP" / "AI" AND does NOT contain "comprehensive toolkit". | `tests/extension_listing/test_package_json.py` | ✅ |
 | AC-18 | `src/PPDS.Extension/package.json` `displayName` equals the exact string "Power Platform Developer Suite". | `tests/extension_listing/test_package_json.py` | ✅ |
-| AC-19 | `src/PPDS.Extension/media/notebook-hero.png`, `.../metadata-browser.png`, `.../plugin-traces.png` all exist. | `tests/extension_listing/test_media_assets.py` | ✅ |
-| AC-20 | All three PNGs have identical pixel dimensions (read via PNG IHDR chunk). | `tests/extension_listing/test_media_assets.py` | ✅ |
-| AC-21 | All three files begin with the PNG magic bytes `89 50 4E 47 0D 0A 1A 0A`; none are SVG or JPEG. | `tests/extension_listing/test_media_assets.py` | ✅ |
+| AC-19 | `src/PPDS.Extension/media/notebook-hero.png`, `.../metadata-browser.png`, `.../plugin-traces.png` all exist. | No test until the screenshots exist | 🔲 |
+| AC-20 | All three PNGs have identical pixel dimensions (read via PNG IHDR chunk). | No test until the screenshots exist | 🔲 |
+| AC-21 | All three files begin with the PNG magic bytes `89 50 4E 47 0D 0A 1A 0A`; none are SVG or JPEG. | No test until the screenshots exist | 🔲 |
 | AC-22 | In `src/PPDS.Extension/CHANGELOG.md`, the v1.0.0 version block (content between `## [1.0.0]` and the next `## [...]` header) contains a Markdown link whose URL matches the regex `https://marketplace\.visualstudio\.com/items\?itemName=JoshSmithXRM\.power-platform-developer-suite.*review`. The link appears before any H3 subheader (`### `) within the block. | `tests/extension_listing/test_changelog_cta.py` | ✅ |
 | AC-23 | Neither `src/PPDS.Extension/README.md` nor `README.md` (repo root) contains any of the forbidden phrases (case-insensitive): "PAC parity", "full ALM replacement", "superset of PAC". | `tests/extension_listing/test_forbidden_claims.py` | ✅ |
 | AC-24 | Both packaging steps of `.github/workflows/extension-publish.yml` include `--baseImagesUrl` whose URL value matches the regex `https://raw\.githubusercontent\.com/joshsmithxrm/power-platform-developer-suite/[0-9a-f]{40}/src/PPDS\.Extension/`; publishing uses that validated VSIX via `--packagePath`. The SHA MUST be resolved from the release tag at runtime. | `tests/extension_listing/test_publish_workflow.py`, `tests/ci/test_verify_release_inputs.py::TestPublisherOrdering` | ✅ |
@@ -250,7 +250,6 @@ Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌
 
 | Scenario | Input | Expected Output |
 |----------|-------|-----------------|
-| `media/` missing a required PNG at publish time | Image file absent | CI publish workflow fails AC-19; no publish. |
 | `--baseImagesUrl` uses branch ref (e.g., `main`) | Workflow invokes with `.../main/...` | AC-24 fails; publish blocked. |
 | Feature PR adds a new panel but does not update the nine-panel list | README shows 9, code has 10 | AC-04 fails at release gate; requires README update. |
 | Future category added to VS Code enum | Upstream change | Validation rule's error message cites the enum — author updates validator and spec together. |

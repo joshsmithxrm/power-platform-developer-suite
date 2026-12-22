@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- Three blank placeholder images that no page showed.
 - The Plugins panel's forms for custom APIs and data providers, which could not register or change anything (#2045). The panel still shows them, and unregisters custom APIs. Register and change them with `ppds custom-apis`, `ppds data-sources` and `ppds data-providers`.
 - **Breaking: SQL in the Data Explorer and notebooks is one read-only SELECT, which Dataverse runs itself** (#2301). Results are Dataverse's own. Statements that write, scripts and statements over two environments are refused before anything is sent, and Dataverse refuses `WITH` queries. Also gone: the TDS Read Replica toggle (SQL always runs this way), Explain Query, FetchXML preview, converting SQL to FetchXML (FetchXML to SQL still works), and Load More for SQL. To read further, raise the row limit or use `ORDER BY` with `OFFSET` and `FETCH`.
 

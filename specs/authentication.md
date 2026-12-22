@@ -648,6 +648,8 @@ public class MyCredentialProvider : ICredentialProvider
 | AC-32 | BAP API request that times out (non-cancelled `TaskCanceledException`) throws `AuthenticationException` with `ErrorCode = Auth.BapApiTimeout` wrapping the inner timeout | `BapEnvironmentServiceTests.DiscoverEnvironments_Throws_OnTimeout` | ✅ |
 | AC-33 | BAP API request whose `CancellationToken` is already cancelled propagates `OperationCanceledException` (no swallow into `Auth.BapApiTimeout`) | `BapEnvironmentServiceTests.DiscoverEnvironments_PropagatesCancellation_WhenTokenCancelled` | ✅ |
 | AC-34 | `EnvironmentResolutionResult.Failed` carries a structured `ErrorCode`; "name not found" branches set `Auth.EnvironmentNotFound` and the message lists the available names | `EnvironmentResolutionTests.EnvironmentNotFoundMessage_ListsAvailableNames`, `EnvironmentResolutionResultTests.Failed_PreservesErrorCode` | ✅ |
+| AC-35 | `PowerPlatformTokenProvider.FromProfileAsync` accepts CertificateFile and CertificateStore profiles, reads a stored PFX password, and loads the certificate only when a token is requested; API requests, connections and SQL queries use it | `PowerPlatformTokenProviderTests.FromProfileAsync_*`, `CertificateProfileTokenTests` | ✅ |
+| AC-36 | `auth who` and `env who` report on the profile named with `--profile`, on the active profile without it, and refuse a name that matches no profile | `WhoProfileOptionTests` | ✅ |
 
 ### Edge Cases
 
@@ -737,6 +739,7 @@ public void CloudEndpoints_ReturnsCorrectAuthority_ForEachCloud()
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | Certificate profiles get Power Platform API tokens (#2350); `auth who` and `env who` take `--profile` (#2352) |
 | 2026-04-25 | Added BAP Environment Service for SPN name-based environment resolution (#99); added credential provider unit test ACs (#133) |
 | 2026-04-18 | Vendored `microsoft/git-credential-manager` storage code into `src/PPDS.Auth/Internal/CredentialStore/`; removed `Devlooped.CredentialManager` dependency and its OSMFEULA-licensed binary distribution |
 | 2026-03-26 | Added environment variable authentication (stateless auth via PPDS_CLIENT_ID/SECRET/TENANT_ID/ENVIRONMENT_URL) |

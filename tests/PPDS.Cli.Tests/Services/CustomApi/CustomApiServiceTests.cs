@@ -397,6 +397,40 @@ public class CustomApiServiceTests
         Assert.Equal(ErrorCodes.CustomApi.NameInUse, ex.ErrorCode);
     }
 
+    // GH #2285: Dataverse refuses a create without the columns its metadata marks as required. The caller's
+    // gaps are filled, and a value it gives is kept.
+    [Theory]
+    [InlineData(null, null, null, "ppds_Api", "ppds_Api", "ppds_Api")]
+    [InlineData("Name", null, null, "Name", "Name", "Name")]
+    [InlineData(null, "My API", null, "ppds_Api", "My API", "My API")]
+    [InlineData("Name", "My API", "Does it", "Name", "My API", "Does it")]
+    public async Task Create_SendsEveryColumnDataverseRequires(
+        string? name, string? displayName, string? description, string sentName, string sentDisplayName, string sentDescription)
+    {
+        var created = new List<Entity>();
+        _mockClient.Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((entity, _) => created.Add(entity)).ReturnsAsync(Guid.NewGuid());
+        _retrieveMultipleResult = new EntityCollection();
+        CustomApiParameterRegistration Parameter(string direction) =>
+            new("ppds_Api", displayName!, name, description, "String", null, false, direction);
+
+        await _sut.RegisterAsync(new CustomApiRegistration("ppds_Api", displayName!, name, description, Guid.NewGuid(),
+            null, null, false, false, null, null, [Parameter("Request"), Parameter("Response")]));
+
+        Assert.Equal([CustomAPI.EntityLogicalName, CustomAPIRequestParameter.EntityLogicalName, CustomAPIResponseProperty.EntityLogicalName],
+            created.Select(entity => entity.LogicalName));
+        Assert.All(created, entity =>
+        {
+            Assert.Equal("ppds_Api", entity["uniquename"]);
+            Assert.Equal(sentName, entity["name"]);
+            Assert.Equal(sentDisplayName, entity["displayname"]);
+            Assert.Equal(sentDescription, entity["description"]);
+        });
+        Assert.All(new[] { "bindingtype", "isfunction", "allowedcustomprocessingsteptype" }, column => Assert.True(created[0].Contains(column), column));
+        Assert.All(created.Skip(1), entity => Assert.True(entity.Contains("type")));
+        Assert.True(created[1].Contains("isoptional"));
+    }
+
     [Fact]
     public async Task RegisterAsync_CreatesApi_WhenValid()
     {

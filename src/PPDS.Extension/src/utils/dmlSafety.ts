@@ -24,11 +24,11 @@ import type { DmlSafetyErrorData, DmlWriteTarget, QueryResultResponse } from '..
  */
 
 /** Destructive button of every DML confirmation (Data Explorer wording); never listed first. */
-export const DML_CONFIRM_ACTION = 'Execute Anyway';
+const DML_CONFIRM_ACTION = 'Execute Anyway';
 /** Listed first: opens the exact text in an editor, then asks again. */
-export const DML_SHOW_ACTION = 'Show Full Statement';
+const DML_SHOW_ACTION = 'Show Full Statement';
 /** Review step after the full statement is open; a quick pick that stays until answered. */
-export const DML_CONTINUE_ACTION = 'Continue to Confirmation';
+const DML_CONTINUE_ACTION = 'Continue to Confirmation';
 const DML_REVIEW_CANCEL = 'Cancel';
 
 /** Safety options for a request the user has not confirmed. Sent on every first attempt and on every load-more. */
