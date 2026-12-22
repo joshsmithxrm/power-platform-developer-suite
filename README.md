@@ -9,6 +9,9 @@
 [![Build](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml/badge.svg)](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-486337)](LICENSE)
 
+> [!WARNING]
+> **Data-correctness notice: SQL in PPDS 1.x.** SQL run through PPDS can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. This affects PPDS CLI 1.4.2 and earlier, the VS Code extension 1.6.2 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. There is no fixed 1.x version. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions. [Read the full notice](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1678#issuecomment-7927497135).
+
 ## Choose your starting point
 
 | I want to… | Start with |
@@ -43,7 +46,7 @@ A successful read returns up to one account visible to your identity. In VS Code
 
 ## Related projects
 
-[CI/CD templates](https://github.com/joshsmithxrm/ppds-alm) · [Reference implementation](https://github.com/joshsmithxrm/ppds-demo) · [PowerShell tooling](https://github.com/joshsmithxrm/ppds-tools) · [Release history](docs/whats-new-v1.md)
+[CI/CD templates](https://github.com/joshsmithxrm/ppds-alm) · [Reference implementation](https://github.com/joshsmithxrm/ppds-demo) · [Move from PPDS.Tools to the CLI](website/docs/guides/migrate-from-ppds-tools.md) · [Release history](docs/whats-new-v1.md)
 
 ## Contributing
 

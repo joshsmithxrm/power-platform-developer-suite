@@ -67,6 +67,9 @@ public class ConnectionService : IConnectionService, IDisposable
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     }
 
+    /// <summary>The Power Platform environment whose connections this service reads.</summary>
+    internal string EnvironmentId => _environmentId;
+
     /// <inheritdoc />
     public async Task<List<ConnectionInfo>> ListAsync(
         string? connectorFilter = null,
@@ -99,15 +102,9 @@ public class ConnectionService : IConnectionService, IDisposable
             _logger.LogError("Power Apps Admin API error: {StatusCode} - {Content}", response.StatusCode, errorContent);
 
             // Check for SPN limitation
-            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden ||
-                response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            if (IsDenied(response.StatusCode))
             {
-                throw new PpdsAuthException(
-                    ErrorCodes.Auth.InsufficientPermissions,
-                    $"Cannot access connections API. Status: {response.StatusCode}. " +
-                    "Service principals have limited access to the Connections API. " +
-                    "Use interactive or device code authentication for full functionality.")
-                { RequiresReauthentication = true };
+                throw ApiDenied(response.StatusCode);
             }
 
             throw new PpdsException(ErrorCodes.External.ServiceUnavailable, $"Power Apps Admin API error: {response.StatusCode} - {errorContent}");
@@ -175,6 +172,12 @@ public class ConnectionService : IConnectionService, IDisposable
         {
             var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
             _logger.LogError("Power Apps Admin API error: {StatusCode} - {Content}", response.StatusCode, errorContent);
+            if (IsDenied(response.StatusCode))
+            {
+                // Same code and message as before for existing callers; the daemon's bind check reads the denial.
+                throw new ConnectionsApiDeniedException(response.StatusCode);
+            }
+
             throw new PpdsException(ErrorCodes.External.ServiceUnavailable, $"Power Apps Admin API error: {response.StatusCode}");
         }
 
@@ -183,6 +186,18 @@ public class ConnectionService : IConnectionService, IDisposable
 
         return connectionData != null ? MapToConnectionInfo(connectionData) : null;
     }
+
+    private static bool IsDenied(System.Net.HttpStatusCode statusCode)
+        => statusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized;
+
+    /// <summary>The refusal <see cref="ListAsync"/> reports when the Connections API answers 401 or 403.</summary>
+    internal static PpdsAuthException ApiDenied(System.Net.HttpStatusCode statusCode)
+        => new(
+            ErrorCodes.Auth.InsufficientPermissions,
+            $"Cannot access connections API. Status: {statusCode}. " +
+            "Service principals have limited access to the Connections API. " +
+            "Use interactive or device code authentication for full functionality.")
+        { RequiresReauthentication = true };
 
     private static ConnectionInfo MapToConnectionInfo(PowerAppsConnectionData data)
     {
@@ -221,6 +236,25 @@ public class ConnectionService : IConnectionService, IDisposable
     {
         _httpClient.Dispose();
         GC.SuppressFinalize(this);
+    }
+
+    /// <summary>
+    /// <see cref="GetAsync"/>'s refusal when the Connections API answers 401 or 403. Its code and message are those
+    /// <see cref="GetAsync"/> has always reported (<c>External.ServiceUnavailable</c>), so the CLI is unchanged;
+    /// <see cref="AsAuthException"/> gives the code <see cref="ListAsync"/> reports for the same answer.
+    /// </summary>
+    internal sealed class ConnectionsApiDeniedException : PpdsException
+    {
+        private readonly System.Net.HttpStatusCode _statusCode;
+
+        internal ConnectionsApiDeniedException(System.Net.HttpStatusCode statusCode)
+            : base(ErrorCodes.External.ServiceUnavailable, $"Power Apps Admin API error: {statusCode}")
+        {
+            _statusCode = statusCode;
+        }
+
+        /// <summary>The same refusal as <see cref="ListAsync"/> gives for this answer.</summary>
+        internal PpdsAuthException AsAuthException() => ApiDenied(_statusCode);
     }
 
     #region API Response Models

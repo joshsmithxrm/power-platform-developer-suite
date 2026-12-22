@@ -6,9 +6,25 @@ namespace PPDS.Cli.CsvLoader;
 public sealed record LoadResult
 {
     /// <summary>
-    /// Whether the load completed without errors.
+    /// Whether the load completed without errors and Dataverse answered for every record.
     /// </summary>
-    public bool Success => FailureCount == 0;
+    public bool Success => FailureCount == 0 && NotAttemptedCount == 0 && UnconfirmedCount == 0 && !Cancelled;
+
+    /// <summary>
+    /// Number of records submitted without confirmation. Verify these before retrying.
+    /// </summary>
+    public int UnconfirmedCount { get; init; }
+
+    /// <summary>
+    /// Number of records known not to have run.
+    /// </summary>
+    public int NotAttemptedCount { get; init; }
+
+    /// <summary>
+    /// Whether a cancellation cut the load short before every batch was answered (a run of one batch at a time
+    /// returns its counts so far; a cancelled parallel run throws instead).
+    /// </summary>
+    public bool Cancelled { get; init; }
 
     /// <summary>
     /// Total number of rows in the CSV file.
@@ -61,6 +77,9 @@ public sealed record LoadResult
 /// </summary>
 public sealed record LoadError
 {
+    /// <summary>Whether a submitted write lacked a confirmed outcome.</summary>
+    public bool IsUnconfirmed { get; init; }
+
     /// <summary>
     /// Row number in the CSV file (1-based, excluding header).
     /// </summary>
@@ -92,6 +111,9 @@ public sealed record LoadError
 /// </summary>
 public static class LoadErrorCodes
 {
+    /// <summary>The caller must verify the target before retrying this row.</summary>
+    public const string UnconfirmedWrite = "UNCONFIRMED_WRITE";
+
     /// <summary>
     /// CSV file could not be parsed.
     /// </summary>

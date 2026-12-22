@@ -9,6 +9,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Auth.Credentials;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Plugins.Models;
@@ -602,18 +603,61 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     #region Lookup Operations
 
     /// <summary>
-    /// Gets an assembly by name.
+    /// Gets an assembly by name. A name that matches more than one assembly (for example two versions
+    /// registered side by side) is refused rather than resolved to the first row (GH #2018).
     /// </summary>
     /// <param name="name">The assembly name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PpdsException">
+    /// <see cref="ErrorCodes.Validation.InvalidValue"/> when the name matches more than one assembly; the message
+    /// lists each candidate's id and version.
+    /// </exception>
     public async Task<PluginAssemblyInfo?> GetAssemblyByNameAsync(
         string name,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue, "An assembly name is required.");
+
         // Use IncludeMicrosoft: true to search all assemblies including Microsoft.* when looking up by exact name
-        var assemblies = await ListAssembliesAsync(name, new PluginListOptions(IncludeMicrosoft: true), cancellationToken);
-        return assemblies.FirstOrDefault();
+        var assemblies = await ListAssembliesAsync(name, new PluginListOptions(IncludeHidden: true, IncludeMicrosoft: true), cancellationToken);
+        if (assemblies.Count == 0)
+            return null;
+
+        if (assemblies.Count == 1)
+        {
+            // Retain the ordinary visibility filter for selection. A hidden assembly contributes to ambiguity
+            // but must never become a writable target solely because it was counted.
+            var visible = await ListAssembliesAsync(name, new PluginListOptions(IncludeMicrosoft: true), cancellationToken);
+            if (visible.Count == 0)
+                return null;
+            if (visible.Count == 1 && visible[0].Id == assemblies[0].Id)
+                return visible[0];
+
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"Assembly name '{name}' changed during lookup. Retry before selecting an assembly.");
+        }
+
+        // Every page was read, so the list is complete.
+        throw PluginNameAmbiguity.Create(
+            "Assembly",
+            name,
+            assemblies.Select(a => (a.Id, DescribeAssemblyCandidate(a.Id, a.Version))).ToList(),
+            moreRecords: false,
+            plural: "assemblies",
+            retryHint: AssemblyRetryHint);
     }
+
+    /// <summary>
+    /// The advice in the refusal for an assembly name that matches several assemblies. Commands that take an
+    /// assembly argument also take its id; deploy, diff, clean and an assembly upload select by name only.
+    /// </summary>
+    internal const string AssemblyRetryHint =
+        "Use the id of the one you mean where the command takes one; deploy, diff, clean, register assembly and " +
+        "update assembly select an assembly by name only and stop here";
+
+    private static string DescribeAssemblyCandidate(Guid id, string? version)
+        => string.IsNullOrEmpty(version) ? id.ToString() : $"{id} (version {version})";
 
     /// <summary>
     /// Gets a plugin package by name or unique name.
@@ -750,13 +794,14 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             {
                 new LinkEntity(PluginType.EntityLogicalName, PluginAssembly.EntityLogicalName, PluginType.Fields.PluginAssemblyId, PluginAssembly.Fields.PluginAssemblyId, JoinOperator.Inner)
                 {
-                    Columns = new ColumnSet(PluginAssembly.Fields.Name),
+                    Columns = new ColumnSet(PluginAssembly.Fields.Name, PluginAssembly.Fields.Version),
                     EntityAlias = "assembly"
                 }
             }
         };
 
-        if (Guid.TryParse(nameOrId, out var id))
+        var byId = RecordIdText.TryParse(nameOrId, out var id);
+        if (byId)
         {
             query.Criteria.AddCondition(PluginType.Fields.PluginTypeId, ConditionOperator.Equal, id);
         }
@@ -767,7 +812,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        var entity = results.Entities.FirstOrDefault();
+        var entity = byId
+            ? results.Entities.FirstOrDefault()
+            : SelectSinglePluginTypeMatch(results, nameOrId);
 
         if (entity == null) return null;
 
@@ -987,7 +1034,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         EntityCollection results,
         string kind,
         string name,
-        Func<Entity, string> describeCandidate)
+        Func<Entity, string> describeCandidate,
+        string? plural = null,
+        string? retryHint = null)
     {
         if (results.Entities.Count <= 1 && !results.MoreRecords)
             return results.Entities.FirstOrDefault();
@@ -996,7 +1045,32 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             kind,
             name,
             results.Entities.Select(e => (e.Id, describeCandidate(e))).ToList(),
-            results.MoreRecords);
+            results.MoreRecords,
+            plural,
+            retryHint);
+    }
+
+    /// <summary>
+    /// Returns the only plug-in type a type name matched, or null when none matched. A type name is unique only
+    /// inside its assembly, so side-by-side assembly versions, or two assemblies with the same namespace, give it
+    /// twice; that is refused with each candidate's assembly and version (GH #2018).
+    /// </summary>
+    private static Entity? SelectSinglePluginTypeMatch(EntityCollection results, string typeName)
+        => SelectSingleNameMatch(results, "Plugin type", typeName, DescribePluginTypeCandidate,
+            retryHint: "Use the id of the one you mean, or name its assembly where the command takes one");
+
+    private static string DescribePluginTypeCandidate(Entity type)
+    {
+        var assemblyName = type.GetAttributeValue<AliasedValue>($"assembly.{PluginAssembly.Fields.Name}")?.Value?.ToString();
+        var assemblyVersion = type.GetAttributeValue<AliasedValue>($"assembly.{PluginAssembly.Fields.Version}")?.Value?.ToString();
+        var assemblyId = type.GetAttributeValue<EntityReference>(PluginType.Fields.PluginAssemblyId)?.Id;
+
+        if (string.IsNullOrEmpty(assemblyName))
+            return assemblyId is null ? type.Id.ToString() : $"{type.Id} (assembly {assemblyId})";
+
+        return string.IsNullOrEmpty(assemblyVersion)
+            ? $"{type.Id} (assembly '{assemblyName}')"
+            : $"{type.Id} (assembly '{assemblyName}' version {assemblyVersion})";
     }
 
     private static string DescribeStepCandidate(Entity step)
@@ -1121,6 +1195,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     /// <param name="content">The assembly DLL content.</param>
     /// <param name="solutionName">Optional solution to add the assembly to.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <remarks>
+    /// The assembly to update is chosen by name alone: no registered assembly with the name creates one, exactly
+    /// one is updated, and more than one (for example versions registered side by side) is refused before
+    /// anything is written (GH #2018).
+    /// </remarks>
     public async Task<Guid> UpsertAssemblyAsync(
         string name,
         byte[] content,
@@ -1128,6 +1207,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         CancellationToken cancellationToken = default)
     {
         _guard.EnsureCanMutate("plugins.assembly.upsert");
+        // Refuses a name shared by several assemblies (Validation.InvalidValue) before any write.
         var existing = await GetAssemblyByNameAsync(name, cancellationToken);
 
         var entity = new PluginAssembly
@@ -1157,6 +1237,87 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
             return await CreateWithSolutionAsync(entity, solutionName, client, cancellationToken);
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid> UpdateAssemblyContentAsync(
+        Guid assemblyId,
+        byte[] content,
+        string? solutionName = null,
+        CancellationToken cancellationToken = default)
+    {
+        _guard.EnsureCanMutate("plugins.assembly.upsert");
+
+        if (assemblyId == Guid.Empty)
+            throw new PpdsException(ErrorCodes.Validation.RequiredField, "The ID of the plugin assembly to update is required.");
+
+        // Chosen by ID, never by name: the update reaches the record the caller selected even when
+        // other assemblies (for example side-by-side versions) share its name (GH #2142).
+        var existing = await GetAssemblyByIdAsync(assemblyId, cancellationToken);
+        if (existing is null || existing.Id != assemblyId)
+            throw new PpdsException(ErrorCodes.Plugin.NotFound,
+                "The selected plugin assembly was not found. Refresh the list and select it again.");
+
+        if (existing.IsManaged)
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue, "Managed plugin assemblies cannot be updated directly.");
+
+        if (existing.PackageId.HasValue)
+            throw new PpdsException(ErrorCodes.Operation.NotSupported,
+                $"Assembly '{existing.Name}' belongs to a plugin package and cannot be updated on its own. Update the package instead.");
+
+        var fileAssemblyName = ReadAssemblyName(content);
+        if (!string.Equals(fileAssemblyName, existing.Name, StringComparison.OrdinalIgnoreCase))
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"The file is assembly '{fileAssemblyName}', but the selected record is assembly '{existing.Name}'. " +
+                "Choose the file built from the selected assembly.");
+
+        // Only the binary is sent: the record keeps its own name, isolation mode and source type.
+        var entity = new PluginAssembly
+        {
+            Id = existing.Id,
+            Content = Convert.ToBase64String(content)
+        };
+
+        await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
+        {
+            await UpdateAsync(entity, client, cancellationToken);
+        }
+
+        if (!string.IsNullOrEmpty(solutionName))
+        {
+            await AddToSolutionAsync(existing.Id, ComponentTypePluginAssembly, solutionName, cancellationToken);
+        }
+
+        return existing.Id;
+    }
+
+    /// <summary>
+    /// Reads the simple assembly name from a .NET assembly's metadata, without loading it.
+    /// </summary>
+    internal static string ReadAssemblyName(byte[] content)
+    {
+        try
+        {
+            using var stream = new MemoryStream(content, writable: false);
+            using var peReader = new System.Reflection.PortableExecutable.PEReader(stream);
+            if (peReader.HasMetadata)
+            {
+                var reader = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(peReader);
+                if (reader.IsAssembly)
+                {
+                    var name = reader.GetString(reader.GetAssemblyDefinition().Name);
+                    if (!string.IsNullOrWhiteSpace(name))
+                        return name;
+                }
+            }
+        }
+        catch (BadImageFormatException)
+        {
+            // Reported below as a file that is not a .NET assembly.
+        }
+
+        throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+            "The file is not a .NET assembly. Choose the plug-in assembly's .dll file.");
     }
 
     /// <summary>
@@ -1214,15 +1375,46 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     /// </summary>
     /// <param name="typeName">The fully qualified type name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public async Task<PluginTypeInfo?> GetPluginTypeByNameAsync(
+    public Task<PluginTypeInfo?> GetPluginTypeByNameAsync(
         string typeName,
         CancellationToken cancellationToken = default)
+        => GetPluginTypeByNameAsync(typeName, null, cancellationToken);
+
+    /// <summary>
+    /// Gets a plugin type by its fully qualified type name, optionally only within assemblies of one name.
+    /// A type name that still matches more than one plugin type is refused (GH #2018).
+    /// </summary>
+    /// <param name="typeName">The fully qualified type name.</param>
+    /// <param name="assemblyName">When set, only types in an assembly of this name are considered.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public Task<PluginTypeInfo?> GetPluginTypeByNameAsync(
+        string typeName,
+        string? assemblyName,
+        CancellationToken cancellationToken)
+        => FindPluginTypeAsync(typeName, assemblyName, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<PluginTypeInfo?> GetPluginTypeByNameAsync(string typeName, Guid assemblyId, CancellationToken cancellationToken)
+        => FindPluginTypeAsync(typeName, null, assemblyId, cancellationToken);
+
+    private async Task<PluginTypeInfo?> FindPluginTypeAsync(
+        string typeName, string? assemblyName, Guid? assemblyId, CancellationToken cancellationToken)
     {
+        var assemblyLink = new LinkEntity(PluginType.EntityLogicalName, PluginAssembly.EntityLogicalName, PluginType.Fields.PluginAssemblyId, PluginAssembly.Fields.PluginAssemblyId,
+            assemblyName is null ? JoinOperator.LeftOuter : JoinOperator.Inner)
+        {
+            Columns = new ColumnSet(PluginAssembly.Fields.Name, PluginAssembly.Fields.Version),
+            EntityAlias = "assembly"
+        };
+        if (assemblyName is not null)
+            assemblyLink.LinkCriteria.AddCondition(PluginAssembly.Fields.Name, ConditionOperator.Equal, assemblyName);
+
         var query = new QueryExpression(PluginType.EntityLogicalName)
         {
             ColumnSet = new ColumnSet(
                 PluginType.Fields.TypeName,
-                PluginType.Fields.FriendlyName),
+                PluginType.Fields.FriendlyName,
+                PluginType.Fields.PluginAssemblyId),
             Criteria = new FilterExpression
             {
                 Conditions =
@@ -1230,19 +1422,15 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                     new ConditionExpression(PluginType.Fields.TypeName, ConditionOperator.Equal, typeName)
                 }
             },
-            LinkEntities =
-            {
-                new LinkEntity(PluginType.EntityLogicalName, PluginAssembly.EntityLogicalName, PluginType.Fields.PluginAssemblyId, PluginAssembly.Fields.PluginAssemblyId, JoinOperator.LeftOuter)
-                {
-                    Columns = new ColumnSet(PluginAssembly.Fields.Name),
-                    EntityAlias = "assembly"
-                }
-            }
+            LinkEntities = { assemblyLink }
         };
+
+        if (assemblyId is Guid owner)
+            query.Criteria.AddCondition(PluginType.Fields.PluginAssemblyId, ConditionOperator.Equal, owner);
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        var entity = results.Entities.FirstOrDefault();
+        var entity = SelectSinglePluginTypeMatch(results, typeName);
 
         if (entity == null)
             return null;
@@ -1357,7 +1545,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        var existing = results.Entities.FirstOrDefault();
+        // Two types of one name in one assembly are refused rather than resolved to the first (GH #2018).
+        var existing = SelectSingleNameMatch(results, "Plugin type", typeName, e => e.Id.ToString(),
+            retryHint: $"Assembly {assemblyId} holds more than one; remove the extra type before registering it again. Candidates");
 
         if (existing != null)
         {
@@ -1488,9 +1678,12 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             SdkMessageProcessingStep.Fields.SdkMessageProcessingStepSecureConfigId);
 
         Entity? existing;
+        var handler = new EntityReference(
+            string.Equals(eventHandlerType, "serviceEndpoint", StringComparison.OrdinalIgnoreCase) ? ServiceEndpoint.EntityLogicalName : PluginType.EntityLogicalName,
+            eventHandlerId);
         if (identity is null)
         {
-            // Check if step exists by name
+            columns.AddColumn(SdkMessageProcessingStep.Fields.EventHandler);
             var query = new QueryExpression(SdkMessageProcessingStep.EntityLogicalName)
             {
                 ColumnSet = columns,
@@ -1505,7 +1698,16 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             };
 
             var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-            existing = results.Entities.FirstOrDefault();
+            // Two steps of one name on one event handler are refused rather than resolved to the first (GH #2018).
+            existing = SelectSingleNameMatch(results, "Step", stepConfig.Name ?? string.Empty, e => e.Id.ToString(),
+                retryHint: $"Event handler {eventHandlerId} has more than one; update the one you mean by its id. Candidates");
+            if (existing is not null)
+            {
+                var actual = existing.GetAttributeValue<EntityReference>(SdkMessageProcessingStep.Fields.EventHandler);
+                if (actual?.Id != handler.Id || actual.LogicalName != handler.LogicalName)
+                    throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                        $"Cannot confirm that step '{existing.Id}' belongs to {handler.LogicalName} '{handler.Id}'. Select the intended step by ID.");
+            }
         }
         else if (identity.ExistingStepId is { } existingStepId)
         {
@@ -1542,9 +1744,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         var entity = new SdkMessageProcessingStep
         {
             Name = stepConfig.Name,
-            EventHandler = new EntityReference(
-                string.Equals(eventHandlerType, "serviceEndpoint", StringComparison.OrdinalIgnoreCase) ? ServiceEndpoint.EntityLogicalName : PluginType.EntityLogicalName,
-                eventHandlerId),
+            EventHandler = handler,
             SdkMessageId = new EntityReference(SdkMessage.EntityLogicalName, messageId),
             Stage = (sdkmessageprocessingstep_stage)MapStageToValue((string)desired["stage"]!)
         };

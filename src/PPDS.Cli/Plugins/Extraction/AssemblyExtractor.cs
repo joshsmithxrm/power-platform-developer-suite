@@ -33,6 +33,9 @@ public sealed class AssemblyExtractor : IDisposable
     private static readonly ImmutableArray<byte> PpdsPluginsPublicKeyToken =
         [0x0b, 0x08, 0x09, 0xfa, 0xff, 0x13, 0x57, 0x78];
 
+    private static readonly ImmutableArray<byte> LegacyPpdsPluginsPublicKeyToken =
+        [0x87, 0xa4, 0xb0, 0xda, 0xc5, 0x93, 0x74, 0xc6];
+
     /// <summary>
     /// Logical name of the embedded resource holding the zipped .NET Framework 4.6.2
     /// reference assemblies. Must stay in sync with the <c>EmbedNet462ReferenceAssemblies</c>
@@ -474,8 +477,8 @@ public sealed class AssemblyExtractor : IDisposable
     {
         var assembly = _metadataLoadContext.LoadFromAssemblyPath(_assemblyPath);
         var assemblyName = assembly.GetName();
-        var runtimePluginTypeNames = ReadRuntimePluginTypeNames(_assemblyPath, _resolverPaths);
         var trustedRegistrationAttributes = ReadTrustedRegistrationAttributes(_assemblyPath);
+        var runtimePluginTypeNames = ReadRuntimePluginTypeNames(_assemblyPath, _resolverPaths);
 
         var invalidAnnotatedTypeName = trustedRegistrationAttributes
             .Select(attribute => attribute.TypeName)
@@ -854,16 +857,7 @@ public sealed class AssemblyExtractor : IDisposable
         MetadataReader reader,
         CustomAttributeHandle handle)
     {
-        var attribute = reader.GetCustomAttribute(handle);
-        EntityHandle attributeType = attribute.Constructor.Kind switch
-        {
-            HandleKind.MemberReference => reader.GetMemberReference(
-                (MemberReferenceHandle)attribute.Constructor).Parent,
-            HandleKind.MethodDefinition => reader.GetMethodDefinition(
-                (MethodDefinitionHandle)attribute.Constructor).GetDeclaringType(),
-            _ => default
-        };
-
+        var attributeType = GetAttributeType(reader, handle);
         if (attributeType.Kind != HandleKind.TypeReference)
             return false;
 
@@ -874,15 +868,15 @@ public sealed class AssemblyExtractor : IDisposable
             return false;
         }
 
-        return HasOfficialPpdsPluginsIdentity(reader, typeReferenceHandle);
+        return GetPpdsPluginsToken(reader, typeReferenceHandle).SequenceEqual(PpdsPluginsPublicKeyToken.AsSpan());
     }
 
-    private static bool IsOfficialPpdsAttribute(
+    private static EntityHandle GetAttributeType(
         MetadataReader reader,
         CustomAttributeHandle handle)
     {
         var attribute = reader.GetCustomAttribute(handle);
-        EntityHandle attributeType = attribute.Constructor.Kind switch
+        return attribute.Constructor.Kind switch
         {
             HandleKind.MemberReference => reader.GetMemberReference(
                 (MemberReferenceHandle)attribute.Constructor).Parent,
@@ -890,19 +884,16 @@ public sealed class AssemblyExtractor : IDisposable
                 (MethodDefinitionHandle)attribute.Constructor).GetDeclaringType(),
             _ => default
         };
-
-        return attributeType.Kind == HandleKind.TypeReference
-            && HasOfficialPpdsPluginsIdentity(reader, (TypeReferenceHandle)attributeType);
     }
 
-    private static bool HasOfficialPpdsPluginsIdentity(
+    private static ReadOnlySpan<byte> GetPpdsPluginsToken(
         MetadataReader reader,
         TypeReferenceHandle typeReferenceHandle)
     {
         var typeReference = reader.GetTypeReference(typeReferenceHandle);
 
         if (typeReference.ResolutionScope.Kind != HandleKind.AssemblyReference)
-            return false;
+            return [];
 
         var assemblyReference = reader.GetAssemblyReference(
             (AssemblyReferenceHandle)typeReference.ResolutionScope);
@@ -910,11 +901,10 @@ public sealed class AssemblyExtractor : IDisposable
             || (assemblyReference.Flags & AssemblyFlags.PublicKey) != 0
             || !string.IsNullOrEmpty(reader.GetString(assemblyReference.Culture)))
         {
-            return false;
+            return [];
         }
 
-        var publicKeyToken = reader.GetBlobBytes(assemblyReference.PublicKeyOrToken);
-        return publicKeyToken.AsSpan().SequenceEqual(PpdsPluginsPublicKeyToken.AsSpan());
+        return reader.GetBlobBytes(assemblyReference.PublicKeyOrToken);
     }
 
     /// <summary>
@@ -981,13 +971,25 @@ public sealed class AssemblyExtractor : IDisposable
             var definition = reader.GetTypeDefinition(typeHandle);
             foreach (var attributeHandle in definition.GetCustomAttributes())
             {
-                var attributeName = GetPpdsAttributeName(reader, attributeHandle);
+                var attributeType = GetAttributeType(reader, attributeHandle);
+                var attributeName = GetPpdsAttributeName(reader, attributeType);
                 if (attributeName == null)
                     continue;
 
+                var token = attributeType.Kind == HandleKind.TypeReference
+                    ? GetPpdsPluginsToken(reader, (TypeReferenceHandle)attributeType)
+                    : default;
+                if (token.SequenceEqual(LegacyPpdsPluginsPublicKeyToken.AsSpan()))
+                {
+                    var assemblyName = reader.GetString(reader.GetAssemblyDefinition().Name);
+                    throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                        $"Assembly '{assemblyName}' uses a legacy PPDS registration attribute on '{typeName}'. " +
+                        "Rebuild with PPDS.Plugins 3.0.0 or later.");
+                }
+
                 var key = new RegistrationAttributeKey(typeName, attributeName);
                 trust.TryGetValue(key, out var state);
-                if (IsOfficialPpdsAttribute(reader, attributeHandle))
+                if (token.SequenceEqual(PpdsPluginsPublicKeyToken.AsSpan()))
                     state = state with { HasOfficial = true };
                 else
                     state = state with { HasUntrusted = true };
@@ -1003,17 +1005,8 @@ public sealed class AssemblyExtractor : IDisposable
 
     private static string? GetPpdsAttributeName(
         MetadataReader reader,
-        CustomAttributeHandle handle)
+        EntityHandle attributeType)
     {
-        var attribute = reader.GetCustomAttribute(handle);
-        EntityHandle attributeType = attribute.Constructor.Kind switch
-        {
-            HandleKind.MemberReference => reader.GetMemberReference(
-                (MemberReferenceHandle)attribute.Constructor).Parent,
-            HandleKind.MethodDefinition => reader.GetMethodDefinition(
-                (MethodDefinitionHandle)attribute.Constructor).GetDeclaringType(),
-            _ => default
-        };
         var typeName = attributeType.Kind switch
         {
             HandleKind.TypeReference => GetTypeReferenceFullName(

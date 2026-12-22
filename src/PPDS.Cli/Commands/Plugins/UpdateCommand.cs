@@ -66,20 +66,24 @@ public static class UpdateCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAssemblyUpdateAsync(
+    internal static async Task<int> ExecuteAssemblyUpdateAsync(
         string name,
         FileInfo path,
         string? profile,
         string? environment,
         string? solution,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -212,12 +216,7 @@ public static class UpdateCommand
 
             // Resolve the explicit selector once and retain its exact GUID through upload.
             var content = await File.ReadAllBytesAsync(path.FullName, cancellationToken);
-            var resolution = await registrationService.ResolvePackageAsync(content, solution, name,
-                cancellationToken, null);
-            var packageId = await registrationService.UpsertResolvedPackageAsync(resolution, content,
-                cancellationToken, null);
-            cancellationToken.ThrowIfCancellationRequested();
-            await registrationService.VerifyUploadedPackageAsync(resolution, packageId, cancellationToken, null);
+            var packageId = await registrationService.UpdatePackageAsync(name, content, solution, cancellationToken);
 
             var result = new UpdateResult
             {

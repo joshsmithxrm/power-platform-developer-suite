@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Progress;
 
@@ -13,10 +14,16 @@ namespace PPDS.Migration.Import
         /// <summary>
         /// Gets or sets whether the import was successful.
         /// </summary>
+        /// <remarks>
+        /// The returned result is authoritative. If the import's own <see cref="ImportOptions.OutputManager"/>
+        /// fails during or after <see cref="Progress.IProgressReporter.Complete"/> or the last error callback, and
+        /// the failure is swallowed there, the returned result is <c>false</c> with one <c>REPORT_INCOMPLETE</c>
+        /// warning even though <c>Complete</c> already received <see cref="MigrationResult.Success"/> = <c>true</c>.
+        /// </remarks>
         public bool Success { get; set; }
 
         /// <summary>
-        /// Gets or sets the number of tiers processed.
+        /// Gets or sets the number of completed tiers. A partially written tier still reports its record outcomes.
         /// </summary>
         public int TiersProcessed { get; set; }
 
@@ -30,10 +37,25 @@ namespace PPDS.Migration.Import
         /// </summary>
         public int RecordsImported { get; set; }
 
+        // A stop such as losing the connection before dispatch is an import error, not a failed row.
+        internal int? StoppedWriteFailureCount { get; set; }
+
         /// <summary>
         /// Gets or sets the number of records updated (deferred fields).
         /// </summary>
         public int RecordsUpdated { get; set; }
+
+        /// <summary>Number of primary writes known not to have executed.</summary>
+        public int RecordsNotAttempted { get; set; }
+
+        /// <summary>Submitted primary writes awaiting target verification.</summary>
+        public int RecordsUnconfirmed { get; set; }
+
+        /// <summary>Number of deferred updates known not to have executed.</summary>
+        public int DeferredUpdatesNotAttempted { get; set; }
+
+        /// <summary>Submitted deferred updates awaiting target verification.</summary>
+        public int DeferredUpdatesUnconfirmed { get; set; }
 
         /// <summary>
         /// Gets or sets the number of relationships processed.
@@ -127,6 +149,9 @@ namespace PPDS.Migration.Import
         /// </summary>
         public int RecordCount { get; set; }
 
+        // After input filtering, before dispatch. Only used for known abandoned work on a strict stop.
+        internal int PlannedWrites { get; set; }
+
         /// <summary>
         /// Gets or sets the number of successful imports.
         /// </summary>
@@ -136,6 +161,12 @@ namespace PPDS.Migration.Import
         /// Gets or sets the number of failed imports.
         /// </summary>
         public int FailureCount { get; set; }
+
+        /// <summary>Number of entity writes known not to have executed.</summary>
+        public int NotAttemptedCount { get; set; }
+
+        /// <summary>Submitted entity writes awaiting target verification.</summary>
+        public int UnconfirmedCount => Errors.Count(error => error.IsUnconfirmed);
 
         /// <summary>
         /// Gets or sets the number of records created (for upsert operations).
@@ -153,7 +184,7 @@ namespace PPDS.Migration.Import
         public TimeSpan Duration { get; set; }
 
         /// <summary>
-        /// Gets or sets whether this entity import was successful.
+        /// Gets or sets whether this entity import was successful: no record failed and every record was answered.
         /// </summary>
         public bool Success { get; set; } = true;
 

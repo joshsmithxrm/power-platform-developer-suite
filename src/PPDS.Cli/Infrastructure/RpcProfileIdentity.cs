@@ -40,15 +40,18 @@ internal static class RpcProfileIdentity
     /// field must be unchanged, and an identity taken with a HomeAccountId never matches another one.
     /// </remarks>
     internal static bool Matches(AuthProfile profile, string identity)
-    {
-        if (string.Equals(Create(profile), identity, StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (!HomeAccountIdIsTheProfilesAccount(profile))
-            return false;
+        => AcceptedIdentities(profile).Contains(identity, StringComparer.OrdinalIgnoreCase);
 
-        var beforeSignIn = profile.Clone();
-        beforeSignIn.HomeAccountId = null;
-        return string.Equals(Create(beforeSignIn), identity, StringComparison.OrdinalIgnoreCase);
+    // The first identity is current. The optional second identity is its proven predecessor.
+    internal static IEnumerable<string> AcceptedIdentities(AuthProfile profile)
+    {
+        yield return Create(profile);
+        if (HomeAccountIdIsTheProfilesAccount(profile))
+        {
+            var beforeSignIn = profile.Clone();
+            beforeSignIn.HomeAccountId = null;
+            yield return Create(beforeSignIn);
+        }
     }
 
     /// <summary>Whether the profile's HomeAccountId is set and begins with the profile's own ObjectId and a dot.</summary>

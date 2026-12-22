@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -24,21 +25,37 @@ namespace PPDS.Migration.Progress
     /// </para>
     /// <para>
     /// Thread Safety: All logging methods are thread-safe and can be called concurrently.
-    /// Uses lock-based synchronization for file writes.
+    /// Disposal waits for writes inside a stream lock. A pending write may throw
+    /// <see cref="ObjectDisposedException"/>. Await summary writing before disposing.
     /// </para>
     /// <para>
-    /// Errors and progress are flushed immediately to disk, ensuring no data loss on cancellation.
+    /// Errors and progress are flushed after each entry. After a stream write fails,
+    /// further writes to that stream and summary creation are refused. Use one manager
+    /// per import. Finish logging before writing the summary. Once the summary opens,
+    /// public log writes are refused even if the summary later fails.
     /// </para>
     /// </remarks>
     public sealed class ImportOutputManager : IAsyncDisposable, IDisposable
     {
         private readonly string _basePath;
-        private readonly StreamWriter _errorWriter;
-        private readonly StreamWriter _progressWriter;
+        private string ErrorFile { get; }
+        private string ProgressFile { get; }
+        private string SummaryFile { get; }
+        private readonly Lazy<(StreamWriter Errors, StreamWriter Progress)> _streams;
         private readonly object _errorLock = new();
         private readonly object _progressLock = new();
         private readonly DateTime _startTime;
+        private readonly Action<StreamWriter, string> _writeLine = static (writer, line) => writer.WriteLine(line);
+        private readonly object _writerIdentity = new();
+        private volatile bool _errorWriteFailed;
+        private volatile bool _progressWriteFailed;
+        private bool _importClaimed;
+        private bool _summaryOpened;
         private int _errorCount;
+        // Each successfully written line belongs to at most one outcome bucket.
+        private int _failedRecords;
+        private int _recordsUnconfirmed;
+        private int _deferredUpdatesUnconfirmed;
         private int _disposed;
 
         private static readonly JsonSerializerOptions JsonLineOptions = new()
@@ -63,32 +80,83 @@ namespace PPDS.Migration.Progress
         /// Base path for output files. Files will be created as:
         /// {basePath}.errors.jsonl, {basePath}.progress.log, {basePath}.summary.json
         /// </param>
+        /// <remarks>Use a fresh base path per import. Files are created on first use, never overwritten.</remarks>
+        /// <exception cref="IOException">An alternate data stream was requested.</exception>
         /// <exception cref="ArgumentNullException">Thrown when basePath is null.</exception>
         public ImportOutputManager(string basePath)
         {
-            _basePath = basePath ?? throw new ArgumentNullException(nameof(basePath));
-            _startTime = DateTime.UtcNow;
+            ArgumentNullException.ThrowIfNull(basePath);
+            // Keep the public spelling, but resolve the destination before deferred creation.
+            _basePath = basePath;
+            var directory = Environment.CurrentDirectory;
+            ErrorFile = Resolve(ErrorsPath);
+            ProgressFile = Resolve(ProgressPath);
+            SummaryFile = Resolve(SummaryPath);
 
-            // Create directory if needed
-            var directory = Path.GetDirectoryName(basePath);
-            if (!string.IsNullOrEmpty(directory))
+            string Resolve(string path)
             {
-                Directory.CreateDirectory(directory);
+                var full = Path.GetFullPath(path, directory);
+                if (OperatingSystem.IsWindows() && full[Path.GetPathRoot(full)!.Length..].Contains(':'))
+                {
+                    throw new IOException("Choose a report base path without an alternate data stream.");
+                }
+                return full;
             }
 
-            // Open streams with immediate flush (AutoFlush = true)
-            _errorWriter = new StreamWriter($"{basePath}.errors.jsonl", append: false)
-            {
-                AutoFlush = true
-            };
+            _startTime = DateTime.UtcNow;
+            // The importer validates the source before its first report call. Disposal must also
+            // be a no-op if a duplicate, schema mismatch or other refusal prevented that call.
+            _streams = new Lazy<(StreamWriter, StreamWriter)>(OpenStreams);
+        }
 
-            _progressWriter = new StreamWriter($"{basePath}.progress.log", append: false)
-            {
-                AutoFlush = true
-            };
+        internal ImportOutputManager(string basePath, Action<StreamWriter, string> writeLine) : this(basePath)
+        {
+            _writeLine = writeLine;
+        }
 
-            // Write header to progress log
-            _progressWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] Import started");
+        // Checking the set first avoids partial output in the ordinary occupied-path case.
+        // Exclusive creation protects each actual destination, including aliases and late arrivals.
+        private static StreamWriter CreateOutput(string path) =>
+            new(path, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.Read });
+
+        private static IOException OccupiedDestination() =>
+            new("Import output already exists. Choose an unused base path for " +
+                ".errors.jsonl, .progress.log and .summary.json.");
+
+        private (StreamWriter Errors, StreamWriter Progress) OpenStreams()
+        {
+            if (Path.Exists(ErrorFile) || Path.Exists(ProgressFile) || Path.Exists(SummaryFile))
+                throw OccupiedDestination();
+
+            return CreateStreams();
+        }
+
+        // A competing file can appear after the preflight. Transfer ownership to
+        // the caller only when both writers are ready.
+        internal (StreamWriter Errors, StreamWriter Progress) CreateStreams()
+        {
+            StreamWriter? errors = null;
+            StreamWriter? progress = null;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(ErrorFile)!);
+                errors = CreateOutput(ErrorFile);
+                progress = CreateOutput(ProgressFile);
+                errors.AutoFlush = true;
+                progress.AutoFlush = true;
+                progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] Import started");
+                return (errors, progress);
+            }
+            catch (Exception ex)
+            {
+                using (errors)
+                using (progress)
+                {
+                    if (ex is IOException or UnauthorizedAccessException)
+                        throw new IOException("Could not create import reports. Choose a writable, unused base path.", ex);
+                    throw;
+                }
+            }
         }
 
         /// <summary>
@@ -111,6 +179,70 @@ namespace PPDS.Migration.Progress
         /// </summary>
         public int ErrorCount => _errorCount;
 
+        internal const string IncompleteMessage =
+            "Report output is incomplete. Check the target before retrying with a fresh report name.";
+
+        internal bool HasStreamFailure => _errorWriteFailed || _progressWriteFailed;
+
+        internal void BeginImport()
+        {
+            lock (_progressLock)
+            {
+                ThrowIfDisposed();
+                if (_importClaimed || _summaryOpened || HasStreamFailure)
+                    throw new IOException("Use a new report manager and a fresh base path for each import.");
+                // SDK callers can log setup before import, opening both streams.
+                // The summary destination must still be free when the import starts.
+                if (Path.Exists(SummaryFile))
+                    throw OccupiedDestination();
+                _importClaimed = true;
+            }
+            LogProgress("Import preflight complete");
+        }
+
+        // A parallel task can throw an unrelated IOException after a stream has failed.
+        // Identify only this manager's writes without retaining the manager or its paths.
+        internal sealed class WriteFailure : IOException
+        {
+            internal object Identity { get; }
+            internal bool ErrorStream { get; }
+
+            internal WriteFailure(object identity, bool errorStream, int? code = null)
+                : base(errorStream ? "Could not write the import error report." : "Could not write the import progress log.")
+            {
+                Identity = identity;
+                ErrorStream = errorStream;
+                if (code.HasValue) HResult = code.Value;
+            }
+        }
+
+        internal WriteFailure? IdentifyWriteFailure(Exception ex) =>
+            ex is WriteFailure failure && failure.Identity == _writerIdentity ? failure : null;
+
+        // Keep the other stream available for completed entities still reporting their errors.
+        // A later successful write cannot repair a missing or partially written line.
+        private void WriteLine(StreamWriter writer, string line, bool errorStream)
+        {
+            if (errorStream ? _errorWriteFailed : _progressWriteFailed)
+                throw new WriteFailure(_writerIdentity, errorStream);
+
+            try
+            {
+                // A malformed surrogate left in the writer can throw again on disposal.
+                // JSON lines have already been encoded safely by the serializer.
+                if (!errorStream)
+                    _ = writer.Encoding.GetByteCount(line);
+                _writeLine(writer, line);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EncoderFallbackException)
+            {
+                if (errorStream) _errorWriteFailed = true;
+                else _progressWriteFailed = true;
+                // File exceptions can include local paths, including in inner exceptions.
+                throw new WriteFailure(_writerIdentity, errorStream, ex.HResult);
+            }
+        }
+
         /// <summary>
         /// Logs an error immediately to the errors file.
         /// Thread-safe.
@@ -126,11 +258,12 @@ namespace PPDS.Migration.Progress
                 Entity = error.EntityLogicalName,
                 RecordId = error.RecordId,
                 RecordIndex = error.RecordIndex,
+                Operation = error.Operation,
+                IsUnconfirmed = error.IsUnconfirmed,
                 ErrorCode = error.ErrorCode,
                 Message = error.Message,
                 Pattern = ErrorReportWriter.ClassifyError(error),
-                Timestamp = error.Timestamp,
-                Diagnostics = error.Diagnostics
+                Timestamp = error.Timestamp
             };
 
             // Remove empty pattern
@@ -139,12 +272,38 @@ namespace PPDS.Migration.Progress
                 line.Pattern = null;
             }
 
-            var json = JsonSerializer.Serialize(line, JsonLineOptions);
+            string json;
+            try
+            {
+                line.Diagnostics = ImportErrorClassifier.ReferenceEvidence(error.Diagnostics);
+                json = JsonSerializer.Serialize(line, JsonLineOptions);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Enumerating caller-provided diagnostics can itself perform I/O.
+                lock (_errorLock)
+                {
+                    ThrowIfSummaryOpened();
+                    _errorWriteFailed = true;
+                }
+                throw new WriteFailure(_writerIdentity, errorStream: true, ex.HResult);
+            }
 
             lock (_errorLock)
             {
-                _errorWriter.WriteLine(json);
+                ThrowIfDisposed();
+                ThrowIfSummaryOpened();
+                WriteLine(_streams.Value.Errors, json, errorStream: true);
                 Interlocked.Increment(ref _errorCount);
+                if (error.IsRecordFailure)
+                    _failedRecords++;
+                else if (error.IsUnconfirmed)
+                {
+                    if (error.Phase == MigrationPhase.ProcessingDeferredFields)
+                        _deferredUpdatesUnconfirmed++;
+                    else
+                        _recordsUnconfirmed++;
+                }
             }
         }
 
@@ -153,14 +312,16 @@ namespace PPDS.Migration.Progress
         /// Thread-safe.
         /// </summary>
         /// <param name="message">The progress message.</param>
-        public void LogProgress(string message)
+        public void LogProgress(string message) => WriteProgress(message, completion: false);
+
+        private void WriteProgress(string message, bool completion)
         {
             if (string.IsNullOrEmpty(message)) return;
-            ThrowIfDisposed();
-
             lock (_progressLock)
             {
-                _progressWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
+                ThrowIfDisposed();
+                if (!completion) ThrowIfSummaryOpened();
+                WriteLine(_streams.Value.Progress, $"[{DateTime.Now:HH:mm:ss}] {message}", errorStream: false);
             }
         }
 
@@ -179,10 +340,7 @@ namespace PPDS.Migration.Progress
             var percent = total > 0 ? (processed * 100 / total) : 0;
             var message = $"[{entityLogicalName}] {processed:N0}/{total:N0} ({percent}%) @ {recordsPerSecond:F0} rec/s";
 
-            lock (_progressLock)
-            {
-                _progressWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
-            }
+            LogProgress(message);
         }
 
         /// <summary>
@@ -198,10 +356,7 @@ namespace PPDS.Migration.Progress
 
             var message = $"[{entityLogicalName}] ERROR: {errorSummary} ({failedRecords} records)";
 
-            lock (_progressLock)
-            {
-                _progressWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
-            }
+            LogProgress(message);
         }
 
         /// <summary>
@@ -217,10 +372,7 @@ namespace PPDS.Migration.Progress
             var entities = string.Join(", ", entityNames);
             var message = $"Processing tier {tierNumber}: {entities}";
 
-            lock (_progressLock)
-            {
-                _progressWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
-            }
+            LogProgress(message);
         }
 
         /// <summary>
@@ -241,6 +393,18 @@ namespace PPDS.Migration.Progress
         {
             ThrowIfDisposed();
 
+            if (HasStreamFailure)
+                throw new IOException(IncompleteMessage);
+
+            int loggedLines, failedRecords, recordsUnconfirmed, deferredUpdatesUnconfirmed;
+            lock (_errorLock)
+            {
+                loggedLines = _errorCount;
+                failedRecords = result.StoppedWriteFailureCount ?? _failedRecords;
+                recordsUnconfirmed = Math.Max(result.RecordsUnconfirmed, _recordsUnconfirmed);
+                deferredUpdatesUnconfirmed = Math.Max(result.DeferredUpdatesUnconfirmed, _deferredUpdatesUnconfirmed);
+            }
+
             var summary = new ImportSummary
             {
                 GeneratedAt = DateTime.UtcNow,
@@ -253,7 +417,11 @@ namespace PPDS.Migration.Progress
                 SourceRecordCount = result.SourceRecordCount,
                 RecordsImported = result.RecordsImported,
                 RecordsUpdated = result.RecordsUpdated,
-                RecordsFailed = _errorCount,
+                RecordsFailed = failedRecords,
+                RecordsUnconfirmed = recordsUnconfirmed,
+                DeferredUpdatesUnconfirmed = deferredUpdatesUnconfirmed,
+                RecordsNotAttempted = result.RecordsNotAttempted > 0 ? result.RecordsNotAttempted : null,
+                DeferredUpdatesNotAttempted = result.DeferredUpdatesNotAttempted > 0 ? result.DeferredUpdatesNotAttempted : null,
                 RelationshipsProcessed = result.RelationshipsProcessed > 0 ? result.RelationshipsProcessed : null,
                 RelationshipsFailed = result.RelationshipsFailed > 0 ? result.RelationshipsFailed : null,
                 RecordsPerSecond = result.RecordsPerSecond,
@@ -266,6 +434,8 @@ namespace PPDS.Migration.Progress
                         RecordCount = er.RecordCount,
                         SuccessCount = er.SuccessCount,
                         FailureCount = er.FailureCount,
+                        UnconfirmedCount = er.UnconfirmedCount > 0 ? er.UnconfirmedCount : null,
+                        NotAttemptedCount = er.NotAttemptedCount > 0 ? er.NotAttemptedCount : null,
                         CreatedCount = er.CreatedCount,
                         UpdatedCount = er.UpdatedCount,
                         Duration = er.Duration,
@@ -306,11 +476,39 @@ namespace PPDS.Migration.Progress
             };
 
             var json = JsonSerializer.Serialize(summary, SummaryJsonOptions);
-            await File.WriteAllTextAsync($"{_basePath}.summary.json", json, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                StreamWriter summaryWriter;
+                // Freeze both streams in disposal order after all caller-owned enumeration.
+                // A successful error write during preparation also invalidates this snapshot.
+                lock (_errorLock)
+                lock (_progressLock)
+                {
+                    ThrowIfDisposed();
+                    ThrowIfSummaryOpened();
+                    if (HasStreamFailure || _errorCount != loggedLines)
+                        throw new IOException(IncompleteMessage);
+                    _ = _streams.Value;
+                    summaryWriter = CreateOutput(SummaryFile);
+                    _summaryOpened = true;
+                }
+                await using var writer = summaryWriter;
+                await writer.WriteAsync(json.AsMemory(), cancellationToken);
+            }
+            catch (Exception ex) when (_streams.IsValueCreated && (ex is IOException or UnauthorizedAccessException))
+            {
+                throw new IOException("Import summary could not be written. Existing files are never overwritten. " +
+                    "Check the target before retrying the import.", ex);
+            }
 
             // Log completion to progress log
             var status = result.Success ? "completed successfully" : "completed with errors";
-            LogProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {_errorCount:N0}");
+            var unsent = result.RecordsNotAttempted + result.DeferredUpdatesNotAttempted;
+            var uncertain = recordsUnconfirmed + deferredUpdatesUnconfirmed;
+            var unsentText = unsent > 0 ? $", Not attempted: {unsent:N0}" : string.Empty;
+            var uncertainText = uncertain > 0 ? $", Unconfirmed: {uncertain:N0} (verify before retrying)" : string.Empty;
+            WriteProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {summary.RecordsFailed:N0}{unsentText}{uncertainText}", completion: true);
         }
 
         /// <summary>
@@ -333,29 +531,50 @@ namespace PPDS.Migration.Progress
             return patterns;
         }
 
+        // Called under either writer lock. Summary creation holds both.
+        private void ThrowIfSummaryOpened()
+        {
+            if (_summaryOpened)
+                throw new IOException("The report has been finalized. Use a new report manager and a fresh base path.");
+        }
+
         private void ThrowIfDisposed()
         {
-            if (_disposed != 0)
+            if (Volatile.Read(ref _disposed) != 0)
                 throw new ObjectDisposedException(nameof(ImportOutputManager));
+        }
+
+        private bool BeginDispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return false;
+
+            // Drain writers that already passed their in-lock check, including any
+            // first writer still opening the streams. Use the summary lock order.
+            lock (_errorLock)
+            lock (_progressLock)
+            {
+                return _streams.IsValueCreated;
+            }
         }
 
         /// <inheritdoc />
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            if (BeginDispose())
             {
-                _errorWriter.Dispose();
-                _progressWriter.Dispose();
+                try { _streams.Value.Errors.Dispose(); }
+                finally { _streams.Value.Progress.Dispose(); }
             }
         }
 
         /// <inheritdoc />
         public async ValueTask DisposeAsync()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            if (BeginDispose())
             {
-                await _errorWriter.DisposeAsync();
-                await _progressWriter.DisposeAsync();
+                try { await _streams.Value.Errors.DisposeAsync(); }
+                finally { await _streams.Value.Progress.DisposeAsync(); }
             }
         }
 
@@ -372,6 +591,13 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("recordIndex")]
             public int? RecordIndex { get; set; }
+
+            [JsonPropertyName("isUnconfirmed")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+            public bool IsUnconfirmed { get; set; }
+
+            [JsonPropertyName("operation")]
+            public string? Operation { get; set; }
 
             [JsonPropertyName("errorCode")]
             public int? ErrorCode { get; set; }
@@ -423,6 +649,20 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("recordsUpdated")]
             public int RecordsUpdated { get; set; }
+
+            [JsonPropertyName("recordsUnconfirmed")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+            public int RecordsUnconfirmed { get; set; }
+
+            [JsonPropertyName("deferredUpdatesUnconfirmed")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+            public int DeferredUpdatesUnconfirmed { get; set; }
+
+            [JsonPropertyName("recordsNotAttempted")]
+            public int? RecordsNotAttempted { get; set; }
+
+            [JsonPropertyName("deferredUpdatesNotAttempted")]
+            public int? DeferredUpdatesNotAttempted { get; set; }
 
             [JsonPropertyName("recordsFailed")]
             public int RecordsFailed { get; set; }
@@ -522,6 +762,12 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("successCount")]
             public int SuccessCount { get; set; }
+
+            [JsonPropertyName("unconfirmedCount")]
+            public int? UnconfirmedCount { get; set; }
+
+            [JsonPropertyName("notAttemptedCount")]
+            public int? NotAttemptedCount { get; set; }
 
             [JsonPropertyName("failureCount")]
             public int FailureCount { get; set; }

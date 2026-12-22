@@ -1,7 +1,9 @@
+using System.CommandLine;
 using System.IO.Compression;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using PPDS.Cli.Commands.Plugins;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Plugins.Extraction;
 using PPDS.Cli.Plugins.Models;
@@ -872,19 +874,6 @@ public class NupkgExtractorTests : IDisposable
     [Fact]
     public void Extract_MultiplePlausiblePluginAssemblies_RejectsWithCandidateNames()
     {
-        static TestPackageAssembly RuntimePlugin(string assemblyName, string className) => new(
-            assemblyName,
-            $"{assemblyName}.dll",
-            $$"""
-            using System;
-            using Microsoft.Xrm.Sdk;
-            public sealed class {{className}} : IPlugin
-            {
-                public void Execute(IServiceProvider serviceProvider) { }
-            }
-            """,
-            ReferencesSdk: true);
-
         var nupkgPath = PluginPackageTestFixture.Create(
             _scratch,
             "ambiguous.nupkg",
@@ -1056,6 +1045,67 @@ public class NupkgExtractorTests : IDisposable
         Assert.Equal(ErrorCodes.Plugin.PackageAssemblyNotFound, exception.ErrorCode);
         Assert.Contains("0 PPDS-annotated types", exception.Message);
         Assert.Contains("0 runtime IPlugin types", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(false, false, "PluginStepAttribute")]
+    [InlineData(false, true, "CustomApiAttribute")]
+    [InlineData(true, false, "PluginImageAttribute")]
+    [InlineData(true, true, "CustomApiParameterAttribute")]
+    public async Task Extract_LegacyRegistrationAttribute_RefusesBeforeWriting(
+        bool package, bool force, string attributeName)
+    {
+        const string assemblyName = "Contoso.RuntimePlugins";
+        var image = PluginPackageTestFixture.CreateMixedPluginImage(
+            TestPluginTypeShape.Concrete, secondaryImplementsPlugin: !package, attributeName: attributeName,
+            attributeToken: Convert.FromHexString("87a4b0dac59374c6"), primaryImplementsPlugin: false);
+        var input = Path.Combine(_scratch, assemblyName + ".dll");
+        if (package)
+        {
+            // Exercise both a package with no candidate and one with a separate valid primary.
+            var assemblies = new List<TestPackageAssembly>
+            {
+                new(assemblyName, assemblyName + ".dll", "", PrecompiledImage: image)
+            };
+            if (force)
+                assemblies.Add(RuntimePlugin("Contoso.Other", "OtherPlugin"));
+            input = PluginPackageTestFixture.Create(_scratch, "legacy.nupkg", "Legacy", assemblies.ToArray());
+        }
+        else
+        {
+            File.WriteAllBytes(input, image);
+        }
+
+        var output = Path.Combine(_scratch, "registrations.json");
+        byte[] original = [0xef, 0xbb, 0xbf, 0x7b, 0x7d, 0x0d, 0x0a];
+        var args = new List<string> { "--input", input, "--output", output };
+        if (force)
+        {
+            File.WriteAllBytes(output, original);
+            args.Add("--force");
+        }
+
+        var error = Assert.Throws<PpdsException>(() =>
+        {
+            if (package)
+                NupkgExtractor.Extract(input);
+            else
+            {
+                using var extractor = AssemblyExtractor.Create(input);
+                extractor.Extract();
+            }
+        });
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        Assert.Contains(assemblyName, error.Message);
+        Assert.Contains("rebuild with PPDS.Plugins 3.0.0 or later", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        var command = ExtractCommand.Create().Parse(args.ToArray());
+        Assert.Empty(command.Errors);
+        Assert.Equal(3, await command.InvokeAsync());
+        if (force)
+            Assert.Equal(original, File.ReadAllBytes(output));
+        else
+            Assert.False(File.Exists(output));
     }
 
     [Fact]
@@ -1403,7 +1453,7 @@ public class NupkgExtractorTests : IDisposable
                 PrecompiledImage: PluginPackageTestFixture.CreateMixedPluginImage(
                     shape,
                     secondaryImplementsPlugin: shape != TestPluginTypeShape.Concrete,
-                    officialAttributeName: attributeName)));
+                    attributeName: attributeName)));
 
         var exception = Assert.Throws<PpdsException>(() => NupkgExtractor.Extract(nupkgPath));
 
@@ -1512,6 +1562,19 @@ public class NupkgExtractorTests : IDisposable
             marker.Open().Dispose();
         }
     }
+
+    private static TestPackageAssembly RuntimePlugin(string assemblyName, string className) => new(
+        assemblyName,
+        $"{assemblyName}.dll",
+        $$"""
+        using System;
+        using Microsoft.Xrm.Sdk;
+        public sealed class {{className}} : IPlugin
+        {
+            public void Execute(IServiceProvider serviceProvider) { }
+        }
+        """,
+        ReferencesSdk: true);
 
     private static byte[] CompilePluginAssembly()
     {

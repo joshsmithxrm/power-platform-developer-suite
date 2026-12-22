@@ -231,28 +231,28 @@ public class Finding7AuthBugTests
         var source = File.ReadAllText(srcPath);
 
         source.Should().Contain(
-            "_persistenceVerified",
+            "_verifiedStore",
             because: "MsalClientBuilder must have a once-per-process guard to avoid redundant VerifyPersistence I/O (Bug D fix)");
 
         // Guard must be static volatile or use a lock — check for double-checked locking pattern
         source.Should().Contain(
-            "!_persistenceVerified",
+            "_verifiedStore == identity",
             because: "the guard must be checked before and inside the lock (double-checked locking)");
     }
 
     /// <summary>
-    /// _persistenceVerified field must be a static volatile bool to ensure visibility
+    /// _verifiedStore field must be static and volatile to ensure visibility
     /// across threads without requiring a lock on every read.
     /// </summary>
     [Fact]
     public void BugD_MsalClientBuilder_PersistenceVerifiedField_IsStaticVolatile()
     {
         var field = typeof(MsalClientBuilder).GetField(
-            "_persistenceVerified",
+            "_verifiedStore",
             BindingFlags.NonPublic | BindingFlags.Static);
 
         field.Should().NotBeNull(
-            because: "_persistenceVerified static field must exist on MsalClientBuilder (Bug D fix)");
+            because: "_verifiedStore static field must exist on MsalClientBuilder (Bug D fix)");
 
         // FieldInfo.IsVolatile is not directly exposed; check via modifiers
         var requiredCustomModifiers = field!.GetRequiredCustomModifiers();
@@ -260,7 +260,7 @@ public class Finding7AuthBugTests
             requiredCustomModifiers,
             t => string.Equals(t.FullName, "System.Runtime.CompilerServices.IsVolatile", StringComparison.Ordinal));
         isVolatile.Should().BeTrue(
-            because: "_persistenceVerified must be volatile to ensure cross-thread visibility without a full lock on every read");
+            because: "_verifiedStore must be volatile to ensure cross-thread visibility without a full lock on every read");
     }
 
     // -------------------------------------------------------------------------

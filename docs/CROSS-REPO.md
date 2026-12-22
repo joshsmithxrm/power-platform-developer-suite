@@ -12,7 +12,7 @@ into `develop` publishes neither package.
 | `ppds-docs` | [Existing site](https://joshsmithxrm.github.io/ppds-docs/) | Frozen. Verify old URLs against the product site. |
 | `ppds-skills` | [Existing installations](https://github.com/joshsmithxrm/ppds-skills) | Frozen. Test upgrades from this distribution. |
 | `ppds-alm` | Reusable CI/CD workflow templates for Power Platform ALM | The published `PPDS.Cli` tool, which its workflows run |
-| `ppds-tools` | PowerShell module (`PPDS.Tools`) for plugin deployment and data migration | The published `PPDS.Cli` tool, which its cmdlets wrap |
+| `ppds-tools` | Retired PowerShell module. [Move from PPDS.Tools to the CLI](../website/docs/guides/migrate-from-ppds-tools.md). | The 1.2.0-alpha3 cmdlets wrap the published CLI. |
 | `ppds-demo` | Reference Dataverse solution that shows the extension and ecosystem in use | The `PPDS.Plugins` NuGet package and the published tools |
 
 ## Verify a distribution snapshot
@@ -69,4 +69,4 @@ personal tooling and repository policies stay with their respective hosts.
 
 - Open one pull request per repository and link them in both descriptions.
 - Merge code first and docs second, so the docs never describe behaviour that is not on `main` yet. If a change is held until a release tag, the docs may merge first; say so in the pull request.
-- Skills, templates and the PowerShell module track the *published* CLI. Review pending command changes here and refresh distribution evidence after the release.
+- Skills and templates track the *published* CLI. Review pending command changes here and refresh distribution evidence after the release.
