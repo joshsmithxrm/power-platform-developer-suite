@@ -216,6 +216,12 @@ public static class ColumnValueConverter
         }
 
         var source = column?.PrecisionSource;
+        if (source == 2 && places != null && options?.RecordCurrency != null && !currencyKnown)
+        {
+            return ColumnValueResult.Refuse(
+                $"The currency given for the record in {CurrencyPlaces.RecordCurrencyColumn} is not one of this environment, so how many decimal places the amount keeps is not known.");
+        }
+
         var kept = source switch
         {
             0 => column!.Precision ?? MaxMoneyPlaces,
@@ -232,7 +238,8 @@ public static class ColumnValueConverter
             var another = source == 2 && !currencyKnown && kept is { } fewest && places!.ByCurrency.Values.Max() is var most
                 && most > fewest && ReadDecimal(text, Math.Min(most, MaxMoneyPlaces), "A currency column").Refusal == null;
             return ColumnValueResult.Refuse(another
-                ? $"{read.Refusal} The record's currency decides how many it keeps. It is not given here, so the fewest of any currency count; give it in {CurrencyPlaces.RecordCurrencyColumn}."
+                ? $"{read.Refusal} The record's currency decides how many it keeps. It is not given here, so the fewest of any currency count. " +
+                  $"It can be given in {CurrencyPlaces.RecordCurrencyColumn}, but that also sets the record's currency: for an existing record, give the one it already has."
                 : read.Refusal);
         }
 

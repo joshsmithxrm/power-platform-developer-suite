@@ -21,14 +21,21 @@ public sealed record CurrencyPlaces(int? Organization, IReadOnlyDictionary<Guid,
     /// <summary>The fewest places of any currency: what a record keeps for certain when its currency is not known.</summary>
     internal int? Fewest => ByCurrency.Count == 0 ? null : ByCurrency.Values.Min();
 
+    private static bool HasDecimals(string text)
+        => text.IndexOf('.') is >= 0 and var point && text.AsSpan(point + 1).Trim('0').Length > 0;
+
     /// <summary>
-    /// Reads the places from the environment when one of <paramref name="columns"/> needs them, else returns null.
+    /// Reads the places from the environment when an amount in <paramref name="columns"/> needs them, else returns null.
+    /// A whole amount fits every currency, so it needs none.
     /// </summary>
+    /// <param name="pool">The connection pool.</param>
+    /// <param name="columns">Each column with the texts given for it.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="PpdsException">The organization or its currencies could not be read; nothing was written.</exception>
     internal static async Task<CurrencyPlaces?> ReadIfNeededAsync(
-        IDataverseConnectionPool pool, IEnumerable<AttributeMetadata?> columns, CancellationToken cancellationToken)
+        IDataverseConnectionPool pool, IEnumerable<(AttributeMetadata? Column, IEnumerable<string> Texts)> columns, CancellationToken cancellationToken)
     {
-        if (!columns.OfType<MoneyAttributeMetadata>().Any(c => c.PrecisionSource is 1 or 2))
+        if (!columns.Any(c => c.Column is MoneyAttributeMetadata { PrecisionSource: 1 or 2 } && c.Texts.Any(HasDecimals)))
         {
             return null;
         }

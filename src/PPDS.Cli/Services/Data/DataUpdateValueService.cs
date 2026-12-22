@@ -56,7 +56,7 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
         var options = new ColumnValueOptions
         {
             CurrencyPlaces = await CurrencyPlaces.ReadIfNeededAsync(
-                _pool, pairs.Select(p => columns.GetValueOrDefault(p.Field)), cancellationToken).ConfigureAwait(false),
+                _pool, pairs.Select(p => (columns.GetValueOrDefault(p.Field), Enumerable.Repeat(p.Value, 1))), cancellationToken).ConfigureAwait(false),
             RecordCurrency = pairs
                 .Where(p => string.Equals(p.Field, CurrencyPlaces.RecordCurrencyColumn, StringComparison.OrdinalIgnoreCase))
                 .Select(p => GivenCurrency(p.Value))
@@ -214,7 +214,8 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
 
         ThrowIfAny(problems);
 
-        var currencyPlaces = await CurrencyPlaces.ReadIfNeededAsync(_pool, targets, cancellationToken).ConfigureAwait(false);
+        var currencyPlaces = await CurrencyPlaces.ReadIfNeededAsync(
+            _pool, targets.Select((t, j) => (t, table.Rows.Select(r => r[j]))), cancellationToken).ConfigureAwait(false);
         var currencyIndex = Array.FindIndex(targets, t => t?.LogicalName == CurrencyPlaces.RecordCurrencyColumn);
         var entities = new List<Entity>();
         var rowOfId = new Dictionary<Guid, int>();

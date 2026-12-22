@@ -340,7 +340,8 @@ public sealed class CsvDataLoader
 
         // 7. Convert every cell; any problem refuses the whole file and nothing is written.
         var currencyPlaces = await CurrencyPlaces.ReadIfNeededAsync(_pool,
-            headers.Select(h => TryGetMappedColumn(mappings, h, out _, out var field) ? attributesByName.GetValueOrDefault(field) : null),
+            headers.Select((h, i) => (TryGetMappedColumn(mappings, h, out _, out var field) ? attributesByName.GetValueOrDefault(field) : null,
+                table.Rows.Select(r => r[i]))),
             cancellationToken);
         var entities = BuildEntities(table, options.EntityLogicalName, keyFields, primaryId, mappings, attributesByName,
             lookupResolver, currencyPlaces, problems, cancellationToken);

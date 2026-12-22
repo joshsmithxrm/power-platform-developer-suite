@@ -45,7 +45,7 @@ public sealed class CurrencyPlacesTests : IDisposable
     [InlineData(2, Yen, "10", "money:10")]
     [InlineData(2, Yen, "10.00", "money:10.00")]
     [InlineData(2, Yen, "10.5", null)]
-    // No currency, or one the environment does not have: the fewest places of any (0 here).
+    // No currency: the fewest places of any (0 here). One the environment does not have: refused.
     [InlineData(2, null, "10", "money:10")]
     [InlineData(2, null, "10.5", null)]
     [InlineData(2, Row1, "10.5", null)]
@@ -93,7 +93,41 @@ public sealed class CurrencyPlacesTests : IDisposable
         var result = ColumnValueConverter.Convert(text, Currency("price", 2, 2), options);
 
         Assert.False(result.IsAdmitted);
-        Assert.Equal(asks, result.Refusal!.Contains("give it in transactioncurrencyid"));
+        Assert.Equal(asks, result.Refusal!.Contains("given in transactioncurrencyid"));
+        // Giving it also writes it, so the message must not lead to a record with another currency.
+        Assert.Equal(asks, result.Refusal.Contains("also sets the record's currency: for an existing record, give the one it already has"));
+    }
+
+    [Fact]
+    public async Task CurrencyTheEnvironmentDoesNotHave_IsNotReportedAsNotGiven()
+    {
+        var service = new DataUpdateValueService(Pool([(Yen, 0), (Dollar, 2)]).Object);
+
+        var refusal = await Assert.ThrowsAsync<DataValuesRefusedException>(
+            () => service.ConvertSetValuesAsync(Table, "price=10.5,transactioncurrencyid=" + Dinar));
+
+        var message = Assert.Single(refusal.Problems).Message;
+        Assert.Contains("not one of this environment", message);
+        Assert.DoesNotContain("not given", message);
+    }
+
+    [Fact]
+    public async Task WholeAmounts_NeedNeitherTheOrganizationNorItsCurrencies()
+    {
+        var pool = Pool([(Dollar, 2)]);
+        var client = Mock.Get(await pool.Object.GetClientAsync());
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("No right to read this table."));
+        var service = new DataUpdateValueService(pool.Object);
+
+        var set = await service.ConvertSetValuesAsync(Table, "price=10.00,listprice=7,test_name=1.5");
+        var file = await service.ReadUpdateFileAsync(Table, Csv($"test_orderid,price\n{Row1},10.0\n"), null, null);
+        var (refusal, sent) = await LoadAsync("test_name,price\nA,10\n", null, pool);
+
+        Assert.Equal("money:10.00", Describe(set["price"]));
+        Assert.Equal("money:10.0", Describe(Assert.Single(file)["price"]));
+        Assert.Null(refusal);
+        Assert.Equal("money:10", Describe(Assert.Single(sent)["price"]));
     }
 
     [Theory]
@@ -192,9 +226,9 @@ public sealed class CurrencyPlacesTests : IDisposable
         client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("SENTINEL"));
 
-        var update = await Assert.ThrowsAsync<PpdsException>(() => new DataUpdateValueService(pool.Object).ConvertSetValuesAsync(Table, "price=10"));
+        var update = await Assert.ThrowsAsync<PpdsException>(() => new DataUpdateValueService(pool.Object).ConvertSetValuesAsync(Table, "price=10.5"));
         // The bulk executor is strict and would fail the test with another exception if it were called.
-        var load = await Assert.ThrowsAsync<PpdsException>(() => LoadAsync("test_name,price\nA,10\n", null, pool));
+        var load = await Assert.ThrowsAsync<PpdsException>(() => LoadAsync("test_name,price\nA,10.5\n", null, pool));
 
         foreach (var error in new[] { update, load })
         {
