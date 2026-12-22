@@ -209,7 +209,7 @@ public sealed class RelationshipCreateCascadeTests
         var command = MetadataCommandGroup.Create(_ =>
         {
             onConnect?.Invoke();
-            return Task.FromResult(new ServiceCollection().AddSingleton<IMetadataAuthoringService>(_service)
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton<IMetadataAuthoringService>(_service)
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
                 .BuildServiceProvider());
         });

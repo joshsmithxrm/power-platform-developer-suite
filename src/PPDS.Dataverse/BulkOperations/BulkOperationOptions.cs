@@ -88,6 +88,15 @@ public class BulkOperationOptions
     public bool ContinueOnError { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a function that is asked before each batch is sent. Once it returns true, no further batch is sent.
+    /// Batches already sent finish. Records that were not sent are counted in
+    /// <see cref="BulkOperationResult.NotAttemptedCount"/>. Use it to stop calls that run side by side together. It can be
+    /// called from several threads at once.
+    /// Default: null (never stops)
+    /// </summary>
+    public Func<bool>? StopRequested { get; set; }
+
+    /// <summary>
     /// Gets or sets which custom business logic to bypass during execution.
     /// </summary>
     /// <remarks>

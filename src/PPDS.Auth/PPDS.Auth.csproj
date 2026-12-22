@@ -23,32 +23,19 @@
          Suppressing as non-blocking guidance during Phase 0 baseline. -->
     <NoWarn>$(NoWarn);RS0026;RS0027</NoWarn>
 
-    <!-- MinVer Configuration -->
-    <MinVerTagPrefix>Auth-v</MinVerTagPrefix>
-    <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
-
-    <!-- NuGet Package Metadata -->
-    <PackageId>PPDS.Auth</PackageId>
+    <!-- Ships inside the CLI and MCP packages. It has not been published as its own package since 2.0. -->
+    <IsPackable>false</IsPackable>
     <Authors>Josh Smith</Authors>
     <Company>Power Platform Developer Suite</Company>
-    <Description>Shared authentication infrastructure for PPDS CLI tools. Provides profile storage, credential providers (Device Code, Client Secret, Certificate, Managed Identity, GitHub/ADO OIDC), and Global Discovery Service integration.</Description>
-    <PackageTags>dataverse;dynamics365;powerplatform;authentication;cli;msal</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Description>Shared authentication for the PPDS CLI and MCP server: profile storage, credential providers and environment discovery.</Description>
     <Copyright>Copyright (c) 2025 Josh Smith</Copyright>
-    <PackageProjectUrl>https://github.com/joshsmithxrm/power-platform-developer-suite</PackageProjectUrl>
     <RepositoryUrl>https://github.com/joshsmithxrm/power-platform-developer-suite.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-
-    <!-- Source Link for debugging -->
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
-    <IncludeSymbols>true</IncludeSymbols>
-    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="README.md" Pack="true" PackagePath="\" Condition="Exists('README.md')" />
     <InternalsVisibleTo Include="PPDS.Auth.Tests" />
     <!-- Shared with PPDS.Dataverse: blocks interactive sign-in when a test host sets the switch. -->
     <Compile Include="..\Shared\InteractiveSignInGuard.cs" Link="Shared\InteractiveSignInGuard.cs" />

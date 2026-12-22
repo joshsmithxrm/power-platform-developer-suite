@@ -12,8 +12,8 @@ request:
    request template.
 
 The statement must agree with the ``breaking-change`` label, because the label
-is what the release plan reads (``scripts/ci/release_plan.py
---breaking-prs-file``) to refuse a non-major version. A breaking pull request's
+is what whoever prepares a release searches for when choosing the version
+(docs/runbooks/release.md). A breaking pull request's
 changelog entry must say "breaking", so the release notes say it too.
 
 **Reading the statement.** The statement is the whole "Breaking changes"

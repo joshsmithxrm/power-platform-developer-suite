@@ -173,8 +173,6 @@ exportBtn.addEventListener('click', () => {
 });
 
 syncBtn.addEventListener('click', () => {
-    (syncBtn as HTMLButtonElement).disabled = true;
-    syncBtn.textContent = 'Syncing...';
     vscode.postMessage({ command: 'syncDeploymentSettings' });
 });
 
@@ -409,19 +407,9 @@ onHostMessage<EnvironmentVariablesPanelHostToWebview>(msg => {
         case 'deploymentSettingsExported':
             // No special webview handling needed -- user saw the save dialog
             break;
-        case 'deploymentSettingsSynced':
-            (syncBtn as HTMLButtonElement).disabled = false;
-            syncBtn.textContent = 'Sync Settings';
-            {
-                const ev = msg.envVars;
-                const cr = msg.connectionRefs;
-                const summary = [
-                    'Sync complete.',
-                    'Env vars: +' + ev.added + ' -' + ev.removed + ' =' + ev.preserved,
-                    'Connection refs: +' + cr.added + ' -' + cr.removed + ' =' + cr.preserved,
-                ].join('  ');
-                statusText.textContent = summary;
-            }
+        case 'syncEnded':
+            // The list stays: it can be of another environment than the sync.
+            statusText.textContent = msg.text;
             break;
         case 'loading':
             if (msg.environmentChanged) forgetEnvironment();
@@ -431,8 +419,6 @@ onHostMessage<EnvironmentVariablesPanelHostToWebview>(msg => {
         case 'error':
             (refreshBtn as HTMLButtonElement).disabled = false;
             refreshBtn.textContent = 'Refresh';
-            (syncBtn as HTMLButtonElement).disabled = false;
-            syncBtn.textContent = 'Sync Settings';
             content.innerHTML = '<div class="error-state">' + escapeHtml(msg.message) + '</div>';
             statusText.textContent = 'Error';
             break;

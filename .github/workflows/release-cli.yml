@@ -3,7 +3,7 @@ name: Release CLI Binaries
 on:
   push:
     tags:
-      - 'Cli-v*'
+      - 'v*'
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Require a passing Full verification run on this commit
+      - name: Require a commit on main with a passing Full verification run
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/ci/require_full_verification.py
@@ -115,11 +115,13 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ./publish/${{ matrix.artifact }}
-          retention-days: 1
+          retention-days: 30
 
   release:
     needs: build
     runs-on: ubuntu-latest
+    # Accepts release tags only, like the NuGet upload, so neither can publish from a tag the other refuses.
+    environment: release
     permissions:
       contents: write
 
@@ -168,7 +170,7 @@ jobs:
         id: version
         run: |
           TAG=${GITHUB_REF#refs/tags/}
-          VERSION=${TAG#Cli-v}
+          VERSION=${TAG#v}
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "tag=$TAG" >> $GITHUB_OUTPUT
 
@@ -198,7 +200,7 @@ jobs:
           gh release create "${{ steps.version.outputs.tag }}" \
             --draft --verify-tag --target "$GITHUB_SHA" \
             --notes-file release-notes.md \
-            --title "PPDS CLI v${{ steps.version.outputs.version }}" \
+            --title "PPDS ${{ steps.version.outputs.version }}" \
             $PRERELEASE_FLAG
 
       - name: Upload only missing validated assets without replacement

@@ -973,7 +973,7 @@ public class ImportErrorPatternTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task FailFast_RecordsParallelAttemptsOnceEvenWhenSiblingIsCancelled(bool cancelSibling)
+    public async Task FailFast_RecordsParallelAttemptsOnceEvenWhenSiblingGetsNoAnswer(bool siblingUnanswered)
     {
         var contacts = Records(3);
         var accounts = Enumerable.Range(0, 3).Select(_ => new Entity("account", Guid.NewGuid())).ToArray();
@@ -990,12 +990,8 @@ public class ImportErrorPatternTests : IDisposable
                     rendezvous.SetResult();
                 }
                 await rendezvous.Task.WaitAsync(TimeSpan.FromMinutes(5));
-                if (cancelSibling && update.Target.LogicalName == "account")
-                {
-                    var workerToken = Assert.IsType<CancellationToken>(fake.Pool.Invocations
-                        .First(call => call.Method.Name == "GetClientAsync").Arguments[2]);
-                    await Task.Delay(TimeSpan.FromMinutes(5), workerToken);
-                }
+                if (siblingUnanswered && update.Target.LogicalName == "account")
+                    throw new TimeoutException("Response lost");
                 throw NotFoundFault($"Missing {update.Target.Id}");
             }
         };
@@ -1021,7 +1017,7 @@ public class ImportErrorPatternTests : IDisposable
         result.RecordsImported.Should().Be(2);
         result.EntityResults.Should().HaveCount(2);
         result.EntityResults.Should().OnlyContain(r => !r.Success && r.RecordCount == 2 && r.SuccessCount == 1);
-        var expected = cancelSibling ? new[] { contacts[1].Id } : failingIds;
+        var expected = siblingUnanswered ? new[] { contacts[1].Id } : failingIds;
         result.EntityResults.Sum(r => r.FailureCount).Should().Be(expected.Length);
         result.Errors.Where(e => !e.IsUnconfirmed).Select(e => e.RecordId).Should().BeEquivalentTo(expected);
         result.Errors.Where(e => e.IsUnconfirmed).Select(e => e.RecordId).Should().BeEquivalentTo(failingIds.Except(expected));

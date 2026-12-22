@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -261,6 +262,41 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         Assert.DoesNotContain("refused as a whole", stderr);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALoadThatLosesItsSignIn_SaysWhatItWrote(bool json)
+    {
+        var fake = Fake(1);
+        var upserts = 0;
+        fake.BeforeAnswer = (request, _) => request is UpsertMultipleRequest && ++upserts > 1
+            ? throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.")
+            : Task.CompletedTask;
+
+        var (exit, stdout, stderr) = await RunAsync(fake, 1, json, CancellationToken.None, "--continue-on-error");
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.DoesNotContain("AADSTS", stdout + stderr);
+        if (json)
+        {
+            using var output = JsonDocument.Parse(stdout);
+            var root = output.RootElement;
+            Assert.False(root.GetProperty("success").GetBoolean());
+            Assert.Equal(2, root.GetProperty("successCount").GetInt32());
+            Assert.Equal(0, root.GetProperty("failureCount").GetInt32());
+            Assert.Equal(0, root.GetProperty("unconfirmedCount").GetInt32());
+            Assert.Equal(2, root.GetProperty("notAttemptedCount").GetInt32());
+            Assert.Contains("could not be renewed", root.GetProperty("error").GetProperty("message").GetString());
+        }
+        else
+        {
+            Assert.Empty(stdout);
+            Assert.Contains("could not be renewed", stderr);
+            Assert.Contains("Successful: 2", stderr);
+            Assert.Contains("Not attempted: 2", stderr);
+        }
+    }
+
     private static FakeBulkDataverse Fake(int parallelism, string? tableType = null)
     {
         var fake = new FakeBulkDataverse(parallelism);
@@ -268,6 +304,21 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
             ? new RetrieveEntityResponse { Results = new ParameterCollection { ["EntityMetadata"] = AccountMetadata(tableType) } }
             : throw new InvalidOperationException($"Unexpected request {request.RequestName}");
         return fake;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileWithAnUnknownColumn_IsLoadedOnlyWithSkipUnmapped(bool skipUnmapped)
+    {
+        File.WriteAllText(_csvPath, "name,zzz\nr0,1\nr1,2\n");
+        var fake = Fake(1);
+
+        var (exit, _, stderr) = await RunAsync(fake, 1, json: false, CancellationToken.None, skipUnmapped ? ["--skip-unmapped"] : []);
+
+        Assert.Equal(skipUnmapped ? ExitCodes.Success : ExitCodes.MappingRequired, exit);
+        Assert.Equal(skipUnmapped ? ["r0", "r1"] : [], fake.WrittenNames.Order());
+        Assert.Equal(!skipUnmapped, stderr.Contains("Run with --skip-unmapped to leave the unmatched columns out"));
     }
 
     /// <summary>The request carrying the named record times out: no answer, and the run is not cancelled.</summary>

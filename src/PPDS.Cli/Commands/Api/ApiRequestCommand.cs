@@ -48,10 +48,6 @@ public static class ApiRequestCommand
         {
             Description = "Authentication profile to use (default: active profile)"
         };
-        var confirmOption = new Option<bool>("--confirm")
-        {
-            Description = "Bypass write protection on production environments"
-        };
 
         var command = new Command(
             "request",
@@ -68,7 +64,7 @@ public static class ApiRequestCommand
             includeOption,
             environmentOption,
             profileOption,
-            confirmOption
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -83,12 +79,11 @@ public static class ApiRequestCommand
             var include = parseResult.GetValue(includeOption);
             var environment = parseResult.GetValue(environmentOption);
             var profile = parseResult.GetValue(profileOption);
-            var confirm = parseResult.GetValue(confirmOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
             return await ExecuteAsync(
                 path, method, body, bodyFile, headers, include,
-                environment, profile, confirm, globalOptions, cancellationToken);
+                environment, profile, globalOptions, cancellationToken);
         });
 
         return command;
@@ -175,7 +170,6 @@ public static class ApiRequestCommand
         bool include,
         string? environment,
         string? profile,
-        bool confirm,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken)
     {
@@ -206,12 +200,11 @@ public static class ApiRequestCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
 
-            var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
-            var envConfigService = serviceProvider.GetRequiredService<IEnvironmentConfigService>();
-            var apiService = serviceProvider.GetRequiredService<IRawWebApiService>();
+            if (WebApiWriteGuard.IsMutating(httpMethod))
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "api.request", globalOptions, cancellationToken);
 
-            var envConfig = await envConfigService.GetConfigAsync(connectionInfo.EnvironmentUrl, cancellationToken);
-            var protectionLevel = ResolveProtectionLevel(envConfig?.Type ?? EnvironmentType.Unknown, envConfig?.Protection);
+            var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
+            var apiService = serviceProvider.GetRequiredService<IRawWebApiService>();
 
             var request = new RawWebApiRequest
             {
@@ -219,19 +212,21 @@ public static class ApiRequestCommand
                 Path = path,
                 Method = httpMethod,
                 Body = body,
-                Headers = parsedHeaders,
-                IsConfirmed = confirm,
-                ProtectionLevel = protectionLevel,
-                MissingTypeNote = WriteProtectionResolver.ExplainMissingType(envConfig)
+                Headers = parsedHeaders
             };
 
-            // Write-guard blocks (exit 2) and HTTP response routing (exit 0/1) are handled
-            // inside RunRequestAsync; only auth/connectivity failures reach the catch below.
+            // HTTP response routing (exit 0/1) is handled inside RunRequestAsync.
             return await RunRequestAsync(apiService, request, include, cancellationToken);
         }
         catch (ProfileBindingException ex)
         {
             return ex.WriteTo(ServiceFactory.CreateOutputWriter(globalOptions));
+        }
+        catch (PpdsException ex) when (ex.ErrorCode.StartsWith("Environment.", StringComparison.Ordinal))
+        {
+            // Not confirmed, or the wrong environment: the same exit codes as every other command.
+            Console.Error.WriteLine($"Error: {ex.UserMessage}");
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -261,18 +256,8 @@ public static class ApiRequestCommand
     }
 
     /// <summary>
-    /// Resolves the effective protection level for the write guard.
-    /// Fail-safe: an unknown/undetectable environment type resolves to Production so mutating
-    /// requests are blocked without --confirm.
-    /// An explicit per-environment protection override always wins.
-    /// Exposed internal for unit testing of the write-guard fail-safe.
-    /// </summary>
-    internal static ProtectionLevel ResolveProtectionLevel(EnvironmentType envType, ProtectionLevel? configuredProtection)
-        => WriteProtectionResolver.Resolve(envType, configuredProtection);
-
-    /// <summary>
-    /// Sends the request via the service and maps the response (or write-guard block) to an exit code.
-    /// I1: success body → stdout; non-2xx response and write-block errors → stderr.
+    /// Sends the request via the service and maps the response to an exit code.
+    /// I1: success body → stdout; non-2xx response → stderr.
     /// Exposed internal for unit testing of AC-02 (exit codes) without live auth/network.
     /// </summary>
     internal static async Task<int> RunRequestAsync(
@@ -281,16 +266,7 @@ public static class ApiRequestCommand
         bool include,
         CancellationToken cancellationToken)
     {
-        RawWebApiResponse response;
-        try
-        {
-            response = await apiService.SendAsync(request, cancellationToken: cancellationToken);
-        }
-        catch (PpdsException ex) when (ex.ErrorCode == "Api.WriteBlocked")
-        {
-            Console.Error.WriteLine($"Error: {ex.UserMessage}");
-            return ExitCodes.Failure; // 2 per spec
-        }
+        var response = await apiService.SendAsync(request, cancellationToken: cancellationToken);
 
         if (response.IsSuccess)
         {

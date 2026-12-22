@@ -117,7 +117,7 @@ use a separate, optional billed model run.
 
 | Project | Description |
 |---------|-------------|
-| [power-platform-developer-suite](https://github.com/joshsmithxrm/power-platform-developer-suite) | The PPDS CLI, MCP server, TUI, VS Code extension, and NuGet libraries these skills drive |
+| [power-platform-developer-suite](https://github.com/joshsmithxrm/power-platform-developer-suite) | The PPDS CLI, MCP server, VS Code extension, and NuGet libraries these skills drive |
 | [ppds-docs](https://joshsmithxrm.github.io/ppds-docs/) | PPDS documentation site |
 | [VS Code extension](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) | PPDS in the editor — profiles, solutions browser, `.ppdsnb` notebooks |
 

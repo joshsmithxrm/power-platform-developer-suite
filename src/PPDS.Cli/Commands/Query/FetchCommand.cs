@@ -167,10 +167,24 @@ public static class FetchCommand
         }
         catch (Exception ex)
         {
-            var error = ExceptionMapper.Map(ex, context: "executing FetchXML query", debug: globalOptions.Debug);
+            var error = ExceptionMapper.Map(Explain(ex), context: "executing FetchXML query", debug: globalOptions.Debug);
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }
+    }
+
+    /// <summary>
+    /// Gives text that is not FetchXML, and a query that Dataverse refused, the code and message that the daemon and the
+    /// MCP server give for it. A failure that already has a code of its own, such as a refused sign-in, keeps it.
+    /// </summary>
+    private static Exception Explain(Exception ex)
+    {
+        if (DataverseRefusal.OfFetchXml(ex) is { } query)
+            return query;
+
+        return DataverseRefusal.Find(ex) is { } fault && ExceptionMapper.Map(ex).Code == ErrorCodes.Operation.Internal
+            ? new PpdsException(ErrorCodes.Query.ExecutionFailed, DataverseRefusal.Reason(fault), ex)
+            : ex;
     }
 
     private static async Task<string> GetFetchXmlAsync(

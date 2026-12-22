@@ -14,7 +14,7 @@ describe('bundled CLI release version verification', () => {
         expect(extractInformationalVersion(assemblyInfo('1.4.0'))).toBe('1.4.0');
     });
 
-    it('accepts the intended Cli-v release version', () => {
+    it('accepts the version of the shared release tag', () => {
         expect(verifyBundledCliVersion(assemblyInfo('1.4.0'), '1.4.0')).toBe('1.4.0');
     });
 

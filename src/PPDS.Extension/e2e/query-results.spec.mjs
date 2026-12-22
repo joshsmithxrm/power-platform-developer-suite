@@ -1,0 +1,46 @@
+import { expect, test } from '@playwright/test';
+
+import { createVsCode } from '../tools/panel-browser-vscode.mjs';
+import { EXTENSION, loadPanel, showInPage, showPanel } from '../tools/panel-browser.mjs';
+
+/** The results grid of the Data Explorer, with the real page in a browser that has no window and an answer made up here. */
+
+// Browsers that are already there: Edge on Windows, Chrome on the CI runners.
+test.use({ channel: process.platform === 'win32' ? 'msedge' : 'chrome' });
+
+const column = (logicalName, linkedEntityAlias = null) => ({ logicalName, alias: null, displayName: null, dataType: 'String', linkedEntityAlias });
+
+test('A joined column is shown, sorted, filtered and copied as its own, not as the main one of that name', async ({ page }) => {
+    const { api, state } = createVsCode(EXTENSION);
+    const { Panel } = await loadPanel('QueryPanel', api);
+    const daemon = new Proxy({ onDidReconnect: () => ({ dispose() {} }) }, { get: (target, method) => target[method] ?? (async () => ({ profiles: [], environments: [] })) });
+    showPanel('QueryPanel', Panel, daemon, 'https://a.crm.dynamics.com', 'Env A');
+    const webview = state.panels.at(-1);
+    await showInPage(page, webview);
+
+    await webview.deliver({ command: 'queryResult', data: {
+        success: true, entityName: 'account', count: 2, totalCount: null, moreRecords: false, pagingCookie: null, pageNumber: 1,
+        isAggregate: false, executedFetchXml: null, executionTimeMs: 1,
+        columns: [column('name'), column('name', 'c'), column('jobtitle', 'c')],
+        records: [
+            { 'name': 'Contoso', 'c.name': 'Zoe', 'c.jobtitle': 'Buyer' },
+            { 'name': 'Fabrikam', 'c.name': 'Anna', 'c.jobtitle': 'Seller' },
+        ],
+    } });
+
+    const rows = page.locator('.results-table tbody tr');
+    await expect(page.locator('.results-table th')).toHaveText(['name', 'c.name', 'c.jobtitle']);
+    await expect(rows.nth(0).locator('td')).toHaveText(['Contoso', 'Zoe', 'Buyer']);
+
+    await page.locator('.results-table th').nth(1).click();
+    await expect(rows.nth(0).locator('td')).toHaveText(['Fabrikam', 'Anna', 'Seller']);
+
+    await rows.nth(0).locator('td').nth(0).click();
+    await rows.nth(1).locator('td').nth(2).click({ modifiers: ['Shift'] });
+    await page.keyboard.press('Control+c');
+    await expect.poll(() => state.clipboard).toBe('name\tc.name\tc.jobtitle\nFabrikam\tAnna\tSeller\nContoso\tZoe\tBuyer');
+
+    await page.keyboard.press('/');
+    await page.locator('#filter-input').fill('zoe');
+    await expect(rows).toHaveCount(1);
+});

@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
+using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Moq;
@@ -37,10 +38,13 @@ public sealed class StopOnErrorTests
         "duplicate rule publication or many-to-many association was applied to the 2 record(s) written. " +
         "These tables were not written: contact. Correct the error, then import all of the data again";
 
-    private readonly FakeBulkDataverse _fake = new();
+    private FakeBulkDataverse _fake = new();
     private readonly Mock<IProgressReporter> _progress = new();
     private IProgressReporter? _reporter; // instead of the mock
     private ImportMode _mode = ImportMode.Upsert;
+    private int _tablesAtOnce = 1;
+    private int _batchesAtOnce = 1;
+    private Action<MigrationError>? _errorCallback;
 
     [Theory]
     [InlineData(false)]
@@ -107,6 +111,172 @@ public sealed class StopOnErrorTests
         result.RecordsNotAttempted.Should().Be(1);
         result.TiersProcessed.Should().Be(1);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectedRow_StopsATableOfTheSameTierThatIsBeingWritten(bool continueOnError)
+    {
+        // The first contact request is under way when the account is refused, and is answered after that (#2403).
+        var refused = RefusalOf("account");
+        var underWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.BeforeAnswer = async (request, _) =>
+        {
+            if (request is UpsertMultipleRequest { Targets.EntityName: "account" })
+                await underWay.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            if (request is not UpsertMultipleRequest { Targets.EntityName: "contact" }) return;
+            underWay.TrySetResult();
+            await refused;
+        };
+
+        var result = await ImportAsync(continueOnError, [["account", "contact"], ["lead"]],
+            Rows("account", "rejected"), Rows("contact", Enumerable.Range(0, 450).Select(i => $"c{i}").ToArray()), Rows("lead", "l1"));
+
+        Sent("contact").Should().Equal(continueOnError ? [1, 100, 100, 100, 100, 49] : [1]);
+        (result.RecordsImported, result.EntityResults.Sum(r => r.FailureCount), result.RecordsUnconfirmed, result.RecordsNotAttempted)
+            .Should().Be(continueOnError ? (451, 1, 0, 0) : (1, 1, 0, 450));
+        Table(result, "contact").OutcomeUncertain.Should().BeFalse();
+        if (!continueOnError)
+            result.Warnings.Single(w => w.Code == ImportWarningCodes.TablesNotStarted).Message
+                .Should().Contain("row (account)").And.EndWith("not written: lead.");
+    }
+
+    [Fact]
+    public async Task RejectedBatch_StopsOtherTablesBeforeItsOwnTableIsFinished()
+    {
+        // Two account batches are under way. One is refused, and the other is answered long after that.
+        _fake = new FakeBulkDataverse(4);
+        _batchesAtOnce = 2;
+        var slowUnderWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var contactUnderWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Entity == "account" && e.FailureCount > 0)))
+            .Callback(() => refused.TrySetResult());
+        _fake.BeforeAnswer = async (request, _) =>
+        {
+            if (request is not UpsertMultipleRequest { Targets: { } rows }) return;
+            if (rows.EntityName == "contact")
+            {
+                contactUnderWay.TrySetResult();
+                await refused.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            }
+            if (rows.Entities.Any(row => (string)row["name"] == "refused"))
+                await Task.WhenAll(slowUnderWay.Task, contactUnderWay.Task).WaitAsync(TimeSpan.FromSeconds(20));
+            if (rows.Entities.Any(row => (string)row["name"] == "slow"))
+            {
+                slowUnderWay.TrySetResult();
+                await refused.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                await Task.Delay(300);
+            }
+        };
+        _fake.FailingNames.Add("refused");
+        _tablesAtOnce = 2;
+        var accounts = Rows("account", Enumerable.Range(0, 201).Select(i => i switch { 1 => "refused", 101 => "slow", _ => $"a{i}" }).ToArray());
+
+        var result = await ImportAsync(false, [["account", "contact"]],
+            accounts, Rows("contact", Enumerable.Range(0, 301).Select(i => $"c{i}").ToArray()));
+
+        Sent("contact").Should().Equal(1);
+        Sent("account").Should().Equal(1, 100, 100);
+        (result.RecordsImported, result.EntityResults.Sum(r => r.FailureCount), result.RecordsNotAttempted).Should().Be((102, 100, 300));
+    }
+
+    [Fact]
+    public async Task RejectedRow_StopsATableOfTheSameTierThatIsWrittenRowByRow()
+    {
+        var refused = RefusalOf("account");
+        var underWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.OtherRequests = request => request is UpsertRequest
+            ? new UpsertResponse { Results = { ["RecordCreated"] = true } }
+            : throw new InvalidOperationException(request.RequestName);
+        _fake.BeforeAnswer = async (request, _) =>
+        {
+            if (request is UpsertMultipleRequest { Targets.EntityName: "queue" }) throw Fault("UpsertMultiple is not enabled on the entity queue");
+            if (request is UpsertMultipleRequest { Targets.EntityName: "account" })
+                await underWay.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            if (request is not UpsertRequest) return;
+            underWay.TrySetResult();
+            await refused;
+        };
+
+        var result = await ImportAsync(false, [["account", "queue"]], Rows("account", "rejected"), Rows("queue", "q1", "q2", "q3"));
+
+        _fake.Requests.OfType<UpsertRequest>().Should().ContainSingle();
+        (result.RecordsImported, result.EntityResults.Sum(r => r.FailureCount), result.RecordsNotAttempted).Should().Be((1, 1, 2));
+    }
+
+    [Fact]
+    public async Task RowRejectedInATableWrittenRowByRow_StopsTheTableBesideIt_AndCountsItsRows()
+    {
+        // The first queue row is refused while the first contact batch is under way (#2403).
+        var contactUnderWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refused = RefusalOf("queue");
+        _fake.BeforeAnswer = async (request, _) =>
+        {
+            if (request is UpsertMultipleRequest { Targets.EntityName: "queue" }) throw Fault("UpsertMultiple is not enabled on the entity queue");
+            if (request is UpsertMultipleRequest { Targets.EntityName: "contact" })
+            {
+                contactUnderWay.TrySetResult();
+                await refused;
+            }
+            if (request is UpsertRequest)
+            {
+                await contactUnderWay.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                throw Fault("Refused");
+            }
+        };
+
+        var result = await ImportAsync(false, [["queue", "contact"]],
+            Rows("queue", "q1", "q2"), Rows("contact", Enumerable.Range(0, 450).Select(i => $"c{i}").ToArray()));
+
+        _fake.Requests.OfType<UpsertRequest>().Should().ContainSingle();
+        Sent("contact").Should().Equal(1);
+        (result.RecordsImported, result.EntityResults.Sum(r => r.FailureCount), result.RecordsUnconfirmed, result.RecordsNotAttempted)
+            .Should().Be((1, 1, 0, 450));
+    }
+
+    [Fact]
+    public async Task RejectedRow_NamesATableOfTheSameTierThatSentNothingYet()
+    {
+        // The filter holds the contacts back until the account is refused, and the account is refused only once the
+        // filter was called. So the contact table has always started, but sent nothing.
+        var refused = RefusalOf("account");
+        var contactStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.BeforeAnswer = (request, _) => request is UpsertMultipleRequest { Targets.EntityName: "account" }
+            ? contactStarted.Task.WaitAsync(TimeSpan.FromSeconds(20))
+            : Task.CompletedTask;
+        var filter = new Mock<IRecordFilter>();
+        filter.Setup(f => f.CanHandle("contact")).Returns(true);
+        filter.Setup(f => f.ShouldSkip(It.IsAny<Entity>(), It.IsAny<ImportContext>())).Returns(() =>
+        {
+            contactStarted.TrySetResult();
+            refused.Wait();
+            return false;
+        });
+
+        var result = await ImportAsync(false, [["account", "contact"]], [filter.Object], skipped: null,
+            Rows("account", "rejected"), Rows("contact", "c1", "c2"));
+
+        WrittenTables().Should().Equal("account");
+        Table(result, "contact").NotAttemptedCount.Should().Be(2);
+        result.Warnings.Single(w => w.Code == ImportWarningCodes.TablesNotStarted).Message.Should().EndWith("not written: contact.");
+    }
+
+    // Two tables at once. The task ends when the refusal of this table's row was reported.
+    private Task RefusalOf(string table)
+    {
+        _tablesAtOnce = 2;
+        _fake.FailingNames.Add("rejected");
+        var refused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _errorCallback = error =>
+        {
+            if (error.EntityLogicalName == table) refused.TrySetResult();
+        };
+        return refused.Task.WaitAsync(TimeSpan.FromSeconds(20));
+    }
+
+    private List<int> Sent(string table) => _fake.Requests.OfType<UpsertMultipleRequest>()
+        .Where(r => r.Targets.EntityName == table).Select(r => r.Targets.Entities.Count).ToList();
 
     [Fact]
     public async Task TablesNotStarted_CountFilteredAndSkippedRowsAsUsual()
@@ -248,6 +418,129 @@ public sealed class StopOnErrorTests
         Table(result, "contact").NotAttemptedCount.Should().Be(1);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TokenThatCannotBeRenewed_StopsTheImport_AndCountsWhatWasNotSent(bool rowByRow)
+    {
+        // The first requests are answered. Then the token has expired, and the sign-in service refuses a new one (#2395).
+        var writes = 0;
+        _fake.OtherRequests = _ => new UpsertResponse { Results = { ["RecordCreated"] = true } };
+        _fake.BeforeAnswer = (request, _) =>
+        {
+            if (rowByRow && request is UpsertMultipleRequest) throw Fault("UpsertMultiple is not enabled on the entity queue");
+            return request is UpsertRequest or UpsertMultipleRequest && ++writes > 2
+                ? throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.", new HttpRequestException("Failed"))
+                : Task.CompletedTask;
+        };
+
+        var result = await ImportAsync(true, [["queue"], ["contact"]],
+            Rows("queue", Enumerable.Range(0, 450).Select(i => $"q{i}").ToArray()), Rows("contact", "c1"));
+
+        writes.Should().BeInRange(3, 5, "only the failed request is tried again, on other connections");
+        var written = rowByRow ? 2 : 101;
+        (result.RecordsImported, result.RecordsUnconfirmed, result.RecordsNotAttempted).Should().Be((written, 0, 451 - written));
+        Table(result, "queue").FailureCount.Should().Be(0);
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("The sign-in could not be renewed");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SignInServiceThatDoesNotAnswer_StopsTheImport_AndCountsWhatWasNotSent(bool rowByRow)
+    {
+        var writes = 0;
+        _fake.OtherRequests = _ => new UpsertResponse { Results = { ["RecordCreated"] = true } };
+        _fake.BeforeAnswer = (request, _) =>
+        {
+            if (rowByRow && request is UpsertMultipleRequest) throw Fault("UpsertMultiple is not enabled on the entity queue");
+            return request is UpsertRequest or UpsertMultipleRequest && ++writes > 2
+                ? throw new MsalServiceException("service_not_available", "Down", 503) { IsRetryable = true }
+                : Task.CompletedTask;
+        };
+
+        var result = await ImportAsync(true, [["queue"]], Rows("queue", Enumerable.Range(0, 450).Select(i => $"q{i}").ToArray()));
+
+        var written = rowByRow ? 2 : 101;
+        writes.Should().Be(5, "the request that was not sent is tried three times");
+        (result.RecordsImported, result.RecordsUnconfirmed, result.RecordsNotAttempted).Should().Be((written, 0, 450 - written));
+        Table(result, "queue").FailureCount.Should().Be(0);
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("the sign-in service did not answer or is busy");
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task TokenThatCannotBeRenewed_CountsTheRowsOfTheTableWrittenBesideIt(bool continueOnError, bool rowByRow)
+    {
+        // Two contact batches are under way when the queue loses the sign-in. One is answered after that.
+        _fake = new FakeBulkDataverse(4);
+        _batchesAtOnce = 2;
+        _tablesAtOnce = 2;
+        var contactsUnderWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (contactRequests, queueRows) = (0, 0);
+        _fake.OtherRequests = _ => new UpsertResponse { Results = { ["RecordCreated"] = true } };
+        _fake.BeforeAnswer = async (request, _) =>
+        {
+            if (request is UpsertMultipleRequest { Targets.EntityName: "contact" })
+            {
+                if (Interlocked.Increment(ref contactRequests) is 1) return;
+                contactsUnderWay.TrySetResult();
+                await lost.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                await Task.Delay(300);
+                return;
+            }
+            if (rowByRow && request is UpsertMultipleRequest) throw Fault("UpsertMultiple is not enabled on the entity queue");
+            if (Interlocked.Increment(ref queueRows) == 1) return;
+            await contactsUnderWay.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            if (queueRows >= (rowByRow ? 2 : 4)) lost.TrySetResult(); // a batch is tried three times
+            throw new MsalUiRequiredException("invalid_grant", "The refresh token has expired.");
+        };
+
+        var result = await ImportAsync(continueOnError, [["queue", "contact"], ["lead"]],
+            Rows("queue", Enumerable.Range(0, 20).Select(i => $"q{i}").ToArray()),
+            Rows("contact", Enumerable.Range(0, 1001).Select(i => $"c{i}").ToArray()), Rows("lead", "l1"));
+
+        var written = 1 + Sent("contact").Sum();
+        written.Should().BeLessThan(500, "no contact batch is sent after the sign-in is lost");
+        (result.RecordsImported, result.EntityResults.Sum(r => r.FailureCount), result.RecordsUnconfirmed, result.RecordsNotAttempted)
+            .Should().Be((written, 0, 0, 1022 - written));
+        WrittenTables().Should().NotContain("lead");
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("could not be renewed");
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task LookupsNotSentBecauseTheSignInWasLost_AreNotAttempted(bool rowByRow, bool serviceDown)
+    {
+        // Every account waits for the first one. The rows are written, and the sign-in is lost before the first lookup.
+        _fake.BeforeAnswer = (request, _) => request switch
+        {
+            UpdateMultipleRequest when rowByRow => throw Fault("UpdateMultiple is not enabled on the entity account"),
+            UpdateMultipleRequest or UpdateRequest => throw (serviceDown
+                ? new MsalServiceException("service_not_available", "Down", 503) { IsRetryable = true }
+                : new MsalUiRequiredException("invalid_grant", "The refresh token has expired.")),
+            _ => Task.CompletedTask
+        };
+        var accounts = Rows("account", Enumerable.Range(0, 150).Select(i => $"a{i}").ToArray());
+        foreach (var account in accounts.Skip(1))
+            account["parentaccountid"] = new EntityReference("account", accounts[^1].Id);
+
+        var result = await ImportAsync(true, [["account"]], accounts);
+
+        result.Success.Should().BeFalse();
+        var warning = result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped).Which.Message;
+        warning.Should().Contain("Not attempted: 149 deferred lookup update(s)").And.NotContain("not confirmed");
+    }
+
     // Two accounts, the second waiting for the first, then a queue, then a contact, through a real reporter.
     private async Task<(ImportResult Result, string Text)> ImportWithOutputAsync(bool json, bool continueOnError)
     {
@@ -328,7 +621,7 @@ public sealed class StopOnErrorTests
                 It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny))
             .Returns(true);
 
-        var executor = _fake.CreateExecutor();
+        var executor = _fake.CreateExecutor(_batchesAtOnce);
         var prober = new BulkOperationProber(executor);
         var importer = new TieredImporter(
             _fake.Pool.Object, executor, Mock.Of<ICmtDataReader>(), Mock.Of<IDependencyGraphBuilder>(),
@@ -337,6 +630,6 @@ public sealed class StopOnErrorTests
             recordFilters: filters, pluginStepManager: Mock.Of<IPluginStepManager>());
 
         return await importer.ImportAsync(data, plan,
-            new ImportOptions { Mode = _mode, ContinueOnError = continueOnError, MaxParallelEntities = 1 }, _reporter ?? _progress.Object);
+            new ImportOptions { Mode = _mode, ContinueOnError = continueOnError, MaxParallelEntities = _tablesAtOnce, ErrorCallback = _errorCallback }, _reporter ?? _progress.Object);
     }
 }

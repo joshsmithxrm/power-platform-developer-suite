@@ -180,7 +180,7 @@ The saved type decides whether writes to the environment need a confirmation: Pr
 
 #### Confirming a protected environment
 
-Form, view and flow state changes and `solutions import` write to a protected environment only when you confirm its address with `--confirm-env <url>`. (`api request` and `model-driven-app` have an older option without an address, `--confirm`.) Without it nothing is written and the command exits 11. At a terminal, `solutions import` asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+Every command that writes to Dataverse, except the `data` commands, writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
 
 A build machine normally has no saved types, so a pipeline needs the option for every environment:
 
@@ -240,6 +240,8 @@ ppds data import --data data.zip --mode Upsert
 
 Import and copy refuse the whole data, before anything is written, if the target would round a decimal, floating point or currency value in it. The message names the table, column and record. For a currency column whose places come from the record's currency (`transactioncurrencyid`), the fewest decimal places of any currency count if that currency is missing from the data or from the target, if the import sets it only after the amount, or if `--skip-unresolved-lookups` may leave it out. The message says which, and what to do.
 
+Import and copy do not support elastic tables. If the schema has one, or a table that is missing in the environment, nothing is written and the message names it. Set `importMode="skip"` on the table to go on without it.
+
 The data commands that write (`load`, `update`, `delete`, `truncate`, `import` and `copy`) stop at the first error unless you add `--continue-on-error`. They exit 0 when every record was written, 1 when records failed, 12 when Dataverse did not answer for a write, and 2 when the run was cancelled or something other than a record stopped it. An archive or schema that is refused before the first write exits 3. After a 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 
 Options:
@@ -255,7 +257,7 @@ Options:
 - `--bypass-flows` - Bypass Power Automate flows
 - `--error-report` - Use a new report base for each run, such as `reports/run-001`. The CLI removes a final extension and adds `.errors.jsonl`, `.progress.log` and `.summary.json`. For example, `run.001` and `run.002` both select `run`. Keep reports separate from input data and mappings. Existing outputs are refused after validation. A stream write failure stops the run and prevents a new summary. If the final progress line fails, a summary may already exist. When the command reports incomplete output, check the target before retrying with a fresh report name. A partial error file may omit failed rows. In the summary, `recordsFailed` counts records that were not written, and `recordsIncomplete` counts records that were written but missed a lookup, file, state change or rule publication.
 - The command waits for the report writer and service provider to finish their cleanup attempts before it sends the final import progress event. The summary file describes the import and can exist before cleanup finishes. Cleanup can fail after writes succeed. On cancellation during import, the CLI reports available counts. When restoration reports a failure, the CLI warns that plugin steps may still be disabled, in a progress event before the final event when the import completes. When a file upload failed and a later step fails, the final error says so without file details. Check their state before retrying even if no warning appears. Check the reported counts and the target before retrying, even if the command exits with an error. In JSON mode the command lists report destinations in an initial progress event on stderr. These paths do not guarantee that files were written. Progress events are JSON objects. The CLI header and diagnostic logs can also appear on stderr as plain text.
-- `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, the import sends no further batch of a table after a rejected or unconfirmed row in it, and starts no further table. Other tables that have already started are finished. The import names the tables it did not write
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, the import sends no further batch of any table after a rejected or unconfirmed row, and starts no further table. Requests already sent finish, so a table that was being written at the same time can be written in part. The import counts the rows it did not send and names the tables it did not write. Tables that were written completely still get their deferred lookups, files, state changes and links, unless the import reports that it skipped them
 - `--output-format`, `-f` - Output format (Text or Json)
 - `--verbose`, `-v` - Verbose logging
 - `--debug` - Diagnostic logging
@@ -376,7 +378,7 @@ Options:
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
 - `--continue-on-error` - Go on with the other records when a record fails (default: false). When Dataverse refuses a record, the others of its batch are then sent again one at a time, so only the refused record fails. Without it, nothing of that batch is written and no further batch is sent; batches already sent finish
-- `--force` - Skip unmatched columns (when auto-mapping is incomplete)
+- `--skip-unmapped` - Leave out the columns of the file that match no column of the table
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-o` - Output format (Text or Json)
@@ -448,7 +450,7 @@ Options:
 - `--mapping`, `-m` - Path to column mapping JSON file (for --file mode)
 - `--force` - Skip confirmation prompt (required for non-interactive)
 - `--dry-run` - Preview records without updating
-- `--limit` - Maximum records to update (fails if query returns more)
+- `--max-affected` - Maximum records to update; if more match, nothing is updated
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
@@ -483,7 +485,7 @@ ppds data delete --entity account --filter "name like '%test%'"
 ppds data delete --entity account --filter "name like '%test%'" --dry-run
 
 # Non-interactive (for CI/CD)
-ppds data delete --entity account --filter "name like '%test%'" --force --limit 500
+ppds data delete --entity account --filter "name like '%test%'" --force --max-affected 500
 ```
 
 Options:
@@ -495,7 +497,7 @@ Options:
 - `--filter` - SQL-like filter expression to match records
 - `--force` - Skip confirmation prompt (required for non-interactive)
 - `--dry-run` - Preview records without deleting
-- `--limit` - Maximum records to delete (fails if query returns more)
+- `--max-affected` - Maximum records to delete; if more match, nothing is deleted
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
@@ -508,7 +510,7 @@ Options:
 - All deletes require confirmation by default (type `delete N` where N is the count)
 - Use `--force` to bypass confirmation in scripts/CI
 - Use `--dry-run` to preview what would be deleted
-- Use `--limit` to cap the number of records (fails if query exceeds limit)
+- Use `--max-affected` to delete nothing when more records match than you expect
 
 #### Truncate
 
@@ -1057,7 +1059,7 @@ Short options cannot be joined: write `-f json`, not `-fjson`.
 | 4 | ConnectionError | Failed to connect to Dataverse |
 | 5 | AuthError | Authentication failed |
 | 6 | NotFoundError | Resource not found (profile, environment, file) |
-| 7 | MappingRequired | Auto-mapping incomplete; use `--generate-mapping` or `--force` |
+| 7 | MappingRequired | Auto-mapping incomplete; use `--generate-mapping` or `--skip-unmapped` |
 | 8 | ValidationError | Validation error (for example, an incomplete mapping file) |
 | 9 | Forbidden | Action not allowed (for example, deleting a managed component) |
 | 10 | PreconditionFailed | Operation blocked by current state (for example blocking dependencies) |

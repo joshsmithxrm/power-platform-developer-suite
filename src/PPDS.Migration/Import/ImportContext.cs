@@ -145,6 +145,11 @@ namespace PPDS.Migration.Import
         // The same for the table that a post-import handler is working on. The importer starts a new one for each table.
         internal StepTally Publications { get; set; } = new();
 
+        // True once a row of any table failed and ContinueOnError is off, or the sign-in is lost: the entity phase sends no further write.
+        private volatile bool _writesStopped;
+        internal bool WritesStopped => _writesStopped;
+        internal void StopWrites() => _writesStopped = true;
+
         // The exception the file or relationship phase stopped with, after it recorded the rejection as an error that
         // names the record. Matched by reference.
         internal Exception? RejectionStop { get; set; }

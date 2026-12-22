@@ -96,7 +96,8 @@ The last two rows matter most. When the connection drops after sending, the writ
 Sending it again could create the records twice, so the result marks each record `IsUnconfirmed`
 and leaves the decision to the caller. The rule is in
 [`WriteTransport`](../../src/Shared/WriteTransport.cs). It is checked before the sign-in and
-connection retries, and that order must stay.
+connection retries, and that order must stay. A token that cannot be renewed is the exception: the
+request was never sent, so `WriteTransport` rules it out first, even when it holds a network error.
 
 A request of single writes is a delete on a standard table, or the record-by-record resend above.
 Each write in it is its own transaction. When the server fails the whole request, for example with
@@ -104,7 +105,11 @@ a deadlock, the writes before the failure may be done, so none of them is sent a
 
 **A sign-in failure is decided by type, status and code, not by text a plug-in can write.**
 [`AuthenticationErrorDetector`](../../src/PPDS.Dataverse/Resilience/AuthenticationErrorDetector.cs)
-looks at the exception type, the HTTP status and Dataverse's sign-in error codes. A plug-in can put
+looks at the exception type, the HTTP status and Dataverse's sign-in error codes. A token that cannot
+be renewed is one too, whichever library reports it, and it stops the run. The exception carries what
+was written until then (`PartialResult`). When the sign-in service could not be reached or is busy, the
+connection failed, not the sign-in. The libraries put that reason at different depths, so the detector
+looks through the inner exceptions, and the first answer of the service decides. A plug-in can put
 any text in an error, such as "The contract has expired". Read as a failed sign-in, that text
 failed every record of the batch.
 

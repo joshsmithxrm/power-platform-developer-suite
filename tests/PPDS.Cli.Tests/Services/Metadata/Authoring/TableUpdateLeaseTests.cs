@@ -103,6 +103,8 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
             Assert.NotNull(error);
             // #1761: a cancelled publish after the committed, confirmed update is PUBLISH_NOT_COMPLETED, not a plain cancellation.
             var publishCancel = kind == "cancel" && boundary.StartsWith("publish", StringComparison.Ordinal);
+            var updateUnanswered = boundary == "update-sdk" && (kind is "cancel" or "timeout");
+            var wrappedCancel = publishCancel || updateUnanswered;
             if (publishCancel)
             {
                 var coded = Assert.IsType<PpdsException>(error);
@@ -112,16 +114,29 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
                 // Cancelled while acquiring the connection: the request was not sent. Cancelled in the SDK call: unknown.
                 Assert.Contains(boundary == "publish-checkout" ? "before the publish request was sent, so it is not published" : "so whether it is published is unknown", coded.Message);
             }
+            else if (boundary.StartsWith("publish", StringComparison.Ordinal))
+            {
+                // #2048: every other publish failure says that the update is saved.
+                Assert.StartsWith($"Table '{Harness.Table}' was updated. Its labels were confirmed. The change is saved", error.Message);
+                Assert.True(ReferenceEquals(h.Injected, error.InnerException) || ReferenceEquals(h.Injected, error.InnerException?.InnerException));
+            }
+            else if (updateUnanswered)
+            {
+                // #2047: the update was sent and not answered.
+                Assert.Same(h.Injected, Assert.IsType<PpdsException>(error).InnerException);
+                Assert.Contains("Dataverse may still finish it, so whether it was updated is unknown. Publication (--publish) was not attempted.", error.Message);
+            }
             else if (boundary.EndsWith("checkout", StringComparison.Ordinal) && kind is not ("coded" or "cancel"))
                 Assert.Same(h.Injected, Assert.IsAssignableFrom<PpdsException>(error).InnerException);
             else Assert.Same(h.Injected, error);
-            Assert.Equal(kind == "cancel" && !publishCancel, operation.IsCanceled);
-            Assert.Equal(kind != "cancel" || publishCancel, operation.IsFaulted);
-            if (kind == "cancel") Assert.Equal(h.Token, Assert.IsType<OperationCanceledException>(publishCancel ? error.InnerException : error).CancellationToken);
+            Assert.Equal(kind == "cancel" && !wrappedCancel, operation.IsCanceled);
+            Assert.Equal(kind != "cancel" || wrappedCancel, operation.IsFaulted);
+            if (kind == "cancel") Assert.Equal(h.Token, Assert.IsType<OperationCanceledException>(wrappedCancel ? error.InnerException : error).CancellationToken);
             var expectedCode = kind switch
             {
                 "coded" => "Synthetic.Coded",
                 "cancel" when publishCancel => MetadataErrorCodes.PublishNotCompleted,
+                "cancel" when updateUnanswered => MetadataErrorCodes.SdkOperationFailed,
                 "cancel" => "Operation.Cancelled",
                 "timeout" or "pool" => "Connection.Timeout",
                 _ => "Operation.Internal"
@@ -129,7 +144,7 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
             AssertCli(error, expectedCode, kind is "timeout" or "pool" ? 4 : 2);
             var afterUpdate = boundary.StartsWith("publish", StringComparison.Ordinal);
             Assert.Equal(afterUpdate ? "Changed" : "Existing", h.StoredLabel);
-            Assert.Equal(afterUpdate ? new[] { "list", "entity" } : [], h.Cache.Select(e => e.Name));
+            Assert.Equal(afterUpdate || updateUnanswered ? new[] { "list", "entity" } : [], h.Cache.Select(e => e.Name));
             Assert.Equal(boundary switch
             {
                 "update-checkout" => new[] { "read" },

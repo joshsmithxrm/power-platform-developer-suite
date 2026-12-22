@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.ServiceModel;
 using System.ServiceModel.Security;
+using PPDS.Dataverse.Resilience;
 using PPDS.Dataverse.Security;
 
 namespace PPDS.Internal;
@@ -15,6 +16,9 @@ internal static class WriteTransport
 {
     internal static bool IsUnconfirmed(Exception error)
     {
+        // Without a token the request is not sent, whatever the token request itself failed with.
+        if (AuthenticationErrorDetector.IsTokenFailure(error)) return false;
+
         var transportFailure = false;
         for (Exception? cause = error; cause != null; cause = cause.InnerException)
         {

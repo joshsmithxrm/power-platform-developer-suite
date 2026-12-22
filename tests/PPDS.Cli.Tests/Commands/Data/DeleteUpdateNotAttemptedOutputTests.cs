@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Identity.Client;
 using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Data;
@@ -333,6 +334,53 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.Equal(!continueOnError, text.Contains("Stopped at the first error. Use --continue-on-error"));
     }
 
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    public async Task ARunThatLosesItsSignIn_SaysWhatItDid(bool delete, bool json, bool secondBatchUnanswered)
+    {
+        var ids = Ids(6);
+        SetUpFilter(ids);
+        var writes = 0;
+        _fake.BeforeAnswer = (request, _) => request is Microsoft.Xrm.Sdk.Messages.RetrieveEntityRequest ? Task.CompletedTask : ++writes switch
+        {
+            1 => Task.CompletedTask,
+            2 when secondBatchUnanswered => throw new TaskCanceledException("simulated request timeout"),
+            _ => throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.")
+        };
+
+        string[] options = ["--batch-size", "2", "--continue-on-error"];
+        var (exit, stdout, stderr) = delete
+            ? await RunDeleteAsync(ids, json, CancellationToken.None, options)
+            : await RunUpdateAsync(json, CancellationToken.None, options);
+
+        var unconfirmed = secondBatchUnanswered ? 2 : 0;
+        Assert.Equal(secondBatchUnanswered ? ExitCodes.Incomplete : ExitCodes.Failure, exit);
+        Assert.DoesNotContain("AADSTS", stdout + stderr);
+        if (json)
+        {
+            using var output = JsonDocument.Parse(stdout);
+            var root = output.RootElement;
+            Assert.False(root.GetProperty("success").GetBoolean());
+            Assert.Equal(2, root.GetProperty(delete ? "deletedCount" : "updatedCount").GetInt32());
+            Assert.Equal(0, root.GetProperty("failedCount").GetInt32());
+            Assert.Equal(unconfirmed, root.GetProperty("unconfirmedCount").GetInt32());
+            Assert.Equal(4 - unconfirmed, root.GetProperty("notAttemptedCount").GetInt32());
+            Assert.Contains("could not be renewed", root.GetProperty("error").GetProperty("message").GetString());
+        }
+        else
+        {
+            Assert.Empty(stdout);
+            Assert.Contains("could not be renewed", stderr);
+            Assert.Contains(delete ? "Deleted: 2" : "Updated: 2", stderr);
+            Assert.Contains("Not attempted: 4", stderr);
+        }
+    }
+
     private void CancelOnAttempt(int attempt, CancellationTokenSource cts) =>
         _fake.BeforeAnswer = (_, n) =>
         {
@@ -389,6 +437,27 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             Assert.Empty(parsed.Errors);
             return await parsed.InvokeAsync(cancellationToken: cancellationToken);
         });
+    }
+
+    // #1712: the option is a cap that refuses, not a number of records to change.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task MoreRecordsThanMaxAffected_ChangesNothing(int maxAffected)
+    {
+        var ids = Ids(3);
+        SetUpFilter(ids);
+
+        var (deleteExit, _, deleteError) = await RunDeleteAsync(ids, json: false, "--max-affected", $"{maxAffected}");
+        var (updateExit, _, updateError) = await RunUpdateAsync(json: false, CancellationToken.None, "--max-affected", $"{maxAffected}");
+
+        var refused = maxAffected < ids.Count;
+        Assert.Equal(refused ? [] : ids, _fake.DeletedIds.ToList());
+        Assert.Equal(refused ? 0 : 3, _fake.WrittenNames.Count());
+        Assert.Equal(refused ? ExitCodes.ValidationError : ExitCodes.Success, deleteExit);
+        Assert.Equal(refused ? ExitCodes.ValidationError : ExitCodes.Success, updateExit);
+        Assert.Equal(refused, deleteError.Contains("more than --max-affected 2. Nothing was deleted."));
+        Assert.Equal(refused, updateError.Contains("more than --max-affected 2. Nothing was updated."));
     }
 
     [Fact]

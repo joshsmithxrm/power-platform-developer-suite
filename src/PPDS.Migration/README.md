@@ -55,6 +55,7 @@ var importResult = await importer.ImportAsync("data.zip");
 - Automatic dependency resolution using Tarjan's algorithm
 - Entities grouped into tiers based on lookup dependencies
 - Entities within a tier processed in parallel
+- Elastic tables are not supported: an import that has one, or a table whose type the target does not give, is refused before anything is written
 
 ### Circular Reference Handling
 - Automatic detection of circular references (e.g., Account ↔ Contact)
@@ -154,7 +155,7 @@ data.zip → DependencyGraphBuilder → ExecutionPlanBuilder → TieredImporter
 | UseBulkApis | true | Use CreateMultiple/UpsertMultiple |
 | BypassCustomPluginExecution | false | Skip custom plugins |
 | BypassPowerAutomateFlows | false | Skip flows |
-| ContinueOnError | true | Continue on individual failures. With `false`, after a rejected or unconfirmed row no further batch of that table is sent and no further table is started. Other tables that have already started are finished |
+| ContinueOnError | true | Continue on individual failures. With `false`, after a rejected or unconfirmed row no further batch of any table is sent and no further table is started. Requests already sent finish. Tables that were written completely still get their deferred lookups, files, state changes and links, unless the import reports that it skipped them |
 | Mode | Upsert | Create, Update, or Upsert |
 
 ## Performance

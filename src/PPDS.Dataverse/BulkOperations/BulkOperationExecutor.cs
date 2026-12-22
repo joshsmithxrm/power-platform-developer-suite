@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Runtime.ExceptionServices;
 using System.ServiceModel;
 using System.ServiceModel.Security;
 using System.Text.Json;
@@ -14,6 +15,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -140,7 +142,7 @@ namespace PPDS.Dataverse.BulkOperations
             var stopwatch = Stopwatch.StartNew();
             var batches = Batch(entityList, GetEffectiveBatchSize(options)).ToList();
             var tracker = new ProgressTracker(entityList.Count);
-            var run = new BatchRun(options);
+            using var run = new BatchRun(options, cancellationToken);
 
             // Determine parallelism: user override or pool's DOP-based recommendation
             var parallelism = options.MaxParallelBatches ?? _connectionPool.GetTotalRecommendedParallelism();
@@ -210,7 +212,7 @@ namespace PPDS.Dataverse.BulkOperations
             var stopwatch = Stopwatch.StartNew();
             var batches = Batch(entityList, GetEffectiveBatchSize(options)).ToList();
             var tracker = new ProgressTracker(entityList.Count);
-            var run = new BatchRun(options);
+            using var run = new BatchRun(options, cancellationToken);
 
             // Determine parallelism: user override or pool's DOP-based recommendation
             var parallelism = options.MaxParallelBatches ?? _connectionPool.GetTotalRecommendedParallelism();
@@ -280,7 +282,7 @@ namespace PPDS.Dataverse.BulkOperations
             var stopwatch = Stopwatch.StartNew();
             var batches = Batch(entityList, GetEffectiveBatchSize(options)).ToList();
             var tracker = new ProgressTracker(entityList.Count);
-            var run = new BatchRun(options);
+            using var run = new BatchRun(options, cancellationToken);
 
             // Determine parallelism: user override or pool's DOP-based recommendation
             var parallelism = options.MaxParallelBatches ?? _connectionPool.GetTotalRecommendedParallelism();
@@ -350,7 +352,7 @@ namespace PPDS.Dataverse.BulkOperations
             var stopwatch = Stopwatch.StartNew();
             var batches = Batch(idList, GetEffectiveBatchSize(options)).ToList();
             var tracker = new ProgressTracker(idList.Count);
-            var run = new BatchRun(options);
+            using var run = new BatchRun(options, cancellationToken);
 
             // Select the appropriate batch execution function based on table type
             Func<List<Guid>, CancellationToken, Task<BulkOperationResult>> executeBatch = options.ElasticTable
@@ -491,11 +493,20 @@ namespace PPDS.Dataverse.BulkOperations
         /// <returns>True if this is a connection failure.</returns>
         private static bool IsConnectionFailure(Exception exception)
         {
-            return exception is HttpRequestException ||
+            return AuthenticationErrorDetector.IsTokenFailure(exception) || // the sign-in service did not answer
+                   exception is HttpRequestException ||
                    exception is SocketException ||
                    exception is DataverseConnectionException ||
                    exception.InnerException is SocketException ||
                    exception.InnerException is HttpRequestException;
+        }
+
+        private static bool IsFinalSignInFailure(Exception exception)
+        {
+            if (InteractiveSignInGuard.IsFinalSignInFailure(exception)) return true;
+            for (Exception? cause = exception; cause != null; cause = cause.InnerException)
+                if (cause is MsalClientException { ErrorCode: MsalError.AuthenticationCanceledError }) return true;
+            return false;
         }
 
         /// <summary>
@@ -638,12 +649,12 @@ namespace PPDS.Dataverse.BulkOperations
                 try
                 {
                     // Waited for here, so that a cancellation while waiting is counted below like any other before a request.
-                    if (pause > TimeSpan.Zero) await Task.Delay(pause, cancellationToken);
+                    if (pause > TimeSpan.Zero) await Task.Delay(pause, run.Waiting);
                     pause = TimeSpan.Zero;
 
                     if (run.Stopped && !mayHaveRun) return NotSent();
 
-                    client = await GetClientWithRetryAsync(clientOptions, cancellationToken);
+                    client = await GetClientWithRetryAsync(clientOptions, run.Waiting);
                     connectionName = client.ConnectionName;
 
                     // PRE-FLIGHT GUARD: Don't execute if connection is known to be throttled.
@@ -674,7 +685,7 @@ namespace PPDS.Dataverse.BulkOperations
                         await client.DisposeAsync();
                         client = null;
 
-                        client = await GetClientWithRetryAsync(clientOptions, cancellationToken);
+                        client = await GetClientWithRetryAsync(clientOptions, run.Waiting);
                         connectionName = client.ConnectionName;
                     }
 
@@ -731,7 +742,9 @@ namespace PPDS.Dataverse.BulkOperations
 
                     // If this is a token failure (not just a permission issue), invalidate the seed.
                     // This ensures the next connection gets a fresh authentication context.
-                    if (AuthenticationErrorDetector.RequiresReauthentication(ex))
+                    // A sign-in that the user cancelled or PPDS refused is not tried again: it could open a browser each time.
+                    var final = IsFinalSignInFailure(ex);
+                    if (!final && AuthenticationErrorDetector.RequiresReauthentication(ex))
                     {
                         _connectionPool.InvalidateSeed(failedConnection);
                     }
@@ -750,13 +763,16 @@ namespace PPDS.Dataverse.BulkOperations
                         }
                     }
 
-                    if (authAttempts >= maxRetries)
+                    if (final || authAttempts >= maxRetries)
                     {
+                        // An earlier attempt of this batch reached Dataverse, so it cannot be counted as not sent.
+                        if (mayHaveRun) return AllUnconfirmed(batch);
+
                         throw new DataverseConnectionException(
                             failedConnection,
                             ex is DataverseAuthenticationException
-                                ? $"Authentication failure after {authAttempts} attempts. {ex.Message}"
-                                : $"Authentication failure after {authAttempts} attempts",
+                                ? $"Authentication failure after {authAttempts} attempt(s). {ex.Message}"
+                                : $"Authentication failure after {authAttempts} attempt(s)",
                             ex);
                     }
 
@@ -783,11 +799,18 @@ namespace PPDS.Dataverse.BulkOperations
 
                     if (connectionAttempts >= maxRetries)
                     {
+                        if (mayHaveRun) return AllUnconfirmed(batch);
+
                         throw new DataverseConnectionException(
                             failedConnection,
-                            $"Connection failure after {connectionAttempts} attempts",
+                            $"Connection failure after {connectionAttempts} attempts" +
+                                (AuthenticationErrorDetector.IsTokenFailure(ex) ? $". {AuthenticationErrorDetector.GetUserMessage(ex)}" : ""),
                             ex);
                     }
+
+                    // A busy sign-in service needs a moment. Another connection asks the same one.
+                    if (AuthenticationErrorDetector.IsTokenFailure(ex))
+                        pause = TimeSpan.FromMilliseconds(500 * Math.Pow(2, connectionAttempts - 1));
 
                     // Continue to next iteration to retry with new connection
                 }
@@ -942,19 +965,34 @@ namespace PPDS.Dataverse.BulkOperations
 
         /// <summary>
         /// What the batches of one call share: with <see cref="BulkOperationOptions.ContinueOnError"/> off, no batch is sent
-        /// after one has failed, was left unconfirmed or did not run to its end. Batches already sent finish (#2103).
+        /// after one has failed, was left unconfirmed or did not run to its end, nor once the caller asks for a stop
+        /// (<see cref="BulkOperationOptions.StopRequested"/>). A batch that ends with an exception, as when the sign-in is
+        /// lost, stops the others in every case. Batches already sent finish (#2103, #2403, #2395).
         /// </summary>
-        private sealed class BatchRun(BulkOperationOptions options)
+        private sealed class BatchRun(BulkOperationOptions options, CancellationToken cancellationToken) : IDisposable
         {
             private readonly bool _stopOnFailure = !options.ContinueOnError;
+            private readonly CancellationTokenSource _waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             private volatile bool _stopped;
 
-            public bool Stopped => _stopped;
+            /// <summary>For what a batch waits for before its request. <see cref="StopAsync"/> cancels it, so it does not
+            /// say that the caller cancelled, and a request must not be sent with it.</summary>
+            public CancellationToken Waiting => _waiting.Token;
+
+            public bool Stopped => _stopped || options.StopRequested?.Invoke() == true;
 
             public void Record(BulkOperationResult result)
             {
                 if (_stopOnFailure && !result.IsSuccess) _stopped = true;
             }
+
+            public Task StopAsync()
+            {
+                _stopped = true;
+                return _waiting.CancelAsync();
+            }
+
+            public void Dispose() => _waiting.Dispose();
         }
 
         /// <summary>
@@ -1766,6 +1804,13 @@ namespace PPDS.Dataverse.BulkOperations
         private static IProgress<BulkOperationResult>? GetPartialResultProgress(IProgress<ProgressSnapshot>? progress)
             => progress is IProgress<object> ? null : progress as IProgress<BulkOperationResult>;
 
+        // A batch stops the run with this exception only when none of its records reached Dataverse or it was turned away.
+        private static void SetPartialResult(Exception stop, BulkOperationResult completed, int recordsLeft)
+        {
+            if (stop is DataverseConnectionException connection)
+                connection.PartialResult = completed with { NotAttemptedCount = completed.NotAttemptedCount + recordsLeft };
+        }
+
         private void ReportCompletedBatches(
             IProgress<ProgressSnapshot>? progress, Func<BulkOperationResult> aggregate)
         {
@@ -1831,6 +1876,11 @@ namespace PPDS.Dataverse.BulkOperations
             // so a batch that completes out of order still reports its errors at their input positions.
             var offsetBatches = WithInputOffsets(batches);
 
+            // An exception that left the loop body would make ForEachAsync cancel its own token. The other batches would take
+            // that for a cancellation by the caller, and a request already sent could be broken off. So the first exception is
+            // kept here, the batches that still wait are stopped, and requests already sent finish on the caller's token.
+            Exception? failure = null;
+
             var execution = Parallel.ForEachAsync(
                 offsetBatches,
                 new ParallelOptions
@@ -1838,73 +1888,90 @@ namespace PPDS.Dataverse.BulkOperations
                     MaxDegreeOfParallelism = effectiveParallelism,
                     CancellationToken = cancellationToken
                 },
-                async (entry, ct) =>
+                async (entry, _) =>
                 {
-                    var (batch, inputOffset) = entry;
-
-                    // Acquire global batch slot from coordinator.
-                    // This ensures all concurrent bulk operations (e.g., multiple entities importing
-                    // in parallel) don't exceed the pool's total capacity.
-                    await using var slot = await _connectionPool.BatchCoordinator.AcquireAsync(ct);
-
-                    var batchResult = await executeBatch(batch, ct);
-                    run.Record(batchResult);
-
-                    // Aggregate results (thread-safe)
-                    Interlocked.Add(ref accountedFor, batch.Count);
-                    Interlocked.Add(ref successCount, batchResult.SuccessCount);
-                    Interlocked.Add(ref failureCount, batchResult.FailureCount);
-                    Interlocked.Add(ref notAttemptedCount, batchResult.NotAttemptedCount);
-                    if (batchResult.WasCancelled)
+                    if (Volatile.Read(ref failure) != null) return;
+                    try
                     {
-                        Interlocked.Exchange(ref wasCancelled, 1);
+                        await RunBatchAsync(entry.Batch, entry.InputOffset);
                     }
-
-                    foreach (var error in ToInputPositions(batchResult.Errors, inputOffset))
-                        allErrors.Add(error);
-
-                    if (batchResult.CreatedIds != null)
+                    catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                     {
-                        foreach (var id in batchResult.CreatedIds)
-                            allCreatedIds.Add(id);
+                        Interlocked.CompareExchange(ref failure, ex, null);
+                        await run.StopAsync();
                     }
-
-                    if (batchResult.CreatedCount.HasValue)
-                    {
-                        Interlocked.Exchange(ref hasUpsertCounts, 1);
-                        Interlocked.Add(ref createdCount, batchResult.CreatedCount.Value);
-                    }
-                    if (batchResult.UpdatedCount.HasValue)
-                    {
-                        Interlocked.Exchange(ref hasUpsertCounts, 1);
-                        Interlocked.Add(ref updatedCount, batchResult.UpdatedCount.Value);
-                    }
-
-                    // Report progress
-                    tracker.RecordProgress(batchResult.SuccessCount, batchResult.FailureCount);
-                    progress?.Report(tracker.GetSnapshot());
                 });
 
             try
             {
+                // When the caller also cancelled, the failure still says more.
+                await Task.WhenAny(execution).ConfigureAwait(false);
+                if (failure != null) ExceptionDispatchInfo.Throw(failure);
                 await execution.ConfigureAwait(false);
             }
             // The caller cancelled. As in a run of one batch at a time, the result says what was written, and the batches
             // that never started were not attempted. ForEachAsync has joined all workers, so the counts are final (#2404).
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && GetPartialResultProgress(progress) == null)
+            catch (OperationCanceledException) when (failure == null && cancellationToken.IsCancellationRequested &&
+                GetPartialResultProgress(progress) == null)
             {
                 var notStarted = batches.Sum(batch => batch.Count) - accountedFor;
                 notAttemptedCount += notStarted;
                 if (notStarted > 0) wasCancelled = 1;
             }
-            catch
+            catch (Exception ex)
             {
                 // ForEachAsync has joined all workers. Only completed results contribute evidence.
+                SetPartialResult(ex, Aggregate(), batches.Sum(batch => batch.Count) - accountedFor);
                 ReportCompletedBatches(progress, Aggregate);
                 throw;
             }
 
             return Aggregate();
+
+            async Task RunBatchAsync(List<T> batch, int inputOffset)
+            {
+                // Acquire global batch slot from coordinator.
+                // This ensures all concurrent bulk operations (e.g., multiple entities importing
+                // in parallel) don't exceed the pool's total capacity.
+                await using var slot = await _connectionPool.BatchCoordinator.AcquireAsync(run.Waiting);
+
+                var batchResult = await executeBatch(batch, cancellationToken);
+                run.Record(batchResult);
+
+                // Aggregate results (thread-safe)
+                Interlocked.Add(ref accountedFor, batch.Count);
+                Interlocked.Add(ref successCount, batchResult.SuccessCount);
+                Interlocked.Add(ref failureCount, batchResult.FailureCount);
+                Interlocked.Add(ref notAttemptedCount, batchResult.NotAttemptedCount);
+                if (batchResult.WasCancelled)
+                {
+                    Interlocked.Exchange(ref wasCancelled, 1);
+                }
+
+                foreach (var error in ToInputPositions(batchResult.Errors, inputOffset))
+                    allErrors.Add(error);
+
+                if (batchResult.CreatedIds != null)
+                {
+                    foreach (var id in batchResult.CreatedIds)
+                        allCreatedIds.Add(id);
+                }
+
+                if (batchResult.CreatedCount.HasValue)
+                {
+                    Interlocked.Exchange(ref hasUpsertCounts, 1);
+                    Interlocked.Add(ref createdCount, batchResult.CreatedCount.Value);
+                }
+                if (batchResult.UpdatedCount.HasValue)
+                {
+                    Interlocked.Exchange(ref hasUpsertCounts, 1);
+                    Interlocked.Add(ref updatedCount, batchResult.UpdatedCount.Value);
+                }
+
+                // Report progress
+                tracker.RecordProgress(batchResult.SuccessCount, batchResult.FailureCount);
+                progress?.Report(tracker.GetSnapshot());
+            }
 
             BulkOperationResult Aggregate() => new()
             {
@@ -1952,9 +2019,10 @@ namespace PPDS.Dataverse.BulkOperations
                     batchResult = await executeBatch(batch, cancellationToken).ConfigureAwait(false);
                     run.Record(batchResult);
                 }
-                catch
+                catch (Exception ex)
                 {
                     // A later acquisition can fail before any of its records were dispatched.
+                    SetPartialResult(ex, Aggregate(), batches.Sum(b => b.Count) - inputOffset);
                     ReportCompletedBatches(progress, Aggregate);
                     throw;
                 }
