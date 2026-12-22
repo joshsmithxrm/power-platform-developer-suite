@@ -42,6 +42,7 @@ public static class CleanCommand
         {
             configOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption,
             dryRunOption
         };
@@ -113,6 +114,8 @@ public static class CleanCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken) : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.clean", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
             var packages = new Dictionary<string, PluginPackageResolution>(StringComparer.OrdinalIgnoreCase);

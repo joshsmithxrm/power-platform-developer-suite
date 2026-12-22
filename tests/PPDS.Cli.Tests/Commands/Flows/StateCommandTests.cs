@@ -69,7 +69,7 @@ public sealed class StateCommandTests
         FlowActivationRequest? captured = null;
         var result = new FlowActivationResult
         {
-            EnvironmentUrl = "https://fixture.crm.dynamics.com", PlanHash = "verified-plan", DryRun = dryRun,
+            EnvironmentUrl = TestEnvironmentConfirmation.Url, PlanHash = "verified-plan", DryRun = dryRun,
             RequestedState = target, Excluded = [],
             Flows = [new() { Id = Guid.NewGuid(), UniqueName = "test_flow", InitialState = FlowState.Draft,
                 RequestedState = target, Status = dryRun ? "would-change" : "unknown", Phase = "verification" }]
@@ -91,7 +91,7 @@ public sealed class StateCommandTests
             Assert.Equal("fixture-profile", profile);
             Assert.Equal(result.EnvironmentUrl, environment);
             Assert.Equal(format == "Json", options.IsJsonMode);
-            return Task.FromResult(new ServiceCollection().AddSingleton(service.Object)
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object)
                 .AddSingleton(new ResolvedConnectionInfo { EnvironmentUrl = result.EnvironmentUrl, Profile = new AuthProfile() })
                 .BuildServiceProvider());
         });

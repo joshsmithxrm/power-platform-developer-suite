@@ -22,7 +22,6 @@ public static class StateCommand
         var name = new Option<string?>("--name") { Description = "Exact flow unique/schema name" };
         var all = new Option<bool>("--all") { Description = "All eligible cloud-flow definitions in --solution" };
         var dryRun = new Option<bool>("--dry-run") { Description = "Inspect a fresh plan without writing" };
-        var confirm = new Option<string?>("--confirm-env") { Description = "Acknowledge the exact resolved environment URL" };
         var timeout = new Option<int?>("--timeout") { Description = "State-verification deadline per flow in seconds (1-3600; default 60)" };
         var maxFlows = new Option<int?>("--max-flows") { Description = "Maximum eligible flow count (default 100); exceeding it fails without writes" };
         var expected = new Option<string?>("--expected-plan-hash") { Description = "Require this dry-run plan fingerprint before writes" };
@@ -30,7 +29,7 @@ public static class StateCommand
             enable ? "Enable solution cloud flows with preflight and verified outcomes"
                 : "Disable solution cloud flows (does not cancel existing runs)")
         {
-            id, name, all, dryRun, confirm, timeout, maxFlows, expected,
+            id, name, all, dryRun, EnvironmentConfirmation.Option, timeout, maxFlows, expected,
             FlowsCommandGroup.SolutionOption, FlowsCommandGroup.ProfileOption, FlowsCommandGroup.EnvironmentOption
         };
         GlobalOptions.AddToCommand(command);
@@ -41,7 +40,7 @@ public static class StateCommand
             Name = result.GetValue(name), All = result.GetValue(all),
             Solution = result.GetValue(FlowsCommandGroup.SolutionOption),
             TargetState = enable ? FlowState.Activated : FlowState.Draft,
-            ConfirmEnvironment = result.GetValue(confirm),
+            ConfirmEnvironment = result.GetValue(EnvironmentConfirmation.Option),
             VerificationTimeout = TimeSpan.FromSeconds(result.GetValue(timeout) ?? 60),
             MaxFlows = result.GetValue(maxFlows) ?? 100, ExpectedPlanHash = result.GetValue(expected)
         };
@@ -69,6 +68,8 @@ public static class StateCommand
                 profile, environment, options.Verbose, options.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback, ct)
                 : await providerFactory(profile, environment, options, ct);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(provider, request.TargetState == FlowState.Activated ? "flows.enable" : "flows.disable", options, ct);
             var service = provider.GetRequiredService<IFlowActivationService>();
             if (!options.IsJsonMode)
                 ConsoleHeader.WriteConnectedAs(provider.GetRequiredService<ResolvedConnectionInfo>());

@@ -79,6 +79,7 @@ public static class KeyCommandGroup
             attributesOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -138,6 +139,8 @@ public static class KeyCommandGroup
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.key.create", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -242,6 +245,7 @@ public static class KeyCommandGroup
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -289,6 +293,8 @@ public static class KeyCommandGroup
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.key.delete", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -401,6 +407,7 @@ public static class KeyCommandGroup
             entityOption,
             nameOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -441,6 +448,7 @@ public static class KeyCommandGroup
                 globalOptions.Verbose, globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.key.reactivate", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 

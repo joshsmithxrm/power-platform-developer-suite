@@ -42,6 +42,7 @@ public static class UnregisterCommand
             nameOrIdArg,
             cascadeOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption
         };
 
@@ -98,6 +99,7 @@ public static class UnregisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.unregister", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 

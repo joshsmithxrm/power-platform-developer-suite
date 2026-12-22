@@ -38,7 +38,7 @@ public static class AddCopilotCommand
             ModelDrivenAppCommandGroup.PublishOption,
             dryRunOption,
             ignoreEligibilityOption,
-            ModelDrivenAppCommandGroup.ConfirmOption,
+            EnvironmentConfirmation.Option,
             ModelDrivenAppCommandGroup.ProfileOption,
             ModelDrivenAppCommandGroup.EnvironmentOption
         };
@@ -52,11 +52,10 @@ public static class AddCopilotCommand
             var publish = parseResult.GetValue(ModelDrivenAppCommandGroup.PublishOption);
             var dryRun = parseResult.GetValue(dryRunOption);
             var ignoreEligibility = parseResult.GetValue(ignoreEligibilityOption);
-            var confirm = parseResult.GetValue(ModelDrivenAppCommandGroup.ConfirmOption);
             var profile = parseResult.GetValue(ModelDrivenAppCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(ModelDrivenAppCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
-            return await ExecuteAsync(app, bot, publish, dryRun, ignoreEligibility, confirm, profile, environment, globalOptions, ct);
+            return await ExecuteAsync(app, bot, publish, dryRun, ignoreEligibility, profile, environment, globalOptions, ct);
         });
 
         return command;
@@ -68,7 +67,6 @@ public static class AddCopilotCommand
         bool publish,
         bool dryRun,
         bool ignoreEligibility,
-        bool confirm,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -93,6 +91,8 @@ public static class AddCopilotCommand
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile, environment, globalOptions.Verbose, globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback, ct);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "model-driven-app.add-copilot", globalOptions, ct);
 
             var service = serviceProvider.GetRequiredService<IModelDrivenAppService>();
 
@@ -103,7 +103,7 @@ public static class AddCopilotCommand
                 Console.Error.WriteLine();
             }
 
-            var options = new CopilotOptions(publish, dryRun, ignoreEligibility, confirm);
+            var options = new CopilotOptions(publish, dryRun, ignoreEligibility);
             var result = await service.AddCopilotAsync(appName, bot, options, null, ct);
 
             if (globalOptions.IsJsonMode)
