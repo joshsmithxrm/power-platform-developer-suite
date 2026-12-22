@@ -59,12 +59,15 @@ function pluginsPanel() {
         envConfigGet: vi.fn().mockResolvedValue({}),
         pluginsList: vi.fn().mockResolvedValue({ assemblies: [], packages: [], serviceEndpoints: [], customApis: [], dataSources: [] }),
         dataProvidersList: vi.fn().mockResolvedValue({ providers: [] }),
-        pluginsGet: vi.fn().mockResolvedValue({ assembly: { id: ASSEMBLY_ID } }),
+        pluginsGet: vi.fn((type: string) => Promise.resolve(type === 'package'
+            ? { package: { id: PACKAGE_ID, name: 'Contoso.Package' } }
+            : { assembly: { id: ASSEMBLY_ID, name: 'Contoso.Plugins' } })),
         pluginsRegisterAssembly: vi.fn().mockResolvedValue({ id: ASSEMBLY_ID }),
         pluginsRegisterPackage: vi.fn().mockResolvedValue({ id: PACKAGE_ID }),
     };
     const panel: any = PluginsPanel.show({} as vscode.Uri, daemon as unknown as DaemonClient, ENV, 'A');
     panels.push(panel);
+    vi.mocked(vscode.window.showWarningMessage).mockResolvedValue('Upload' as never);
     return { panel, daemon };
 }
 

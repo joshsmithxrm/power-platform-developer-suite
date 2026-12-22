@@ -1160,10 +1160,12 @@ Available via right-click menu. Availability depends on node type:
 | Register Step | Type | Opens step registration form pre-bound to type |
 | Register Image | Step | Opens image registration form pre-bound to step |
 | Update | Assembly, Package, Step, Image | Opens update form |
-| Enable / Disable | Step | Toggles step state via `plugins/toggleStep` RPC |
-| Unregister | All | Confirmation dialog → `plugins/unregister` RPC |
-| Download Binary | Assembly, Package | Save dialog → `plugins/downloadBinary` RPC |
+| Enable / Disable | Step | Confirmation naming the panel's environment and profile → `plugins/toggleStep` RPC |
+| Unregister | Package, Assembly, Type, Step, Image, Service Endpoint, Custom API | Confirmation naming the node, environment and profile → `plugins/unregister` (`serviceEndpoints/unregister`, `customApis/unregister` for those nodes), never with `force` |
+| Download Binary | Assembly, Package | `plugins/downloadBinary` RPC → save dialog |
 | View Traces | Step | Opens Plugin Traces panel filtered to this step |
+
+Enable, Disable, Unregister and Download Binary are the `ppds.pluginTree*` commands of the webview context menu. The node's `data-vscode-context` carries its panel's id, and the command runs in that panel, against that panel's profile and environment, whichever panel is active; if that panel has been closed, nothing is sent. A write's target is captured before its confirmation; Download Binary's before its request. Unregistering an assembly also deletes its plug-in types (the daemon refuses it while they have steps), and the confirmation says so. A has-children refusal is shown in the panel's own words, chosen by its error code. The commands are hidden from the Command Palette.
 
 ### Registration Forms
 

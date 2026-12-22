@@ -142,12 +142,10 @@ All write subcommands (`set-sitemap-xml`, `add-table`, `remove-table`, `set-form
 
 1. Resolve app → get IDs
 2. Fetch sitemap, parse XML
-3. Find `<SubArea>` with matching `Entity` attribute (error `EntityNotInApp` if not found)
-4. Remove the `<SubArea>` element
-5. Call `RemoveAppComponents` to remove any forms/views/charts for that entity
-6. Call `RemoveAppComponents` to remove the entity itself (type 1)
-7. Validate and PATCH sitemap
-8. If `--solution` / `--publish`: same as above
+3. If a `<SubArea>` matches the table, remove it, validate the sitemap and save it.
+4. Remove the table's explicit forms, views and charts from the app, then its explicit table component (type 1), if present.
+5. If neither the sitemap entry nor any explicit components existed, return `EntityNotInApp`.
+6. If `--solution` / `--publish`: same as above
 
 **`set-forms` flow (similar for views/charts):**
 
@@ -272,7 +270,8 @@ ppds model-driven-app set-forms --app "PPDS MDA" --entity account \
 | `--app` | Must resolve to existing appmodule | `AppNotFound` |
 | `--entity` | Must exist in environment | `EntityNotFound` |
 | `--entity` (for add-table) | Must not already be in app's sitemap | `EntityAlreadyInApp` |
-| `--entity` (for remove-table, set-*) | Must be in app's sitemap | `EntityNotInApp` |
+| `--entity` (for remove-table) | Must be in the app's sitemap or have explicit components in the app | `EntityNotInApp` |
+| `--entity` (for set-*) | Must be in app's sitemap | `EntityNotInApp` |
 | `--form` | Must exist for the entity | `ComponentNotFound` |
 | `--view` | Must exist for the entity | `ComponentNotFound` |
 | `--chart` | Must exist for the entity | `ComponentNotFound` |

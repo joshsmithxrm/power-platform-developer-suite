@@ -634,16 +634,26 @@ public partial class RpcMethodHandler
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
-            UnregisterResult result = type.ToLowerInvariant() switch
+            UnregisterResult result;
+            try
             {
-                "assembly" => await registrationService.UnregisterAssemblyAsync(entityId, force, ct),
-                "package" => await registrationService.UnregisterPackageAsync(entityId, force, ct),
-                "type" => await registrationService.UnregisterPluginTypeAsync(entityId, force, ct),
-                "step" => await registrationService.UnregisterStepAsync(entityId, force, ct),
-                "image" => await registrationService.UnregisterImageAsync(entityId, ct),
-                _ => throw new RpcException(ErrorCodes.Validation.InvalidArguments,
-                    $"Unknown type '{type}'. Valid values: assembly, package, type, step, image")
-            };
+                result = type.ToLowerInvariant() switch
+                {
+                    "assembly" => await registrationService.UnregisterAssemblyAsync(entityId, force, ct),
+                    "package" => await registrationService.UnregisterPackageAsync(entityId, force, ct),
+                    "type" => await registrationService.UnregisterPluginTypeAsync(entityId, force, ct),
+                    "step" => await registrationService.UnregisterStepAsync(entityId, force, ct),
+                    "image" => await registrationService.UnregisterImageAsync(entityId, ct),
+                    _ => throw new RpcException(ErrorCodes.Validation.InvalidArguments,
+                        $"Unknown type '{type}'. Valid values: assembly, package, type, step, image")
+                };
+            }
+            catch (PpdsException ex)
+            {
+                // A refusal (for example Plugin.HasChildren) keeps its code, so a client can word it
+                // for its own surface; otherwise SafeExecuteAsync reports it as an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new PluginsUnregisterResponse
             {

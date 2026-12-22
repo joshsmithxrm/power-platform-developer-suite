@@ -235,7 +235,15 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IServiceEndpointService>();
-            await service.UnregisterAsync(endpointId, force, cancellationToken: ct);
+            try
+            {
+                await service.UnregisterAsync(endpointId, force, cancellationToken: ct);
+            }
+            catch (PpdsException ex)
+            {
+                // A refusal (ServiceEndpoint.HasDependents) keeps its code instead of becoming an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new ServiceEndpointsUnregisterResponse { Success = true };
         }, cancellationToken);
