@@ -373,9 +373,11 @@ public partial class RpcMethodHandler : IDisposable
     /// Maps a PpdsException (or subclass) to an RpcException with structured error data.
     /// Preserves subclass-specific properties (RequiresReauthentication, RetryAfter, etc.).
     /// </summary>
-    private static RpcException MapPpdsToRpcException(PpdsException ex)
+    private static RpcException MapPpdsToRpcException(PpdsException ex) => MapPpdsToRpcException(ex, ex.UserMessage);
+
+    private static RpcException MapPpdsToRpcException(PpdsException ex, string message)
     {
-        var data = new RpcErrorData { Code = ex.ErrorCode, Message = ex.UserMessage };
+        var data = new RpcErrorData { Code = ex.ErrorCode, Message = message };
 
         switch (ex)
         {
@@ -399,7 +401,7 @@ public partial class RpcMethodHandler : IDisposable
                 break;
         }
 
-        return new RpcException(ex.ErrorCode, ex.UserMessage, data);
+        return new RpcException(ex.ErrorCode, message, data);
     }
 
     /// <summary>
@@ -526,6 +528,18 @@ public partial class RpcMethodHandler : IDisposable
                 notFoundEx.ErrorCode);
             throw MapPpdsToRpcException(notFoundEx);
         }
+        catch (PpdsException refusal)
+        {
+            // A PpdsException's message is written for the user, so it is passed on (#2418).
+            _logger.LogWarning(
+                refusal,
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                refusal.ErrorCode);
+            throw MapPpdsToRpcException(refusal, DataverseRefusal.Message(refusal));
+        }
         catch (OperationCanceledException)
         {
             // Cancellation is cooperative — surface as-is so StreamJsonRpc maps to the standard
@@ -536,6 +550,19 @@ public partial class RpcMethodHandler : IDisposable
                 correlationId,
                 Environment.TickCount64 - startTicks);
             throw;
+        }
+        catch (Exception ex) when (DataverseRefusal.Find(ex) is { } fault)
+        {
+            // Dataverse answered and refused: its reason is passed on without ids (#2418, #2420). The log keeps it whole.
+            var code = DataverseRefusal.Code(fault);
+            _logger.LogWarning(
+                ex,
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                code);
+            throw new RpcException(code, DataverseRefusal.Reason(fault));
         }
         catch (Exception ex)
         {

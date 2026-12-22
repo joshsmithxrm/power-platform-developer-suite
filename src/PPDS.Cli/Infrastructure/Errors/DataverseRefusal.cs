@@ -1,0 +1,91 @@
+using System.ServiceModel;
+using System.Text.RegularExpressions;
+using Microsoft.Xrm.Sdk;
+using PPDS.Cli.Services.Metadata.Authoring;
+using PPDS.Dataverse.Security;
+
+namespace PPDS.Cli.Infrastructure.Errors;
+
+/// <summary>
+/// Words a refusal by Dataverse for a daemon client, which would otherwise see only "Internal error" (#2418, #2420).
+/// The text has no record ids and no server stack trace, known secret keys are redacted from it, and its length is limited, because a
+/// plug-in can write any text into it. The daemon log keeps the whole error.
+/// </summary>
+internal static partial class DataverseRefusal
+{
+    private const int MaxReasonLength = 2000;
+    private const int MaxNamedComponents = 5;
+    private const int PrivilegeDenied = unchecked((int)0x80040220);
+
+    /// <summary>The fault Dataverse answered with, or null when <paramref name="ex"/> has another cause.</summary>
+    internal static FaultException<OrganizationServiceFault>? Find(Exception? ex)
+    {
+        for (; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is FaultException<OrganizationServiceFault> fault)
+                return fault;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Not an <c>Auth.*</c> code for a missing privilege: clients answer those by offering a new sign-in, which
+    /// would not help.
+    /// </summary>
+    internal static string Code(FaultException<OrganizationServiceFault> fault)
+        => fault.Detail?.ErrorCode == PrivilegeDenied || MissingPrivilege().IsMatch(fault.Message)
+            ? ErrorCodes.External.MissingPrivilege
+            : ErrorCodes.External.DataverseRefused;
+
+    /// <summary>Why Dataverse refused. A missing privilege is named without the ids Dataverse puts around it.</summary>
+    internal static string Reason(FaultException<OrganizationServiceFault> fault)
+    {
+        if (MissingPrivilege().Match(fault.Message) is { Success: true } missing)
+        {
+            var table = missing.Groups["table"] is { Success: true } named ? $" for the table '{named.Value}'" : "";
+            return $"The signed-in user is missing the Dataverse privilege {missing.Groups["privilege"].Value}{table}. " +
+                "An administrator can add it to one of the user's security roles.";
+        }
+
+        if (string.IsNullOrWhiteSpace(fault.Message))
+            return $"Dataverse refused the request and gave no reason (error 0x{fault.Detail?.ErrorCode ?? 0:X8}).";
+
+        var text = RecordId().Replace(ConnectionStringRedactor.RedactExceptionMessage(StackTrace().Replace(fault.Message, "")), "(id)");
+        return "Dataverse refused the request: " + (text.Length > MaxReasonLength ? text[..MaxReasonLength] + " (cut off)" : text);
+    }
+
+    /// <summary>
+    /// The message of a PPDS refusal, followed by what it leaves out: the names of the components that block a
+    /// deletion, and Dataverse's reason.
+    /// </summary>
+    internal static string Message(PpdsException ex)
+    {
+        var message = ex.UserMessage;
+        if (ex is DeleteRefusalException { Context: { } context } && context.TryGetValue("preview", out var value) && value is MetadataDeletePreviewResult preview)
+        {
+            var names = preview.BlockingComponents.Select(c => c.Name).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().ToList();
+            if (names.Count > 0)
+                message += $" In use by: {string.Join(", ", names.Take(MaxNamedComponents))}{(names.Count > MaxNamedComponents ? $", and {names.Count - MaxNamedComponents} more" : "")}.";
+        }
+
+        if (Find(ex) is not { } fault)
+            return message;
+
+        // A message that already quotes Dataverse gets the same text without ids in its place.
+        return !string.IsNullOrWhiteSpace(fault.Message) && message.Contains(fault.Message, StringComparison.Ordinal)
+            ? message.Replace(fault.Message, Reason(fault), StringComparison.Ordinal)
+            : $"{message} {Reason(fault)}";
+    }
+
+    // Dataverse's own wording: "Principal user (Id=...) is missing prvReadAccount privilege (Id=...) on OTC=1 for entity 'account'".
+    [GeneratedRegex(@"\bis missing (?<privilege>prv\w+) privilege\b(?:.*?\bfor entity '(?<table>\w+)')?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex MissingPrivilege();
+
+    // Dataverse can add the stack trace of its own code to the text, for example for a table name that exists.
+    [GeneratedRegex(@"\r?\n\s*at [^\s(]+\(.*", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex StackTrace();
+
+    [GeneratedRegex(@"\{?\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b\}?|\b[0-9a-f]{32}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RecordId();
+}
