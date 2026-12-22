@@ -9,7 +9,7 @@ namespace PPDS.Migration.Analysis
     /// <summary>
     /// Builds entity dependency graphs using Tarjan's algorithm for cycle detection.
     /// </summary>
-    public class DependencyGraphBuilder : IDependencyGraphBuilder
+    internal class DependencyGraphBuilder : IDependencyGraphBuilder
     {
         private readonly ILogger<DependencyGraphBuilder>? _logger;
 

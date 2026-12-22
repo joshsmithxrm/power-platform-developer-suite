@@ -8,7 +8,7 @@ namespace PPDS.Migration.Import.Handlers
     /// Handles state transitions for opportunity records.
     /// Won opportunities use WinOpportunity; lost use LoseOpportunity.
     /// </summary>
-    public class OpportunityHandler : IRecordTransformer, IStateTransitionHandler
+    internal class OpportunityHandler : IRecordTransformer, IStateTransitionHandler
     {
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)

@@ -1,6 +1,7 @@
+extern alias PpdsDataverse;
 using FluentAssertions;
 using PPDS.Auth.Credentials;
-using PPDS.Dataverse.Security;
+using PpdsDataverse::PPDS.Dataverse.Security;
 using Xunit;
 
 namespace PPDS.Auth.Tests.Credentials;

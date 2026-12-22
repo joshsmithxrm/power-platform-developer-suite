@@ -6,7 +6,7 @@ namespace PPDS.Migration.Progress
     /// Creates <see cref="IProgress{T}"/> adapters that bridge
     /// <see cref="Dataverse.Progress.ProgressSnapshot"/> to <see cref="IProgressReporter"/>.
     /// </summary>
-    public static class ProgressAdapterFactory
+    internal static class ProgressAdapterFactory
     {
         /// <summary>
         /// Creates an <see cref="IProgress{ProgressSnapshot}"/> that maps each snapshot

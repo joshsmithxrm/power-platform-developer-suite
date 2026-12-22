@@ -45,7 +45,7 @@ builder.Services.AddSingleton(sessionOptions);
 builder.Services.AddSingleton<McpToolContext>();
 
 // Register Dataverse infrastructure (pool-adjacent: IMetadataQueryService, IQueryExecutor,
-// IBulkOperationExecutor, ICachedMetadataProvider, SchemaValidator, IThrottleTracker).
+// IBulkOperationExecutor, ICachedMetadataProvider, IThrottleTracker).
 builder.Services.RegisterDataverseServices();
 
 // Register CLI application services (domain services: IPluginTraceService, ISolutionService,

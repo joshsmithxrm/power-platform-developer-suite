@@ -5,7 +5,7 @@ namespace PPDS.Migration.Export
     /// <summary>
     /// Represents a range of GUIDs for partitioned export queries.
     /// </summary>
-    public readonly struct GuidRange
+    internal readonly struct GuidRange
     {
         /// <summary>
         /// Inclusive lower bound. Null means no lower bound (first partition).
@@ -48,7 +48,7 @@ namespace PPDS.Migration.Export
     /// SQL Server compares GUIDs starting from the last 6 bytes (bytes 10-15), making
     /// byte 10 the highest-order comparison byte.
     /// </remarks>
-    public static class GuidPartitioner
+    internal static class GuidPartitioner
     {
         private const int MaxPartitions = 256;
         private const int SqlServerMostSignificantByteIndex = 10;

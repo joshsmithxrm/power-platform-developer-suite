@@ -87,7 +87,7 @@ public static class LiveTestHelpers
     /// Creates a ThrottleTracker for testing.
     /// </summary>
     /// <returns>A new ThrottleTracker instance.</returns>
-    public static ThrottleTracker CreateThrottleTracker()
+    internal static ThrottleTracker CreateThrottleTracker()
     {
         var loggerFactory = LoggerFactory.Create(builder => builder.AddDebug());
         var logger = loggerFactory.CreateLogger<ThrottleTracker>();

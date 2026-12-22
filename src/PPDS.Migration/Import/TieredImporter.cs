@@ -29,7 +29,7 @@ namespace PPDS.Migration.Import
     /// Tiered importer that respects dependency order.
     /// Orchestrates the import pipeline: entity import, deferred fields, and relationships.
     /// </summary>
-    public class TieredImporter : IImporter
+    internal class TieredImporter : IImporter
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly IBulkOperationExecutor _bulkExecutor;

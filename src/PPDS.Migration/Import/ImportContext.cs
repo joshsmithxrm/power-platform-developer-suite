@@ -92,7 +92,7 @@ namespace PPDS.Migration.Import
         /// Gets the collection of state transitions to apply after record import.
         /// Thread-safe for concurrent access during parallel import.
         /// </summary>
-        public StateTransitionCollection StateTransitions { get; } = new();
+        internal StateTransitionCollection StateTransitions { get; } = new();
 
         // The records the entity phase wrote; set by TieredImporter. When null (a context built
         // without an entity phase), a deferred lookup is resolved by the ID mappings alone.

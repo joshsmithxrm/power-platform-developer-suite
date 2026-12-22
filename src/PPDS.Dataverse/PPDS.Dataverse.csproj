@@ -30,8 +30,20 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The public API is what other people may build on, and PublicAPI.*.txt records it. What only PPDS itself
+         uses is internal. -->
+    <InternalsVisibleTo Include="PPDS.Migration" />
+    <InternalsVisibleTo Include="ppds" />
+    <InternalsVisibleTo Include="ppds-mcp-server" />
+    <InternalsVisibleTo Include="PPDS.Auth.Tests" />
     <InternalsVisibleTo Include="PPDS.Dataverse.Tests" />
+    <InternalsVisibleTo Include="PPDS.Dataverse.IntegrationTests" />
+    <InternalsVisibleTo Include="PPDS.Migration.Tests" />
     <InternalsVisibleTo Include="PPDS.Cli.Tests" />
+    <InternalsVisibleTo Include="PPDS.Mcp.Tests" />
+    <InternalsVisibleTo Include="PPDS.LiveTests" />
+    <!-- Lets Moq create mocks of internal interfaces. -->
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
     <Compile Include="..\Shared\WriteTransport.cs" Link="Shared\WriteTransport.cs" />
     <Compile Include="..\Shared\ErrorCodeData.cs" Link="Shared\ErrorCodeData.cs" />
     <!-- Shared with PPDS.Auth: blocks interactive sign-in when a test host sets the switch. -->
@@ -45,7 +57,6 @@
 
   <ItemGroup>
     <PackageReference Include="Azure.Identity" />
-    <PackageReference Include="Microsoft.Data.SqlClient" />
     <PackageReference Include="Microsoft.Extensions.Configuration" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Binder" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />

@@ -17,7 +17,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Reads CMT data.zip files.
     /// </summary>
-    public class CmtDataReader : ICmtDataReader
+    internal class CmtDataReader : ICmtDataReader
     {
         private readonly ICmtSchemaReader _schemaReader;
         private readonly ILogger<CmtDataReader>? _logger;

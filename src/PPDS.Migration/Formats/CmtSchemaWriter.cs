@@ -14,7 +14,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Writes CMT-compatible schema files.
     /// </summary>
-    public class CmtSchemaWriter : ICmtSchemaWriter
+    internal class CmtSchemaWriter : ICmtSchemaWriter
     {
         private readonly ILogger<CmtSchemaWriter>? _logger;
 
