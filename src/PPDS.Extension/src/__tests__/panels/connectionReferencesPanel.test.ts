@@ -61,7 +61,7 @@ describe('ConnectionReferencesPanel message types', () => {
                 connectionIsShared: null,
             } },
             { command: 'analyzeResult', result: { orphanedReferences: [], orphanedFlows: [], totalReferences: 0, totalFlows: 0 } },
-            { command: 'solutionListLoaded', solutions: [] },
+            { command: 'solutionListLoaded', solutions: [], selectedSolutionId: null },
             { command: 'deploymentSettingsSynced', filePath: '/path/to/file.json', envVars: { added: 1, removed: 0, preserved: 2 }, connectionRefs: { added: 0, removed: 0, preserved: 1 } },
             { command: 'connectionsLoaded', logicalName: 'cr_test', connections: [] },
             { command: 'connectionBound', environmentId: null, detail: {

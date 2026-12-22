@@ -81,11 +81,19 @@ def _gate_env(tmp_path: Path, **extra) -> dict:
     return env
 
 
-def _stand_in(tmp_path: Path, body: str) -> Path:
-    """A copy of the launcher with a stand-in hook next to it; returns the launcher copy."""
+def _stand_in(tmp_path: Path, body: str, limit: float | None = None) -> Path:
+    """A copy of the launcher with a stand-in hook next to it; returns the launcher copy.
+
+    ``limit`` replaces the copy's time limit, for a test of how a hook ends: a slow machine must not
+    turn that end into a timeout."""
     folder = tmp_path / "hooks"
     folder.mkdir(exist_ok=True)
-    shutil.copy2(LAUNCHER, folder / LAUNCHER.name)
+    text = LAUNCHER.read_text(encoding="utf-8")
+    if limit is not None:
+        line = f"_TIMEOUT_SECONDS = {TIMEOUT}\n"
+        assert text.count(line) == 1
+        text = text.replace(line, f"_TIMEOUT_SECONDS = {limit}\n")
+    (folder / LAUNCHER.name).write_text(text, encoding="utf-8")
     (folder / HOOK.name).write_text(body, encoding="utf-8")
     return folder / LAUNCHER.name
 
@@ -134,7 +142,7 @@ def test_a_large_input_reaches_the_hook_whole(tmp_path):
     ("def broken(:\n", "exit code 1"),
 ], ids=["segfault", "uncaught-exception", "exit-3", "exit-255", "exit-0", "empty", "syntax-error"])
 def test_an_abnormal_end_refuses(tmp_path, body, shows):
-    code, _, err, _ = _launch(_stand_in(tmp_path, body), BLOCK_PAYLOAD)
+    code, _, err, _ = _launch(_stand_in(tmp_path, body, limit=25), BLOCK_PAYLOAD)
     assert code == 2, err
     assert "BLOCKED [shakedown-safety]" in err and shows in err, err
 
@@ -143,7 +151,7 @@ def test_an_abnormal_end_refuses(tmp_path, body, shows):
 @pytest.mark.parametrize("sig", ["SIGSEGV", "SIGABRT", "SIGTERM", "SIGKILL"])
 def test_a_hook_ended_by_a_signal_refuses(tmp_path, sig):
     body = f"import os, signal\nos.kill(os.getpid(), signal.{sig})\nimport time\ntime.sleep(30)\n"
-    code, _, err, _ = _launch(_stand_in(tmp_path, body), BLOCK_PAYLOAD)
+    code, _, err, _ = _launch(_stand_in(tmp_path, body, limit=25), BLOCK_PAYLOAD)
     assert code == 2 and f"signal {sig}" in err, err
 
 
@@ -154,7 +162,7 @@ def test_a_hook_killed_mid_run_refuses(tmp_path):
             f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
             "sys.stdin.buffer.read()\n"
             "time.sleep(30)\n")
-    launcher = _stand_in(tmp_path, body)
+    launcher = _stand_in(tmp_path, body, limit=25)
     payload = tmp_path / "payload.json"
     payload.write_text(BLOCK_PAYLOAD, encoding="utf-8")
     with open(payload, "rb") as stdin:
@@ -209,10 +217,14 @@ def test_a_missing_hook_refuses(tmp_path):
 
 @pytest.mark.skipif(not POSIX, reason="SIGINT to one process is POSIX only")
 def test_an_interrupted_launcher_refuses(tmp_path):
-    launcher = _stand_in(tmp_path, "import time\ntime.sleep(30)\n")
+    started = tmp_path / "started"
+    launcher = _stand_in(tmp_path, f"open({str(started)!r}, 'w').close()\nimport time\ntime.sleep(30)\n", limit=25)
     proc = subprocess.Popen([sys.executable, str(launcher)], stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    time.sleep(1.0)
+    deadline = time.monotonic() + 30
+    while not started.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert started.exists(), "the launcher started no hook"
     proc.send_signal(signal.SIGINT)
     out, err = proc.communicate(timeout=30)
     assert proc.returncode == 2 and b"interrupted" in err, err

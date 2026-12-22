@@ -43,7 +43,7 @@ import {
     type PluginSelection,
 } from '../../panels/webview/shared/plugin-detail-state.js';
 
-const host = vi.hoisted(() => ({ panels: [] as any[] }));
+const host = vi.hoisted(() => ({ panels: [] as any[], confirm: true }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
     ProgressLocation: { Notification: 15 },
@@ -51,7 +51,8 @@ vi.mock('vscode', () => ({
     env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
     window: {
         showInformationMessage: vi.fn(),
-        showWarningMessage: vi.fn(),
+        // Accepts every confirmation; the confirmation itself is covered in pluginTreeCommands.test.ts.
+        showWarningMessage: (_message: string, _options: unknown, accept: string) => Promise.resolve(host.confirm ? accept : undefined),
         withProgress: (_options: unknown, task: (progress: unknown, token: unknown) => unknown) =>
             task({}, { onCancellationRequested: () => ({ dispose: vi.fn() }) }),
         createWebviewPanel: vi.fn(() => {
@@ -703,7 +704,7 @@ function webview(ctx: Awaited<ReturnType<typeof openWithStore>>) {
                 treeNames.set(m.node.id, m.node.name);
             } else if (m.command === 'endpointWriteFinished') {
                 selection.detailState = endpointWriteFinished(selection.detailState, m.nodeId, m.seq);
-            } else if (m.command === 'error' && m.endpoint) {
+            } else if ((m.command === 'error' || m.command === 'endpointEditCancelled') && m.endpoint) {
                 const read = recoverEndpointUpdate(selection, m.endpoint);
                 if (read) recovery = ctx.panel.handleMessage(read);
             } else if (m.command === 'detailLoaded') {
@@ -809,7 +810,7 @@ describe('Plugins panel service endpoint detail after a save (#1860 round 3)', (
         expect(ui.openEdit()?.detail.name).toBe('new environment');
     });
 
-    it.each(['refused', 'write failed'] as const)('restores the edit action from a fresh read when the update is %s', async outcome => {
+    it.each(['refused', 'dismissed', 'write failed'] as const)('restores the edit action from a fresh read when the update is %s', async outcome => {
         const ctx = await openWithStore();
         const ui = webview(ctx);
         await ui.click(ui.node('orders'));
@@ -817,9 +818,15 @@ describe('Plugins panel service endpoint detail after a save (#1860 round 3)', (
         ctx.store.get(QUEUE_ID)!.name = 'current name';
         ctx.daemon.serviceEndpointsUpdate.mockRejectedValueOnce(new Error('write error'));
         const target = outcome === 'refused' ? { environmentUrl: 'https://elsewhere.test' } : first.readTarget;
-        await ui.save(serviceBusFormMessage('queue', serviceBusEditValues(first.detail, { name: 'changed' }), { id: QUEUE_ID, target }));
-        expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledTimes(outcome === 'refused' ? 0 : 1);
-        expect(ctx.errors()[0]).toMatch(outcome === 'refused' ? /another environment/ : /write error/);
+        host.confirm = outcome !== 'dismissed';
+        try {
+            await ui.save(serviceBusFormMessage('queue', serviceBusEditValues(first.detail, { name: 'changed' }), { id: QUEUE_ID, target }));
+        } finally {
+            host.confirm = true;
+        }
+        expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledTimes(outcome === 'write failed' ? 1 : 0);
+        if (outcome === 'dismissed') expect(ctx.errors()).toEqual([]);
+        else expect(ctx.errors()[0]).toMatch(outcome === 'refused' ? /another environment/ : /write error/);
         expect(ui.openEdit()?.detail.name).toBe('current name');
     });
 
