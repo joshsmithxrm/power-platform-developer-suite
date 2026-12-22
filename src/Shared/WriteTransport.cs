@@ -30,7 +30,8 @@ internal static class WriteTransport
                 case HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
                     or HttpStatusCode.ServiceUnavailable or HttpStatusCode.TooManyRequests }:
                 case EndpointNotFoundException or AuthenticationException:
-                case HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError }:
+                case HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+                    or HttpRequestError.ProxyTunnelError or HttpRequestError.SecureConnectionError }:
                 case SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.ConnectionRefused }:
                     return false;
 

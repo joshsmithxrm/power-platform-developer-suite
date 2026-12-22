@@ -38,6 +38,7 @@ public class PooledClientWriteTests
         { "publish", c => c.ExecuteAsync(new PublishAllXmlRequest(), CancellationToken.None), true },
         { "set state, not async", c => Task.Run(() => c.Execute(new SetStateRequest())), true },
         { "a message without a class", c => c.ExecuteAsync(new OrganizationRequest("new_DoIt")), true },
+        { "copy products", c => c.ExecuteAsync(new GetQuoteProductsFromOpportunityRequest()), true },
         { "web api", c => c.SendWebApiAsync(HttpMethod.Put, "x", "{}", null, CancellationToken.None), true },
         { "retrieve", c => c.RetrieveAsync("account", Guid.NewGuid(), new ColumnSet(), CancellationToken.None), false },
         { "query", c => c.RetrieveMultipleAsync(new QueryExpression("account"), CancellationToken.None), false },
@@ -67,6 +68,8 @@ public class PooledClientWriteTests
         { new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = 1 }, "refused"), false },
         { new HttpRequestException("bad request", null, HttpStatusCode.BadRequest), false },
         { new HttpRequestException(HttpRequestError.NameResolutionError, "no such host"), false },
+        { new HttpRequestException(HttpRequestError.ConnectionError, "timed out", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut)), false },
+        { new HttpRequestException(HttpRequestError.ProxyTunnelError, "refused by the proxy"), false },
         { new EndpointNotFoundException("not reached"), false },
         { new InvalidOperationException("a defect"), false },
     };

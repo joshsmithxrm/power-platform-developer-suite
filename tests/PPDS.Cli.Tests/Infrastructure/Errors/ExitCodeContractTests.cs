@@ -235,6 +235,12 @@ public class ExitCodeContractTests
         { new HttpRequestException("no such host"), ErrorCodes.Connection.Failed, 4 },
         { new DataverseConnectionException("a", "refused", new Microsoft.Identity.Client.MsalUiRequiredException("invalid_grant", "expired")), ErrorCodes.Auth.Expired, 5 },
         { new DataverseConnectionException("a", "no answer", new Microsoft.Identity.Client.MsalServiceException("timeout", "no answer", new HttpRequestException("no answer"))), ErrorCodes.Connection.Failed, 4 },
+        // Offline with a certificate: the SDK hides the network error, so nothing shows that the sign-in was refused.
+        { new DataverseConnectionException("a", "no seed", new AuthenticationException("Failed to connect to Dataverse", new ArgumentNullException("authority"))), ErrorCodes.Connection.Failed, 4 },
+        { new DataverseConnectionException("a", "no seed", new AuthenticationException("No secret", ErrorCodes.Auth.InvalidCredentials)), ErrorCodes.Auth.Expired, 5 },
+        { new AuthenticationException("no token", new Azure.Identity.AuthenticationFailedException("failed", new HttpRequestException("refused"))), ErrorCodes.Connection.Failed, 4 },
+        { new AuthenticationException("no token", new Microsoft.Identity.Client.MsalServiceException("invalid_client", "expired", 401)), ErrorCodes.Auth.InvalidCredentials, 5 },
+        { new AuthenticationException("certificate file in use", new IOException("in use")), ErrorCodes.Auth.InvalidCredentials, 5 },
         { new HttpRequestException("400", null, System.Net.HttpStatusCode.BadRequest), ErrorCodes.External.DataverseRefused, 2 },
         { new HttpRequestException("401", null, System.Net.HttpStatusCode.Unauthorized), ErrorCodes.Auth.Expired, 5 },
         { new HttpRequestException("429", null, System.Net.HttpStatusCode.TooManyRequests), ErrorCodes.Connection.Throttled, 4 },

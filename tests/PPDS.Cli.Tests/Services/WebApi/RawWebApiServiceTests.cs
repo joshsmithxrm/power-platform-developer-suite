@@ -370,6 +370,7 @@ public class RawWebApiServiceTests
         { "DELETE", new HttpRequestException(HttpRequestError.ResponseEnded), ErrorCodes.Operation.WriteNotConfirmed },
         { "PATCH", new HttpRequestException("reset", new IOException("reset")), ErrorCodes.Operation.WriteNotConfirmed },
         // These never left the computer, or change nothing.
+        { "POST", new HttpRequestException(HttpRequestError.ConnectionError, "timed out", new System.Net.Sockets.SocketException(10060)), ErrorCodes.Connection.Failed },
         { "POST", new HttpRequestException(HttpRequestError.NameResolutionError), ErrorCodes.Connection.Failed },
         { "GET", new HttpRequestException(HttpRequestError.ResponseEnded), ErrorCodes.Connection.Failed },
         { "GET", new TaskCanceledException("timeout", new TimeoutException()), ErrorCodes.Connection.Timeout },
@@ -394,12 +395,24 @@ public class RawWebApiServiceTests
         Assert.Equal(expectedCode == ErrorCodes.Operation.WriteNotConfirmed ? 12 : 4, ExceptionMapper.ToExitCode(ex));
     }
 
-    [Fact]
-    public async Task ATokenRequestWithoutAConnection_IsNotARefusedSignIn()
+    public static TheoryData<Exception, string> TokenFailures => new()
+    {
+        { new HttpRequestException(HttpRequestError.NameResolutionError), ErrorCodes.Connection.Failed },
+        // As PowerPlatformTokenProvider passes it on.
+        { new AuthenticationException("Failed to acquire token", new Azure.Identity.AuthenticationFailedException("failed",
+            new HttpRequestException(HttpRequestError.ConnectionError, "refused", new System.Net.Sockets.SocketException(10061)))), ErrorCodes.Connection.Failed },
+        { new AuthenticationException("Failed to acquire token", new Azure.Identity.AuthenticationFailedException("failed",
+            new Microsoft.Identity.Client.MsalServiceException("invalid_client", "expired", 401))), ErrorCodes.Api.AuthFailed },
+        { new AuthenticationException("No password found", ErrorCodes.Auth.InvalidCredentials), ErrorCodes.Api.AuthFailed },
+    };
+
+    [Theory]
+    [MemberData(nameof(TokenFailures))]
+    public async Task ATokenRequestWithoutAConnection_IsNotARefusedSignIn(Exception failure, string expectedCode)
     {
         _tokenProvider
             .Setup(p => p.GetTokenForResourceAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException(HttpRequestError.NameResolutionError));
+            .ThrowsAsync(failure);
         var service = CreateService(CreateHttpClient(HttpStatusCode.OK, "{}"));
 
         var ex = await Assert.ThrowsAsync<PpdsException>(() => service.SendAsync(new RawWebApiRequest
@@ -407,6 +420,6 @@ public class RawWebApiServiceTests
             EnvironmentUrl = EnvironmentUrl, Path = "/api/data/v9.2/accounts", Method = HttpMethod.Get
         }));
 
-        Assert.Equal(ErrorCodes.Connection.Failed, ex.ErrorCode);
+        Assert.Equal(expectedCode, ex.ErrorCode);
     }
 }

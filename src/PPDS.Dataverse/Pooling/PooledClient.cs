@@ -244,7 +244,9 @@ namespace PPDS.Dataverse.Pooling
             ["Retrieve", "Get", "Is", "CanBe", "CanManyToMany", "WhoAmI", "Export", "Download", "Validate", "Query", "FetchXml", "Initialize"];
 
         internal static bool IsRead(OrganizationRequest request) => request?.RequestName is { } name
-            && Array.Exists(ReadPrefixes, prefix => name.StartsWith(prefix, StringComparison.Ordinal));
+            && Array.Exists(ReadPrefixes, prefix => name.StartsWith(prefix, StringComparison.Ordinal))
+            // GetQuoteProductsFromOpportunity and its two siblings copy the products into the quote, order or invoice.
+            && !name.EndsWith("ProductsFromOpportunity", StringComparison.Ordinal);
 
         private void Write(Action send) => Write(() => { send(); return true; });
 

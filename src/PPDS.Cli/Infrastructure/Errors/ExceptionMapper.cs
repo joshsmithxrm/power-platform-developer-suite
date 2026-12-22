@@ -168,6 +168,27 @@ public static class ExceptionMapper
         return false;
     }
 
+    /// <summary>
+    /// The sign-in service was not reached, did not answer or is busy. A certificate file that cannot be read is not this,
+    /// although <see cref="AuthenticationErrorDetector"/> takes any <see cref="IOException"/> for one of the network.
+    /// </summary>
+    private static bool IsSignInServiceOutage(Exception ex)
+        => AuthenticationErrorDetector.IsTokenFailure(ex) && !AuthenticationErrorDetector.RequiresReauthentication(ex)
+            && Chain(ex).Any(cause => cause is Microsoft.Identity.Client.MsalException or Azure.Identity.AuthenticationFailedException
+                or HttpRequestException or System.Net.Sockets.SocketException or TimeoutException or TaskCanceledException);
+
+    private static bool SignInWasRefused(Exception ex)
+        => AuthenticationErrorDetector.RequiresReauthentication(ex)
+            && (!AuthenticationErrorDetector.IsTokenFailure(ex)
+                || Chain(ex).Any(cause => cause is Microsoft.Identity.Client.MsalException or Azure.Identity.AuthenticationFailedException
+                    or AuthenticationException { ErrorCode: not null }));
+
+    private static IEnumerable<Exception> Chain(Exception ex)
+    {
+        for (Exception? cause = ex; cause is not null; cause = cause.InnerException)
+            yield return cause;
+    }
+
     private static (string Code, string? Target) CodeOf(Exception ex)
     {
         return ex switch
@@ -181,12 +202,14 @@ public static class ExceptionMapper
             // Auth exceptions from PPDS.Auth (credential issues)
             AuthenticationException authEx when authEx.ErrorCode != null =>
                 (authEx.ErrorCode, null),
+            AuthenticationException authEx when IsSignInServiceOutage(authEx) =>
+                (ErrorCodes.Connection.Failed, null),
             AuthenticationException =>
                 (ErrorCodes.Auth.InvalidCredentials, null),
 
-            // The connection failed because the sign-in was refused or could not be renewed. When the sign-in service did
-            // not answer, it is a failure of the connection.
-            DataverseConnectionException { InnerException: { } signIn } connEx when AuthenticationErrorDetector.RequiresReauthentication(signIn) =>
+            // The connection failed because the sign-in was refused. Without proof of a refusal it is a failure of the
+            // connection: for some profiles the SDK hides that the network is down.
+            DataverseConnectionException { InnerException: { } signIn } connEx when SignInWasRefused(signIn) =>
                 (ErrorCodes.Auth.Expired, connEx.ConnectionName),
 
             // Connection exceptions
@@ -284,7 +307,9 @@ public static class ExceptionMapper
             // No answer, or no sign-in
             HttpRequestException or HttpIOException or CommunicationException and not FaultException =>
                 (ErrorCodes.Connection.Failed, null),
-            Microsoft.Identity.Client.MsalException =>
+            Microsoft.Identity.Client.MsalException or Azure.Identity.AuthenticationFailedException when IsSignInServiceOutage(ex) =>
+                (ErrorCodes.Connection.Failed, null),
+            Microsoft.Identity.Client.MsalException or Azure.Identity.AuthenticationFailedException =>
                 (ErrorCodes.Auth.InvalidCredentials, null),
 
             IOException { InnerException: System.Net.Sockets.SocketException } or System.Net.Sockets.SocketException =>
