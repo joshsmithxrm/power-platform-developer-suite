@@ -45,7 +45,7 @@ public sealed class FormsTools(McpToolContext context) : McpToolBase(context)
     }
 
     [McpServerTool(Name = "ppds_forms_add_field", ReadOnly = false, Destructive = false)]
-    [Description("Add one existing column to an existing Main-form section by stable IDs. Saves and verifies an unpublished draft; never publishes. Use dryRun=true for a write-free preview. Avoid simultaneous editors when concurrencyMode is preflight-only.")]
+    [Description("Add one existing column to an existing Main-form section by stable IDs. Saves and verifies an unpublished draft; never publishes. Use dryRun=true for a write-free preview. Avoid simultaneous editors: a draft save after the final check can still be overwritten.")]
     public Task<FormAuthoringResult> AddFieldAsync(
         string entityLogicalName, Guid formId, Guid sectionId, string fieldLogicalName,
         [Description("Fingerprint from a fresh unpublished forms get")] string expectedDraftHash,

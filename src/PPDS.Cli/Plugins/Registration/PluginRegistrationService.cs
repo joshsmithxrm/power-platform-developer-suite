@@ -1210,19 +1210,12 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         // Refuses a name shared by several assemblies (Validation.InvalidValue) before any write.
         var existing = await GetAssemblyByNameAsync(name, cancellationToken);
 
-        var entity = new PluginAssembly
-        {
-            Name = name,
-            Content = Convert.ToBase64String(content),
-            IsolationMode = pluginassembly_isolationmode.Sandbox,
-            SourceType = pluginassembly_sourcetype.Database
-        };
-
         if (existing != null)
         {
-            entity.Id = existing.Id;
+            // Only the new build is written: the registered name, isolation mode and source type stay as they are.
+            var update = new PluginAssembly { Id = existing.Id, Content = Convert.ToBase64String(content) };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-            await UpdateAsync(entity, client, cancellationToken);
+            await UpdateAsync(update, client, cancellationToken);
 
             // Add to solution even on update (handles case where component exists but isn't in solution)
             if (!string.IsNullOrEmpty(solutionName))
@@ -1234,6 +1227,13 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         }
         else
         {
+            var entity = new PluginAssembly
+            {
+                Name = name,
+                Content = Convert.ToBase64String(content),
+                IsolationMode = pluginassembly_isolationmode.Sandbox,
+                SourceType = pluginassembly_sourcetype.Database
+            };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
             return await CreateWithSolutionAsync(entity, solutionName, client, cancellationToken);
         }
@@ -1707,6 +1707,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 if (actual?.Id != handler.Id || actual.LogicalName != handler.LogicalName)
                     throw new PpdsException(ErrorCodes.Validation.InvalidValue,
                         $"Cannot confirm that step '{existing.Id}' belongs to {handler.LogicalName} '{handler.Id}'. Select the intended step by ID.");
+                if (stepConfig.NameIsGenerated)
+                    throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                        $"A step named '{stepConfig.Name}' already exists ({existing.Id}). No name was given, so PPDS cannot tell whether " +
+                        "you mean that step or a new one. Nothing was written. Give a name to add another step, or use " +
+                        "'ppds plugins update step' to change the existing one.");
             }
         }
         else if (identity.ExistingStepId is { } existingStepId)

@@ -50,7 +50,7 @@ public sealed class FormBindingRepairEdgeTests
     public void Splice_ReplacesExactlyTheBindingValues(string shape, string template)
     {
         var raw = template.Replace(V, "Name");
-        var plan = FormXmlEditor.PlanBindingRepair(raw, ["name", "other_column"]);
+        var plan = FormXmlEditor.PlanBindingRepair(raw, ["name", "other_column"], 1033);
         Assert.Equal(CountOf(template, V), plan.Repaired.Count);
         Assert.True(template.Replace(V, "name") == plan.RepairedXml, shape);
     }
@@ -65,7 +65,7 @@ public sealed class FormBindingRepairEdgeTests
         var raw = Form("\n", Row("<control id=\"c1\" uniqueid=\"{11111111-1111-1111-1111-111111111111}\" datafieldname=\"Name\" />"),
             "<controlDescriptions><controlDescription forControl=\"{11111111-1111-1111-1111-111111111111}\"><customControl id=\"{4273EDBD-AC1D-40d3-9FB2-095C621B552D}\">" +
             "<parameters><layout><cell><control datafieldname=\"Name\" /></cell></layout></parameters></customControl></controlDescription></controlDescriptions>");
-        var plan = FormXmlEditor.PlanBindingRepair(raw, ["name"]);
+        var plan = FormXmlEditor.PlanBindingRepair(raw, ["name"], 1033);
         var repaired = Assert.Single(plan.Repaired);
         Assert.Equal(("c1", "T / S"), (repaired.ControlId, repaired.Location));
         var outside = Assert.Single(plan.Unchanged);
@@ -84,7 +84,7 @@ public sealed class FormBindingRepairEdgeTests
             Row("<control id=\"u1\" isunbound=\"1\" datafieldname=\"Name\" />") + Row("<control id=\"u2\" isunbound=\"false\" datafieldname=\"Name\" />"),
             "<events><event name=\"onchange\" attribute=\"Name\" relationship=\"rel\" /><event name=\"onload\" attribute=\"NAME\" /></events>" +
             "<hiddencontrols><data id=\"h1\" datafieldname=\"Name\" relationship=\"rel\" /><data id=\"h2\" datafieldname=\"NAME\" /></hiddencontrols>");
-        var plan = FormXmlEditor.PlanBindingRepair(raw, ["name"]);
+        var plan = FormXmlEditor.PlanBindingRepair(raw, ["name"], 1033);
         Assert.Equal("u2", Assert.Single(plan.Repaired).ControlId);
         Assert.Equal(new (string, string?)[]
         {
@@ -99,7 +99,7 @@ public sealed class FormBindingRepairEdgeTests
     public void ColumnsDifferingOnlyByCase_ExactBindingIsKept_AndOtherSpellingIsAmbiguous()
     {
         var raw = Form("\n", Row("<control id=\"c1\" datafieldname=\"name\" />") + Row("<control id=\"c2\" datafieldname=\"Name\" />"));
-        var plan = FormXmlEditor.PlanBindingRepair(raw, ["NAME", "name"]);
+        var plan = FormXmlEditor.PlanBindingRepair(raw, ["NAME", "name"], 1033);
         Assert.Empty(plan.Repaired);
         var ambiguous = Assert.Single(plan.Unchanged);
         Assert.Equal<(string, string?, string?)>((BindingRepairReasons.AmbiguousColumn, "c2", null), (ambiguous.Reason, ambiguous.ControlId, ambiguous.CanonicalName));
@@ -111,12 +111,12 @@ public sealed class FormBindingRepairEdgeTests
     public void DoctypeAndEmptyXml_AreRefused()
     {
         var doctype = "<!DOCTYPE form [<!ENTITY c \"<control id='c1' datafieldname='Name' />\">]>" + Form("\n", "<row><cell>&c;</cell></row>");
-        var doctypeError = Assert.Throws<PpdsException>(() => FormXmlEditor.PlanBindingRepair(doctype, ["name"]));
+        var doctypeError = Assert.Throws<PpdsException>(() => FormXmlEditor.PlanBindingRepair(doctype, ["name"], 1033));
         Assert.Equal(FormErrorCodes.InvalidFormXml, doctypeError.ErrorCode);
         Assert.Contains("a DOCTYPE is not supported", doctypeError.Message); // pins DtdProcessing.Prohibit
-        var truncated = Assert.Throws<PpdsException>(() => FormXmlEditor.PlanBindingRepair("<form><tabs>", ["name"]));
+        var truncated = Assert.Throws<PpdsException>(() => FormXmlEditor.PlanBindingRepair("<form><tabs>", ["name"], 1033));
         Assert.DoesNotContain("DOCTYPE", truncated.Message);
-        Assert.Equal(FormErrorCodes.InvalidFormXml, Assert.Throws<PpdsException>(() => FormXmlEditor.PlanBindingRepair("", ["name"])).ErrorCode);
+        Assert.Equal(FormErrorCodes.InvalidFormXml, Assert.Throws<PpdsException>(() => FormXmlEditor.PlanBindingRepair("", ["name"], 1033)).ErrorCode);
     }
 
     [Fact]

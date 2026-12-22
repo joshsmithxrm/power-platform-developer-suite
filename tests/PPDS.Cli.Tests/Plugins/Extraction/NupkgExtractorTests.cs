@@ -1,5 +1,7 @@
 using System.CommandLine;
 using System.IO.Compression;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -1504,6 +1506,135 @@ public class NupkgExtractorTests : IDisposable
         Assert.Contains("Contoso.UnresolvedCandidate.dll", exception.Message);
         Assert.Contains("--reference-dir", exception.Message);
     }
+
+    [Fact]
+    public void Extract_PackageWithEarlyBoundAssembly_NeedsNoReferenceDir()
+    {
+        var nupkgPath = CreateEarlyBoundPackage("early-bound.nupkg", "Account");
+
+        var config = NupkgExtractor.Extract(nupkgPath);
+
+        Assert.Equal("Contoso.Plugins", config.Name);
+        Assert.Equal("Contoso.AccountPlugin", Assert.Single(config.AllTypeNames));
+    }
+
+    [Fact]
+    public void InspectConfiguredAssemblyIdentity_RebuiltPackageWithEarlyBoundAssembly_IsAccepted()
+    {
+        var config = NupkgExtractor.Extract(CreateEarlyBoundPackage("original.nupkg", "Account"));
+        var rebuiltPath = CreateEarlyBoundPackage("rebuilt.nupkg", "Contact");
+        var rebuiltBytes = File.ReadAllBytes(rebuiltPath);
+        Assert.NotEqual(
+            config.PackageContentSha256,
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(rebuiltBytes)).ToLowerInvariant());
+
+        var assemblyName = NupkgExtractor.InspectConfiguredAssemblyIdentity(rebuiltBytes, rebuiltPath, config);
+
+        Assert.Equal("Contoso.Plugins", assemblyName);
+    }
+
+    [Fact]
+    public void Extract_UnresolvedSdkInterface_IsNotTreatedAsKnown()
+    {
+        // An SDK interface can extend IPlugin (IProxyPlugin does), so only SDK base classes are known.
+        var nupkgPath = PluginPackageTestFixture.Create(
+            _scratch,
+            "sdk-interface.nupkg",
+            "ppds_SdkInterface",
+            RuntimePlugin("Contoso.Plugins", "KnownPlugin"),
+            new TestPackageAssembly(
+                "Contoso.Helpers",
+                "Contoso.Helpers.dll",
+                """
+                public sealed class Tracer : Microsoft.Xrm.Sdk.ITracingService
+                {
+                    public void Trace(string format, params object[] args) { }
+                }
+                """,
+                ReferencesSdk: true));
+
+        var exception = Assert.Throws<PpdsException>(() => NupkgExtractor.Extract(nupkgPath));
+
+        Assert.Equal(ErrorCodes.Operation.Dependency, exception.ErrorCode);
+        Assert.Contains("Contoso.Helpers.dll", exception.Message);
+        Assert.Contains("Microsoft.Xrm.Sdk.ITracingService", exception.Message);
+    }
+
+    [Fact]
+    public void OfficialSdk_HasNoClassThatImplementsIPlugin()
+    {
+        // Extract and deploy rely on this to skip the lookup of an SDK base class. The compiler lists
+        // every inherited interface on each type, so the direct lists are enough.
+        var sdkPath = Path.Combine(AppContext.BaseDirectory, "TestAssets", "Microsoft.Xrm.Sdk.net462.dll");
+        using var stream = File.OpenRead(sdkPath);
+        using var peReader = new PEReader(stream);
+        var reader = peReader.GetMetadataReader();
+        var types = reader.TypeDefinitions.Select(reader.GetTypeDefinition).ToList();
+
+        var implementers = types
+            .Where(type => type.GetInterfaceImplementations()
+                .Select(handle => reader.GetInterfaceImplementation(handle).Interface)
+                .Where(handle => handle.Kind == HandleKind.TypeDefinition)
+                .Select(handle => reader.GetTypeDefinition((TypeDefinitionHandle)handle))
+                .Any(item => reader.StringComparer.Equals(item.Name, "IPlugin")
+                    && reader.StringComparer.Equals(item.Namespace, "Microsoft.Xrm.Sdk")))
+            .ToList();
+
+        Assert.Contains(implementers, type => reader.StringComparer.Equals(type.Name, "IProxyPlugin"));
+        Assert.All(implementers, type => Assert.True(
+            type.Attributes.HasFlag(System.Reflection.TypeAttributes.Interface),
+            reader.GetString(type.Name)));
+    }
+
+    /// <summary>
+    /// A plug-in assembly plus an assembly shaped like the model builder's output, without the SDK.
+    /// </summary>
+    private string CreateEarlyBoundPackage(string fileName, string entityName) =>
+        PluginPackageTestFixture.Create(
+            _scratch,
+            fileName,
+            "ppds_EarlyBound",
+            new TestPackageAssembly(
+                "Contoso.Entities",
+                "Contoso.Entities.dll",
+                $$"""
+                using System.ComponentModel;
+                using Microsoft.Xrm.Sdk;
+                using Microsoft.Xrm.Sdk.Client;
+                namespace Contoso.Entities
+                {
+                    public partial class {{entityName}} : Entity, INotifyPropertyChanging, INotifyPropertyChanged
+                    {
+                        public event PropertyChangedEventHandler PropertyChanged;
+                        public event PropertyChangingEventHandler PropertyChanging;
+                    }
+                    public partial class ServiceContext : OrganizationServiceContext
+                    {
+                        public ServiceContext(IOrganizationService service) : base(service) { }
+                    }
+                    public partial class DoWorkRequest : OrganizationRequest { }
+                    public partial class DoWorkResponse : OrganizationResponse { }
+                    public enum {{entityName}}State { Active, Inactive }
+                    // Common libraries such as Newtonsoft.Json derive from types in System.Core.
+                    public class Token : System.Dynamic.DynamicObject { }
+                }
+                """,
+                ReferencesSdk: true),
+            new TestPackageAssembly(
+                "Contoso.Plugins",
+                "Contoso.Plugins.dll",
+                """
+                using System;
+                using Microsoft.Xrm.Sdk;
+                namespace Contoso
+                {
+                    public sealed class AccountPlugin : IPlugin
+                    {
+                        public void Execute(IServiceProvider serviceProvider) { }
+                    }
+                }
+                """,
+                ReferencesSdk: true));
 
     [Theory]
     [Trait("AC", "AC-60")]

@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk.Messages;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -348,6 +349,8 @@ public class ViewServiceTests
 
         var client = new Mock<IPooledClient>();
         client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.ColumnSet.Columns.Contains("versionnumber")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
 
         // The initial read-modify-write fetch and the read-back both use RetrieveUnpublishedMultiple;
         // the initial fetch requests ismanaged, the read-back requests the mutated field only.
@@ -356,16 +359,16 @@ public class ViewServiceTests
             {
                 var query = (QueryExpression)((RetrieveUnpublishedMultipleRequest)req).Query;
                 var entity = query.ColumnSet.Columns.Contains("ismanaged")
-                    ? new Entity("savedquery") { ["savedqueryid"] = viewId, ["layoutxml"] = layoutXml, ["ismanaged"] = false, ["returnedtypecode"] = "account" }
-                    : new Entity("savedquery") { ["savedqueryid"] = viewId, ["layoutxml"] = reorderedLayout };
+                    ? new Entity("savedquery") { RowVersion = "418", ["savedqueryid"] = viewId, ["layoutxml"] = layoutXml, ["ismanaged"] = false, ["returnedtypecode"] = "account" }
+                    : new Entity("savedquery") { RowVersion = "418", ["savedqueryid"] = viewId, ["layoutxml"] = reorderedLayout };
                 var result = new RetrieveUnpublishedMultipleResponse();
                 result.Results["EntityCollection"] = new EntityCollection([entity]);
                 return result;
             });
 
         Entity? capturedUpdate = null;
-        client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((e, _) => capturedUpdate = e);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => capturedUpdate = ((UpdateRequest)request).Target);
 
         var pool = new Mock<IDataverseConnectionPool>();
         pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()))
@@ -379,10 +382,10 @@ public class ViewServiceTests
 
         await service.ReorderColumnsAsync("account", "My View", ["c", "a", "b"]);
 
-        // Verify RetrieveUnpublishedMultiple was used (not plain RetrieveMultiple). The write path
-        // reads unpublished twice now — the initial fetch and the honest-write read-back (#1194).
-        client.Verify(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedMultipleRequest>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
-        client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()), Times.Never);
+        // Resolve the name, read the draft by ID and verify it after the write.
+        client.Verify(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedMultipleRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+        client.Verify(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.ColumnSet.Columns.Single() == "versionnumber"
+            && Equals(q.Criteria.Conditions.Single().Values.Single(), viewId)), It.IsAny<CancellationToken>()), Times.Once);
 
         // Verify the layoutxml was updated with the requested order.
         capturedUpdate.Should().NotBeNull();
@@ -400,7 +403,7 @@ public class ViewServiceTests
         client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
         client.Setup(c => c.RetrieveMultipleAsync(
                 It.Is<QueryExpression>(q => q.EntityName == "savedquery"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityCollection([new Entity("savedquery") { ["savedqueryid"] = Guid.NewGuid(), ["name"] = "My View" }]));
+            .ReturnsAsync(new EntityCollection([new Entity("savedquery") { RowVersion = "418", ["savedqueryid"] = Guid.NewGuid(), ["name"] = "My View" }]));
 
         var pool = new Mock<IDataverseConnectionPool>();
         pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
@@ -425,7 +428,7 @@ public class ViewServiceTests
             .ReturnsAsync((OrganizationRequest _, CancellationToken __) =>
             {
                 var r = new RetrieveUnpublishedMultipleResponse();
-                r.Results["EntityCollection"] = new EntityCollection([new Entity("savedquery") { ["savedqueryid"] = Guid.NewGuid(), ["name"] = "My View" }]);
+                r.Results["EntityCollection"] = new EntityCollection([new Entity("savedquery") { RowVersion = "418", ["savedqueryid"] = Guid.NewGuid(), ["name"] = "My View" }]);
                 return r;
             });
 
@@ -488,6 +491,7 @@ public class ViewServiceTests
             {
                 new("savedquery")
                 {
+                    RowVersion = "418",
                     ["savedqueryid"] = ViewId,
                     ["fetchxml"] = OriginalFetch,
                     ["layoutxml"] = OriginalLayout,
@@ -518,6 +522,7 @@ public class ViewServiceTests
                                 {
                                     new("savedquery")
                                     {
+                                        RowVersion = "418",
                                         ["savedqueryid"] = ViewId,
                                         ["fetchxml"] = OriginalFetch,
                                         ["layoutxml"] = OriginalLayout,
@@ -538,18 +543,19 @@ public class ViewServiceTests
                     {
                         { "EntityCollection", new EntityCollection(new List<Entity>
                             {
-                                new("savedquery") { ["fetchxml"] = fetchAfterWrite ?? written?.GetAttributeValue<string>("fetchxml") ?? OriginalFetch, ["layoutxml"] = written?.GetAttributeValue<string>("layoutxml") ?? OriginalLayout }
+                                new("savedquery") { RowVersion = "418", ["fetchxml"] = fetchAfterWrite ?? written?.GetAttributeValue<string>("fetchxml") ?? OriginalFetch, ["layoutxml"] = written?.GetAttributeValue<string>("layoutxml") ?? OriginalLayout }
                             }) }
                     }
                 };
             });
 
         if (updateThrows != null)
-            client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ThrowsAsync(updateThrows);
+            client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(updateThrows);
         else
-            client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-                .Callback<Entity, CancellationToken>((e, _) => { written = e; onUpdate?.Invoke(e); })
-                .Returns(Task.CompletedTask);
+            client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<OrganizationRequest, CancellationToken>((request, _) => {
+                    var e = ((UpdateRequest)request).Target; written = e; onUpdate?.Invoke(e); })
+                .ReturnsAsync(new UpdateResponse());
 
         return new ViewService(pool.Object, metadata.Object, new InactiveFakeShakedownGuard(), new NullLogger<ViewService>(), ViewConfirmationCoverageTests.DevelopmentConfirmation());
     }

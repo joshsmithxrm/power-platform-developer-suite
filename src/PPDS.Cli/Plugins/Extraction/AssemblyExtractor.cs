@@ -648,7 +648,10 @@ public sealed class AssemblyExtractor : IDisposable
                     }
                 }
 
-                if (!definition.BaseType.IsNil)
+                // No class in the official SDK implements IPlugin, so an early-bound class that
+                // derives from Entity needs no lookup. The SDK is normally not in the package.
+                if (!definition.BaseType.IsNil
+                    && !IsDataverseSdkTypeReference(type.Assembly.Reader, definition.BaseType))
                 {
                     try
                     {
@@ -799,7 +802,20 @@ public sealed class AssemblyExtractor : IDisposable
     {
         var reference = reader.GetAssemblyReference(handle);
         return reader.StringComparer.Equals(reference.Name, "mscorlib")
-            && reference.Version == NetFrameworkCoreAssemblyVersion
+            && IsNetFrameworkAssemblyReference(reader, handle);
+    }
+
+    /// <summary>
+    /// Returns whether a reference is to a library signed with the .NET Framework's own key
+    /// (<c>mscorlib</c>, <c>System</c>, <c>System.Core</c> and the like). None of them can depend on
+    /// <c>IPlugin</c>. The key is the test, not the name: a custom <c>System.*</c> library does not qualify.
+    /// </summary>
+    internal static bool IsNetFrameworkAssemblyReference(
+        MetadataReader reader,
+        AssemblyReferenceHandle handle)
+    {
+        var reference = reader.GetAssemblyReference(handle);
+        return reference.Version == NetFrameworkCoreAssemblyVersion
             && string.IsNullOrEmpty(reader.GetString(reference.Culture))
             && (reference.Flags & AssemblyFlags.PublicKey) == 0
             && reader.GetBlobBytes(reference.PublicKeyOrToken)
@@ -822,11 +838,22 @@ public sealed class AssemblyExtractor : IDisposable
         MetadataReader reader,
         EntityHandle handle)
     {
-        if (handle.Kind != HandleKind.TypeReference
-            || GetTypeReferenceFullName(reader, (TypeReferenceHandle)handle) != DataversePluginInterfaceName)
-        {
+        return IsDataverseSdkTypeReference(reader, handle)
+            && GetTypeReferenceFullName(reader, (TypeReferenceHandle)handle) == DataversePluginInterfaceName;
+    }
+
+    /// <summary>
+    /// Returns whether a handle refers directly to a type in the official strong-named
+    /// <c>Microsoft.Xrm.Sdk</c> assembly. Used on a base type, this proves that the base is not a
+    /// plug-in: no class in the SDK implements <c>IPlugin</c>. It proves nothing for an interface,
+    /// because an SDK interface can extend <c>IPlugin</c>.
+    /// </summary>
+    internal static bool IsDataverseSdkTypeReference(
+        MetadataReader reader,
+        EntityHandle handle)
+    {
+        if (handle.Kind != HandleKind.TypeReference)
             return false;
-        }
 
         var reference = reader.GetTypeReference((TypeReferenceHandle)handle);
         if (reference.ResolutionScope.Kind != HandleKind.AssemblyReference)
@@ -1270,7 +1297,8 @@ public sealed class AssemblyExtractor : IDisposable
             return new UnresolvedMetadataTypeException(
                 $"Could not determine whether exported type '{exportedTypeName}' implements " +
                 $"Microsoft.Xrm.Sdk.IPlugin because referenced type '{referencedType}' could not be resolved. " +
-                "Place the dependency beside the plugin assembly or pass its directory with --reference-dir.");
+                "Pass the folder that holds the dependency with --reference-dir, usually the project's build output " +
+                "folder, for example --reference-dir bin/Release/net462.");
         }
 
         private bool TryResolveTypeReference(
