@@ -1,6 +1,9 @@
 using System.CommandLine;
+using System.Text.Json;
+using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Security;
 
 namespace PPDS.Cli.Commands.Data;
 
@@ -27,6 +30,60 @@ internal static class DataWriteOutcome
         : unconfirmed > 0 ? ExitCodes.Incomplete
         : success ? ExitCodes.Success
         : ExitCodes.PartialSuccess;
+
+    /// <summary>
+    /// Reports a run that something other than a record stopped, such as a lost sign-in: what was written until then, in
+    /// the names of the command's own result, and the error (#2395).
+    /// </summary>
+    /// <returns>12 when Dataverse did not answer for a write, otherwise 2.</returns>
+    internal static int WriteBrokenOff(
+        DataverseConnectionException stop, BulkOperationResult done, string action, string written, bool json, bool debug, JsonSerializerOptions jsonOptions)
+    {
+        var error = ExceptionMapper.Map(stop, context: $"data {action}", debug: debug);
+        var unconfirmed = done.Errors.Count(e => e.IsUnconfirmed);
+        var failed = done.FailureCount - unconfirmed;
+        if (json)
+        {
+            var load = action == "load";
+            Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["success"] = false,
+                ["cancelled"] = done.WasCancelled,
+                [load ? "successCount" : written.ToLowerInvariant() + "Count"] = done.SuccessCount,
+                [load ? "failureCount" : "failedCount"] = failed,
+                ["unconfirmedCount"] = unconfirmed,
+                ["notAttemptedCount"] = done.NotAttemptedCount,
+                ["errors"] = done.Errors.Select(e => new
+                {
+                    RowNumber = load ? e.Index + 1 : (int?)null,
+                    e.RecordId,
+                    e.IsUnconfirmed,
+                    ErrorCode = !load ? e.ErrorCode.ToString() : e.IsUnconfirmed ? LoadErrorCodes.UnconfirmedWrite : LoadErrorCodes.DataverseError,
+                    e.Message,
+                    e.RefusedBatch
+                }),
+                ["error"] = error
+            }, jsonOptions));
+        }
+        else
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine($"Stopped before the end: {error.Message}");
+            Console.Error.WriteLine();
+            Console.Error.WriteLine($"  {written}: {done.SuccessCount:N0}");
+            Console.Error.WriteLine($"  Failed: {failed:N0}");
+            Console.Error.WriteLine($"  Not attempted: {done.NotAttemptedCount:N0}");
+            Console.Error.WriteLine($"  Unconfirmed: {unconfirmed:N0}{(unconfirmed > 0 ? " (verify the target before retrying)" : "")}");
+            foreach (var failure in done.Errors.Take(5))
+                Console.Error.WriteLine($"    {(action == "load" ? $"row {failure.Index + 1}" : failure.RecordId)}: {failure.Message}");
+            if (done.Errors.Count > 5)
+                Console.Error.WriteLine($"    5 of {done.Errors.Count:N0} errors shown. --output-format Json lists all of them.");
+            if (debug && !string.IsNullOrEmpty(error.Details))
+                Console.Error.WriteLine(error.Details);
+        }
+
+        return unconfirmed > 0 ? ExitCodes.Incomplete : ExitCodes.Failure;
+    }
 
     /// <summary>
     /// Says on stderr that Dataverse gave one error for a whole batch, so that a valid record is not taken for the cause,

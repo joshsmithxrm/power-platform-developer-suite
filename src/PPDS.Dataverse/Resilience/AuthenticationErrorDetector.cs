@@ -1,9 +1,13 @@
 using System;
+using System.IO;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.ServiceModel;
 using System.ServiceModel.Security;
+using System.Threading.Tasks;
+using Azure;
 using Azure.Identity;
 using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
@@ -95,7 +99,7 @@ public static class AuthenticationErrorDetector
         FaultException<OrganizationServiceFault> fault => SignInErrorCodes.Contains(fault.Detail.ErrorCode),
         _ => TokenFailure(exception) is { } token
             // The sign-in service did not answer or is busy: a failure of the connection, not of the sign-in.
-            ? (token as MsalException ?? token.InnerException as MsalException) is not { IsRetryable: true }
+            ? !IsSignInServiceOutage(token)
             : HasStatus(exception, HttpStatusCode.Unauthorized, "401", "unauthorized")
     };
 
@@ -106,6 +110,37 @@ public static class AuthenticationErrorDetector
     /// <param name="exception">The exception to check, which can contain the failure.</param>
     /// <returns>True if the token could not be obtained.</returns>
     public static bool IsTokenFailure(Exception exception) => TokenFailure(exception) != null;
+
+    /// <summary>
+    /// Whether the token is missing because the sign-in service could not be reached, did not answer in time or is busy. The
+    /// token libraries put that reason at different depths. The first answer of the service decides: once it refused the
+    /// sign-in, a network error further in does not count.
+    /// </summary>
+    private static bool IsSignInServiceOutage(Exception tokenFailure)
+    {
+        for (Exception? cause = tokenFailure; cause != null; cause = cause.InnerException)
+        {
+            switch (cause)
+            {
+                case MsalUiRequiredException:
+                    return false;
+                case MsalException { IsRetryable: true }:
+                    return true;
+                case MsalServiceException { StatusCode: > 0 } answer:
+                    return IsOutage(answer.StatusCode);
+                case RequestFailedException { Status: > 0 } answer:
+                    return IsOutage(answer.Status);
+                case HttpRequestException { StatusCode: { } status }:
+                    return IsOutage((int)status);
+                case HttpRequestException or SocketException or IOException or TimeoutException or TaskCanceledException:
+                    return true;
+            }
+        }
+
+        return false;
+
+        static bool IsOutage(int status) => status is 408 or 429 or >= 500;
+    }
 
     private static Exception? TokenFailure(Exception exception)
     {
@@ -146,6 +181,9 @@ public static class AuthenticationErrorDetector
     {
         if (exception is not DataverseAuthenticationException && TokenFailure(exception) is { } token)
         {
+            if (IsSignInServiceOutage(token))
+                return "The sign-in could not be renewed, because the sign-in service did not answer or is busy. Try again later.";
+
             // PPDS.Auth writes its messages for the user. Those of the token libraries hold trace IDs.
             return token is MsalException or AuthenticationFailedException
                 ? "The sign-in could not be renewed. Check that its secret, certificate or user is still valid, then sign in again."

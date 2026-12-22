@@ -635,6 +635,7 @@ namespace PPDS.Dataverse.BulkOperations
             var poolExhaustionAttempts = 0;
             var maxRetries = _options.Pool.MaxConnectionRetries;
             var mayHaveRun = false;
+            var pause = TimeSpan.Zero; // before the next attempt
 
             // Loop indefinitely for service protection errors - only CancellationToken stops us.
             // Other transient errors (auth, connection, TVP, deadlock) have finite retry limits.
@@ -644,10 +645,14 @@ namespace PPDS.Dataverse.BulkOperations
                 string connectionName = "unknown";
                 var dispatched = false;
 
-                if (run.Stopped && !mayHaveRun) return NotSent();
-
                 try
                 {
+                    // Waited for here, so that a cancellation while waiting is counted below like any other before a request.
+                    if (pause > TimeSpan.Zero) await Task.Delay(pause, cancellationToken);
+                    pause = TimeSpan.Zero;
+
+                    if (run.Stopped && !mayHaveRun) return NotSent();
+
                     client = await GetClientWithRetryAsync(clientOptions, cancellationToken);
                     connectionName = client.ConnectionName;
 
@@ -759,6 +764,9 @@ namespace PPDS.Dataverse.BulkOperations
 
                     if (final || authAttempts >= maxRetries)
                     {
+                        // An earlier attempt of this batch reached Dataverse, so it cannot be counted as not sent.
+                        if (mayHaveRun) return AllUnconfirmed(batch);
+
                         throw new DataverseConnectionException(
                             failedConnection,
                             ex is DataverseAuthenticationException
@@ -790,11 +798,18 @@ namespace PPDS.Dataverse.BulkOperations
 
                     if (connectionAttempts >= maxRetries)
                     {
+                        if (mayHaveRun) return AllUnconfirmed(batch);
+
                         throw new DataverseConnectionException(
                             failedConnection,
-                            $"Connection failure after {connectionAttempts} attempts",
+                            $"Connection failure after {connectionAttempts} attempts" +
+                                (AuthenticationErrorDetector.IsTokenFailure(ex) ? $". {AuthenticationErrorDetector.GetUserMessage(ex)}" : ""),
                             ex);
                     }
+
+                    // A busy sign-in service needs a moment. Another connection asks the same one.
+                    if (AuthenticationErrorDetector.IsTokenFailure(ex))
+                        pause = TimeSpan.FromMilliseconds(500 * Math.Pow(2, connectionAttempts - 1));
 
                     // Continue to next iteration to retry with new connection
                 }
@@ -1770,6 +1785,13 @@ namespace PPDS.Dataverse.BulkOperations
         private static IProgress<BulkOperationResult>? GetPartialResultProgress(IProgress<ProgressSnapshot>? progress)
             => progress is IProgress<object> ? null : progress as IProgress<BulkOperationResult>;
 
+        // A batch stops the run with this exception only when none of its records reached Dataverse or it was turned away.
+        private static void SetPartialResult(Exception stop, BulkOperationResult completed, int recordsLeft)
+        {
+            if (stop is DataverseConnectionException connection)
+                connection.PartialResult = completed with { NotAttemptedCount = completed.NotAttemptedCount + recordsLeft };
+        }
+
         private void ReportCompletedBatches(
             IProgress<ProgressSnapshot>? progress, Func<BulkOperationResult> aggregate)
         {
@@ -1817,6 +1839,7 @@ namespace PPDS.Dataverse.BulkOperations
             var failureCount = 0;
             var notAttemptedCount = 0;
             var wasCancelled = 0; // 0 = false, 1 = true (for thread-safe flag)
+            var accountedFor = 0; // records of the batches that returned a result
             var createdCount = 0;
             var updatedCount = 0;
             var hasUpsertCounts = 0; // 0 = false, 1 = true (for thread-safe flag)
@@ -1854,6 +1877,7 @@ namespace PPDS.Dataverse.BulkOperations
                     run.Record(batchResult);
 
                     // Aggregate results (thread-safe)
+                    Interlocked.Add(ref accountedFor, batch.Count);
                     Interlocked.Add(ref successCount, batchResult.SuccessCount);
                     Interlocked.Add(ref failureCount, batchResult.FailureCount);
                     Interlocked.Add(ref notAttemptedCount, batchResult.NotAttemptedCount);
@@ -1891,9 +1915,10 @@ namespace PPDS.Dataverse.BulkOperations
             {
                 await execution.ConfigureAwait(false);
             }
-            catch
+            catch (Exception ex)
             {
                 // ForEachAsync has joined all workers. Only completed results contribute evidence.
+                SetPartialResult(ex, Aggregate(), batches.Sum(batch => batch.Count) - accountedFor);
                 ReportCompletedBatches(progress, Aggregate);
                 throw;
             }
@@ -1946,9 +1971,10 @@ namespace PPDS.Dataverse.BulkOperations
                     batchResult = await executeBatch(batch, cancellationToken).ConfigureAwait(false);
                     run.Record(batchResult);
                 }
-                catch
+                catch (Exception ex)
                 {
                     // A later acquisition can fail before any of its records were dispatched.
+                    SetPartialResult(ex, Aggregate(), batches.Sum(b => b.Count) - inputOffset);
                     ReportCompletedBatches(progress, Aggregate);
                     throw;
                 }

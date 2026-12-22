@@ -276,19 +276,55 @@ public sealed class StopOnErrorTests
         result.Errors.Should().ContainSingle().Which.Message.Should().Contain("The sign-in could not be renewed");
     }
 
-    [Fact]
-    public async Task SignInServiceThatDoesNotAnswer_StopsTheImport_AndCountsWhatWasNotSent()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SignInServiceThatDoesNotAnswer_StopsTheImport_AndCountsWhatWasNotSent(bool rowByRow)
     {
         var writes = 0;
-        _fake.BeforeAnswer = (request, _) => request is UpsertMultipleRequest && ++writes > 2
-            ? throw new MsalServiceException("service_not_available", "Down", 503) { IsRetryable = true }
-            : Task.CompletedTask;
+        _fake.OtherRequests = _ => new UpsertResponse { Results = { ["RecordCreated"] = true } };
+        _fake.BeforeAnswer = (request, _) =>
+        {
+            if (rowByRow && request is UpsertMultipleRequest) throw Fault("UpsertMultiple is not enabled on the entity queue");
+            return request is UpsertRequest or UpsertMultipleRequest && ++writes > 2
+                ? throw new MsalServiceException("service_not_available", "Down", 503) { IsRetryable = true }
+                : Task.CompletedTask;
+        };
 
         var result = await ImportAsync(true, [["queue"]], Rows("queue", Enumerable.Range(0, 450).Select(i => $"q{i}").ToArray()));
 
-        (result.RecordsImported, result.RecordsUnconfirmed, result.RecordsNotAttempted).Should().Be((101, 0, 349));
+        var written = rowByRow ? 2 : 101;
+        writes.Should().Be(5, "the request that was not sent is tried three times");
+        (result.RecordsImported, result.RecordsUnconfirmed, result.RecordsNotAttempted).Should().Be((written, 0, 450 - written));
         Table(result, "queue").FailureCount.Should().Be(0);
-        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("Connection failure");
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("the sign-in service did not answer or is busy");
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task LookupsNotSentBecauseTheSignInWasLost_AreNotAttempted(bool rowByRow, bool serviceDown)
+    {
+        // Every account waits for the first one. The rows are written, and the sign-in is lost before the first lookup.
+        _fake.BeforeAnswer = (request, _) => request switch
+        {
+            UpdateMultipleRequest when rowByRow => throw Fault("UpdateMultiple is not enabled on the entity account"),
+            UpdateMultipleRequest or UpdateRequest => throw (serviceDown
+                ? new MsalServiceException("service_not_available", "Down", 503) { IsRetryable = true }
+                : new MsalUiRequiredException("invalid_grant", "The refresh token has expired.")),
+            _ => Task.CompletedTask
+        };
+        var accounts = Rows("account", Enumerable.Range(0, 150).Select(i => $"a{i}").ToArray());
+        foreach (var account in accounts.Skip(1))
+            account["parentaccountid"] = new EntityReference("account", accounts[^1].Id);
+
+        var result = await ImportAsync(true, [["account"]], accounts);
+
+        result.Success.Should().BeFalse();
+        var warning = result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped).Which.Message;
+        warning.Should().Contain("Not attempted: 149 deferred lookup update(s)").And.NotContain("not confirmed");
     }
 
     // Two accounts, the second waiting for the first, then a queue, then a contact, through a real reporter.

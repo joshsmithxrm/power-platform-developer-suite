@@ -193,6 +193,13 @@ internal sealed class FakeBulkDataverse
                 lastRequest = request;
                 return AsPooledClientAsync(request);
             });
+        client
+            .Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()))
+            .Returns((OrganizationRequest request) =>
+            {
+                lastRequest = request;
+                return AsPooledClientAsync(request);
+            });
         if (RetrieveMultiple != null)
         {
             client

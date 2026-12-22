@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.ServiceModel;
 using System.ServiceModel.Security;
+using Azure;
 using Azure.Identity;
 using FluentAssertions;
 using Microsoft.Identity.Client;
@@ -94,11 +96,36 @@ public class AuthenticationErrorDetectorTests
     public void SignInServiceThatDoesNotAnswer_IsNotASignInFailure()
     {
         var down = new MsalServiceException("service_not_available", "Service is unavailable", 503, new HttpRequestException("Failed")) { IsRetryable = true };
-        foreach (var failure in new Exception[] { down, new AuthenticationFailedException("Failed", down) })
+        var noRoute = new RequestFailedException("No such host is known.", new HttpRequestException("No such host is known.", new SocketException(11001)));
+        foreach (var failure in new Exception[]
+                 {
+                     down, new AuthenticationFailedException("Failed", down),
+                     // The network error at the depths where Azure.Identity and the PPDS.Auth providers around it leave it.
+                     new AuthenticationFailedException("Failed", noRoute),
+                     new AuthenticationFailedException("Failed", new AggregateException(noRoute)),
+                     new AuthenticationFailedException("Failed", new RequestFailedException(503, "Down")),
+                     new AuthenticationFailedException("Failed", new AuthenticationFailedException("Failed", down)),
+                     new AuthenticationFailedException("Failed", new TaskCanceledException("Timed out")),
+                     new MsalServiceException("request_timeout", "Timed out", 408)
+                 })
         {
+            AuthenticationErrorDetector.GetUserMessage(failure).Should().Contain("did not answer or is busy").And.NotContain("secret");
             AuthenticationErrorDetector.IsTokenFailure(failure).Should().BeTrue();
             AuthenticationErrorDetector.IsAuthenticationFailure(failure).Should().BeFalse();
             AuthenticationErrorDetector.RequiresReauthentication(failure).Should().BeFalse();
+        }
+    }
+
+    [Fact]
+    public void RefusalOfTheSignInService_IsASignInFailure_WhateverIsInsideIt()
+    {
+        foreach (var failure in new Exception[]
+                 {
+                     new AuthenticationFailedException("Failed", new RequestFailedException(400, "invalid_client", new IOException("Failed"))),
+                     new AuthenticationFailedException("Failed", new MsalServiceException("invalid_client", "Expired", 401, new HttpRequestException("Failed")))
+                 })
+        {
+            AuthenticationErrorDetector.IsAuthenticationFailure(failure).Should().BeTrue();
         }
     }
 

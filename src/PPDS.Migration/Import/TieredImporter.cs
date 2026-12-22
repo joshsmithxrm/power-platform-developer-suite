@@ -12,7 +12,6 @@ using Microsoft.Xrm.Sdk.Messages;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Pooling;
-using PPDS.Dataverse.Resilience;
 using PPDS.Dataverse.Security;
 using PPDS.Internal;
 using PPDS.Migration.Analysis;
@@ -951,7 +950,7 @@ namespace PPDS.Migration.Import
                             }
                             // Without a sign-in, the rows left were not sent or were turned away. The others are counted.
                             else if (((ex as DataverseConnectionException)?.InnerException ?? ex) is var cause &&
-                                     (AuthenticationErrorDetector.IsAuthenticationFailure(cause) || AuthenticationErrorDetector.IsTokenFailure(cause)))
+                                     SingleWrite.IsStop(cause))
                             {
                                 result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
                             }
@@ -1972,7 +1971,8 @@ namespace PPDS.Migration.Import
                         cancellationToken.ThrowIfCancellationRequested();
                         dispatched = true;
                         result.RecordCount++;
-                        var response = await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+                        var response = await SingleWrite.SendAsync(
+                            client, () => client.ExecuteAsync(request, cancellationToken), cancellationToken).ConfigureAwait(false);
                         Guid newId;
                         if (effectiveMode == ImportMode.Upsert)
                         {
@@ -2009,7 +2009,7 @@ namespace PPDS.Migration.Import
                         throw;
                     }
                     // Every later record would fail the same way. A bulk write stops here too.
-                    catch (Exception ex) when (AuthenticationErrorDetector.IsAuthenticationFailure(ex) && !WriteTransport.IsUnconfirmed(ex))
+                    catch (Exception ex) when (SingleWrite.IsStop(ex) && !WriteTransport.IsUnconfirmed(ex))
                     {
                         if (dispatched) result.RecordCount--;
                         result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
