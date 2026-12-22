@@ -6,7 +6,9 @@ using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
@@ -21,10 +23,12 @@ namespace PPDS.Cli.Tests.Commands.Data;
 public class TruncateCommandOutputTests
 {
     private readonly Mock<IDataTruncateService> _service = new();
+    private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
 
     private Task<ServiceProvider> Provider(string? profile, string? environment, GlobalOptionValues options, CancellationToken ct)
         => Task.FromResult(new ServiceCollection()
             .AddSingleton(_service.Object)
+            .AddSingleton(_shakedown)
             .AddSingleton(new ResolvedConnectionInfo { EnvironmentUrl = "https://test.invalid", Profile = new AuthProfile() })
             .BuildServiceProvider());
 
@@ -61,6 +65,18 @@ public class TruncateCommandOutputTests
             Console.SetOut(previousOut);
             Console.SetError(previousError);
         }
+    }
+
+    [Fact]
+    public async Task DuringAShakedown_NothingIsDeleted()
+    {
+        _shakedown = new ActiveFakeShakedownGuard();
+        _service.Setup(s => s.CountRecordsAsync("account", It.IsAny<CancellationToken>())).ReturnsAsync(3);
+
+        var exit = await TruncateCommand.Create(Provider).Parse(["--entity", "account", "--force"]).InvokeAsync();
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        _service.Verify(s => s.TruncateAsync(It.IsAny<string>(), It.IsAny<DataTruncateOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

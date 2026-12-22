@@ -498,10 +498,6 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         var existingAttr = await ReadColumnForUpdateAsync(retrieveRequest, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         var currentLevel = existingAttr.RequiredLevel?.Value;
-        if (existingAttr is FileAttributeMetadata && currentLevel != AttributeRequiredLevel.None && requestedLevel != AttributeRequiredLevel.None)
-            throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
-                $"Dataverse resets the required level of a file column to None on update. The current level is {currentLevel?.ToString() ?? "unknown"}. " +
-                "Nothing was changed. Give the required level None to accept this reset.", "RequiredLevel");
 
         // Keep the existing typed and exact-base primary-ID contracts separate from
         // the finite, identity-checked State/Status/GUID label-only transition.
@@ -526,8 +522,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         // Send only the fields the caller explicitly asked to change.
         var updateAttr = primaryIdLabels ? new AttributeMetadata() : CreateUpdateAttribute(existingAttr);
-        // Some SDK constructors set a required level of their own (FileAttributeMetadata sets None); only a level the
-        // caller gave is sent (#1919).
+        // Some SDK constructors set a required level of their own (FileAttributeMetadata sets None). The organization
+        // service ignores or resets the level (#2272), so it is never sent this way (#1919).
         updateAttr.RequiredLevel = null;
         updateAttr.LogicalName = existingAttr.LogicalName;
         updateAttr.SchemaName = existingAttr.SchemaName;
@@ -536,8 +532,6 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             updateAttr.DisplayName = new Label(request.DisplayName, lcid);
         if (request.Description != null)
             updateAttr.Description = new Label(request.Description, lcid);
-        if (requestedLevel.HasValue)
-            updateAttr.RequiredLevel = new AttributeRequiredLevelManagedProperty(requestedLevel.Value);
         if (request.IsAuditEnabled.HasValue)
             updateAttr.IsAuditEnabled = new BooleanManagedProperty(request.IsAuditEnabled.Value);
         if (request.IsSecured.HasValue)
@@ -547,21 +541,29 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         ApplyTypeSpecificUpdates(updateAttr, request);
 
-        var sdkRequest = new UpdateAttributeRequest
+        // Only the Web API changes a required level, and only it keeps the level of a file column.
+        AttributeRequiredLevel? expectedLevel = null;
+        if (existingAttr is FileAttributeMetadata || (requestedLevel.HasValue && requestedLevel != currentLevel))
         {
-            EntityName = request.EntityLogicalName,
-            Attribute = updateAttr,
-            MergeLabels = true, // The request carries only base-language labels. Preserve other translations.
-            SolutionUniqueName = request.SolutionUniqueName
-        };
+            expectedLevel = requestedLevel ?? currentLevel;
+            await PutColumnDefinitionAsync(request, existingAttr, updateAttr, requestedLevel, lcid, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            var sdkRequest = new UpdateAttributeRequest
+            {
+                EntityName = request.EntityLogicalName,
+                Attribute = updateAttr,
+                MergeLabels = true, // The request carries only base-language labels. Preserve other translations.
+                SolutionUniqueName = request.SolutionUniqueName
+            };
 
-        await using (var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false))
-        {
+            await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
             await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
         }
 
         _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
-        var labelsConfirmed = await ConfirmColumnUpdateAsync(request, lcid, ct, requestedLevel != currentLevel ? requestedLevel : null).ConfigureAwait(false);
+        var labelsConfirmed = await ConfirmColumnUpdateAsync(request, lcid, ct, expectedLevel).ConfigureAwait(false);
 
         if (request.Publish)
             await PublishCommittedWriteAsync(request.EntityLogicalName, ColumnUpdatedText(request), labelsConfirmed, ct).ConfigureAwait(false);

@@ -1349,6 +1349,7 @@ public class DeployCommandTests : IDisposable
                 It.IsAny<Guid>(),
                 It.IsAny<PluginImageConfig>(),
                 It.IsAny<string>(),
+                It.IsAny<bool>(),
                 It.IsAny<CancellationToken>()), Times.Never);
         }
         finally

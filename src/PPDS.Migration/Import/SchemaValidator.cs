@@ -73,8 +73,10 @@ namespace PPDS.Migration.Import
                         {
                             attrValidity[attr.LogicalName] = new FieldValidity(
                                 attr.IsValidForCreate ?? false,
-                                attr.IsValidForUpdate ?? false
-                            );
+                                attr.IsValidForUpdate ?? false)
+                            {
+                                IsSystemRequired = attr.RequiredLevel?.Value == AttributeRequiredLevel.SystemRequired
+                            };
                         }
                     }
 

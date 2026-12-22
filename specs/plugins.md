@@ -766,8 +766,7 @@ match, text-mode deploy prints, on stderr, each assembly's missing, orphaned and
 entries (property names only, never expected or stored values) and every
 unsupported/unverifiable item, then points to `ppds plugins diff`; JSON is unchanged.
 
-When several stored rows match the write's name condition, the image upsert (deploy,
-`plugins register image` and the RPC handler) updates the exact-case row, otherwise the
+When several stored rows match the write's name condition, deploy's image upsert updates the exact-case row, otherwise the
 earliest created (then lowest ID), and writes the configured name to it. Extraction merge
 keeps inherited image settings across a case-only rename; an exact-case earlier entry wins
 over a differently cased sibling, and several case variants in the existing file without an
@@ -902,7 +901,7 @@ ppds plugins register assembly <path.dll> [--solution <name>]
 ppds plugins register package <path.nupkg> [--solution <name>]
 ppds plugins register type <assembly-name-or-id> --typename <type-name> [--solution <name>]
 ppds plugins register step <type-name-or-id> --message <message> --entity <entity> --stage <stage> [--event-handler-type pluginType|serviceEndpoint] [--mode] [--rank] [--filtering-attributes] [--name] [--secure-config]
-ppds plugins register image <step-name-or-id> <name> <image-type> [--attributes] [--entity-alias]
+ppds plugins register image <step-name-or-id> --name <name> --type pre|post|both [--attributes]
 ```
 
 ### ppds plugins get
@@ -937,8 +936,8 @@ Modifies existing plugin registrations.
 ```bash
 ppds plugins update assembly <name> <path.dll>
 ppds plugins update package <name> <path.nupkg>
-ppds plugins update step <step-id> [--mode] [--stage] [--rank] [--filtering] [--description]
-ppds plugins update image <image-id> [--attributes] [--name]
+ppds plugins update step <step-name-or-id> [--mode] [--stage] [--rank] [--filtering-attributes] [--description] [--can-be-bypassed] [--can-use-readonly] [--invocation-source] [--reset-fields <field>...]
+ppds plugins update image <image-name-or-id> [--attributes] [--name] [--type pre|post|both] [--reset-fields <field>...]
 ```
 
 ### ppds plugins unregister
@@ -1023,9 +1022,12 @@ including when another assembly has the same name. A root-level API searches eve
 
 `plugins register type` looks for the type by name inside its assembly, and `plugins register step` and the
 daemon's `plugins/registerStep` look for an existing step by name on its plug-in type. A name two existing
-records share there is refused the same way instead of updating the first. When no step name was given, the
-generated name leaves out the stage, mode and rank, so an existing step that has it is not updated: the call is
-refused with `Operation.Duplicate` and nothing is written (#2267). `deploy` is unchanged here: it
+records share there is refused the same way instead of updating the first.
+
+Registering a step or image only ever creates one (#2267). If the event handler already has a step of that name, given
+or generated, or the step has an image of that name (ignoring case), `register step`, `register image`,
+`plugins/registerStep` and `plugins/registerImage` refuse with `Operation.Duplicate` and the existing id, and write
+nothing. `update step` and `update image` change an existing one; `deploy` is the route that can be repeated. It
 already refused a type name its assembly holds twice (`Operation.Duplicate`) and matches steps by identity,
 not by name.
 
@@ -1045,6 +1047,7 @@ earlier `Operation.Duplicate` refusal.
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
 | AC-142 | An assembly, plugin type or (MCP) package name that matches more than one record is refused with `Validation.InvalidValue` (exit 3; per assembly with exit 2 in `deploy`), candidate ids with assembly versions in message and `Context`, before any write, by every command and daemon method that takes one; one match acts on it, none is not found; `custom-apis set-plugin --assembly` and a deploy configuration's nesting narrow the type lookup to that assembly; `register type`, `register step` and `plugins/registerStep` refuse a type or step name shared within the assembly or type (#2018). | `AssemblyTypeEndpointNameResolutionTests` (each assembly and type command with two, one and no matches; `diff`, `deploy` with and without dry run, `clean`; deploy Custom API lookup); `PluginRegistrationServiceTests.UpsertStepAsync_LegacyNullIdentity_NameSharedByTwoSteps_IsRefusedAndNothingIsWritten`, `UpsertPluginTypeAsync_NameSharedByTwoTypesInTheAssembly_IsRefusedAndNothingIsWritten`; `PluginReconciliationWriteTests.Rpc_RegisterAssembly_NameMatchingTwoAssemblies_IsRefusedBeforeAnyWrite`, `Rpc_RegisterAssembly_NameMatchingOneOrNoAssembly_UpdatesItOrCreatesOne`, `Rpc_RegisterStep_NameSharedByTwoStepsOnTheType_IsRefusedWithCandidatesBeforeAnyWrite`, `Rpc_SetPlugin_AmbiguousPluginTypeName_IsReportedWithItsCodeAndCandidates`; `CustomApiServiceTests.SetPlugin_*`; `PluginsGetToolTests` (assembly, type and package by name with two, one and no matches) | Passed offline; live behaviour unobserved |
+| AC-144 | `register step`, `register image`, `plugins/registerStep` and `plugins/registerImage` never change an existing record: a taken step name (given or generated) or image name (ignoring case) is refused with `Operation.Duplicate` and the existing id, before any write. A `--solution` that does not exist or is managed is refused before the step or its secure configuration is written; `register image` has no `--solution`. `update step` and `update image` take `--reset-fields`, and `update image` takes `--type` (#2267). | `AssemblyTypeEndpointNameResolutionTests.RegisterStep_ExistingName_IsRefusedWhetherGivenOrGenerated`; `PluginRegistrationServiceTests.UpsertImageAsync_CreateOnly_RefusesATakenNameAndWritesNothing`; `PluginReconciliationWriteTests.Rpc_RegisterStep_NameThatExists_IsRefusedWithItsCodeBeforeAnyWrite`, `Rpc_RegisterImage_NameThatExists_IsRefusedWithItsCodeBeforeAnyWrite`; `PluginReconciliationWriteTests.RegisterStep_SolutionThatCannotTakeIt_IsRefusedBeforeAnyWrite`; `UpdateReplacesRegisterTests` | Passed offline; the refusals also in a development environment |
 
 ---
 
@@ -1706,6 +1709,7 @@ public async Task Deploy_IdempotentOnSecondRun()
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | Registering a step or image never changes an existing one; field resets and image type moved to `update`; AC-144 (#2267) |
 | 2026-12-22 | Extension Surface rewritten for the Plugins panel as built: strict messages, step and image editing, target checks on every write; custom API and data provider forms removed (#2044, #2164, #2274, #2275, #2276) |
 | 2026-12-04 | Assembly, plugin type and (MCP) package names matching more than one record are refused instead of resolved to the first match; assemblies are selected by name only; `register type` and `register step` take an id; AC-142 (#2018) |
 | 2026-11-17 | Incomplete comparison now exits 12 (`ExitCodes.Incomplete`) instead of 2, for `plugins diff` and 2.0 `plugins deploy` verification; 2 is reserved for failures. Updated AC-82, AC-93, AC-138, AC-139 and the `plugins diff` command section |

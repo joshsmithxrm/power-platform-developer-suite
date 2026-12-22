@@ -7,6 +7,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Query;
 using PPDS.Cli.Services.WebApi;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Query.Parsing;
 using Xunit;
 
@@ -80,6 +81,7 @@ public sealed class UndefinedProtectionValueTests : IDisposable
         WriteFile(field, rawValue);
         using var store = new EnvironmentConfigStore(_path);
         var gate = new EnvironmentConfirmationService(
+            new InactiveFakeShakedownGuard(),
             new EnvironmentConfirmationContext("session", "identity", Url, false), new EnvironmentConfigService(store),
             new EnvironmentAcknowledgementStore());
 
@@ -142,6 +144,7 @@ public sealed class UndefinedProtectionValueTests : IDisposable
         configuration.Setup(x => x.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EnvironmentConfig { Url = Url, Type = EnvironmentType.Development, Protection = (ProtectionLevel)value });
         var gate = new EnvironmentConfirmationService(
+            new InactiveFakeShakedownGuard(),
             new EnvironmentConfirmationContext("session", "identity", Url, false), configuration.Object,
             new EnvironmentAcknowledgementStore());
 

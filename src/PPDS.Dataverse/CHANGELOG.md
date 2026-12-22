@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Breaking:** `IDataverseClient` has a new member, `SendWebApiAsync`, which a class that implements the interface must add. It sends one request to the Dataverse Web API and returns the response body. A refused request throws what the organization service throws for the same refusal: `FaultException<OrganizationServiceFault>` with the error code and message, or `HttpRequestException` when the answer holds no Dataverse error (#2272).
 - `CreateRelationshipResult.CascadeSettings` (a list of the new `CascadeSettingValue`), the six cascade settings stored for a new one-to-many relationship, and `CascadeActionRules.DefaultFor`, the value used for one that is not given (#1942).
 - `UpdateRelationshipResult` and `CascadeSettingChange` (`PPDS.Dataverse.Metadata.Authoring`): the result of a relationship update in the CLI/MCP metadata authoring service, with each cascade setting before and after and whether the caller gave it, the hierarchical flag before and after, `RemovesInheritedAccess`, and `HasChanges` and `WasSent` (nothing is sent when every value given is already current) (#1919).
 - `CascadeActionRules` (`PPDS.Dataverse.Metadata.Authoring`): the six cascade actions of a one-to-many relationship and the values Microsoft documents as valid for each, with `ValidFor`, `IsValid`, `Describe`, the `InheritedAccessCleanupNotice` text, and `TryParse` and `InvalidValueMessage`: the one name-only parser for cascade text (an exact name valid for the action, any case, spaces trimmed; no number or list) (#1919).
@@ -34,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `IMetadataQueryService.GetKeysAsync`, and `GetEntityAsync` with keys but without attributes, return the table's alternate keys. They returned an empty list for every table, because Dataverse sends the keys only together with the columns (#1770).
 - **Breaking:** `TdsQueryExecutor` returns every column of a result (a repeated name gets a number, an unnamed column its position), reads decimals of any size without padding or overflow, sets `MoreRecords` when `maxRows` cut the result, and allows five minutes for a query. Failures are `QueryExecutionException` with `Query.TdsConnectionFailed` or `Query.ExecutionFailed` and the reason Dataverse gave, instead of a `SqlException` (#1799).
 - A failed interactive connection no longer opens additional sign-in prompts. (#2265)
 - **Breaking:** `BulkOperationResult.IsSuccess` is false when records did not run. Standard deletes with stop-on-error count the unexecuted tail in `NotAttemptedCount` instead of `SuccessCount` (#1944). A dispatched write without confirmation remains in `FailureCount` with `IsUnconfirmed` on its error. Check the target before retrying it. `WasCancelled` distinguishes caller cancellation from a request timeout.

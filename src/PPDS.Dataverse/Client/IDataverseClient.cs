@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.PowerPlatform.Dataverse.Client;
+using Microsoft.Xrm.Sdk;
 
 namespace PPDS.Dataverse.Client
 {
@@ -86,5 +89,29 @@ namespace PPDS.Dataverse.Client
         /// Returns null on 404 or if the response is empty.
         /// </summary>
         Task<string?> GetRawWebApiAsync(string queryString, CancellationToken ct);
+
+        /// <summary>
+        /// Sends one Web API request and returns the response body (empty when there is none). For the operations the
+        /// organization service does not carry out, such as changing the required level of a column.
+        /// </summary>
+        /// <param name="method">The HTTP method.</param>
+        /// <param name="path">The path relative to the versioned Web API root, with its values already escaped.</param>
+        /// <param name="body">The JSON body, or null for none.</param>
+        /// <param name="headers">
+        /// Extra request headers, or null for none. <c>Consistency: Strong</c> makes Dataverse answer from its current
+        /// definitions, not from a cache that may be behind; where Dataverse does not support it, the request is not sent.
+        /// </param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <exception cref="System.ServiceModel.FaultException{OrganizationServiceFault}">
+        /// Dataverse refused the request: the same exception the organization service methods throw, with the same error code.
+        /// </exception>
+        /// <exception cref="HttpRequestException">
+        /// The request failed without a Dataverse error code: no connection, or an answer that is not from Dataverse, such
+        /// as the error page of a gateway. The HTTP status is often not known then, because ServiceClient does not pass it on.
+        /// </exception>
+        /// <exception cref="TimeoutException">There was no answer in time. A write may have been carried out.</exception>
+        /// <exception cref="NotSupportedException">Strong consistency was asked for and this Dataverse version has none.</exception>
+        Task<string> SendWebApiAsync(HttpMethod method, string path, string? body,
+            IReadOnlyDictionary<string, string>? headers, CancellationToken ct);
     }
 }
