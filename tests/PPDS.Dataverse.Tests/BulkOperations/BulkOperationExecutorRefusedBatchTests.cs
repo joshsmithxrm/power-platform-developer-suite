@@ -1,8 +1,14 @@
+using System.Net;
+using System.Net.Http;
 using System.ServiceModel;
+using System.ServiceModel.Security;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Moq;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Resilience;
+using PPDS.Dataverse.Security;
 using PPDS.Tests.Shared;
 using Xunit;
 
@@ -55,6 +61,76 @@ public class BulkOperationExecutorRefusedBatchTests
         // Two refused batches cost one more request each, and the kind of table is read once at a time.
         fake.Requests.OfType<ExecuteMultipleRequest>().Should().HaveCount(2);
         fake.Requests.OfType<RetrieveEntityRequest>().Count().Should().BeInRange(1, parallel ? 2 : 1);
+    }
+
+    public static TheoryData<Operation, string> TextsThatSoundLikeASignIn()
+    {
+        var data = new TheoryData<Operation, string>();
+        foreach (var operation in Enum.GetValues<Operation>())
+        {
+            data.Add(operation, "The contract of this account has expired");
+            data.Add(operation, "The token field is not valid");
+            data.Add(operation, "The credential has expired: AADSTS70043, authentication and authorization failed");
+        }
+
+        return data;
+    }
+
+    /// <summary>A plug-in can refuse a record with any text. It says nothing about the caller's sign-in (#2380).</summary>
+    [Theory]
+    [MemberData(nameof(TextsThatSoundLikeASignIn))]
+    public async Task RecordRefusedWithATextAboutSigningIn_IsTheOnlyOneThatFails(Operation operation, string text)
+    {
+        var fake = Fake(false, "r1");
+        fake.RefusalText = text;
+
+        var result = await RunAsync(fake, operation);
+
+        result.SuccessCount.Should().Be(6);
+        result.Errors.Select(e => (e.Index, e.RecordId, e.Message)).Should().Equal((1, IdFor(1), text));
+        fake.WrittenNames.Should().BeEquivalentTo(["r0", "r2", "r3", "r4", "r5", "r6"]);
+        fake.Requests.Count(r => r is CreateMultipleRequest or UpdateMultipleRequest or UpsertMultipleRequest).Should().Be(3, "no batch is sent again as it was");
+        fake.Pool.Verify(pool => pool.RecordAuthFailure(), Times.Never);
+        fake.Pool.Verify(pool => pool.InvalidateSeed(It.IsAny<string>()), Times.Never);
+    }
+
+    public static TheoryData<Exception, bool> SignInFailures() => new()
+    {
+        { new MessageSecurityException("The HTTP request is unauthorized"), true },
+        { Fault("The ticket is not valid", unchecked((int)0x8004A101)), true },
+        { new HttpRequestException("Failed", null, HttpStatusCode.Unauthorized), true },
+        { new HttpRequestException("Failed", null, HttpStatusCode.Forbidden), false }
+    };
+
+    [Theory]
+    [MemberData(nameof(SignInFailures))]
+    public async Task FailedSignIn_IsRetriedOnAnotherConnection(Exception failure, bool signInAgain)
+    {
+        var fake = Fake(false);
+        fake.BeforeAnswer = (_, attempt) => attempt == 1 ? throw failure : Task.CompletedTask;
+
+        var result = await RunAsync(fake, Operation.Create);
+
+        result.SuccessCount.Should().Be(7);
+        result.FailureCount.Should().Be(0);
+        fake.WrittenNames.Should().BeEquivalentTo(["r0", "r1", "r2", "r3", "r4", "r5", "r6"], "each record is written once");
+        fake.Pool.Verify(pool => pool.RecordAuthFailure(), Times.Once);
+        fake.Pool.Verify(pool => pool.InvalidateSeed("fake"), signInAgain ? Times.Once : Times.Never);
+    }
+
+    [Theory]
+    [MemberData(nameof(SignInFailures))]
+    public async Task SignInThatKeepsFailing_StopsTheRun(Exception failure, bool signInAgain)
+    {
+        // The first batch is written; from then on the sign-in fails.
+        var fake = Fake(false);
+        fake.BeforeAnswer = (_, attempt) => attempt > 1 ? throw failure : Task.CompletedTask;
+
+        var thrown = await FluentActions.Awaiting(() => RunAsync(fake, Operation.Create)).Should().ThrowAsync<DataverseConnectionException>();
+
+        thrown.Which.InnerException.Should().BeOfType<DataverseAuthenticationException>().Which.RequiresReauthentication.Should().Be(signInAgain);
+        fake.Requests.Should().HaveCount(4, "the second batch is tried three times and the third is not sent");
+        fake.WrittenNames.Should().BeEquivalentTo(["r0", "r1", "r2"]);
     }
 
     [Theory]
@@ -114,6 +190,7 @@ public class BulkOperationExecutorRefusedBatchTests
             data.Add(operation, "The token has expired", 7);                  // read as a sign-in failure
             data.Add(operation, "Could not find stored procedure", SqlError);  // read as bulk infrastructure not yet created
             data.Add(operation, "Unexpected error", 7);
+            data.Add(operation, "The ticket has expired", unchecked((int)0x8004A101));
         }
 
         return data;
