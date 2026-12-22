@@ -39,8 +39,8 @@ public static class WriteProtectionResolver
     }
 
     /// <summary>
-    /// Protection used by the environment-confirmation gate, <c>api request</c> and the model-driven-app
-    /// writers: <see cref="Resolve"/> of the saved type (Unknown when there is no entry or no type).
+    /// The protection that every write reads: <see cref="Resolve"/> of the saved type (Unknown when there is no entry
+    /// or no type) and the protection set for the environment.
     /// </summary>
     public static ProtectionLevel ResolveForConfirmation(EnvironmentConfig? config)
         => Resolve(config?.Type ?? EnvironmentType.Unknown, config?.Protection);
