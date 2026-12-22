@@ -168,6 +168,24 @@ test('Environment Variables closes the details and the edit form', async ({ page
     });
 });
 
+test('Environment Variables shows a failed save in the edit form and keeps the list', async ({ page }) => {
+    const panel = await open(page, 'EnvironmentVariablesPanel');
+    const answers = [{ success: false }, { success: true }];
+    panel.host.daemon = new Proxy(panel.host.daemon, { get: (daemon, method) => method === 'environmentVariablesSet'
+        ? async () => answers.shift() : daemon[method] });
+    await page.locator('.data-table-row').click();
+    await page.locator('#detail-edit-btn').click();
+    await page.locator('#edit-dialog input').fill('New value');
+    await page.locator('#edit-dialog-save').click();
+
+    await expect(page.locator('.edit-validation-error')).toHaveText('Failed to save old_variable: it was not found. It may have been deleted.');
+    await expect(page.locator('#edit-dialog input')).toHaveValue('New value');
+    await expect(page.locator('.data-table-row')).toHaveCount(1);
+
+    await page.locator('#edit-dialog-save').click();
+    await expect(page.locator('#edit-dialog')).toBeHidden();
+});
+
 test('Environment Variables keeps Sync ready when there is nothing to sync', async ({ page }) => {
     const panel = await open(page, 'EnvironmentVariablesPanel');
     await page.locator('#sync-btn').click();

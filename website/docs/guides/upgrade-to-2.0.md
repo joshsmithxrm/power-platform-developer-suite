@@ -5,7 +5,7 @@ description: Commands, options and MCP tools that PPDS 2.0 removed or renamed, a
 
 # Upgrade to PPDS 2.0
 
-PPDS 2.0 is unreleased. This page lists the commands and options that the CLI removes or renames, and the tools that the MCP server removes. The changelogs of the [CLI](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Cli/CHANGELOG.md) and the [MCP server](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Mcp/CHANGELOG.md) have every other change.
+PPDS 2.0 is unreleased. This page lists the commands and options that the CLI removes or renames, the tools that the MCP server removes, and what changes for new plug-in registration files. The changelogs of the [CLI](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Cli/CHANGELOG.md) and the [MCP server](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Mcp/CHANGELOG.md) have every other change.
 
 ## Removed and renamed commands and options
 
@@ -83,3 +83,33 @@ The MCP server only reads now, with 15 tools. An agent that needs more, or that 
 | `ppds_web_resources_list` | Use `ppds webresources list`. |
 | `ppds_web_resources_publish` | Use `ppds webresources publish`. |
 <!-- removed-tools:end -->
+
+## New plug-in registration files
+
+`ppds plugins extract` gives a new `registrations.json` registration version 2.0. It was 1.0. A file that exists keeps its version, also when you replace it with `--overwrite`.
+
+:::caution[If your pipeline creates the file on every run]
+Such a pipeline now gets a 2.0 file each time. Its next `ppds plugins deploy` **resets settings that the file leaves out**. Under 1.0 they stayed as they were in Dataverse.
+:::
+
+| | Version 1.0 | Version 2.0 |
+|---|---|---|
+| A setting that the file leaves out, such as a filter or a description | Stays as it is in Dataverse | Is reset to the PPDS default |
+| `plugins diff` | Compares few of the settings that the file leaves out | Compares all settings except secure configuration |
+| `--clean` | Deletes steps that are not in the file | Deletes only images that are not in the file |
+| A step that is not in the file | Does not change the exit code | The deploy exits 1 until you remove the step with `ppds plugins unregister step` |
+
+Secure configuration that the file leaves out stays as it is in both versions.
+
+Two settings need attention under 2.0:
+
+- **`canUseReadOnlyConnection`** cannot change after a step is created. If it is on in Dataverse and the file leaves it out, the deploy is refused and nothing is written. Put `"canUseReadOnlyConnection": true` on the step.
+- **`canBeBypassed`** is set to false when the file leaves it out, as Dataverse does for a new step. Prerelease versions of the CLI set it to true. If you already have a 2.0 file and want true, put `"canBeBypassed": true` on the step.
+
+**To keep the old behaviour,** add the option to the command that creates the file:
+
+```bash
+ppds plugins extract --input MyPlugins.dll --output registrations.json --registration-version 1.0
+```
+
+**To move to 2.0,** run `ppds plugins deploy --config registrations.json --dry-run` first. It lists what would change. Put each setting that you want to keep into the plug-in's attributes or into the file.

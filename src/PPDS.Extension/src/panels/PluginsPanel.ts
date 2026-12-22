@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { savedTypeOf } from '../utils/confirmedWrite.js';
+import { describeWriteError, savedTypeOf } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { PLUGIN_REGISTRATION_DOCS_URL } from '../constants/docsUrls.js';
 import { selectorLabel } from '../utils/profileSelector.js';
@@ -437,7 +437,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             );
         } catch (error) {
             // The outcome of a write is always reported, even after an environment switch.
-            this.postMessage({ command: 'actionError', message: `Failed to ${verb.toLowerCase()} step "${nodeName}": ${writeFailure(error)}` });
+            this.postMessage({ command: 'actionError', message: `Failed to ${verb.toLowerCase()} step "${nodeName}": ${describeWriteError(error, writeFailure)}` });
             return;
         }
         if (this.isStillAt(target, `${verb} step "${nodeName}"`)) this.postMessage({ command: 'stepToggled', nodeId: id, isEnabled: enabled });
@@ -472,7 +472,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             );
             if (this.isStillAt(target, `Unregister ${what}`)) this.postMessage({ command: 'nodeRemoved', nodeId });
         } catch (error) {
-            this.postMessage({ command: 'actionError', message: `Failed to unregister ${label} "${nodeName}": ${unregisterFailure(nodeType, error, this.packageOfAssembly.get(nodeId))}` });
+            this.postMessage({ command: 'actionError', message: `Failed to unregister ${label} "${nodeName}": ${describeWriteError(error, e => unregisterFailure(nodeType, e, this.packageOfAssembly.get(nodeId)))}` });
         }
     }
 
@@ -544,7 +544,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         } catch (error) {
             // The outcome of a write is always reported, even after an environment switch. The service can
             // also fail after it has written, so what was read before is out of date either way.
-            this.postMessage({ command: 'formResult', requestId, ok: false, message: writeFailure(error), settledSeq: this.nextSeq() });
+            this.postMessage({ command: 'formResult', requestId, ok: false, message: describeWriteError(error, writeFailure), settledSeq: this.nextSeq() });
             return;
         }
         this.postMessage({ command: 'formResult', requestId, ok: true, settledSeq: this.nextSeq() });

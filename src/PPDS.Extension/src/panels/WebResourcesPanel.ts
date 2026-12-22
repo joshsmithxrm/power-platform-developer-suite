@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { askToWrite, sendWrite } from '../utils/confirmedWrite.js';
+import { askToWrite, describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 import type { WebResourceFileSystemProvider } from '../providers/WebResourceFileSystemProvider.js';
@@ -392,7 +392,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
                 count: result.publishedCount,
             });
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (this.movedFrom(target, `Publish failed: ${msg}`, true)) return;
             this.postMessage({
                 command: 'publishResult',
@@ -412,7 +412,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
             if (this.movedFrom(target, 'Published all customizations')) return;
             await this.loadWebResources();
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (this.movedFrom(target, `Publish All failed: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Publish All failed: ${msg}` });
         }

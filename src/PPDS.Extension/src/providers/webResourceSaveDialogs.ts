@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { describeWriteError } from '../utils/confirmedWrite.js';
 
 import { createWebResourceUri, type ParsedWebResourceUri } from './webResourceUri.js';
 
@@ -88,7 +89,7 @@ export async function announceSave(
             await daemon.webResourcesPublish([parsed.webResourceId], envUrl, profileName, envUrl);
         } catch (error) {
             void vscode.window.showErrorMessage(
-                `Saved "${parsed.filename}", but publishing failed: ${describeError(error)}`,
+                `Saved "${parsed.filename}", but publishing failed: ${describeWriteError(error)}`,
             );
             return;
         }
