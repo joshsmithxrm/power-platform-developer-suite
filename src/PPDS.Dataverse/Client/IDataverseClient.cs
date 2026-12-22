@@ -97,12 +97,16 @@ namespace PPDS.Dataverse.Client
         /// <param name="method">The HTTP method.</param>
         /// <param name="path">The path relative to the versioned Web API root, with its values already escaped.</param>
         /// <param name="body">The JSON body, or null for none.</param>
-        /// <param name="headers">Extra request headers, or null for none.</param>
+        /// <param name="headers">
+        /// Extra request headers, or null for none. <c>Consistency: Strong</c> makes Dataverse answer from its current
+        /// definitions, not from a cache that may be behind; where Dataverse does not support it, the request is not sent.
+        /// </param>
         /// <param name="ct">Cancellation token.</param>
         /// <exception cref="System.ServiceModel.FaultException{OrganizationServiceFault}">
         /// Dataverse refused the request: the same exception the organization service methods throw, with the same error code.
         /// </exception>
         /// <exception cref="HttpRequestException">The request failed without a Dataverse error code.</exception>
+        /// <exception cref="NotSupportedException">Strong consistency was asked for and this Dataverse version has none.</exception>
         Task<string> SendWebApiAsync(HttpMethod method, string path, string? body,
             IReadOnlyDictionary<string, string>? headers, CancellationToken ct);
     }

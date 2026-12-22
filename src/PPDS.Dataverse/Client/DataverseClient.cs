@@ -18,6 +18,8 @@ namespace PPDS.Dataverse.Client
     /// </summary>
     public class DataverseClient : IDataverseClient, IDisposable
     {
+        private const string ConsistencyHeader = "Consistency";
+
         private readonly ServiceClient _serviceClient;
         private bool _disposed;
 
@@ -280,9 +282,21 @@ namespace PPDS.Dataverse.Client
         public async Task<string> SendWebApiAsync(HttpMethod method, string path, string? body,
             IReadOnlyDictionary<string, string>? headers, CancellationToken ct)
         {
-            var customHeaders = headers?.ToDictionary(h => h.Key, h => new List<string> { h.Value });
+            var customHeaders = headers?.ToDictionary(h => h.Key, h => new List<string> { h.Value }, StringComparer.OrdinalIgnoreCase);
+            // ServiceClient removes this header from a request and sends it only while its own property is on. The property
+            // is on for this request only: the client is used for others afterwards.
+            var strong = customHeaders != null && customHeaders.Remove(ConsistencyHeader, out var consistency)
+                && consistency is ["Strong"];
+            var before = _serviceClient.ForceServerMetadataCacheConsistency;
             try
             {
+                if (strong && !before)
+                {
+                    _serviceClient.ForceServerMetadataCacheConsistency = true;
+                    if (!_serviceClient.ForceServerMetadataCacheConsistency)
+                        throw new NotSupportedException("This version of Dataverse does not take a read with strong consistency.");
+                }
+
                 using var response = await _serviceClient.ExecuteWebRequestAsync(
                     method, path, body ?? string.Empty, customHeaders, "application/json", ct).ConfigureAwait(false);
                 var content = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -297,6 +311,11 @@ namespace PPDS.Dataverse.Client
                 if (ex.Response?.Headers != null && ex.Response.Headers.TryGetValue("Retry-After", out var values))
                     retryAfter = values?.FirstOrDefault();
                 throw WebApiFailure.ToException(ex.Response?.StatusCode, ex.Response?.Content, retryAfter, ex);
+            }
+            finally
+            {
+                if (strong && !before)
+                    _serviceClient.ForceServerMetadataCacheConsistency = false;
             }
         }
 
