@@ -155,11 +155,13 @@ PRT hides the Create, Update, and Delete plugin bindings behind a feature flag (
 2. **Delete**: Delete `entitydataprovider` record
 3. **Confirm**: Return deletion summary
 
+A data provider or data source name that several records share is refused with `Validation.InvalidValue` and the candidate ids, before any write. An ID always selects one record (#2131).
+
 **Unregister Data Source:**
 
 1. **Lookup**: Find by name or ID
 2. **Check children**: Query for data providers referencing this data source
-3. **Cascade**: If providers exist and `force` is true, delete providers first; if `force` is false, return error with child count
+3. **Cascade**: If providers exist and `force` is true, delete providers first; if `force` is false, return error with child count. Providers refer to their data source by name, so when another data source has the same name nothing is deleted (`DataSource.HasDependents`)
 4. **Delete**: Delete `entitydatasource` record
 5. **Confirm**: Return deletion summary
 

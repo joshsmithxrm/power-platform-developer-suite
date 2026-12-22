@@ -145,49 +145,41 @@ public partial class RpcMethodHandler
             var service = sp.GetRequiredService<IServiceEndpointService>();
             Guid newId;
 
-            try
+            // Webhook: contractType == "Webhook"
+            if (string.Equals(contractType, "Webhook", StringComparison.OrdinalIgnoreCase))
             {
-                // Webhook: contractType == "Webhook"
-                if (string.Equals(contractType, "Webhook", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (string.IsNullOrWhiteSpace(url))
-                        throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'url' parameter is required for webhook registration");
-                    if (string.IsNullOrWhiteSpace(authType))
-                        throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'authType' parameter is required for webhook registration");
+                if (string.IsNullOrWhiteSpace(url))
+                    throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'url' parameter is required for webhook registration");
+                if (string.IsNullOrWhiteSpace(authType))
+                    throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'authType' parameter is required for webhook registration");
 
-                    newId = await service.RegisterWebhookAsync(
-                        new WebhookRegistration(name, url, authType, authValue),
-                        ct);
-                }
-                else
-                {
-                    // Service Bus: Queue, Topic, EventHub, OneWay, TwoWay, Rest
-                    if (string.IsNullOrWhiteSpace(namespaceAddress))
-                        throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'namespaceAddress' parameter is required for service bus registration");
-                    if (string.IsNullOrWhiteSpace(path))
-                        throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'path' parameter is required for service bus registration");
-                    if (string.IsNullOrWhiteSpace(authType))
-                        throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'authType' parameter is required for service bus registration");
-
-                    newId = await service.RegisterServiceBusAsync(
-                        new ServiceBusRegistration(
-                            name,
-                            namespaceAddress,
-                            path,
-                            contractType,
-                            authType,
-                            sasKeyName,
-                            sasKey,
-                            sasToken,
-                            messageFormat,
-                            userClaim),
-                        ct);
-                }
+                newId = await PassOnPpdsErrorsAsync(() => service.RegisterWebhookAsync(
+                    new WebhookRegistration(name, url, authType, authValue),
+                    ct));
             }
-            catch (PpdsException ex)
+            else
             {
-                // A refusal (for example ServiceEndpoint.ValidationFailed) keeps its code and message.
-                throw MapPpdsToRpcException(ex);
+                // Service Bus: Queue, Topic, EventHub, OneWay, TwoWay, Rest
+                if (string.IsNullOrWhiteSpace(namespaceAddress))
+                    throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'namespaceAddress' parameter is required for service bus registration");
+                if (string.IsNullOrWhiteSpace(path))
+                    throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'path' parameter is required for service bus registration");
+                if (string.IsNullOrWhiteSpace(authType))
+                    throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'authType' parameter is required for service bus registration");
+
+                newId = await PassOnPpdsErrorsAsync(() => service.RegisterServiceBusAsync(
+                    new ServiceBusRegistration(
+                        name,
+                        namespaceAddress,
+                        path,
+                        contractType,
+                        authType,
+                        sasKeyName,
+                        sasKey,
+                        sasToken,
+                        messageFormat,
+                        userClaim),
+                    ct));
             }
 
             return new ServiceEndpointsRegisterResponse { Id = newId.ToString() };
@@ -216,18 +208,10 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IServiceEndpointService>();
-            try
-            {
-                await service.UpdateAsync(
-                    endpointId,
-                    new ServiceEndpointUpdateRequest(name, description, url, authType, authValue),
-                    ct);
-            }
-            catch (PpdsException ex)
-            {
-                // A refusal (for example ServiceEndpoint.NotFound) keeps its code and message.
-                throw MapPpdsToRpcException(ex);
-            }
+            await PassOnPpdsErrorsAsync(() => service.UpdateAsync(
+                endpointId,
+                new ServiceEndpointUpdateRequest(name, description, url, authType, authValue),
+                ct));
 
             return new ServiceEndpointsUpdateResponse { Success = true };
         }, cancellationToken);

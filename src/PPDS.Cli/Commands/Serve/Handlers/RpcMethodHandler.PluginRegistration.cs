@@ -401,7 +401,8 @@ public partial class RpcMethodHandler
 
             var stepConfig = new PluginStepConfig
             {
-                Name = name ?? $"{message} of {entity}",
+                Name = string.IsNullOrWhiteSpace(name) ? $"{message} of {entity}" : name,
+                NameIsGenerated = string.IsNullOrWhiteSpace(name),
                 Message = message,
                 Entity = entity,
                 Stage = stage,
@@ -427,11 +428,10 @@ public partial class RpcMethodHandler
             {
                 stepId = await registrationService.UpsertStepAsync(typeId, eventHandlerType, stepConfig, messageId, filterId, solutionName, cancellationToken: ct);
             }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            catch (PpdsException ex)
             {
-                // GH #2018: a step name two steps on this event handler share is refused before any
-                // write. Pass the refusal on with its code and candidate ids instead of the redacted
-                // internal error, so the caller can update the one it means by id.
+                // Pass a refusal on with its code and message instead of the redacted internal error, so the
+                // caller learns that a name is ambiguous (GH #2018) or that a generated one is taken (GH #2267).
                 throw MapPpdsToRpcException(ex);
             }
 

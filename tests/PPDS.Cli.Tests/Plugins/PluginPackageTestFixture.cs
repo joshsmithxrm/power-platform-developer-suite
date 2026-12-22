@@ -113,6 +113,9 @@ internal static class PluginPackageTestFixture
                 AppContext.BaseDirectory,
                 "TestAssets",
                 "Microsoft.Xrm.Sdk.net462.dll")));
+            // Early-bound classes derive from SDK classes, which use types from these libraries.
+            foreach (var library in new[] { "System.dll", "System.Core.dll", "System.Runtime.Serialization.dll" })
+                references.Add(MetadataReference.CreateFromFile(Path.Combine(referenceDirectory, library)));
         }
         if (source.ReferencesPpdsPlugins)
         {

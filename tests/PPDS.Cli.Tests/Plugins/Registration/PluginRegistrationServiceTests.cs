@@ -236,6 +236,8 @@ public class PluginRegistrationServiceTests
         Assert.Equal(existingId, result);
         Assert.NotNull(_updatedEntity);
         Assert.Equal(existingId, _updatedEntity!.Id);
+        // Only the build is written, so the registered name, isolation mode and source type are not reset.
+        Assert.Equal(["content"], _updatedEntity.Attributes.Keys.Where(k => k != "pluginassemblyid"));
     }
 
     #endregion

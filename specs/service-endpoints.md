@@ -61,14 +61,14 @@ All service endpoints and webhooks are stored in the same Dataverse entity. The 
 | Contract | Value | Description |
 |----------|-------|-------------|
 | OneWay | 1 | One-way Service Bus contract (legacy) |
-| Queue | 2 | Azure Service Bus Queue |
+| Queue | 6 | Azure Service Bus Queue. Dataverse no longer registers the older value 2; an endpoint that still holds it is also shown as Queue |
 | Rest | 3 | REST endpoint (legacy) |
 | TwoWay | 4 | Two-way Service Bus contract (legacy) |
 | Topic | 5 | Azure Service Bus Topic |
 | EventHub | 7 | Azure Event Hub |
 | Webhook | 8 | HTTP Webhook |
 
-PPDS focuses on Queue (2), Topic (5), EventHub (7), and Webhook (8). Legacy contracts (OneWay, TwoWay, Rest) are displayed read-only.
+PPDS focuses on Queue (6), Topic (5), EventHub (7), and Webhook (8). Legacy contracts (OneWay, TwoWay, Rest) are displayed read-only.
 
 #### Common Fields
 
@@ -89,8 +89,8 @@ PPDS focuses on Queue (2), Topic (5), EventHub (7), and Webhook (8). Legacy cont
 | `SASKeyName` | string | Conditional | Required when AuthType = SASKey |
 | `SASKey` | string | Conditional | Required when AuthType = SASKey (exactly 44 characters) |
 | `SASToken` | string | Conditional | Required when AuthType = SASToken |
-| `MessageFormat` | OptionSet | Yes | .NETBinary (1), XML (2), JSON (3) |
-| `UserClaim` | OptionSet | Yes | None (0) or UserId (1) |
+| `MessageFormat` | OptionSet | Yes | BinaryXML (1, shown as .NET Binary), Json (2), TextXML (3) |
+| `UserClaim` | OptionSet | Yes | None (1) or UserId (2) |
 | `ConnectionMode` | OptionSet | Yes | Normal (1) or Federated (2) — always Normal |
 
 EventHub excludes .NETBinary from MessageFormat options.
@@ -121,6 +121,7 @@ EventHub excludes .NETBinary from MessageFormat options.
 | URL | Well-formed absolute URI (http:// or https://) | "URL must be a valid absolute URI" |
 | AuthValue (HttpHeader/QueryString) | At least one key/value pair in XML settings | "At least one auth key/value pair is required" |
 | Path | Non-empty for Queue, Topic, EventHub | "Path is required" |
+| Contract, AuthType, MessageFormat, UserClaim | A known name in any letter case, or a number Dataverse defines. AuthType must fit the kind of endpoint | `ServiceEndpoint.ValidationFailed` naming the setting and the accepted values; nothing is written |
 | MessageFormat | Not .NETBinary when Contract = EventHub | ".NETBinary format is not supported for Event Hub" |
 
 ### Core Requirements
@@ -458,7 +459,7 @@ public record ServiceEndpointUpdateRequest(
 public enum ServiceEndpointContract
 {
     OneWay = 1,
-    Queue = 2,
+    Queue = 6,
     Rest = 3,
     TwoWay = 4,
     Topic = 5,
@@ -679,7 +680,7 @@ Response:
 | AC-01 | `register webhook` with WebhookKey auth creates `serviceendpoint` record with Contract=8, correct URL and auth value | `ServiceEndpointServiceTests.Register_Webhook_WebhookKey_CreatesRecord` | 🔲 |
 | AC-02 | `register webhook` with HttpHeader auth creates `serviceendpoint` with XML-formatted AuthValue containing key/value pair | `ServiceEndpointServiceTests.Register_Webhook_HttpHeader_CreatesXmlAuth` | 🔲 |
 | AC-03 | `register webhook` with HttpQueryString auth creates `serviceendpoint` with XML-formatted AuthValue | `ServiceEndpointServiceTests.Register_Webhook_HttpQueryString_CreatesXmlAuth` | 🔲 |
-| AC-04 | `register queue` creates `serviceendpoint` with Contract=2, namespace, path, SAS auth, message format | `ServiceEndpointServiceTests.Register_Queue_CreatesRecord` | 🔲 |
+| AC-04 | `register queue` creates `serviceendpoint` with Contract=6, namespace, path, SAS auth, message format | `ServiceEndpointServiceTests.Register_Queue_CreatesRecord` | 🔲 |
 | AC-05 | `register topic` creates `serviceendpoint` with Contract=5 | `ServiceEndpointServiceTests.Register_Topic_CreatesRecord` | 🔲 |
 | AC-06 | `register eventhub` creates `serviceendpoint` with Contract=7 and rejects .NETBinary format | `ServiceEndpointServiceTests.Register_EventHub_RejectsNETBinary` | 🔲 |
 | AC-07 | `list` returns all endpoints and webhooks with contract type, URL/namespace, and step counts | `ServiceEndpointServiceTests.List_ReturnsAllEndpoints` | 🔲 |

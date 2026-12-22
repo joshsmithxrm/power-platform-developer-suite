@@ -41,7 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Solutions panel loads again. The daemon refused every request it sent, with "Unable to find method 'solutions/list/4'" (#2284).
 - On Windows, the extension asks for no console window when it starts its bundled `ppds`, so none can appear.
 - Plugin traces "delete older than N days" deletes only traces created strictly before now (UTC) less N days, compared on the full date and time; before, the daemon compared with `on-or-before`, which Microsoft documents as comparing with a date, so it could also delete traces from later the same day. N must be from 1 to 36500; the daemon refuses anything else with `Validation.InvalidValue` before connecting (#1920).
-- The Plugins panel can register and edit webhooks and Service Bus endpoints. Each edit checks the environment and profile and reloads the saved record (#1860). Dataverse still refuses queue registration (#2270).
+- The Plugins panel can register and edit webhooks and Service Bus endpoints. Each edit checks the environment and profile and reloads the saved record (#1860).
 - Plugins panel: steps and images can be edited, from the detail pane's **Update** button or a node's right-click menu. A form sends only what was changed (#2044).
 - Plugins panel: images show under their steps (#2274). The Message and Entity views group steps by their own message and table, and include the steps on webhooks and service endpoints (#2275). A custom API opens to its request parameters and response properties (#2276).
 - Plugins panel: every form goes only to the environment and profile it was opened for. If the panel has moved to another since, nothing is sent (#2164).
