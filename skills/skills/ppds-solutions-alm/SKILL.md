@@ -35,7 +35,10 @@ ppds solutions url MySolution                   # Maker portal deep link
 ```
 
 - Import is a **mutation against the target** — safety model rules apply:
-  state the target URL, get confirmation (especially Production), then run.
+  state the target URL, get confirmation (especially Production), then run. If
+  the target is Production or has no saved type, the import needs
+  `--confirm-env <target-url>` and otherwise exits 11 with nothing imported.
+  Pipelines need it too, because a build machine has no saved types.
 - A managed import keeps unmanaged customizations in the target. Add
   `--overwrite` only if the user wants them replaced. An unmanaged import always
   replaces the components it contains. (CLI 1.x overwrites by default.)
