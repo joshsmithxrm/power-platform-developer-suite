@@ -34,15 +34,18 @@ the connected exercise and record the gap. Never weaken a refusal to proceed.
    Never set the variable inside a command, because `PPDS_SHAKEDOWN=0`
    there switches PPDS's own check off for that command.
    Use a build that contains [#2303](https://github.com/joshsmithxrm/power-platform-developer-suite/pull/2303).
-   Older ones, including installed CLI 1.4.2 and earlier, run the `data` write
-   commands during a shakedown. Check which `ppds` the shell starts and its
-   version. A sign-in that can only read is the one protection that depends
+   No 1.x release of the CLI or the extension contains it. Those builds run
+   many write commands during a shakedown, for example `data`, `api request`,
+   `forms`, `model-driven-app` and `publish --type entity`. Check which `ppds`
+   the shell starts and its version. A sign-in that can only read is the one protection that depends
    on none of this. Verify
    each process inherits the intended state and resolves the correct root.
    Restart owned processes with the correct configuration if necessary.
 4. **Check enforcement without a write.** Inspect the sign-in's effective
    permissions and confirm that each process that will run PPDS sees
-   `PPDS_SHAKEDOWN=1`. Never attempt a real mutation as a probe. Stop if
+   `PPDS_SHAKEDOWN=1`. PPDS has no harmless command that shows a refusal,
+   so this step checks the variable, the build and the sign-in, not the
+   refusal itself. Never attempt a real mutation as a probe. Stop if
    any expected protection or target is uncertain.
 5. **Now confirm identity.** Only after steps 1–4, `ppds env who` sends
    WhoAmI to Dataverse. Verify the signed-in identity, environment and
@@ -132,8 +135,10 @@ all of them:
 
 - **The target.** PPDS has no list of allowed environments. The check
   refuses writes; it does not check which environment a command reaches.
-- **Older builds.** A build without #2303, including installed CLI 1.4.2
-  and earlier, runs the `data` write commands during a shakedown.
+- **Older builds.** A build without #2303, which is every 1.x release of the
+  CLI and the extension, runs many write commands during a shakedown, for
+  example `data`, `api request`, `forms`, `model-driven-app` and
+  `publish --type entity`.
 - **The variable set inside a command.** `PPDS_SHAKEDOWN=0` in front of a
   command switches the check off for that command.
 - **The sentinel outside the project root.** PPDS finds the file only from
