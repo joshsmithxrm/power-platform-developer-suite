@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
@@ -39,17 +40,17 @@ public sealed class McpProfileStartupTests : IDisposable
     [InlineData("[2]")]
     public async Task UnknownProfile_NoToolCanReachDataverse_AndTheErrorNamesIt(string requested)
     {
-        var pools = new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict);
+        var providers = 0;
         var options = McpSessionOptions.Parse(new[] { "--profile", requested });
-        using var context = await CreateContextAsync(pools.Object, options);
+        using var context = await CreateContextAsync(options, () => providers++);
 
         var profile = () => context.GetActiveProfileAsync();
-        var pool = () => context.GetPoolAsync();
+        var services = () => context.CreateServiceProviderAsync();
 
         (await profile.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage($"*Profile '{requested}' given with --profile was not found*");
-        await pool.Should().ThrowAsync<InvalidOperationException>();
-        pools.VerifyNoOtherCalls();
+        await services.Should().ThrowAsync<InvalidOperationException>();
+        providers.Should().Be(0);
     }
 
     [Theory]
@@ -60,18 +61,25 @@ public sealed class McpProfileStartupTests : IDisposable
     public async Task ExistingProfile_ByNameOrIndex_IsLocked(string requested)
     {
         var options = McpSessionOptions.Parse(new[] { "--profile", requested, "--read-only" });
-        using var context = await CreateContextAsync(new Mock<IMcpConnectionPoolManager>().Object, options);
+        using var context = await CreateContextAsync(options);
 
         (await context.GetActiveProfileAsync()).Name.Should().Be("Dev");
         context.IsReadOnly.Should().BeTrue();
     }
 
-    private async Task<McpToolContext> CreateContextAsync(IMcpConnectionPoolManager pools, McpSessionOptions options)
+    private async Task<McpToolContext> CreateContextAsync(McpSessionOptions options, Action? onProviderCreated = null)
     {
         var store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
         var dev = new AuthProfile { Index = 1, Name = "Dev", Username = "dev@invalid.test", Environment = new() { Url = "https://dev.example.test" } };
         await store.SaveAsync(new ProfileCollection { Profiles = [dev], ActiveProfileIndex = 1 });
-        var context = new McpToolContext(pools, store, new Mock<ISecureCredentialStore>().Object, options);
+        var context = new McpToolContext(store, new Mock<ISecureCredentialStore>().Object, options)
+        {
+            ServiceProviderFactory = (_, _, _, _) =>
+            {
+                onProviderCreated?.Invoke();
+                return new ServiceCollection().BuildServiceProvider();
+            }
+        };
         await context.InitializeAsync();
         return context;
     }

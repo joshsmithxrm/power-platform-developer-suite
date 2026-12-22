@@ -80,8 +80,7 @@ public sealed class FlowBindingPreflightLiveTests(ITestOutputHelper output)
         var ct = deadline.Token;
         using var store = new ProfileStore();
         using var credentials = new NativeCredentialStore();
-        await using var pools = new McpConnectionPoolManager(profileStore: store);
-        using var context = new McpToolContext(pools, store, credentials, new() { Profile = "PPDS", Environment = Target });
+        using var context = new McpToolContext(store, credentials, new() { Profile = "PPDS", Environment = Target });
         await context.InitializeAsync(ct);
         await using var provider = await context.CreateServiceProviderAsync(ct);
         var guard = provider.GetRequiredService<IEnvironmentConfirmationService>();

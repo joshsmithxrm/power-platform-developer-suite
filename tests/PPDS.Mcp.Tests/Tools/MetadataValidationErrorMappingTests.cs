@@ -269,7 +269,7 @@ public sealed class MetadataValidationErrorMappingTests
             _directory = Path.Combine(_tempRoot, "ppds-validation-mapping-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_directory);
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
-            _context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
+            _context = new McpToolContext(_store,
                 new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = false })
             {
                 // The environment gate passes here; WriteToolEnvironmentConfirmationTests covers it (#1720).

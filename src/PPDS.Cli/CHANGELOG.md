@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** Removed the terminal UI and the `ppds interactive` command. Running `ppds` now prints help. Use the VS Code extension for visual exploration or `ppds query --help` for command-line queries. Existing profiles and environment settings are preserved.
 - The tool package no longer includes RadLine and Spectre.Console, which only the terminal UI used.
+- Internal services left over from the terminal UI, which no command used.
 - **Breaking: SQL is one read-only SELECT, which Dataverse runs itself.** PPDS no longer translates SQL to FetchXML or computes results, because its own engine returned wrong rows for ordinary statements (#2301). What you select is what you get: no added `...name` columns (select `statecodename` for a label), and no missing or extra rows from PPDS. What is gone:
   - SQL that writes. `INSERT`, `UPDATE`, `DELETE` and every other statement are refused before anything is sent. Use the `ppds data` commands to change records.
   - `WITH` queries, scripts of several statements, and statements over two environments (`[LABEL].table`).

@@ -186,8 +186,7 @@ export class SolutionsPanel extends WebviewPanelBase<SolutionsPanelWebviewToHost
             const result = await this.daemon.solutionsComponents(uniqueName, undefined, this.environmentUrl, this.profileName);
             if (!isCurrent()) return;
 
-            // Group components by type name using the shared utility
-            // (mirrors `PPDS.Cli.Services.SolutionComponentGrouper`).
+            // Group components by type name using the shared utility.
             const groups: ComponentGroupDto[] = groupComponentsByType<SolutionComponentInfoDto>(result.components)
                 .map(({ typeName, components }) => ({
                     typeName,

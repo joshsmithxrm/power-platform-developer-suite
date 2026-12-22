@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The third-party notices now list `dompurify` and `marked`, which the extension already included.
 - Data Explorer: a `TOP` or `DISTINCT` you typed is no longer removed before the query is sent. It used to be dropped whenever Top N and DISTINCT were not switched on in the menu, so the query returned other rows than asked for. Top N now replaces only the number, and keeps a typed `DISTINCT`. Where the panel cannot be sure that Top N or DISTINCT covers the whole result, as in a `UNION`, it does not run the query and says why (#2301).
 - Exporting a query says when the 100,000-row limit left rows out, and exporting a notebook cell says when the query has more rows than the cell returned.
 - **PPDS: Test Connection** uses a FetchXML query, so it also works where the SQL endpoint is switched off.
