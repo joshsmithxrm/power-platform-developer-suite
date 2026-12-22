@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -170,6 +171,11 @@ namespace PPDS.Migration.Formats
                 await writer.WriteAttributeStringAsync(null, "lookupType", null, field.LookupEntity).ConfigureAwait(false);
             }
 
+            if (field.MaxFileSizeKB.HasValue)
+            {
+                await writer.WriteAttributeStringAsync(null, "maxFileSizeKB", null, field.MaxFileSizeKB.Value.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+            }
+
             // Write validity flags (only when false to minimize file size; true is the default)
             if (!field.IsValidForCreate)
             {
@@ -187,8 +193,8 @@ namespace PPDS.Migration.Formats
                 var dateModeStr = field.DateMode switch
                 {
                     DateMode.Relative => "relative",
-                    DateMode.RelativeDaily => "relativedaily",
-                    DateMode.RelativeExact => "relativeexact",
+                    DateMode.RelativeDaily => "relativeDaily",
+                    DateMode.RelativeExact => "relativeExact",
                     _ => null
                 };
                 if (dateModeStr != null)

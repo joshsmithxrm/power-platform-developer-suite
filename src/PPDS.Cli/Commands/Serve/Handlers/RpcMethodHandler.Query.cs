@@ -250,7 +250,10 @@ public partial class RpcMethodHandler
         }
     }
 
-    /// <summary>Runs a FetchXML query and says why it failed when that is about the query (#2414).</summary>
+    /// <summary>
+    /// Runs a FetchXML query and says why it failed when that is about the query (#2414). A refusal by Dataverse is
+    /// worded in <see cref="SafeExecuteAsync"/>, as for every other request.
+    /// </summary>
     private static async Task<QueryResult> RunFetchXmlAsync(Func<Task<QueryResult>> run)
     {
         try
@@ -603,18 +606,6 @@ public class QuerySqlRequest
     [JsonPropertyName("count")] public bool Count { get; set; }
     [JsonPropertyName("environmentUrl")] public string? EnvironmentUrl { get; set; }
     [JsonPropertyName("profileName")] public string? ProfileName { get; set; }
-    [JsonPropertyName("dmlSafety")] public DmlSafetyRpcOptions? DmlSafety { get; set; }
-}
-
-/// <summary>
-/// Has no effect: SQL is read-only and every statement that writes is refused. The extension still sends it.
-/// </summary>
-public sealed class DmlSafetyRpcOptions
-{
-    [JsonPropertyName("isConfirmed")] public bool IsConfirmed { get; set; }
-    [JsonPropertyName("isDryRun")] public bool IsDryRun { get; set; }
-    [JsonPropertyName("noLimit")] public bool NoLimit { get; set; }
-    [JsonPropertyName("rowCap")] public int? RowCap { get; set; }
 }
 
 /// <summary>

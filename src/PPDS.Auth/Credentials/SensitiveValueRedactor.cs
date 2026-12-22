@@ -22,9 +22,9 @@ internal static class SensitiveValueRedactor
     /// </summary>
     public const string RedactedPlaceholder = "***REDACTED***";
 
-    // Keep in sync with ConnectionStringRedactor.SensitiveKeys.
+    // Keep in sync with ConnectionStringRedactor, also in leaving out PublicKeyToken, which is not a secret.
     private static readonly Regex Pattern = new(
-        @"(?<key>ClientSecret|Password|Secret|Key|Pwd|Token|ApiKey|AccessToken|RefreshToken|SharedAccessKey|AccountKey|Credential)(?<separator>\s*=\s*)(?:""[^""]*""|[^;]*)",
+        @"(?<key>ClientSecret|Password|Secret|Key|Pwd|(?<!\bPublicKey)Token|ApiKey|AccessToken|RefreshToken|SharedAccessKey|AccountKey|Credential)(?<separator>\s*=\s*)(?:""[^""]*""|[^;]*)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>

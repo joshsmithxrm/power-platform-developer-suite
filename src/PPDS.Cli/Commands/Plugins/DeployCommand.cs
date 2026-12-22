@@ -1080,6 +1080,9 @@ public static class DeployCommand
         IPluginRegistrationService registrationService, ICustomApiService customApiService,
         PluginRegistrationConfig config, CancellationToken cancellationToken)
     {
+        if (CustomApiDeploymentPlanner.FindRepeated(config) is { Count: > 0 } repeated)
+            throw new PpdsException(ErrorCodes.CustomApi.ValidationFailed,
+                $"{string.Join(" ", repeated.Select(api => api.Describe()))} Nothing was deployed.");
         var assemblies = config.Assemblies ?? [];
         var packages = assemblies.Where(a => string.Equals(a.Type, "Nuget", StringComparison.OrdinalIgnoreCase)).ToList();
         var registeredFirst = assemblies.SelectMany(a => a.Types.Select(t => t.TypeName))

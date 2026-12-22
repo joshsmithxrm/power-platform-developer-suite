@@ -40,8 +40,10 @@ ppds query sql --file ./report.sql --output-format Json   # SQL from a file, JSO
 - **Labels:** choices and lookups hold a code or an id. The label is its own
   column with `name` added, such as `statecodename` or `owneridname`.
 - **Row limit:** 5,000 rows, unless `--top` or the statement's own `TOP` or
-  `FETCH` says otherwise. PPDS says on stderr when the limit cut the result.
-  Never present a cut result as complete. To count, use `COUNT(*)`.
+  `FETCH` says otherwise. PPDS says on stderr when the limit cut the result;
+  never present that as complete. With `-f csv` the default limit is an error
+  instead (`Query.ResultIncomplete`), and no rows are written. To count, use
+  `COUNT(*)`.
 - **More rows:** raise `--top`, or read on with a unique order:
   `ORDER BY name, accountid OFFSET 5000 ROWS FETCH NEXT 5000 ROWS ONLY`.
 - **One environment per query.** To compare two environments, run the query in
@@ -60,8 +62,10 @@ ppds query fetch "<fetch top='5'><entity name='account'><attribute name='name'/>
 ppds query fetch --file ./active-accounts.xml --output-format Json
 ```
 
-A `distinct` or grouped FetchXML query with more than one page needs an
-`<order>`. Without one, rows can come twice or be missing.
+One request returns at most 5,000 rows (500 for an elastic table), and a larger
+`--top` does not change that. Read further with `--page 2` and so on. A
+`distinct` or grouped query then needs an `<order>`: without one, rows can come
+twice or be missing.
 
 ## Changing records
 

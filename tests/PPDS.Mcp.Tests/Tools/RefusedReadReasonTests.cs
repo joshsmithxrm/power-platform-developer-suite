@@ -143,7 +143,8 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
     }
 
     private const string Id = "11111111-1111-1111-1111-111111111111";
-    private const string Unprivileged = "Principal user is missing prvReadThing privilege";
+    private const string Unprivileged = "Principal user (Id=11111111-1111-1111-1111-111111111111) is missing prvReadThing privilege";
+    private const string PrivilegeNamed = "The signed-in user is missing the Dataverse privilege prvReadThing. An administrator can add it to one of the user's security roles.";
 
     [Theory]
     [InlineData("ppds_metadata_entities")]
@@ -166,7 +167,7 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
     {
         FailAll(Fault(Unprivileged));
 
-        Assert.Equal((ErrorCodes.Query.ExecutionFailed, "Dataverse refused the request: " + Unprivileged), await AnswerAsync(tool, Id));
+        Assert.Equal((ErrorCodes.Query.ExecutionFailed, PrivilegeNamed), await AnswerAsync(tool, Id));
     }
 
     [Theory]
@@ -181,8 +182,7 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
         var (code, message) = await AnswerAsync(tool, Id);
 
         Assert.Equal(expected, code);
-        Assert.EndsWith(". Dataverse refused the request: " + Unprivileged, message);
-        Assert.NotEqual("Dataverse refused the request: " + Unprivileged, message);
+        Assert.EndsWith(". " + PrivilegeNamed, message);
     }
 
     [Theory]
@@ -191,8 +191,8 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
     [InlineData("ppds_metadata_entity")]
     public async Task AnotherMissingRecord_IsNotReportedAsAMissingTable(string tool)
     {
-        const string text = "SystemUser With Id = 11111111-1111-1111-1111-111111111111 Does Not Exist";
-        FailAll(Fault(text, ObjectDoesNotExist));
+        const string text = "SystemUser With Id = (id) Does Not Exist";
+        FailAll(Fault("SystemUser With Id = 11111111-1111-1111-1111-111111111111 Does Not Exist", ObjectDoesNotExist));
 
         Assert.Equal((ErrorCodes.Query.ExecutionFailed, "Dataverse refused the request: " + text), await AnswerAsync(tool, "account"));
         Assert.Equal((ErrorCodes.Query.ExecutionFailed, "Dataverse refused the request: " + text), await AnswerAsync(tool, "systemuser"));

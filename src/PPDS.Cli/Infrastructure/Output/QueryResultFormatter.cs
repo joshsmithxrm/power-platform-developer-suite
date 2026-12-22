@@ -1,3 +1,5 @@
+using System.Globalization;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
 
@@ -5,7 +7,7 @@ namespace PPDS.Cli.Infrastructure.Output;
 
 /// <summary>
 /// Provides shared formatting methods for query results.
-/// Used by SQL command and history execute command.
+/// Used by the <c>query sql</c>, <c>query fetch</c> and <c>query history execute</c> commands.
 /// </summary>
 public static class QueryResultFormatter
 {
@@ -116,12 +118,17 @@ public static class QueryResultFormatter
     }
 
     /// <summary>
-    /// Writes query results as CSV to stdout. CSV holds only rows, so when more were left out, stderr says so.
+    /// Writes query results as CSV to stdout. CSV holds only rows and cannot say that more were left out. When the caller
+    /// asked for a part, stderr says so; otherwise the result is refused before anything is written.
     /// </summary>
     /// <param name="result">The query result to output as CSV.</param>
+    /// <param name="partRequested">Whether these are the rows, or the page, that the caller asked for.</param>
     /// <param name="pagingHint">What to say when rows were left out.</param>
-    public static void WriteCsvOutput(QueryResult result, string? pagingHint = null)
+    /// <exception cref="PpdsException"><c>Query.ResultIncomplete</c>: rows were left out that the caller did not limit.</exception>
+    public static void WriteCsvOutput(QueryResult result, bool partRequested, string? pagingHint = null)
     {
+        EnsureCsvComplete(result, partRequested, pagingHint);
+
         // Nothing to emit without a schema. When columns are known the header is
         // written even for zero rows, so CSV consumers still get column names
         // rather than silent zero-byte output (#1078).
@@ -152,6 +159,19 @@ public static class QueryResultFormatter
         if (result.MoreRecords)
         {
             Console.Error.WriteLine(pagingHint ?? PagingHint(result));
+        }
+    }
+
+    /// <summary>Refuses a result that was cut without the caller having asked for that part.</summary>
+    internal static void EnsureCsvComplete(QueryResult result, bool partRequested, string? pagingHint = null)
+    {
+        if (result.MoreRecords && !partRequested)
+        {
+            // Only SQL names its own hint, and only SQL can read more than one page at once.
+            var higherTop = pagingHint is null ? " Dataverse sends at most 5,000 rows per request (500 for an elastic table), so a higher --top may not help." : "";
+            throw new PpdsException(ErrorCodes.Query.ResultIncomplete,
+                $"The query has more than the {result.Count.ToString("N0", CultureInfo.InvariantCulture)} rows that were read, so the CSV would be incomplete. " +
+                $"No rows were written. {(pagingHint ?? PagingHint(result)).TrimEnd('.')}.{higherTop} To get only these rows, use --top {result.Count.ToString(CultureInfo.InvariantCulture)}.");
         }
     }
 

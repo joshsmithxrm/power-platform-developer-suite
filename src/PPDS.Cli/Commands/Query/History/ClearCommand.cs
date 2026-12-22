@@ -45,37 +45,53 @@ public static class ClearCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAsync(
+    /// <summary>
+    /// Runs the command. <paramref name="connect"/>, <paramref name="inputRedirected"/> and <paramref name="readLine"/>
+    /// replace the profile connection, <see cref="Console.IsInputRedirected"/> and <see cref="Console.ReadLine"/> in tests.
+    /// </summary>
+    internal static async Task<int> ExecuteAsync(
         string? profile,
         string? environment,
         bool force,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? connect = null,
+        bool? inputRedirected = null,
+        Func<string?>? readLine = null)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
+        if (!force && (inputRedirected ?? Console.IsInputRedirected))
+        {
+            writer.WriteError(new StructuredError(ErrorCodes.Operation.ConfirmationRequired,
+                "Clearing the query history asks to confirm, which is not possible with redirected input. Add --force to clear it without asking."));
+            return ExitCodes.ConfirmationRequired;
+        }
+
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfileAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken: cancellationToken);
+            await using var serviceProvider = connect is not null
+                ? await connect(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfileAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken: cancellationToken);
 
             var historyService = serviceProvider.GetRequiredService<IQueryHistoryService>();
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
             var environmentUrl = connectionInfo.EnvironmentUrl;
             var envDisplayName = connectionInfo.EnvironmentDisplayName ?? environmentUrl;
 
-            // Confirm unless --force is specified
-            if (!force && !globalOptions.IsJsonMode)
+            // Confirm unless --force is specified, whatever the output format
+            if (!force)
             {
                 Console.Error.WriteLine($"This will clear all query history for environment: {envDisplayName}");
                 Console.Error.Write("Are you sure? [y/N] ");
 
-                var response = Console.ReadLine();
+                var response = (readLine ?? Console.ReadLine)();
                 if (!string.Equals(response, "y", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(response, "yes", StringComparison.OrdinalIgnoreCase))
                 {

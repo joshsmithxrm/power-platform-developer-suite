@@ -76,7 +76,6 @@ namespace PPDS.Migration.DependencyInjection
             services.AddSingleton<IStateTransitionHandler>(sp => sp.GetRequiredService<ProductHandler>());
 
             services.AddSingleton<DuplicateRuleHandler>();
-            services.AddSingleton<IRecordTransformer>(sp => sp.GetRequiredService<DuplicateRuleHandler>());
             services.AddSingleton<IPostImportHandler>(sp => sp.GetRequiredService<DuplicateRuleHandler>());
 
             services.AddSingleton<OpportunityHandler>();

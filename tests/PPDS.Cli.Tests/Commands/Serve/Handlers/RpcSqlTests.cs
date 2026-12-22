@@ -69,8 +69,10 @@ public sealed class RpcSqlTests : IAsyncLifetime
 
     public static TheoryData<Exception, string, string?> FetchXmlFailures() => new()
     {
-        { new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = 1 }, new FaultReason("ORDER BY items must appear in the select list")),
-            ErrorCodes.Query.ExecutionFailed, "Dataverse refused the request: ORDER BY items must appear in the select list" },
+        { new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = 1 }, new FaultReason("No attribute 'x'. orgIndex: 2, id: 7d1a2b3c-0000-4000-8000-00000000abcd")),
+            ErrorCodes.External.DataverseRefused, "Dataverse refused the request: No attribute 'x'. orgIndex: 2, id: (id)" },
+        { new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = 1 }, new FaultReason("Principal user (Id=7d1a2b3c-0000-4000-8000-00000000abcd) is missing prvReadAccount privilege")),
+            ErrorCodes.External.MissingPrivilege, "The signed-in user is missing the Dataverse privilege prvReadAccount. An administrator can add it to one of the user's security roles." },
         { new QueryExecutionException(QueryErrorCode.ExecutionFailed, "Add an 'order' element to the FetchXML."), ErrorCodes.Query.ExecutionFailed, "Add an 'order' element to the FetchXML." },
         { new XmlException("The 'x' start tag does not match"), ErrorCodes.Query.InvalidFetchXml, "Invalid FetchXML: The 'x' start tag does not match" },
         { new IOException("C:\\secret\\file"), ErrorCodes.Operation.Internal, null },
@@ -157,15 +159,12 @@ public sealed class RpcSqlTests : IAsyncLifetime
         _tds.Verify(x => x.ExecuteSqlAsync("SELECT TOP 500 name FROM account", null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Sql_AWrite_IsRefusedAndNeverSent_EvenWhenConfirmed(bool confirmed)
+    [Fact]
+    public async Task Sql_AWrite_IsRefusedAndNeverSent()
     {
         var ex = await Assert.ThrowsAsync<RpcException>(() => _handler.QuerySqlAsync(new QuerySqlRequest
         {
-            Sql = "DELETE FROM account WHERE name = 'x'",
-            DmlSafety = new DmlSafetyRpcOptions { IsConfirmed = confirmed }
+            Sql = "DELETE FROM account WHERE name = 'x'"
         }));
 
         Assert.Equal(ErrorCodes.Query.TdsIncompatible, ex.StructuredErrorCode);

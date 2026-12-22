@@ -38,6 +38,9 @@ namespace PPDS.Migration.Import
             TrackedProgress = Progress;
         }
 
+        /// <summary>How far relative dates move, the same for every table (<see cref="DateShiftPlan"/>).</summary>
+        internal TimeSpan DateShift { get; set; }
+
         /// <summary>
         /// Gets the migration data containing records to import.
         /// </summary>
@@ -156,19 +159,5 @@ namespace PPDS.Migration.Import
         /// Defaults to a local <see cref="WarningCollector"/> so phase tests do not need to wire it.
         /// </summary>
         public IWarningCollector Warnings { get; set; } = new WarningCollector();
-
-        /// <summary>
-        /// Gets or sets the source Entity Type Code to logical name mapping.
-        /// Used by DuplicateRuleHandler to remap baseentitytypecode and matchingentitytypecode fields.
-        /// Key is the source ETC (int), value is the entity logical name.
-        /// </summary>
-        public Dictionary<int, string>? SourceEntityTypeCodes { get; set; }
-
-        /// <summary>
-        /// Gets or sets the target logical name to Entity Type Code mapping.
-        /// Used by DuplicateRuleHandler to remap baseentitytypecode and matchingentitytypecode fields.
-        /// Key is the entity logical name, value is the target ETC (int).
-        /// </summary>
-        public Dictionary<string, int>? TargetEntityTypeCodes { get; set; }
     }
 }

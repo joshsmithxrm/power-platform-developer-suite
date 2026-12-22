@@ -38,6 +38,11 @@ public static class McpToolErrorHelper
     /// <param name="ex">The originating <see cref="PpdsException"/>.</param>
     /// <exception cref="McpException">Always thrown.</exception>
     public static void ThrowStructuredError(PpdsException ex)
+        => throw new McpException(StructuredError(ex), McpErrorCode.InternalError);
+
+    /// <summary>The JSON text that <see cref="ThrowStructuredError(PpdsException)"/> sends for <paramref name="ex"/>.</summary>
+    /// <param name="ex">The originating <see cref="PpdsException"/>.</param>
+    internal static string StructuredError(PpdsException ex)
     {
         var payload = new StructuredErrorPayload
         {
@@ -46,8 +51,7 @@ public static class McpToolErrorHelper
             Context = ex.Context?.ToDictionary(k => k.Key, v => v.Value?.ToString())
         };
 
-        var json = JsonSerializer.Serialize(payload, SerializerOptions);
-        throw new McpException(json, McpErrorCode.InternalError);
+        return JsonSerializer.Serialize(payload, SerializerOptions);
     }
 
     /// <summary>
@@ -93,8 +97,8 @@ public static class McpToolErrorHelper
 
     /// <summary>
     /// For a tool that only reads: says why Dataverse refused the read, so an agent can correct its request or choose
-    /// another way (#2357). Dataverse's text is about the query, its tables and columns; known secret keys are redacted
-    /// from it, as the CLI does, and its length is limited. A <see cref="PpdsException"/> keeps its code and message, and
+    /// another way (#2357). <see cref="DataverseRefusal"/> words the reason, as for the
+    /// daemon. A <see cref="PpdsException"/> keeps its code and message, and
     /// the reason follows. Every other failure is reported as <see cref="ThrowStructuredError(Exception)"/> does.
     /// </summary>
     /// <param name="ex">The originating exception.</param>
@@ -109,13 +113,8 @@ public static class McpToolErrorHelper
             if (cause is not FaultException<OrganizationServiceFault> fault)
                 continue;
 
-            var reason = DataverseRefusal.Reason(fault);
             if (ex is PpdsException ppds)
-            {
-                if (!ppds.UserMessage.Contains(reason, StringComparison.Ordinal))
-                    ppds = new PpdsException(ppds.ErrorCode, $"{ppds.UserMessage} {reason}", ex) { Context = ppds.Context };
-                ThrowStructuredError(ppds);
-            }
+                ThrowStructuredError(new PpdsException(ppds.ErrorCode, DataverseRefusal.Message(ppds), ex) { Context = ppds.Context });
 
             // Dataverse's error code does not tell a missing table from any other missing record, such as the user.
             if (table is not null && Regex.IsMatch(fault.Message, $@"\bentity with (a )?name (= )?'?{Regex.Escape(table)}\b", RegexOptions.IgnoreCase))
@@ -125,7 +124,7 @@ public static class McpToolErrorHelper
                     "ppds_metadata_entities lists them.", ex));
             }
 
-            ThrowStructuredError(new PpdsException(ErrorCodes.Query.ExecutionFailed, reason, ex));
+            ThrowStructuredError(new PpdsException(ErrorCodes.Query.ExecutionFailed, DataverseRefusal.Reason(fault), ex));
         }
 
         if (ex is PpdsException own)
@@ -134,13 +133,13 @@ public static class McpToolErrorHelper
     }
 
     /// <summary>
-    /// The saved sign-in is missing or cannot be read, and no window may open: PPDS's own message says how to sign in.
+    /// The saved sign-in is missing or cannot be read and no window may open, or another account signed in: PPDS's own
+    /// message says what to do.
     /// </summary>
     private static void ThrowIfSignInIsNeeded(Exception ex)
     {
-        var error = ExceptionMapper.Map(ex);
-        if (error.Code is ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable)
-            ThrowStructuredError(new PpdsException(error.Code, error.Message, ex));
+        if (ExceptionMapper.FindSignInRefusal(ex) is { ErrorCode: { } code } refusal)
+            ThrowStructuredError(new PpdsException(code, refusal.Message, ex));
     }
 
     /// <summary>

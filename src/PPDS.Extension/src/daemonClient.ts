@@ -999,7 +999,6 @@ export class DaemonClient implements vscode.Disposable {
         profileName?: string;
         top?: number;
         count?: boolean;
-        dmlSafety?: { isConfirmed?: boolean; isDryRun?: boolean; noLimit?: boolean; rowCap?: number };
     }, token?: CancellationToken): Promise<QueryResultResponse> {
         await this.ensureConnected();
 

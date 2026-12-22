@@ -411,7 +411,7 @@ public partial class RpcMethodHandler
         EnvironmentColor? parsedColor = null;
         if (!string.IsNullOrWhiteSpace(color))
         {
-            if (!Enum.TryParse<EnvironmentColor>(color, ignoreCase: true, out var c))
+            if (!EnumMemberName.TryParse<EnvironmentColor>(color, out var c))
             {
                 throw new RpcException(
                     ErrorCodes.Validation.InvalidArguments,

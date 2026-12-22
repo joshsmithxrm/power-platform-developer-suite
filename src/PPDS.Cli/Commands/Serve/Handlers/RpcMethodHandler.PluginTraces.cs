@@ -264,7 +264,7 @@ public partial class RpcMethodHandler
                 "The 'level' parameter is required");
         }
 
-        if (!Enum.TryParse<PluginTraceLogSetting>(level, ignoreCase: true, out var setting))
+        if (!EnumMemberName.TryParse<PluginTraceLogSetting>(level, out var setting))
         {
             throw new RpcException(
                 ErrorCodes.Validation.InvalidValue,

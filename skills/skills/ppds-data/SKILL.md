@@ -105,8 +105,9 @@ ppds data update --entity contact --file fix.csv --dry-run -f json
    step 1. Never switch to `--force`, which compares nothing.
 6. Check the result with a query that also counts records that should not change.
 
-If step 1 says on stderr that the row limit cut the result, the file is
-incomplete: raise `--top` and start over.
+If step 1 fails with `Query.ResultIncomplete`, there are more rows than the
+default limit: raise `--top`. If you gave `--top` and stderr says that the row
+limit cut the result, the file is incomplete: raise it and start over.
 
 ## Common mistakes (do not invent these)
 

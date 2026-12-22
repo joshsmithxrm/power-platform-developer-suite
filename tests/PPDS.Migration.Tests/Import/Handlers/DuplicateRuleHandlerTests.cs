@@ -41,46 +41,6 @@ public class DuplicateRuleHandlerTests
     }
 
     [Fact]
-    public void RemapsEntityTypeCodes()
-    {
-        // Source environment: ETC 1 = "account"
-        // Target environment: "account" = ETC 2
-        _context.SourceEntityTypeCodes = new Dictionary<int, string>
-        {
-            [1] = "account",
-            [10] = "contact"
-        };
-        _context.TargetEntityTypeCodes = new Dictionary<string, int>
-        {
-            ["account"] = 2,
-            ["contact"] = 20
-        };
-
-        var record = new Entity("duplicaterule") { Id = Guid.NewGuid() };
-        record["baseentitytypecode"] = 1;
-        record["matchingentitytypecode"] = 10;
-        record["name"] = "Test Rule";
-
-        var result = _handler.Transform(record, _context);
-
-        result.GetAttributeValue<int>("baseentitytypecode").Should().Be(2);
-        result.GetAttributeValue<int>("matchingentitytypecode").Should().Be(20);
-        result.GetAttributeValue<string>("name").Should().Be("Test Rule");
-    }
-
-    [Fact]
-    public void Transform_NoTargetEtcMapping_LeavesFieldUnchanged()
-    {
-        // No ETC mappings configured
-        var record = new Entity("duplicaterule") { Id = Guid.NewGuid() };
-        record["baseentitytypecode"] = 1;
-
-        var result = _handler.Transform(record, _context);
-
-        result.GetAttributeValue<int>("baseentitytypecode").Should().Be(1);
-    }
-
-    [Fact]
     public async Task UnwrittenRule_CannotPublishWithOnlyAnIdMapping()
     {
         var source = Guid.NewGuid();

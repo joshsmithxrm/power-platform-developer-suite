@@ -325,6 +325,21 @@ public class InteractiveSignInGuardCoverageTests
             because: "an interactive acquisition without an unconditional guard before it can open a browser or wait on a device code inside a test");
     }
 
+    /// <summary>The browser flow itself cannot run in a test, so this checks that its result is compared with the profile too (#2155).</summary>
+    [Fact]
+    public void EveryMsalInteractiveAcquisition_IsCheckedForTheProfilesAccount()
+    {
+        var members = ProductSources()
+            .SelectMany(source => InteractiveAcquisitions(source.Root)
+                .GroupBy(call => call.Ancestors().OfType<MemberDeclarationSyntax>().First())
+                .Select(member => (Where: Location(source.Path, member.First()), Acquired: member.Count(), Checked: member.Key.DescendantNodes()
+                    .OfType<InvocationExpressionSyntax>().Count(i => i.Expression is MemberAccessExpressionSyntax { Name.Identifier.Text: "RequireAccount" }))))
+            .ToList();
+
+        members.Sum(m => m.Acquired).Should().BeGreaterThanOrEqualTo(7);
+        members.Where(m => m.Acquired != m.Checked).Should().BeEmpty();
+    }
+
     [Fact]
     public void EveryServiceClientConstruction_IsGuardedOrGetsItsTokenFromAProviderFunction()
     {

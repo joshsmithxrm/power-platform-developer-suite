@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -25,18 +26,39 @@ public static partial class FetchXmlPageSize
         return fetchXml.Insert(start + "<fetch".Length, $" count=\"{rows}\"");
     }
 
+    /// <summary>
+    /// Returns the query with this <c>top</c> in place of its own <c>top</c> or <c>count</c>, which Dataverse refuses next to
+    /// a <c>top</c>. Text that is not XML is returned unchanged: Dataverse is never asked for it.
+    /// </summary>
+    public static string WithTop(string fetchXml, int top)
+    {
+        if (Root(fetchXml) is not { } fetch)
+        {
+            return fetchXml;
+        }
+
+        fetch.SetAttributeValue("count", null);
+        fetch.SetAttributeValue("top", top);
+        return fetch.ToString(SaveOptions.DisableFormatting);
+    }
+
+    /// <summary>
+    /// The number of rows the query itself asks for with <c>top</c> or else <c>count</c>; null when it names none. A number
+    /// below 1 is none: Dataverse ignores such a <c>count</c> and sends a full page.
+    /// </summary>
+    public static int? RequestedRows(string fetchXml)
+    {
+        var fetch = Root(fetchXml);
+        return int.TryParse((fetch?.Attribute("top") ?? fetch?.Attribute("count"))?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rows) && rows > 0
+            ? rows
+            : null;
+    }
+
     /// <summary>True when the query itself says which page to read. Text that is not XML does not: Dataverse is never asked for it.</summary>
     public static bool NamesItsOwnPage(string fetchXml)
     {
-        try
-        {
-            var fetch = XDocument.Parse(fetchXml).Root;
-            return fetch?.Attribute("page") != null || fetch?.Attribute("paging-cookie") != null;
-        }
-        catch (XmlException)
-        {
-            return false;
-        }
+        var fetch = Root(fetchXml);
+        return fetch?.Attribute("page") != null || fetch?.Attribute("paging-cookie") != null;
     }
 
     /// <summary>
@@ -50,6 +72,18 @@ public static partial class FetchXmlPageSize
             && XDocument.Parse(result.ExecutedFetchXml).Root is { } fetch
             && (IsTrue(fetch.Attribute("distinct")) || IsTrue(fetch.Attribute("aggregate")))
             && !fetch.Descendants("order").Any();
+
+    private static XElement? Root(string fetchXml)
+    {
+        try
+        {
+            return XDocument.Parse(fetchXml).Root;
+        }
+        catch (XmlException)
+        {
+            return null;
+        }
+    }
 
     private static bool IsTrue(XAttribute? attribute)
         => attribute?.Value.Trim() is { } value && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));

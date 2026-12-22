@@ -21,7 +21,6 @@ public partial class RpcMethodHandler
     /// </summary>
     internal static readonly IReadOnlyList<string> DaemonCapabilities =
     [
-        "query.dmlSafety",
         "query.profileIdentity",
         "env.confirmLowerProtection",
     ];
