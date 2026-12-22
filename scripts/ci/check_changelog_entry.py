@@ -115,7 +115,7 @@ HOW_TO_STATE = (
 )
 INTERNAL_HINT = (
     "If nothing user-visible changed, the maintainer can exempt the pull request "
-    f"with the `{INTERNAL_LABEL}` label (see docs/MERGE-POLICY.md)."
+    f"with the `{INTERNAL_LABEL}` label (see CONTRIBUTING.md#process)."
 )
 
 
