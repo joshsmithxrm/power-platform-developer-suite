@@ -38,6 +38,7 @@ internal static class FilterTestColumns
         Column("industrycode", "Picklist"),
         Column("donotemail", "Boolean"),
         Column("interests", "Virtual"),
+        Column("secret", "String", b => b.IsSecured = true),
         Column("versionnumber", "BigInt"),
         Column("processid", "Uniqueidentifier"),
         Column("primarycontactidname", "String", b => b.AttributeOf = "primarycontactid"),
@@ -70,6 +71,7 @@ internal static class FilterTestColumns
         public string? Format { get; set; }
         public List<string>? Targets { get; set; }
         public string? AttributeOf { get; set; }
+        public bool IsSecured { get; set; }
 
         public AttributeMetadataDto Build() => new()
         {
@@ -84,6 +86,7 @@ internal static class FilterTestColumns
             Format = Format,
             Targets = Targets,
             AttributeOf = AttributeOf,
+            IsSecured = IsSecured,
         };
     }
 }

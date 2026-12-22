@@ -383,7 +383,7 @@ public static class DeleteCommand
             // Confirmation prompt (unless --force)
             if (!force)
             {
-                if (!Console.IsInputRedirected)
+                if (!DataCommandGroup.IsInputRedirected())
                 {
                     Console.Error.Write($"Type 'delete {idsToDelete.Count}' to confirm, or Ctrl+C to cancel: ");
                     var confirmation = Console.ReadLine();
@@ -394,6 +394,13 @@ public static class DeleteCommand
                         return ExitCodes.Success;
                     }
                     Console.Error.WriteLine();
+
+                    // Records can start or stop matching while the confirmation waits.
+                    if (!string.IsNullOrEmpty(filter))
+                    {
+                        await dataQueryService.EnsureFilterSelectionUnchangedAsync(
+                            entity, filter, limit, idsToDelete, cancellationToken);
+                    }
                 }
                 else
                 {

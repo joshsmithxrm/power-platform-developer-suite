@@ -97,6 +97,26 @@ public sealed class DataQueryService : IDataQueryService
     }
 
     /// <inheritdoc />
+    public async Task EnsureFilterSelectionUnchangedAsync(
+        string entity,
+        string whereFilter,
+        int? limit,
+        IReadOnlyCollection<Guid> confirmed,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(confirmed);
+
+        var current = await QueryIdsByFilterAsync(entity, whereFilter, limit, cancellationToken);
+        if (new HashSet<Guid>(confirmed).SetEquals(current))
+            return;
+
+        // With a limit the second read can stop early, so the message gives no counts of what changed.
+        throw new PpdsException(ErrorCodes.Operation.SelectionChanged,
+            $"The records of '{entity}' that match the filter changed after the preview, so they are not the " +
+            $"{confirmed.Count} you confirmed. Nothing was changed. Run the command again and check the new preview.");
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<Guid>> QueryIdsByFilterAsync(
         string entity,
         string whereFilter,

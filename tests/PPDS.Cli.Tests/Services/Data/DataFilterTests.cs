@@ -162,6 +162,10 @@ public class DataFilterTests
         { "NULL = name", "a comparison with NULL" },
         { "name NOT IN ('a', NULL)", "NULL in an IN list" },
         { "NOT name = 'x'", "NOT (...)" },
+        { "numberofemployees = 0 -- AND name = 'x'", "a comment (-- or /* */)" },
+        { "numberofemployees = 0 /* AND name = 'x' */", "a comment (-- or /* */)" },
+        { "/* all */ numberofemployees = 0", "a comment (-- or /* */)" },
+        { "numberofemployees = 0 AND -- open\n name = 'x'", "a comment (-- or /* */)" },
         { "name = N'a' AND (numberofemployees = 0 OR UPPER(name) = N'A')", "a function" },
     };
 

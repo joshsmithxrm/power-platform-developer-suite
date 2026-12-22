@@ -358,13 +358,13 @@ ppds data update --entity account --id 00000000-0000-0000-0000-000000000001 --se
 ppds data update --entity account --file updates.csv --id-column accountid
 
 # Query-based update
-ppds data update --entity account --filter "statecode eq 0" --set "description=Active account"
+ppds data update --entity account --filter "statecode = 0" --set "description=Active account"
 
 # Dry-run (preview without updating)
-ppds data update --entity account --filter "statecode eq 0" --set "description=Updated" --dry-run
+ppds data update --entity account --filter "statecode = 0" --set "description=Updated" --dry-run
 
 # Non-interactive (for CI/CD)
-ppds data update --entity account --filter "statecode eq 0" --set "description=Updated" --force
+ppds data update --entity account --filter "statecode = 0" --set "description=Updated" --force
 ```
 
 Options:

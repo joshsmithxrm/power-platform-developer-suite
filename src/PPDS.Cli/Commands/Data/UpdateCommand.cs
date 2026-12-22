@@ -24,7 +24,11 @@ public static class UpdateCommand
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
+    internal static Command Create(
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
         var entityOption = new Option<string>("--entity", "-e")
         {
@@ -233,7 +237,7 @@ public static class UpdateCommand
                 force, dryRun, limit, batchSize,
                 bypassPlugins, bypassFlows, continueOnError,
                 profile, environment, globalOptions,
-                cancellationToken);
+                cancellationToken, providerFactory);
         });
 
         return command;
@@ -258,7 +262,8 @@ public static class UpdateCommand
         string? profileName,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory = null)
     {
         try
         {
@@ -274,13 +279,15 @@ public static class UpdateCommand
                 Console.Error.WriteLine("Connecting to Dataverse...");
             }
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profileName,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = providerFactory is null
+                ? await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profileName,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken)
+                : await providerFactory(profileName, environment, globalOptions, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
             {
@@ -421,7 +428,7 @@ public static class UpdateCommand
             // Confirmation prompt (unless --force)
             if (!force)
             {
-                if (!Console.IsInputRedirected)
+                if (!DataCommandGroup.IsInputRedirected())
                 {
                     Console.Error.Write($"Type 'update {entitiesToUpdate.Count}' to confirm, or Ctrl+C to cancel: ");
                     var confirmation = Console.ReadLine();
@@ -432,6 +439,13 @@ public static class UpdateCommand
                         return ExitCodes.Success;
                     }
                     Console.Error.WriteLine();
+
+                    // Records can start or stop matching while the confirmation waits.
+                    if (!string.IsNullOrEmpty(filter))
+                    {
+                        await dataQueryService.EnsureFilterSelectionUnchangedAsync(
+                            entity, filter, limit, entitiesToUpdate.Select(e => e.Id).ToList(), cancellationToken);
+                    }
                 }
                 else
                 {

@@ -263,6 +263,11 @@ public static class ErrorCodes
 
         /// <summary>A conflicting operation is already in progress.</summary>
         public const string InProgress = "Operation.InProgress";
+
+        /// <summary>
+        /// The records a <c>--filter</c> matches changed between the preview and the write, so nothing was written.
+        /// </summary>
+        public const string SelectionChanged = "Operation.SelectionChanged";
     }
 
     /// <summary>

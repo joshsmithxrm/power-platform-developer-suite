@@ -110,6 +110,15 @@ public static class DataFilter
                 $"The filter is not a SQL condition{where}. Write a condition such as \"name = N'Contoso' AND numberofemployees > 10\".");
         }
 
+        // The parser drops comments, and "-- ..." hides the rest of its line: a filter joined onto one line would lose a part.
+        var comment = condition.ScriptTokenStream?.FirstOrDefault(t =>
+            t.TokenType is TSqlTokenType.SingleLineComment or TSqlTokenType.MultilineComment);
+        if (comment is not null)
+        {
+            throw Refuse(comment.Line, comment.Column, "a comment (-- or /* */)",
+                "Its text would be left out of the filter. Remove the comment.");
+        }
+
         return condition;
     }
 
@@ -370,11 +379,11 @@ public static class DataFilter
     internal static PpdsException Refuse(TSqlFragment part, string kind, string instead)
         => Refuse(part.StartLine, part.StartColumn, kind, instead);
 
-    internal static PpdsException Refuse(int line, int column, string kind, string instead)
+    internal static PpdsException Refuse(int line, int column, string kind, string instead, bool withGeneralAdvice = true)
     {
         // The position and the kind of the part, never its text: the filter may hold values that are not to be echoed.
         var message = $"The filter cannot be used: {kind} at line {line}, column {column} is not supported here. " +
-            $"Nothing was read or changed.{(instead.Length > 0 ? " " + instead : "")}{Instead}";
+            $"Nothing was read or changed.{(instead.Length > 0 ? " " + instead : "")}{(withGeneralAdvice ? Instead : "")}";
         return new PpdsException(ErrorCodes.Validation.FilterNotSupported, message);
     }
 

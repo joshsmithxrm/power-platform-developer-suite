@@ -58,6 +58,27 @@ public interface IDataQueryService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Selects the records of <paramref name="whereFilter"/> again and refuses if they are not exactly
+    /// <paramref name="confirmed"/>. A command calls it after the person confirmed the records of the preview and before
+    /// it writes, because a record can start or stop matching while the confirmation waits.
+    /// </summary>
+    /// <param name="entity">Logical name of the entity.</param>
+    /// <param name="whereFilter">The SQL condition the confirmed records were selected with.</param>
+    /// <param name="limit">The limit the confirmed records were selected with.</param>
+    /// <param name="confirmed">The ids that were confirmed.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// Thrown with <c>Operation.SelectionChanged</c> when the records differ, and as for
+    /// <see cref="QueryIdsByFilterAsync"/> when they cannot be read.
+    /// </exception>
+    Task EnsureFilterSelectionUnchangedAsync(
+        string entity,
+        string whereFilter,
+        int? limit,
+        IReadOnlyCollection<Guid> confirmed,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Fetches a batch of record IDs for the truncate loop (primary-key column only, no filter).
     /// </summary>
     /// <param name="entity">Logical name of the entity.</param>

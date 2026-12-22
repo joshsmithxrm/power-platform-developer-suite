@@ -123,6 +123,13 @@ public class DataFilterExactRowsTests
         { "donotemail = 1.0", "a value other than 0 or 1 against a yes/no column" },
         { "donotemail >= 1", "a range comparison (<, <=, >, >=, BETWEEN) on a yes/no column" },
 
+        // Column-level security: a hidden value can count as empty, so IS NULL could select every row.
+        { "secret IS NULL", "a column with column-level security" },
+        { "secret IS NOT NULL", "a column with column-level security" },
+        { "name = 'x' AND secret = 'y'", "a column with column-level security" },
+        { "secret LIKE 'y%' OR name = 'x'", "a column with column-level security" },
+        { "secret NOT IN ('y')", "a column with column-level security" },
+
         // Column kinds not supported.
         { "interests = 1", "a column of a kind not supported in a filter (Virtual)" },
         { "versionnumber > 5", "not supported in a filter (big whole number)" },
@@ -172,6 +179,51 @@ public class DataFilterExactRowsTests
         ex.Which.ErrorCode.Should().Be(ErrorCodes.Validation.FilterNotSupported);
         ex.Which.UserMessage.Should().Contain(kind).And.Contain("at line 1, column ");
         fake.AnythingRead.Should().BeFalse("a refused filter reads no record");
+    }
+
+    [Fact]
+    public async Task ASecuredColumn_IsRefusedWithoutPointingToQuerySql()
+    {
+        // 'query sql' reads through the same security, so the same hidden values would come back as empty there.
+        var act = () => Service(SixAccounts()).QueryIdsByFilterAsync(Entity, "secret IS NULL", limit: null);
+
+        (await act.Should().ThrowAsync<PpdsException>()).Which.UserMessage.Should().NotContain("query sql").And.Contain("--file");
+    }
+
+    // --- The second selection, after the confirmation -------------------------------------------------------------
+
+    [Fact]
+    public async Task SelectionUnchanged_InAnyOrder_Passes()
+    {
+        var fake = SixAccounts();
+        var service = Service(fake);
+        var ids = await service.QueryIdsByFilterAsync(Entity, "numberofemployees = 0", limit: 3);
+
+        var act = () => service.EnsureFilterSelectionUnchangedAsync(Entity, "numberofemployees = 0", 3, ids.Reverse().ToList());
+
+        await act.Should().NotThrowAsync();
+        fake.FetchXmls.Should().HaveCount(2, "the records are read again");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(3)]
+    public async Task SelectionChanged_IsRefused_WhenARecordStartsStopsOrReplacesAMatch(int? limit)
+    {
+        var fake = SixAccounts();
+        var service = Service(fake);
+        var ids = await service.QueryIdsByFilterAsync(Entity, "numberofemployees = 0", limit);
+        async Task Refused(IReadOnlyCollection<Guid> confirmed)
+        {
+            var act = () => service.EnsureFilterSelectionUnchangedAsync(Entity, "numberofemployees = 0", limit, confirmed);
+            var ex = (await act.Should().ThrowAsync<PpdsException>()).Which;
+            ex.ErrorCode.Should().Be(ErrorCodes.Operation.SelectionChanged);
+            ex.UserMessage.Should().Contain("Nothing was changed");
+        }
+
+        await Refused(ids.Skip(1).ToList());
+        await Refused([.. ids, fake.IdOf("r4")]);
+        await Refused([.. ids.Skip(1), fake.IdOf("r4")]);
     }
 
     /// <summary>Admitted filters on the six accounts, with the rows SQL Server selects for the same WHERE.</summary>

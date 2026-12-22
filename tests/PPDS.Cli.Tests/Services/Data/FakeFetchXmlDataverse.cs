@@ -45,6 +45,9 @@ internal sealed class FakeFetchXmlDataverse
         return id;
     }
 
+    /// <summary>Changes a value of a row, as another user would between two reads.</summary>
+    public void Set(string label, string column, object? value) => _rows.Single(r => r.Label == label).Values[column] = value;
+
     public Guid IdOf(string label) => _rows.Single(r => r.Label == label).Id;
 
     public string LabelOf(Guid id) => _rows.Single(r => r.Id == id).Label;

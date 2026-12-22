@@ -70,6 +70,15 @@ internal static class DataFilterOperandAdmission
     /// <exception cref="PpdsException"><see cref="ErrorCodes.Validation.FilterNotSupported"/> when not admitted.</exception>
     public static string? Admit(DataFilterColumn column, DataFilterUse use, DataFilterLiteral? literal)
     {
+        // Dataverse can treat a secured value the caller may not read as empty while it evaluates the filter, so IS NULL
+        // would select records whose value is only hidden. 'query sql' reads through the same filter and is no way out.
+        if (column.Metadata.IsSecured)
+        {
+            throw DataFilter.Refuse(column.Line, column.Column, "a column with column-level security",
+                "Dataverse can treat a value you may not read as empty, so the filter could select other records than it says. " +
+                "Leave this column out of the filter, or pass the ids of the records with --file.", withGeneralAdvice: false);
+        }
+
         var (kind, kindName) = KindOf(column.Metadata);
         if (kind == ColumnKind.Unsupported)
         {
