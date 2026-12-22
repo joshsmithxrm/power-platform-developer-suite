@@ -44,7 +44,7 @@ namespace PPDS.Migration.Import
         }
 
         private const string NotWrittenReason =
-            "the referenced record was not written by this import (it is not in the data, a filter or a skipped entity left it out, or its write failed)";
+            "this import tried to write the referenced record and could not confirm it";
 
         /// <inheritdoc />
         public string PhaseName => "Deferred Fields";
@@ -76,6 +76,10 @@ namespace PPDS.Migration.Import
                 }
 
                 var fieldList = string.Join(", ", fields);
+                var required = context.Data.Schema.Entities
+                    .FirstOrDefault(table => table.LogicalName.Equals(entityName, StringComparison.OrdinalIgnoreCase))?
+                    .Fields.Where(field => field.IsRequired).Select(field => field.LogicalName)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
                 var updates = new List<Entity>();
                 var sourceIds = new List<Guid>();
@@ -98,20 +102,43 @@ namespace PPDS.Migration.Import
                     var update = new Entity(entityName, newId);
                     var hasUpdates = false;
                     List<string>? unresolved = null;
+                    var requiredMissing = false;
 
                     foreach (var fieldName in fields)
                     {
-                        if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
+                        if (WaitingLookup(context, record, fieldName) is { } er)
                         {
-                            // Resolved only if the referenced record was written by this import's entity
-                            // phase: not filtered out, and its write did not fail.
+                            var how = context.Lookups?.HowToSet(entityName, fieldName) ?? DeferredWrite.Update;
+                            if (how == DeferredWrite.CreateOnly)
+                            {
+                                context.Warnings.AddWarning(new ImportWarning
+                                {
+                                    Code = ImportWarningCodes.UnresolvedLookupSkipped,
+                                    Entity = entityName,
+                                    Message = $"Record {record.Id}: lookup {fieldName} -> {er.LogicalName} {er.Id} was left unset: " +
+                                              "the target accepts this column only when the record is created, and the record it " +
+                                              "names is written later.",
+                                    Impact = "1 lookup left unset"
+                                });
+                            }
+                            if (how != DeferredWrite.Update)
+                                continue;
+
                             if (context.TryGetWrittenId(er.LogicalName, er.Id, out var mappedId))
                             {
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);
                                 hasUpdates = true;
                             }
+                            else if (context.WrittenRecords?.HasUnconfirmedAttempt(er.LogicalName, er.Id) == false)
+                            {
+                                // The same rule as the first write: this import did not try to write the record
+                                // (a filter left it out), so the lookup is sent and Dataverse decides.
+                                update[fieldName] = context.Lookups?.ForUnwritten(er) ?? new EntityReference(er.LogicalName, er.Id);
+                                hasUpdates = true;
+                            }
                             else
                             {
+                                requiredMissing |= required?.Contains(fieldName) == true;
                                 (unresolved ??= new List<string>()).Add(
                                     $"{fieldName} -> {er.LogicalName} {er.Id}");
                             }
@@ -120,7 +147,7 @@ namespace PPDS.Migration.Import
 
                     if (unresolved != null)
                     {
-                        if (skipUnresolved)
+                        if (skipUnresolved && !requiredMissing)
                         {
                             foreach (var lookup in unresolved)
                             {
@@ -145,8 +172,9 @@ namespace PPDS.Migration.Import
                                           $"{NotWrittenReason}. None of the record's " +
                                           $"deferred lookups ({fieldList}) was set; they are not part of the record's " +
                                           "entity-phase write. " +
-                                          "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups " +
-                                          "(--skip-unresolved-lookups)."
+                                          (requiredMissing
+                                              ? "A required lookup cannot be skipped."
+                                              : "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups (--skip-unresolved-lookups).")
                             };
                             unresolvedErrors.Add(unresolvedError);
 
@@ -232,6 +260,12 @@ namespace PPDS.Migration.Import
             return phase;
         }
 
+        // The value the first write held back, or, when there was no entity phase, the record's own.
+        private static EntityReference? WaitingLookup(ImportContext context, Entity record, string field) =>
+            context.Lookups != null
+                ? context.Lookups.HeldBack(record, field)
+                : record.Contains(field) ? record[field] as EntityReference : null;
+
         // These lookups are listed as warnings, not errors, so a record whose write failed is not counted
         // as failed a second time.
         private static void WarnWriteUnknown(
@@ -239,7 +273,8 @@ namespace PPDS.Migration.Import
         {
             foreach (var fieldName in fields)
             {
-                if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
+                if (WaitingLookup(context, record, fieldName) is { } er &&
+                    context.Lookups?.HowToSet(entityName, fieldName) is null or DeferredWrite.Update)
                 {
                     context.Warnings.AddWarning(new ImportWarning
                     {
@@ -295,6 +330,14 @@ namespace PPDS.Migration.Import
                 {
                     outcomes.AddUnconfirmed(entityName, sourceIds[offset + error.Index]);
                     unconfirmed++;
+                }
+                foreach (var error in returned.Errors.Where(error => !error.IsUnconfirmed))
+                {
+                    // Without a position, the error still says why, but not which record.
+                    var index = offset + error.Index;
+                    outcomes.AddRejection(entityName,
+                        error.Index >= 0 && index < sourceIds.Count ? sourceIds[index] : Guid.Empty,
+                        error.ErrorCode, error.Message);
                 }
                 // The SDK includes uncertain writes in FailureCount for compatibility.
                 outcomes.AddRejected(returned.FailureCount - unconfirmed);
@@ -431,7 +474,14 @@ namespace PPDS.Migration.Import
                         Message = ConnectionStringRedactor.RedactExceptionMessage(rejection.Message)
                     });
 
-                    if (!context.Options.ContinueOnError)
+                    // A strict stop reports the rejection itself.
+                    if (context.Options.ContinueOnError)
+                    {
+                        outcomes.AddRejection(entityName, sourceIds[i],
+                            (rejection as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail?.ErrorCode,
+                            rejection.Message);
+                    }
+                    else
                     {
                         // A strict rejection is the primary outcome and stops the phase, once, even when the
                         // release then threw a cancellation or this import's own report failure (#2218). That

@@ -67,7 +67,7 @@ public partial class PluginReconciliationWriteTests
         using var fixture = await RpcFixture.CreateAsync(registration);
 
         var ex = await Assert.ThrowsAsync<RpcException>(() =>
-            fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String([0x4d, 0x5a])));
+            fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String(PluginPackageTestFixture.CreateAssembly("Contoso.Plugins"))));
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.StructuredErrorCode);
         Assert.Contains($"{first} (version 1.0.0.0)", ex.Message);
@@ -98,7 +98,7 @@ public partial class PluginReconciliationWriteTests
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PluginRegistrationService>.Instance);
         using var fixture = await RpcFixture.CreateAsync(registration);
 
-        var response = await fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String([0x4d, 0x5a]));
+        var response = await fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", Convert.ToBase64String(PluginPackageTestFixture.CreateAssembly("Contoso.Plugins")));
 
         if (matches == 1)
         {

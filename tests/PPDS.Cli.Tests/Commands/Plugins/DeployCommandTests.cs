@@ -1089,8 +1089,8 @@ public class DeployCommandTests : IDisposable
     {
         var firstPath = Path.Combine(Path.GetTempPath(), $"ppds-first-{Guid.NewGuid():N}.dll");
         var secondPath = Path.Combine(Path.GetTempPath(), $"ppds-second-{Guid.NewGuid():N}.dll");
-        File.WriteAllBytes(firstPath, [0x4d, 0x5a, 0x01]);
-        File.WriteAllBytes(secondPath, [0x4d, 0x5a, 0x02]);
+        File.WriteAllBytes(firstPath, PluginPackageTestFixture.CreateAssembly("Contoso.FirstPlugins"));
+        File.WriteAllBytes(secondPath, PluginPackageTestFixture.CreateAssembly("Contoso.SecondPlugins"));
         try
         {
             var config = new PluginRegistrationConfig
@@ -1229,7 +1229,7 @@ public class DeployCommandTests : IDisposable
     public async Task DeployAssemblyAsync_CancellationAfterStep_DoesNotInspectOrUpsertImages()
     {
         var assemblyPath = Path.Combine(Path.GetTempPath(), $"ppds-step-cancel-{Guid.NewGuid():N}.dll");
-        File.WriteAllBytes(assemblyPath, [0x4d, 0x5a]);
+        File.WriteAllBytes(assemblyPath, PluginPackageTestFixture.CreateAssembly("Contoso.Plugins"));
         try
         {
             using var source = new CancellationTokenSource();
@@ -2034,6 +2034,12 @@ public class DeployCommandTests : IDisposable
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync([]);
 
+            mock.Setup(service => service.GetSdkMessageIdAsync("Create", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Guid.NewGuid());
+            mock.Setup(service => service.GetSdkMessageFilterIdAsync(
+                    It.IsAny<Guid>(), "account", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Guid.NewGuid());
+
             var result = await DeployCommand.DeployAssemblyAsync(
                 mock.Object,
                 config,
@@ -2044,7 +2050,7 @@ public class DeployCommandTests : IDisposable
                 new GlobalOptionValues { OutputFormat = OutputFormat.Json },
                 CancellationToken.None);
 
-            Assert.True(result.Success);
+            Assert.True(result.Success, result.Error);
             Assert.Null(result.Error);
             AssertNoPackageWrites(mock);
         }
@@ -2291,7 +2297,7 @@ public class DeployCommandTests : IDisposable
 
         // A real (empty) file so File.Exists passes for the classic-assembly path.
         var dummyAssembly = Path.Combine(Path.GetTempPath(), $"deploy-{Guid.NewGuid()}.dll");
-        File.WriteAllBytes(dummyAssembly, new byte[] { 0x4D, 0x5A });
+        File.WriteAllBytes(dummyAssembly, PluginPackageTestFixture.CreateAssembly("MyPlugin"));
 
         try
         {
@@ -2386,7 +2392,7 @@ public class DeployCommandTests : IDisposable
         var typeId = Guid.NewGuid();
 
         var dummyAssembly = Path.Combine(Path.GetTempPath(), $"deploy-{Guid.NewGuid()}.dll");
-        File.WriteAllBytes(dummyAssembly, new byte[] { 0x4D, 0x5A });
+        File.WriteAllBytes(dummyAssembly, PluginPackageTestFixture.CreateAssembly("MyPlugin"));
 
         try
         {
@@ -2482,7 +2488,7 @@ public class DeployCommandTests : IDisposable
         var orphanId = Guid.NewGuid();
 
         var dummyAssembly = Path.Combine(Path.GetTempPath(), $"deploy-{Guid.NewGuid()}.dll");
-        File.WriteAllBytes(dummyAssembly, new byte[] { 0x4D, 0x5A });
+        File.WriteAllBytes(dummyAssembly, PluginPackageTestFixture.CreateAssembly("MyPlugin"));
 
         try
         {
@@ -2563,7 +2569,7 @@ public class DeployCommandTests : IDisposable
         var typeId = Guid.NewGuid();
 
         var dummyAssembly = Path.Combine(Path.GetTempPath(), $"deploy-{Guid.NewGuid()}.dll");
-        File.WriteAllBytes(dummyAssembly, new byte[] { 0x4D, 0x5A });
+        File.WriteAllBytes(dummyAssembly, PluginPackageTestFixture.CreateAssembly("MyPlugin"));
 
         try
         {
@@ -2675,7 +2681,7 @@ public class DeployCommandTests : IDisposable
         var typeId = Guid.NewGuid();
 
         var dummyAssembly = Path.Combine(Path.GetTempPath(), $"deploy-{Guid.NewGuid()}.dll");
-        File.WriteAllBytes(dummyAssembly, new byte[] { 0x4D, 0x5A });
+        File.WriteAllBytes(dummyAssembly, PluginPackageTestFixture.CreateAssembly("MyPlugin"));
 
         try
         {

@@ -671,7 +671,8 @@ public sealed class RecordIdOptionsTests : IDisposable
         Walk(Program.CreateRootCommand(includeInternal: true), "ppds", [], customParsed);
 
         Assert.Contains("--output-format", customParsed); // the walk sees custom parsers at all
-        Assert.All(customParsed, name => Assert.Equal("--output-format", name));
+        // data import --mode accepts only the names Create, Update and Upsert.
+        Assert.All(customParsed, name => Assert.Contains(name, new[] { "--output-format", "--mode" }));
     }
 
     [Fact]

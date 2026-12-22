@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Moq;
@@ -21,6 +22,7 @@ namespace PPDS.Migration.Tests.Import;
 /// bulk executor in each phase.
 /// </summary>
 [Trait("Category", "Unit")]
+[Collection("Migration console output")]
 public class UnresolvedLookupTests
 {
     private const string UnresolvedLookupSkippedCode = "UNRESOLVED_LOOKUP_SKIPPED";
@@ -33,7 +35,8 @@ public class UnresolvedLookupTests
     private readonly Mock<IPluginStepManager> _plugins = new();
     private readonly TieredImporter _sut;
 
-    // Source data: A -> B (B is in the file), B -> X (X is not in the file), C has no parent.
+    // Source data: A -> B (both accounts), B -> X (X is a lead whose write gets no usable answer), C has no parent.
+    // A lookup to X stays unresolved: this import tried to write X and cannot confirm it.
     private readonly Guid _a = Guid.NewGuid();
     private readonly Guid _b = Guid.NewGuid();
     private readonly Guid _c = Guid.NewGuid();
@@ -64,6 +67,7 @@ public class UnresolvedLookupTests
                 IProgress<ProgressSnapshot>? _, CancellationToken _) =>
             {
                 var batch = entities.ToList();
+                if (batch[0].LogicalName == "lead") return NoUsableAnswer();
                 lock (_phase1Writes) _phase1Writes.AddRange(batch);
                 return new BulkOperationResult { SuccessCount = batch.Count, Errors = Array.Empty<BulkOperationError>() };
             });
@@ -114,7 +118,8 @@ public class UnresolvedLookupTests
                 ErrorCallback = output.LogError
             });
 
-            Assert.Equal(!interrupt, result.Success);
+            Assert.False(result.Success, "the lead's write is unconfirmed");
+            Assert.Equal(1, result.RecordsUnconfirmed);
             Assert.Equal(3, result.RecordsImported);
             Assert.Equal(_a, Assert.Single(_deferredWrites).Id);
             Assert.Equal(1, result.RecordsUpdated);
@@ -184,7 +189,7 @@ public class UnresolvedLookupTests
         var data = CreateSelfReferencingData();
         if (secondFailure)
             data.EntityData["account"].Single(record => record.Id == _c)["parentaccountid"] =
-                new EntityReference("account", _missing);
+                new EntityReference("lead", _missing);
         var result = await _sut.ImportAsync(data, CreatePlan(),
             new ImportOptions
             {
@@ -216,14 +221,7 @@ public class UnresolvedLookupTests
     {
         var data = CreateSelfReferencingData();
         data.EntityData["account"].Single(record => record.Id == _c)["parentaccountid"] =
-            new EntityReference("account", _missing);
-        var account = data.Schema.Entities.Single();
-        account.DisablePlugins = true;
-        account.ObjectTypeCode = 1;
-        var steps = new[] { Guid.NewGuid() };
-        _plugins.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(steps);
-
+            new EntityReference("lead", _missing);
         var progress = new Mock<IProgressReporter>();
         ImportResult? captured = null;
         progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
@@ -243,7 +241,7 @@ public class UnresolvedLookupTests
             _sut.ImportAsync(data, CreatePlan(), options, progress.Object));
 
         Assert.Same(writerFailure, thrown);
-        _plugins.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+        Assert.Empty(_plugins.Invocations);
         Assert.Equal(continueOnError ? 1 : 0, _deferredWrites.Count);
         Assert.NotNull(captured);
         Assert.False(captured.Success);
@@ -296,7 +294,7 @@ public class UnresolvedLookupTests
         _phase1Writes.Select(e => e.Id).Should().BeEquivalentTo(new[] { _a, _b, _c });
         _deferredWrites.Should().ContainSingle().Which.Id.Should().Be(_a);
 
-        result.Success.Should().BeTrue();
+        result.Success.Should().BeFalse("the lead's own write is unconfirmed, whatever the option");
         result.Errors.Should().BeEmpty();
         errorCallbacks.Should().BeEmpty();
         var warning = result.Warnings.Should().ContainSingle(w => w.Code == UnresolvedLookupSkippedCode).Subject;
@@ -365,7 +363,7 @@ public class UnresolvedLookupTests
 
             using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path + ".summary.json"));
             Assert.Equal(failedRows, summary.RootElement.GetProperty("recordsFailed").GetInt32());
-            Assert.EndsWith($"Failed: {failedRows}", File.ReadLines(path + ".progress.log").Last());
+            Assert.EndsWith($"Failed: {failedRows}, Unconfirmed: 1 (verify before retrying)", File.ReadLines(path + ".progress.log").Last());
         }
         finally
         {
@@ -449,6 +447,191 @@ public class UnresolvedLookupTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task EntityPhase_RejectedTarget_OnlyExplicitOptionalSkipCanOmitTheField(bool skip, bool required)
+    {
+        FailEntityPhaseWriteOf(_missing);
+        var contactId = Guid.NewGuid();
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema
+            {
+                Entities = new List<EntitySchema>
+                {
+                    new() { LogicalName = "account" },
+                    new()
+                    {
+                        LogicalName = "contact", PrimaryIdField = "contactid",
+                        Fields = new[] { new FieldSchema { LogicalName = "parentcustomerid", IsRequired = required } }
+                    }
+                }
+            },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["account"] = new[] { new Entity("account", _missing) },
+                ["contact"] = new List<Entity>
+                {
+                    new("contact", contactId)
+                    {
+                        ["lastname"] = "Retained",
+                        ["parentcustomerid"] = new EntityReference("account", _missing)
+                    }
+                }
+            }
+        };
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new[] { "account" } }, new() { TierNumber = 1, Entities = new[] { "contact" } } },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
+        };
+
+        var result = await _sut.ImportAsync(data, plan,
+            new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip });
+
+        if (skip && !required)
+        {
+            var sent = _phase1Writes.Should().ContainSingle().Subject;
+            sent.Id.Should().Be(contactId);
+            sent.Contains("parentcustomerid").Should().BeFalse("the field must be omitted, not cleared");
+            sent.GetAttributeValue<string>("lastname").Should().Be("Retained");
+            result.Success.Should().BeFalse("the referenced row was rejected");
+            result.UnresolvedLookupsSkipped.Should().Be(1);
+            result.Warnings.Should().ContainSingle(w => w.Code == UnresolvedLookupSkippedCode)
+                .Subject.Message.Should().Contain("parentcustomerid");
+        }
+        else
+        {
+            _phase1Writes.Should().BeEmpty();
+            result.Success.Should().BeFalse();
+            result.Errors.Should().ContainSingle(e => e.RecordId == contactId)
+                .Subject.Message.Should().Contain("parentcustomerid");
+            result.Warnings.Should().NotContain(w => w.Code == UnresolvedLookupSkippedCode);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task EntityPhase_RejectedTarget_ReportsRejectedAndUnsentRows(bool impersonate, bool continueOnError)
+    {
+        FailEntityPhaseWriteOf(_missing);
+        var rejectedOwner = Guid.NewGuid();
+        var lastOwner = Guid.NewGuid();
+        var targetOwner = Guid.NewGuid();
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema
+            {
+                Entities = new[] { new EntitySchema { LogicalName = "team" }, new EntitySchema { LogicalName = "account", PrimaryIdField = "accountid" } }
+            },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["team"] = new[] { new Entity("team", _missing) },
+                ["account"] = new Entity[]
+                {
+                    new("account", _a) { ["name"] = "First" },
+                    new("account", _b)
+                    {
+                        ["ownerid"] = new EntityReference("systemuser", rejectedOwner),
+                        ["new_teamid"] = new EntityReference("team", _missing)
+                    },
+                    new("account", _c)
+                    {
+                        ["name"] = "Last", ["ownerid"] = new EntityReference("systemuser", lastOwner)
+                    }
+                }
+            }
+        };
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new[] { "team" } }, new() { TierNumber = 1, Entities = new[] { "account" } } },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
+        };
+
+        var options = new ImportOptions
+        {
+            ContinueOnError = continueOnError,
+            ImpersonateOwners = impersonate,
+            UserMappings = new UserMappingCollection
+            {
+                Mappings = new Dictionary<Guid, PPDS.Migration.Models.UserMapping>
+                {
+                    [rejectedOwner] = new() { SourceUserId = rejectedOwner, TargetUserId = Guid.NewGuid() },
+                    [lastOwner] = new() { SourceUserId = lastOwner, TargetUserId = targetOwner }
+                }
+            }
+        };
+
+        var temp = Directory.CreateTempSubdirectory();
+        var original = Console.Error;
+        ImportResult result;
+        try
+        {
+            using var report = new ImportOutputManager(Path.Combine(temp.FullName, "import"));
+            using var consoleText = new StringWriter();
+            using var jsonText = new StringWriter();
+            var console = new ConsoleProgressReporter();
+            var json = new JsonProgressReporter(jsonText);
+            var progress = new Mock<IProgressReporter>();
+            progress.Setup(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()))
+                .Callback<Exception, string?>((ex, context) => { console.Error(ex, context); json.Error(ex, context); });
+            progress.Setup(p => p.Complete(It.IsAny<MigrationResult>()))
+                .Callback<MigrationResult>(outcome => { console.Complete(outcome); json.Complete(outcome); });
+            Console.SetError(consoleText);
+            options.ErrorCallback = report.LogError;
+            options.OutputManager = report;
+            result = await _sut.ImportAsync(data, plan, options, progress.Object);
+            await report.WriteSummaryAsync(result, null, null);
+
+            using var summary = JsonDocument.Parse(await File.ReadAllTextAsync(report.SummaryPath));
+            summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(2);
+            using var terminal = JsonDocument.Parse(jsonText.ToString());
+            terminal.RootElement.GetProperty("failureCount").GetInt32().Should().Be(2);
+            if (continueOnError)
+            {
+                terminal.RootElement.GetProperty("phase").GetString().Should().Be("complete");
+                consoleText.ToString().Should().Contain("Failed: 2");
+            }
+            else
+            {
+                terminal.RootElement.GetProperty("message").GetString().Should().Contain("account.new_teamid").And.Contain(_b.ToString());
+                terminal.RootElement.GetProperty("notAttemptedCount").GetInt32().Should().Be(2);
+                consoleText.ToString().Should().Contain("2 rejected, 2 not attempted");
+                summary.RootElement.GetProperty("recordsNotAttempted").GetInt32().Should().Be(2);
+            }
+        }
+        finally
+        {
+            Console.SetError(original);
+            temp.Delete(recursive: true);
+        }
+
+        var table = result.EntityResults.Single(e => e.EntityLogicalName == "account");
+        table.FailureCount.Should().Be(1);
+        result.UnresolvedLookupFailures.Should().Be(0);
+        result.RecordsNotAttempted.Should().Be(continueOnError ? 0 : 2);
+        var error = result.Errors.Should().ContainSingle(e => e.RecordId == _b).Subject;
+        error.Message.Should().Contain("account.new_teamid").And.Contain(_b.ToString());
+        if (!continueOnError)
+            error.Message.Should().Contain("before sending").And.Contain("2 not attempted");
+        _phase1Writes.Select(e => e.Id).Should().BeEquivalentTo(continueOnError ? new[] { _a, _c } : Array.Empty<Guid>());
+        if (impersonate)
+        {
+            var lastWrite = _bulkExecutor.Invocations.Single(call =>
+                call.Arguments.OfType<IEnumerable<Entity>>().Any(batch => batch.Any(row => row.Id == _c)));
+            lastWrite.Arguments.OfType<DataverseClientOptions>().Single().CallerId.Should().Be(targetOwner);
+        }
+        result.RecordsImported.Should().Be(continueOnError ? 2 : 0);
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle(e => e.RecordId == _b).Subject.Message.Should().Contain("new_teamid");
+        _deferredWrites.Should().BeEmpty();
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task TargetWhoseFirstWriteFailed_IsUnresolved(bool skip)
@@ -458,7 +641,7 @@ public class UnresolvedLookupTests
         FailEntityPhaseWriteOf(_b);
         var errorCallbacks = new List<MigrationError>();
 
-        var result = await _sut.ImportAsync(CreateChainData(), CreatePlan(),
+        var result = await _sut.ImportAsync(CreateChainData(), CreateChainPlan(),
             new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip, ErrorCallback = errorCallbacks.Add });
 
         _deferredWrites.Should().NotContain(e => e.Id == _a, "B was not written, so A's lookup to B is not sent");
@@ -468,9 +651,9 @@ public class UnresolvedLookupTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TargetDroppedByRecordFilter_IsUnresolved(bool skip)
+    public async Task TargetDroppedByRecordFilter_IsSentWithTheSourceId(bool skip)
     {
-        // A -> B, and a record filter skips B, so B is never sent. Before, A's update pointing at B was sent.
+        // A -> B, and a record filter skips B, so B is never sent. This import does not write B, so the lookup is sent and Dataverse decides.
         var prober = new BulkOperationProber(_bulkExecutor.Object);
         var importer = new TieredImporter(
             _pool.Object, _bulkExecutor.Object, Mock.Of<ICmtDataReader>(), Mock.Of<IDependencyGraphBuilder>(),
@@ -478,12 +661,15 @@ public class UnresolvedLookupTests
             new DeferredFieldProcessor(_pool.Object, prober), new RelationshipProcessor(_pool.Object), prober,
             recordFilters: new IRecordFilter[] { new SkipRecordFilter(_b) });
 
-        var result = await importer.ImportAsync(CreateChainData(), CreatePlan(),
+        var result = await importer.ImportAsync(CreateChainData(), CreateChainPlan(),
             new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip });
 
         _phase1Writes.Select(e => e.Id).Should().BeEquivalentTo(new[] { _a, _c });
-        _deferredWrites.Should().NotContain(e => e.Id == _a, "B was filtered out, so A's lookup to B is not sent");
-        AssertUnresolved(result, skip, expectedRecord: _a, expectedTarget: _b);
+        _deferredWrites.Should().ContainSingle(e => e.Id == _a)
+            .Which.GetAttributeValue<EntityReference>("parentaccountid").Id.Should().Be(_b);
+        result.Success.Should().BeTrue("the fake accepts the update; a real target would reject it if B is missing");
+        result.UnresolvedLookupFailures.Should().Be(0);
+        result.UnresolvedLookupsSkipped.Should().Be(0);
     }
 
     [Theory]
@@ -495,7 +681,7 @@ public class UnresolvedLookupTests
         // to a record that does not exist in the target.
         FailEntityPhaseWriteOf(_a);
 
-        var result = await _sut.ImportAsync(CreateChainData(), CreatePlan(),
+        var result = await _sut.ImportAsync(CreateChainData(), CreateChainPlan(),
             new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip });
 
         _deferredWrites.Should().BeEmpty("A was not written, so there is nothing to update");
@@ -519,7 +705,7 @@ public class UnresolvedLookupTests
             new DeferredFieldProcessor(_pool.Object, prober), new RelationshipProcessor(_pool.Object), prober,
             recordFilters: new IRecordFilter[] { new SkipRecordFilter(_a) });
 
-        var result = await importer.ImportAsync(CreateChainData(), CreatePlan(),
+        var result = await importer.ImportAsync(CreateChainData(), CreateChainPlan(),
             new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip });
 
         _phase1Writes.Select(e => e.Id).Should().BeEquivalentTo(new[] { _b, _c });
@@ -594,7 +780,7 @@ public class UnresolvedLookupTests
         // known which account was written. Before, A's lookup was skipped without any report.
         FailEntityPhaseWriteOf(_b, withRecordId: false);
 
-        var result = await _sut.ImportAsync(CreateChainData(), CreatePlan(),
+        var result = await _sut.ImportAsync(CreateChainData(), CreateChainPlan(),
             new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip });
 
         _deferredWrites.Should().BeEmpty("it is not known whether A or B exists in the target");
@@ -745,6 +931,9 @@ public class UnresolvedLookupTests
         }
     }
 
+    /// <summary>A response that reports no outcome for any record, so nothing in the write is confirmed.</summary>
+    private static BulkOperationResult NoUsableAnswer() => new() { Errors = Array.Empty<BulkOperationError>() };
+
     private void FailEntityPhaseWriteOf(Guid failedId, bool withRecordId = true)
     {
         _bulkExecutor
@@ -755,6 +944,7 @@ public class UnresolvedLookupTests
                 IProgress<ProgressSnapshot>? _, CancellationToken _) =>
             {
                 var batch = entities.ToList();
+                if (batch[0].LogicalName == "lead") return NoUsableAnswer();
                 var errors = batch
                     .Select((e, i) => (e, i))
                     .Where(x => x.e.Id == failedId)
@@ -831,24 +1021,31 @@ public class UnresolvedLookupTests
     {
         return new MigrationData
         {
-            Schema = new MigrationSchema { Entities = new List<EntitySchema> { new() { LogicalName = "account", PrimaryIdField = "accountid" } } },
+            Schema = new MigrationSchema { Entities = new List<EntitySchema> { new() { LogicalName = "account", PrimaryIdField = "accountid" }, new() { LogicalName = "lead", PrimaryIdField = "leadid" } } },
             EntityData = new Dictionary<string, IReadOnlyList<Entity>>
             {
                 ["account"] = new List<Entity>
                 {
                     new("account", _a) { ["name"] = "A", ["parentaccountid"] = new EntityReference("account", _b) },
-                    new("account", _b) { ["name"] = "B", ["parentaccountid"] = new EntityReference("account", _missing) },
+                    new("account", _b) { ["name"] = "B", ["parentaccountid"] = new EntityReference("lead", _missing) },
                     new("account", _c) { ["name"] = "C" }
-                }
+                },
+                ["lead"] = new List<Entity> { new("lead", _missing) }
             }
         };
     }
+
+    private static ExecutionPlan CreateChainPlan() => new()
+    {
+        Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "account" } } },
+        DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new List<string> { "parentaccountid" } }
+    };
 
     private static ExecutionPlan CreatePlan()
     {
         return new ExecutionPlan
         {
-            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "account" } } },
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "account" } }, new() { TierNumber = 1, Entities = new List<string> { "lead" } } },
             DeferredFields = new Dictionary<string, IReadOnlyList<string>>
             {
                 ["account"] = new List<string> { "parentaccountid" }

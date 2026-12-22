@@ -422,6 +422,7 @@ namespace PPDS.Migration.Progress
                 DeferredUpdatesUnconfirmed = deferredUpdatesUnconfirmed,
                 RecordsNotAttempted = result.RecordsNotAttempted > 0 ? result.RecordsNotAttempted : null,
                 DeferredUpdatesNotAttempted = result.DeferredUpdatesNotAttempted > 0 ? result.DeferredUpdatesNotAttempted : null,
+                RelationshipsSkipped = result.RelationshipsSkipped > 0 ? result.RelationshipsSkipped : null,
                 RelationshipsProcessed = result.RelationshipsProcessed > 0 ? result.RelationshipsProcessed : null,
                 RelationshipsFailed = result.RelationshipsFailed > 0 ? result.RelationshipsFailed : null,
                 RecordsPerSecond = result.RecordsPerSecond,
@@ -669,6 +670,10 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("relationshipsProcessed")]
             public int? RelationshipsProcessed { get; set; }
+
+            /// <summary>All withheld links, including expected skips.</summary>
+            [JsonPropertyName("relationshipsSkipped")]
+            public int? RelationshipsSkipped { get; set; }
 
             [JsonPropertyName("relationshipsFailed")]
             public int? RelationshipsFailed { get; set; }

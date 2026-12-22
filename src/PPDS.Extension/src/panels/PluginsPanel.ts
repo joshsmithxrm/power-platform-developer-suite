@@ -68,13 +68,13 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         return PluginsPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, environmentUrl?: string, environmentDisplayName?: string): PluginsPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, environmentUrl?: string, environmentDisplayName?: string, profileName?: string): PluginsPanel {
         if (PluginsPanel.instances.length >= PluginsPanel.MAX_PANELS) {
             const oldest = PluginsPanel.instances[0];
             oldest.panel?.reveal();
             return oldest;
         }
-        const panel = new PluginsPanel(extensionUri, daemon, environmentUrl, environmentDisplayName);
+        const panel = new PluginsPanel(extensionUri, daemon, environmentUrl, environmentDisplayName, profileName);
         return panel;
     }
 
@@ -192,6 +192,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         private readonly daemon: DaemonClient,
         initialEnvUrl?: string,
         initialEnvDisplayName?: string,
+        initialProfileName?: string,
     ) {
         super();
 
@@ -199,6 +200,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             this.environmentUrl = initialEnvUrl;
             this.environmentDisplayName = initialEnvDisplayName ?? initialEnvUrl;
         }
+        this.presetProfile(initialProfileName);
 
         this.panelId = PluginsPanel.nextId++;
         PluginsPanel.instances.push(this);

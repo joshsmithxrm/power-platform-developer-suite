@@ -45,8 +45,6 @@ WRITE_PERMISSION_REASONS = {
     ("full-verification.yml", "csharp", "security-events"): "Upload C# results.",
     ("nightly.yml", "full", "issues"): "Delegate nightly issue reporting.",
     ("nightly.yml", "full", "security-events"): "Delegate the C# upload.",
-    ("test.yml", "full", "security-events"): "Delegate the C# upload.",
-    ("test.yml", "full", "issues"): "Permit the called workflow's conditional report job.",
     ("release-cli.yml", "release", "contents"):
         "Publish the CLI GitHub release and assets.",
 }
@@ -109,9 +107,6 @@ def test_unprivileged_workflows_use_minimum_permissions(workflow_name: str) -> N
             expected = {"contents": "read", "pull-requests": "read"}
         else:
             expected = {"contents": "read"}
-        if (workflow_name, job_name) == ("test.yml", "full"):
-            expected = {"contents": "read", "packages": "read", "actions": "read",
-                        "security-events": "write", "issues": "write"}
         assert _effective_permissions(workflow, job) == expected, (
             f"{workflow_name}:{job_name}: expected only {expected!r}, got "
             f"{_effective_permissions(workflow, job)!r}"

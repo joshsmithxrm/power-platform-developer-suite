@@ -13,7 +13,7 @@ internal sealed class PluginDiffService(IPluginRegistrationService registration)
 {
     private static readonly string[] OptionalStepFields =
         ["filteringAttributes", "runAsUser", "unsecureConfiguration", "description",
-         "asyncAutoDelete", "canBeBypassed", "canUseReadOnlyConnection"];
+         "asyncAutoDelete", "canBeBypassed", "canUseReadOnlyConnection", "invocationSource"];
     private static readonly string[] OptionalImageFields = ["attributes", "description"];
     private static readonly HashSet<string> IdentityFields =
         new(["message", "entity", "secondaryEntity", "stage", "mode"], StringComparer.Ordinal);
@@ -128,6 +128,13 @@ internal sealed class PluginDiffService(IPluginRegistrationService registration)
             foreach (var step in steps)
             {
                 ct.ThrowIfCancellationRequested();
+                // Dataverse adds a hidden main-operation step to a type that handles a Custom API. It is no
+                // registration from the file: neither orphaned nor a gap in the comparison.
+                if (step.IsHidden && step.Stage == "MainOperation")
+                {
+                    drift.Coverage.Excluded.Add(new($"step:{step.Id}", "main-operation step created by Dataverse"));
+                    continue;
+                }
                 drift.Coverage.TotalSteps++;
                 foreach (var field in step.UnavailableProperties.Where(f => IdentityFields.Contains(f) || f == "name"))
                     drift.Coverage.Unsupported.Add(new($"step:{step.Id}", $"{field} unavailable"));

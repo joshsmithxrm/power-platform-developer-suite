@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.Plugins;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -315,7 +316,7 @@ public sealed class PluginRoundTripConvergenceTests
         public InMemoryRegistrationStore(string version)
         {
             Directory.CreateDirectory(_directory);
-            File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), [0x4d, 0x5a]);
+            File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), PluginPackageTestFixture.CreateAssembly(AssemblyName));
             _config = JsonNode.Parse($$"""
                 {"version":"{{version}}","assemblies":[{"name":"{{AssemblyName}}","type":"Assembly","path":"fixture.dll",
                   "types":[{"typeName":"{{TypeName}}","steps":[{"name":"{{StepName}}","message":"Update","entity":"account",

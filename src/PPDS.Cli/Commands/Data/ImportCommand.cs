@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Completions;
 using System.Runtime.InteropServices;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
@@ -53,6 +54,32 @@ public static class ImportCommand
         {
             Description = "Import mode: Create, Update, or Upsert. A table's own mode in the archive wins; a table marked skip is never written",
             DefaultValueFactory = _ => ImportMode.Upsert
+        };
+
+        // Enum.TryParse also accepts numbers and combinations of names. Neither is a write mode.
+        ImportMode[] writeModes = [ImportMode.Create, ImportMode.Update, ImportMode.Upsert];
+        modeOption.CompletionSources.Clear();
+        modeOption.CompletionSources.Add(_ => writeModes.Select(mode => new CompletionItem(mode.ToString())));
+        modeOption.CustomParser = result =>
+        {
+            if (result.Tokens.Count == 0)
+                return ImportMode.Upsert; // Missing token is an arity error.
+            var value = result.Tokens[^1].Value;
+            foreach (var mode in writeModes)
+            {
+                if (string.Equals(value, mode.ToString(), StringComparison.OrdinalIgnoreCase))
+                    return mode;
+            }
+            if (string.Equals(value, nameof(ImportMode.Skip), StringComparison.OrdinalIgnoreCase))
+            {
+                result.AddError("Import mode Skip applies to one table. Set importMode=\"skip\" on that table in the schema. " +
+                    "Choose Create, Update or Upsert for --mode.");
+            }
+            else
+            {
+                result.AddError("Invalid --mode. Choose Create, Update or Upsert by name.");
+            }
+            return ImportMode.Upsert;
         };
 
         var userMappingOption = new Option<FileInfo?>("--user-mapping", "-u")
@@ -187,21 +214,27 @@ public static class ImportCommand
     /// </summary>
     internal static Option<bool> CreateSkipUnresolvedLookupsOption() => new("--skip-unresolved-lookups")
     {
-        Description = "Leave a deferred (self-referencing or circular) lookup unset and list it as a warning when the record it references was not written by the import (not in the data, filtered out, in a skipped entity, or its write failed), even if it exists in the target. " +
-            "Without it the record fails (exit 2); with --continue-on-error false the run then stops after the records are written, before any deferred lookup, file upload, state change, duplicate rule publication or many-to-many association. " +
-            "Re-running in Upsert mode after fixing the data or passing this option rewrites the same records by ID. " +
-            "Whatever this option, when a table's write result cannot be matched to its records (for example a failure that names no record), its records get no deferred update and each of their deferred lookups is listed as a warning",
+        Description = "Omit unresolved optional lookups and report each omission. Required lookups still fail. " +
+            "Immediate lookups use user mappings first, then confirmed writes. An attempted but unconfirmed write leaves the lookup unresolved. " +
+            "Other lookups are sent with their source ID, including to records outside the data, and Dataverse accepts or rejects them.",
         DefaultValueFactory = _ => false
     };
 
     /// <summary>
-    /// The exit code for a finished import or copy: 0 when it succeeded, otherwise <see cref="ExitCodes.Failure"/> (2),
-    /// including when a record failed on an unresolved lookup.
+    /// A completed import or copy with an unconfirmed write needs verification before retry (12).
+    /// Otherwise preserve success (0) and definite failure (2), including unresolved lookups.
     /// </summary>
-    internal static int ToExitCode(ImportResult result) => result.Success ? ExitCodes.Success : ExitCodes.Failure;
+    internal static int ToExitCode(ImportResult result)
+    {
+        if (result.RecordsUnconfirmed > 0 || result.DeferredUpdatesUnconfirmed > 0 ||
+            result.Errors.Any(error => error.IsUnconfirmed) || result.EntityResults.Any(entity => entity.OutcomeUncertain))
+            return ExitCodes.Incomplete;
+
+        return result.Success ? ExitCodes.Success : ExitCodes.Failure;
+    }
 
     /// <summary>
-    /// Lists on stderr the deferred lookups that were left unset: those skipped because
+    /// Lists on stderr the lookups that were left unset: those skipped because
     /// --skip-unresolved-lookups was passed, and, whatever that option, those of records whose
     /// first write result could not be matched to its records.
     /// </summary>
@@ -413,8 +446,10 @@ public static class ImportCommand
 
         try
         {
-            // Refuse an archive whose schema holds a setting PPDS cannot read before signing in (#2081)
-            await SchemaAttributeRefusal.CheckArchiveAsync(data.FullName, cancellationToken);
+            // Read only the schema, before resolving credentials or creating report files.
+            ImportPlanGuard.ValidateMode(mode);
+            var schema = await SchemaAttributeRefusal.CheckArchiveAsync(data.FullName, cancellationToken);
+            ImportPlanGuard.ValidateSchema(schema, new ImportOptions { Mode = mode });
 
             // Factory handles environment resolution automatically
             serviceProvider = providerFactory != null
@@ -554,6 +589,11 @@ public static class ImportCommand
             var cleanup = cleanupFailed ? " Connection cleanup failed." : "";
             if (reportCloseFailure != null)
                 cleanup = " Report output is incomplete." + cleanup;
+
+            if (failure is SchemaAttributeException invalidSchema)
+                return SchemaAttributeRefusal.Report(invalidSchema, outputFormat, debug);
+            if (failure is ImportRefusedException refused)
+                return SchemaAttributeRefusal.Report(refused, outputFormat);
 
             if (failure is OperationCanceledException)
             {

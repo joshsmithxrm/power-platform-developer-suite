@@ -1220,10 +1220,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         if (existing != null)
         {
+            EnsureFileIsAssembly(content, name);
             // Only the new build is written: the registered name, isolation mode and source type stay as they are.
             var update = new PluginAssembly { Id = existing.Id, Content = Convert.ToBase64String(content) };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-            await UpdateAsync(update, client, cancellationToken);
+            await SendUploadAsync("assembly", async () => { await UpdateAsync(update, client, cancellationToken); return existing.Id; });
 
             // Add to solution even on update (handles case where component exists but isn't in solution)
             if (!string.IsNullOrEmpty(solutionName))
@@ -1243,7 +1244,10 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 SourceType = pluginassembly_sourcetype.Database
             };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-            return await CreateWithSolutionAsync(entity, solutionName, client, cancellationToken);
+            var id = await SendUploadAsync("assembly", () => CreateAsync(entity, client, cancellationToken));
+            if (!string.IsNullOrEmpty(solutionName))
+                await AddToSolutionAsync(id, ComponentTypePluginAssembly, solutionName, cancellationToken);
+            return id;
         }
     }
 
@@ -1273,11 +1277,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             throw new PpdsException(ErrorCodes.Operation.NotSupported,
                 $"Assembly '{existing.Name}' belongs to a plugin package and cannot be updated on its own. Update the package instead.");
 
-        var fileAssemblyName = ReadAssemblyName(content);
-        if (!string.Equals(fileAssemblyName, existing.Name, StringComparison.OrdinalIgnoreCase))
-            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
-                $"The file is assembly '{fileAssemblyName}', but the selected record is assembly '{existing.Name}'. " +
-                "Choose the file built from the selected assembly.");
+        EnsureFileIsAssembly(content, existing.Name);
 
         // Only the binary is sent: the record keeps its own name, isolation mode and source type.
         var entity = new PluginAssembly
@@ -1288,7 +1288,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
         {
-            await UpdateAsync(entity, client, cancellationToken);
+            await SendUploadAsync("assembly", async () => { await UpdateAsync(entity, client, cancellationToken); return existing.Id; });
         }
 
         if (!string.IsNullOrEmpty(solutionName))
@@ -1298,6 +1298,44 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         return existing.Id;
     }
+
+    /// <summary>
+    /// Refuses a file that is not the named assembly (GH #2286).
+    /// </summary>
+    /// <remarks>
+    /// Dataverse refuses to replace an assembly with another one. It creates a new assembly under the name in
+    /// the file, not the name sent, so deploy checks a new assembly too: it would not find it again by its name.
+    /// </remarks>
+    internal static void EnsureFileIsAssembly(byte[] content, string expectedName)
+    {
+        var fileAssemblyName = ReadAssemblyName(content);
+        if (!string.Equals(fileAssemblyName, expectedName, StringComparison.OrdinalIgnoreCase))
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"The file is assembly '{fileAssemblyName}', not assembly '{expectedName}'. Nothing was uploaded. " +
+                $"Choose the file built as '{expectedName}'.");
+    }
+
+    /// <summary>
+    /// Sends an upload and reports a refusal by Dataverse with its reason (GH #2162). Throttling and every other
+    /// failure keep their own type, so they are still reported as what they are.
+    /// </summary>
+    private static async Task<Guid> SendUploadAsync(string what, Func<Task<Guid>> send)
+    {
+        try
+        {
+            return await send();
+        }
+        catch (FaultException<OrganizationServiceFault> ex)
+            when (!ServiceProtectionException.IsServiceProtectionError(ex.Detail?.ErrorCode ?? 0))
+        {
+            var reason = GuidPattern().Replace(ex.Detail?.Message ?? ex.Message, "<id>");
+            throw new PpdsException(ErrorCodes.Plugin.UploadRefused, $"Dataverse refused the {what}: {reason}", ex);
+        }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")]
+    private static partial System.Text.RegularExpressions.Regex GuidPattern();
 
     /// <summary>
     /// Reads the simple assembly name from a .NET assembly's metadata, without loading it.
@@ -1778,6 +1816,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             entity.SupportedDeployment = (sdkmessageprocessingstep_supporteddeployment)MapDeploymentToValue((string?)deployment);
         if (desired.TryGetValue("invocationSource", out var invocationSource))
             entity.InvocationSource = MapInvocationSourceToValue((string?)invocationSource);
+        else if (existing == null)
+            entity.InvocationSource = sdkmessageprocessingstep_invocationsource.Parent;
         foreach (var (configField, attribute) in new[]
         {
             ("filteringAttributes", "filteringattributes"), ("unsecureConfiguration", "configuration"),

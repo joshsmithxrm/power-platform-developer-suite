@@ -13,7 +13,10 @@ public interface ITdsQueryExecutor
     /// Executes a SQL query against the Dataverse TDS Endpoint and returns structured results.
     /// </summary>
     /// <param name="sql">The SQL SELECT query to execute.</param>
-    /// <param name="maxRows">Optional maximum number of rows to return. If null, returns all rows.</param>
+    /// <param name="maxRows">
+    /// Optional maximum number of rows to return. If null, returns all rows. Put the limit in the statement as well
+    /// (one row above it): the rest of a larger result is still read in the background.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The query result containing records, columns, and execution metadata.</returns>
     /// <remarks>

@@ -414,7 +414,12 @@ public class DeferredFieldProcessorTests
         var snapshot = tally.Snapshot();
         snapshot.SuccessCount.Should().Be(stopped ? 1 : 2);
         snapshot.FailureCount.Should().Be(1);
-        snapshot.Errors.Should().BeEmpty();
+        // A strict stop carries the rejection itself. Otherwise the row names the record and the reason.
+        if (continueOnError)
+            snapshot.Errors.Should().ContainSingle(e => e.RecordId == context.Data.EntityData["team"][1].Id)
+                .Which.Message.Should().EndWith("update rejected");
+        else
+            snapshot.Errors.Should().BeEmpty();
     }
 
     [Theory]
@@ -558,6 +563,37 @@ public class DeferredFieldProcessorTests
             It.IsAny<CancellationToken>()), times);
 
     #endregion
+
+    [Fact]
+    public async Task RequiredDeferredReference_CannotBeOmittedByOptionalSkip()
+    {
+        var id = Guid.NewGuid();
+        var mappings = new IdMappingCollection();
+        mappings.AddMapping("account", id, id);
+        var row = new Entity("account", id) { ["parentaccountid"] = new EntityReference("account", Guid.NewGuid()) };
+        var context = CreateContext(
+            new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "parentaccountid" } },
+            new Dictionary<string, IReadOnlyList<Entity>> { ["account"] = new[] { row } }, mappings);
+        context.Options.SkipUnresolvedLookups = true;
+        context.Data.Schema.Entities = new[]
+        {
+            new EntitySchema
+            {
+                LogicalName = "account",
+                Fields = new[] { new FieldSchema { LogicalName = "ParentAccountId", IsRequired = true } }
+            }
+        };
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        result.FailureCount.Should().Be(1);
+        var error = Assert.Single(result.Errors);
+        error.RecordId.Should().Be(id);
+        error.Message.Should().Contain("required lookup").And.NotContain("--skip-unresolved-lookups");
+        context.Warnings.GetWarnings().Should().BeEmpty();
+        _bulkExecutor.Invocations.Should().BeEmpty();
+        VerifyAcquired(Times.Never());
+    }
 
     #region ProcessAsync — empty deferred fields
 
