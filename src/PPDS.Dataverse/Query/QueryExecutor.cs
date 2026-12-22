@@ -78,7 +78,8 @@ public class QueryExecutor : IQueryExecutor
         var isAggregate = string.Equals(fetchElement.Attribute("aggregate")?.Value, "true", StringComparison.OrdinalIgnoreCase);
 
         // Extract column metadata before execution
-        var columns = ExtractColumns(entityElement, entityLogicalName, isAggregate);
+        NameJoinedTables(entityElement, isAggregate);
+        var columns = ExtractColumns(entityElement, isAggregate);
 
         // Resolve top/page conflict: Dataverse rejects FetchXML with both top and page attributes.
         // If top is present and we're about to add paging, convert top to count.
@@ -125,13 +126,8 @@ public class QueryExecutor : IQueryExecutor
         stopwatch.Stop();
 
         // Map results
-        var records = MapRecords(entityCollection, columns, isAggregate);
-
-        // For all-attributes, infer columns from all records (attributes with null values are omitted from responses)
-        if (columns.Count == 0 && records.Count > 0)
-        {
-            columns = InferColumnsFromRecords(records);
-        }
+        var records = MapRecords(entityCollection, columns, entityElement);
+        AddColumnsFromRecords(columns, records, entityElement);
 
         _logger?.LogInformation("Query returned {Count} records in {ElapsedMs}ms (moreRecords: {MoreRecords})",
             entityCollection.Entities.Count, stopwatch.ElapsedMilliseconds, entityCollection.MoreRecords);
@@ -185,7 +181,8 @@ public class QueryExecutor : IQueryExecutor
 
         var isAggregate = string.Equals(fetchElement.Attribute("aggregate")?.Value, "true", StringComparison.OrdinalIgnoreCase);
 
-        var columns = ExtractColumns(entityElement, entityLogicalName, isAggregate);
+        NameJoinedTables(entityElement, isAggregate);
+        var columns = ExtractColumns(entityElement, isAggregate);
 
         // Resolve top/page conflict
         var topAttr = fetchElement.Attribute("top");
@@ -246,12 +243,8 @@ public class QueryExecutor : IQueryExecutor
         stopwatch.Stop();
 
         // Map results (same logic as base method)
-        var records = MapRecords(entityCollection, columns, isAggregate);
-
-        if (columns.Count == 0 && records.Count > 0)
-        {
-            columns = InferColumnsFromRecords(records);
-        }
+        var records = MapRecords(entityCollection, columns, entityElement);
+        AddColumnsFromRecords(columns, records, entityElement);
 
         _logger?.LogInformation("Query returned {Count} records in {ElapsedMs}ms (moreRecords: {MoreRecords})",
             entityCollection.Entities.Count, stopwatch.ElapsedMilliseconds, entityCollection.MoreRecords);
@@ -346,7 +339,7 @@ public class QueryExecutor : IQueryExecutor
             columns ??= lastPage.Columns;
             foreach (var column in lastPage.Columns)
             {
-                laterPageAddsColumns |= columnNames.Add(column.Alias ?? column.LogicalName) && !isFirstPage;
+                laterPageAddsColumns |= columnNames.Add(column.EffectiveName) && !isFirstPage;
             }
 
             entityLogicalName ??= lastPage.EntityLogicalName;
@@ -401,7 +394,11 @@ public class QueryExecutor : IQueryExecutor
 
         if (laterPageAddsColumns)
         {
-            columns = InferColumnsFromRecords(allRecords);
+            // The query as it was sent, because that names every joined table.
+            var entityElement = XDocument.Parse(executedFetchXml!).Root!.Element("entity")!;
+            var allColumns = ExtractColumns(entityElement, isAggregate);
+            AddColumnsFromRecords(allColumns, allRecords, entityElement);
+            columns = allColumns;
         }
 
         // Trim to the cap or top when the last page overshot it.
@@ -557,7 +554,6 @@ public class QueryExecutor : IQueryExecutor
     /// </summary>
     private static List<QueryColumn> ExtractColumns(
         XElement entityElement,
-        string entityLogicalName,
         bool isAggregate)
     {
         var columns = new List<QueryColumn>();
@@ -589,32 +585,95 @@ public class QueryExecutor : IQueryExecutor
     }
 
     /// <summary>
-    /// Infers column metadata from all records when using all-attributes.
-    /// Scans all records because Dataverse omits null attributes from responses.
+    /// Gives a joined table without an alias one, because its columns come back as <c>alias.column</c>. Dataverse would
+    /// make the alias up: the table's name and its place among the joined tables, as in <c>contact1</c>. This is the
+    /// same alias, so a condition or an order that names it still works, and sending it means the values are found
+    /// (#2456). A joined table that returns no such column is left as written, and so is a grouped query, where every
+    /// column has an alias of its own.
     /// </summary>
-    private static List<QueryColumn> InferColumnsFromRecords(
-        IReadOnlyList<IReadOnlyDictionary<string, QueryValue>> records)
+    private static void NameJoinedTables(XElement entityElement, bool isAggregate)
     {
-        // Collect all unique keys across all records
-        var allKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var record in records)
+        if (isAggregate)
         {
-            foreach (var key in record.Keys)
-            {
-                allKeys.Add(key);
-            }
+            return;
         }
 
-        // Sort alphabetically for consistent output, but put common ID columns first
-        return allKeys
-            .OrderBy(k => k.EndsWith("id", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-            .ThenBy(k => k, StringComparer.OrdinalIgnoreCase)
-            .Select(key => new QueryColumn
+        // Links inside a filter return nothing and are not counted.
+        var links = JoinedTables(entityElement).ToList();
+        var used = links.Select(link => link.Attribute("alias")?.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < links.Count; i++)
+        {
+            var link = links[i];
+            var returnsColumns = link.Element("all-attributes") != null
+                || link.Elements("attribute").Any(a => string.IsNullOrEmpty(a.Attribute("alias")?.Value));
+
+            if (!returnsColumns || !string.IsNullOrEmpty(link.Attribute("alias")?.Value))
             {
-                LogicalName = key,
-                DataType = QueryColumnType.Unknown
-            })
-            .ToList();
+                continue;
+            }
+
+            var number = i + 1;
+            while (!used.Add($"{link.Attribute("name")?.Value}{number}"))
+            {
+                number++;
+            }
+
+            link.SetAttributeValue("alias", $"{link.Attribute("name")?.Value}{number}");
+        }
+    }
+
+    /// <summary>Every joined table, each before the tables joined to it, as Dataverse counts them.</summary>
+    private static IEnumerable<XElement> JoinedTables(XElement parentElement)
+        => parentElement.Elements("link-entity").SelectMany(link => JoinedTables(link).Prepend(link));
+
+    /// <summary>The joined tables whose columns the query does not name, because it asks for all of them.</summary>
+    private static List<XElement> TablesWithAllColumns(XElement entityElement)
+        => JoinedTables(entityElement).Where(link => link.Element("all-attributes") != null).ToList();
+
+    private static bool IsColumnOf(XElement link, string key)
+        => key.StartsWith($"{link.Attribute("alias")?.Value}.", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Adds the columns that the query asks for with all-attributes, in the main table or in a joined one. They are known
+    /// only from the records, and from all of them, because Dataverse omits empty values.
+    /// </summary>
+    private static void AddColumnsFromRecords(
+        List<QueryColumn> columns,
+        IReadOnlyList<IReadOnlyDictionary<string, QueryValue>> records,
+        XElement entityElement)
+    {
+        var everything = columns.Count == 0;
+        var links = everything ? [] : TablesWithAllColumns(entityElement);
+        if (!everything && links.Count == 0)
+        {
+            return;
+        }
+
+        var keys = records.SelectMany(record => record.Keys).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        keys.ExceptWith(columns.Select(column => column.EffectiveName).ToList());
+
+        // Sort alphabetically for consistent output, but put common ID columns first
+        foreach (var key in keys
+            .OrderBy(k => k.EndsWith("id", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(k => k, StringComparer.OrdinalIgnoreCase))
+        {
+            var link = links.Find(l => IsColumnOf(l, key));
+            if (link != null)
+            {
+                var alias = link.Attribute("alias")!.Value;
+                columns.Add(new QueryColumn
+                {
+                    LogicalName = key[(alias.Length + 1)..],
+                    LinkedEntityAlias = alias,
+                    LinkedEntityName = link.Attribute("name")?.Value
+                });
+            }
+            else if (everything)
+            {
+                columns.Add(new QueryColumn { LogicalName = key });
+            }
+        }
     }
 
     /// <summary>
@@ -630,8 +689,8 @@ public class QueryExecutor : IQueryExecutor
             var linkAlias = linkEntity.Attribute("alias")?.Value;
             var linkName = linkEntity.Attribute("name")?.Value;
 
-            // Generate alias if not specified (Dataverse uses entity name + index)
-            var effectiveAlias = linkAlias ?? linkName;
+            // Only a joined table whose columns all have an alias of their own is still without one here.
+            var effectiveAlias = string.IsNullOrEmpty(linkAlias) ? linkName : linkAlias;
 
             foreach (var attr in linkEntity.Elements("attribute"))
             {
@@ -662,7 +721,8 @@ public class QueryExecutor : IQueryExecutor
             return null;
         }
 
-        var alias = attr.Attribute("alias")?.Value;
+        // Dataverse treats an empty alias as none.
+        var alias = attr.Attribute("alias")?.Value is { Length: > 0 } given ? given : null;
         var aggregate = attr.Attribute("aggregate")?.Value;
 
         return new QueryColumn
@@ -682,13 +742,14 @@ public class QueryExecutor : IQueryExecutor
     private static List<IReadOnlyDictionary<string, QueryValue>> MapRecords(
         EntityCollection entityCollection,
         List<QueryColumn> columns,
-        bool isAggregate)
+        XElement entityElement)
     {
         var records = new List<IReadOnlyDictionary<string, QueryValue>>();
+        var links = TablesWithAllColumns(entityElement);
 
         foreach (var entity in entityCollection.Entities)
         {
-            var record = MapRecord(entity, columns, isAggregate);
+            var record = MapRecord(entity, columns, links);
             records.Add(record);
         }
 
@@ -701,7 +762,7 @@ public class QueryExecutor : IQueryExecutor
     private static Dictionary<string, QueryValue> MapRecord(
         Entity entity,
         List<QueryColumn> columns,
-        bool isAggregate)
+        List<XElement> tablesWithAllColumns)
     {
         var record = new Dictionary<string, QueryValue>(StringComparer.OrdinalIgnoreCase);
 
@@ -710,9 +771,15 @@ public class QueryExecutor : IQueryExecutor
         {
             foreach (var column in columns)
             {
-                var key = column.Alias ?? column.QualifiedName;
-                var value = GetAttributeValue(entity, column, isAggregate);
-                record[key] = value;
+                record[column.EffectiveName] = GetAttributeValue(entity, column);
+            }
+
+            foreach (var attr in entity.Attributes)
+            {
+                if (!record.ContainsKey(attr.Key) && tablesWithAllColumns.Exists(link => IsColumnOf(link, attr.Key)))
+                {
+                    record[attr.Key] = MapAttributeValue(attr.Value, entity, attr.Key);
+                }
             }
         }
         else
@@ -737,30 +804,10 @@ public class QueryExecutor : IQueryExecutor
     /// <summary>
     /// Gets the value for a specific column from an entity.
     /// </summary>
-    private static QueryValue GetAttributeValue(Entity entity, QueryColumn column, bool isAggregate)
-    {
-        // Determine the key to look up in the entity
-        string lookupKey;
-        if (!string.IsNullOrEmpty(column.Alias))
-        {
-            lookupKey = column.Alias;
-        }
-        else if (!string.IsNullOrEmpty(column.LinkedEntityAlias))
-        {
-            lookupKey = $"{column.LinkedEntityAlias}.{column.LogicalName}";
-        }
-        else
-        {
-            lookupKey = column.LogicalName;
-        }
-
-        if (!entity.Attributes.TryGetValue(lookupKey, out var value))
-        {
-            return QueryValue.Null;
-        }
-
-        return MapAttributeValue(value, entity, lookupKey);
-    }
+    private static QueryValue GetAttributeValue(Entity entity, QueryColumn column)
+        => entity.Attributes.TryGetValue(column.EffectiveName, out var value)
+            ? MapAttributeValue(value, entity, column.EffectiveName)
+            : QueryValue.Null;
 
     /// <summary>
     /// Maps an SDK attribute value to a QueryValue.

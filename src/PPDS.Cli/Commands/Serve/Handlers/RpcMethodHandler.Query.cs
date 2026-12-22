@@ -527,6 +527,9 @@ public class QueryColumnInfo
     [JsonPropertyName("linkedEntityAlias")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LinkedEntityAlias { get; set; }
+
+    /// <summary>The key of this column's values in the records, as in <see cref="QueryColumn.EffectiveName"/>.</summary>
+    internal string Key => Alias ?? (LinkedEntityAlias is null ? LogicalName : $"{LinkedEntityAlias}.{LogicalName}");
 }
 
 /// <summary>

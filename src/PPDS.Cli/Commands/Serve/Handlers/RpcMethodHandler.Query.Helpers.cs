@@ -106,7 +106,7 @@ public partial class RpcMethodHandler
                 var obj = new Dictionary<string, object?>();
                 foreach (var col in columns)
                 {
-                    var key = col.Alias ?? col.LogicalName;
+                    var key = col.Key;
                     record.TryGetValue(key, out var val);
                     obj[key] = ExtractDisplayValue(val);
                 }
@@ -123,7 +123,7 @@ public partial class RpcMethodHandler
 
         if (includeHeaders)
         {
-            var headers = columns.Select(c => c.Alias ?? c.LogicalName);
+            var headers = columns.Select(c => c.Key);
             if (format == "csv")
             {
                 sb.AppendLine(string.Join(separator, headers.Select(h => CsvEscape(h, separator))));
@@ -138,7 +138,7 @@ public partial class RpcMethodHandler
         {
             var values = columns.Select(col =>
             {
-                var key = col.Alias ?? col.LogicalName;
+                var key = col.Key;
                 record.TryGetValue(key, out var val);
                 var display = ExtractDisplayValue(val)?.ToString() ?? "";
                 return format == "csv" ? CsvEscape(display, separator) : display.Replace("\t", " ").Replace("\n", " ").Replace("\r", "");

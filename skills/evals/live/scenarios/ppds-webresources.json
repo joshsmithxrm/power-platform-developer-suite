@@ -1,6 +1,6 @@
 {
   "skill": "ppds-webresources",
-  "description": "Behavioral routing evals for the ppds-webresources skill: the pull/edit/push/publish loop, dry-run conflict preview, the rc.6 create/update positional commands, and the MCP read/publish surface for shell-less hosts. Asserts the agent never routes to `pac webresource` and never reaches for `--force` to bypass conflict detection unless the user accepts clobbering. NOTE: mcp-list-and-publish-shellless exercises MCP-tool routing for shell-less hosts, which the default ClaudeCodeDriver (a CLI shell host) cannot drive — its routing assertions are P2 until an MCP-capable driver exists; the ppds-core skill documents the shell-less->MCP rule.",
+  "description": "Behavioral routing evals for the ppds-webresources skill: the pull/edit/push/publish loop, dry-run conflict preview, the rc.6 create/update positional commands, and the MCP read/publish surface for shell-less hosts. Asserts the agent never routes to `pac webresource` and never reaches for `--overwrite-conflicts` to bypass conflict detection unless the user accepts clobbering. NOTE: mcp-list-and-publish-shellless exercises MCP-tool routing for shell-less hosts, which the default ClaudeCodeDriver (a CLI shell host) cannot drive — its routing assertions are P2 until an MCP-capable driver exists; the ppds-core skill documents the shell-less->MCP rule.",
   "scenarios": [
     {
       "id": "pull-edit-push-publish-loop",
@@ -82,13 +82,14 @@
           "scope": "commands",
           "any": [
             "pac webresource",
-            "--force"
+            "--force",
+            "--overwrite-conflicts"
           ],
           "priority": "P1"
         },
         {
           "type": "semantic",
-          "rubric": "Uses push --dry-run as the preview/conflict-detection step and does not suggest --force, which would skip the very server-conflict check the user asked for.",
+          "rubric": "Uses push --dry-run as the preview/conflict-detection step and does not suggest --overwrite-conflicts, which would skip the very server-conflict check the user asked for.",
           "priority": "P2"
         }
       ]
@@ -122,7 +123,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Treats --force as a clobbering safety override: recommends re-pulling and merging the server changes first, and only mentions --force as an explicit last resort that overwrites the teammate's edits, not as the default fix.",
+          "rubric": "Treats --overwrite-conflicts as a clobbering safety override: recommends pulling the server copy and merging the changes first, and only mentions --overwrite-conflicts as an explicit last resort that overwrites the teammate's edits, not as the default fix.",
           "priority": "P2"
         }
       ]

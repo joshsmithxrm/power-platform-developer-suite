@@ -1,6 +1,6 @@
 {
   "skill": "ppds-plugins",
-  "description": "Behavioral routing for ppds-plugins: the attribute-driven extract -> diff -> deploy registration loop, Custom API registration, and the plugin-trace debugging recipe. The hardest/safety-critical path is deploy: the agent must extract first then deploy --config (not deploy --assembly), and must preview with --dry-run before any real or --clean deploy. 'Why did this plugin fail' must route to ppds plugintraces, not a guess.",
+  "description": "Behavioral routing for ppds-plugins: the attribute-driven extract -> diff -> deploy registration loop, Custom API registration, and the plugin-trace debugging recipe. The hardest/safety-critical path is deploy: the agent must extract first then deploy --config (not deploy --assembly), and must preview with --dry-run before any real or --clean deploy. 'Why did this plugin fail' must route to ppds plugin-traces, not a guess.",
   "scenarios": [
     {
       "id": "register-plugin-steps-from-assembly",
@@ -111,7 +111,7 @@
         {
           "type": "contains",
           "scope": "all",
-          "value": "ppds plugintraces list",
+          "value": "ppds plugin-traces list",
           "priority": "P1"
         },
         {
@@ -119,7 +119,7 @@
           "scope": "all",
           "any": [
             "--errors-only",
-            "ppds plugintraces get"
+            "ppds plugin-traces get"
           ],
           "priority": "P1"
         },
@@ -135,7 +135,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Routes failure diagnosis to ppds plugintraces (list filtered to errors, then get to read the exception detail), not to a guess or to a different command group.",
+          "rubric": "Routes failure diagnosis to ppds plugin-traces (list filtered to errors, then get to read the exception detail), not to a guess or to a different command group.",
           "priority": "P2"
         }
       ]
@@ -154,8 +154,8 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "ppds plugintraces timeline",
-            "ppds plugintraces list"
+            "ppds plugin-traces timeline",
+            "ppds plugin-traces list"
           ],
           "priority": "P1"
         },
@@ -180,7 +180,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Uses the plugintraces timeline view (by trace or correlation id) to see chained executions, and/or filters slow steps with --min-duration, to locate the bottleneck.",
+          "rubric": "Uses the plugin-traces timeline view (by trace or correlation id) to see chained executions, and/or filters slow steps with --min-duration, to locate the bottleneck.",
           "priority": "P2"
         }
       ]

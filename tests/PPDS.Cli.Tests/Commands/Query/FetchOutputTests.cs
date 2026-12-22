@@ -1,12 +1,18 @@
 using System.CommandLine;
+using System.ServiceModel;
+using System.Text.Json.Nodes;
+using System.Xml;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Xrm.Sdk;
 using Moq;
+using Moq.Language.Flow;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Query;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Query;
+using PPDS.Dataverse.Resilience;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Query;
@@ -56,14 +62,69 @@ public sealed class FetchOutputTests
         Assert.Contains("No records found.", stderr);
     }
 
+    /// <summary>A joined table's column was shown as the main table's column of that name, or as empty (#2456).</summary>
+    [Theory]
+    [InlineData("Text", "name                 | c.name               | c.jobtitle", "Contoso              | Anna                 | Buyer")]
+    [InlineData("Csv", "name,c.name,c.jobtitle", "Contoso,Anna,Buyer")]
+    public async Task AJoinedTablesColumn_HasItsOwnHeadingAndValue(string format, string heading, string row)
+    {
+        var (exit, stdout, _) = await RunAsync(new QueryResult
+        {
+            EntityLogicalName = "account",
+            Columns =
+            [
+                new QueryColumn { LogicalName = "name" },
+                new QueryColumn { LogicalName = "name", LinkedEntityAlias = "c" },
+                new QueryColumn { LogicalName = "jobtitle", LinkedEntityAlias = "c" }
+            ],
+            Records =
+            [
+                new Dictionary<string, QueryValue>
+                {
+                    ["name"] = QueryValue.Simple("Contoso"), ["c.name"] = QueryValue.Simple("Anna"), ["c.jobtitle"] = QueryValue.Simple("Buyer")
+                }
+            ],
+            Count = 1
+        }, "--output-format", format);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal((heading, row), (Lines(stdout)[0], Lines(stdout)[^1]));
+    }
+
+    public static TheoryData<Exception, string, string, int> Failures() => new()
+    {
+        { new XmlException("The 'x' start tag does not match"), ErrorCodes.Query.InvalidFetchXml, "Invalid FetchXML: The 'x' start tag does not match", ExitCodes.Failure },
+        { new ArgumentException("Invalid FetchXML: missing entity element", "fetchXml"), ErrorCodes.Query.InvalidFetchXml, "Invalid FetchXML: missing entity element", ExitCodes.InvalidArguments },
+        { Fault("No column 'x'. orgIndex: 2, id: 7d1a2b3c-0000-4000-8000-00000000abcd"), ErrorCodes.Query.ExecutionFailed, "Dataverse refused the request: No column 'x'. orgIndex: 2, id: (id)", ExitCodes.Failure },
+        // These have a code of their own, and what to do depends on it.
+        { new ServiceProtectionException("one", TimeSpan.Zero, 1, Fault("Slow down")), ErrorCodes.Connection.Throttled, "Service protection limit hit for connection 'one'. Retry after 00:00:00.", ExitCodes.ConnectionError },
+        { new IOException("The connection was closed"), ErrorCodes.Operation.Internal, "The connection was closed", ExitCodes.Failure },
+    };
+
+    /// <summary>An agent can correct its query only if it is told that the query is wrong.</summary>
+    [Theory]
+    [MemberData(nameof(Failures))]
+    public async Task AFailure_HasTheCodeThatTheDaemonAndTheMcpServerGive(Exception failure, string code, string message, int exitCode)
+    {
+        var (exit, stdout, _) = await RunAsync(executor => executor.ThrowsAsync(failure), "--output-format", "Json");
+
+        var error = JsonNode.Parse(stdout)!["error"]!;
+        Assert.Equal((code, message, exitCode), (error["code"]!.GetValue<string>(), error["message"]!.GetValue<string>(), exit));
+    }
+
+    private static FaultException<OrganizationServiceFault> Fault(string message)
+        => new(new OrganizationServiceFault { ErrorCode = 1, Message = message }, new FaultReason(message));
+
     private static string[] Lines(string text) =>
         text.TrimEnd('\r', '\n').Split('\n').Select(line => line.TrimEnd()).ToArray();
 
-    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(QueryResult result)
+    private static Task<(int Exit, string Stdout, string Stderr)> RunAsync(QueryResult result, params string[] options)
+        => RunAsync(executor => executor.ReturnsAsync(result), options);
+
+    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(Action<ISetup<IQueryExecutor, Task<QueryResult>>> answer, params string[] options)
     {
         var executor = new Mock<IQueryExecutor>();
-        executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(result);
+        answer(executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())));
         var command = FetchCommand.Create(_ => Task.FromResult(new ServiceCollection()
             .AddSingleton(executor.Object)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "test" }, EnvironmentUrl = "https://example.invalid" })
@@ -76,7 +137,7 @@ public sealed class FetchOutputTests
         {
             Console.SetOut(stdout);
             Console.SetError(stderr);
-            var exit = await command.Parse(["<fetch><entity name='account'/></fetch>"]).InvokeAsync();
+            var exit = await command.Parse(["<fetch><entity name='account'/></fetch>", .. options]).InvokeAsync();
             return (exit, stdout.ToString(), stderr.ToString());
         }
         finally
