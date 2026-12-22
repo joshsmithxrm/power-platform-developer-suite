@@ -19,7 +19,7 @@ This page describes PPDS 2.0. Within a major version, an error code keeps its ex
 | 2 | It failed, and no other exit code says more. | Read the error. |
 | 3 | An argument, or a file you named, cannot be used as it is. Nothing was changed in Dataverse. | Correct the command line or the file. |
 | 4 | Dataverse or another service was not reached, did not answer in time, or asked PPDS to slow down. | Try again later. If the command writes, look at the environment first. |
-| 5 | You are not signed in, or the sign-in was refused. | Check the profile with `ppds auth who`. |
+| 5 | You are not signed in, the sign-in was refused, or the sign-in variables are incomplete or wrong. | Check the profile with `ppds auth who`. |
 | 6 | Something you named does not exist: a profile, an environment, a file, a table, a record. | Check the name and the environment. |
 | 7 | `data load` could not match every column of the file. | Write a mapping file with `--generate-mapping`, or leave the columns out with `--skip-unmapped`. |
 | 8 | The input was read and did not pass a check: a mapping file, a filter that matches nothing, more records than `--max-affected`. | Correct what the message names. |

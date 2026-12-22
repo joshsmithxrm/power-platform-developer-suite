@@ -62,7 +62,7 @@ public class FormServiceTests
     }
 
     [Fact]
-    public async Task SetXml_VersionReadFaultKeepsFormCommandError()
+    public async Task SetXml_VersionReadFault_IsNotCalledInvalidFormXml()
     {
         var (pool, client) = CreateMocks();
         SetupFormFetch(client, BuildFormEntity(TimelineFormFixture.Xml));
@@ -74,7 +74,7 @@ public class FormServiceTests
         var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService(pool.Object).SetFormXmlAsync(
             new("account", "Test Form", TimelineFormFixture.Xml)));
 
-        Assert.Equal(FormErrorCodes.InvalidFormXml, error.ErrorCode);
+        Assert.Equal(ErrorCodes.External.DataverseRefused, error.ErrorCode);
         Assert.Same(fault, error.InnerException);
         client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }

@@ -50,7 +50,7 @@ public sealed class MetadataOptionInputGrammarCommandTests
     public async Task LegacyOptions_MalformedEntryIsRejectedNotDropped(string group, string raw)
     {
         var run = await RunCreate(group, ["--options", raw]);
-        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.ValidationError, run.Exit);
+        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.InvalidArguments, run.Exit);
         Assert.Null(run.Request); // the service is never called
         Assert.Equal("Validation.InvalidValue", run.ErrorCode);
     }
@@ -67,7 +67,7 @@ public sealed class MetadataOptionInputGrammarCommandTests
         {
             string Resolve(string v) => v == "FILE" ? file : v;
             var run = await RunCreate("attribute", [first, Resolve(firstValue), second, Resolve(secondValue)]);
-            Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.ValidationError, run.Exit);
+            Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.InvalidArguments, run.Exit);
             Assert.Null(run.Request);
             Assert.Equal("Validation.InvalidValue", run.ErrorCode);
             Assert.Contains(first, run.ErrorMessage);
@@ -105,7 +105,7 @@ public sealed class MetadataOptionInputGrammarCommandTests
     public async Task GlobalChoiceWithLegacyOptions_IsRejected(string group, string flag)
     {
         var run = await RunCreate(group, [flag, "new_global", "--options", "A,B"]);
-        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.ValidationError, run.Exit);
+        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.InvalidArguments, run.Exit);
         Assert.Null(run.Request);
         Assert.Equal("Validation.InvalidValue", run.ErrorCode);
         Assert.Contains("--options", run.ErrorMessage);

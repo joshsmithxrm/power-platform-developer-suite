@@ -166,7 +166,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
     {
         var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [Assembly()], CustomApis = [Api(ApiHandler)] }, dryRun);
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.NotFoundError, exit);
         Assert.Equal(ErrorCodes.CustomApi.PluginTypeNotFound, ErrorCode(output));
         VerifyNoWrites();
     }
@@ -302,7 +302,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
 
             var (exit, output) = await DeployExistingAsync(api, dryRun);
 
-            Assert.Equal(ExitCodes.Failure, exit);
+            Assert.Equal(ExitCodes.InvalidArguments, exit);
             Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ErrorCode(output));
             Assert.Contains($"cannot change {field} after registration", output);
             VerifyNoWrites();
@@ -406,7 +406,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
 
         var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [assembly] }, dryRun: false);
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ErrorCode(output));
         VerifyNoWrites();
     }

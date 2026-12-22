@@ -198,7 +198,7 @@ public sealed class RelationshipCreateCascadeTests
         var connected = false;
         var (exit, _, error) = await RunAsync(option, () => connected = true);
 
-        Assert.Equal(ExitCodes.ValidationError, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Contains("Valid values:", error);
         Assert.False(connected);
         Assert.Empty(_client.Invocations);

@@ -154,7 +154,7 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
         var (exit, stdout) = await RunCliAsync(env,
             [group, "update", "--solution", "SyntheticSolution", "--entity", "new_table", "--column", "new_thing", "--required-level", "Requird", "--output-format", "json"]);
 
-        Assert.Equal(ExitCodes.ValidationError, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Contains("None, Recommended, Required, ApplicationRequired or SystemRequired", stdout);
         Assert.DoesNotContain("Requird", stdout);
         Assert.Empty(env.Requests);
@@ -170,7 +170,7 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
         var (exit, _) = await RunCliAsync(env,
             [group, "create", "--solution", "SyntheticSolution", "--entity", "new_table", "--name", "new_Thing", "--display-name", "Thing", "--type", "String", option, text, "--output-format", "json"]);
 
-        Assert.Equal(ExitCodes.ValidationError, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Empty(env.Requests);
     }
 

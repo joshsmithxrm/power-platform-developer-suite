@@ -90,6 +90,7 @@ public static class ErrorExitCodes
             ErrorCodes.Auth.NoActiveProfile, ErrorCodes.Profile.NoActiveProfile,
             ErrorCodes.Auth.Expired, ErrorCodes.Auth.InvalidCredentials, ErrorCodes.Auth.InsufficientPermissions, ErrorCodes.Auth.CertificateError,
             ErrorCodes.Auth.InteractiveSignInBlocked, ErrorCodes.Auth.TokenCacheUnavailable, ErrorCodes.Auth.WrongAccount,
+            ErrorCodes.Auth.IncompleteEnvironmentConfig, ErrorCodes.Auth.InvalidEnvironmentUrl, ErrorCodes.Auth.InvalidCloud, ErrorCodes.Auth.CredentialStoreFailure,
             AuthErrorCodes.BapApiForbidden, AuthErrorCodes.BapApiUnauthorized, AuthErrorCodes.BapApiError,
             ErrorCodes.External.GitHubAuthError, ErrorCodes.Api.AuthFailed,
         ]),

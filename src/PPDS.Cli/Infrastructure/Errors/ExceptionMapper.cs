@@ -208,11 +208,17 @@ public static class ExceptionMapper
             FaultException<OrganizationServiceFault> fault =>
                 (DataverseRefusal.Code(fault), null),
 
+            HttpRequestException { StatusCode: { } status } when StatusCode(status) is { } statusCode =>
+                (statusCode, null),
+
             // No answer, or no sign-in
             HttpRequestException or HttpIOException or CommunicationException and not FaultException =>
                 (ErrorCodes.Connection.Failed, null),
             Microsoft.Identity.Client.MsalException =>
                 (ErrorCodes.Auth.InvalidCredentials, null),
+
+            IOException { InnerException: System.Net.Sockets.SocketException } or System.Net.Sockets.SocketException =>
+                (ErrorCodes.Connection.Failed, null),
 
             // A file that is not what the command needs, or that cannot be read or written
             System.Xml.XmlException or InvalidDataException =>
@@ -227,6 +233,17 @@ public static class ExceptionMapper
             _ => (ErrorCodes.Operation.Internal, null)
         };
     }
+
+    /// <summary>What an HTTP status without a reason from Dataverse means; null when a proxy may have given up waiting.</summary>
+    private static string? StatusCode(System.Net.HttpStatusCode status) => status switch
+    {
+        System.Net.HttpStatusCode.Unauthorized => ErrorCodes.Auth.Expired,
+        System.Net.HttpStatusCode.Forbidden => ErrorCodes.Auth.InsufficientPermissions,
+        System.Net.HttpStatusCode.TooManyRequests => ErrorCodes.Connection.Throttled,
+        System.Net.HttpStatusCode.RequestTimeout => null,
+        >= System.Net.HttpStatusCode.BadRequest and < System.Net.HttpStatusCode.InternalServerError => ErrorCodes.External.DataverseRefused,
+        _ => null
+    };
 
     private static string? BuildDetails(string? context, Exception ex, bool debug)
     {

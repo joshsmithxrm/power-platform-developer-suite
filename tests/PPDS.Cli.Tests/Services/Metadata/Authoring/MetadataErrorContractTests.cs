@@ -44,7 +44,7 @@ public sealed partial class MetadataLeaseLifetimeTests
             Assert.Equal(h.Token, cause.CancellationToken);
             Assert.Contains("the read was cancelled", error.Message);
             Assert.True(operation.IsFaulted);
-            AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 2);
+            AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 12);
             var failedIndex = Array.IndexOf(h.ExpectedStages, stage);
             h.AssertFinished(h.ExpectedStages.Take(failedIndex + 1));
             Assert.Equal(h.ExpectedStages.Take(failedIndex), h.SuccessfulStages);
@@ -131,7 +131,7 @@ public sealed partial class MetadataLeaseLifetimeTests
             Assert.Contains("publication (--publish) was cancelled before the publish request was sent, so it is not published.", actual.Message);
             Assert.DoesNotContain("unknown", actual.Message);
             Assert.True(operation.IsFaulted);
-            AssertCliEnvelope(actual, MetadataErrorCodes.PublishNotCompleted, 2);
+            AssertCliEnvelope(actual, MetadataErrorCodes.PublishNotCompleted, 12);
             return;
         }
         if (stage == "publish")

@@ -127,7 +127,7 @@ public sealed class DeleteFileCommandTests : IDisposable
         var (refused, output) = await Run(content, ".csv");
         var (dryRun, _) = await Run(content, ".csv", "--dry-run");
 
-        Assert.Equal(ExitCodes.Failure, refused);
+        Assert.Equal(ExitCodes.Forbidden, refused);
         Assert.Contains("shakedown", output.RootElement.ToString(), StringComparison.OrdinalIgnoreCase);
         Assert.Equal(ExitCodes.Success, dryRun);
         Assert.Empty(_deleteCalls);

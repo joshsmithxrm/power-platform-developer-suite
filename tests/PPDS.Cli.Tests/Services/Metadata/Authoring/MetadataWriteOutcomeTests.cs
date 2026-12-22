@@ -81,7 +81,7 @@ public sealed class MetadataWriteOutcomeTests
         var error = await Assert.ThrowsAsync<PpdsException>(() => HangBackstop.WaitAsync(world.RunAsync(path), "the cancelled write to report"));
 
         AssertUnknown(error, "was cancelled after the request was sent");
-        Assert.Equal(MetadataErrorCodes.SdkOperationFailed, error.ErrorCode);
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, error.ErrorCode);
         Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException);
         Assert.Single(world.Writes);
         Assert.DoesNotContain(world.Requests, r => r is PublishXmlRequest);
@@ -224,7 +224,7 @@ public sealed class MetadataWriteOutcomeTests
                 break;
             case "timeout":
                 Assert.Contains("publication (--publish) timed out after the request was sent, so whether it is published is unknown", error.Message);
-                Assert.Equal(ErrorCodes.Connection.Timeout, error.ErrorCode);
+                Assert.Equal(MetadataErrorCodes.PublishNotCompleted, error.ErrorCode);
                 break;
             case "checkout":
                 Assert.Contains("is saved but not published", error.Message);

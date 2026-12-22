@@ -103,7 +103,7 @@ public sealed class LabelNoticeCommandTests
     public async Task UpdateOption_WithNothingToChange_IsAValidationErrorBeforeConnecting(string command)
     {
         var (exit, stdout, stderr) = await Invoke(command + " --output-format json", MetadataLabelWriteResult.None);
-        Assert.Equal(ExitCodes.ValidationError, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Contains("Nothing to update: provide --new-label or --color.", stdout + stderr);
 
         // The check runs before any connection: a provider factory that must not be called.
@@ -115,7 +115,7 @@ public sealed class LabelNoticeCommandTests
         {
             Console.SetOut(quiet); Console.SetError(quiet);
             var parsed = MetadataCommandGroup.Create(NeverConnect).Parse(command.Split(' '));
-            Assert.Equal(ExitCodes.ValidationError, await parsed.InvokeAsync());
+            Assert.Equal(ExitCodes.InvalidArguments, await parsed.InvokeAsync());
         }
         finally { Console.SetOut(oldOut); Console.SetError(oldError); }
         Assert.Equal(0, connected);

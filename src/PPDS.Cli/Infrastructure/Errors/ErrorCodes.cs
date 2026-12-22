@@ -123,6 +123,18 @@ public static class ErrorCodes
         /// <summary>The user signed in with another account than the profile's.</summary>
         public const string WrongAccount = "Auth.WrongAccount";
 
+        /// <summary>Some of the four sign-in variables are set and some are not.</summary>
+        public const string IncompleteEnvironmentConfig = "Auth.IncompleteEnvironmentConfig";
+
+        /// <summary>The sign-in variable for the environment does not hold an https address.</summary>
+        public const string InvalidEnvironmentUrl = "Auth.InvalidEnvironmentUrl";
+
+        /// <summary>The sign-in variable for the cloud names a cloud PPDS does not know.</summary>
+        public const string InvalidCloud = "Auth.InvalidCloud";
+
+        /// <summary>The operating system's credential store could not be used.</summary>
+        public const string CredentialStoreFailure = "Auth.CredentialStoreFailure";
+
         /// <summary>User lacks required permissions.</summary>
         public const string InsufficientPermissions = "Auth.InsufficientPermissions";
 

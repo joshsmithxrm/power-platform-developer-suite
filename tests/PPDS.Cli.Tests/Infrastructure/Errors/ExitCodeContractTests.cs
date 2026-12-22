@@ -113,7 +113,9 @@ public class ExitCodeContractTests
     {
         var named = new[] { "PPDS.Auth", "PPDS.Dataverse", "PPDS.Migration" }
             .SelectMany(library => Sources(Path.Combine(Root, "src", library)))
-            .SelectMany(file => Regex.Matches(file.Text, @"\[ErrorCodeData\.Key\] = ""(?<code>[^""]+)""").Select(match => match.Groups["code"].Value))
+            .Where(file => file.Name != "Profiles/ProfileEncryption.cs") // Nothing calls it.
+            .SelectMany(file => Regex.Matches(file.Text, @"(?:\[ErrorCodeData\.Key\] = |,\s*|ErrorCode = )""(?<code>(?:Auth\.)?[A-Z]\w+(?:\.\w+)?)""\)?;?").Select(match => match.Groups["code"].Value))
+            .Where(code => code.Contains('.'))
             .ToList();
 
         Assert.True(named.Count > 20, $"Found only {named.Count}.");
@@ -224,6 +226,10 @@ public class ExitCodeContractTests
         { new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80072322) }, "slow down"), ErrorCodes.Connection.Throttled, 4 },
         { new InvalidOperationException("Failed.", new FaultException<OrganizationServiceFault>(new OrganizationServiceFault(), "refused")), ErrorCodes.External.DataverseRefused, 2 },
         { new HttpRequestException("no such host"), ErrorCodes.Connection.Failed, 4 },
+        { new HttpRequestException("400", null, System.Net.HttpStatusCode.BadRequest), ErrorCodes.External.DataverseRefused, 2 },
+        { new HttpRequestException("401", null, System.Net.HttpStatusCode.Unauthorized), ErrorCodes.Auth.Expired, 5 },
+        { new HttpRequestException("429", null, System.Net.HttpStatusCode.TooManyRequests), ErrorCodes.Connection.Throttled, 4 },
+        { new HttpRequestException("502", null, System.Net.HttpStatusCode.BadGateway), ErrorCodes.Connection.Failed, 4 },
         { new CommunicationException("closed"), ErrorCodes.Connection.Failed, 4 },
         { new IOException("in use"), ErrorCodes.Operation.FileAccessFailed, 2 },
         { new UnauthorizedAccessException("no permission"), ErrorCodes.Operation.FileAccessFailed, 2 },

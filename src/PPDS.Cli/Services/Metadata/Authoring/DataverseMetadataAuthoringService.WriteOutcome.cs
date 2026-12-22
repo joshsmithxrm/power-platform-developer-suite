@@ -54,9 +54,7 @@ public partial class DataverseMetadataAuthoringService
             invalidateCache(); // It may have been applied.
             var message = $"{write.Doing} {InterruptionAfterSend(ex, ct)}. Dataverse may still finish it, so whether it was {write.Done} is unknown." +
                 $"{(write.PublishRequested ? " Publication (--publish) was not attempted." : "")} {write.Check}";
-            throw write.Refused is null
-                ? NormalizeColumnLabelSdkFailure(ex, message)
-                : new PpdsException(MetadataErrorCodes.SdkOperationFailed, message, ex);
+            throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed, message, ex);
         }
         catch (Exception ex) when (sent && write.Refused is not null && ex is not PpdsException and not MetadataValidationException)
         {
@@ -115,9 +113,8 @@ public partial class DataverseMetadataAuthoringService
 
     /// <summary>
     /// Publishes after a committed write. The write is saved whatever happens here, so every failure says what was written.
-    /// A cancellation is <see cref="MetadataErrorCodes.PublishNotCompleted"/>; any other failure keeps its own code, exit
-    /// classification and re-authentication signal, and Dataverse's reason. When the publish was sent and not answered,
-    /// whether it is published is unknown.
+    /// A cancellation, or a publish that was sent and not answered, is <see cref="MetadataErrorCodes.PublishNotCompleted"/>;
+    /// any other failure keeps its own code, exit classification and re-authentication signal, and Dataverse's reason.
     /// </summary>
     /// <param name="entityLogicalName">The table to publish.</param>
     /// <param name="written">What was written, as a full sentence.</param>
@@ -141,11 +138,14 @@ public partial class DataverseMetadataAuthoringService
             var code = fault is not null && exit == ExitCodes.Failure ? DataverseRefusal.Code(fault) : mapped.Code;
             if (sdkFailureCode is not null && exit is not (ExitCodes.AuthError or ExitCodes.ConnectionError) && ex is not PpdsException)
                 code = sdkFailureCode;
+            var unanswered = publication.Sent && HasNoAnswer(ex);
+            if (unanswered)
+                code = MetadataErrorCodes.PublishNotCompleted;
 
             var reason = ex is PpdsException or MetadataValidationException ? "publishing failed: " + ex.Message.TrimEnd('.')
                 : fault is not null ? "publishing failed: " + DataverseRefusal.Reason(fault).TrimEnd('.')
                 : "publishing failed";
-            var outcome = publication.Sent && HasNoAnswer(ex)
+            var outcome = unanswered
                 ? $"The change is saved, but publication (--publish) {InterruptionAfterSend(ex, ct)}, so whether it is published is unknown."
                 : $"The change is saved but not published: {reason}.";
             var message = $"{written} {outcome} Run 'ppds metadata publish {entityLogicalName}' to publish it.";

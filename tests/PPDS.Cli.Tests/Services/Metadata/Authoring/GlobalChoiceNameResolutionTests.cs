@@ -627,7 +627,7 @@ public sealed class GlobalChoiceDeleteCommandTests
             .Setup(s => s.PreviewDeleteAsync(It.IsAny<MetadataDeleteTarget>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MetadataDeletePreviewResult { Status = "no-blocking-dependencies", TargetName = Stored });
         var (exit, stdout, _) = await Invoke(service.Object, json: true, mode: "--force", token: CancellationToken.None);
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.Incomplete, exit);
         service.Verify(s => s.DeleteGlobalChoiceAsync(It.IsAny<DeleteGlobalChoiceRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
         using var doc = JsonDocument.Parse(stdout);
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());

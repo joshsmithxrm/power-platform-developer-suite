@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Invocation;
 using PPDS.Cli.Commands.Api;
 using PPDS.Cli.Commands.Auth;
 using PPDS.Cli.Commands.Forms;
@@ -148,10 +149,17 @@ public static class Program
 
     /// <summary>
     /// Runs a parsed command line. A value refused by an option value rule (a damaged record id, #1949) ends the run
-    /// with <see cref="ExitCodes.InvalidArguments"/> before any command action runs.
+    /// with <see cref="ExitCodes.InvalidArguments"/> before any command action runs, and so does every other command line
+    /// the parser refuses, such as one without a required option.
     /// </summary>
     internal static async Task<int> InvokeAsync(ParseResult parseResult)
-        => OptionValueRules.Refusal(parseResult) ?? await parseResult.InvokeAsync();
+    {
+        if (OptionValueRules.Refusal(parseResult) is { } refused)
+            return refused;
+
+        var exitCode = await parseResult.InvokeAsync();
+        return parseResult.Action is ParseErrorAction ? ExitCodes.InvalidArguments : exitCode;
+    }
 
     /// <summary>Constructs the command tree without invoking startup or command actions.</summary>
     /// <param name="includeInternal">Whether to register the internal command group.</param>

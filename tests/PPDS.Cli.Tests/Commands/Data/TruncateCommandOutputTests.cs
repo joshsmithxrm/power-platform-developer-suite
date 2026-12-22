@@ -98,7 +98,7 @@ public class TruncateCommandOutputTests
 
         var exit = await TruncateCommand.Create(Provider).Parse(["--entity", "account", "--force"]).InvokeAsync();
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.Forbidden, exit);
         _service.Verify(s => s.TruncateAsync(It.IsAny<string>(), It.IsAny<DataTruncateOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

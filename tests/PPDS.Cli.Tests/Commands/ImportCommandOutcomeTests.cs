@@ -539,7 +539,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             ? await InvokeCopyAsync(json, _ => TimeOut())
             : await InvokeAsync(Path.Combine(_directory.FullName, "report"), false, json, false, (_, _, _) => TimeOut());
 
-        Assert.Equal(2, exit);
+        Assert.Equal(12, exit);
         var terminal = Terminal(output, json, "error");
         Assert.DoesNotContain("cancelled by user", terminal);
         Assert.Contains("stopped, not by the user", terminal);

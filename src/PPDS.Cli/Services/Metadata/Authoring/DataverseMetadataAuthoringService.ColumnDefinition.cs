@@ -58,8 +58,8 @@ public partial class DataverseMetadataAuthoringService
         {
             // Sent, and no answer from Dataverse itself: it may have been carried out.
             _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
-            throw NormalizeColumnLabelSdkFailure(ex,
-                $"The update of column '{request.ColumnLogicalName}' on '{request.EntityLogicalName}' {InterruptionAfterSend(ex, ct)}. Dataverse may still finish it, so the column may already have changed. Nothing was published. Check the column before trying again.");
+            throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
+                $"The update of column '{request.ColumnLogicalName}' on '{request.EntityLogicalName}' {InterruptionAfterSend(ex, ct)}. Dataverse may still finish it, so the column may already have changed. Nothing was published. Check the column before trying again.", ex);
         }
     }
 
