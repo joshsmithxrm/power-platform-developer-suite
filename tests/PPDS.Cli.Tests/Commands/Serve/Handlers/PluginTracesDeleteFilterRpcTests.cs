@@ -196,11 +196,12 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
     // ─── A filter that restricts: deletes only what matches ─────────────────────
 
     [Theory]
-    [InlineData(null, "Contoso", "Contoso.Plugins.AccountCreate", "Contoso.Plugins.ContactUpdate")]
+    [InlineData(null, "Contoso.Plugins.AccountCreate", "Contoso.Plugins.AccountCreate")]
+    [InlineData(null, "Contoso")] // a part of a name matches nothing (#2364)
     [InlineData("Async", null, "Contoso.Plugins.ContactUpdate", "Fabrikam.Sync")]
     [InlineData("asynchronous", null, "Contoso.Plugins.ContactUpdate", "Fabrikam.Sync")]
     [InlineData("Sync", null, "Contoso.Plugins.AccountCreate", "Fabrikam.Audit")]
-    [InlineData("Synchronous", "Fabrikam", "Fabrikam.Audit")]
+    [InlineData("Synchronous", "Fabrikam.Audit", "Fabrikam.Audit")]
     public async Task Delete_AFilterThatRestricts_DeletesOnlyTheMatchingTraces(string? mode, string? typeName, params string[] deleted)
     {
         using var rpc = await RpcFixture.CreateAsync();

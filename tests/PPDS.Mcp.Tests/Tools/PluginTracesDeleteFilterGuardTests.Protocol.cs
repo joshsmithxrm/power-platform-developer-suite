@@ -79,10 +79,10 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
     }
 
     [Theory]
-    [InlineData("""{"typeName":"Contoso"}""", 2)]
-    [InlineData("""{"typeName":"Contoso","confirmEnvironment":"https://fixture.example.test"}""", 2)]
+    [InlineData("""{"typeName":"Contoso.Plugins.AccountCreate"}""", 1)]
+    [InlineData("""{"typeName":"Contoso.Plugins.AccountCreate","confirmEnvironment":"https://fixture.example.test"}""", 1)]
     [InlineData("""{"errorsOnly":true}""", 2)]
-    [InlineData("""{"typeName":"Contoso","errorsOnly":true}""", 1)]
+    [InlineData("""{"typeName":"Contoso.Plugins.ContactUpdate","errorsOnly":true}""", 1)]
     public async Task Protocol_DeclaredArguments_StillDeleteOnlyTheirMatches(string arguments, int deleted)
     {
         await using var server = await ProtocolFixture.CreateAsync();
@@ -104,11 +104,11 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
     {
         await using var server = await ProtocolFixture.CreateAsync();
 
-        var (isError, text) = await server.CallAsync("""{"typeName":"Fabrikam.Sync","typeName":"Contoso"}""");
+        var (isError, text) = await server.CallAsync("""{"typeName":"Fabrikam.Sync","typeName":"Contoso.Plugins.AccountCreate"}""");
 
         isError.Should().BeFalse(text);
-        text.Should().Contain("\"deletedCount\":2");
-        server.Tool.Table.RemainingTypeNames.Should().BeEquivalentTo("Fabrikam.Audit", "Fabrikam.Sync");
+        text.Should().Contain("\"deletedCount\":1");
+        server.Tool.Table.RemainingTypeNames.Should().BeEquivalentTo("Contoso.Plugins.ContactUpdate", "Fabrikam.Audit", "Fabrikam.Sync");
     }
 
     [Fact]
