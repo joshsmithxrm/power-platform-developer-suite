@@ -180,7 +180,7 @@ The saved type decides whether writes to the environment need a confirmation: Pr
 
 #### Confirming a protected environment
 
-Every command that writes to Dataverse writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+Every command that writes to Dataverse writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects; only an environment that you gave by name is looked up first, which signs in. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
 
 `data copy` needs only its target confirmed. For `data update` and `data delete`, `--reviewed` with the code of a dry run confirms the environment too: the dry run shows the address and its protection next to the code, and the code is valid only there.
 

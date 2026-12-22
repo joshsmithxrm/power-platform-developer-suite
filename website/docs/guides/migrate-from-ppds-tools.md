@@ -12,7 +12,7 @@ PPDS.Tools 1.1.0 writes steps under each assembly's `plugins` property. The CLI 
 
 Save a copy of the old file. Extract reads step attributes only from projects built with PPDS.Plugins 3.0.0 or later, so upgrade the package and rebuild first. Run `ppds plugins extract --input <dll-or-nupkg> --output registrations.json --force`. Check that each assembly has the expected types and steps under `types`, then reapply hand-edited settings before diff, deploy, or clean. The 1.2.0-alpha module already writes `types`.
 
-The old removal cmdlet asked for confirmation. Neither CLI cleanup command prompts. Preview the same operation with `--dry-run` and review the deletions before applying it. With a missing registration version or `"1.0"`, cleanup removes orphaned steps. With registration version `"2.0"`, cleanup removes only owned images on configured steps. To remove a step explicitly, use `ppds plugins unregister step <step-id>`.
+The old removal cmdlet asked for confirmation. Neither CLI cleanup command asks about the deletions. From CLI 2.0.0, both need the address of an environment that is saved as Production or has no saved type: with `--confirm-env <url>`, or typed at the terminal. Preview the same operation with `--dry-run` and review the deletions before applying it. With a missing registration version or `"1.0"`, cleanup removes orphaned steps. With registration version `"2.0"`, cleanup removes only owned images on configured steps. To remove a step explicitly, use `ppds plugins unregister step <step-id>`.
 :::
 
 ## Replace cmdlets
@@ -129,6 +129,8 @@ After reviewing the target and changes, run:
 ```powershell
 ppds plugins deploy --config registrations.json --profile dev-admin --environment Development
 ```
+
+Starting with CLI 2.0.0, add `--confirm-env` with the full URL if the environment is saved as Production or has no saved type.
 
 ## Migrate a data copy
 
