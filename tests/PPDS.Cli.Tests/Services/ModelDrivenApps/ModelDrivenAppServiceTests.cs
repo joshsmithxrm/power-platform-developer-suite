@@ -1864,12 +1864,14 @@ public class ModelDrivenAppServiceTests
         h.Client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(EnvironmentType.Production, "")]
+    [InlineData(EnvironmentType.Unknown, " This environment has no saved type, so it is treated as Production.")]
     [Trait("Category", "Unit")]
-    public async Task AddTable_ProductionWithoutConfirm_ThrowsWriteBlocked()
+    public async Task AddTable_ProductionWithoutConfirm_ThrowsWriteBlocked(EnvironmentType type, string reason)
     {
         // The gate applies to every write-capable subcommand, not just add-copilot.
-        var h = new Harness { EnvType = EnvironmentType.Production };
+        var h = new Harness { EnvType = type };
         h.Setup(SitemapWithAccount, DefaultEntities);
         var service = h.Build();
 
@@ -1882,6 +1884,8 @@ public class ModelDrivenAppServiceTests
 
         var ex = await act.Should().ThrowAsync<PpdsException>();
         ex.Which.ErrorCode.Should().Be(ModelDrivenAppErrorCodes.WriteBlockedOnProduction);
+        ex.Which.Message.Should().Be(
+            $"Mutating request blocked on Production environment '{TestEnvUrl}'. Add --confirm to proceed.{reason}");
         h.WrittenSitemapXml.Should().BeNull();
     }
 
