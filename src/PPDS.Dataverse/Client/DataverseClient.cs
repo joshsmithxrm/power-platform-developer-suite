@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.PowerPlatform.Dataverse.Client;
+using Microsoft.PowerPlatform.Dataverse.Client.Exceptions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Internal;
@@ -271,6 +274,30 @@ namespace PPDS.Dataverse.Client
             if (!response.IsSuccessStatusCode)
                 return null;
             return await response.Content.ReadAsStringAsync(ct);
+        }
+
+        /// <inheritdoc />
+        public async Task<string> SendWebApiAsync(HttpMethod method, string path, string? body,
+            IReadOnlyDictionary<string, string>? headers, CancellationToken ct)
+        {
+            var customHeaders = headers?.ToDictionary(h => h.Key, h => new List<string> { h.Value });
+            try
+            {
+                using var response = await _serviceClient.ExecuteWebRequestAsync(
+                    method, path, body ?? string.Empty, customHeaders, "application/json", ct).ConfigureAwait(false);
+                var content = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                return response.IsSuccessStatusCode
+                    ? content
+                    : throw WebApiFailure.ToException(response.StatusCode, content, response.Headers.RetryAfter?.ToString(), null);
+            }
+            catch (HttpOperationException ex)
+            {
+                // ServiceClient throws this for a refusal, with the Dataverse error only in the response body.
+                string? retryAfter = null;
+                if (ex.Response?.Headers != null && ex.Response.Headers.TryGetValue("Retry-After", out var values))
+                    retryAfter = values?.FirstOrDefault();
+                throw WebApiFailure.ToException(ex.Response?.StatusCode, ex.Response?.Content, retryAfter, ex);
+            }
         }
 
         /// <summary>

@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.PowerPlatform.Dataverse.Client;
+using Microsoft.Xrm.Sdk;
 
 namespace PPDS.Dataverse.Client
 {
@@ -86,5 +89,21 @@ namespace PPDS.Dataverse.Client
         /// Returns null on 404 or if the response is empty.
         /// </summary>
         Task<string?> GetRawWebApiAsync(string queryString, CancellationToken ct);
+
+        /// <summary>
+        /// Sends one Web API request and returns the response body (empty when there is none). For the operations the
+        /// organization service does not carry out, such as changing the required level of a column.
+        /// </summary>
+        /// <param name="method">The HTTP method.</param>
+        /// <param name="path">The path relative to the versioned Web API root, with its values already escaped.</param>
+        /// <param name="body">The JSON body, or null for none.</param>
+        /// <param name="headers">Extra request headers, or null for none.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <exception cref="System.ServiceModel.FaultException{OrganizationServiceFault}">
+        /// Dataverse refused the request: the same exception the organization service methods throw, with the same error code.
+        /// </exception>
+        /// <exception cref="HttpRequestException">The request failed without a Dataverse error code.</exception>
+        Task<string> SendWebApiAsync(HttpMethod method, string path, string? body,
+            IReadOnlyDictionary<string, string>? headers, CancellationToken ct);
     }
 }
