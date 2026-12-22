@@ -2588,7 +2588,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     /// <summary>
     /// Unregisters a plugin type and optionally its steps and images.
     /// </summary>
-    public async Task<UnregisterResult> UnregisterPluginTypeAsync(Guid pluginTypeId, bool force = false, CancellationToken cancellationToken = default)
+    public Task<UnregisterResult> UnregisterPluginTypeAsync(Guid pluginTypeId, bool force = false, CancellationToken cancellationToken = default)
+        => UnregisterPluginTypeCoreAsync(pluginTypeId, force, alone: true, cancellationToken);
+
+    /// <param name="alone">False for one type of an assembly that is being unregistered: other types can be gone already.</param>
+    private async Task<UnregisterResult> UnregisterPluginTypeCoreAsync(Guid pluginTypeId, bool force, bool alone, CancellationToken cancellationToken)
     {
         _guard.EnsureCanMutate("plugins.pluginType.unregister");
         // Get type info
@@ -2625,7 +2629,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             result += stepResult;
         }
 
-        if (steps.Count == 0)
+        if (alone && steps.Count == 0)
         {
             await DeleteWithoutStepsAsync("Type", pluginType.TypeName, PluginType.EntityLogicalName, pluginTypeId, cancellationToken);
         }
@@ -2656,7 +2660,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         {
             throw new UnregisterException(
                 $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. Something else still uses it, for example a data provider that uses " +
-                $"one of its plugin types. Nothing was deleted. Remove or change that first, then try again. Dataverse said: {ex.Detail.Message}",
+                $"one of its plugin types. Nothing was deleted. Remove or change that first, then try again.",
                 entityName,
                 entityType,
                 ErrorCodes.Plugin.InUse);
@@ -2760,7 +2764,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         // Delete types (and their steps/images) in sequence
         foreach (var type in types)
         {
-            var typeResult = await UnregisterPluginTypeAsync(type.Id, force: true, cancellationToken);
+            var typeResult = await UnregisterPluginTypeCoreAsync(type.Id, force: true, alone: false, cancellationToken);
             result += typeResult;
         }
 
