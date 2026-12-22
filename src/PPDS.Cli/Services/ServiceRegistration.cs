@@ -341,7 +341,8 @@ public static class ServiceRegistration
             sp.GetRequiredService<IMetadataQueryService>(),
             sp.GetRequiredService<ILogger<FormService>>(),
             sp.GetRequiredService<IEnvironmentConfirmationService>(),
-            sp.GetRequiredService<FormMutationCoordinator>()));
+            sp.GetRequiredService<FormMutationCoordinator>(),
+            sp.GetRequiredService<IOrganizationBaseLanguageProvider>()));
 
         // Record selection for data delete --file (#1915) and the data truncate loop (#1922).
         services.AddTransient<IRecordIdFileService>(sp => new RecordIdFileService(
