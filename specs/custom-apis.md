@@ -368,40 +368,9 @@ Custom APIs appear alongside standard SDK messages. Each custom API is a message
 
 | Action | Node Types | Behavior |
 |--------|-----------|----------|
-| Register Custom API | Root | Opens custom API registration form |
-| Update | Custom API | Opens update form |
-| Add Parameter | Custom API | Opens parameter form |
-| Edit Parameter | Parameter | Opens parameter edit form |
-| Remove Parameter | Parameter | Confirmation dialog, then deletes |
-| Unregister | Custom API | Confirmation dialog with cascade preview |
+| Unregister | Custom API | Confirmation → `customApis/unregister` RPC, never with `force` |
 
-**Registration form:**
-
-| Field | Type | Required | Notes |
-|-------|------|----------|-------|
-| Unique Name | Text | Yes | Format: `{prefix}_{name}` |
-| Display Name | Text | Yes | |
-| Name | Text | Yes | |
-| Description | Textarea | No | |
-| Plugin Type | Autocomplete | Yes | Loaded from registered plugin types |
-| Binding Type | Select | Yes | Global (default), Entity, EntityCollection |
-| Bound Entity | Autocomplete | Conditional | Enabled only when BindingType = Entity or EntityCollection |
-| Allowed Processing | Select | Yes | None (default), AsyncOnly, SyncAndAsync |
-| Is Function | Checkbox | No | GET vs POST semantics |
-| Is Private | Checkbox | No | Hide from public API docs |
-| Execute Privilege Name | Text | No | Security privilege name |
-
-**Parameter form (sub-form with add/edit/delete rows):**
-
-| Field | Type | Required | Notes |
-|-------|------|----------|-------|
-| Name | Text | Yes | Parameter unique name |
-| Display Name | Text | Yes | |
-| Type | Select | Yes | All 13 parameter types |
-| Direction | Radio | Yes | Input or Output |
-| Is Optional | Checkbox | No | Enabled only when Direction = Input |
-| Logical Entity Name | Autocomplete | Conditional | Enabled only when Type is Entity, EntityCollection, or EntityReference |
-| Description | Text | No | |
+The panel shows a custom API with its request parameters and response properties. It has no registration or edit form: use `ppds custom-apis`.
 
 #### MCP Surface
 
@@ -977,9 +946,6 @@ Custom APIs are added to the existing `registrations.json` schema (defined in [p
 | AC-13 | `ppds custom-apis unregister --force` deletes parameters and properties before deleting API | `CustomApiServiceTests.Unregister_Force_DeletesChildren` | 🔲 |
 | AC-14 | `ppds custom-apis add-parameter` with entity-typed parameter validates LogicalEntityName is provided | `CustomApiServiceTests.AddParameter_EntityType_RequiresLogicalEntityName` | 🔲 |
 | AC-15 | Extension: Custom APIs appear as root-level mail-icon nodes in Assembly view | `PluginsPanelTests.CustomApis_ShowInAssemblyView` | 🔲 |
-| AC-16 | Extension: Registration form disables BoundEntityLogicalName when BindingType = Global | `PluginsPanelTests.CustomApiForm_ConditionalBoundEntity` | 🔲 |
-| AC-17 | Extension: Parameter form disables IsOptional when Direction = Output | `PluginsPanelTests.CustomApiParamForm_DisablesOptionalForOutput` | 🔲 |
-| AC-18 | Extension: Parameter form enables LogicalEntityName only for Entity/EntityCollection/EntityReference types | `PluginsPanelTests.CustomApiParamForm_ConditionalEntityName` | 🔲 |
 | AC-19 | RPC: `customApis/list` returns all APIs with parameter counts | `CustomApiRpcTests.List_ReturnsApis` | 🔲 |
 | AC-20 | RPC: `customApis/get` returns full detail with request parameters and response properties | `CustomApiRpcTests.Get_ReturnsDetailWithParams` | 🔲 |
 | AC-21 | RPC: `customApis/register` creates API and returns ID | `CustomApiRpcTests.Register_CreatesAndReturnsId` | 🔲 |
