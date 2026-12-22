@@ -254,7 +254,7 @@ namespace PPDS.Migration.Formats
 
                 case DateTime dt:
                     // CMT uses ISO 8601 format with 7 decimal places
-                    stringValue = dt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
+                    stringValue = ArchiveDateTime.ToUtc(dt).ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
                     await writer.WriteAttributeStringAsync(null, "value", null, stringValue).ConfigureAwait(false);
                     break;
 
