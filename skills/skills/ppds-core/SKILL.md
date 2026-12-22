@@ -118,8 +118,9 @@ These rules are not style; agents must follow them.
   The result is in `data`. Before CLI 2.0, `auth`, `env` and `data` commands had no envelope.
 - Quiet/verbose: `-q` warnings+errors only; `-v` debug; `--debug` trace.
 - With JSON output, a failure is a JSON envelope on stdout with an
-  `error.code` like `Connection.Throttled`. Exit codes 0–12 and per-code
-  agent actions: [references/error-codes.md](references/error-codes.md).
+  `error.code` like `Connection.Throttled`; a mistyped command line gives only
+  text and exit code 3. Test the exit code before you parse. Exit codes 0–12 and
+  per-code agent actions: [references/error-codes.md](references/error-codes.md).
 
 ## Common mistakes (do not invent these)
 

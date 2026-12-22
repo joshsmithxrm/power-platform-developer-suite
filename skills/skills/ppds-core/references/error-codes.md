@@ -18,27 +18,38 @@ an error is a text on stderr:
 }
 ```
 
+A failure can also have `data`, with what was done until then or the records it
+is about: read both. Two cases have no envelope, also with
+`--output-format Json`:
+
+- A command line that PPDS cannot read, such as one with an unknown or a missing
+  option, exits 3 with text on stderr. stdout is empty or has the help text.
+- `ppds api request` writes the answer of Dataverse as it came. An answer with
+  another status than 2xx goes to stderr, with exit code 1.
+
 ## Process exit codes
 
 | Exit code | Meaning | What an agent should do |
 |-----------|---------|------------------------|
 | 0 | Success | Continue. |
-| 1 | Partial success — some records failed (a data command may have stopped at the first one), or a comparison such as `ppds plugins diff` found differences | Inspect the failures or differences in the output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
+| 1 | Partial success — some records failed (a data command may have stopped at the first one), or a comparison (`ppds plugins diff`, `ppds schema compare`) found differences | Inspect the failures or differences in the output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
 | 2 | Failure — operation could not complete | Read the error envelope; act on the `error.code` per the table below. |
 | 3 | Invalid arguments | Nothing was written. Re-check the flags against the command's `--help` — one was probably hallucinated, mistyped or empty — or an input file was refused; the message says which. |
 | 4 | Connection error — not reached, no answer in time, or throttled | After a write, check the target environment first. Verify environment URL (`ppds env who`); check network; retry once. |
 | 5 | Authentication failed | Run `ppds auth who`; re-authenticate (`ppds auth create` / `ppds auth select`); for service principals check secret/cert expiry. |
 | 6 | Not found (profile, environment, file, table, record) | Verify the name with the matching `list` command before retrying. |
 | 7 | Mapping required — auto-mapping incomplete | `ppds data load`: some CSV columns match no column of the table. Generate a mapping (`--generate-mapping`) and complete it, or leave those columns out with `--skip-unmapped` if the user agrees. |
-| 8 | The input was read and did not pass a check — a mapping file, a filter that matches nothing, more records than `--max-affected`, errors in a settings file | Correct what the message names; do not force past it blindly. |
-| 9 | Forbidden — a read-only environment, a managed component or a missing privilege | Stop. Explain to the user why the platform refuses; do not look for bypasses. |
+| 8 | The input was read and did not pass a check — a mapping file, a filter that matches nothing, more records than `--max-affected`, errors in a deployment settings file — or `ppds schema compare` found a difference of severity Error | Correct what the message names; do not force past it blindly. |
+| 9 | Forbidden — a managed component, a missing privilege, or a session that may only read | Stop. Explain to the user why the platform refuses; do not look for bypasses. |
 | 10 | Precondition failed — what is there now is in the way: dependents, a name in use, a draft or record that changed meanwhile | Resolve what the message names first; never overwrite it unseen. |
 | 11 | Confirmation required — the command needs a yes and nobody can answer | Nothing was written. `Environment.ConfirmationRequired` is about the environment (`--confirm-env <url>`), `Operation.ConfirmationRequired` about the change itself (`--force`); a command can need both. Show the user the pending change, and add the option only after they agree. |
 | 12 | Incomplete — the result is unknown: a check could not be completed, or a write was not confirmed | Do not read it as success, "no differences" or "safe". Tell the user what the message says is unknown. After a write, check the target environment first, and do not retry before you know whether it happened. |
 
 ## Error codes by category (`error.code`)
 
-The error code decides the exit code: the same `error.code` always has the same exit code.
+The error code decides the exit code. A command that ran and reports on its
+result, such as a comparison or a data command with failed records, can exit 1,
+8, 10 or 12 without an `error.code`: then read `data`.
 
 Codes are `Category.Name` strings. The most actionable ones:
 
@@ -77,6 +88,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Operation.PartialFailure` | Batch partially failed — report exact counts; never claim full success. |
 | `Operation.Internal` | A defect in PPDS, not a mistake in the command — report the message to the user; do not vary the command until it works. |
 | `Operation.FileAccessFailed` | A file could not be read or written — no permission, in use, or no space. |
+| `Operation.Timeout` | `ppds import-jobs wait` stopped waiting; the import can still be running — wait again, do not import again. |
 | `Operation.InProgress` | Conflicting operation already running — wait, don't double-submit. |
 | `Operation.ConfirmationRequired` | The command asks first and nobody can answer (redirected input); nothing was changed — show the user what it would do, and add `--force` only after they agree. |
 | `Operation.NotFound` | The named record or solution does not exist in this environment; nothing was changed — check the name and the environment. |
@@ -85,6 +97,10 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Environment.ConfirmationTargetMismatch` | `--confirm-env` names another environment than the command would write to; nothing was written — find out which one the user means before you correct either address. |
 | `Environment.ProtectionLoweringConfirmationRequired` | `ppds env config --type` would make writes to this environment run without confirmation; nothing was saved — that is the user's decision, never a step on the way to a write. |
 | `Operation.SelectionChanged` | The records of a `data update` or `data delete` changed after the preview; nothing was written — preview again and show the user the new preview, never retry with `--force`. |
+| `Data.NoRecords`, `Data.LimitExceeded` | The file or filter gives no records, or more than `--max-affected`; nothing was written — check the selection, and raise the limit only if the user expects that many. |
+| `Data.MappingIncomplete`, `Data.MappingInvalid` | `ppds data load` could not match every column, or refused the mapping file; nothing was written — see exit codes 7 and 8. |
+| `Data.RowRefused` | `ppds data load`: Dataverse refused this record; the message gives its reason. |
+| `Data.WriteUnconfirmed` | `ppds data load`: Dataverse did not answer for this record, so it may have been written — look at the record before you send it again. `import`, `copy`, `update` and `delete` give such records in `data`, with exit code 12. |
 | `Plugin.HasChildren` | Unregistering something with children (the message lists them) — remove them first, or add `--cascade` if the user agrees that they go too. |
 | `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--cascade` does not help. |
 | `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--cascade` does not help. |
@@ -95,11 +111,13 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `View.ManagedComponentNotEditable` | Dataverse refused the edit of a managed view — make it in the source (unmanaged) environment. |
 | `External.DataverseRefused`, `External.MissingPrivilege` | Dataverse refused the request; the message gives its reason or the missing privilege — correct the request, or have an administrator grant the privilege. |
 | `MetadataAuthoring.WriteNotConfirmed`, `MetadataAuthoring.PublishNotCompleted` | A table, column, choice or other metadata change was sent; it could not be confirmed, or it is saved but not published — do what the message says, and do not send the change again before you have looked. |
+| `MetadataAuthoring.DependencyConflict` | Other components depend on what would be deleted; nothing was deleted — show the user the list. |
+| `MetadataAuthoring.DependencyCheckIncomplete` | The dependencies could not all be read — do not call the delete safe. |
+| `Flow.OutcomeUnknown`, `Flow.VerificationTimeout` | The new state of the flow could not be seen — look at it with `ppds flows get` before you try again. |
 | `Safety.ShakedownActive` | A PPDS safety session has mutations locked — do not work around it. |
 
-Full category list also includes: `Validation.*`, `External.*`,
-`PluginTrace.*`, `UpdateCheck.*`, `ServiceEndpoint.*`, `CustomApi.*`,
-`DataProvider.*`, `DataSource.*`, `MetadataAuthoring.*`, `View.*`, `Forms.*`,
-`WebResource.*`.
+Other categories: `Validation.*`, `Api.*`, `PluginTrace.*`, `UpdateCheck.*`,
+`ServiceEndpoint.*`, `CustomApi.*`, `DataProvider.*`, `DataSource.*`, and more
+codes in those above.
 When you hit an unfamiliar code, trust the `message` field —
 it is written to be actionable — and report it verbatim to the user.

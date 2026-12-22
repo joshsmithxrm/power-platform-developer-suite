@@ -51,6 +51,8 @@ ppds solutions publish --environment <url>
   replaces the components it contains. (CLI 1.x overwrites by default.)
 - `export` defaults unmanaged; `--managed` for the deployable artifact.
   `--allow-outside-workspace` is required to write outside the working dir.
+- `wait` exits 2 when the import failed and 12 when it stopped waiting: then the
+  import can still be running, so wait again and do not import again.
 - Import failed? `ppds import-jobs list --environment <target-url>`, then
   `ppds import-jobs get <id> --environment <target-url>` for the reason
   (`ppds import-jobs data` in the same way for the raw result XML).

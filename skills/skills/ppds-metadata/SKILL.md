@@ -61,7 +61,9 @@ ppds schema compare --source-env <source-url> --target-env <target-url>
 ppds schema compare --data ./data.zip --environment <target-url>   # a data package
 ```
 
-Use this before solution import to spot drift between source and target.
+Use this before solution import to spot drift between source and target. The
+highest severity decides the exit code: 0 for none or Info, 1 for Warning, 8 for
+Error. The last two are results, not failed runs.
 
 ## Views and forms (maker-portal gap fillers)
 
