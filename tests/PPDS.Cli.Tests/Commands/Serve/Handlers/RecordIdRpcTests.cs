@@ -39,8 +39,6 @@ public sealed class RecordIdRpcTests
         "connectionReferences/list solutionId", "environmentVariables/list solutionId",
         "environmentVariables/syncDeploymentSettings solutionId",
         "query/history/delete id",
-        // Refused whatever the id is: a data source has nothing to update.
-        "dataSources/update id",
     ];
 
     private static readonly Regex TakesAnId = new("^(id|ids|runAsUser|.*(Id|Ids|OrId)|(retrieve|retrieveMultiple|create|update|delete)Plugin)$");
