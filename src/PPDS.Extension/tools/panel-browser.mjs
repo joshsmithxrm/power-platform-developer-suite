@@ -170,7 +170,7 @@ export async function openPanel({ panel: name, profile, environmentUrl, environm
             });
         });
         webview.deliver = message => page.evaluate(
-            data => { window.dispatchEvent(new MessageEvent('message', { data })); }, JSON.parse(JSON.stringify(message)));
+            data => { window.dispatchEvent(new MessageEvent('message', { data, origin: window.origin })); }, JSON.parse(JSON.stringify(message)));
         await page.route(PAGE, route => route.fulfill({ contentType: 'text/html', body: webview.webview.html }));
         await page.route(`${FILES_ORIGIN}/**`, route => {
             const file = path.join(EXTENSION, decodeURIComponent(new URL(route.request().url()).pathname));

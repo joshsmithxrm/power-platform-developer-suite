@@ -13,7 +13,7 @@ import type {
     AdvancedQueryViewDto,
 } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable, formatStatusCount } from './shared/data-table.js';
 
@@ -939,9 +939,7 @@ if (filterResizeHandle) {
 }
 
 // ── Message handler ─────────────────────────────────────────────────
-window.addEventListener('message', (event: MessageEvent<PluginTracesPanelHostToWebview>) => {
-    const msg = event.data;
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<PluginTracesPanelHostToWebview>(msg => {
 
     switch (msg.command) {
         case 'updateEnvironment':

@@ -304,6 +304,10 @@ public static class EnvCommandGroup
 
             return ExitCodes.Success;
         }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(OutputFormat.Text));
+        }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
@@ -496,6 +500,10 @@ public static class EnvCommandGroup
             }
 
             return ExitCodes.Success;
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat));
         }
         catch (Exception ex)
         {

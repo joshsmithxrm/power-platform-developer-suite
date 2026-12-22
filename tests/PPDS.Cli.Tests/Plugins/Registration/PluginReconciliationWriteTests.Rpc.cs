@@ -136,6 +136,8 @@ public partial class PluginReconciliationWriteTests
     {
         const string target = "https://explicit-target.invalid";
         const string profile = "explicit-profile";
+        // Registering only ever creates, so nothing of that name may exist yet; the new record gets the same id.
+        if (method.StartsWith("register", StringComparison.Ordinal)) NothingRegisteredYet(_existing.Id);
         using var fixture = await RpcFixture.CreateAsync(_service, target, profile);
         object?[] args = method switch
         {
@@ -165,37 +167,46 @@ public partial class PluginReconciliationWriteTests
     }
 
     [Fact]
-    public async Task RpcRegisterImage_EmptyLegacyOverridesPreserveExistingValues()
+    public async Task RpcRegisterImage_EmptyLegacyOverridesTakeTheDefaults()
     {
+        var created = NothingRegisteredYet(Guid.NewGuid());
         using var fixture = await RpcFixture.CreateAsync(_service);
         await fixture.Handler.PluginsRegisterImageAsync(Guid.NewGuid().ToString(), "pre", "PreImage",
             attributes: "name", entityAlias: "", messageName: "Update", messagePropertyName: "");
-        var write = Assert.Single(_writes);
+        var write = Assert.Single(created);
+        Assert.Empty(_writes);
         Assert.Equal("name", write["attributes"]);
-        Assert.False(write.Contains("entityalias"));
-        Assert.False(write.Contains("messagepropertyname"));
+        Assert.Equal("pre", write["entityalias"]);
+        Assert.Equal("Target", write["messagepropertyname"]);
         fixture.AssertNoProfileSaved();
     }
 
     [Fact]
     public async Task RpcRegisterStep_EmptyLegacyModeCreatesWithSynchronousDefault()
     {
+        var creates = NothingRegisteredYet(Guid.NewGuid());
+        using var fixture = await RpcFixture.CreateAsync(_service);
+        await fixture.Handler.PluginsRegisterStepAsync(Guid.NewGuid().ToString(), "Update", "account", "PreOperation", mode: "");
+        var created = Assert.Single(creates);
+        Assert.Equal(0, created.GetAttributeValue<OptionSetValue>("mode").Value);
+        Assert.Equal(20, created.GetAttributeValue<OptionSetValue>("stage").Value);
+        fixture.AssertNoProfileSaved();
+    }
+
+    // Messages and filters resolve, but no step or image exists. Returns the records created, which get newId.
+    private List<Entity> NothingRegisteredYet(Guid newId)
+    {
         _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryBase query, CancellationToken _) =>
             {
                 var name = ((QueryExpression)query).EntityName;
-                return name == "sdkmessageprocessingstep" ? new EntityCollection()
+                return name is "sdkmessageprocessingstep" or "sdkmessageprocessingstepimage" ? new EntityCollection()
                     : new EntityCollection(new List<Entity> { new(name, Guid.NewGuid()) });
             });
-        Entity? created = null;
+        var created = new List<Entity>();
         _client.Setup(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((e, _) => created = e).ReturnsAsync(Guid.NewGuid());
-        using var fixture = await RpcFixture.CreateAsync(_service);
-        await fixture.Handler.PluginsRegisterStepAsync(Guid.NewGuid().ToString(), "Update", "account", "PreOperation", mode: "");
-        Assert.NotNull(created);
-        Assert.Equal(0, created.GetAttributeValue<OptionSetValue>("mode").Value);
-        Assert.Equal(20, created.GetAttributeValue<OptionSetValue>("stage").Value);
-        fixture.AssertNoProfileSaved();
+            .Callback<Entity, CancellationToken>((e, _) => created.Add(e)).ReturnsAsync(newId);
+        return created;
     }
 
     // Sends one JSON-RPC request over an in-memory, header-delimited stream, the daemon's wire format, and

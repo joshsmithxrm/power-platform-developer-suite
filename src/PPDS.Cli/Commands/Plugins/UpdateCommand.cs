@@ -311,6 +311,13 @@ public static class UpdateCommand
             Description = "Pipeline invocation source: Parent or Child"
         };
 
+        var resetFieldsOption = new Option<string[]>("--reset-fields")
+        {
+            Description = "Fields to clear or return to their default, by configuration name, for example filteringAttributes",
+            Arity = ArgumentArity.OneOrMore,
+            AllowMultipleArgumentsPerToken = true
+        };
+
         var command = new Command("step", "Update step properties")
         {
             nameOrIdArgument,
@@ -322,6 +329,7 @@ public static class UpdateCommand
             canBeBypassedOption,
             canUseReadonlyOption,
             invocationSourceOption,
+            resetFieldsOption,
             PluginsCommandGroup.ProfileOption,
             PluginsCommandGroup.EnvironmentOption
         };
@@ -345,7 +353,7 @@ public static class UpdateCommand
 
             return await ExecuteStepUpdateAsync(
                 nameOrId, mode, stage, rank, filteringAttributes, description,
-                canBeBypassed, canUseReadonly, invocationSource,
+                canBeBypassed, canUseReadonly, invocationSource, parseResult.GetValue(resetFieldsOption),
                 profile, environment, globalOptions, cancellationToken);
         });
 
@@ -362,6 +370,7 @@ public static class UpdateCommand
         bool? canBeBypassed,
         bool? canUseReadonly,
         string? invocationSource,
+        string[]? resetFields,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -418,17 +427,20 @@ public static class UpdateCommand
                 Description: description,
                 CanBeBypassed: canBeBypassed,
                 CanUseReadOnlyConnection: canUseReadonly,
-                InvocationSource: invocationSource);
+                InvocationSource: invocationSource)
+            {
+                ResetFields = resetFields
+            };
 
             // Check if any changes were specified
             if (request.Mode == null && request.Stage == null && request.Rank == null &&
                 request.FilteringAttributes == null && request.Description == null &&
                 request.CanBeBypassed == null && request.CanUseReadOnlyConnection == null &&
-                request.InvocationSource == null)
+                request.InvocationSource == null && request.ResetFields is null or { Count: 0 })
             {
                 writer.WriteError(new StructuredError(
                     ErrorCodes.Validation.InvalidArguments,
-                    "No changes specified. Use --mode, --stage, --rank, --filtering-attributes, --description, --can-be-bypassed, --can-use-readonly, or --invocation-source.",
+                    "No changes specified. Use --mode, --stage, --rank, --filtering-attributes, --description, --can-be-bypassed, --can-use-readonly, --invocation-source, or --reset-fields.",
                     Target: nameOrId));
                 return ExitCodes.InvalidArguments;
             }
@@ -445,6 +457,7 @@ public static class UpdateCommand
             if (canBeBypassed != null) changes.Add($"canBeBypassed -> {canBeBypassed}");
             if (canUseReadonly != null) changes.Add($"canUseReadonly -> {canUseReadonly}");
             if (invocationSource != null) changes.Add($"invocationSource -> {invocationSource}");
+            changes.AddRange((resetFields ?? []).Select(field => $"{field} reset"));
 
             var result = new UpdateResult
             {
@@ -503,11 +516,25 @@ public static class UpdateCommand
             Description = "New name for the image"
         };
 
-        var command = new Command("image", "Update image attributes")
+        var typeOption = new Option<string?>("--type")
+        {
+            Description = "Image type: pre, post, or both"
+        };
+
+        var resetFieldsOption = new Option<string[]>("--reset-fields")
+        {
+            Description = "Fields to clear or return to their default (attributes, description)",
+            Arity = ArgumentArity.OneOrMore,
+            AllowMultipleArgumentsPerToken = true
+        };
+
+        var command = new Command("image", "Update image properties")
         {
             nameOrIdArgument,
             attributesOption,
             nameOption,
+            typeOption,
+            resetFieldsOption,
             PluginsCommandGroup.ProfileOption,
             PluginsCommandGroup.EnvironmentOption
         };
@@ -524,7 +551,7 @@ public static class UpdateCommand
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
             return await ExecuteImageUpdateAsync(
-                nameOrId, attributes, newName,
+                nameOrId, attributes, newName, parseResult.GetValue(typeOption), parseResult.GetValue(resetFieldsOption),
                 profile, environment, globalOptions, cancellationToken);
         });
 
@@ -535,6 +562,8 @@ public static class UpdateCommand
         string nameOrId,
         string? attributes,
         string? newName,
+        string? imageType,
+        string[]? resetFields,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -579,14 +608,19 @@ public static class UpdateCommand
             // Build update request
             var request = new ImageUpdateRequest(
                 Attributes: attributes,
-                Name: newName);
+                Name: newName)
+            {
+                ImageType = RegisterCommand.NormalizeImageType(imageType),
+                ResetFields = resetFields
+            };
 
             // Check if any changes were specified
-            if (request.Attributes == null && request.Name == null)
+            if (request.Attributes == null && request.Name == null && request.ImageType == null &&
+                request.ResetFields is null or { Count: 0 })
             {
                 writer.WriteError(new StructuredError(
                     ErrorCodes.Validation.InvalidArguments,
-                    "No changes specified. Use --attributes or --name.",
+                    "No changes specified. Use --attributes, --name, --type, or --reset-fields.",
                     Target: nameOrId));
                 return ExitCodes.InvalidArguments;
             }
@@ -597,6 +631,8 @@ public static class UpdateCommand
             var changes = new List<string>();
             if (attributes != null) changes.Add($"attributes -> {attributes}");
             if (newName != null) changes.Add($"name -> {newName}");
+            if (request.ImageType != null) changes.Add($"type -> {request.ImageType}");
+            changes.AddRange((resetFields ?? []).Select(field => $"{field} reset"));
 
             var result = new UpdateResult
             {

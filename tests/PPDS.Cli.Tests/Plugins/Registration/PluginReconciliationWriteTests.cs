@@ -91,7 +91,7 @@ public partial class PluginReconciliationWriteTests
     public async Task ExplicitNullableBooleanDefaults_AreWritten()
     {
         var config = JsonSerializer.Deserialize<PluginStepConfig>("""{"name":"research","stage":"PostOperation","mode":"Asynchronous","canBeBypassed":true,"canUseReadOnlyConnection":false}""")!;
-        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null);
+        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id));
         var write = Assert.Single(_writes);
         Assert.True(write.GetAttributeValue<bool>("canbebypassed"));
         Assert.True(write.Contains("canusereadonlyconnection"));
@@ -125,11 +125,11 @@ public partial class PluginReconciliationWriteTests
         var secureId = Guid.NewGuid();
         _existing["sdkmessageprocessingstepsecureconfigid"] = new EntityReference("sdkmessageprocessingstepsecureconfig", secureId);
         var config = Step();
-        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null);
+        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id));
         Assert.Equal("sdkmessageprocessingstep", Assert.Single(_writes).LogicalName);
         Assert.False(_writes[0].Contains("sdkmessageprocessingstepsecureconfigid"));
         config.SecureConfiguration = "";
-        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null);
+        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id));
         Assert.Equal(3, _writes.Count);
         Assert.Equal("sdkmessageprocessingstepsecureconfig", _writes[1].LogicalName);
         Assert.Equal(secureId, _writes[1].Id);
