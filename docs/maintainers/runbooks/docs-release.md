@@ -3,7 +3,7 @@
 **Hold publication of the docs site** until its publishing path is reviewed
 and approved. Older refs can still write to the frozen site repository. Never dispatch or rerun the legacy workflow. Verify that
 both the default branch and selected release ref contain the manual-only
-[workflow](../../.github/workflows/docs-release.yml) before any approved preview.
+[workflow](../../../.github/workflows/docs-release.yml) before any approved preview.
 
 ## Review the preview
 
@@ -14,8 +14,8 @@ both the default branch and selected release ref contain the manual-only
    MCP and extension Markdown under `docs/reference/`. Check `surface-summary.md`
    against the intended comparison ref and inspect `rollover.diff`. If generation
    fails or evidence is missing, resolve the discrepancy before proceeding.
-3. The net10.0 preview alone cannot establish [full library coverage](../../scripts/docs-gen/README.md#complete-library-coverage-for-a-companion-refresh).
-   Verify released binaries and follow the [distribution checklist](../CROSS-REPO.md#distribution-and-rollback).
+3. The net10.0 preview alone cannot establish [full library coverage](../../../scripts/docs-gen/README.md#complete-library-coverage-for-a-companion-refresh).
+   Verify released binaries and follow the [distribution checklist](../../CROSS-REPO.md#distribution-and-rollback).
    This preview neither publishes nor opens pull requests.
 
 ## Separate product baseline review

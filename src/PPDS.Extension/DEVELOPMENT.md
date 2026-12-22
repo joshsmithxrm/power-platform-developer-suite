@@ -57,7 +57,7 @@ Use watch mode while iterating, then reload the Extension Development Host windo
 - **PPDS: Show Logs** opens the `PPDS` log channel. Daemon stderr is forwarded there with its log level.
 - The **PPDS Debug** commands (`Daemon Status`, `Extension State`, `Tree View State`, `Panel State`) report internal state, including how many instances of each panel are open.
 - Webview errors are caught by `installErrorHandler` and sent to the host as `webviewError`; the host logs them to the developer console and shows a notification. **Developer: Open Webview Developer Tools** inspects the webview DOM.
-- `tools/panel-browser.mjs` opens a panel in a browser with no window, connected to the real daemon, for screenshots and scripted checks. See [Verify a running PPDS surface](../../docs/runbooks/verification.md#extension).
+- `tools/panel-browser.mjs` opens a panel in a browser with no window, connected to the real daemon, for screenshots and scripted checks. See [Verify a running PPDS surface](../../docs/maintainers/runbooks/verification.md#extension).
 
 ### Other surfaces
 

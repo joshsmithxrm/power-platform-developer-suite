@@ -121,7 +121,7 @@ The Phase 0 triage decides per type whether it's **customer-facing** (annotate f
 
 ## Release preview
 
-Follow the [manual preview and separate baseline review](../../docs/runbooks/docs-release.md).
+Follow the [manual preview and separate baseline review](../../docs/maintainers/runbooks/docs-release.md).
 The workflow generates artifacts only.
 
 ## Recovering a broken `PublicAPI.Shipped.txt` baseline

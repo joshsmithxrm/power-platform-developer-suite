@@ -117,7 +117,7 @@ __pycache__/
 .shakedown/
 
 # Strong-name key files stay ignored, except the PPDS.Plugins key, which is public
-# on purpose (docs/RELEASE.md, "Strong-Name Keys").
+# on purpose (docs/maintainers/RELEASE.md, "Strong-Name Keys").
 *.snk
 !src/PPDS.Plugins/PPDS.Plugins.snk
 .claude/state/

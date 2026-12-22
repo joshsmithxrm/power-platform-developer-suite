@@ -171,7 +171,7 @@ public sealed class McpSessionOptionsValueTests
 
     public static IEnumerable<object?[]> GoodLaunches()
     {
-        // README and docs/SAFE-SHAKEDOWN.md.
+        // README and docs/maintainers/SAFE-SHAKEDOWN.md.
         yield return new object?[] { new string[0], null, null, new string[0] };
         yield return new object?[] { new[] { "--profile", "Dev" }, "Dev", null, new string[0] };
         yield return new object?[]
