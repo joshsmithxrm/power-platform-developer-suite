@@ -53,6 +53,8 @@ const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 /** Every daemon request the panel made, except reading the profile list. */
 const requests: [string, unknown[]][] = [];
 const authList = vi.fn();
+/** Settles when the daemon answers the request that was just made. */
+let answered: (name: string) => Promise<void> = () => Promise.resolve();
 let reconnect: () => void = () => undefined;
 const daemon = new Proxy({}, {
     get: (_target, name: string) => {
@@ -60,7 +62,7 @@ const daemon = new Proxy({}, {
         if (name === 'onDidReconnect') return (run: () => void) => { reconnect = run; return { dispose: vi.fn() }; };
         return (...args: unknown[]) => {
             requests.push([name, args]);
-            return Promise.resolve({ environments: [], solutions: [], traces: [], variables: [], resources: [], entities: [], globalChoices: [], jobs: [], references: [], items: [], totalCount: 0 });
+            return answered(name).then(() => ({ environments: [], solutions: [], traces: [], variables: [], resources: [], entities: [], globalChoices: [], jobs: [], references: [], items: [], totalCount: 0 }));
         };
     },
 }) as unknown as DaemonClient;
@@ -74,6 +76,7 @@ afterEach(() => {
     for (const panel of opened.splice(0)) panel.dispose();
     host.panels.length = 0;
     requests.length = 0;
+    answered = () => Promise.resolve();
     vi.restoreAllMocks();
     vi.resetAllMocks();
 });
@@ -186,9 +189,12 @@ describe('Web Resources with a remembered solution that this environment does no
             get: (key: string, fallback: unknown) => key === 'ppds.webResources.solutionId' ? 'elsewhere' : fallback, update: vi.fn(),
         } } as unknown as vscode.ExtensionContext;
         opened.push(WebResourcesPanel.show(uri, daemon, remembered)!);
+        // The daemon answers one request after the other, so the first solution list arrives well before the second.
+        let last = Promise.resolve();
+        answered = () => last = last.then(flush);
         for (const message of sentOnLoad('web-resources-panel')) host.panels[0].receive(message);
-        await flush();
-        await flush();
+        await vi.waitFor(() => expect(requests.map(([name]) => name)).toContain('webResourcesList'));
+        for (let i = 0; i < 5; i++) await flush();
 
         const lists = requests.filter(([name]) => name === 'webResourcesList').map(([, args]) => args[0]);
         expect(lists).toEqual([undefined]);
