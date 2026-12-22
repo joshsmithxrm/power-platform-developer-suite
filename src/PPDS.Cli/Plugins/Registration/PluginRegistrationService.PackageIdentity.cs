@@ -224,7 +224,11 @@ public sealed partial class PluginRegistrationService
             if (solution is null)
                 throw new PpdsException(ErrorCodes.Validation.RequiredField,
                     "Creating a plugin package requires an explicit solution with a verified publisher. Specify --solution; no default publisher is inferred.");
-            var canonical = solution.Prefix + "_" + artifactId;
+            // An id that already starts with the prefix gets no second one, only the publisher's spelling of it
+            // (GH #2359). The lookup above still searches for the doubled name that earlier versions gave such a
+            // package, so it is updated, not created again.
+            var canonical = artifactId.StartsWith(solution.Prefix + "_", StringComparison.OrdinalIgnoreCase)
+                ? solution.Prefix + artifactId[solution.Prefix.Length..] : solution.Prefix + "_" + artifactId;
             // Both attributes are explicitly set on Create. Never truncate an artifact identity.
             if (canonical.Length > 100)
                 throw new PpdsException(ErrorCodes.Validation.InvalidValue,

@@ -171,6 +171,31 @@ public static class ProfileServiceFactory
         }
     }
 
+    /// <summary>
+    /// Returns the profile a single-profile command names with --profile, or the active profile (null if there is none)
+    /// when the option is not given.
+    /// </summary>
+    internal static AuthProfile? SelectProfileOrActive(
+        ProfileCollection collection, string? selector, string profileOption = "--profile")
+    {
+        var names = ParseSelectors(selector, allowList: false, profileOption);
+        return names.Length == 0 ? collection.ActiveProfile : SelectProfile(collection, names[0], profileOption);
+    }
+
+    private static AuthProfile SelectProfile(ProfileCollection collection, string name, string profileOption)
+    {
+        var byName = collection.GetByName(name);
+        var profile = collection.GetByNameOrIndex(name) ?? byName
+            ?? throw new ProfileBindingException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{name}' not found.");
+        if (byName != null && byName.Index != profile.Index)
+            throw new ProfileBindingException($"Ambiguous {profileOption} selector '{name}'. Use a bracketed index.");
+        if (byName is null && name.StartsWith('[') &&
+            name != $"[{profile.Index}]" &&
+            !string.Equals(name, profile.DisplayIdentifier, StringComparison.OrdinalIgnoreCase))
+            throw new ProfileBindingException($"{profileOption} index and display name do not match.");
+        return profile;
+    }
+
     private static string[] ParseSelectors(string? value, bool allowList, string profileOption)
     {
         if (value is null)
@@ -213,18 +238,7 @@ public static class ProfileServiceFactory
             using var store = new ProfileStore();
             var collection = await store.LoadAsync(cancellationToken).ConfigureAwait(false);
             foreach (var name in names)
-            {
-                var byName = collection.GetByName(name);
-                var profile = collection.GetByNameOrIndex(name) ?? byName
-                    ?? throw new ProfileBindingException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{name}' not found.");
-                if (byName != null && byName.Index != profile.Index)
-                    throw new ProfileBindingException($"Ambiguous {profileOption} selector '{name}'. Use a bracketed index.");
-                if (byName is null && name.StartsWith('[') &&
-                    name != $"[{profile.Index}]" &&
-                    !string.Equals(name, profile.DisplayIdentifier, StringComparison.OrdinalIgnoreCase))
-                    throw new ProfileBindingException($"{profileOption} index and display name do not match.");
-                profiles.Add(profile);
-            }
+                profiles.Add(SelectProfile(collection, name, profileOption));
 
             if (profiles.Count == 0)
                 profiles.Add(collection.ActiveProfile ?? throw new ProfileBindingException(ErrorCodes.Auth.NoActiveProfile,

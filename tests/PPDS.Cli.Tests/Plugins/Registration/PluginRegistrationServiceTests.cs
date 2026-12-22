@@ -264,8 +264,8 @@ public class PluginRegistrationServiceTests
         Assert.Equal(expectedId, result);
         var request = Assert.IsType<CreateRequest>(_executedRequest);
         var target = Assert.IsType<PluginPackage>(request.Target);
-        Assert.Equal("ppds_ppds_TestPackage", target.Name);
-        Assert.Equal("ppds_ppds_TestPackage", target.UniqueName);
+        Assert.Equal("ppds_TestPackage", target.Name);
+        Assert.Equal("ppds_TestPackage", target.UniqueName);
         Assert.Equal("2.4.6", target.Version);
         Assert.Equal(Convert.ToBase64String(packageBytes), target.Content);
         Assert.Equal("PPDSDemo", request.Parameters["SolutionUniqueName"]);
@@ -3435,6 +3435,33 @@ public class PluginRegistrationServiceTests
         // Assert
         Assert.Equal(filterId, result);
     }
+
+    // GH #2314: Dataverse refuses the query for a table it does not have. Callers name the table when they get null.
+    [Theory]
+    [InlineData("acount", null)]
+    [InlineData("account", "acount")]
+    public async Task GetSdkMessageFilterIdAsync_ReturnsNull_WhenTheTableDoesNotExist(string table, string? secondaryTable)
+    {
+        SetupRetrieveFault("The entity with a name = 'acount' with namemapping = 'Logical' was not found in the MetadataCache.LazyDynamicMetadataCache with version 1");
+
+        Assert.Null(await _sut.GetSdkMessageFilterIdAsync(Guid.NewGuid(), table, secondaryTable));
+    }
+
+    [Theory]
+    [InlineData("The entity with a name = 'sdkmessagefilter' with namemapping = 'Logical' was not found in the MetadataCache.LazyDynamicMetadataCache")]
+    [InlineData("Principal user is missing prvReadSdkMessageFilter privilege for 'acount'")]
+    public async Task GetSdkMessageFilterIdAsync_PassesAnotherFailureOn(string message)
+    {
+        SetupRetrieveFault(message);
+
+        await Assert.ThrowsAsync<FaultException<OrganizationServiceFault>>(
+            () => _sut.GetSdkMessageFilterIdAsync(Guid.NewGuid(), "acount"));
+    }
+
+    private void SetupRetrieveFault(string message) => _mockPooledClient
+        .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+        .ThrowsAsync(new FaultException<OrganizationServiceFault>(
+            new OrganizationServiceFault { Message = message }, new FaultReason(message)));
 
     [Fact]
     public async Task GetSdkMessageFilterIdAsync_ReturnsNull_WhenNotFound()

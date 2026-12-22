@@ -151,8 +151,10 @@ public sealed class PluginPackageIdentityTests
 
     [Theory]
     [InlineData("Example.Plugin", "ppds_Example.Plugin")]
-    [InlineData("ppds_Example.Plugin", "ppds_ppds_Example.Plugin")]
-    public async Task CanonicalCreate_BindsVerifiedPublisherAndLiteralArtifactId(string artifact, string canonical)
+    [InlineData("ppds_Example.Plugin", "ppds_Example.Plugin")]
+    [InlineData("PPDS_Example.Plugin", "ppds_Example.Plugin")]
+    [InlineData("ppdsExample.Plugin", "ppds_ppdsExample.Plugin")]
+    public async Task CanonicalCreate_AddsThePublisherPrefixOnlyWhenItIsMissing(string artifact, string canonical)
     {
         var bytes = Package(artifact);
         var plan = await _service.ResolvePackageAsync(bytes, "TestSolution");
@@ -171,6 +173,20 @@ public sealed class PluginPackageIdentityTests
         Assert.Equal(id, verified.ExistingPackageId);
         Assert.Equal(plan.ArtifactSha256, verified.ExistingArtifactSha256);
         Assert.True(plan.IsCreate); // Immutable historical pre-upload observation.
+    }
+
+    // GH #2359: earlier versions stored ppds_Example.Plugin as ppds_ppds_Example.Plugin.
+    [Fact]
+    public async Task PackageStoredWithADoubledPrefix_IsUpdatedAndKeepsItsName()
+    {
+        var id = AddPackage("ppds_ppds_Example.Plugin", "ppds_ppds_Example.Plugin", Package("ppds_Example.Plugin"));
+        var bytes = Package("ppds_Example.Plugin", "1.0.1");
+
+        var plan = await _service.ResolvePackageAsync(bytes, "TestSolution");
+        Assert.Equal(id, await _service.UpsertResolvedPackageAsync(plan, bytes));
+
+        Assert.IsType<UpdateRequest>(Assert.Single(_writes));
+        Assert.Equal("ppds_ppds_Example.Plugin", (await _service.VerifyUploadedPackageAsync(plan, id)).RegisteredUniqueName);
     }
 
     [Fact]
@@ -423,7 +439,7 @@ public sealed class PluginPackageIdentityTests
         Assert.True(first.IsCreate);
         Assert.Equal(!secondAlreadyExists, second.IsCreate);
         Assert.Equal("ppds_Thing", first.RegisteredUniqueName);
-        Assert.Equal("ppds_ppds_Thing", second.RegisteredUniqueName);
+        Assert.Equal(secondAlreadyExists ? "ppds_ppds_Thing" : "ppds_Thing", second.RegisteredUniqueName);
         Assert.Empty(_writes);
 
         var firstId = await _service.UpsertResolvedPackageAsync(first, firstBytes);

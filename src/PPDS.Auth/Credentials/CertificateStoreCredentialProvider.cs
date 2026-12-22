@@ -189,6 +189,13 @@ public sealed class CertificateStoreCredentialProvider : ICredentialProvider
         return Task.FromResult(client);
     }
 
+    /// <summary>Returns the certificate from the store. The store owns it, so the caller does not dispose it.</summary>
+    internal X509Certificate2 GetCertificate()
+    {
+        FindCertificate();
+        return _certificate!;
+    }
+
     /// <summary>
     /// Finds the certificate in the Windows certificate store.
     /// </summary>
