@@ -18,7 +18,9 @@ This skill describes CLI 2.0. The flag tables in
 still list what 2.0 removed. For the current flags, run `ppds query sql --help`.
 If that help offers `--tds`, the CLI is older than 2.0. Its SQL can return rows
 the statement did not ask for, and can change the wrong records: tell the user
-to update, and use `ppds query fetch` until then.
+to update, and use `ppds query fetch` until then. The same goes for an MCP server
+whose `ppds_query_sql` description says "transpiled to FetchXML": use
+`ppds_query_fetch` there.
 
 **Surface routing**: CLI `ppds query sql` ↔ MCP `ppds_query_sql`;
 CLI `ppds query fetch` ↔ MCP `ppds_query_fetch`. Prefer the CLI in a

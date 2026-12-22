@@ -82,7 +82,8 @@ These rules are not style; agents must follow them.
    `ppds_auth_who` (MCP) and state the environment to the user before the
    first write of a session. Environments have a configured
    `EnvironmentConfig.Type`: `Production`, `Sandbox`, `Development`, `Test`,
-   `Trial`, or `Unknown`. **Treat `Unknown` like
+   `Trial`, or `Unknown`. `ppds env config <url> --show` prints it; no `Type` line
+   means `Unknown`. **Treat `Unknown` like
    `Production`: get the user's approval for the exact change. Do not count on
    PPDS to ask; not every command does.**
 
@@ -95,7 +96,8 @@ These rules are not style; agents must follow them.
    `--dry-run` preview: use it, show the user the result, then execute.
    `ppds data update --dry-run`, `ppds plugins deploy --dry-run`,
    `ppds plugintraces delete --dry-run`, and friends. Only add `--confirm` /
-   `--force` after a human has seen the preview. Where no `--dry-run` exists —
+   `--force` after the user has seen the preview and approved it. A "go ahead"
+   given before the preview is not that approval. Where no `--dry-run` exists —
    notably `ppds data import`, `ppds data copy`, `ppds solutions import` —
    import into a sandbox first and lean on the rule 1–2 confirmation gates; for
    data moves, `ppds data analyze --schema <schema.xml>` previews dependencies.
