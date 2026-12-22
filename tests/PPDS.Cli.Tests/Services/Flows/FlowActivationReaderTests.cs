@@ -24,6 +24,7 @@ public sealed class FlowActivationReaderTests
         {
             ["uniquename"] = "test_second", ["type"] = new OptionSetValue(2), ["category"] = new OptionSetValue(5)
         };
+        var solution = Guid.NewGuid();
         var pages = new List<(int Number, string? Cookie)>();
         var client = new Mock<IPooledClient>();
         client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
@@ -31,9 +32,11 @@ public sealed class FlowActivationReaderTests
             .ReturnsAsync((QueryBase raw, CancellationToken _) =>
             {
                 var query = Assert.IsType<QueryExpression>(raw);
+                if (query.EntityName == "solution") return new EntityCollection([new Entity("solution", solution)]);
                 pages.Add((query.PageInfo.PageNumber, query.PageInfo.PagingCookie));
                 var component = Assert.Single(query.LinkEntities);
                 Assert.Contains(component.LinkCriteria.Conditions, c => c.AttributeName == "componenttype" && (int)c.Values[0] == 29);
+                Assert.Contains(component.LinkCriteria.Conditions, c => c.AttributeName == "solutionid" && (Guid)c.Values[0] == solution);
                 return query.PageInfo.PageNumber == 1
                     ? new EntityCollection([first]) { MoreRecords = true, PagingCookie = "next-page" }
                     : new EntityCollection([first, second]);
@@ -47,8 +50,24 @@ public sealed class FlowActivationReaderTests
         Assert.Equal(2, result.TotalCount);
         Assert.Equal(1, result.Items.Single(f => f.Id == first.Id).DefinitionType);
         Assert.True(result.Items.Single(f => f.Id == first.Id).ConnectionReferencesVerified);
-        client.Verify(c => c.DisposeAsync(), Times.Exactly(2));
-        pool.Verify(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        // One lease finds the solution, then one for each page.
+        client.Verify(c => c.DisposeAsync(), Times.Exactly(3));
+        pool.Verify(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()), Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task List_WithASolutionThatDoesNotExist_IsRefused()
+    {
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
+        var service = new FlowService(pool.Object, NullLogger<FlowService>.Instance);
+
+        var error = await Assert.ThrowsAsync<PpdsNotFoundException>(() => service.ListAsync("no_such_solution"));
+
+        Assert.Equal("no_such_solution", error.ResourceId);
     }
 
     [Fact]

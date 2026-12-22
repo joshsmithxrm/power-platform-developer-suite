@@ -14,7 +14,7 @@ public interface IEnvironmentVariableService
     /// <summary>
     /// Lists all environment variable definitions.
     /// </summary>
-    /// <param name="solutionName">Optional solution filter (unique name).</param>
+    /// <param name="solutionName">Optional solution filter: a unique name, or an id. A solution that does not exist is refused.</param>
     /// <param name="includeInactive">When true, includes inactive variables. Defaults to false (active only).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>List of environment variable definitions.</returns>
@@ -58,7 +58,7 @@ public interface IEnvironmentVariableService
     /// <summary>
     /// Exports environment variable definitions and current values for deployment settings.
     /// </summary>
-    /// <param name="solutionName">Optional solution filter (unique name).</param>
+    /// <param name="solutionName">Optional solution filter: a unique name, or an id. A solution that does not exist is refused.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Export data containing environment variable definitions and values.</returns>
     Task<EnvironmentVariableExport> ExportAsync(

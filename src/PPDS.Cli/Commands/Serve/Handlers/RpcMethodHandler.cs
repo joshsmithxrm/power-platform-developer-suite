@@ -493,6 +493,17 @@ public partial class RpcMethodHandler : IDisposable
                 profilesEx.ErrorCode);
             throw ToRpcException(profilesEx);
         }
+        catch (PpdsNotFoundException notFoundEx)
+        {
+            // The message names only the kind of thing and the name or id the caller asked for, so it is passed on (#2295).
+            _logger.LogDebug(
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=rpc-error code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                notFoundEx.ErrorCode);
+            throw MapPpdsToRpcException(notFoundEx);
+        }
         catch (OperationCanceledException)
         {
             // Cancellation is cooperative — surface as-is so StreamJsonRpc maps to the standard
