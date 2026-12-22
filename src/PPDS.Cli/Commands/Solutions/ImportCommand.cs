@@ -25,12 +25,12 @@ public static class ImportCommand
 
         var overwriteOption = new Option<bool>("--overwrite", "-w")
         {
-            Description = "Replace unmanaged customizations in the target with the solution's. Without it they are kept"
+            Description = "For a managed solution: replace unmanaged customizations of its components in the target. Without it they are kept. An unmanaged solution always replaces them"
         };
 
         var publishWorkflowsOption = new Option<bool>("--publish-workflows")
         {
-            Description = "Activate the workflows in the solution after the import. Without it the import activates none"
+            Description = "Ask Dataverse to activate the classic workflows in the solution. A new cloud flow is on or off as in the solution, and an existing one keeps its state, with or without this option"
         };
 
         var command = new Command("import", "Import a solution from a ZIP file")
@@ -95,6 +95,8 @@ public static class ImportCommand
                     cancellationToken);
 
             var solutionService = serviceProvider.GetRequiredService<ISolutionService>();
+            var solutionZip = await File.ReadAllBytesAsync(file.FullName, cancellationToken);
+            var managed = SolutionFile.IsManaged(solutionZip);
 
             if (!globalOptions.IsJsonMode)
             {
@@ -102,15 +104,10 @@ public static class ImportCommand
                 ConsoleHeader.WriteConnectedAs(connectionInfo);
                 Console.Error.WriteLine();
                 Console.Error.WriteLine($"Importing solution: {file.Name}...");
-                Console.Error.WriteLine(overwrite
-                    ? "  Unmanaged customizations: replaced by the solution's"
-                    : "  Unmanaged customizations: kept (use --overwrite to replace them)");
-                Console.Error.WriteLine(publishWorkflows
-                    ? "  Workflows: activated after the import"
-                    : "  Workflows: not activated by this import (use --publish-workflows to activate them)");
+                Console.Error.WriteLine($"  {DescribeOverwrite(managed, overwrite)}");
+                Console.Error.WriteLine($"  Activating classic workflows: {(publishWorkflows ? "requested" : "not requested")} (--publish-workflows)");
             }
 
-            var solutionZip = await File.ReadAllBytesAsync(file.FullName, cancellationToken);
             var importJobId = await solutionService.ImportAsync(solutionZip, overwrite, publishWorkflows, cancellationToken);
 
             if (globalOptions.IsJsonMode)
@@ -120,6 +117,7 @@ public static class ImportCommand
                     ImportJobId = importJobId,
                     FileName = file.Name,
                     FileSizeBytes = file.Length,
+                    Managed = managed,
                     Overwrite = overwrite,
                     PublishWorkflows = publishWorkflows
                 };
@@ -143,6 +141,18 @@ public static class ImportCommand
         }
     }
 
+    /// <summary>
+    /// What the import does to local changes. Dataverse keeps them only for a managed solution; an unmanaged one replaces
+    /// the components it contains.
+    /// </summary>
+    private static string DescribeOverwrite(bool? managed, bool overwrite) => managed switch
+    {
+        true when overwrite => "Managed solution: unmanaged customizations of its components in the target are replaced",
+        true => "Managed solution: unmanaged customizations in the target are kept (use --overwrite to replace them)",
+        false => "Unmanaged solution: its components replace those in the target, with or without --overwrite",
+        null => $"Replacing unmanaged customizations: {(overwrite ? "requested" : "not requested")} (--overwrite)"
+    };
+
     #region Output Models
 
     private sealed class ImportOutput
@@ -156,9 +166,16 @@ public static class ImportCommand
         [JsonPropertyName("fileSizeBytes")]
         public long FileSizeBytes { get; set; }
 
+        /// <summary>Whether the file holds a managed solution; null when it could not be read.</summary>
+        [JsonPropertyName("managed")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+        public bool? Managed { get; set; }
+
+        /// <summary>What was requested. An unmanaged solution replaces local changes whatever this says.</summary>
         [JsonPropertyName("overwrite")]
         public bool Overwrite { get; set; }
 
+        /// <summary>What was requested, not the state of the workflows.</summary>
         [JsonPropertyName("publishWorkflows")]
         public bool PublishWorkflows { get; set; }
     }
