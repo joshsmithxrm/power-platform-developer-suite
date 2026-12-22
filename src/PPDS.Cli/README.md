@@ -395,7 +395,7 @@ ppds data update --entity account --file updates.csv --id-column accountid
 # Query-based update
 ppds data update --entity account --filter "statecode = 0" --set "description=Active account"
 
-# Dry-run (preview without updating)
+# Dry-run (show the record count and the current and new values of a few records, without updating)
 ppds data update --entity account --filter "statecode = 0" --set "description=Updated" --dry-run
 
 # Non-interactive (for CI/CD)
