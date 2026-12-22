@@ -20,7 +20,7 @@ PRODUCER = "build-package"
 JOB_NAME = "Build and validate NuGet package"
 MANIFEST = "nuget-handoff.json"
 PACKAGES = {"Plugins": "PPDS.Plugins", "Dataverse": "PPDS.Dataverse", "Migration": "PPDS.Migration",
-            "Auth": "PPDS.Auth", "Cli": "PPDS.Cli", "Query": "PPDS.Query", "Mcp": "PPDS.Mcp"}
+            "Auth": "PPDS.Auth", "Cli": "PPDS.Cli", "Mcp": "PPDS.Mcp"}
 MAX_PACKAGE = 512 * 1024 * 1024
 
 class Error(Exception):

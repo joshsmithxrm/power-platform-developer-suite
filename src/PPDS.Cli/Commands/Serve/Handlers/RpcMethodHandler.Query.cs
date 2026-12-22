@@ -25,7 +25,7 @@ using Authoring = PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Query;
 using PPDS.Dataverse.Query.Execution;
-using PPDS.Dataverse.Query.Planning;
+
 using PPDS.Dataverse.Security;
 using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.DeploymentSettings;
@@ -39,8 +39,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 

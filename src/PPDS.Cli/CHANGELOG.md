@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `ppds query explain`, and `query sql` options `--tds` (SQL always runs this way), `--show-fetchxml`, `--explain`, `--dry-run`, `--confirm`, `--no-limit`, `--page` and `--paging-cookie`.
   - `-- ppds:` comments such as `USE_TDS` and `MAX_ROWS`. They are ordinary comments now; use `--top`.
 - **Breaking:** the daemon's `query/explain`, and the `query/sql` parameters `page`, `pagingCookie`, `showFetchXml` and `useTds`. `dmlSafety` is accepted and has no effect. The protocol version is 2.
+- **Breaking:** the `PPDS.Query` package is retired. It held the SQL engine and the ADO.NET provider (`PpdsDbConnection`), and gets no new versions; the published ones stay on NuGet. To run SQL from .NET, use `Microsoft.Data.SqlClient` with the Dataverse SQL endpoint (#2301).
 
 ### Changed
 

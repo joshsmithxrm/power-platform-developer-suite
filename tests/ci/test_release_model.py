@@ -75,28 +75,28 @@ class TestStrictSemVer:
 
     def test_latest_tag_uses_semver_not_refname_sorting(self):
         selection = select_latest_tag(
-            ["Query-v1.0.0-beta.2", "Query-v1.0.0-beta.10", "Query-v1.0.0"],
-            "Query-v",
+            ["Migration-v1.0.0-beta.2", "Migration-v1.0.0-beta.10", "Migration-v1.0.0"],
+            "Migration-v",
         )
-        assert selection.latest == "Query-v1.0.0"
+        assert selection.latest == "Migration-v1.0.0"
 
     def test_malformed_release_tag_is_a_diagnostic(self):
         selection = select_latest_tag(
-            ["Query-v1.0", "Query-v1.0.0-beta.2"],
-            "Query-v",
+            ["Migration-v1.0", "Migration-v1.0.0-beta.2"],
+            "Migration-v",
         )
-        assert selection.latest == "Query-v1.0.0-beta.2"
+        assert selection.latest == "Migration-v1.0.0-beta.2"
         assert len(selection.diagnostics) == 1
-        assert "Malformed release tag 'Query-v1.0'" in selection.diagnostics[0]
+        assert "Malformed release tag 'Migration-v1.0'" in selection.diagnostics[0]
 
     def test_unicode_digit_tag_is_diagnostic_and_cannot_outrank_stable(self):
         selection = select_latest_tag(
-            ["Query-v1.0.0", "Query-v1.0.١"],
-            "Query-v",
+            ["Migration-v1.0.0", "Migration-v1.0.١"],
+            "Migration-v",
         )
-        assert selection.latest == "Query-v1.0.0"
+        assert selection.latest == "Migration-v1.0.0"
         assert len(selection.diagnostics) == 1
-        assert "Malformed release tag 'Query-v1.0.١'" in selection.diagnostics[0]
+        assert "Malformed release tag 'Migration-v1.0.١'" in selection.diagnostics[0]
         assert "expected MAJOR.MINOR.PATCH" in selection.diagnostics[0]
 
 
@@ -110,11 +110,9 @@ class TestProjectGraphDiscovery:
             "PPDS.Mcp",
             "PPDS.Migration",
             "PPDS.Plugins",
-            "PPDS.Query",
         }
 
     def test_project_references_drive_dependency_graph(self, graph: ReleaseGraph):
-        assert graph.surfaces["PPDS.Query"].project_dependencies == {"PPDS.Dataverse"}
         assert graph.surfaces["PPDS.Migration"].project_dependencies == {"PPDS.Dataverse"}
         assert "PPDS.Plugins" in graph.surfaces["PPDS.Cli"].project_dependencies
 
@@ -349,7 +347,6 @@ class TestImpactAnalysis:
             "PPDS.Extension",
             "PPDS.Mcp",
             "PPDS.Migration",
-            "PPDS.Query",
         ]
         assert "PPDS.Plugins" not in plan["affected_surfaces"]
         downstream = {
@@ -366,10 +363,9 @@ class TestImpactAnalysis:
             "PPDS.Mcp": [
                 "consumes changed surface(s): PPDS.Auth, PPDS.Dataverse, PPDS.Migration"
             ],
-            "PPDS.Query": ["consumes changed surface(s): PPDS.Dataverse"],
         }
 
-    @pytest.mark.parametrize("surface", ["PPDS.Query", "PPDS.Migration"])
+    @pytest.mark.parametrize("surface", ["PPDS.Migration"])
     def test_stable_library_plan_includes_dataverse_minver_prerequisite(
         self,
         graph: ReleaseGraph,
@@ -390,7 +386,7 @@ class TestImpactAnalysis:
     def test_prerelease_plan_does_not_require_stable_minver_prerequisites(self, graph: ReleaseGraph):
         plan = build_release_plan(
             graph,
-            [_change("src/PPDS.Query/Runtime.cs")],
+            [_change("src/PPDS.Migration/Runtime.cs")],
             release_kind="patch",
             channel="prerelease",
         )
@@ -558,8 +554,8 @@ class TestImpactAnalysis:
             [
                 _change("docs/RELEASE.md"),
                 _change("specs/release-cycle.md"),
-                _change("tests/PPDS.Query.Tests/RuntimeTests.cs"),
-                _change("src/PPDS.Query/CHANGELOG.md"),
+                _change("tests/PPDS.Migration.Tests/RuntimeTests.cs"),
+                _change("src/PPDS.Migration/CHANGELOG.md"),
                 _change("src/PPDS.Extension/src/__tests__/extension.test.ts"),
             ],
         )
@@ -721,8 +717,8 @@ class TestImpactAnalysis:
     def test_explained_output_keeps_categories_separate(self, graph: ReleaseGraph):
         plan = build_release_plan(
             graph,
-            [_change("src/PPDS.Query/Runtime.cs")],
-            tags=["Query-v1.0.0-beta.2", "Query-v1.0.0"],
+            [_change("src/PPDS.Migration/Runtime.cs")],
+            tags=["Migration-v1.0.0-beta.2", "Migration-v1.0.0"],
         )
         markdown = render_markdown(plan)
         assert "### Direct Product Changes" in markdown
@@ -730,6 +726,6 @@ class TestImpactAnalysis:
         assert "### Downstream Deliverables" in markdown
         assert "### Same-Commit Delivery Tag Prerequisites" in markdown
         assert "### Same-Commit MinVer Tag Prerequisites" in markdown
-        assert "PPDS.Query" in markdown
+        assert "PPDS.Migration" in markdown
         assert "PPDS.Dataverse" in markdown
         assert plan["safety"].startswith("This plan is advisory only")

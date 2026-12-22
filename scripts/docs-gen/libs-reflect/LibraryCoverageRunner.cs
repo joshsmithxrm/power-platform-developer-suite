@@ -14,13 +14,13 @@ public sealed record LibraryCoverageInput(string Package, string Tfm, string Ass
 public sealed record LibraryCoverageManifest(int Schema, LibraryCoverageInput[] Inputs);
 
 /// <summary>
-/// Validates the complete five-library input contract before reflecting metadata.
+/// Validates the complete four-library input contract before reflecting metadata.
 /// Input hashes identify supplied bytes; they do not establish package authenticity.
 /// </summary>
 public static class LibraryCoverageRunner
 {
     internal static readonly string[] Packages =
-        ["PPDS.Auth", "PPDS.Dataverse", "PPDS.Migration", "PPDS.Plugins", "PPDS.Query"];
+        ["PPDS.Auth", "PPDS.Dataverse", "PPDS.Migration", "PPDS.Plugins"];
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -47,8 +47,8 @@ public static class LibraryCoverageRunner
         var rawManifest = File.ReadAllBytes(manifestPath);
         var manifest = JsonSerializer.Deserialize<LibraryCoverageManifest>(rawManifest, JsonOptions)
             ?? throw new InvalidDataException("Missing coverage manifest.");
-        if (manifest.Schema != 1 || manifest.Inputs is null || manifest.Inputs.Length != 13)
-            throw new InvalidDataException("Coverage requires schema 1 and all thirteen package/framework inputs.");
+        if (manifest.Schema != 1 || manifest.Inputs is null || manifest.Inputs.Length != 10)
+            throw new InvalidDataException("Coverage requires schema 1 and all ten package/framework inputs.");
         var expected = Packages.SelectMany(package => Frameworks(package).Select(tfm => package + "/" + tfm))
             .ToHashSet(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);

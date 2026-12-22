@@ -16,7 +16,7 @@ The Power Platform Developer Suite (PPDS) ships a set of focused .NET libraries 
 | [`PPDS.Dataverse`](https://www.nuget.org/packages/PPDS.Dataverse) | `1.3.2` | `net8.0;net9.0;net10.0` | Connection pooling, bulk operations, throttle-aware resilience |
 | [`PPDS.Migration`](https://www.nuget.org/packages/PPDS.Migration) | `1.2.2` | `net8.0;net9.0;net10.0` | Parallel exporter and tiered importer over CMT-format archives |
 | [`PPDS.Plugins`](https://www.nuget.org/packages/PPDS.Plugins) | `3.0.1` | `net462` | Declarative attributes for plugin steps, images, and Custom APIs |
-| [`PPDS.Query`](https://www.nuget.org/packages/PPDS.Query) | `1.0.2` | `net8.0;net9.0;net10.0` | SQL engine, FetchXML translation, and ADO.NET provider (1.x only) |
+| [`PPDS.Query`](https://www.nuget.org/packages/PPDS.Query) | `1.0.2` | `net8.0;net9.0;net10.0` | Retired in PPDS 2.0: SQL engine and ADO.NET provider |
 
 Versions above were verified from public packages on October 30, 2026.
 See the [maintenance release notes](../releases/maintenance-2026-10.md) for
@@ -256,31 +256,24 @@ public class ProcessOrderPlugin : IPlugin
 
 ## PPDS.Query
 
-The query library translates SQL to FetchXML and executes queries through the
-Dataverse connection pool.
+PPDS 2.0 retires this package. There is no 2.x; the published 1.x versions stay on NuGet. While you still use one, keep `PPDS.Dataverse` on 1.x too: PPDS.Query 1.0.2 sets no upper bound on it, so a restore can succeed with a version that does not work.
 
-**Read before upgrading to 2.0.** Version 1.0.2 includes a custom ADO.NET provider.
-Version 2.0 removes `PPDS.Query.Provider`, including `PpdsDbConnection`,
-`PpdsDbCommand`, `PpdsDataReader` and the provider factory. Existing binaries
-that depend on these types must be migrated and rebuilt. There is no drop-in
-`DbConnection` replacement. Remove factory registrations, use CLI SQL for
-interactive reads or `IQueryExecutor.ExecuteFetchXmlAsync` for C# FetchXML
-reads, and review write confirmation and progress handling before migrating.
-While migrating, lock a tested 1.x dependency set. PPDS.Query 1.0.2 has no
-upper bound on PPDS.Dataverse. Restore success alone cannot establish runtime
-compatibility, and existing 1.x provider limitations remain.
+**Do not use it for new code.** Its SQL engine can return rows a statement did not ask for, and an `UPDATE` or `DELETE` can change rows the `WHERE` clause did not select. See the [data-correctness notice](../releases/data-correctness-1x.md).
 
-```bash
-dotnet add package PPDS.Query
-```
+| You used it for | Use instead |
+|---|---|
+| Reading with SQL from C# | The Dataverse SQL (TDS) endpoint with `Microsoft.Data.SqlClient`; it reads only |
+| Reading with FetchXML | `IQueryExecutor.ExecuteFetchXmlAsync` in [`PPDS.Dataverse`](#ppdsdataverse) |
+| Writing with SQL | `IBulkOperationExecutor` in [`PPDS.Dataverse`](#ppdsdataverse) |
+| `PpdsDbConnection` and the other ADO.NET provider types | One of the above; there is no drop-in replacement |
 
-See the [Query library guide and examples](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Query/README.md).
+See the [guide for version 1.0.2](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/Query-v1.0.2/src/PPDS.Query/README.md).
 
 ## Versioning
 
-Each library is versioned independently and follows semantic versioning. `PPDS.Plugins` is on the stable 3.x line; Auth, Dataverse, Migration, and Query each have their own stable 1.x line. The PPDS CLI pins specific library versions per release, so upgrading the CLI is the simplest way to stay on a known-good set.
+Each library is versioned independently and follows semantic versioning. `PPDS.Plugins` is on the stable 3.x line; Auth, Dataverse, and Migration each have their own stable 1.x line. The PPDS CLI pins specific library versions per release, so upgrading the CLI is the simplest way to stay on a known-good set.
 
-Breaking changes are listed in each package's `CHANGELOG.md` in the main repo: [`PPDS.Auth`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Auth/CHANGELOG.md), [`PPDS.Dataverse`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Dataverse/CHANGELOG.md), [`PPDS.Migration`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Migration/CHANGELOG.md), [`PPDS.Plugins`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Plugins/CHANGELOG.md), [`PPDS.Query`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Query/CHANGELOG.md).
+Breaking changes are listed in each package's `CHANGELOG.md` in the main repo: [`PPDS.Auth`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Auth/CHANGELOG.md), [`PPDS.Dataverse`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Dataverse/CHANGELOG.md), [`PPDS.Migration`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Migration/CHANGELOG.md), [`PPDS.Plugins`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Plugins/CHANGELOG.md).
 
 ## Next steps
 

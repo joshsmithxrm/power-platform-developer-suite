@@ -35,7 +35,7 @@ if (!Directory.Exists(assembliesDir))
     return 1;
 }
 
-var defaultPackages = new[] { "PPDS.Dataverse", "PPDS.Migration", "PPDS.Auth", "PPDS.Plugins", "PPDS.Query" };
+var defaultPackages = new[] { "PPDS.Dataverse", "PPDS.Migration", "PPDS.Auth", "PPDS.Plugins" };
 var packages = string.IsNullOrWhiteSpace(packagesCsv)
     ? defaultPackages
     : packagesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

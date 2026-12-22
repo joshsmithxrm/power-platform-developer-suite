@@ -6,9 +6,9 @@ using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Query;
-using PPDS.Cli.Services.WebApi;
+using PPDS.Cli.Services.Query.Parsing;
 using PPDS.Cli.Tests.Services.Shared;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.WebApi;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Services.Environment;
