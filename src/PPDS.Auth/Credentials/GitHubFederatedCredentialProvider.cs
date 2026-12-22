@@ -128,6 +128,13 @@ public sealed class GitHubFederatedCredentialProvider : ICredentialProvider
         return _cachedToken.Value.Token;
     }
 
+    /// <summary>The credential, for callers that need a token for another resource. Fails outside a pipeline.</summary>
+    internal TokenCredential GetCredential()
+    {
+        EnsureCredentialInitialized();
+        return _credential!;
+    }
+
     private void EnsureCredentialInitialized()
     {
         if (_credential != null)

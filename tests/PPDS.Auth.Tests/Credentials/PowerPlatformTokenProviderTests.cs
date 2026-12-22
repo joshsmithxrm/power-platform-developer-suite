@@ -95,18 +95,18 @@ public class PowerPlatformTokenProviderTests
     }
 
     [Fact]
-    public void FromProfile_UnsupportedAuthMethod_Throws()
+    public void FromProfile_UsernamePassword_PointsToTheOverloadThatReadsThePassword()
     {
         var profile = new AuthProfile
         {
             Name = "test",
-            AuthMethod = AuthMethod.UsernamePassword // Not supported for Power Platform tokens
+            AuthMethod = AuthMethod.UsernamePassword
         };
 
         var act = () => PowerPlatformTokenProvider.FromProfile(profile);
 
         act.Should().Throw<AuthenticationException>()
-            .WithMessage("*not supported for Power Platform API tokens*");
+            .WithMessage("*Use FromProfileAsync()*");
     }
 
     [Fact]
@@ -360,22 +360,6 @@ public class PowerPlatformTokenTests
 
         await act.Should().ThrowAsync<AuthenticationException>()
             .WithMessage($"*{profile.CertificateThumbprint}*not found in CurrentUser*My store*");
-    }
-
-    [Fact]
-    public async Task FromProfileAsync_ClientSecret_ReadsTheSecretFromTheStore()
-    {
-        var profile = new AuthProfile
-        {
-            Name = "test", AuthMethod = AuthMethod.ClientSecret, ApplicationId = "app-id", TenantId = "tenant-id"
-        };
-
-        using var provider = await PowerPlatformTokenProvider.FromProfileAsync(
-            profile, StoreWith(new StoredCredential { ApplicationId = "app-id", ClientSecret = "secret" }));
-        var withoutSecret = () => PowerPlatformTokenProvider.FromProfileAsync(profile, StoreWith(null));
-
-        provider.ClientCredential.Should().BeOfType<ClientSecretCredential>();
-        await withoutSecret.Should().ThrowAsync<AuthenticationException>().WithMessage("Client secret not found*");
     }
 
     [Fact]

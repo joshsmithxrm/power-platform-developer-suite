@@ -28,6 +28,9 @@ public sealed class ResolvedConnectionInfo
     /// </summary>
     public required AuthProfile Profile { get; init; }
 
+    /// <summary>The client secret of the sign-in variables, which no credential store holds.</summary>
+    internal string? ClientSecret { get; init; }
+
     // Older callers, including daemon providers, supply only Profile.
     internal IReadOnlyList<AuthProfile> PoolProfiles { get; init; } = [];
 
@@ -310,6 +313,7 @@ public static class ProfileServiceFactory
         var info = new ResolvedConnectionInfo
         {
             Profile = profiles[0],
+            ClientSecret = ambient?.ClientSecret,
             PoolProfiles = profiles.AsReadOnly(),
             EnvironmentUrl = url,
             EnvironmentDisplayName = string.IsNullOrWhiteSpace(displayName) ? url : displayName,
