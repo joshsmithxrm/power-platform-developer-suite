@@ -202,19 +202,42 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Registers or updates a plugin assembly from base64-encoded DLL content.
+    /// Registers or updates a plugin assembly from base64-encoded DLL content. With <paramref name="name"/>
+    /// the assembly is chosen by name (created when none has it); with <paramref name="id"/> the content of
+    /// that one existing assembly is replaced and nothing is looked up by name.
     /// </summary>
     [JsonRpcMethod("plugins/registerAssembly")]
     public async Task<PluginsRegisterResponse> PluginsRegisterAssemblyAsync(
-        string name,
-        string content,
+        string? name = null,
+        string? content = null,
         string? solutionName = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? id = null,
         CancellationToken cancellationToken = default)
     {
+        if (id is not null)
+        {
+            var assemblyId = ParseUploadTargetId(id, name);
+            var bytes = DecodeUploadContent(content);
+            return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+            {
+                var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+                try
+                {
+                    var updatedId = await registrationService.UpdateAssemblyContentAsync(assemblyId, bytes, solutionName, ct);
+                    return new PluginsRegisterResponse { Id = updatedId.ToString() };
+                }
+                catch (PpdsException ex)
+                {
+                    // Safe service messages (not found, package-owned, wrong file): pass them on with their code.
+                    throw MapPpdsToRpcException(ex);
+                }
+            }, cancellationToken);
+        }
+
         if (string.IsNullOrWhiteSpace(name))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
+            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' or 'id' parameter is required");
         if (string.IsNullOrWhiteSpace(content))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'content' parameter is required");
 
@@ -223,26 +246,60 @@ public partial class RpcMethodHandler
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
             var bytes = Convert.FromBase64String(content);
-            var assemblyId = await registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct);
+            Guid assemblyId;
+            try
+            {
+                assemblyId = await registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct);
+            }
+            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            {
+                // GH #2018: a name shared by more than one registered assembly is refused before the
+                // upload. Pass the refusal on with its code and candidate ids instead of the redacted
+                // internal error, so the caller can retry with the assembly it means.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new PluginsRegisterResponse { Id = assemblyId.ToString() };
         }, cancellationToken);
     }
 
     /// <summary>
-    /// Registers or updates a plugin package from base64-encoded .nupkg content.
+    /// Registers or updates a plugin package from base64-encoded .nupkg content. With <paramref name="name"/>
+    /// (the root .nuspec ID) the package is resolved from the file; with <paramref name="id"/> the content of
+    /// that one existing package is replaced, and it is never created.
     /// </summary>
     [JsonRpcMethod("plugins/registerPackage")]
     public async Task<PluginsRegisterResponse> PluginsRegisterPackageAsync(
-        string name,
-        string content,
+        string? name = null,
+        string? content = null,
         string? solutionName = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? id = null,
         CancellationToken cancellationToken = default)
     {
+        if (id is not null)
+        {
+            var packageId = ParseUploadTargetId(id, name);
+            var bytes = DecodeUploadContent(content);
+            return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+            {
+                var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+                try
+                {
+                    var updatedId = await registrationService.UpdatePackageAsync(packageId.ToString(), bytes, solutionName, ct);
+                    return new PluginsRegisterResponse { Id = updatedId.ToString() };
+                }
+                catch (PpdsException ex)
+                {
+                    // Safe service messages (not found, identity mismatch, managed): pass them on with their code.
+                    throw MapPpdsToRpcException(ex);
+                }
+            }, cancellationToken);
+        }
+
         if (string.IsNullOrWhiteSpace(name))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
+            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' or 'id' parameter is required");
         if (string.IsNullOrWhiteSpace(content))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'content' parameter is required");
 
@@ -255,6 +312,31 @@ public partial class RpcMethodHandler
 
             return new PluginsRegisterResponse { Id = packageId.ToString() };
         }, cancellationToken);
+    }
+
+    // An upload to an existing record by id: the id must be a GUID, and a name alongside it is refused
+    // rather than guessed between, so the upload can only reach the record the caller selected (GH #2142).
+    private static Guid ParseUploadTargetId(string id, string? name)
+    {
+        if (!string.IsNullOrWhiteSpace(name))
+            throw new RpcException(ErrorCodes.Validation.InvalidArguments, "Pass either the 'name' or the 'id' parameter, not both");
+        if (!Guid.TryParse(id, out var targetId))
+            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        return targetId;
+    }
+
+    private static byte[] DecodeUploadContent(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'content' parameter is required");
+        try
+        {
+            return Convert.FromBase64String(content);
+        }
+        catch (FormatException)
+        {
+            throw new RpcException(ErrorCodes.Validation.InvalidValue, "The 'content' parameter must be base64-encoded file content");
+        }
     }
 
     /// <summary>
@@ -340,7 +422,18 @@ public partial class RpcMethodHandler
             stepConfig.ExecutionOrder = executionOrder;
             stepConfig.PreserveLegacyPlaceholders();
             stepConfig.ResetFields = resetFields?.ToList() ?? [];
-            var stepId = await registrationService.UpsertStepAsync(typeId, eventHandlerType, stepConfig, messageId, filterId, solutionName, cancellationToken: ct);
+            Guid stepId;
+            try
+            {
+                stepId = await registrationService.UpsertStepAsync(typeId, eventHandlerType, stepConfig, messageId, filterId, solutionName, cancellationToken: ct);
+            }
+            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            {
+                // GH #2018: a step name two steps on this event handler share is refused before any
+                // write. Pass the refusal on with its code and candidate ids instead of the redacted
+                // internal error, so the caller can update the one it means by id.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new PluginsRegisterResponse { Id = stepId.ToString() };
         }, cancellationToken);
@@ -541,16 +634,26 @@ public partial class RpcMethodHandler
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
-            UnregisterResult result = type.ToLowerInvariant() switch
+            UnregisterResult result;
+            try
             {
-                "assembly" => await registrationService.UnregisterAssemblyAsync(entityId, force, ct),
-                "package" => await registrationService.UnregisterPackageAsync(entityId, force, ct),
-                "type" => await registrationService.UnregisterPluginTypeAsync(entityId, force, ct),
-                "step" => await registrationService.UnregisterStepAsync(entityId, force, ct),
-                "image" => await registrationService.UnregisterImageAsync(entityId, ct),
-                _ => throw new RpcException(ErrorCodes.Validation.InvalidArguments,
-                    $"Unknown type '{type}'. Valid values: assembly, package, type, step, image")
-            };
+                result = type.ToLowerInvariant() switch
+                {
+                    "assembly" => await registrationService.UnregisterAssemblyAsync(entityId, force, ct),
+                    "package" => await registrationService.UnregisterPackageAsync(entityId, force, ct),
+                    "type" => await registrationService.UnregisterPluginTypeAsync(entityId, force, ct),
+                    "step" => await registrationService.UnregisterStepAsync(entityId, force, ct),
+                    "image" => await registrationService.UnregisterImageAsync(entityId, ct),
+                    _ => throw new RpcException(ErrorCodes.Validation.InvalidArguments,
+                        $"Unknown type '{type}'. Valid values: assembly, package, type, step, image")
+                };
+            }
+            catch (PpdsException ex)
+            {
+                // A refusal (for example Plugin.HasChildren) keeps its code, so a client can word it
+                // for its own surface; otherwise SafeExecuteAsync reports it as an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new PluginsUnregisterResponse
             {

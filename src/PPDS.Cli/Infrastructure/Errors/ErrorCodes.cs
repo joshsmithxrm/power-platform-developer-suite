@@ -114,6 +114,12 @@ public static class ErrorCodes
         /// <summary>Invalid credentials were provided.</summary>
         public const string InvalidCredentials = "Auth.InvalidCredentials";
 
+        /// <summary>Interactive sign-in was blocked by the host or environment.</summary>
+        public const string InteractiveSignInBlocked = "Auth.InteractiveSignInBlocked";
+
+        /// <summary>The saved token cache could not be read.</summary>
+        public const string TokenCacheUnavailable = "Auth.TokenCacheUnavailable";
+
         /// <summary>User lacks required permissions.</summary>
         public const string InsufficientPermissions = "Auth.InsufficientPermissions";
 
@@ -184,11 +190,25 @@ public static class ErrorCodes
         public const string KeyMatchesMultipleRecords = "Validation.KeyMatchesMultipleRecords";
 
         /// <summary>
+        /// A role name (<c>roles assign</c>, <c>remove</c>, <c>show</c>) or a user's domain name matches more than one
+        /// record, so it does not name one record; nothing was changed. The ids of the matches are in the exception's
+        /// <c>matches</c> context entry (#1937).
+        /// </summary>
+        public const string NameMatchesMultipleRecords = "Validation.NameMatchesMultipleRecords";
+
+        /// <summary>
         /// A file of record ids (<c>data delete --file</c>) cannot be read exactly as a list of the table's record ids: an
         /// unknown shape, a missing id column, an entry without the id or with a value that is not an id, or an id given
         /// twice. Nothing was read from or changed in Dataverse beyond the table's metadata (#1915).
         /// </summary>
         public const string RecordIdFileInvalid = "Validation.RecordIdFileInvalid";
+
+        /// <summary>
+        /// A value in a data archive (<c>data import</c>) is not in the fixed format of its column's type, such as
+        /// <c>1,5</c> for a decimal column. The message names the table, the column and the record's position; the
+        /// archive is refused before any record from it is written (#1943).
+        /// </summary>
+        public const string ArchiveValueInvalid = PPDS.Migration.Formats.ArchiveValueFormatException.Code;
 
         /// <summary>URL scheme is not permitted (only http/https may be opened externally).</summary>
         public const string InvalidUrlScheme = "Validation.InvalidUrlScheme";
@@ -206,10 +226,24 @@ public static class ErrorCodes
         public const string EnvironmentConfigInvalid = PPDS.Auth.Profiles.EnvironmentConfigFileException.Code;
 
         /// <summary>
+        /// A <c>--filter</c> of <c>data delete</c> or <c>data update</c> holds a part that FetchXML cannot express exactly
+        /// (a function, arithmetic, a column compared with a column, NOT, a comparison with NULL, ...); nothing was read.
+        /// </summary>
+        public const string FilterNotSupported = "Validation.FilterNotSupported";
+
+        /// <summary>
         /// The profiles file exists but cannot be read: it is empty, cut short, not valid JSON or not the profile format.
         /// The message names the file and says what to do; the file is left unchanged, never deleted (#2001).
         /// </summary>
         public const string ProfilesFileInvalid = PPDS.Auth.Profiles.ProfilesFileException.Code;
+
+        /// <summary>
+        /// A migration schema file, or the schema inside a data archive, holds a per-table or per-field setting
+        /// (<c>importMode</c>, <c>disableplugins</c>, <c>etc</c>, <c>dateMode</c>) that PPDS cannot read exactly: a value
+        /// that is not accepted, or a name that differs from the known one only by case. The message names the table,
+        /// the attribute as written and the accepted values; nothing is exported or imported (#2081).
+        /// </summary>
+        public const string SchemaAttributeInvalid = PPDS.Migration.Formats.SchemaAttributeException.Code;
     }
 
     /// <summary>
@@ -249,6 +283,11 @@ public static class ErrorCodes
 
         /// <summary>A conflicting operation is already in progress.</summary>
         public const string InProgress = "Operation.InProgress";
+
+        /// <summary>
+        /// The records a <c>--filter</c> matches changed between the preview and the write, so nothing was written.
+        /// </summary>
+        public const string SelectionChanged = "Operation.SelectionChanged";
     }
 
     /// <summary>
@@ -312,6 +351,12 @@ public static class ErrorCodes
 
         /// <summary>Subquery returned more than one row.</summary>
         public const string SubqueryMultipleRows = "Query.SubqueryMultipleRows";
+
+        /// <summary>
+        /// The column metadata of the table a <c>data delete</c> or <c>data update</c> <c>--filter</c> names could not be
+        /// read, so the filter's values cannot be checked against their columns' types; nothing was read or changed.
+        /// </summary>
+        public const string FilterMetadataUnavailable = "Query.FilterMetadataUnavailable";
     }
 
     /// <summary>

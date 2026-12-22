@@ -34,7 +34,7 @@ workflow; there is no single `v`-prefix-for-everything scheme.
 - **The unified tag is on hold.** It does not version any package. Older refs may
   still write to the frozen repository. Follow the [manual preview and separate
   baseline review](runbooks/docs-release.md) until product publication is approved.
-- `post-merge-release-check.yml` also runs on `Cli-v*` and `Extension-v*` tags
+- `post-merge-release-check.yml` runs on `Cli-v*` and `Extension-v*` tags
   for [co-release reconciliation](#cli-extension-co-release-reconciliation).
 
 Channels:
@@ -147,6 +147,10 @@ temporary NuGet key, in commits, comments or chat.
 
 ## Pre-upload release-input checks
 
+Each publishing workflow starts with `scripts/ci/require_full_verification.py`. It stops the release unless Full
+verification passed on exactly the tagged commit, in a run that was started by hand
+([runbook Step 8](runbooks/release.md#8-post-merge-prepare-the-tag-commands)). Only an extension dry run skips it.
+
 `release-cli.yml` owns the CLI GitHub release, its assets and its publication. It
 extracts the exact version's curated CLI CHANGELOG section and records the source
 commit and workflow run in the draft body. A retry can resume only that same
@@ -218,14 +222,8 @@ Measure first-pass success, duplicate gate runs per source head, queue time and
 failed-job retry latency from actual workflow records; do not infer improvement
 from a green aggregate badge or from test counts alone.
 
-Release documentation edits select Python contracts without rebuilding native
-artifacts. Changes to actual native inputs or their workflows still select the
-complete five-native/four-VSIX matrix. For final artifact qualification, the
-read-only `Test` workflow accepts manual dispatch on the selected ref and binds
-checkout/provenance to its resolved commit. It also runs Python contracts; it
-does not establish full .NET or Extension-suite qualification. Its distinct
-`Native candidate qualification` check and concurrency group preserve automatic
-required checks and active runs. This prepares a route; it does not dispatch it.
+The pull request to `main` runs Full verification. To run it separately, dispatch it on a branch or tag that points at
+the release commit; this works once `full-verification.yml` is on `main`. Verify the resolved SHA and the native and VSIX results.
 A reused artifact keeps its original compiled Git/MinVer identity.
 
 ## Release Scope Analysis
@@ -288,7 +286,7 @@ is in the [release runbook](runbooks/release.md).
 
 A breaking pull request carries the `breaking-change` label. The Changelog
 Check fails when the label and the description's breaking statement disagree
-(see [Merge Policy](MERGE-POLICY.md#changelog-check-not-required)).
+(see [contributor instructions](../CONTRIBUTING.md#process)).
 
 The label reaches the release plan as a file. `--breaking-prs-file` takes the
 JSON that `gh pr list --state merged --label breaking-change --json
@@ -316,45 +314,10 @@ The plan lists the refusals under "Refused" and exits 1 when:
   `--breaking-checked-elsewhere "<how>"` records that it was checked another
   way instead.
 
-`post-merge-release-check.yml` passes the merged pull request's own label in
-the same way. A pull request labelled both `release:patch` and
-`breaking-change` therefore fails that job instead of opening a patch record.
-
-### Patch release records
-
-`post-merge-release-check.yml` evaluates a merged PR when `release:patch` is
-already present at merge time or when the label is added later. Each generated
-issue contains a stable marker derived only from the PR number. Reruns and label
-removal/re-addition search both open and closed `release:patch` issues for that
-marker, so an unlabeled issue cannot spoof a workflow-owned audit record and an
-existing labeled record is neither duplicated nor reopened. Runs are serialized
-per PR to keep simultaneous close/label events from racing; different PRs retain
-independent records.
-
-The workflow uses `pull_request_target` so merged PRs from forks receive the
-base repository's issue-write token. Its trust boundary is intentionally narrow:
-every executable repository script comes from `github.workflow_sha`, checkout
-credentials are not persisted, and the original merge commit is a separate
-data-only checkout used for semantic diff, MSBuild XML, and its contemporaneous
-delivery manifest. No code, action, or script from that historical checkout is
-executed. If the old revision predates the manifest, the trusted workflow
-revision supplies a fallback; project references that did not exist historically
-are mapped conservatively to all historical build nodes. This keeps old merges
-analyzable without substituting a moving `main` graph or silently under-reporting.
-
-Current checkout actions reject fork PR merge SHAs even after the PR is merged.
-The two patch-job checkouts therefore set `allow-unsafe-pr-checkout` only when
-the event confirms the PR is merged into `main`. The automation checkout needs
-the same gate because `github.workflow_sha` can equal that accepted merge SHA.
-This opt-in does not permit open-PR execution or change the data-only boundary.
-
 Workflow-owned release labels are declared in
-`scripts/ci/release_labels.json`. Release workflows reconcile all four labels
+`scripts/ci/release_labels.json`. Release workflows reconcile the labels
 from that manifest before use and stop with an explicit setup error if GitHub
-does not permit the create/update operation. Patch issue titles and bodies are
-built by `scripts/ci/patch_release_issue.py`. PR titles are treated as untrusted
-text, and issue bodies reach GitHub through `--body-file` rather than shell
-interpolation.
+does not permit the create/update operation.
 
 ### Tags, not release branches, record what shipped
 
@@ -417,11 +380,6 @@ the same way. CLI prereleases do not require a Marketplace refresh; malformed
 CLI or Extension release tags are reported as diagnostics and cannot outrank a
 valid tag. This automation only manages advisory issues. It never creates a tag,
 publishes an artifact, or invokes a release workflow.
-
-The weekly cadence check similarly validates release-looking tags through the
-shared strict SemVer implementation, discovers valid package tag prefixes from
-the release graph, and normalizes git's ISO-strict timestamps and the current
-time to UTC before calculating elapsed weeks.
 
 ## Automated Public Artifact Verification
 

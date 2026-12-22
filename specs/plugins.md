@@ -899,8 +899,8 @@ Imperative registration without a config file. Supports 5 subcommands.
 ```bash
 ppds plugins register assembly <path.dll> [--solution <name>]
 ppds plugins register package <path.nupkg> [--solution <name>]
-ppds plugins register type <assembly-id> <type-name> [--solution <name>]
-ppds plugins register step <event-handler-id> <message> <entity> <stage> [--event-handler-type pluginType|serviceEndpoint] [--mode] [--rank] [--filtering] [--config] [--secure-config]
+ppds plugins register type <assembly-name-or-id> --typename <type-name> [--solution <name>]
+ppds plugins register step <type-name-or-id> --message <message> --entity <entity> --stage <stage> [--event-handler-type pluginType|serviceEndpoint] [--mode] [--rank] [--filtering-attributes] [--name] [--secure-config]
 ppds plugins register image <step-name-or-id> <name> <image-type> [--attributes] [--entity-alias]
 ```
 
@@ -997,13 +997,50 @@ nothing and fails with `Validation.InvalidValue` (exit 3). The message lists up 
 with each step's message, table and plugin type, or each image's parent step name and id, then how many
 others there are ("more than" when Dataverse reports more matches than the page read), so the user can retry
 with an id. The exception's `Context` carries `candidateIds` (the listed ids), `matchCount` and `moreMatches`;
-the MCP error result exposes it as `context`, while the CLI's JSON error envelope has no context field. An
-argument shaped like an id is always taken as an id. `ppds_plugins_get` applies the same rule. The daemon's step and image methods, the extension's Plugins panel and the TUI select
-by id only.
+the MCP error result exposes it as `context`, while the CLI's JSON error envelope has no context field.
+The CLI refuses damaged record ids before looking up a step or image. The daemon's step and image methods
+and the extension's Plugins panel select by id only.
 
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
 | AC-141 | A step or image name that matches more than one record is refused with `Validation.InvalidValue` (exit 3) and up to 20 candidate ids (and parent step for images; the rest counted, "more than" past one page; ids also in `Context`) by `get`, `update`, `unregister`, `enable`, `disable` and `register image`, before any write; one match acts on that record, none is not found (exit 6); the name lookup sends one `Equal` condition with no row limit; the daemon methods take ids only; `ppds_plugins_get` refuses the same way (#1714). | `StepImageNameResolutionTests` (each command with two, one and no matches, and `register image` with a step id); `PluginRegistrationServiceTests.GetStepByNameOrIdAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId`, `GetStepByNameOrIdAsync_NameLookup_SendsOneExactNameConditionWithoutRowLimit`, `GetStepByNameAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId`, `GetImageByNameOrIdAsync_NameMatchingImagesOnTwoSteps_IsRefusedWithIdsAndParentSteps`, `GetImageByNameOrIdAsync_NamesDifferingOnlyByCase_AreBothCandidates`, `GetImageByNameOrIdAsync_ById_IsNotSubjectToTheNameRule`, `GetImageByNameOrIdAsync_ManyMatches_ListsTwentyAndCountsTheRest`, `GetImageByNameOrIdAsync_FullPageWithMoreRecords_DoesNotStateATotal`; `PluginReconciliationWriteTests.Rpc_StepOrImageName_IsRejectedBeforeAnyLookupOrWrite`; `PluginsGetToolTests` (step and image by name with two, one and no matches; through the tool, the structured error with `context.candidateIds`) | Passed offline; live behaviour unobserved |
+
+### Assembly, plugin type and package names
+
+Assembly and plugin type names follow the step and image rule above (#2018): one `Equal` condition, one
+match selects it, none is not found, and more than one is refused with `Validation.InvalidValue` (exit 3),
+the candidate ids (each assembly's version; each plugin type's assembly name and version) in the message and
+in `Context`, before any further read or write. This covers `get`, `download`, `update` and `unregister`
+for an assembly or type, the assembly of `register type` and of `custom-apis register --assembly`, the type
+of `register step`, `data-providers register` and `update`, and `custom-apis set-plugin`, and the daemon's
+`plugins/registerAssembly` and `customApis/setPlugin`. `register type`, `register step`,
+`custom-apis register --assembly` and `custom-apis set-plugin --plugin` also take an exact record id and refuse damaged ids before lookup.
+`custom-apis set-plugin --assembly` narrows the type lookup to types in that assembly, in the query itself. A Custom API
+nested under an assembly in a `deploy` configuration looks up its type using the deployed assembly ID,
+including when another assembly has the same name. A root-level API searches every assembly and refuses an ambiguous type name.
+
+`plugins register type` looks for the type by name inside its assembly, and `plugins register step` and the
+daemon's `plugins/registerStep` look for an existing step by name on its plug-in type. A name two existing
+records share there is refused the same way instead of updating the first. `deploy` is unchanged here: it
+already refused a type name its assembly holds twice (`Operation.Duplicate`) and matches steps by identity,
+not by name.
+
+`deploy`, `diff`, `clean`, `register assembly` and `update assembly` select the registered assembly by
+name only: no match creates it (`deploy`, `register assembly`) or reports it missing, one match is the
+assembly updated or compared, and more than one is refused before the upload. The version in the file is
+not used to choose between them, so while two versions of one assembly are registered side by side these
+commands always refuse that name; a single version can still be read, downloaded or unregistered by its id
+(`plugins get|download|unregister assembly <id>`). `deploy` reports the refusal for that assembly
+(`errorCode` `Validation.InvalidValue`, exit 2) as it reports any per-assembly failure; assemblies earlier
+in the same configuration have already been processed.
+
+`ppds_plugins_get` refuses an ambiguous assembly, plugin type or package name the same way. A package name
+first matches the unique name, then the display name, as in the CLI; `ppds plugins get package` keeps its
+earlier `Operation.Duplicate` refusal.
+
+| ID | Criterion | Test | Status |
+|----|-----------|------|--------|
+| AC-142 | An assembly, plugin type or (MCP) package name that matches more than one record is refused with `Validation.InvalidValue` (exit 3; per assembly with exit 2 in `deploy`), candidate ids with assembly versions in message and `Context`, before any write, by every command and daemon method that takes one; one match acts on it, none is not found; `custom-apis set-plugin --assembly` and a deploy configuration's nesting narrow the type lookup to that assembly; `register type`, `register step` and `plugins/registerStep` refuse a type or step name shared within the assembly or type (#2018). | `AssemblyTypeEndpointNameResolutionTests` (each assembly and type command with two, one and no matches; `diff`, `deploy` with and without dry run, `clean`; deploy Custom API lookup); `PluginRegistrationServiceTests.UpsertStepAsync_LegacyNullIdentity_NameSharedByTwoSteps_IsRefusedAndNothingIsWritten`, `UpsertPluginTypeAsync_NameSharedByTwoTypesInTheAssembly_IsRefusedAndNothingIsWritten`; `PluginReconciliationWriteTests.Rpc_RegisterAssembly_NameMatchingTwoAssemblies_IsRefusedBeforeAnyWrite`, `Rpc_RegisterAssembly_NameMatchingOneOrNoAssembly_UpdatesItOrCreatesOne`, `Rpc_RegisterStep_NameSharedByTwoStepsOnTheType_IsRefusedWithCandidatesBeforeAnyWrite`, `Rpc_SetPlugin_AmbiguousPluginTypeName_IsReportedWithItsCodeAndCandidates`; `CustomApiServiceTests.SetPlugin_*`; `PluginsGetToolTests` (assembly, type and package by name with two, one and no matches) | Passed offline; live behaviour unobserved |
 
 ---
 
@@ -1024,8 +1061,8 @@ RPC endpoints support the Extension panel and other RPC clients. All endpoints u
 
 | Method | Parameters | Returns |
 |--------|-----------|---------|
-| `plugins/registerAssembly` | `path` (base64 content), `solutionName?` | `{ id }` |
-| `plugins/registerPackage` | `path` (base64 content), `solutionName?` | `{ id }` |
+| `plugins/registerAssembly` | `name` or `id` (not both), `content` (base64 DLL), `solutionName?`. `name` creates or updates the assembly with that name; `id` replaces the content of that one assembly, never looked up by name, and refuses a file whose assembly name is not the record's name or a package-owned assembly | `{ id }` |
+| `plugins/registerPackage` | `name` (root .nuspec ID) or `id` (not both), `content` (base64 .nupkg), `solutionName?`. `id` replaces the content of that one package, never creates one, and refuses a package whose stored artifact has another .nuspec ID | `{ id }` |
 | `plugins/registerStep` | `eventHandlerId`, `eventHandlerType` (pluginType\|serviceEndpoint), step config fields, `secureConfiguration?` | `{ id }` |
 | `plugins/registerImage` | Image config fields | `{ id }` |
 | `plugins/updateStep` | `id`, update fields | Success |
@@ -1121,10 +1158,12 @@ Available via right-click menu. Availability depends on node type:
 | Register Step | Type | Opens step registration form pre-bound to type |
 | Register Image | Step | Opens image registration form pre-bound to step |
 | Update | Assembly, Package, Step, Image | Opens update form |
-| Enable / Disable | Step | Toggles step state via `plugins/toggleStep` RPC |
-| Unregister | All | Confirmation dialog → `plugins/unregister` RPC |
-| Download Binary | Assembly, Package | Save dialog → `plugins/downloadBinary` RPC |
+| Enable / Disable | Step | Confirmation naming the panel's environment and profile → `plugins/toggleStep` RPC |
+| Unregister | Package, Assembly, Type, Step, Image, Service Endpoint, Custom API | Confirmation naming the node, environment and profile → `plugins/unregister` (`serviceEndpoints/unregister`, `customApis/unregister` for those nodes), never with `force` |
+| Download Binary | Assembly, Package | `plugins/downloadBinary` RPC → save dialog |
 | View Traces | Step | Opens Plugin Traces panel filtered to this step |
+
+Enable, Disable, Unregister and Download Binary are the `ppds.pluginTree*` commands of the webview context menu. The node's `data-vscode-context` carries its panel's id, and the command runs in that panel, against that panel's profile and environment, whichever panel is active; if that panel has been closed, nothing is sent. A write's target is captured before its confirmation; Download Binary's before its request. Unregistering an assembly also deletes its plug-in types (the daemon refuses it while they have steps), and the confirmation says so. A has-children refusal is shown in the panel's own words, chosen by its error code. The commands are hidden from the Command Palette.
 
 ### Registration Forms
 
@@ -1694,8 +1733,6 @@ public async Task Deploy_IdempotentOnSecondRun()
 - Plugin dependency graph visualization
 - Assembly signature validation before deployment
 - Plugin profiler integration (install/uninstall, start/stop per-step profiling)
-- TUI: inline step editing (filtering attributes, execution order) without separate dialog
-- TUI: direct navigation from step to its trace history (link to PluginTraceScreen with filter)
 
 ---
 
@@ -1703,6 +1740,7 @@ public async Task Deploy_IdempotentOnSecondRun()
 
 | Date | Change |
 |------|--------|
+| 2026-12-04 | Assembly, plugin type and (MCP) package names matching more than one record are refused instead of resolved to the first match; assemblies are selected by name only; `register type` and `register step` take an id; AC-142 (#2018) |
 | 2026-11-17 | Incomplete comparison now exits 12 (`ExitCodes.Incomplete`) instead of 2, for `plugins diff` and 2.0 `plugins deploy` verification; 2 is reserved for failures. Updated AC-82, AC-93, AC-138, AC-139 and the `plugins diff` command section |
 | 2026-10-29 | Protected per-user reference-cache storage, OS permission/link validation, untouched legacy storage, and native/cross-user trust-boundary AC-61–65 (#1329) |
 | 2026-10-29 | Reference cache completeness, preservation, concurrent recovery, and failure-path ACs (#1358) |

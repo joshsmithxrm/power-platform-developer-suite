@@ -62,7 +62,72 @@ namespace PPDS.Migration.Formats
 #else
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
 #endif
-            return await ReadAsync(stream, progress, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await ReadAsync(stream, progress, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SchemaAttributeException ex) when (ex.ArchiveEntry is not null && ex.ArchiveFile is null)
+            {
+                // Name the archive the caller gave, so the user knows what to correct (#2081).
+                throw ex.InArchive(ex.ArchiveEntry!, path);
+            }
+        }
+
+        /// <summary>
+        /// Reads only the schema of the data archive at <paramref name="path"/> (its <c>data_schema.xml</c>, else
+        /// <c>schema.xml</c>), without reading the records, so a caller can refuse an archive whose schema PPDS cannot
+        /// read before it connects to anything.
+        /// </summary>
+        /// <param name="path">The path of the data archive.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The archive's schema.</returns>
+        /// <exception cref="SchemaAttributeException">The schema holds a setting PPDS cannot read; the message names the entry and the archive.</exception>
+        public async Task<MigrationSchema> ReadSchemaAsync(string path, CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                throw new ArgumentNullException(nameof(path));
+            }
+
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException($"Data file not found: {path}", path);
+            }
+
+#if NET8_0_OR_GREATER
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
+#else
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
+#endif
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            try
+            {
+                return await ReadArchiveSchemaAsync(archive, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SchemaAttributeException ex) when (ex.ArchiveEntry is not null && ex.ArchiveFile is null)
+            {
+                throw ex.InArchive(ex.ArchiveEntry!, path);
+            }
+        }
+
+        private async Task<MigrationSchema> ReadArchiveSchemaAsync(ZipArchive archive, CancellationToken cancellationToken)
+        {
+            var schemaEntry = archive.GetEntry("data_schema.xml") ?? archive.GetEntry("schema.xml")
+                ?? throw new InvalidOperationException("Data archive does not contain a schema file (data_schema.xml or schema.xml)");
+
+            using var schemaStream = schemaEntry.Open();
+            using var memoryStream = new MemoryStream();
+            await schemaStream.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
+            memoryStream.Position = 0;
+            try
+            {
+                return await _schemaReader.ReadAsync(memoryStream, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SchemaAttributeException ex)
+            {
+                // Name the entry, so the user knows what to correct (#2081).
+                throw ex.InArchive(schemaEntry.FullName, archiveFile: null);
+            }
         }
 
         /// <inheritdoc />
@@ -84,21 +149,7 @@ namespace PPDS.Migration.Formats
             using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
             // Read schema from archive
-            var schemaEntry = archive.GetEntry("data_schema.xml") ?? archive.GetEntry("schema.xml");
-            MigrationSchema schema;
-
-            if (schemaEntry != null)
-            {
-                using var schemaStream = schemaEntry.Open();
-                using var memoryStream = new MemoryStream();
-                await schemaStream.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
-                memoryStream.Position = 0;
-                schema = await _schemaReader.ReadAsync(memoryStream, cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                throw new InvalidOperationException("Data archive does not contain a schema file (data_schema.xml or schema.xml)");
-            }
+            var schema = await ReadArchiveSchemaAsync(archive, cancellationToken).ConfigureAwait(false);
 
             // Read data from archive
             var dataEntry = archive.GetEntry("data.xml") ?? throw new InvalidOperationException("Data archive does not contain data.xml");
@@ -165,10 +216,12 @@ namespace PPDS.Migration.Formats
 
                 var entitySchema = schema.GetEntity(entityName);
                 var records = new List<Entity>();
+                var recordPosition = 0;
 
                 foreach (var recordElement in entityElement.Elements("records").Elements("record"))
                 {
-                    var record = ParseRecord(recordElement, entityName, entitySchema);
+                    recordPosition++;
+                    var record = ParseRecord(recordElement, entityName, entitySchema, recordPosition);
                     if (record != null)
                     {
                         records.Add(record);
@@ -200,25 +253,43 @@ namespace PPDS.Migration.Formats
         private List<ManyToManyRelationshipData> ParseM2MRelationships(XElement element, string sourceEntityName)
         {
             var result = new List<ManyToManyRelationshipData>();
+            var position = 0;
 
             foreach (var m2mRel in element.Elements("m2mrelationship"))
             {
+                position++;
                 var sourceId = m2mRel.Attribute("sourceid")?.Value;
                 var targetEntityName = m2mRel.Attribute("targetentityname")?.Value;
                 var targetEntityPrimaryKey = m2mRel.Attribute("targetentitynameidfield")?.Value;
                 var relationshipName = m2mRel.Attribute("m2mrelationshipname")?.Value;
+                var where = $"many-to-many relationship '{relationshipName ?? string.Empty}', entry";
 
-                if (string.IsNullOrEmpty(sourceId) || !Guid.TryParse(sourceId, out var sourceGuid))
+                // An unreadable source or target id refuses the archive (#1943); before, it was skipped silently.
+                Guid sourceGuid;
+                try
                 {
-                    continue;
+                    sourceGuid = CmtValueFormat.ParseGuid(sourceId ?? string.Empty);
+                }
+                catch (FormatException)
+                {
+                    throw CreateIdException(sourceEntityName, relationshipName ?? string.Empty, "the sourceid", where, position);
                 }
 
-                var targetIdsElement = m2mRel.Element("targetids");
-                var targetIds = targetIdsElement?.Elements("targetid")
-                    .Select(e => Guid.TryParse(e.Value, out var g) ? g : (Guid?)null)
-                    .Where(g => g.HasValue)
-                    .Select(g => g!.Value)
-                    .ToList() ?? new List<Guid>();
+                var targetIds = new List<Guid>();
+                var targetPosition = 0;
+                foreach (var targetElement in m2mRel.Element("targetids")?.Elements("targetid") ?? Enumerable.Empty<XElement>())
+                {
+                    targetPosition++;
+                    try
+                    {
+                        targetIds.Add(CmtValueFormat.ParseGuid(targetElement.Value));
+                    }
+                    catch (FormatException)
+                    {
+                        throw CreateIdException(sourceEntityName, relationshipName ?? string.Empty,
+                            $"target id {targetPosition.ToString(CultureInfo.InvariantCulture)}", where, position);
+                    }
+                }
 
                 if (targetIds.Count > 0)
                 {
@@ -237,12 +308,18 @@ namespace PPDS.Migration.Formats
             return result;
         }
 
-        private Entity? ParseRecord(XElement recordElement, string entityName, EntitySchema? entitySchema)
+        private Entity? ParseRecord(XElement recordElement, string entityName, EntitySchema? entitySchema, int recordPosition)
         {
+            // A record without a readable id refuses the archive (#1943); before, the record was left out silently.
             var idAttribute = recordElement.Attribute("id")?.Value;
-            if (string.IsNullOrEmpty(idAttribute) || !Guid.TryParse(idAttribute, out var recordId))
+            Guid recordId;
+            try
             {
-                return null;
+                recordId = CmtValueFormat.ParseGuid(idAttribute ?? string.Empty);
+            }
+            catch (FormatException)
+            {
+                throw CreateIdException(entityName, "id", "the record's id", "record", recordPosition);
             }
 
             var entity = new Entity(entityName, recordId);
@@ -261,7 +338,26 @@ namespace PPDS.Migration.Formats
                 var schemaField = entitySchema?.Fields.FirstOrDefault(f =>
                     f.LogicalName.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
 
-                var parsedValue = ParseFieldValue(fieldValue, fieldType ?? schemaField?.Type, fieldElement);
+                // A field's own type must not replace a schema type that has a fixed format, or the format check
+                // could be skipped (#2281).
+                var columnType = CmtValueFormat.HasFixedFormat(schemaField?.Type) ? schemaField!.Type : fieldType ?? schemaField?.Type;
+                // Use the same inferred type for parsing and for redacted error messages.
+                if (string.IsNullOrEmpty(columnType) && fieldElement.Attribute("lookupentity") != null)
+                {
+                    columnType = "lookup";
+                }
+
+                object? parsedValue;
+                try
+                {
+                    parsedValue = ParseFieldValue(fieldValue, columnType, fieldElement);
+                }
+                catch (FormatException)
+                {
+                    throw CreateValueException(entityName, fieldName, columnType ?? string.Empty, recordPosition, fieldValue,
+                        markedAsLookup: fieldElement.Attribute("lookupentity") != null || IsLookupType(fieldType));
+                }
+
                 if (parsedValue != null)
                 {
                     entity[fieldName] = parsedValue;
@@ -271,6 +367,11 @@ namespace PPDS.Migration.Formats
             return entity;
         }
 
+        /// <summary>
+        /// Reads one field value by its column type. A number, yes/no, date and time, choice or id value that is not
+        /// in its type's archive format throws <see cref="FormatException"/>; the caller turns it into
+        /// <see cref="ArchiveValueFormatException"/> with the table, column and record position.
+        /// </summary>
         private object? ParseFieldValue(string? value, string? type, XElement element)
         {
             if (string.IsNullOrEmpty(value))
@@ -278,33 +379,89 @@ namespace PPDS.Migration.Formats
                 return null;
             }
 
-            // Infer lookup type from lookupentity attribute when type is missing
-            if (string.IsNullOrEmpty(type) && element.Attribute("lookupentity") != null)
-            {
-                type = "lookup";
-            }
-
             type = type?.ToLowerInvariant();
 
             return type switch
             {
                 "string" or "memo" or "nvarchar" => value,
-                "int" or "integer" or "number" => int.TryParse(value, out var i) ? i : null,
-                "bigint" => long.TryParse(value, out var l) ? l : null,
-                "decimal" or "money" => decimal.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? d : null,
-                "float" or "double" => double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var f) ? f : null,
-                "bool" or "boolean" => value == "1" || (bool.TryParse(value, out var b) && b),
-                "datetime" => DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt) ? dt : null,
-                "guid" or "uniqueidentifier" => Guid.TryParse(value, out var g) ? g : null,
-                "lookup" or "customer" or "owner" or "entityreference" or "partylist" => ParseEntityReference(element),
-                "optionset" or "optionsetvalue" or "picklist" => ParseOptionSetValue(value),
-                "state" or "status" => ParseOptionSetValue(value),
+                "int" or "integer" or "number" => CmtValueFormat.ParseInt32(value!),
+                "bigint" => CmtValueFormat.ParseInt64(value!),
+                "decimal" => CmtValueFormat.ParseDecimal(value!),
+                // Dataverse accepts a bare decimal for a money column and stores nothing (#2114).
+                "money" => new Money(CmtValueFormat.ParseDecimal(value!)),
+                "float" or "double" => CmtValueFormat.ParseDouble(value!),
+                "bool" or "boolean" => CmtValueFormat.ParseBoolean(value!),
+                "datetime" => CmtValueFormat.ParseDateTime(value!),
+                "guid" or "uniqueidentifier" => CmtValueFormat.ParseGuid(value!),
+                "lookup" or "customer" or "owner" or "entityreference" => ParseEntityReference(element, strict: true),
+                "partylist" => ParseEntityReference(element, strict: false),
+                "optionset" or "optionsetvalue" or "picklist" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
+                "state" or "status" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "file" => ParseFileColumnValue(value, element),
                 _ => value // Return as string for unknown types
             };
         }
 
-        private EntityReference? ParseEntityReference(XElement element)
+        private static ArchiveValueFormatException CreateValueException(
+            string entityName, string fieldName, string columnType, int recordPosition, string value, bool markedAsLookup)
+        {
+            var type = columnType.ToLowerInvariant();
+            var isId = type is "guid" or "uniqueidentifier" || IsLookupType(type) || markedAsLookup
+                || LooksLikeId.IsMatch(value);
+
+            // Ids stay out of the message; a long value is cut so the message stays readable.
+            string shown;
+            if (isId)
+            {
+                shown = "a value";
+            }
+            else if (value.Length <= MaxShownValueLength)
+            {
+                shown = $"'{value}'";
+            }
+            else
+            {
+                shown = $"a value of {value.Length.ToString(CultureInfo.InvariantCulture)} characters starting '{value.Substring(0, MaxShownValueLength)}'";
+            }
+
+            var message =
+                $"The data archive cannot be read: in table '{entityName}', record {recordPosition.ToString(CultureInfo.InvariantCulture)}, " +
+                $"the column '{fieldName}' ({columnType}) holds {shown}, which is not {CmtValueFormat.Describe(type)} " +
+                "No record from the archive was written. Correct the value in data.xml, then run the import again.";
+
+            return new ArchiveValueFormatException(message, entityName, fieldName, columnType, recordPosition);
+        }
+
+        private static bool IsLookupType(string? type) =>
+            type?.ToLowerInvariant() is "lookup" or "customer" or "owner" or "entityreference" or "partylist";
+
+        private const int MaxShownValueLength = 40;
+
+        // The start of an id (8 hexadecimal digits, a hyphen, 4 more), kept out of messages in any column.
+        private static readonly System.Text.RegularExpressions.Regex LooksLikeId =
+            new("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// The refusal for an id outside a column value: a record's <c>id</c>, or a many-to-many <c>sourceid</c> or
+        /// <c>targetid</c>. The id itself is never repeated.
+        /// </summary>
+        private static ArchiveValueFormatException CreateIdException(
+            string entityName, string fieldName, string what, string where, int position)
+        {
+            var message =
+                $"The data archive cannot be read: in table '{entityName}', {where} {position.ToString(CultureInfo.InvariantCulture)}, " +
+                $"{what} is missing or is not {CmtValueFormat.Describe("guid")} " +
+                "No record from the archive was written. Correct the value in data.xml, then run the import again.";
+
+            return new ArchiveValueFormatException(message, entityName, fieldName, "id", position);
+        }
+
+        /// <summary>
+        /// Reads a lookup. With <paramref name="strict"/>, an id that is not in the archive's id format or a
+        /// missing <c>lookupentity</c> throws <see cref="FormatException"/> (#1943); otherwise (party lists, #2117)
+        /// such a value is left out, as before.
+        /// </summary>
+        private static EntityReference? ParseEntityReference(XElement element, bool strict)
         {
             // CMT format: GUID is element content, entity name is lookupentity attribute
             var idValue = element.Value;  // Element content (CMT format)
@@ -317,6 +474,16 @@ namespace PPDS.Migration.Formats
             var entityName = element.Attribute("lookupentity")?.Value;
             var name = element.Attribute("lookupentityname")?.Value;
 
+            if (strict)
+            {
+                if (string.IsNullOrEmpty(idValue) || string.IsNullOrWhiteSpace(entityName))
+                {
+                    throw new FormatException();
+                }
+
+                return new EntityReference(entityName, CmtValueFormat.ParseGuid(idValue!)) { Name = name };
+            }
+
             if (string.IsNullOrEmpty(idValue) || !Guid.TryParse(idValue, out var id))
             {
                 return null;
@@ -328,16 +495,6 @@ namespace PPDS.Migration.Formats
             }
 
             return new EntityReference(entityName, id) { Name = name };
-        }
-
-        private OptionSetValue? ParseOptionSetValue(string? value)
-        {
-            if (string.IsNullOrEmpty(value) || !int.TryParse(value, out var optionValue))
-            {
-                return null;
-            }
-
-            return new OptionSetValue(optionValue);
         }
 
         private static void StripFileColumnMarkers(IReadOnlyDictionary<string, IReadOnlyList<Entity>> entityData)

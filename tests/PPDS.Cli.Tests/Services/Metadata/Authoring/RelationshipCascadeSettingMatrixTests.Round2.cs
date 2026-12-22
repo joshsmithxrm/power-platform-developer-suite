@@ -13,6 +13,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata.Authoring;
+using PPDS.Dataverse.Resilience;
 using Xunit;
 using AuthoringUpdateRelationshipRequest = PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest;
 using ICachedMetadataProvider = PPDS.Dataverse.Metadata.ICachedMetadataProvider;
@@ -348,6 +349,27 @@ public sealed partial class RelationshipCascadeSettingMatrixTests
         Assert.Contains("refused the relationship update, so nothing was changed", ex.UserMessage);
         Assert.Contains("0x80048403", ex.UserMessage);
         Assert.DoesNotContain("0f8fad5b", ex.UserMessage);
+        Assert.DoesNotContain("synthetic", ex.UserMessage);
+    }
+
+    [Theory]
+    [InlineData(true, ErrorCodes.Auth.Expired)]
+    [InlineData(false, ErrorCodes.Auth.InsufficientPermissions)]
+    public async Task WriteRefusedForSignInOrPrivilege_KeepsTheSignInError(bool expired, string expectedCode)
+    {
+        var env = new FakeEnvironment(Relationship("mixed"))
+        {
+            WriteFailure = new DataverseAuthenticationException("synthetic", expired, new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220), Message = "synthetic" }, "synthetic"))
+        };
+
+        var ex = await Assert.ThrowsAsync<PpdsAuthException>(() => env.Service.UpdateRelationshipAsync(Request(Dto(("Delete", CascadeBehavior.Cascade)))));
+
+        Assert.Equal(expectedCode, ex.ErrorCode);
+        Assert.Equal(expired, ex.RequiresReauthentication);
+        Assert.Equal(ExitCodes.AuthError, ExceptionMapper.ToExitCode(ex));
+        Assert.Contains("so nothing was changed", ex.UserMessage);
+        Assert.Contains("0x80040220", ex.UserMessage);
         Assert.DoesNotContain("synthetic", ex.UserMessage);
     }
 

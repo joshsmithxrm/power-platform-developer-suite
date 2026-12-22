@@ -314,6 +314,36 @@ public class BulkOperationProberTests
 
     #endregion
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task StrictOrCancelledProbe_NeverReplaysOrSubmitsTail(bool callerCancelled, bool uncertain)
+    {
+        var records = Enumerable.Range(0, 3).Select(_ => new Entity("account", Guid.NewGuid())).ToList();
+        _bulkExecutor.Setup(x => x.UpsertMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+            It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+            It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult
+            {
+                FailureCount = 1, WasCancelled = callerCancelled,
+                Errors = [new BulkOperationError
+                {
+                    Index = 0, RecordId = records[0].Id, IsUnconfirmed = uncertain,
+                    Message = uncertain ? "UpsertMultiple is not enabled on the entity account" : "Rejected"
+                }]
+            });
+        var settled = new List<BulkOperationResult>();
+        var result = await _sut.ExecuteWithProbeAsync("account", records, BulkOperationType.Upsert,
+            new BulkOperationOptions { ContinueOnError = callerCancelled }, null,
+            (_, _) => throw new InvalidOperationException("Unexpected replay"), null, settled.Add, CancellationToken.None);
+        result.NotAttemptedCount.Should().Be(2);
+        result.TotalCount.Should().Be(1);
+        result.Errors.Single().IsUnconfirmed.Should().Be(uncertain);
+        settled.Should().ContainSingle().Which.Should().BeSameAs(result);
+        _bulkExecutor.Invocations.Should().ContainSingle();
+    }
+
     #region IsBulkNotSupportedFailure (static)
 
     [Fact]
@@ -440,6 +470,32 @@ public class BulkOperationProberTests
         merged.FailureCount.Should().Be(1);
         merged.CreatedCount.Should().Be(4);
         merged.UpdatedCount.Should().Be(2);
+    }
+
+    [Fact]
+    public void MergeBulkResults_KeepsTheNotAttemptedCount()
+    {
+        // The remaining records were cancelled before an answer arrived (#1944).
+        var probe = new BulkOperationResult { SuccessCount = 1 };
+        var remaining = new BulkOperationResult { SuccessCount = 2, NotAttemptedCount = 4 };
+
+        var merged = BulkOperationProber.MergeBulkResults(probe, remaining);
+
+        merged.SuccessCount.Should().Be(3);
+        merged.NotAttemptedCount.Should().Be(4);
+        merged.IsSuccess.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public void MergeBulkResults_KeepsWasCancelled(bool probeCancelled, bool remainingCancelled, bool expected)
+    {
+        var probe = new BulkOperationResult { SuccessCount = 1, WasCancelled = probeCancelled };
+        var remaining = new BulkOperationResult { SuccessCount = 2, NotAttemptedCount = 4, WasCancelled = remainingCancelled };
+
+        BulkOperationProber.MergeBulkResults(probe, remaining).WasCancelled.Should().Be(expected);
     }
 
     [Fact]

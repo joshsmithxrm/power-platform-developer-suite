@@ -10,17 +10,116 @@ import { getEnvironmentPickerHtml } from './environmentPicker.js';
 import type {
     PluginsPanelWebviewToHost,
     PluginsPanelHostToWebview,
+    EndpointRead,
+    PluginDetailTarget,
     PluginTreeData,
     PluginTreeNode,
     PluginEntityChild,
 } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
 import { pluginRpcFields } from './webview/shared/plugin-form-fields.js';
+import { isServiceEndpointEntityType, requireEndpointUpdateTarget, serviceEndpointNodeId, serviceEndpointRpcFields } from './webview/shared/service-endpoint-form.js';
+
+/** An action offered on a plugin tree node's context menu (`webview/context` in package.json). */
+export type PluginTreeAction = 'enableStep' | 'disableStep' | 'unregister' | 'download';
+
+/** The `data-vscode-context` of a plugin tree node, as VS Code passes it to a context-menu command. */
+export interface PluginTreeNodeContext {
+    /** The id of the Plugin Registration panel the node belongs to (`data-panel-id` on its body). */
+    panelId?: unknown;
+    nodeId?: unknown;
+    nodeType?: unknown;
+    nodeName?: unknown;
+}
+
+/** The environment and profile a write goes to, captured when the user confirms it. */
+interface WriteTarget {
+    environmentUrl: string;
+    profileName: string | undefined;
+}
+
+/** Node types `plugins/unregister` accepts, as the tree names them. */
+const PLUGIN_UNREGISTER_TYPES = new Set(['package', 'assembly', 'type', 'step', 'image']);
+
+/** Whether a register or update form can send this entity type (besides assembly and package binaries). */
+function isFormEntityType(entityType: string): boolean {
+    return entityType === 'step' || entityType === 'image' || entityType === 'customApi' || isServiceEndpointEntityType(entityType);
+}
+
+/** The name a form submitted, for a confirmation, or the record id when it has none. */
+function formName(fields: Record<string, unknown>, fallback: string): string {
+    const name = fields['name'];
+    return typeof name === 'string' && name ? name : fallback;
+}
+
+/** The record id of a tree node: tree ids are a GUID or `prefix:GUID` (for example `serviceendpoint:<id>`). */
+function recordIdOf(nodeId: string): string {
+    const colon = nodeId.indexOf(':');
+    return colon >= 0 ? nodeId.slice(colon + 1) : nodeId;
+}
+
+/** Daemon error codes for an unregister refused because the record still has children (`force` is false). */
+const HAS_CHILDREN_CODES = new Set(['Plugin.HasChildren', 'ServiceEndpoint.HasDependents', 'CustomApi.HasDependents']);
+
+/** The panel's wording for that refusal, by node type: the daemon's own message tells CLI users to use --force. */
+const HAS_CHILDREN_REASONS: Readonly<Record<string, string>> = {
+    package: 'it still contains plug-in assemblies, which the panel does not delete with it.',
+    assembly: 'steps are registered on its plug-in types. Unregister those steps first.',
+    type: 'steps are registered on it. Unregister those steps first.',
+    step: 'it has images. Unregister those images first.',
+    serviceEndpoint: 'steps are registered on it. Unregister those steps first.',
+    customApi: 'it has request parameters or response properties, which the panel does not delete with it.',
+};
+
+/** Daemon error codes for an unregister of a record that no longer exists. */
+const NOT_FOUND_CODES = new Set(['Plugin.NotFound', 'Operation.NotFound', 'ServiceEndpoint.NotFound', 'CustomApi.NotFound']);
+
+/** GUID-shaped text: record and correlation ids, which the panel does not show. */
+const GUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+/**
+ * Why an unregister failed, in the panel's words. Refusals the panel knows are worded by their
+ * code: the daemon's messages are written for the CLI and carry record ids and `ppds ... --force`
+ * command lines. Any other message is shown as it is, unless it holds an id; then a generic
+ * sentence with the code is shown instead.
+ */
+function unregisterFailure(nodeType: string, error: unknown, packageName: string | undefined): string {
+    const data: unknown = typeof error === 'object' && error !== null ? (error as { data?: unknown }).data : undefined;
+    const rawCode = typeof data === 'object' && data !== null ? (data as { code?: unknown }).code : undefined;
+    const code = typeof rawCode === 'string' ? rawCode : undefined;
+    const hasChildren = HAS_CHILDREN_REASONS[nodeType];
+    if (code !== undefined && hasChildren !== undefined && HAS_CHILDREN_CODES.has(code)) return hasChildren;
+    if (code !== undefined && NOT_FOUND_CODES.has(code)) return 'it no longer exists in this environment. Refresh the tree.';
+    if (code === 'Operation.NotSupported' && nodeType === 'assembly') {
+        const pkg = packageName ? `plug-in package "${packageName}"` : 'a plug-in package';
+        return `it belongs to ${pkg}. Update or unregister the package instead.`;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    if (!GUID_PATTERN.test(message)) return message;
+    return code === 'Operation.Internal'
+        ? 'the daemon reported an internal error (Operation.Internal). Its log has the details.'
+        : `the daemon refused it (${code ?? 'no error code'}).`;
+}
+
+function nodeLabel(nodeType: string): string {
+    switch (nodeType) {
+        case 'serviceEndpoint':
+        case 'serviceendpoint_queue':
+        case 'serviceendpoint_topic':
+        case 'serviceendpoint_eventhub': return 'service endpoint';
+        case 'customApi': return 'custom API';
+        case 'type': return 'plug-in type';
+        default: return nodeType;
+    }
+}
 
 export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, PluginsPanelHostToWebview> {
     private static instances: PluginsPanel[] = [];
     private static nextId = 1;
     private readonly panelId: number;
+    /** The name of the package each package-owned assembly node belongs to, from the last tree load. */
+    private readonly packageOfAssembly = new Map<string, string>();
+    private detailSeq = 0;
 
     private static readonly MAX_PANELS = 5;
 
@@ -42,6 +141,83 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         }
         const panel = new PluginsPanel(extensionUri, daemon, environmentUrl, environmentDisplayName);
         return panel;
+    }
+
+    /**
+     * Runs a plugin tree context-menu command in the Plugin Registration panel the node belongs to.
+     * VS Code passes only the node's `data-vscode-context`, which carries that panel's id, so the
+     * command acts with that panel's own profile and environment, whichever panel is active.
+     * Without a node, or when that panel has been closed, nothing is sent.
+     */
+    static async runTreeCommand(action: PluginTreeAction, context: PluginTreeNodeContext | undefined): Promise<void> {
+        const nodeId = typeof context?.nodeId === 'string' ? context.nodeId : '';
+        const nodeType = typeof context?.nodeType === 'string' ? context.nodeType : '';
+        const nodeName = typeof context?.nodeName === 'string' && context.nodeName ? context.nodeName : nodeId;
+        if (typeof context?.panelId !== 'number' || !nodeId || !nodeType) {
+            void vscode.window.showWarningMessage('Right-click a node in a Plugin Registration panel to use this command.');
+            return;
+        }
+        const panelId = context.panelId;
+        const panel = PluginsPanel.instances.find(p => p.panelId === panelId);
+        if (!panel) {
+            void vscode.window.showWarningMessage(`Plugin Registration #${panelId} has been closed, so nothing was done. Open the panel again and retry.`);
+            return;
+        }
+        await panel.runTreeAction(action, nodeId, nodeType, nodeName);
+    }
+
+    private async runTreeAction(action: PluginTreeAction, nodeId: string, nodeType: string, nodeName: string): Promise<void> {
+        switch (action) {
+            case 'enableStep':
+            case 'disableStep':
+                if (nodeType !== 'step') break;
+                await this.handleToggle(nodeId, action === 'enableStep', nodeName);
+                return;
+            case 'unregister':
+                if (!PLUGIN_UNREGISTER_TYPES.has(nodeType) && nodeType !== 'serviceEndpoint' && nodeType !== 'customApi') break;
+                await this.handleUnregister(nodeId, nodeType, nodeName);
+                return;
+            case 'download':
+                if (nodeType !== 'assembly' && nodeType !== 'package') break;
+                await this.handleDownload(nodeId, nodeType);
+                return;
+            default:
+                assertNever(action);
+        }
+        void vscode.window.showWarningMessage(`This action does not apply to ${nodeLabel(nodeType)} nodes.`);
+    }
+
+    /** "name (url)" for the panel's environment, and the profile, for a confirmation. */
+    private describeTarget(target: WriteTarget): string {
+        const name = this.environmentDisplayName && this.environmentDisplayName !== target.environmentUrl
+            ? `${this.environmentDisplayName} (${target.environmentUrl})`
+            : target.environmentUrl;
+        return target.profileName ? `${name}, profile "${target.profileName}"` : name;
+    }
+
+    /** The panel's environment and profile now, or undefined (with a message) when it has none. */
+    private captureWriteTarget(): WriteTarget | undefined {
+        if (!this.environmentUrl) {
+            void vscode.window.showErrorMessage('This Plugin Registration panel has no environment. Choose one with the environment picker first.');
+            return undefined;
+        }
+        return { environmentUrl: this.environmentUrl, profileName: this.profileName };
+    }
+
+    /**
+     * Asks the user to confirm a write in a modal that names the panel's environment and profile.
+     * Returns the target captured before the question, which the write must use, or undefined when
+     * the user did not confirm.
+     */
+    private async confirmWrite(question: string, confirmLabel: string, captured?: WriteTarget): Promise<WriteTarget | undefined> {
+        const target = captured ?? this.captureWriteTarget();
+        if (!target) return undefined;
+        const choice = await vscode.window.showWarningMessage(
+            `${question}\n\nEnvironment: ${this.describeTarget(target)}`,
+            { modal: true },
+            confirmLabel,
+        );
+        return choice === confirmLabel ? target : undefined;
     }
 
     private constructor(
@@ -102,17 +278,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             case 'registerEntity':
                 await this.handleRegister(message);
                 break;
+            case 'uploadBinary':
+                await this.handleUpload(message);
+                break;
             case 'updateEntity':
                 await this.handleUpdate(message);
-                break;
-            case 'toggleStep':
-                await this.handleToggle(message.id, message.enabled);
-                break;
-            case 'unregister':
-                await this.handleUnregister(message);
-                break;
-            case 'downloadBinary':
-                await this.handleDownload(message);
                 break;
             case 'requestEnvironmentList':
                 await this.handleEnvironmentPickerClick(this.daemon, this.panelId, PluginsPanel.instances.length > 1);
@@ -151,6 +321,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     private async loadTree(isRetry = false): Promise<void> {
         const isCurrent = this.beginRequest('tree');
+        const target = this.environmentUrl ? { environmentUrl: this.environmentUrl, profileName: this.profileName } : null;
         try {
             this.postMessage({ command: 'loading' });
 
@@ -163,7 +334,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
             const data = this.buildTreeData(pluginsResult, dataProvidersResult);
 
-            this.postMessage({ command: 'treeLoaded', data });
+            this.postMessage({ command: 'treeLoaded', data, target });
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
@@ -230,6 +401,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             })),
         });
 
+        this.packageOfAssembly.clear();
+        for (const pkg of pluginsResult.packages) {
+            for (const asm of pkg.assemblies) this.packageOfAssembly.set(asm.id ?? `assembly:${asm.name}`, pkg.name);
+        }
+
         const packages: PluginTreeNode[] = pluginsResult.packages.map(pkg => ({
             id: pkg.id ?? `package:${pkg.name}`,
             name: `${pkg.name}${pkg.version ? ` (${pkg.version})` : ''}`,
@@ -240,7 +416,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
         // Build service endpoints tree nodes (from consolidated plugins/list response)
         const serviceEndpoints: PluginTreeNode[] = pluginsResult.serviceEndpoints.map(ep => ({
-            id: `serviceendpoint:${ep.id}`,
+            id: serviceEndpointNodeId(ep.id),
             name: ep.name,
             nodeType: 'serviceEndpoint',
             isManaged: ep.isManaged,
@@ -352,31 +528,34 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     private async loadDetail(nodeId: string, nodeType: string): Promise<void> {
         const isCurrent = this.beginRequest('detail');
+        const seq = this.nextDetailSeq();
         try {
+            if (!this.environmentUrl) throw new Error('Select an environment to load the detail.');
+            const target = { environmentUrl: this.environmentUrl, profileName: this.profileName };
             const colonIdx = nodeId.indexOf(':');
             const id = colonIdx >= 0 ? nodeId.slice(colonIdx + 1) : nodeId;
 
             let entity: Record<string, unknown>;
 
             if (nodeType === 'customApi') {
-                const result = await this.daemon.customApisGet(id, this.environmentUrl, this.profileName);
+                const result = await this.daemon.customApisGet(id, target.environmentUrl, target.profileName);
                 if (!isCurrent()) return;
                 entity = result.api as unknown as Record<string, unknown>;
             } else if (nodeType === 'serviceEndpoint' || nodeType === 'webhook') {
-                const result = await this.daemon.serviceEndpointsGet(id, this.environmentUrl, this.profileName);
+                const result = await this.daemon.serviceEndpointsGet(id, target.environmentUrl, target.profileName);
                 if (!isCurrent()) return;
                 entity = result.endpoint as unknown as Record<string, unknown>;
             } else if (nodeType === 'dataSource' || nodeType === 'dataProvider') {
                 // No dedicated get endpoint — skip detail load
                 return;
             } else {
-                const result = await this.daemon.pluginsGet(nodeType, id, this.environmentUrl, this.profileName);
+                const result = await this.daemon.pluginsGet(nodeType, id, target.environmentUrl, target.profileName);
                 if (!isCurrent()) return;
                 // Extract entity from type-specific property
                 entity = result.assembly ?? result.package ?? result.pluginType ?? result.step ?? result.image ?? {};
             }
 
-            this.postMessage({ command: 'detailLoaded', detail: entity });
+            this.postMessage({ command: 'detailLoaded', detail: entity, nodeId, seq, target });
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
@@ -384,13 +563,24 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         }
     }
 
-    private async handleToggle(id: string, enabled: boolean): Promise<void> {
+    /**
+     * Sequence number for a detail read, taken when the read starts. The webview keeps a detail only
+     * if it is for the selected node and newer than the one it holds (plugin-detail-state.ts).
+     */
+    private nextDetailSeq(): number {
+        return ++this.detailSeq;
+    }
+
+    private async handleToggle(id: string, enabled: boolean, nodeName: string): Promise<void> {
         const sameEnvironment = this.captureEnvironment();
+        const verb = enabled ? 'Enable' : 'Disable';
+        const target = await this.confirmWrite(`${verb} step "${nodeName}"?`, verb);
+        if (!target) return;
         try {
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `${enabled ? 'Enabling' : 'Disabling'} step...` },
                 async () => {
-                    await this.daemon.pluginsToggleStep(id, enabled, this.environmentUrl, this.profileName);
+                    await this.daemon.pluginsToggleStep(recordIdOf(id), enabled, target.environmentUrl, target.profileName);
                 }
             );
         } catch (error) {
@@ -403,7 +593,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         // Only the refreshed view of the node is guarded: reload it for the updated state.
         const isCurrent = this.beginRequest(`refresh:${id}`);
         try {
-            const result = await this.daemon.pluginsGet('step', id, this.environmentUrl, this.profileName);
+            const result = await this.daemon.pluginsGet('step', recordIdOf(id), target.environmentUrl, target.profileName);
             if (!sameEnvironment() || !isCurrent()) return;
             const entity = result.step;
             this.postMessage({
@@ -422,42 +612,54 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         }
     }
 
-    private async handleUnregister(message: Extract<PluginsPanelWebviewToHost, { command: 'unregister' }>): Promise<void> {
-        const { entityType, id, force } = message;
-
-        const confirm = await vscode.window.showWarningMessage(
-            `Unregister ${entityType} '${id}'? This cannot be undone.`,
-            { modal: true },
-            'Unregister',
-        );
-        if (confirm !== 'Unregister') return;
+    /**
+     * Unregisters a tree node. Never forces a cascade (`force` is false): the daemon refuses a
+     * package with assemblies, an assembly whose plug-in types have steps, a type with steps, a step
+     * with images, a service endpoint with steps and a custom API with parameters. An assembly
+     * without steps is removed together with its plug-in types, and the confirmation says so.
+     */
+    private async handleUnregister(nodeId: string, nodeType: string, nodeName: string): Promise<void> {
+        const id = recordIdOf(nodeId);
+        const label = nodeLabel(nodeType);
+        const what = nodeType === 'assembly' ? `assembly "${nodeName}" and its plug-in types` : `${label} "${nodeName}"`;
+        const target = await this.confirmWrite(`Unregister ${what}? This cannot be undone.`, 'Unregister');
+        if (!target) return;
 
         try {
             await vscode.window.withProgress(
-                { location: vscode.ProgressLocation.Notification, title: `Unregistering ${entityType}...` },
+                { location: vscode.ProgressLocation.Notification, title: `Unregistering ${label}...` },
                 async () => {
-                    await this.daemon.pluginsUnregister(entityType, id, force, this.environmentUrl, this.profileName);
+                    if (nodeType === 'serviceEndpoint') {
+                        await this.daemon.serviceEndpointsUnregister(id, false, target.environmentUrl, target.profileName);
+                    } else if (nodeType === 'customApi') {
+                        await this.daemon.customApisUnregister(id, false, target.environmentUrl, target.profileName);
+                    } else {
+                        await this.daemon.pluginsUnregister(nodeType, id, false, target.environmentUrl, target.profileName);
+                    }
                 }
             );
-            this.postMessage({ command: 'nodeRemoved', nodeId: id });
+            this.postMessage({ command: 'nodeRemoved', nodeId });
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to unregister: ${msg}` });
+            this.postMessage({ command: 'error', message: `Failed to unregister ${label} "${nodeName}": ${unregisterFailure(nodeType, error, this.packageOfAssembly.get(nodeId))}` });
         }
     }
 
-    private async handleDownload(message: Extract<PluginsPanelWebviewToHost, { command: 'downloadBinary' }>): Promise<void> {
-        const { entityType, id } = message;
+    private async handleDownload(nodeId: string, entityType: 'assembly' | 'package'): Promise<void> {
+        const id = recordIdOf(nodeId);
+        const environmentUrl = this.environmentUrl;
+        const profileName = this.profileName;
 
         try {
             const result = await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: 'Downloading binary...' },
-                async () => this.daemon.pluginsDownloadBinary(entityType, id, this.environmentUrl, this.profileName)
+                async () => this.daemon.pluginsDownloadBinary(entityType, id, environmentUrl, profileName)
             );
 
             const uri = await vscode.window.showSaveDialog({
                 defaultUri: vscode.Uri.file(result.fileName),
-                filters: { 'DLL Files': ['dll'], 'All Files': ['*'] },
+                filters: entityType === 'package'
+                    ? { 'NuGet Packages': ['nupkg'], 'All Files': ['*'] }
+                    : { 'DLL Files': ['dll'], 'All Files': ['*'] },
             });
             if (!uri) return;
 
@@ -470,41 +672,83 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         }
     }
 
+    /**
+     * "Update Assembly Binary" and "Update Package Binary": replaces the binary of the record the user
+     * selected. The id goes to the daemon, so it updates that record and never another one with the same
+     * name, and only to the environment and profile the record was listed from: another environment often
+     * has an assembly with the same id, so an upload is refused once the panel has moved (#2164). The
+     * record is read only to name it in the confirmation.
+     */
+    private async handleUpload(message: Extract<PluginsPanelWebviewToHost, { command: 'uploadBinary' }>): Promise<void> {
+        const { entityType, fileName, content, target } = message;
+        if (!target || target.environmentUrl !== this.environmentUrl || target.profileName !== this.profileName) {
+            void vscode.window.showErrorMessage(
+                `The ${entityType} was not updated: the panel has moved to another environment or profile since its tree was loaded. Select the ${entityType} again.`);
+            return;
+        }
+
+        try {
+            const record = { id: uploadTargetId(message.id) };
+            const { environmentUrl, profileName } = target;
+            const found = await this.daemon.pluginsGet(entityType, record.id, environmentUrl, profileName);
+            const selected = entityType === 'assembly' ? found.assembly : found.package;
+            const name = selected?.['name'];
+            if (typeof name !== 'string' || !name) {
+                throw new Error('it was not found. Refresh the tree and select it again');
+            }
+            if (entityType === 'assembly' && selected?.['packageId']) {
+                this.postMessage({ command: 'error', message: `Assembly "${name}" belongs to a plug-in package. Select the package and use Update Package Binary instead.` });
+                return;
+            }
+            const confirmed = await this.confirmWrite(
+                `Upload "${fileName}" as the new content of ${entityType} "${name}"?`, 'Upload', { environmentUrl, profileName });
+            if (!confirmed) return;
+
+            await vscode.window.withProgress(
+                { location: vscode.ProgressLocation.Notification, title: `Updating ${entityType} ${name}...` },
+                async () => {
+                    if (entityType === 'assembly') {
+                        await this.daemon.pluginsRegisterAssembly(record, content, undefined, environmentUrl, profileName);
+                    } else {
+                        await this.daemon.pluginsRegisterPackage(record, content, undefined, environmentUrl, profileName);
+                    }
+                }
+            );
+            await this.loadTree();
+        } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+        }
+    }
+
     private async handleRegister(message: Extract<PluginsPanelWebviewToHost, { command: 'registerEntity' }>): Promise<void> {
         const { entityType, fields, parentId } = message;
+
+        if (!isFormEntityType(entityType)) {
+            this.postMessage({ command: 'error', message: `Failed to register ${entityType}: Unknown entity type for registration: ${entityType}` });
+            return;
+        }
+        const target = await this.confirmWrite(`Register a new ${nodeLabel(entityType)}?`, 'Register');
+        if (!target) return;
 
         try {
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Registering ${entityType}...` },
                 async () => {
+                    if (isServiceEndpointEntityType(entityType)) {
+                        await this.daemon.serviceEndpointsRegister(
+                            serviceEndpointRpcFields(entityType, fields, false), target.environmentUrl, target.profileName);
+                        return;
+                    }
                     switch (entityType) {
-                        case 'assembly':
-                            await this.daemon.pluginsRegisterAssembly(
-                                String(fields['content'] ?? ''),
-                                fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined,
-                                this.environmentUrl,
-                                this.profileName,
-                            );
-                            break;
-                        case 'package':
-                            await this.daemon.pluginsRegisterPackage(
-                                String(fields['content'] ?? ''),
-                                fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined,
-                                this.environmentUrl,
-                                this.profileName,
-                            );
-                            break;
                         case 'step':
-                            await this.daemon.pluginsRegisterStep(pluginRpcFields('step', fields, parentId), this.environmentUrl, this.profileName);
+                            await this.daemon.pluginsRegisterStep(pluginRpcFields('step', fields, parentId), target.environmentUrl, target.profileName);
                             break;
                         case 'image':
-                            await this.daemon.pluginsRegisterImage(pluginRpcFields('image', fields, parentId), this.environmentUrl, this.profileName);
-                            break;
-                        case 'serviceEndpoint':
-                            await this.daemon.serviceEndpointsRegister(fields, this.environmentUrl, this.profileName);
+                            await this.daemon.pluginsRegisterImage(pluginRpcFields('image', fields, parentId), target.environmentUrl, target.profileName);
                             break;
                         case 'customApi':
-                            await this.daemon.customApisRegister(fields, this.environmentUrl, this.profileName);
+                            await this.daemon.customApisRegister(fields, target.environmentUrl, target.profileName);
                             break;
                         default:
                             throw new Error(`Unknown entity type for registration: ${entityType}`);
@@ -523,31 +767,55 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     private async handleUpdate(message: Extract<PluginsPanelWebviewToHost, { command: 'updateEntity' }>): Promise<void> {
         const { entityType, id, fields } = message;
         const sameEnvironment = this.captureEnvironment();
+        // The webview dropped the endpoint's record when it posted the edit, and reads it again on this.
+        const endpointRead = (): EndpointRead | undefined => isServiceEndpointEntityType(entityType)
+            ? { nodeId: serviceEndpointNodeId(id), seq: this.nextDetailSeq(), retry: sameEnvironment() }
+            : undefined;
+
+        if (!isFormEntityType(entityType)) {
+            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: Unknown entity type for update: ${entityType}` });
+            return;
+        }
+
+        // An endpoint's edit form carries the target its record was read from. It must still be the
+        // panel's, so the confirmation names it and the write goes to it.
+        let readFrom: PluginDetailTarget | undefined;
+        if (isServiceEndpointEntityType(entityType)) {
+            try {
+                readFrom = 'target' in message ? message.target : undefined;
+                requireEndpointUpdateTarget(readFrom, this.environmentUrl, this.profileName);
+            } catch (error) {
+                const msg = error instanceof Error ? error.message : String(error);
+                this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}`, endpoint: endpointRead() });
+                return;
+            }
+        }
+        const target = await this.confirmWrite(`Update ${nodeLabel(entityType)} "${formName(fields, id)}"?`, 'Update',
+            readFrom && { environmentUrl: readFrom.environmentUrl, profileName: readFrom.profileName });
+        if (!target) {
+            const endpoint = endpointRead();
+            if (endpoint) this.postMessage({ command: 'endpointEditCancelled', endpoint });
+            return;
+        }
 
         try {
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Updating ${entityType}...` },
                 async () => {
+                    if (isServiceEndpointEntityType(entityType)) {
+                        await this.daemon.serviceEndpointsUpdate(
+                            id, serviceEndpointRpcFields(entityType, fields, true), target.environmentUrl, target.profileName);
+                        return;
+                    }
                     switch (entityType) {
-                        case 'assembly':
-                            await this.daemon.pluginsRegisterAssembly(
-                                String(fields['content'] ?? ''),
-                                fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined,
-                                this.environmentUrl,
-                                this.profileName,
-                            );
-                            break;
                         case 'step':
-                            await this.daemon.pluginsUpdateStep(id, pluginRpcFields('step', fields, undefined, true), this.environmentUrl, this.profileName);
+                            await this.daemon.pluginsUpdateStep(id, pluginRpcFields('step', fields, undefined, true), target.environmentUrl, target.profileName);
                             break;
                         case 'image':
-                            await this.daemon.pluginsUpdateImage(id, pluginRpcFields('image', fields, undefined, true), this.environmentUrl, this.profileName);
-                            break;
-                        case 'serviceEndpoint':
-                            await this.daemon.serviceEndpointsUpdate(id, fields, this.environmentUrl, this.profileName);
+                            await this.daemon.pluginsUpdateImage(id, pluginRpcFields('image', fields, undefined, true), target.environmentUrl, target.profileName);
                             break;
                         case 'customApi':
-                            await this.daemon.customApisUpdate(id, fields, this.environmentUrl, this.profileName);
+                            await this.daemon.customApisUpdate(id, fields, target.environmentUrl, target.profileName);
                             break;
                         default:
                             throw new Error(`Unknown entity type for update: ${entityType}`);
@@ -557,20 +825,31 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         } catch (error) {
             // The outcome of a write is always reported, even after an environment switch.
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}`, endpoint: endpointRead() });
             return;
         }
 
+        await this.refreshAfterUpdate(entityType, id, sameEnvironment, target);
+    }
+
+    /** Reads the updated record back and refreshes its tree node (and, for a service endpoint, its detail). */
+    private async refreshAfterUpdate(entityType: string, id: string, sameEnvironment: () => boolean, target?: PluginDetailTarget): Promise<void> {
         // Only the refreshed view of the node is guarded.
         const isCurrent = this.beginRequest(`refresh:${id}`);
+        // Taken before the read-back starts, so it outranks any detail read that began before the save.
+        const seq = this.nextDetailSeq();
+        if (isServiceEndpointEntityType(entityType) && sameEnvironment()) {
+            this.postMessage({ command: 'endpointWriteFinished', nodeId: serviceEndpointNodeId(id), seq });
+        }
         try {
             // Reload detail for the updated node, routing through the correct endpoint
             let updatedEntity: Record<string, unknown> | null;
+            const isServiceEndpoint = isServiceEndpointEntityType(entityType);
             if (entityType === 'customApi') {
                 const result = await this.daemon.customApisGet(id, this.environmentUrl, this.profileName);
                 updatedEntity = result.api as unknown as Record<string, unknown>;
-            } else if (entityType === 'serviceEndpoint') {
-                const result = await this.daemon.serviceEndpointsGet(id, this.environmentUrl, this.profileName);
+            } else if (isServiceEndpoint && target) {
+                const result = await this.daemon.serviceEndpointsGet(id, target.environmentUrl, target.profileName);
                 updatedEntity = result.endpoint as unknown as Record<string, unknown>;
             } else {
                 const result = await this.daemon.pluginsGet(entityType, id, this.environmentUrl, this.profileName);
@@ -580,15 +859,27 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             this.postMessage({
                 command: 'nodeUpdated',
                 node: {
-                    id: id,
+                    // A service endpoint update carries the daemon's GUID; its tree node is keyed serviceendpoint:<GUID>.
+                    id: isServiceEndpoint ? serviceEndpointNodeId(id) : id,
                     name: String(updatedEntity?.['name'] ?? id),
-                    nodeType: entityType,
+                    // Service endpoint tree nodes all carry the 'serviceEndpoint' node type.
+                    nodeType: isServiceEndpoint ? 'serviceEndpoint' : entityType,
                 },
             });
+            if (isServiceEndpoint && target && updatedEntity) {
+                // The saved record becomes the node's detail (and the next edit's source) if that node
+                // is still selected; the webview ignores it otherwise (plugin-detail-state.ts).
+                this.postMessage({ command: 'detailLoaded', detail: updatedEntity, nodeId: serviceEndpointNodeId(id), seq, target });
+            }
         } catch (error) {
             if (!sameEnvironment() || !isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+            if (isServiceEndpointEntityType(entityType)) {
+                this.postMessage({ command: 'error', endpoint: { nodeId: serviceEndpointNodeId(id), seq, retry: false },
+                    message: `The change was saved, but the record could not be read again: ${msg}. Select it again.` });
+            } else {
+                this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+            }
         }
     }
 
@@ -614,7 +905,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     <link rel="stylesheet" href="${panelCssUri}">
     <script type="module" nonce="${nonce}" src="${toolkitUri}"></script>
 </head>
-<body>
+<body data-panel-id="${this.panelId}">
 
 <div id="reconnect-banner" style="display:none; background: var(--vscode-inputValidation-infoBackground, #063b49); color: var(--vscode-foreground); padding: 6px 12px; text-align: center; font-size: 12px;">
     Connection restored. Data may be stale. <a href="#" id="reconnect-refresh" style="color: var(--vscode-textLink-foreground);">Refresh</a>
@@ -640,6 +931,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     ${getEnvironmentPickerHtml()}
 </div>
 
+<div id="endpoint-error" role="alert" hidden></div>
 <div class="content">
     <div id="tree-container" class="tree-pane">
         <div class="empty-state" id="empty-state">Loading plugin registrations...</div>
@@ -665,4 +957,13 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 </body>
 </html>`;
     }
+}
+
+/** The record id of the selected tree node an assembly or package upload replaces. */
+function uploadTargetId(nodeId: unknown): string {
+    const id = typeof nodeId === 'string' ? recordIdOf(nodeId.trim()) : '';
+    if (!id) {
+        throw new Error('select the assembly or package to update in the tree first');
+    }
+    return id;
 }

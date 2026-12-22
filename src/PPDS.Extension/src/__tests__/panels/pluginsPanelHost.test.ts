@@ -23,16 +23,11 @@ describe('PluginsPanel message types', () => {
                 { command: 'registerEntity', entityType: 'assembly', fields: { content: 'base64==' } },
                 { command: 'registerEntity', entityType: 'step', parentId: 'type:MyPlugin', fields: { name: 'step1' } },
                 { command: 'updateEntity', entityType: 'step', id: 'step-guid', fields: { name: 'updated' } },
-                { command: 'toggleStep', id: 'step-guid', enabled: true },
-                { command: 'toggleStep', id: 'step-guid', enabled: false },
-                { command: 'unregister', entityType: 'assembly', id: 'asm-guid', force: false },
-                { command: 'unregister', entityType: 'step', id: 'step-guid', force: true },
-                { command: 'downloadBinary', entityType: 'assembly', id: 'asm-guid' },
                 { command: 'requestEnvironmentList' },
                 { command: 'copyToClipboard', text: 'copied text' },
                 { command: 'webviewError', error: 'something broke', stack: 'Error\n  at ...' },
             ];
-            expect(messages).toHaveLength(19);
+            expect(messages).toHaveLength(14);
         });
 
         it('webviewError stack is optional', () => {
@@ -85,11 +80,11 @@ describe('PluginsPanel message types', () => {
             };
             const messages: PluginsPanelHostToWebview[] = [
                 { command: 'updateEnvironment', name: 'dev', envType: 'Sandbox', envColor: '#00ff00' },
-                { command: 'treeLoaded', data: sampleTreeData },
+                { command: 'treeLoaded', data: sampleTreeData, target: null },
                 { command: 'childrenLoaded', parentId: 'assembly:MyAssembly', children: [] },
                 { command: 'nodeUpdated', node: sampleNode },
                 { command: 'nodeRemoved', nodeId: 'step:step-1' },
-                { command: 'detailLoaded', detail: { id: 'step-1', name: 'Create Account' } },
+                { command: 'detailLoaded', target: { environmentUrl: 'https://example.test' }, detail: { id: 'step-1', name: 'Create Account' } },
                 { command: 'messagesLoaded', messages: ['Create', 'Update', 'Delete'] },
                 { command: 'entitiesLoaded', entities: ['account', 'contact'] },
                 { command: 'attributesLoaded', attributes: [] },
@@ -132,6 +127,7 @@ describe('PluginsPanel message types', () => {
             ];
             const messages: PluginsPanelHostToWebview[] = formTypes.map(formType => ({
                 command: 'showUpdateForm' as const,
+                target: { environmentUrl: 'https://example.test' },
                 formType,
                 id: 'entity-id',
                 data: { name: 'Entity Name' },

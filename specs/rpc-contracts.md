@@ -91,6 +91,15 @@ When a method is added or removed, this test fails. The developer must explicitl
 
 The checked-in inventory is a static `string[]` in the test class, not an external file. This keeps the contract co-located with the tests.
 
+### Parameter Contract Tests
+
+The daemon refuses a request that names a parameter it does not have, so a name on one side only breaks the request (#2284). `src/PPDS.Extension/src/__tests__/daemonContract.json` lists the required and optional parameters of every method, and two tests use it:
+
+- `DaemonContractFileTests` fails when the file differs from the daemon's methods.
+- `daemonContract.test.ts` reads every request in `daemonClient.ts`, and the callers that pass free-form fields. It fails when the extension sends a name the daemon does not accept, or can leave out a required one.
+
+It does not compare types, the fields of nested objects or the fields that come from the Plugins panel forms. The test names those form requests.
+
 ### Response Shape Tests
 
 Each shape test invokes a method through `DaemonTestFixture` and asserts the response JSON has the expected properties. Tests use methods that work without a Dataverse connection (return empty results, use default state, or produce expected errors).
@@ -246,7 +255,7 @@ A refused connection (or a start-up refused because no usable binary was found) 
 
 **Consequences:**
 - Positive: High leverage (one test catches all 97 method additions/removals), incremental growth path for shape tests, tests are readable and debuggable
-- Negative: Doesn't auto-detect Extension-side drift (acceptable — Extension changes go through PR review)
+- Negative: The inventory and shape tests don't detect Extension-side drift. The parameter contract tests cover parameter names (#2284)
 
 ### Why checked-in string array over external file?
 
@@ -255,6 +264,8 @@ A refused connection (or a start-up refused because no usable binary was found) 
 **Decision:** Static `string[]` in the test class.
 
 **Rationale:** Co-locates the contract with the tests. External files (JSON, YAML) add indirection and tooling. A diff in the test file is immediately visible in code review. The list is ~100 entries — fits comfortably in a source file.
+
+Parameter names are the exception: they are in a JSON file, because a C# test and a TypeScript test both read them. The file is in the extension's folder, so a change to a daemon parameter also runs the extension's tests.
 
 ---
 
