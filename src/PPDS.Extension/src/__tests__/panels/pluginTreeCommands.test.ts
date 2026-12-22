@@ -302,7 +302,7 @@ describe('plugin tree context-menu commands', () => {
         await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
 
         expect(posted().find((m: any) => m.command === 'actionError').message).toContain(
-            `"S": something else still uses ${used}, for example a data provider. Nothing was deleted. Remove or change that first.`);
+            `"S": something else still uses ${used}, for example a workflow. Nothing was deleted. Remove or change that first.`);
         expect(posted().filter((m: any) => m.command === 'nodeRemoved')).toEqual([]);
     });
 

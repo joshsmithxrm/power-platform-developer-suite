@@ -2839,7 +2839,7 @@ public class PluginRegistrationServiceTests
         _mockPooledClient.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    // A data provider that used the last type stopped the delete, after the other types were gone.
+    // Something that used the last type stopped the delete, after the other types were gone.
     [Theory]
     [InlineData("Package", false)]
     [InlineData("Package", true)]
@@ -2880,6 +2880,8 @@ public class PluginRegistrationServiceTests
         Assert.Equal((ErrorCodes.Plugin.InUse, target, "Selected"), (error.ErrorCode, error.EntityType, error.EntityName));
         Assert.Contains("Nothing was deleted", error.Message);
         Assert.DoesNotContain(type.Id.ToString(), error.Message);
+        // Data providers were looked up before, and there was none.
+        Assert.DoesNotContain("data provider", error.Message);
         Assert.Equal([target switch { "Package" => package.Id, "Assembly" => assembly.Id, _ => type.Id }], attempted);
     }
 

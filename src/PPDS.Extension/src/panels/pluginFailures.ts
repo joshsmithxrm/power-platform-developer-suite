@@ -62,7 +62,7 @@ export function unregisterFailure(nodeType: string, error: unknown, packageName:
             + 'Nothing was deleted. Remove or change that data provider first.';
     }
     if (code === 'Plugin.InUse') {
-        return `something else still uses it${nodeType === 'type' ? '' : ' or one of its plug-in types'}, for example a data provider. `
+        return `something else still uses it${nodeType === 'type' ? '' : ' or one of its plug-in types'}, for example a workflow. `
             + 'Nothing was deleted. Remove or change that first.';
     }
     if (code !== undefined && NOT_FOUND_CODES.has(code)) return 'it no longer exists in this environment. Refresh the tree.';

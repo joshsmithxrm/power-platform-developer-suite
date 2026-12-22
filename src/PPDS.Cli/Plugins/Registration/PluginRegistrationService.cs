@@ -2677,7 +2677,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             if (uses.Count > 0)
                 throw new UnregisterException(
                     $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. A data provider still uses {(entityType == "Type" ? "it" : "one of its plugin types")}: {string.Join(", ", uses)}. " +
-                    "Nothing was deleted. Remove that data provider with 'ppds data-providers unregister', or give it another type with 'ppds data-providers update', then try again. --force does not help.",
+                    "Nothing was deleted. Remove that data provider with 'ppds data-providers unregister', or give it another type, then try again. --force does not help.",
                     entityName, entityType, ErrorCodes.Plugin.InUse)
                 {
                     InTheWay = string.Join(", ", uses)
@@ -2717,7 +2717,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
     /// <summary>
     /// Deletes a package, assembly or type that has no step, by that one record. Dataverse removes its assemblies and
-    /// types with it. When something else uses one of them, for example a data provider, it refuses and keeps them all.
+    /// types with it. When something else uses one of them, for example a workflow, it refuses and keeps them all.
     /// Deleting the types first would lose them before that refusal.
     /// </summary>
     private async Task DeleteWithoutStepsAsync(
@@ -2731,8 +2731,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         catch (FaultException<OrganizationServiceFault> ex) when (ex.Detail?.ErrorCode == ComponentIsReferenced)
         {
             throw new UnregisterException(
-                $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. Something else still uses it, for example a data provider that uses " +
-                $"one of its plugin types. Nothing was deleted. Remove or change that first, then try again.",
+                $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. Something else still uses it, for example a workflow that runs one of its activities. " +
+                "Nothing was deleted. Remove or change that first, then try again. --force does not help.",
                 entityName,
                 entityType,
                 ErrorCodes.Plugin.InUse);

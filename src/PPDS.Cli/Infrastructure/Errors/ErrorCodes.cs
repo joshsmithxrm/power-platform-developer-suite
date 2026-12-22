@@ -472,7 +472,7 @@ public static class ErrorCodes
         /// <summary>A hidden step, usually the one Dataverse makes for a Custom API, is in the way of an unregister. --force does not help.</summary>
         public const string HasHiddenSteps = "Plugin.HasHiddenSteps";
 
-        /// <summary>Something else, for example a data provider, uses the record to unregister or one of its plugin types. Nothing was deleted, and --force does not help.</summary>
+        /// <summary>Something else, for example a data provider or a workflow, uses the record to unregister or one of its plugin types. Nothing was deleted, and --force does not help.</summary>
         public const string InUse = "Plugin.InUse";
 
         /// <summary>Specified user for impersonation was not found.</summary>

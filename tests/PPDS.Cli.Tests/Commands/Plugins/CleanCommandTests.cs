@@ -251,6 +251,28 @@ public class CleanCommandTests : IDisposable
         service.Verify(s => s.DeletePluginTypeAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // The read came after the orphaned steps were deleted, and the output then did not mention them.
+    [Fact]
+    public async Task CleanAssemblyAsync_DeletesNothing_WhenTheDataProvidersCannotBeRead()
+    {
+        var typeId = Guid.NewGuid();
+        var service = new Mock<IPluginRegistrationService>();
+        service.Setup(s => s.GetAssemblyByNameAsync("MyPlugin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginAssemblyInfo { Id = Guid.NewGuid(), Name = "MyPlugin" });
+        service.Setup(s => s.ListTypesForAssemblyAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new() { Id = typeId, TypeName = "MyPlugin.Orphan" }]);
+        service.Setup(s => s.ListStepsForTypeAsync(typeId, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PluginStepInfo { Id = Guid.NewGuid(), Name = "Orphan step", Message = "Update", PrimaryEntity = "account", Stage = "PostOperation", Mode = "Synchronous" }]);
+        service.Setup(s => s.ListDataProvidersByPluginTypeAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PpdsException(ErrorCodes.Operation.Dependency, "The data providers could not be read."));
+
+        await Assert.ThrowsAsync<PpdsException>(() => CleanCommand.CleanAssemblyAsync(service.Object, new PluginAssemblyConfig { Name = "MyPlugin" },
+            dryRun: false, new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None));
+
+        service.Verify(s => s.DeleteStepAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        service.Verify(s => s.DeletePluginTypeAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // GH #2396: it exited 0, and the JSON did not mention the failure.
     [Fact]
     public async Task ExecuteAsync_ReportsATypeItCouldNotDelete()
