@@ -18,12 +18,10 @@ contents, hands over one command at a time, and verifies its result with read-on
 1. Every pull request that belongs in the release is merged, and the checks on `main` are green.
 2. Choose the versions with [VERSIONING.md](../../VERSIONING.md). The CLI, the MCP server, PPDS.Dataverse and PPDS.Migration
    get the same number, also when only one of them changed. If a breaking change since the last release touched any of the
-   four, the number is a new major. The first command checks that in the changelog, and the release workflows run it too: a
-   tag that fails it is not published. It cannot see a breaking change that the changelog does not mark, so look at the
-   pull requests as well:
+   four, the number is a new major. The Changelog Check refuses an entry marked as breaking in another version. It cannot
+   see a breaking change that the changelog does not mark, so look at the pull requests as well:
 
    ```bash
-   python scripts/ci/check_changelog_entry.py --tag v<X.Y.Z>
    gh pr list --state merged --base main --label breaking-change --search "merged:>=<date of the last release>" --limit 1000
    ```
 
@@ -40,6 +38,9 @@ contents, hands over one command at a time, and verifies its result with read-on
   released, replace `Unreleased` in `## [X.Y.Z] - Unreleased` with the date. Check that each entry says what changed for
   the user and that the pull requests it names exist. A release candidate needs no section of its own: its notes are taken
   from the section of its version, so leave that section `Unreleased`.
+- Run `python scripts/ci/check_changelog_entry.py --tag v<X.Y.Z>`. The release workflows run it too, and a tag that fails it
+  is not published. It checks that the section exists, that a stable version has a date, and that a breaking change is only
+  in a new major version.
 - Read the introduction of the section in the root `CHANGELOG.md`. If the section is too long for a GitHub release, the
   notes there are only this introduction, the number of changes and a link.
 - **Open the next version**: after a stable release, add the next `## [X.Y.Z] - Unreleased` section to the same

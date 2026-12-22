@@ -26,7 +26,7 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: python scripts/ci/require_full_verification.py
-    - name: Require a changelog section, with breaking changes only in a new major version
+    - name: Require a dated changelog section, with breaking changes only in a new major version
       if: startsWith(github.ref, 'refs/tags/v')  # PPDS.Plugins has its own changelog
       run: python scripts/ci/check_changelog_entry.py --tag "$GITHUB_REF_NAME"
 

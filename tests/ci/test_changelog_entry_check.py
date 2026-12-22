@@ -277,8 +277,16 @@ class TestBreakingNeedsANewMajor:
         ("Plugins-v3.1.1", "2.0.0", False),
     ])
     def test_release_mode(self, tmp_path, tag, version, passes):
-        (tmp_path / "CHANGELOG.md").write_text(self.changelog(version), encoding="utf-8")
+        text = self.changelog(version).replace(f"[{version}] - Unreleased", f"[{version}] - 2027-01-10")
+        (tmp_path / "CHANGELOG.md").write_text(text, encoding="utf-8")
         assert cce.main(["--tag", tag, "--repo-root", str(tmp_path)]) == (0 if passes else 1)
+
+    def test_a_stable_release_needs_a_date_and_a_candidate_does_not(self):
+        for ending in (" - Unreleased", " - soon", ""):
+            text = self.changelog("2.0.0").replace("[2.0.0] - Unreleased", f"[2.0.0]{ending}")
+            result = cce.check_release(text, "v2.0.0")
+            assert len(result.failures) == 1 and "has no release date" in result.failures[0]
+        assert cce.check_release(self.changelog("2.0.0"), "v2.0.0-rc.1").passed
 
     def test_release_mode_without_a_changelog_exits_2(self, tmp_path):
         assert cce.main(["--tag", "v2.0.0", "--repo-root", str(tmp_path)]) == 2

@@ -222,8 +222,8 @@ PPDS 2.0 does not publish this package any more. It is now a part of the CLI and
 
 | You used it for | Use instead |
 |---|---|
-| Signing in with a client secret, a certificate from the Windows certificate store, a managed identity or OAuth | The `AuthType` of a `DataverseConnection` in [`PPDS.Dataverse`](#ppdsdataverse); see [Sign in from C#](../../guides/authentication.md#sign-in-from-c) |
-| Any other way to sign in, such as a certificate file, a device code or a federated identity | Create the `ServiceClient` yourself and give it to the connection pool in a `ServiceClientSource` |
+| Signing in with a client secret, a certificate from the Windows certificate store or OAuth | The `AuthType` of a `DataverseConnection` in [`PPDS.Dataverse`](#ppdsdataverse); see [Sign in from C#](../../guides/authentication.md#sign-in-from-c) |
+| Any other way to sign in, such as a managed identity, a federated identity, a certificate file or a device code | Create the `ServiceClient` yourself and build the connection pool from it; see the [example](../../guides/authentication.md#sign-in-from-c) |
 | Creating and reading profiles | [`ppds auth`](../cli/auth/create.md); a program cannot use the profiles of the CLI any more |
 
 See the [guide for version 1.1.2](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/Auth-v1.1.2/src/PPDS.Auth/README.md).

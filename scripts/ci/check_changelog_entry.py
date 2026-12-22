@@ -67,7 +67,7 @@ Usage:
     #    "labels": [...], "body": "...", "author": "..."}
     python scripts/ci/check_changelog_entry.py --input-json pr.json
 
-    # Before a release: the shared changelog has a section for this version, and
+    # Before a release: the shared changelog has a dated section for this version, and
     # no breaking change is in the section of a version that is not a new major.
     python scripts/ci/check_changelog_entry.py --tag v2.0.0
 
@@ -120,6 +120,7 @@ PACKAGE_HEADING_RE = re.compile(r"^### (?P<package>\S+)\s*$")
 SHARED_VERSION_RE = re.compile(r"^## \[(?P<version>(?P<core>\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?)\]")
 BREAKING_ENTRY_RE = re.compile(r"^\s*(?:[-*+]\s+)?\*\*Breaking\b", re.IGNORECASE)
 EXCEPTION_RE = re.compile(r"VERSIONING\.md(?:\)|,)? (?:rule )?3\.[45]\b")
+RELEASE_DATE_RE = re.compile(r"\] - \d{4}-\d{2}-\d{2}\s*$")
 TAG_RE = re.compile(r"^v(?P<version>(?P<core>\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?)$")
 BREAKING_HEADING_RE = re.compile(r"^#{2,3}\s+Breaking(\s+changes?)?\s*:?\s*$", re.IGNORECASE)
 BREAKING_LINE_RE = re.compile(r"^\s*[-*]?\s*\**Breaking\**\s*:\**\s*(?P<rest>.*)$", re.IGNORECASE)
@@ -195,18 +196,26 @@ def breaking_version_errors(changelog: str) -> list[str]:
 
 
 def check_release(changelog: str, tag: str) -> Result:
-    """The shared changelog fits the release of ``tag``. A pre-release may use the section of its version."""
+    """The shared changelog fits the release of ``tag``.
+
+    A stable version needs a release date. A pre-release may use the open section of its version.
+    """
     result = Result()
     match = TAG_RE.match(tag)
     if not match:
         result.failures.append(f"{tag} is not the tag of a shared version, such as v2.0.0.")
         return result
-    sections = {found.group("version") for line in changelog.splitlines()
+    sections = {found.group("version"): line for line in changelog.splitlines()
                 if (found := SHARED_VERSION_RE.match(line))}
-    if not sections & {match.group("version"), match.group("core")}:
+    if not sections.keys() & {match.group("version"), match.group("core")}:
         result.failures.append(
             f"{SHARED_CHANGELOG} has no section for {match.group('version')}. Its newest changes are "
             "under another version, or the section is missing."
+        )
+    elif tag == f"v{match.group('core')}" and not RELEASE_DATE_RE.search(sections[tag[1:]]):
+        result.failures.append(
+            f"The section of {tag[1:]} in {SHARED_CHANGELOG} has no release date: \"{sections[tag[1:]].strip()}\". "
+            "End its heading with the date (release runbook, step 2)."
         )
     result.failures.extend(breaking_version_errors(changelog))
     if result.passed:

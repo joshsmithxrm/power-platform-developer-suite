@@ -252,11 +252,40 @@ A client secret is the default. For another way to sign in, set `AuthType`:
 |---|---|
 | `ClientSecret` | `ClientId` and `ClientSecret`, or `ClientSecretKeyVaultUri` for a secret in Azure Key Vault |
 | `Certificate` | `ClientId` and `CertificateThumbprint` of a certificate in the Windows certificate store |
-| `ManagedIdentity` | Nothing for a system-assigned identity, `ClientId` for a user-assigned one |
 | `OAuth` | `ClientId` and `RedirectUri`; the user signs in |
 
-For a certificate file, a device code or a federated identity, create the
-`ServiceClient` yourself and give it to the pool in a `ServiceClientSource`.
+For a managed identity, a federated identity, a certificate file or a device
+code, get the token yourself. Create the `ServiceClient` with it and build the
+pool from a `ServiceClientSource`, in place of `AddDataverseConnectionPool`. This
+example uses a managed identity and the `Azure.Identity` package:
+
+```csharp
+using Azure.Core;
+using Azure.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.PowerPlatform.Dataverse.Client;
+using PPDS.Dataverse.DependencyInjection;
+using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Resilience;
+
+var url = "https://yourorg.crm.dynamics.com";
+var credential = new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned);
+var client = new ServiceClient(new Uri(url), async _ =>
+{
+    var request = new TokenRequestContext([$"{url}/.default"]);
+    return (await credential.GetTokenAsync(request)).Token;
+});
+
+var services = new ServiceCollection();
+services.AddLogging();
+services.RegisterDataverseServices();
+services.AddSingleton<IDataverseConnectionPool>(provider => new DataverseConnectionPool(
+    [new ServiceClientSource(client, "Primary")],
+    provider.GetRequiredService<IThrottleTracker>(),
+    new ConnectionPoolOptions(),
+    provider.GetRequiredService<ILogger<DataverseConnectionPool>>()));
+```
 
 The `PPDS.Auth` package, which had a provider for each of these, is
 [not published any more](../reference/libraries/index.md#ppdsauth).
