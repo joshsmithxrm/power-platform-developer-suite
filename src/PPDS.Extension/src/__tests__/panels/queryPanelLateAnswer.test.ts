@@ -473,8 +473,10 @@ describe('Data Explorer: two quick environment picks whose config answers arrive
         const first = panel.handleMessage({ command: 'requestEnvironmentList' });
         await vi.waitFor(() => expect(daemon.envConfigGet).toHaveBeenCalledWith(B.url));
         await panel.handleMessage({ command: 'requestEnvironmentList' });
+        const afterC = host.panels.at(-1).webview.postMessage.mock.calls.length;
         releaseB({ resolvedColor: 'Red', resolvedType: 'Development' });
         await first;
+        expect(host.panels.at(-1).webview.postMessage.mock.calls).toHaveLength(afterC);
     }
 
     it('the toolbar and the panel state stay on the second pick', async () => {
@@ -485,7 +487,6 @@ describe('Data Explorer: two quick environment picks whose config answers arrive
         expect(panel.environmentColor).toBe('Blue');
         const toolbar = posted().filter(message => message.command === 'updateEnvironment');
         expect(toolbar.at(-1)).toEqual({ command: 'updateEnvironment', name: 'Env C', url: C.url, profileName: 'p', envType: null, envColor: 'Blue' });
-        expect(toolbar.map(message => message.name)).not.toContain('Env B');
         expect(host.panels.at(-1).title).toContain('Env C');
     });
 
@@ -496,7 +497,7 @@ describe('Data Explorer: two quick environment picks whose config answers arrive
         await panel.handleMessage({ command: 'requestEnvironmentList' });
         await panel.handleMessage({ command: 'requestEnvironmentList' });
         expect(posted().filter(message => message.command === 'updateEnvironment').map(message => [message.name, message.envType, message.envColor]))
-            .toEqual([['Env B', 'Development', 'Red'], ['Env C', null, 'Blue']]);
+            .toEqual([['Env B', null, null], ['Env B', 'Development', 'Red'], ['Env C', null, null], ['Env C', null, 'Blue']]);
         expect(panel.environmentType).toBeNull();
     });
 });
@@ -505,6 +506,8 @@ describe('Data Explorer: two quick environment picks whose config answers arrive
 // config answer of an earlier pick of that target stale.
 describe('Data Explorer: the same environment picked twice in quick succession', () => {
     const SAME = { url: ENV, profileName: 'p', displayName: 'Target Env', type: null };
+    /** Each pick is named at once, without the colour and type that the daemon still has to send. */
+    const pickedTwice = [[null, null], [null, null]];
     interface HeldConfig { resolve: (config: unknown) => void; reject: (error: unknown) => void }
 
     /** Picks the panel's own target twice; both config answers are held until the test releases them. */
@@ -528,7 +531,7 @@ describe('Data Explorer: the same environment picked twice in quick succession',
         await second;
         configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
         await first;
-        expect(toolbar(posted())).toEqual([[null, 'Blue']]);
+        expect(toolbar(posted())).toEqual([...pickedTwice, [null, 'Blue']]);
         expect(panel.environmentType).toBeNull();
         expect(panel.environmentColor).toBe('Blue');
     });
@@ -540,7 +543,7 @@ describe('Data Explorer: the same environment picked twice in quick succession',
         await second;
         configs[0].reject(new Error('late failure'));
         await first;
-        expect(toolbar(posted())).toEqual([['Production', 'Blue']]);
+        expect(toolbar(posted())).toEqual([...pickedTwice, ['Production', 'Blue']]);
         expect(panel.environmentType).toBe('Production');
         expect(panel.environmentColor).toBe('Blue');
     });
@@ -551,10 +554,10 @@ describe('Data Explorer: the same environment picked twice in quick succession',
         const { configs, first, second } = await pickTwice(panel, daemon);
         configs[1].reject(new Error('current failure'));
         await second;
-        expect(toolbar(posted())).toEqual([[null, null]]);
+        expect(toolbar(posted())).toEqual([...pickedTwice, [null, null]]);
         configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
         await first;
-        expect(toolbar(posted())).toEqual([[null, null]]);
+        expect(toolbar(posted())).toEqual([...pickedTwice, [null, null]]);
         expect(panel.environmentType).toBeNull();
         expect(panel.environmentColor).toBeNull();
     });

@@ -1,3 +1,4 @@
+using System.Reflection;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -8,6 +9,7 @@ using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Profile;
+using StreamJsonRpc;
 using Xunit;
 using EnvironmentInfo = PPDS.Auth.Profiles.EnvironmentInfo;
 
@@ -159,6 +161,83 @@ public sealed class DaemonShownProfileTests : IDisposable
         _credentials.VerifyNoOtherCalls();
         _pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<AuthProfile>(), It.IsAny<string>(),
             It.IsAny<Action<PPDS.Auth.Credentials.DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>
+    /// Every daemon method that takes a profile. New ones are found by themselves. `dataSources/update` refuses every call,
+    /// and `query/validate` only parses text.
+    /// </summary>
+    public static TheoryData<string, string?> EveryMethodWithAProfile()
+    {
+        var data = new TheoryData<string, string?>();
+        foreach (var method in typeof(RpcMethodHandler).GetMethods()
+                     .Where(m => m.GetParameters().Any(p => p.Name == "profileName" || p.ParameterType.GetProperty("ProfileName") != null))
+                     .Select(m => m.GetCustomAttribute<JsonRpcMethodAttribute>()?.Name)
+                     .Where(name => name is not null and not ("dataSources/update" or "query/validate"))
+                     .Order())
+        {
+            data.Add(method!, "dev");
+            data.Add(method!, null);
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    /// #2036: a panel that is still open on a replaced profile. Each call is valid, so only the profile can end it: another
+    /// refusal has another code.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EveryMethodWithAProfile))]
+    public async Task AProfileReplacedElsewhere_IsRefusedByEveryMethod(string method, string? name)
+    {
+        var shown = await ShowSecondAsync(name);
+        await ElsewhereAsync(profiles => Replace(profiles, name));
+        var target = typeof(RpcMethodHandler).GetMethods().Single(m => m.GetCustomAttribute<JsonRpcMethodAttribute>()?.Name == method);
+        var arguments = target.GetParameters().Select(p => p.Name == "name" && p.HasDefaultValue ? null : Argument(p.ParameterType, p.Name!, shown)).ToArray();
+
+        var refusal = (await FluentActions.Awaiting(() => (Task)target.Invoke(_daemon, arguments)!).Should().ThrowAsync<RpcException>()).Which;
+
+        refusal.StructuredErrorCode.Should().Be(ErrorCodes.Profile.ChangedElsewhere, refusal.Message);
+        _pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<AuthProfile>(), It.IsAny<string>(),
+            It.IsAny<Action<PPDS.Auth.Credentials.DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>A value that passes the checks a method makes before it looks for its profile.</summary>
+    private static object? Argument(Type type, string name, string profile)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        if (name.Equals("profileName", StringComparison.OrdinalIgnoreCase)) return profile;
+        if (name.Equals("environmentUrl", StringComparison.OrdinalIgnoreCase)) return Url;
+        switch (name.ToLowerInvariant())
+        {
+            case "columntype": return "String";
+            case "level": return "Off";
+            case "content": return "AAAA";
+            // Optional, and refused beside another argument or with a value of another form.
+            case "profileidentity" or "format" or "olderthandays" or "filter": return null;
+        }
+
+        if (type == typeof(string)) return "00000000-0000-0000-0000-000000000001";
+        if (type == typeof(CancellationToken)) return CancellationToken.None;
+        if (type == typeof(int)) return 1;
+        if (type == typeof(bool)) return false;
+        if (type.IsArray)
+        {
+            var array = Array.CreateInstance(type.GetElementType()!, 1);
+            array.SetValue(Argument(type.GetElementType()!, name, profile), 0);
+            return array;
+        }
+
+        if (type.IsValueType) return Activator.CreateInstance(type);
+        if (type.IsAbstract || type.IsGenericType || type.GetConstructor(Type.EmptyTypes) is null) return null;
+        var value = Activator.CreateInstance(type)!;
+        foreach (var property in type.GetProperties().Where(p => p.CanWrite))
+        {
+            if (Argument(property.PropertyType, property.Name, profile) is { } filled) property.SetValue(value, filled);
+        }
+
+        return value;
     }
 
     [Theory]
