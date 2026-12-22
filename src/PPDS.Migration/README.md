@@ -58,7 +58,8 @@ var importResult = await importer.ImportAsync("data.zip");
 
 ### Circular Reference Handling
 - Automatic detection of circular references (e.g., Account ↔ Contact)
-- Deferred field processing: import records first with null lookups, then update
+- Each table is written once. A lookup value waits only when the record it names is written later in the same import, and is set once that record is written. Every other value is part of the first write
+- Lookups that Dataverse requires stay in the first write: records are written parents first. If no order can write them, the import is refused before anything is written
 - No manual intervention required
 
 ### Import reports
