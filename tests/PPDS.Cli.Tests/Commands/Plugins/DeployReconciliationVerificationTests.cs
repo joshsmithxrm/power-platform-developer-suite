@@ -228,7 +228,7 @@ public sealed class DeployReconciliationVerificationTests
         fixture.AdditionalStoredSteps.Add(new PluginStepInfo
         {
             Id = Guid.NewGuid(), Name = "CustomApi 'contoso_Api' implementation", Message = "contoso_Api",
-            PrimaryEntity = "none", Stage = stage, Mode = "Synchronous", IsEnabled = true
+            PrimaryEntity = "none", Stage = stage, Mode = "Synchronous", IsEnabled = true, IsHidden = true
         });
 
         Assert.Equal(expectedExit, await fixture.RunAsync());

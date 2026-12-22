@@ -128,6 +128,13 @@ internal sealed class PluginDiffService(IPluginRegistrationService registration)
             foreach (var step in steps)
             {
                 ct.ThrowIfCancellationRequested();
+                // Dataverse adds a hidden main-operation step to a type that handles a Custom API. It is no
+                // registration from the file: neither orphaned nor a gap in the comparison.
+                if (step.IsHidden && step.Stage == "MainOperation")
+                {
+                    drift.Coverage.Excluded.Add(new($"step:{step.Id}", "main-operation step created by Dataverse"));
+                    continue;
+                }
                 drift.Coverage.TotalSteps++;
                 foreach (var field in step.UnavailableProperties.Where(f => IdentityFields.Contains(f) || f == "name"))
                     drift.Coverage.Unsupported.Add(new($"step:{step.Id}", $"{field} unavailable"));
@@ -179,13 +186,6 @@ internal sealed class PluginDiffService(IPluginRegistrationService registration)
                     if (messageId is not null && await registration.GetSdkMessageFilterIdAsync(messageId.Value, step.Entity, step.SecondaryEntity, ct) is null)
                         drift.Warnings.Add($"Missing step cannot be created by deploy: {PluginRegistrationService.DescribeMissingMessageFilter(step.Message, step.Entity, step.SecondaryEntity)}");
                 }
-                continue;
-            }
-            // Dataverse adds a main-operation step to a type that handles a Custom API. It is no registration
-            // from the file, so it is not orphaned.
-            if (match.IsOrphaned && match.Env!.Stage == "MainOperation")
-            {
-                drift.Coverage.Excluded.Add(new($"step:{match.Env.Id}", "main-operation step created by Dataverse"));
                 continue;
             }
             if (match.IsOrphaned)
