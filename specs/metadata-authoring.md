@@ -144,6 +144,7 @@ Task DeleteColumnAsync(DeleteColumnRequest request, IProgressReporter? reporter 
   - Integer: `MinValue`, `MaxValue`, `Format` (None, Duration, Language, Timezone)
   - Decimal/Double: `MinValue`, `MaxValue`, `Precision`
   - Money: `MinValue`, `MaxValue`, `Precision`, `ImeMode`
+  - A bound outside the range the SDK gives for the type, a fractional Integer bound, a Decimal bound of more than 15 digits (Dataverse rounds it), a minimum above the maximum or a bound on any other type is refused with `INVALID_CONSTRAINT` and nothing is written: on create before any read, on update once the column's type is read (#1948)
   - DateTime: `DateTimeBehavior` (UserLocal, DateOnly, TimeZoneIndependent), `Format` (DateAndTime, DateOnly)
   - Choice: `OptionSetName` (existing global) or `Options[]` (new local), `DefaultValue`
   - Choices: same as Choice (multi-select)
@@ -173,7 +174,7 @@ Task DeleteRelationshipAsync(DeleteRelationshipRequest request, IProgressReporte
 - Lookup column definition: `LookupSchemaName`, `LookupDisplayName`
 - `CascadeConfiguration` — individual control over each action:
   - `Assign`, `Delete`, `Merge`, `Reparent`, `Share`, `Unshare`
-  - Each accepts: `Cascade`, `Active`, `NoCascade`, `UserOwned`, `RemoveLink`, `Restrict`
+  - Each accepts the values documented for that action (`CascadeActionRules`). One not given gets its default: `RemoveLink` for `Delete`, `Cascade` for `Merge` when rows of the parent table can be merged (`account`, `contact`, `lead`, `incident`), and `NoCascade` otherwise. Any other value is refused before anything is read. After the create, the settings are read back as if published, and the result lists all six as stored (`CascadeSettings`). A setting that was given and not stored, or settings that cannot be read, are `WRITE_NOT_CONFIRMED` (#1942)
 - `IsHierarchical` (bool)
 - `MenuBehavior` — associated menu configuration
 - `DryRun` (bool)

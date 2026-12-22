@@ -854,6 +854,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 SdkMessageProcessingStep.Fields.SupportedDeployment,
                 SdkMessageProcessingStep.Fields.ImpersonatingUserId,
                 SdkMessageProcessingStep.Fields.AsyncAutoDelete,
+                SdkMessageProcessingStep.Fields.CanBeBypassed,
+                SdkMessageProcessingStep.Fields.CanUseReadOnlyConnection,
+                SdkMessageProcessingStep.Fields.SdkMessageProcessingStepSecureConfigId,
                 SdkMessageProcessingStep.Fields.EventHandler,
                 SdkMessageProcessingStep.Fields.IsHidden,
                 SdkMessageProcessingStep.Fields.IsManaged,
@@ -925,6 +928,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             ImpersonatingUserId = impersonatingUserRef?.Id,
             ImpersonatingUserName = impersonatingUserName,
             AsyncAutoDelete = entity.GetAttributeValue<bool?>(SdkMessageProcessingStep.Fields.AsyncAutoDelete) ?? false,
+            CanBeBypassed = entity.GetAttributeValue<bool?>(SdkMessageProcessingStep.Fields.CanBeBypassed),
+            CanUseReadOnlyConnection = entity.GetAttributeValue<bool?>(SdkMessageProcessingStep.Fields.CanUseReadOnlyConnection),
+            HasSecureConfiguration = entity.GetAttributeValue<EntityReference>(SdkMessageProcessingStep.Fields.SdkMessageProcessingStepSecureConfigId) is not null,
             PluginTypeId = entity.GetAttributeValue<EntityReference>(SdkMessageProcessingStep.Fields.EventHandler)?.Id,
             PluginTypeName = entity.GetAttributeValue<AliasedValue>($"plugintype.{PluginType.Fields.TypeName}")?.Value?.ToString(),
             IsHidden = entity.GetAttributeValue<BooleanManagedProperty>(SdkMessageProcessingStep.Fields.IsHidden)?.Value ?? false,
@@ -961,6 +967,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 SdkMessageProcessingStepImage.Fields.ImageType,
                 SdkMessageProcessingStepImage.Fields.Attributes1,
                 SdkMessageProcessingStepImage.Fields.MessagePropertyName,
+                SdkMessageProcessingStepImage.Fields.Description,
                 SdkMessageProcessingStepImage.Fields.SdkMessageProcessingStepId,
                 SdkMessageProcessingStepImage.Fields.IsManaged,
                 SdkMessageProcessingStepImage.Fields.IsCustomizable,
@@ -1002,6 +1009,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             ImageType = MapImageTypeFromValue(entity.GetAttributeValue<OptionSetValue>(SdkMessageProcessingStepImage.Fields.ImageType)?.Value ?? 0),
             Attributes = entity.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Attributes1),
             MessagePropertyName = entity.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.MessagePropertyName),
+            Description = entity.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Description),
             StepId = entity.GetAttributeValue<EntityReference>(SdkMessageProcessingStepImage.Fields.SdkMessageProcessingStepId)?.Id,
             StepName = entity.GetAttributeValue<AliasedValue>($"step.{SdkMessageProcessingStep.Fields.Name}")?.Value?.ToString(),
             UnavailableProperties = new[]
@@ -3224,6 +3232,8 @@ public sealed class PluginStepInfo
     public bool IsHidden { get; set; }
     public bool? CanBeBypassed { get; set; }
     public bool? CanUseReadOnlyConnection { get; set; }
+    /// <summary>Whether a secure configuration is stored. Set only by GetStepByNameOrIdAsync; the value itself is never read.</summary>
+    public bool HasSecureConfiguration { get; set; }
     public string? InvocationSource { get; set; }
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;

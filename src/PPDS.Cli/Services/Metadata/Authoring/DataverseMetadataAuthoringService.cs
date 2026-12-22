@@ -381,6 +381,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         // Text that names no required level or format is refused before anything is read (#1919).
         ValidateCreateColumnText(request);
+        ValidateGivenBounds(request.MinValue, request.MaxValue);
+        ValidateBoundsForType(request.MinValue, request.MaxValue, request.ColumnType, request.ColumnType.ToString());
 
         reporter?.ReportPhase("Resolving publisher prefix");
         var prefix = await ResolvePublisherPrefixAsync(request.SolutionUniqueName, ct).ConfigureAwait(false);
@@ -473,6 +475,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         // Text that names no required level or format is refused before anything is read, dry run included (#1919).
         AttributeRequiredLevel? requestedLevel = request.RequiredLevel == null ? null : ParseNamedRequiredLevel(request.RequiredLevel);
         ValidateGivenFormat(request.Format);
+        ValidateGivenBounds(request.MinValue, request.MaxValue);
 
         // A dry-run is input-only (MetadataDryRunScope.Inputs): it reads nothing and computes no notices.
         var columnLabelsRequested = request.DisplayName != null || request.Description != null;
@@ -513,6 +516,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             && existingAttr.IsPrimaryId == true;
         if (primaryIdLabels)
             await ValidatePrimaryIdLabelUpdateAsync(request, existingAttr, ct).ConfigureAwait(false);
+        ValidateBoundsForType(request.MinValue, request.MaxValue, NumericColumnType(existingAttr), existingAttr.AttributeType?.ToString() ?? "unknown");
 
         reporter?.ReportPhase("Updating column", request.ColumnLogicalName);
 
@@ -625,6 +629,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         ArgumentNullException.ThrowIfNull(request);
         _guard.EnsureCanMutate("metadata.relationship.createOneToMany");
 
+        // #1942: checked before anything is read, dry run included.
+        var given = GivenCascadeSettings(request.CascadeConfiguration);
+        var cascade = CascadeActionRules.Actions.ToDictionary(name => name,
+            name => given.TryGetValue(name, out var value) ? value : CascadeActionRules.DefaultFor(name, request.ReferencedEntity), StringComparer.Ordinal);
+
         reporter?.ReportPhase("Resolving publisher prefix");
         var prefix = await ResolvePublisherPrefixAsync(request.SolutionUniqueName, ct).ConfigureAwait(false);
 
@@ -638,6 +647,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             {
                 SchemaName = request.SchemaName,
                 WasDryRun = true,
+                CascadeSettings = CascadeSettingValues(cascade, given),
                 ValidationMessages = []
             };
         }
@@ -649,8 +659,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SchemaName = request.SchemaName,
             ReferencedEntity = request.ReferencedEntity,
             ReferencingEntity = request.ReferencingEntity,
-            CascadeConfiguration = MapCascadeConfiguration(request.CascadeConfiguration)
+            CascadeConfiguration = new CascadeConfiguration()
         };
+        foreach (var (name, _, write) in CascadeSettingAccessors)
+            write(relationship.CascadeConfiguration, ToSdkCascadeType(cascade[name]));
 
         if (request.IsHierarchical.HasValue)
             relationship.IsHierarchical = request.IsHierarchical.Value;
@@ -683,6 +695,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             confirmation => ReadColumnForConfirmationAsync(request.ReferencingEntity, lookupColumn, confirmation), ct,
             new LabelExpectation<AttributeMetadata>("lookup display name", request.LookupDisplayName, a => a.DisplayName)).ConfigureAwait(false);
 
+        var stored = await ConfirmCascadeAsync(request.SchemaName, given, ct).ConfigureAwait(false);
+
         reporter?.ReportInfo($"1:N relationship '{request.SchemaName}' created.");
         _logger?.LogInformation("Created 1:N relationship {SchemaName} with MetadataId {MetadataId}",
             request.SchemaName, response.RelationshipId);
@@ -692,6 +706,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SchemaName = request.SchemaName,
             MetadataId = response.RelationshipId,
             WasDryRun = false,
+            CascadeSettings = CascadeSettingValues(stored, given),
             ValidationMessages = []
         };
     }
@@ -1007,6 +1022,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         return given;
     }
+
+    private static List<CascadeSettingValue> CascadeSettingValues(
+        IReadOnlyDictionary<string, CascadeBehavior> settings, IReadOnlyDictionary<string, CascadeBehavior> given)
+        => CascadeActionRules.Actions.Select(name => new CascadeSettingValue(name, settings[name].ToString(), given.ContainsKey(name))).ToList();
 
     /// <summary>
     /// Maps a cascade value to the SDK's. A value that is not a defined member is refused, never written as a
@@ -3030,36 +3049,6 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                 break;
         }
     }
-
-    private static CascadeConfiguration MapCascadeConfiguration(CascadeConfigurationDto? dto)
-    {
-        if (dto == null)
-        {
-            return new CascadeConfiguration
-            {
-                Assign = SdkCascadeType.NoCascade,
-                Delete = SdkCascadeType.RemoveLink,
-                Merge = SdkCascadeType.NoCascade,
-                Reparent = SdkCascadeType.NoCascade,
-                Share = SdkCascadeType.NoCascade,
-                Unshare = SdkCascadeType.NoCascade
-            };
-        }
-
-        return new CascadeConfiguration
-        {
-            Assign = MapCascadeType(dto.Assign),
-            Delete = MapCascadeType(dto.Delete),
-            Merge = MapCascadeType(dto.Merge),
-            Reparent = MapCascadeType(dto.Reparent),
-            Share = MapCascadeType(dto.Share),
-            Unshare = MapCascadeType(dto.Unshare)
-        };
-    }
-
-    // Create: a setting not given is NoCascade (a separate issue); an undefined value is refused.
-    private static SdkCascadeType MapCascadeType(CascadeBehavior? behavior)
-        => behavior is { } value ? ToSdkCascadeType(value) : SdkCascadeType.NoCascade;
 
     // #1919: the text given for a required level or a format must name one of these (any letter case, surrounding
     // white space ignored). Unknown text is refused, never read as a default: a typo must not make a required column

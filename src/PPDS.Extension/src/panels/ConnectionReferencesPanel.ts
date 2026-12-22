@@ -40,13 +40,13 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
         return ConnectionReferencesPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string): ConnectionReferencesPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): ConnectionReferencesPanel {
         if (ConnectionReferencesPanel.instances.length >= ConnectionReferencesPanel.MAX_PANELS) {
             const oldest = ConnectionReferencesPanel.instances[0];
             oldest.panel?.reveal();
             return oldest;
         }
-        const panel = new ConnectionReferencesPanel(extensionUri, daemon, envUrl, envDisplayName);
+        const panel = new ConnectionReferencesPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;
     }
 
@@ -55,6 +55,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
         private readonly daemon: DaemonClient,
         initialEnvUrl?: string,
         initialEnvDisplayName?: string,
+        initialProfileName?: string,
     ) {
         super();
 
@@ -62,6 +63,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
             this.environmentUrl = initialEnvUrl;
             this.environmentDisplayName = initialEnvDisplayName ?? initialEnvUrl;
         }
+        this.presetProfile(initialProfileName);
 
         this.panelId = ConnectionReferencesPanel.nextId++;
         ConnectionReferencesPanel.instances.push(this);
@@ -401,7 +403,8 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to load connections: ${msg}` });
+            // Shown inside the open picker, which would otherwise stay on its loading state (#1827).
+            this.postMessage({ command: 'connectionsLoadFailed', logicalName, message: `Failed to load connections: ${msg}` });
         }
     }
 

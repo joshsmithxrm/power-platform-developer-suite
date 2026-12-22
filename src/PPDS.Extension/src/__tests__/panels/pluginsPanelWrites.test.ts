@@ -1,0 +1,225 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as vscode from 'vscode';
+
+import type { DaemonClient } from '../../daemonClient.js';
+import { PluginsPanel } from '../../panels/PluginsPanel.js';
+import type { PluginDetailTarget, PluginWrite } from '../../panels/webview/shared/plugin-messages.js';
+
+// What the Plugins panel does with each write its forms post: it asks, naming the environment, sends
+// exactly the daemon's parameters to the environment and profile the form was opened for, and answers
+// the form once. The daemon client here is a fake, so nothing leaves the process.
+
+const host = vi.hoisted(() => ({ panels: [] as any[] }));
+vi.mock('vscode', () => ({
+    ViewColumn: { One: 1 },
+    ProgressLocation: { Notification: 15 },
+    Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
+    window: {
+        showWarningMessage: vi.fn(), showInformationMessage: vi.fn(),
+        withProgress: (_options: unknown, task: () => unknown) => task(),
+        createWebviewPanel: vi.fn(() => {
+            const panel = {
+                reveal: vi.fn(), dispose: vi.fn(), title: '', onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
+                webview: {
+                    asWebviewUri: (uri: string) => uri, cspSource: 'test:', postMessage: vi.fn(),
+                    onDidReceiveMessage: vi.fn(() => ({ dispose: vi.fn() })),
+                },
+            };
+            host.panels.push(panel);
+            return panel;
+        }),
+    },
+}));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
+
+const TARGET: PluginDetailTarget = { environmentUrl: 'https://a.crm.dynamics.com', profileName: 'dev' };
+const TO = [TARGET.environmentUrl, TARGET.profileName] as const;
+const ID = '11111111-1111-1111-1111-111111111111';
+const NEW_ID = '99999999-9999-9999-9999-999999999999';
+
+const opened: PluginsPanel[] = [];
+afterEach(() => {
+    for (const panel of opened.splice(0)) panel.dispose();
+    host.panels.length = 0;
+    vi.clearAllMocks();
+});
+
+const WRITES = [
+    'pluginsRegisterStep', 'pluginsUpdateStep', 'pluginsRegisterImage', 'pluginsUpdateImage', 'pluginsRegisterAssembly',
+    'pluginsRegisterPackage', 'serviceEndpointsRegister', 'serviceEndpointsUpdate',
+] as const;
+
+function open(answer: 'confirm' | 'dismiss' = 'confirm') {
+    const daemon = {
+        onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
+        pluginsList: vi.fn().mockResolvedValue({ assemblies: [], packages: [], serviceEndpoints: [], customApis: [], dataSources: [] }),
+        dataProvidersList: vi.fn().mockResolvedValue({ providers: [] }),
+        pluginsGet: vi.fn(async (type: string): Promise<object> => ({ [type]: { id: ID, name: `Contoso ${type}` } })),
+        ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
+    };
+    const panel: any = PluginsPanel.show({} as vscode.Uri, daemon as unknown as DaemonClient, TARGET.environmentUrl, 'Dev');
+    panel.profileName = TARGET.profileName;
+    opened.push(panel);
+    const ask = vi.mocked(vscode.window.showWarningMessage);
+    ask.mockImplementation((async (_question: string, _options: unknown, label: string) => answer === 'confirm' ? label : undefined) as never);
+    return {
+        daemon, panel, ask,
+        save: (write: PluginWrite, target = TARGET): Promise<void> => panel.handleMessage({ ...write, requestId: 7, target }),
+        posted: (): any[] => host.panels.at(-1).webview.postMessage.mock.calls.map((call: any[]) => call[0]),
+        sent: () => WRITES.flatMap(name => daemon[name].mock.calls.map(args => [name, ...args])),
+    };
+}
+
+const STEP = {
+    message: 'Update', entity: 'account', stage: 'PostOperation', mode: 'Asynchronous', executionOrder: 3, deployment: 'ServerOnly', name: 'S',
+} as const;
+
+/** Each write, the question it asks, the daemon call it makes, and the tree node selected afterwards. */
+const CASES: [string, PluginWrite, string, unknown[], string][] = [
+    ['registers a step on a plug-in type',
+        { command: 'registerStep', handler: { type: 'pluginType', id: ID }, step: STEP }, 'Register a new step for Update of account?',
+        ['pluginsRegisterStep', { ...STEP, eventHandlerId: ID, eventHandlerType: 'pluginType' }, ...TO], NEW_ID],
+    ['registers a step without a table on a service endpoint',
+        { command: 'registerStep', handler: { type: 'serviceEndpoint', id: ID }, step: { ...STEP, entity: 'none' } }, 'Register a new step for Update?',
+        ['pluginsRegisterStep', { ...STEP, entity: 'none', eventHandlerId: ID, eventHandlerType: 'serviceEndpoint' }, ...TO], NEW_ID],
+    ['updates a step: the daemon calls the execution order rank',
+        { command: 'updateStep', id: ID, currentName: 'S', changes: { executionOrder: 5, resetFields: ['description'] } }, 'Update step "S"?',
+        ['pluginsUpdateStep', ID, { rank: 5, resetFields: ['description'] }, ...TO], ID],
+    ['registers an image',
+        { command: 'registerImage', stepId: ID, image: { name: 'pre', imageType: 'PreImage', entityAlias: 'pre', attributes: 'name' } },
+        'Register a new image "pre"?',
+        ['pluginsRegisterImage', { name: 'pre', imageType: 'PreImage', entityAlias: 'pre', attributes: 'name', stepId: ID }, ...TO], NEW_ID],
+    ['updates an image: the daemon calls its columns imageAttributes',
+        { command: 'updateImage', id: ID, currentName: 'pre', changes: { attributes: 'name,telephone1' } }, 'Update image "pre"?',
+        ['pluginsUpdateImage', ID, { imageAttributes: 'name,telephone1' }, ...TO], ID],
+    ['uploads an assembly to the selected record',
+        { command: 'updateAssemblyContent', id: ID, fileName: 'C.dll', content: 'TVqQ' }, 'Upload "C.dll" as the new content of assembly "Contoso assembly"?',
+        ['pluginsRegisterAssembly', { id: ID }, 'TVqQ', undefined, ...TO], NEW_ID],
+    ['uploads a package to the selected record',
+        { command: 'updatePackageContent', id: ID, fileName: 'C.nupkg', content: 'UEsD' }, 'Upload "C.nupkg" as the new content of package "Contoso package"?',
+        ['pluginsRegisterPackage', { id: ID }, 'UEsD', undefined, ...TO], NEW_ID],
+    ['registers a webhook',
+        { command: 'registerServiceEndpoint', endpoint: { kind: 'webhook', name: 'hook', url: 'https://x.test', secret: { authType: 'WebhookKey', key: 'k' } } },
+        'Register a new webhook "hook"?',
+        ['serviceEndpointsRegister', { contractType: 'Webhook', name: 'hook', url: 'https://x.test', authType: 'WebhookKey', authValue: 'k' }, ...TO],
+        `serviceendpoint:${NEW_ID}`],
+    ['updates a queue',
+        { command: 'updateServiceEndpoint', id: ID, currentName: 'orders', changes: { kind: 'queue', name: 'orders2', description: '' } },
+        'Update service endpoint "orders"?',
+        ['serviceEndpointsUpdate', ID, { name: 'orders2', description: '' }, ...TO], `serviceendpoint:${ID}`],
+];
+
+describe('the Plugins panel\'s writes', () => {
+    it.each(CASES)('%s', async (_what, write, question, call, selectNodeId) => {
+        const { save, sent, ask, posted } = open();
+
+        await save(write);
+
+        expect(ask.mock.calls.map(args => args[0])).toEqual([`${question}\n\nEnvironment: Dev (${TO[0]}), profile "dev"`]);
+        expect(sent()).toEqual([call]);
+        // The form is answered before the tree is read again, and the item is selected in that tree.
+        const messages = posted();
+        expect(messages.map(m => m.command)).toEqual(['formResult', 'loading', 'treeLoaded']);
+        expect(messages[0]).toEqual({ command: 'formResult', requestId: 7, ok: true, settledSeq: 1 });
+        expect(messages[2]).toMatchObject({ target: TARGET, selectNodeId });
+        expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
+    });
+
+    it.each(CASES)('sends nothing unless confirmed, and lets the form go on: %s', async (_what, write) => {
+        const { save, sent, posted } = open('dismiss');
+        await save(write);
+        expect(sent()).toEqual([]);
+        expect(posted()).toEqual([{ command: 'formResult', requestId: 7, ok: false, message: undefined }]);
+    });
+
+    it.each(CASES)('asks and sends nothing when the panel left the form\'s environment or profile: %s', async (_what, write) => {
+        const { save, sent, ask, daemon, posted } = open();
+        await save(write, { ...TARGET, environmentUrl: 'https://b.crm.dynamics.com' });
+        await save(write, { ...TARGET, profileName: 'other' });
+        await save(write, { environmentUrl: TARGET.environmentUrl });
+        expect(sent()).toEqual([]);
+        expect(ask).not.toHaveBeenCalled();
+        expect(daemon.pluginsGet).not.toHaveBeenCalled();
+        expect(posted()).toEqual(Array(3).fill({
+            command: 'formResult', requestId: 7, ok: false,
+            message: 'The panel has moved to another environment or profile. Nothing was changed. Close this form and open it again.',
+        }));
+    });
+
+    it.each(CASES)('goes to the environment the question named when the panel moves while it is open: %s', async (_what, write, question, call) => {
+        const { save, sent, ask, panel, posted } = open();
+        ask.mockImplementation((async (_q: string, _o: unknown, label: string) => {
+            panel.environmentUrl = 'https://b.crm.dynamics.com';
+            panel.profileName = 'other';
+            return label;
+        }) as never);
+        await save(write);
+        expect(sent()).toEqual([call]);
+        // The outcome is reported, and the other environment's tree is left alone.
+        expect(posted()).toEqual([{ command: 'formResult', requestId: 7, ok: true, settledSeq: 1 }]);
+        expect(vscode.window.showInformationMessage).toHaveBeenCalledExactlyOnceWith(
+            `Done: ${question.slice(0, -1)}. Environment: Dev (${TO[0]}), profile "dev"`);
+    });
+
+    it('keeps the page, with its form and the outcome of a write, while another editor tab is in front', () => {
+        open();
+        const options = vi.mocked(vscode.window.createWebviewPanel).mock.calls.at(-1)?.[3];
+        expect(options?.retainContextWhenHidden).toBe(true);
+    });
+
+    it('sends no upload when the panel moves while its record is read', async () => {
+        const { save, sent, ask, panel, daemon, posted } = open();
+        daemon.pluginsGet.mockImplementation(async () => {
+            panel.environmentUrl = 'https://b.crm.dynamics.com';
+            return { assembly: { id: ID, name: 'C' } };
+        });
+        await save({ command: 'updateAssemblyContent', id: ID, fileName: 'C.dll', content: 'TVqQ' });
+        expect(ask).not.toHaveBeenCalled();
+        expect(sent()).toEqual([]);
+        expect(posted()[0]).toMatchObject({ ok: false, message: expect.stringContaining('The panel has moved') });
+    });
+
+    it.each([
+        [{ assembly: { name: 'C', packageId: NEW_ID } },
+            'Assembly "C" belongs to a plug-in package. Select the package and use Update Package Binary instead.'],
+        [{ step: { name: 'S' } }, 'Select the assembly in the tree first.'],
+    ])('refuses an assembly upload to %j before asking', async (record, message) => {
+        const { save, sent, ask, daemon, posted } = open();
+        daemon.pluginsGet.mockResolvedValue(record);
+        await save({ command: 'updateAssemblyContent', id: ID, fileName: 'C.dll', content: 'TVqQ' });
+        expect(ask).not.toHaveBeenCalled();
+        expect(sent()).toEqual([]);
+        expect(posted()).toEqual([{ command: 'formResult', requestId: 7, ok: false, message }]);
+    });
+
+    it.each([
+        ['the service\'s reason, without its ids', { data: { code: 'Plugin.NotFound' } }, `Plugin step (${ID}) was not found.`, 'Plugin step was not found.'],
+        ['an internal error in the panel\'s words', { data: { code: 'Operation.Internal' } }, 'Internal error in PluginsUpdateStepAsync.',
+            'The daemon reported an internal error (Operation.Internal). Its log has the details.'],
+    ])('answers a refused write with %s, and says earlier reads are out of date', async (_what, extra, reason, message) => {
+        const { save, daemon, posted } = open();
+        daemon.pluginsUpdateStep.mockRejectedValue(Object.assign(new Error(reason), extra));
+        await save({ command: 'updateStep', id: ID, currentName: 'S', changes: { name: 'T' } });
+        expect(posted()).toEqual([{ command: 'formResult', requestId: 7, ok: false, message, settledSeq: 1 }]);
+    });
+});
+
+describe('records the Plugins panel reads', () => {
+    it.each([
+        ['step', { kind: 'step', detail: { id: ID, name: 'Contoso step' } }],
+        ['image', { kind: 'image', detail: { id: ID, name: 'Contoso image' } }],
+        ['assembly', { kind: 'other', detail: { id: ID, name: 'Contoso assembly' } }],
+    ])('sends a selected %s with where and when it was read', async (nodeType, record) => {
+        const { panel, posted } = open();
+        await panel.handleMessage({ command: 'selectNode', nodeId: `x:${ID}`, nodeType });
+        expect(posted()).toEqual([{ command: 'detailLoaded', nodeId: `x:${ID}`, seq: 1, target: TARGET, record }]);
+    });
+
+    it('names the node a failed read was for', async () => {
+        const { panel, daemon, posted } = open();
+        daemon.pluginsGet.mockRejectedValue(new Error('gone'));
+        await panel.handleMessage({ command: 'selectNode', nodeId: ID, nodeType: 'step' });
+        expect(posted()).toEqual([{ command: 'detailError', nodeId: ID, message: 'Failed to load detail: gone' }]);
+    });
+});
