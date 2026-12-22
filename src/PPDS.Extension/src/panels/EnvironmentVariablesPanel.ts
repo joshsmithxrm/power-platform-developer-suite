@@ -57,9 +57,6 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
             this.environmentDisplayName = initialEnvDisplayName ?? initialEnvUrl;
         }
 
-        // Restore persisted filter state
-        this.solutionFilter = this.context.globalState.get<string | null>('ppds.environmentVariables.solutionFilter', null);
-
         this.panelId = EnvironmentVariablesPanel.nextId++;
         EnvironmentVariablesPanel.instances.push(this);
 

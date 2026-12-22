@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **The Solutions panel loads again.** In 1.6.0 to 1.6.2 it stopped with "Unable to find method 'solutions/list/4'" (#2284).
 - **Sync Deployment Settings no longer empties the settings file.** The Connection References and Environment Variables panels now find the chosen solution. A sync is refused, and the file is left as it was, when none of its entries are in that solution, and an entry you typed for a secret variable is kept (#2295).
+- **A sync keeps a value typed under a name in another letter case**, and is refused when the file lists a name twice (#2295).
+- A new Environment Variables panel starts without a solution, as its picker shows, and Sync Deployment Settings asks for one. It used the last chosen solution without showing it (#2295).
 - The Connection References and Environment Variables lists show what the chosen solution holds. They were empty before (#2295).
 
 ### Changed
