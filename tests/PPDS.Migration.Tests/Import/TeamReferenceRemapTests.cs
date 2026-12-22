@@ -404,10 +404,8 @@ public class TeamReferenceRemapTests
 
         var warning = result.Warnings.Should().ContainSingle(w => w.Code == TeamNotImportedCode).Subject;
         warning.Entity.Should().Be("account");
-        warning.Message.Should().StartWith("2 record(s) reference a team that this import does not write",
-            "the record referencing the failed team and the one referencing a team not in the data are counted");
-        warning.Message.Should().Contain("\"Support\" (new_reviewteamid; 1 record(s))",
-            "the team's write failed, so the import did not write it");
+        result.Errors.Should().Contain(e => e.RecordId == referencesWrittenAndFailed.Id && e.Message.Contains("new_reviewteamid"));
+        warning.Message.Should().StartWith("1 record(s) reference a team that this import does not write");
         warning.Message.Should().Contain("\"Marketing\" (ownerid; 1 record(s))",
             "a team not in the data is counted as before");
         warning.Message.Should().NotContain("\"Sales\"", "a team written in this run is not counted");
@@ -427,7 +425,7 @@ public class TeamReferenceRemapTests
             ["new_reviewteamid"] = new EntityReference("team", SupportTeamId) { Name = "Support" }
         };
 
-        var plan = Plan(new[] { "team" }, new[] { "account" });
+        var plan = Plan(new[] { "account" }, new[] { "team" });
         plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>>
         {
             ["account"] = new[] { "new_reviewteamid" }
@@ -477,6 +475,12 @@ public class TeamReferenceRemapTests
             }),
             Plan(tiers.Split('|').Select(t => t.Split(',')).ToArray()));
 
+        if (teamRejected && tiers == "team,account")
+        {
+            _sent.Select(s => s.Entity).Should().Equal("team");
+            result.Errors.Should().Contain(e => e.RecordId == account.Id && e.Message.Contains("ownerid"));
+            return;
+        }
         _sent.Select(s => s.Entity).Should().Equal(tiers.Split(',', '|'));
         ShouldBeTeam(SentRecord(account.Id), "ownerid", SalesTeamId);
         ShouldReportTeams(result, teamRejected
@@ -561,18 +565,21 @@ public class TeamReferenceRemapTests
     }
 
     [Fact]
-    public async Task TeamEntitySkipped_IsReported()
+    public async Task SkippedTeam_PreservesSourceOwner()
     {
+        var account = SalesOwnedAccount();
         var result = await ImportWithProgressAsync(
             Data(new Dictionary<string, List<Entity>>
             {
                 ["team"] = new() { SalesTeam() },
-                ["account"] = new() { SalesOwnedAccount() }
+                ["account"] = new() { account }
             }, skippedEntity: "team"),
             Plan(new[] { "team" }, new[] { "account" }));
 
         _sent.Should().NotContain(s => s.Entity == "team");
-        ShouldReportTeams(result, "\"Sales\" (ownerid; 1 record(s))");
+        ShouldBeTeam(SentRecord(account.Id), "ownerid", SalesTeamId);
+        result.Success.Should().BeTrue();
+        result.Errors.Should().BeEmpty();
     }
 
     [Fact]
@@ -593,7 +600,7 @@ public class TeamReferenceRemapTests
                 ["team"] = new() { rejectedTeam },
                 ["account"] = new() { account }
             }),
-            Plan(new[] { "team" }, new[] { "account" }));
+            Plan(new[] { "account" }, new[] { "team" }));
 
         ShouldReportTeams(result, "2 teams with no name in the data (1 record(s))");
     }

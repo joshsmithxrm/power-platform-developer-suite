@@ -56,20 +56,12 @@ public class TieredImporterTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CancellationAfterTier_ReportsSettledWorkAfterRestoration(bool brokenObserver)
+    public async Task CancellationAfterTier_ReportsSettledWorkWithoutChangingSharedRegistrations(bool brokenObserver)
     {
         SetupSchemaValidatorNoMismatches();
         SetupBulkUpsertSuccess("account", 1);
         var data = CreateMultiEntityMigrationData(new[] { "account", "contact" }.ToDictionary(
             name => name, name => new List<Entity> { new(name, Guid.NewGuid()) }));
-        var schema = data.Schema.Entities.First(e => e.LogicalName == "account");
-        schema.DisablePlugins = true;
-        schema.ObjectTypeCode = 1;
-        var steps = new[] { Guid.NewGuid() };
-        _pluginStepManager.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(steps);
-        _pluginStepManager.Setup(p => p.EnablePluginStepsAsync(steps, CancellationToken.None))
-            .ThrowsAsync(new IOException("synthetic restoration failure"));
         var progress = new Mock<IProgressReporter>();
         using var cts = new CancellationTokenSource();
         var cancellation = new OperationCanceledException(cts.Token);
@@ -87,7 +79,7 @@ public class TieredImporterTests
             data, CreateMultiTierPlan(["account"], ["contact"]), new ImportOptions(), progress.Object, cts.Token));
 
         Assert.Same(cancellation, thrown);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
         receiver.Verify(p => p.Report(It.IsAny<ImportResult>()), Times.Once);
         Assert.NotNull(captured);
@@ -95,7 +87,7 @@ public class TieredImporterTests
         Assert.Equal(1, captured.TiersProcessed);
         Assert.Equal(1, captured.RecordsImported);
         Assert.Empty(captured.Errors);
-        Assert.Contains(captured.Warnings, w => w.Code == ImportWarningCodes.PluginReenableFailed);
+        Assert.DoesNotContain(captured.Warnings, w => w.Code == ImportWarningCodes.PluginReenableFailed);
     }
 
     [Theory]
@@ -151,9 +143,10 @@ public class TieredImporterTests
     {
         SetupSchemaValidatorNoMismatches();
         SetupBulkUpsertSuccess("account", 1);
+        var team = Guid.NewGuid();
         var data = CreateMigrationData("account",
         [
-            new Entity("account", Guid.NewGuid()) { ["ownerid"] = new EntityReference("team", Guid.NewGuid()) { Name = "Sales" } }
+            new Entity("account", Guid.NewGuid()) { ["ownerid"] = new EntityReference("team", team) { Name = "Sales" } }
         ]);
         using var root = new TemporaryReportDirectory();
         using var output = new ImportOutputManager(Path.Combine(root.Path, "run"), (writer, line) =>
@@ -541,10 +534,10 @@ public class TieredImporterTests
     };
 
     private sealed record LaterPhaseImport(
-        MigrationData Data, Guid FileRecord, Mock<IPooledClient> Client, TieredImporter Importer, Guid[] PluginSteps);
+        MigrationData Data, Guid FileRecord, Mock<IPooledClient> Client, TieredImporter Importer);
 
     // One account carries the file and one association to itself, 50 more change state after the
-    // write, and optionally one more is rejected by the target. Plugins are disabled for the import.
+    // write, and optionally one more is rejected by the target. Shared registrations stay untouched.
     // With unmappedFile the file names a record that is not in the data.
     private LaterPhaseImport CreateLaterPhaseImport(bool precedingRow, bool rejectFile = true, bool unmappedFile = false,
         IEnumerable<IPostImportHandler>? postImportHandlers = null)
@@ -562,7 +555,7 @@ public class TieredImporterTests
         var data = CreateMigrationData("account", rows, new EntitySchema
         {
             LogicalName = "account", PrimaryIdField = "accountid", DisplayName = "account",
-            DisablePlugins = true, ObjectTypeCode = 1
+            DisablePlugins = false, ObjectTypeCode = 1
         });
         var fileRecord = unmappedFile ? Guid.NewGuid() : account.Id;
         data.FileData = new Dictionary<string, IReadOnlyList<FileColumnData>>
@@ -611,9 +604,6 @@ public class TieredImporterTests
             It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
         _connectionPool.Setup(p => p.GetTotalRecommendedParallelism()).Returns(1);
 
-        var steps = new[] { Guid.NewGuid() };
-        _pluginStepManager.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(steps);
         var importer = new TieredImporter(_connectionPool.Object, _bulkExecutor.Object, _dataReader.Object,
             _graphBuilder.Object, _planBuilder.Object, _schemaValidator.Object, _deferredFieldProcessor,
             _relationshipProcessor, _prober,
@@ -621,7 +611,7 @@ public class TieredImporterTests
             stateTransitionProcessor: new StateTransitionProcessor(_connectionPool.Object),
             fileColumnProcessor: new FileColumnProcessor(new FileColumnTransferHelper(_connectionPool.Object)),
             pluginStepManager: _pluginStepManager.Object);
-        return new LaterPhaseImport(data, fileRecord, client, importer, steps);
+        return new LaterPhaseImport(data, fileRecord, client, importer);
     }
 
     private static Mock<IProgressReporter> FailingObserver(
@@ -707,7 +697,7 @@ public class TieredImporterTests
         if (LaterNotice(point) is { } notice)
             progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == notice)), Times.Once);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), completeAttempted ? Times.Once() : Times.Never());
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         Assert.Null(outcome.Receipt);
         if (!interrupted)
             Assert.Empty(outcome.Reported);
@@ -785,7 +775,7 @@ public class TieredImporterTests
 
         var prior = precedingRow ? 1 : 0;
         VerifyRequests(import.Client, "InitializeFileBlocksUpload", Times.Once());
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         Assert.Null(outcome.Receipt);
         Assert.DoesNotContain(result.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
         Assert.Equal(1 + LaterTransitions, result.RecordsImported);
@@ -865,7 +855,7 @@ public class TieredImporterTests
         Assert.Same(poolFailure, Assert.Single(outcome.Reported));
         Assert.Null(outcome.Receipt);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         Assert.False(result.Success);
         Assert.Equal(1 + LaterTransitions, result.RecordsImported);
         Assert.Equal(0, result.RelationshipsFailed);
@@ -909,7 +899,7 @@ public class TieredImporterTests
         Assert.Empty(outcome.Reported);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()),
             point == LaterObserverFailure.Completion ? Times.Once() : Times.Never());
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
 
         var result = Assert.IsType<ImportResult>(outcome.Receipt);
         Assert.False(result.Success);
@@ -955,7 +945,7 @@ public class TieredImporterTests
         Assert.NotNull(output.IdentifyWriteFailure(thrown));
         Assert.Same(thrown, Assert.Single(outcome.Reported));
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         var result = Assert.IsType<ImportResult>(outcome.Receipt);
         Assert.Single(result.Errors, e => e.RecordId == import.FileRecord);
         Assert.Single(result.Errors, e => e.Message == "Region is required");
@@ -1005,7 +995,7 @@ public class TieredImporterTests
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
         VerifyRequests(import.Client, "InitializeFileBlocksUpload", unmappedFile ? Times.Never() : Times.Once());
         VerifyRequests(import.Client, "SetState", Times.Never());
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
 
         // The partial result carries the rejection once and no synthetic row; the callback is not
         // called again.
@@ -1284,7 +1274,7 @@ public class TieredImporterTests
         Assert.Same(broken.Failure, Assert.Single(outcome.Reported));
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()),
             point == LaterObserverFailure.Completion ? Times.Once() : Times.Never());
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         VerifyRequests(import.Client, "SetState",
             point == LaterObserverFailure.StateStart ? Times.Never() : Times.Exactly(LaterTransitions));
         var associated = point is LaterObserverFailure.AssociationTick or LaterObserverFailure.AssociationsCompleted
@@ -1413,7 +1403,7 @@ public class TieredImporterTests
         // targets, and failed association operations. The interrupted notice is never a failed association.
         progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == notice)), Times.Once);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         Assert.Equal(settledFailure ? 2 : 1, AssociateCalls(import.Client));
         Assert.False(result.Success);
         Assert.Equal(1 + LaterTransitions, result.RecordsImported);
@@ -1493,12 +1483,12 @@ public class TieredImporterTests
             Assert.Null(outcome.Receipt);
         }
 
-        // The import stops at the handler: no associations, no completion, plugins restored once.
+        // The import stops at the handler: no associations, no completion, no plug-in registration calls.
         Assert.Equal(1, broken.Attempts);
         Assert.Same(broken.Failure, Assert.Single(outcome.Reported));
         handler.Verify(h => h.ExecuteAsync("account", It.IsAny<ImportContext>(), It.IsAny<CancellationToken>()), Times.Once);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         VerifyRequests(import.Client, "SetState", Times.Exactly(LaterTransitions));
         Assert.Equal(0, AssociateCalls(import.Client));
         Assert.False(result.Success);
@@ -1553,7 +1543,7 @@ public class TieredImporterTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task OwnReportFailure_InTheRestorationNotice_IsRaisedAfterRestoringOnce(bool errorStream, bool rejectFile)
+    public async Task OwnReportFailure_InTheFinalNotice_IsRaisedAfterFinalNotice(bool errorStream, bool rejectFile)
     {
         var import = CreateLaterPhaseImport(precedingRow: false, rejectFile);
         using var root = new TemporaryReportDirectory();
@@ -1563,7 +1553,7 @@ public class TieredImporterTests
         options.RespectDisablePluginsSetting = true;
         var broken = new ReportBreak();
         var progress = new Mock<IProgressReporter>();
-        var notice = (ProgressEventArgs e) => e.Message != null && e.Message.StartsWith("Re-enabling", StringComparison.Ordinal);
+        var notice = (ProgressEventArgs e) => e.Phase == MigrationPhase.Finalizing && e.Message == "Import phases finished";
         progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => notice(e)))).Callback(() => broken.Throw(output, errorStream));
         var outcome = Observe(progress);
 
@@ -1580,9 +1570,9 @@ public class TieredImporterTests
             Assert.Null(outcome.Receipt);
         }
 
-        // Restoration ran once, then the failure took the report handling instead of a successful Complete.
+        // The final notice failed, so the import must take the report failure path.
         progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => notice(e))), Times.Once);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
         Assert.Same(broken.Failure, Assert.Single(outcome.Reported));
         Assert.False(result.Success);
@@ -1599,7 +1589,7 @@ public class TieredImporterTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task OwnReportFailure_InTheRestorationNotice_KeepsThePrimaryOutcome(bool cancelled)
+    public async Task OwnReportFailure_InTheFinalNotice_KeepsThePrimaryOutcome(bool cancelled)
     {
         var import = CreateLaterPhaseImport(precedingRow: false);
         var poolFailure = new IOException("pool unavailable");
@@ -1616,7 +1606,7 @@ public class TieredImporterTests
         var completed = LaterNotice(LaterObserverFailure.AssociationsCompleted);
         if (cancelled)
             progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == completed))).Throws(cancellation);
-        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.Complete)))
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => IsInterruptedNotice(e))))
             .Callback(() => broken.Throw(output, errorStream: false));
         var outcome = Observe(progress);
 
@@ -1645,7 +1635,7 @@ public class TieredImporterTests
         }
 
         Assert.Equal(1, broken.Attempts);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
         Assert.False(result.Success);
         Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
@@ -1685,7 +1675,7 @@ public class TieredImporterTests
         Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
         Assert.Empty(result.Errors);
         Assert.Empty(logged);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         if (errorStream)
         {
             // Nothing else writes the error stream, so the import completes, but not as a success.
@@ -1794,7 +1784,7 @@ public class TieredImporterTests
         VerifyRequests(import.Client, "InitializeFileBlocksUpload", unmappedFile ? Times.Never() : Times.Once());
         VerifyRequests(import.Client, "SetState", Times.Never());
         Assert.Equal(0, AssociateCalls(import.Client));
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         var prior = precedingRow ? 1 : 0;
         Assert.Single(logged, e => e.RecordId == import.FileRecord);
         Assert.Equal(prior + 1, logged.Count);
@@ -1848,7 +1838,7 @@ public class TieredImporterTests
         Assert.True(Assert.IsType<MigrationResult>(completion).Success);
         Assert.Empty(outcome.Reported);
         Assert.Null(outcome.Receipt);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         Assert.False(result.Success);
         Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
         Assert.Equal(1, result.TiersProcessed);
@@ -1897,7 +1887,7 @@ public class TieredImporterTests
         Assert.Same(poolFailure, Assert.Single(outcome.Reported));
         Assert.Null(outcome.Receipt);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         Assert.False(result.Success);
         var row = Assert.Single(result.Errors);
         Assert.Equal(poolFailure.Message, row.Message);
@@ -2013,41 +2003,38 @@ public class TieredImporterTests
         }
 
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         Assert.False(result.Success);
         Assert.Equal(1 + LaterTransitions, result.RecordsImported);
         Assert.Equal(1, result.RelationshipsProcessed);
         Assert.Equal(kind == CompletionThrow.Unrelated ? 0 : 1, result.Warnings.Count(w => w.Code == "REPORT_INCOMPLETE"));
     }
 
-    // ---- #2218 review: the plugin re-enable notice ----
+    // ---- #2218 review: the final progress notice ----
 
-    public enum RestorationNoticeFailure
+    public enum FinalNoticeFailure
     {
         Cancellation, CancellationWithFailingReceipt, IndependentIOException, AnotherReportsFailure, OrdinaryObserverFailure
     }
 
-    private static bool IsRestorationNotice(ProgressEventArgs e) => e.Phase == MigrationPhase.Complete;
+    private static bool IsFinalNotice(ProgressEventArgs e) => e.Phase == MigrationPhase.Finalizing && e.Message == "Import phases finished";
 
-    public static IEnumerable<object[]> RestorationNoticeCases()
+    private static bool IsInterruptedNotice(ProgressEventArgs e) =>
+        e.Phase == MigrationPhase.Finalizing && e.Message == "Import interrupted";
+
+    public static IEnumerable<object[]> FinalNoticeCases()
     {
-        foreach (var failure in Enum.GetValues<RestorationNoticeFailure>())
+        foreach (var failure in Enum.GetValues<FinalNoticeFailure>())
         foreach (var rejectFile in new[] { false, true })
-        foreach (var pluginFails in new[] { false, true })
-            yield return new object[] { failure, rejectFile, pluginFails };
+            yield return new object[] { failure, rejectFile };
     }
 
     [Theory]
-    [MemberData(nameof(RestorationNoticeCases))]
-    public async Task RestorationNoticeFailure_WithNothingEarlier_IsRaisedOnceAfterRestoringOnce(
-        RestorationNoticeFailure failure, bool rejectFile, bool pluginFails)
+    [MemberData(nameof(FinalNoticeCases))]
+    public async Task FinalNoticeFailure_WithNothingEarlier_IsRaisedOnceAtFinalNotice(
+        FinalNoticeFailure failure, bool rejectFile)
     {
         var import = CreateLaterPhaseImport(precedingRow: false, rejectFile);
-        if (pluginFails)
-        {
-            _pluginStepManager.Setup(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None))
-                .ThrowsAsync(new InvalidOperationException("plugin service unavailable"));
-        }
         using var root = new TemporaryReportDirectory();
         using var output = new ImportOutputManager(Path.Combine(root.Path, "run"));
         using var other = BreakableReport(root.Path, "other");
@@ -2058,16 +2045,16 @@ public class TieredImporterTests
         var cancellation = new OperationCanceledException();
         var independent = new IOException("notice sink unavailable");
         var progress = new Mock<IProgressReporter>();
-        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => IsRestorationNotice(e)))).Callback(() =>
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => IsFinalNotice(e)))).Callback(() =>
         {
             switch (failure)
             {
-                case RestorationNoticeFailure.Cancellation:
-                case RestorationNoticeFailure.CancellationWithFailingReceipt:
+                case FinalNoticeFailure.Cancellation:
+                case FinalNoticeFailure.CancellationWithFailingReceipt:
                     throw cancellation;
-                case RestorationNoticeFailure.IndependentIOException:
+                case FinalNoticeFailure.IndependentIOException:
                     throw independent;
-                case RestorationNoticeFailure.AnotherReportsFailure:
+                case FinalNoticeFailure.AnotherReportsFailure:
                     broken.Throw(other, errorStream: false);
                     break;
                 default:
@@ -2081,11 +2068,11 @@ public class TieredImporterTests
         progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(r =>
         {
             receipts.Add(r);
-            if (failure == RestorationNoticeFailure.CancellationWithFailingReceipt)
+            if (failure == FinalNoticeFailure.CancellationWithFailingReceipt)
                 throw new IOException("receipt unavailable");
         });
 
-        var cancelled = failure is RestorationNoticeFailure.Cancellation or RestorationNoticeFailure.CancellationWithFailingReceipt;
+        var cancelled = failure is FinalNoticeFailure.Cancellation or FinalNoticeFailure.CancellationWithFailingReceipt;
         ImportResult result;
         if (cancelled)
         {
@@ -2101,20 +2088,20 @@ public class TieredImporterTests
             Assert.Empty(receipts);
         }
 
-        // Plugins were re-enabled exactly once, after the notice, whatever it threw.
-        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => IsRestorationNotice(e))), Times.Once);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        // The final notice is delivered once, even if the observer throws.
+        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => IsFinalNotice(e))), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         VerifyRequests(import.Client, "SetState", Times.Exactly(LaterTransitions));
         Assert.Equal(1, AssociateCalls(import.Client));
         Assert.Equal(1 + LaterTransitions, result.RecordsImported);
         Assert.Equal(1, result.RelationshipsProcessed);
         Assert.Equal(0, result.RelationshipsFailed);
-        Assert.Equal(pluginFails, result.Warnings.Any(w => w.Code == ImportWarningCodes.PluginReenableFailed));
+        Assert.DoesNotContain(result.Warnings, w => w.Code == ImportWarningCodes.PluginReenableFailed);
         var files = rejectFile ? 1 : 0;
         Assert.Equal(files, result.Warnings.Count(w => w.Code == "FILE_UPLOAD_FAILED"));
         Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
 
-        if (failure == RestorationNoticeFailure.OrdinaryObserverFailure)
+        if (failure == FinalNoticeFailure.OrdinaryObserverFailure)
         {
             // Unchanged: any other notice failure is dropped and the import completes.
             progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
@@ -2138,7 +2125,7 @@ public class TieredImporterTests
         // An independent I/O failure takes the established error handling. Without a rejected file it is the
         // import's failure: one row, sent to the callback once. After a settled rejection it is an observer
         // failure: no row, and the rejection is carried once.
-        var expected = failure == RestorationNoticeFailure.AnotherReportsFailure ? broken.Failure : independent;
+        var expected = failure == FinalNoticeFailure.AnotherReportsFailure ? broken.Failure : independent;
         Assert.NotNull(expected);
         Assert.Null(output.IdentifyWriteFailure(expected!));
         Assert.Same(expected, Assert.Single(reported));
@@ -2154,15 +2141,15 @@ public class TieredImporterTests
     public static IEnumerable<object[]> EarlierOutcomeCases()
     {
         foreach (var earlier in Enum.GetValues<EarlierOutcome>())
-        foreach (var notice in new[] { RestorationNoticeFailure.Cancellation, RestorationNoticeFailure.IndependentIOException })
+        foreach (var notice in new[] { FinalNoticeFailure.Cancellation, FinalNoticeFailure.IndependentIOException })
         foreach (var rejectFile in new[] { false, true })
             yield return new object[] { earlier, notice, rejectFile };
     }
 
     [Theory]
     [MemberData(nameof(EarlierOutcomeCases))]
-    public async Task RestorationNoticeFailure_AfterAnEarlierOutcome_NeverReplacesIt(
-        EarlierOutcome earlier, RestorationNoticeFailure notice, bool rejectFile)
+    public async Task FinalNoticeFailure_AfterAnEarlierOutcome_NeverReplacesIt(
+        EarlierOutcome earlier, FinalNoticeFailure notice, bool rejectFile)
     {
         var import = CreateLaterPhaseImport(precedingRow: false, rejectFile);
         var poolFailure = new IOException("pool unavailable");
@@ -2188,9 +2175,9 @@ public class TieredImporterTests
             var completed = LaterNotice(LaterObserverFailure.AssociationsCompleted);
             progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == completed))).Throws(earlierCancellation);
         }
-        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => IsRestorationNotice(e)))).Callback(() =>
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => IsInterruptedNotice(e)))).Callback(() =>
         {
-            if (notice == RestorationNoticeFailure.Cancellation) throw noticeCancellation;
+            if (notice == FinalNoticeFailure.Cancellation) throw noticeCancellation;
             throw noticeFailure;
         });
         var outcome = Observe(progress);
@@ -2217,8 +2204,9 @@ public class TieredImporterTests
                 Assert.NotNull(output.IdentifyWriteFailure(primary));
         }
 
-        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => IsRestorationNotice(e))), Times.Once);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => IsInterruptedNotice(e))), Times.Once);
+        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => IsFinalNotice(e))), Times.Never);
+        Assert.Empty(_pluginStepManager.Invocations);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
         Assert.False(result.Success);
         Assert.Equal(1 + LaterTransitions, result.RecordsImported);
@@ -2353,9 +2341,9 @@ public class TieredImporterTests
         var unresolvedRow = (MigrationError e) => e.RecordId == a3 && e.Phase == MigrationPhase.ProcessingDeferredFields;
         Assert.Equal(5, result.RecordsImported);
         Assert.Equal(kind == DeferredInterruption.Strict ? 0 : 1, _bulkExecutor.Invocations.Count(i =>
-            i.Method.Name == nameof(IBulkOperationExecutor.UpdateMultipleAsync) && (string)i.Arguments[0] == "account"));
+            i.Method.Name == nameof(IBulkOperationExecutor.UpdateMultipleAsync) && i.Arguments[0] is "account"));
         Assert.Equal(kind == DeferredInterruption.None ? 1 : 0, _bulkExecutor.Invocations.Count(i =>
-            i.Method.Name == nameof(IBulkOperationExecutor.UpdateMultipleAsync) && (string)i.Arguments[0] == "contact"));
+            i.Method.Name == nameof(IBulkOperationExecutor.UpdateMultipleAsync) && i.Arguments[0] is "contact"));
         Assert.False(result.Success);
 
         switch (kind)
@@ -3129,7 +3117,7 @@ public class TieredImporterTests
         progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == tick)), Times.Once);
         progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == "[M2M] Completed")), Times.Never);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
 
         // Confirmed associations keep their counts in the phase's units (targets); the interruption is not a failed
         // association and, through the duplicate-key path, not a second success.
@@ -3186,7 +3174,7 @@ public class TieredImporterTests
         Assert.NotSame(broken.Failure, thrown);
         Assert.Empty(outcome.Reported);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
         var client = Assert.Single(workers.Clients);
         Assert.Equal(1, AssociateCalls(client));
         client.Verify(c => c.DisposeAsync(), Times.Once);
@@ -3960,21 +3948,15 @@ public class TieredImporterTests
 
     #endregion
 
-    #region ImportAsync_PluginDisable_DisablesBeforeImportEnablesAfter
+    #region ImportAsync_NoSharedPluginRegistrationChanges
 
     [Theory]
     [InlineData("cleanup")]
     [InlineData("completion")]
     [InlineData("cancellation")]
-    public async Task ReportInterruptionCannotPreventOrRepeatRestoration(string scenario)
+    public async Task ReportInterruptionNeverChangesSharedSteps(string scenario)
     {
         var data = CreateMigrationData("account", [new Entity("account", Guid.NewGuid())]);
-        var schema = data.Schema.Entities.Single();
-        schema.DisablePlugins = true;
-        schema.ObjectTypeCode = 1;
-        var steps = new[] { Guid.NewGuid() };
-        _pluginStepManager.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(steps);
         SetupSchemaValidatorNoMismatches();
         SetupBulkUpsertSuccess("account", 1);
         using var stop = new CancellationTokenSource();
@@ -3982,7 +3964,7 @@ public class TieredImporterTests
         if (scenario == "completion")
             reporter.Setup(p => p.Complete(It.IsAny<MigrationResult>())).Throws(new IOException("Completion interrupted"));
         else
-            reporter.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.Complete)))
+            reporter.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.Finalizing)))
                 .Throws(new InvalidOperationException("Cleanup observer failed"));
         if (scenario == "cancellation")
             reporter.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.Importing)))
@@ -4006,71 +3988,24 @@ public class TieredImporterTests
             Assert.Equal(scenario == "cleanup", result.Success);
             reporter.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
         }
-        _pluginStepManager.Verify(p => p.DisablePluginStepsAsync(steps, It.IsAny<CancellationToken>()), Times.Once);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+        Assert.Empty(_pluginStepManager.Invocations);
     }
 
     [Fact]
-    public async Task ImportAsync_PluginDisable_DisablesBeforeImportEnablesAfter()
+    public async Task ImportAsync_DisablePlugins_RefusesBeforeReadingOrChangingSharedSteps()
     {
-        // Arrange
-        var records = new List<Entity>
-        {
-            new Entity("account") { Id = Guid.NewGuid(), ["name"] = "Contoso" }
-        };
+        var data = CreateMigrationData("account", [new Entity("account", Guid.NewGuid())]);
+        var schema = data.Schema.Entities.Single();
+        schema.DisablePlugins = true;
+        schema.ObjectTypeCode = 1;
 
-        var entitySchema = new EntitySchema
-        {
-            LogicalName = "account",
-            PrimaryIdField = "accountid",
-            DisplayName = "Account",
-            DisablePlugins = true,
-            ObjectTypeCode = 1
-        };
+        var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() =>
+            _sut.ImportAsync(data, CreateSingleTierPlan("account"), new ImportOptions()));
 
-        var data = CreateMigrationData("account", records, entitySchema);
-        var plan = CreateSingleTierPlan("account");
-
-        SetupSchemaValidatorNoMismatches();
-        SetupBulkUpsertSuccess("account", 1);
-
-        var pluginStepIds = new List<Guid> { Guid.NewGuid(), Guid.NewGuid() };
-
-        _pluginStepManager
-            .Setup(p => p.GetActivePluginStepsAsync(
-                It.IsAny<IEnumerable<int>>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(pluginStepIds);
-
-        _pluginStepManager
-            .Setup(p => p.DisablePluginStepsAsync(
-                It.IsAny<IEnumerable<Guid>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        _pluginStepManager
-            .Setup(p => p.EnablePluginStepsAsync(
-                It.IsAny<IEnumerable<Guid>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var options = new ImportOptions { RespectDisablePluginsSetting = true };
-
-        // Act
-        var result = await _sut.ImportAsync(data, plan, options);
-
-        // Assert
-        result.Success.Should().BeTrue();
-
-        // Verify plugins were disabled before import
-        _pluginStepManager.Verify(p => p.DisablePluginStepsAsync(
-            It.Is<IEnumerable<Guid>>(ids => ids.Count() == 2),
-            It.IsAny<CancellationToken>()), Times.Once);
-
-        // Verify plugins were re-enabled after import
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(
-            It.Is<IEnumerable<Guid>>(ids => ids.Count() == 2),
-            It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal("SharedPluginDisable", refusal.Reason);
+        Assert.Contains("account", refusal.Message);
+        Assert.Empty(_pluginStepManager.Invocations);
+        Assert.Empty(_bulkExecutor.Invocations);
     }
 
     [Fact]
@@ -4113,7 +4048,7 @@ public class TieredImporterTests
     }
 
     [Fact]
-    public async Task ImportAsync_PluginDisable_SkipAndWrittenTables_DisablesOnlyWrittenTable()
+    public async Task ImportAsync_PluginDisable_SkipAndWrittenTables_RefusesOnlyTheWrittenTable()
     {
         var entityRecords = new Dictionary<string, List<Entity>>
         {
@@ -4148,46 +4083,18 @@ public class TieredImporterTests
         SetupSchemaValidatorNoMismatches();
         SetupBulkUpsertSuccess("contact", 1);
 
-        var pluginStepIds = new List<Guid> { Guid.NewGuid() };
-        IEnumerable<int>? requestedTypeCodes = null;
+        var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() =>
+            _sut.ImportAsync(data, plan, new ImportOptions()));
 
-        _pluginStepManager
-            .Setup(p => p.GetActivePluginStepsAsync(
-                It.IsAny<IEnumerable<int>>(),
-                It.IsAny<CancellationToken>()))
-            .Callback<IEnumerable<int>, CancellationToken>((codes, _) => requestedTypeCodes = codes.ToList())
-            .ReturnsAsync(pluginStepIds);
-        _pluginStepManager
-            .Setup(p => p.DisablePluginStepsAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        _pluginStepManager
-            .Setup(p => p.EnablePluginStepsAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var options = new ImportOptions { RespectDisablePluginsSetting = true };
-        MigrationResult? reported = null;
-        var progress = new Mock<IProgressReporter>();
-        progress.Setup(p => p.Complete(It.IsAny<MigrationResult>()))
-            .Callback<MigrationResult>(r => reported = r);
-
-        var result = await _sut.ImportAsync(data, plan, options, progress.Object);
-
-        result.Success.Should().BeTrue();
-        result.RecordsImported.Should().Be(1);
-        reported.Should().NotBeNull();
-        reported!.SourceRecordCount.Should().Be(2);
-        reported.SkippedRecordCount.Should().Be(1, "the account record is in a table marked skip and is never written");
-        requestedTypeCodes.Should().Equal(2);
-        _pluginStepManager.Verify(p => p.DisablePluginStepsAsync(
-            It.Is<IEnumerable<Guid>>(ids => ids.Count() == 1),
-            It.IsAny<CancellationToken>()), Times.Once);
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(
-            It.Is<IEnumerable<Guid>>(ids => ids.Count() == 1),
-            It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal("SharedPluginDisable", refusal.Reason);
+        Assert.Contains("contact", refusal.Message);
+        Assert.DoesNotContain("account", refusal.Message);
+        Assert.Empty(_pluginStepManager.Invocations);
+        Assert.Empty(_bulkExecutor.Invocations);
     }
 
     [Fact]
-    public async Task ImportAsync_PluginDisable_ReenablesEvenOnFailure()
+    public async Task ImportAsync_IgnoreDisablePlugins_LeavesStepsUntouchedOnWriteFailure()
     {
         // Arrange
         var records = new List<Entity>
@@ -4209,26 +4116,6 @@ public class TieredImporterTests
 
         SetupSchemaValidatorNoMismatches();
 
-        var pluginStepIds = new List<Guid> { Guid.NewGuid() };
-
-        _pluginStepManager
-            .Setup(p => p.GetActivePluginStepsAsync(
-                It.IsAny<IEnumerable<int>>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(pluginStepIds);
-
-        _pluginStepManager
-            .Setup(p => p.DisablePluginStepsAsync(
-                It.IsAny<IEnumerable<Guid>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        _pluginStepManager
-            .Setup(p => p.EnablePluginStepsAsync(
-                It.IsAny<IEnumerable<Guid>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
         // Simulate a bulk operation failure
         _bulkExecutor.Setup(x => x.UpsertMultipleAsync(
                 "account",
@@ -4239,84 +4126,14 @@ public class TieredImporterTests
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Simulated failure"));
 
-        var options = new ImportOptions { RespectDisablePluginsSetting = true };
+        var options = new ImportOptions { RespectDisablePluginsSetting = false };
 
         // Act
         var result = await _sut.ImportAsync(data, plan, options);
 
         // Assert
         result.Success.Should().BeFalse();
-
-        // Plugins should still be re-enabled even though import failed
-        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(
-            It.IsAny<IEnumerable<Guid>>(),
-            It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task ImportAsync_PluginReenableFails_SurfacesPerStepWarnings()
-    {
-        // D5: when EnablePluginStepsAsync throws a PluginStepReenableException with
-        // per-step failure detail, TieredImporter must emit an ImportWarning for each
-        // failed step (plus a roll-up warning) rather than logging silently.
-        var records = new List<Entity>
-        {
-            new Entity("account") { Id = Guid.NewGuid(), ["name"] = "Contoso" }
-        };
-
-        var entitySchema = new EntitySchema
-        {
-            LogicalName = "account",
-            PrimaryIdField = "accountid",
-            DisplayName = "Account",
-            DisablePlugins = true,
-            ObjectTypeCode = 1
-        };
-
-        var data = CreateMigrationData("account", records, entitySchema);
-        var plan = CreateSingleTierPlan("account");
-
-        SetupSchemaValidatorNoMismatches();
-        SetupBulkUpsertSuccess("account", 1);
-
-        var stepId1 = Guid.NewGuid();
-        var stepId2 = Guid.NewGuid();
-        var pluginStepIds = new List<Guid> { stepId1, stepId2 };
-
-        _pluginStepManager
-            .Setup(p => p.GetActivePluginStepsAsync(
-                It.IsAny<IEnumerable<int>>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(pluginStepIds);
-
-        _pluginStepManager
-            .Setup(p => p.DisablePluginStepsAsync(
-                It.IsAny<IEnumerable<Guid>>(),
-                It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        // Simulate token expiry after disable: one step fails, one succeeds.
-        _pluginStepManager
-            .Setup(p => p.EnablePluginStepsAsync(
-                It.IsAny<IEnumerable<Guid>>(),
-                It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new PluginStepReenableException(new (Guid, Exception)[]
-            {
-                (stepId1, new InvalidOperationException("token expired"))
-            }));
-
-        var options = new ImportOptions { RespectDisablePluginsSetting = true };
-
-        // Act
-        var result = await _sut.ImportAsync(data, plan, options);
-
-        // Assert — per-step warning + roll-up warning are both present.
-        result.Warnings.Should().Contain(w =>
-            w.Code == ImportWarningCodes.PluginReenableFailed
-            && w.Message.Contains(stepId1.ToString()));
-        result.Warnings.Count(w => w.Code == ImportWarningCodes.PluginReenableFailed)
-            .Should().BeGreaterThanOrEqualTo(2,
-                "D5: one per-step warning plus a roll-up warning must be emitted");
+        Assert.Empty(_pluginStepManager.Invocations);
     }
 
     #endregion
@@ -5034,12 +4851,6 @@ public class TieredImporterTests
             {
                 ["account"] = [new FileColumnData { RecordId = rows[0].Id }]
             };
-        var schema = data.Schema.Entities.Single();
-        schema.DisablePlugins = true;
-        schema.ObjectTypeCode = 1;
-        var steps = new[] { Guid.NewGuid() };
-        _pluginStepManager.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(steps);
         SetupSchemaValidatorNoMismatches();
         _bulkExecutor.SetupSequence(x => x.UpsertMultipleAsync(
             "account", It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
@@ -5085,7 +4896,7 @@ public class TieredImporterTests
             result.Errors.Select(e => e.RecordId).Should().BeEquivalentTo(expected);
             Assert.DoesNotContain("private-output-path", log.ToString());
             Assert.Contains(result.Warnings, warning => warning.Message.Contains("incomplete"));
-            _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+            Assert.Empty(_pluginStepManager.Invocations);
             if (imported == 0) _bulkExecutor.VerifyNoOtherCalls();
 
             await Assert.ThrowsAnyAsync<IOException>(() => output.WriteSummaryAsync(result, null, null));
@@ -5173,7 +4984,7 @@ public class TieredImporterTests
 
         var progress = new Mock<IProgressReporter>();
         if (observer == "cleanup")
-            progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.Complete)))
+            progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => IsInterruptedNotice(e))))
                 .Throws(new InvalidOperationException("Synthetic cleanup observer failure"));
         ImportResult? captured = null;
         progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
@@ -5321,9 +5132,6 @@ public class TieredImporterTests
                 }
                 return new BulkOperationResult { SuccessCount = 1 };
             });
-        var steps = new[] { Guid.NewGuid() };
-        _pluginStepManager.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(steps);
         var root = Directory.CreateTempSubdirectory("ppds-report-owner-");
         try
         {
@@ -5332,7 +5140,7 @@ public class TieredImporterTests
             var options = new ImportOptions { OutputManager = output, ErrorCallback = output.LogError };
             Task<ImportResult> RunAsync() => _sut.ImportAsync(
                 CreateMigrationData("account", [new Entity("account", Guid.NewGuid())],
-                    new EntitySchema { LogicalName = "account", DisablePlugins = true, ObjectTypeCode = 1 }),
+                    new EntitySchema { LogicalName = "account", DisablePlugins = false, ObjectTypeCode = 1 }),
                 CreateSingleTierPlan("account"), options);
 
             var first = RunAsync();
@@ -5354,8 +5162,7 @@ public class TieredImporterTests
             Assert.True((await first).Success);
             Assert.Equal(1, calls);
             Assert.IsAssignableFrom<IOException>(rejection);
-            _pluginStepManager.Verify(p => p.DisablePluginStepsAsync(steps, It.IsAny<CancellationToken>()), Times.Once);
-            _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+            Assert.Empty(_pluginStepManager.Invocations);
         }
         finally
         {
