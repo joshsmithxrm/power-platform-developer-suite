@@ -86,7 +86,7 @@
   "query/fetch": { "oneObject": true, "required": [], "optional": ["count", "environmentUrl", "fetchXml", "page", "pagingCookie", "profileIdentity", "profileName", "top"] },
   "query/history/delete": { "oneObject": true, "required": [], "optional": ["id"] },
   "query/history/list": { "oneObject": true, "required": [], "optional": ["limit", "search"] },
-  "query/sql": { "oneObject": true, "required": [], "optional": ["count", "dmlSafety", "environmentUrl", "profileIdentity", "profileName", "sql", "top"] },
+  "query/sql": { "oneObject": true, "required": [], "optional": ["count", "environmentUrl", "profileIdentity", "profileName", "sql", "top"] },
   "query/validate": { "oneObject": true, "required": [], "optional": ["environmentUrl", "language", "profileName", "sql"] },
   "serviceEndpoints/get": { "oneObject": false, "required": ["id"], "optional": ["environmentUrl", "profileName"] },
   "serviceEndpoints/list": { "oneObject": false, "required": [], "optional": ["environmentUrl", "profileName"] },

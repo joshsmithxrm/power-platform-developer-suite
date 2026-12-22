@@ -35,7 +35,7 @@ public class RpcMethodHandlerHelloTests
         var response = await handler.DaemonHelloAsync(RpcMethodHandler.DaemonProtocolVersion);
 
         Assert.Equal(RpcMethodHandler.DaemonProtocolVersion, response.ProtocolVersion);
-        Assert.Contains("query.dmlSafety", response.Capabilities);
+        Assert.Contains("query.profileIdentity", response.Capabilities);
         Assert.Equal(InformationalVersion(), response.DaemonVersion);
     }
 

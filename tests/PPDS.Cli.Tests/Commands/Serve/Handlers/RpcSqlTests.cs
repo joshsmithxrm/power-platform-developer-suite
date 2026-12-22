@@ -157,15 +157,12 @@ public sealed class RpcSqlTests : IAsyncLifetime
         _tds.Verify(x => x.ExecuteSqlAsync("SELECT TOP 500 name FROM account", null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Sql_AWrite_IsRefusedAndNeverSent_EvenWhenConfirmed(bool confirmed)
+    [Fact]
+    public async Task Sql_AWrite_IsRefusedAndNeverSent()
     {
         var ex = await Assert.ThrowsAsync<RpcException>(() => _handler.QuerySqlAsync(new QuerySqlRequest
         {
-            Sql = "DELETE FROM account WHERE name = 'x'",
-            DmlSafety = new DmlSafetyRpcOptions { IsConfirmed = confirmed }
+            Sql = "DELETE FROM account WHERE name = 'x'"
         }));
 
         Assert.Equal(ErrorCodes.Query.TdsIncompatible, ex.StructuredErrorCode);
