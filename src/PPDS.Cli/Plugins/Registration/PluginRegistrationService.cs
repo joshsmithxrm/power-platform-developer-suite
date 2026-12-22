@@ -33,8 +33,6 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     private readonly IShakedownGuard _guard;
     private readonly ILogger<PluginRegistrationService> _logger;
 
-    // Cache for entity type codes (ETCs) - some like pluginpackage vary by environment
-
     #region Dataverse Constants
 
     // Solution component type codes (from Microsoft.Crm.Sdk.Messages.ComponentType)
