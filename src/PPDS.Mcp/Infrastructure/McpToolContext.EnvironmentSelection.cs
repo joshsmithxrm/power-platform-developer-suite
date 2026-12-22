@@ -1,7 +1,11 @@
+using Microsoft.Extensions.Logging;
 using PPDS.Auth;
+using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
+using PPDS.Dataverse.Security;
 
 namespace PPDS.Mcp.Infrastructure;
 
@@ -40,8 +44,8 @@ public sealed partial class McpToolContext
 
         var global = GlobalDiscoveryService.SupportsGlobalDiscovery(profile.AuthMethod);
         if (!global && !BapEnvironmentService.SupportsAuthMethod(profile.AuthMethod))
-            return EnvironmentResolutionResult.Failed(
-                $"Auth method '{profile.AuthMethod}' does not support name-based environment resolution. Provide an allowed full environment URL.");
+            throw new PpdsException(ErrorCodes.Operation.NotSupported,
+                $"This session's profile signs in with {profile.AuthMethod}, which cannot look up environments by name. {DescribeAllowedEnvironments()}");
 
         IReadOnlyList<DiscoveredEnvironment> environments;
         if (EnvironmentDiscovery is not null)
@@ -53,9 +57,16 @@ public sealed partial class McpToolContext
         }
         else
         {
-            using var discovery = await BapEnvironmentService.FromProfileAsync(
-                profile, _credentialStore, cancellationToken).ConfigureAwait(false);
-            environments = await discovery.DiscoverEnvironmentsAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                using var discovery = await BapEnvironmentService.FromProfileAsync(
+                    profile, _credentialStore, cancellationToken).ConfigureAwait(false);
+                environments = await discovery.DiscoverEnvironmentsAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (AuthenticationException ex) when (ex.ErrorCode?.StartsWith("Auth.BapApi", StringComparison.Ordinal) == true)
+            {
+                throw LookupFailed(ex);
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -73,7 +84,7 @@ public sealed partial class McpToolContext
 
         if (resolved is null)
             return EnvironmentResolutionResult.Failed(
-                EnvironmentResolver.DescribeNoMatch(environments, identifier) + "\nUse ppds_env_list to see all environments.",
+                EnvironmentResolver.DescribeNoMatch(environments, identifier) + (global ? "\nUse ppds_env_list to see all environments." : ""),
                 AuthErrorCodes.EnvironmentNotFound);
         var resolvedUrl = EnvironmentConfirmationService.NormalizeUrl(resolved.ApiUrl);
         ValidateSelectionTarget(profile, resolvedUrl);
@@ -87,6 +98,52 @@ public sealed partial class McpToolContext
             Type = resolved.EnvironmentType,
             Region = resolved.Region
         }, global ? ResolutionMethod.GlobalDiscovery : ResolutionMethod.BapDiscovery);
+    }
+
+    /// <summary>
+    /// What ppds_env_select answers when no environment was selected. A refused sign-in keeps its own code and message,
+    /// which say how to sign in (as <see cref="ExceptionMapper.FindSignInRefusal"/> does for exceptions).
+    /// </summary>
+    internal PpdsException SelectionFailed(string environment, EnvironmentResolutionResult result)
+    {
+        var code = result.ErrorCode switch
+        {
+            // The code the daemon uses for it (#1719).
+            AuthErrorCodes.EnvironmentNotFound => ErrorCodes.Connection.EnvironmentNotFound,
+            AuthErrorCodes.EnvironmentAmbiguous => ErrorCodes.Connection.AmbiguousEnvironment,
+            ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable or ErrorCodes.Auth.WrongAccount => result.ErrorCode,
+            _ => null
+        };
+        if (code is not null)
+            return new PpdsException(code, result.ErrorMessage!);
+
+        // The message can carry the server's own text, which stays out of the answer.
+        LogReason($"Could not connect to '{environment}'", result.ErrorMessage);
+        return new PpdsException(ErrorCodes.Connection.Failed,
+            $"Could not connect to '{environment}' with this session's profile, so the environment was not changed. " +
+            "Check the URL, and that the profile's user or application has access to that environment. The server's log has the reason.");
+    }
+
+    // For the person who set up the server: the answer to the client leaves the reason out.
+    private void LogReason(string what, string? reason)
+        => _loggerFactory.CreateLogger<McpToolContext>().LogWarning("{What}: {Reason}", what, ConnectionStringRedactor.RedactExceptionMessage(reason));
+
+    /// <summary>
+    /// The Power Platform API did not list the environments, so a name cannot be looked up. A URL needs no list.
+    /// </summary>
+    internal PpdsException LookupFailed(AuthenticationException ex)
+    {
+        // The other failures can carry the server's own text, which stays out of the answer.
+        var reason = ex.ErrorCode switch
+        {
+            AuthErrorCodes.BapApiForbidden => "its application is not registered as a Power Platform management application",
+            AuthErrorCodes.BapApiUnauthorized => "the Power Platform API did not accept its sign-in",
+            AuthErrorCodes.BapApiTimeout => "the Power Platform API did not answer in time",
+            _ => "the list of environments could not be read"
+        };
+        LogReason("Could not look up environments by name", ex.Message);
+        return new PpdsException(ErrorCodes.Connection.DiscoveryFailed,
+            $"This session's profile cannot look up environments by name: {reason}. The server's log has more. {DescribeAllowedEnvironments()}", ex);
     }
 
     private void ValidateSelectionTarget(AuthProfile profile, string target)

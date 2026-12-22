@@ -358,13 +358,11 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         _cache.VerifyNoOtherCalls();
     }
 
-    [Theory]
-    [InlineData("attribute")]
-    [InlineData("column")]
-    public void CliUpdate_AcceptsBothLabelFlags(string noun)
+    [Fact]
+    public void CliUpdate_AcceptsBothLabelFlags()
     {
         var root = MetadataCommandGroup.Create();
-        var parsed = root.Parse([noun, "update", "--solution", "TestSolution", "--entity", Table,
+        var parsed = root.Parse(["attribute", "update", "--solution", "TestSolution", "--entity", Table,
             "--column", Key, "--display-name", "New label", "--description", "New description"]);
         Assert.Empty(parsed.Errors);
         var update = parsed.CommandResult.Command;

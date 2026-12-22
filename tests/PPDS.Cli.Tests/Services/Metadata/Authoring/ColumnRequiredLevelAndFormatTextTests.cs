@@ -143,11 +143,10 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
         Assert.Empty(env.Requests);
     }
 
-    // ---- Through the surfaces that pass the text: the attribute command, its column alias ----
+    // ---- Through the surfaces that pass the text: the attribute command ----
 
     [Theory]
     [InlineData("attribute")]
-    [InlineData("column")]
     public async Task Cli_UpdateWithARequiredLevelTypo_ExitsValidationError_AndReadsNothing(string group)
     {
         var env = new FakeColumnEnvironment(StringColumn(AttributeRequiredLevel.ApplicationRequired));
@@ -163,7 +162,6 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
 
     [Theory]
     [InlineData("attribute", "--format", "Emial")]
-    [InlineData("column", "--format", "Emial")]
     [InlineData("attribute", "--required-level", "Mandatory")]
     public async Task Cli_CreateWithATypo_ExitsValidationError_AndReadsNothing(string group, string option, string text)
     {

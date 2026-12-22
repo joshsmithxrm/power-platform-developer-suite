@@ -110,10 +110,6 @@ public static class Program
         {
             var parseResult = Parse(rootCommand, args);
 
-            // Deprecated command-name aliases (#1246, e.g. `plugintraces` -> `plugin-traces`)
-            // print a one-line warning to stderr. Runs for every invocation shape (subcommands,
-            // --help, parse errors) since it only inspects the matched command chain.
-            CommandAliasDeprecation.WarnIfDeprecatedAliasUsed(parseResult);
             EnvironmentAliasPolicy.WarnIfDeprecatedEntityAliasUsed(parseResult);
 
             return await InvokeAsync(parseResult);

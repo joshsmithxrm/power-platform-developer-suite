@@ -166,8 +166,7 @@ public sealed class DaemonShownProfileTests : IDisposable
     }
 
     /// <summary>
-    /// Every daemon method that takes a profile. New ones are found by themselves. `dataSources/update` refuses every call,
-    /// and `query/validate` only parses text.
+    /// Every daemon method that takes a profile. New ones are found by themselves. `query/validate` only parses text.
     /// </summary>
     public static TheoryData<string, string?> EveryMethodWithAProfile()
     {
@@ -175,7 +174,7 @@ public sealed class DaemonShownProfileTests : IDisposable
         foreach (var method in typeof(RpcMethodHandler).GetMethods()
                      .Where(m => m.GetParameters().Any(p => p.Name == "profileName" || p.ParameterType.GetProperty("ProfileName") != null))
                      .Select(m => m.GetCustomAttribute<JsonRpcMethodAttribute>()?.Name)
-                     .Where(name => name is not null and not ("dataSources/update" or "query/validate"))
+                     .Where(name => name is not null and not "query/validate")
                      .Order())
         {
             data.Add(method!, "dev");
@@ -211,8 +210,8 @@ public sealed class DaemonShownProfileTests : IDisposable
         var data = new TheoryData<string, string>();
         foreach (var method in typeof(RpcMethodHandler).GetMethods())
         {
-            // The first refuses every call, and the second only parses text.
-            if (method.GetCustomAttribute<JsonRpcMethodAttribute>()?.Name is not { } name || name is "dataSources/update" or "query/validate")
+            // It only parses text.
+            if (method.GetCustomAttribute<JsonRpcMethodAttribute>()?.Name is not { } name || name is "query/validate")
                 continue;
             foreach (var parameter in new[] { "profileName", "environmentUrl" })
             {

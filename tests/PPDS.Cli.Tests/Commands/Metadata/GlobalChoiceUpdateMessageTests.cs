@@ -23,7 +23,7 @@ public sealed class GlobalChoiceUpdateMessageTests
     [Theory]
     [InlineData("optionset update --solution Sol --name new_choice --display-name Renamed")]
     [InlineData("optionset update --solution Sol --name new_choice --description Changed")]
-    [InlineData("choice update --solution Sol --name new_choice --display-name Renamed --description Changed")]
+    [InlineData("optionset update --solution Sol --name new_choice --display-name Renamed --description Changed")]
     public async Task Text_SaysUpdated_WithoutAskingForAPublish(string command)
     {
         var (exit, stdout, stderr) = await Invoke(command);

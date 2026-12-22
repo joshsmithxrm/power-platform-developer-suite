@@ -72,8 +72,8 @@ runs the CLI, where the person sees the command.
 ## Names of the commands
 
 The nouns follow the SDK: `entity`, `attribute`, `optionset`, `relationship`, `key`. The words from the
-maker portal (`table`, `column`, `choice`) still work but are deprecated. One name for each thing keeps
-help, scripts and code in step.
+maker portal (`table`, `column`, `choice`) were removed in 2.0. One name for each thing keeps help,
+scripts and code in step.
 
 The verb comes before the name: `ppds metadata entity update account`. System.CommandLine reads a
 subcommand before the argument of its parent, so `entity account update` cannot work without a parser

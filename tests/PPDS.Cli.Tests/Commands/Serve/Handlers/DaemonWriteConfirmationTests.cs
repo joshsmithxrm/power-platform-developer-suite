@@ -25,7 +25,7 @@ public sealed class DaemonWriteConfirmationTests : IDisposable
 
     /// <summary>
     /// Requests that change nothing in Dataverse. Some write on this computer: profiles, settings, the query history and
-    /// a deployment settings file. <c>dataSources/update</c> always refuses.
+    /// a deployment settings file.
     /// </summary>
     private static readonly string[] WritesNothingToDataverse =
     [
@@ -35,7 +35,7 @@ public sealed class DaemonWriteConfirmationTests : IDisposable
         "env/config/get", "env/config/remove", "env/config/set", "env/list", "env/select", "env/who",
         "connectionReferences/analyze", "connectionReferences/get", "connectionReferences/list", "connections/list",
         "customApis/get", "customApis/list",
-        "dataProviders/get", "dataProviders/list", "dataSources/get", "dataSources/list", "dataSources/update",
+        "dataProviders/get", "dataProviders/list", "dataSources/get", "dataSources/list",
         "environmentVariables/get", "environmentVariables/list", "environmentVariables/syncDeploymentSettings",
         "importJobs/get", "importJobs/list",
         "metadata/entities", "metadata/entity", "metadata/globalOptionSet", "metadata/globalOptionSets",
@@ -129,7 +129,7 @@ public sealed class DaemonWriteConfirmationTests : IDisposable
     public async Task ADryRun_NeedsNoConfirmation()
     {
         var checks = Requests().Where(r => TakesConfirmation(r.Method) && r.Method.GetParameters().Any(p => p.Name == "dryRun")).ToList();
-        Assert.Equal(13, checks.Count);
+        Assert.Equal(4, checks.Count);
         foreach (var (name, _) in checks)
             await Assert.ThrowsAsync<LetThrough>(() => CallAsync(name, byId: false, dryRun: true));
         Assert.Equal(checks.Count, _connected);

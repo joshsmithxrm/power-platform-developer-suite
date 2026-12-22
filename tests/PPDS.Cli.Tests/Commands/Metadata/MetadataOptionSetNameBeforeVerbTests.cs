@@ -36,18 +36,6 @@ public sealed class MetadataOptionSetNameBeforeVerbTests
         { "reorder", "--solution S --name new_y --order 2,1", "'optionset reorder --name <option set> ...'" },
     };
 
-    /// <summary>The deprecated 'choice' verbs with arguments that parse cleanly on their own.</summary>
-    public static TheoryData<string, string> ChoiceVerbs => new()
-    {
-        { "create", "--solution S --name new_y --display-name Z --options A=1,B=2" },
-        { "update", "--solution S --name new_y --display-name Z" },
-        { "delete", "--solution S --name new_y --force" },
-        { "add-option", "--solution S --name new_y --label L" },
-        { "update-option", "--solution S --name new_y --value 1 --label L" },
-        { "remove-option", "--solution S --name new_y --value 1 --force" },
-        { "reorder", "--solution S --name new_y --order 2,1" },
-    };
-
     [Theory]
     [MemberData(nameof(Verbs))]
     public async Task NameBeforeVerb_IsRefusedAtParseTime_WithoutAnyServiceCall(string verb, string rest, string supportedForm)
@@ -81,29 +69,6 @@ public sealed class MetadataOptionSetNameBeforeVerbTests
         var error = Assert.Single(parsed.Errors);
         Assert.Equal(verb, parsed.CommandResult.Command.Name);
         Assert.Contains($"('optionset {Misplaced} {verb}') is not supported", error.Message);
-    }
-
-    [Theory]
-    [MemberData(nameof(ChoiceVerbs))]
-    public async Task DeprecatedChoice_HasNoPositional_AndRefusesANameBeforeTheVerb(string verb, string rest)
-    {
-        var (provider, calls, authoring, query) = StrictProvider();
-        var command = MetadataCommandGroup.Create(provider);
-
-        // The supported form parses cleanly, so the only error below comes from the misplaced name.
-        Assert.Empty(command.Parse(Split($"choice {verb} {rest}")).Errors);
-        Assert.DoesNotContain(command.Subcommands.Single(c => c.Name == "choice").Arguments, _ => true);
-
-        var parsed = command.Parse(Split($"choice {Misplaced} {verb} {rest}"));
-        Assert.NotEmpty(parsed.Errors);
-        Assert.Contains(parsed.Errors, e => e.Message.Contains(Misplaced, StringComparison.Ordinal));
-
-        var (exit, _, _) = await InvokeCaptured(parsed);
-
-        Assert.Equal(1, exit);
-        Assert.Equal(0, calls());
-        Assert.Empty(authoring.Invocations);
-        Assert.Empty(query.Invocations);
     }
 
     [Fact]

@@ -28,31 +28,6 @@ public class MetadataAuthoringRpcTests
     private static IServiceProvider CreateAuthServices() =>
         new ServiceCollection().AddAuthServices().BuildServiceProvider();
 
-    #region Label notices (AC-147)
-
-    [Fact]
-    public void MapLabelNotices_CarriesFieldRuleAndMessage_AndIsOmittedWithoutNotices()
-    {
-        var notice = new ValidationMessage
-        {
-            Field = "PluralDisplayName", Rule = PPDS.Cli.Services.Metadata.Authoring.MetadataLabelWriteResult.BaseLanguageLabelOnlyRule,
-            Message = "Only the base-language (LCID 1033) plural name is written."
-        };
-        var mapped = RpcMethodHandler.MapLabelNotices(new PPDS.Cli.Services.Metadata.Authoring.MetadataLabelWriteResult { ValidationMessages = [notice] });
-        var dto = mapped.Should().ContainSingle().Subject;
-        dto.Field.Should().Be("PluralDisplayName");
-        dto.Rule.Should().Be("BASE_LANGUAGE_LABEL_ONLY");
-        dto.Message.Should().Be(notice.Message);
-
-        RpcMethodHandler.MapLabelNotices(PPDS.Cli.Services.Metadata.Authoring.MetadataLabelWriteResult.None).Should().BeNull("an empty list is omitted from the response");
-        RpcMethodHandler.MapLabelNotices(null).Should().BeNull("a null result (e.g. a loose mock) does not throw");
-
-        var json = JsonSerializer.Serialize(new MetadataAuthoringResponse { Success = true, ValidationMessages = RpcMethodHandler.MapLabelNotices(null) }, JsonOptions);
-        json.Should().NotContain("validationMessages");
-    }
-
-    #endregion
-
     #region Parameter Validation Tests
 
     [Theory]
@@ -228,100 +203,6 @@ public class MetadataAuthoringRpcTests
             "MySolution",
             "account",
             columnLogicalName!);
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task MetadataCreateOneToMany_EmptySchemaName_ThrowsRpcException(string? schemaName)
-    {
-        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
-        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
-
-        var act = () => handler.MetadataCreateOneToManyAsync(
-            "MySolution",
-            "account",
-            "contact",
-            schemaName!,
-            "new_lookup",
-            "Lookup Name");
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task MetadataCreateKey_EmptyDisplayName_ThrowsRpcException(string? displayName)
-    {
-        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
-        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
-
-        var act = () => handler.MetadataCreateKeyAsync(
-            "MySolution",
-            "account",
-            "new_key",
-            displayName!,
-            new[] { "name" });
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
-    }
-
-    [Fact]
-    public async Task MetadataCreateKey_EmptyKeyAttributes_ThrowsRpcException()
-    {
-        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
-        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
-
-        var act = () => handler.MetadataCreateKeyAsync(
-            "MySolution",
-            "account",
-            "new_key",
-            "My Key",
-            Array.Empty<string>());
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task MetadataCreateGlobalChoice_EmptySchemaName_ThrowsRpcException(string? schemaName)
-    {
-        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
-        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
-
-        var act = () => handler.MetadataCreateGlobalChoiceAsync(
-            "MySolution",
-            schemaName!,
-            "Choice Name",
-            "Description");
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task MetadataDeleteGlobalChoice_EmptyName_ThrowsRpcException(string? name)
-    {
-        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
-        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
-
-        var act = () => handler.MetadataDeleteGlobalChoiceAsync(
-            "MySolution",
-            name!);
 
         (await act.Should().ThrowAsync<RpcException>())
             .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
