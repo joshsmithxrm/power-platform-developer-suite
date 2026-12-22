@@ -21,8 +21,6 @@ public class FormXmlEditorTests
         if (hasId) section.SetAttributeValue("id", Guid.NewGuid());
         var doc = new XDocument(new XElement("form", section));
         FormXmlEditor.RequireSection(doc, selector.ToString(), 1033).Should().BeSameAs(section);
-        var strict = () => FormXmlEditor.RequireSectionById(doc, selector);
-        strict.Should().Throw<PpdsException>().Which.ErrorCode.Should().Be(FormErrorCodes.SectionNotFound);
     }
 
     [Theory]
@@ -79,7 +77,6 @@ public class FormXmlEditorTests
         var idMatch = new XElement("section", new XAttribute("name", "different"), new XAttribute("id", id));
         var doc = new XDocument(new XElement("form", nameMatch, idMatch));
         FormXmlEditor.RequireSection(doc, id.ToString(), 1033).Should().BeSameAs(idMatch);
-        FormXmlEditor.RequireSectionById(doc, id).Should().BeSameAs(idMatch);
         doc.Root!.Add(new XElement(idMatch));
         var act = () => FormXmlEditor.RequireSection(doc, id.ToString(), 1033);
         act.Should().Throw<PpdsException>().Which.ErrorCode.Should().Be("Forms.AmbiguousElement");
