@@ -66,6 +66,9 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
+const IDENTITY = 'a1'.repeat(32);
+const OTHER = 'b2'.repeat(32);
+
 const revealed = (): number[] => host.panels.flatMap((panel, i) => panel.reveal.mock.calls.length > 0 ? [i] : []);
 
 describe.each(KINDS)('%s with the most panels open', (label, limit, show) => {
@@ -95,5 +98,41 @@ describe.each(KINDS)('%s with the most panels open', (label, limit, show) => {
         expect(host.panels).toHaveLength(limit);
         expect(host.warning).toHaveBeenCalledExactlyOnceWith(
             `${limit} ${label} panels are open, which is the most at once${requested}. Close one of them, then try again.`);
+    });
+});
+
+describe('Data Explorer with the most panels open, some from the tree and some from a notebook', () => {
+    const fromTree = (name: string, identity: string) => ({ profileName: `${name}#${identity}` });
+    const fromNotebook = (name: string, identity: string) => ({ profileName: name, profileIdentity: identity });
+    const show = (url: string, profile: { profileName: string; profileIdentity?: string }) =>
+        QueryPanel.show(uri, daemon, undefined, url, 'Org', profile);
+
+    function fill(): void {
+        opened.push(show(A, fromTree('main', IDENTITY)), show(B, fromNotebook('main', IDENTITY)));
+        while (opened.length < 10) opened.push(show('https://c.crm.dynamics.com', fromTree('main', IDENTITY)));
+        for (const panel of host.panels) panel.reveal.mockClear();
+    }
+
+    it.each([
+        ['a notebook finds the panel from the tree', A, fromNotebook('main', IDENTITY), 0],
+        ['the tree finds the panel from a notebook', B, fromTree('main', IDENTITY), 1],
+        ['the tree finds the panel from a notebook after a rename', B, fromTree('renamed', IDENTITY), 1],
+        ['a notebook finds the panel from the tree after a rename', A, fromNotebook('renamed', IDENTITY), 0],
+    ])('%s', (_case, url, profile, index) => {
+        fill();
+        expect(show(url, profile)).toBe(opened[index]);
+        expect(revealed()).toEqual([index]);
+        expect(host.warning).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['the tree', fromTree('main', OTHER)],
+        ['a notebook', fromNotebook('main', OTHER)],
+    ])('another account under the same name, from %s, gets no panel, and the message shows only the name', (_from, profile) => {
+        fill();
+        expect(show(A, profile)).toBeUndefined();
+        expect(revealed()).toEqual([]);
+        expect(host.warning).toHaveBeenCalledExactlyOnceWith(
+            '10 Data Explorer panels are open, which is the most at once, and none is on Org with profile "main". Close one of them, then try again.');
     });
 });

@@ -475,6 +475,20 @@ describe('Data Explorer: Load More and Export after the panel switched environme
         expect(host.info).toHaveBeenLastCalledWith('Exported 1 rows from Target Env to query_results.csv');
     });
 
+    it.each([
+        ['opened from a notebook', true, 'p#id'],
+        ['opened for a profile', false, `dev#${'a1'.repeat(32)}`],
+    ])('Load More and Export name the profile the rows came from, by identity, in a panel %s (#2075)', async (_how, captured, sent) => {
+        const { panel, daemon } = setupPanel(captured);
+        if (!captured) panel.profileName = sent;
+        await runPagedQuery(panel, daemon);
+        await panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
+        const more = daemon.queryFetch.mock.calls.at(-1)[0];
+        expect(more).toMatchObject(captured ? { page: 2, profileIdentity: 'id' } : { page: 2, profileName: sent });
+        await panel.handleMessage({ command: 'exportResults', format: 'clipboard' });
+        expect(daemon.queryExport).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ profileName: sent }));
+    });
+
     it('Copy to clipboard names the environment of the result', async () => {
         const { panel, daemon } = setupPanel(false);
         await runPagedQuery(panel, daemon);

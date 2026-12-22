@@ -15,6 +15,8 @@ export interface ProfileInfo {
     index: number;
     name: string | null;
     identity: string;
+    /** Which saved profile this is, whatever its name and index are later. See `profileSelector`. */
+    profileIdentity?: string;
     authMethod: string;
     cloud: string;
     environment: EnvironmentSummary | null;
@@ -168,6 +170,7 @@ export interface ProfileCreateResponse {
     index: number;
     name: string | null;
     identity: string;
+    profileIdentity?: string;
     authMethod: string;
     environment: string | null;
 }

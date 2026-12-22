@@ -59,11 +59,16 @@ import {
 const DEV = { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null };
 const PROD = { url: 'https://prod.crm.dynamics.com', displayName: 'Prod Org', environmentId: null };
 
+const IDENTITY = 'a1'.repeat(32);
+/** The profile that the confirmation names, as the daemon gets it (#2156). */
+const SHOWN = `work#${IDENTITY}`;
+
 function activeProfile(overrides: Partial<ProfileInfo> = {}): ProfileInfo {
     return {
         index: 0,
         name: 'work',
         identity: 'user@example.com',
+        profileIdentity: IDENTITY,
         authMethod: 'DeviceCode',
         cloud: 'Public',
         environment: DEV,
@@ -159,7 +164,7 @@ describe('ppds.setDefaultEnvironment', () => {
         expect(options.detail).toContain('CLI and MCP server');
         expect(button).toBe(CHANGE_DEFAULT_BUTTON);
 
-        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(PROD.url);
+        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(PROD.url, SHOWN);
         expect(onChanged).toHaveBeenCalledOnce();
         expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
             'Default environment for profile "work" changed from Dev Org (https://dev.crm.dynamics.com) '
@@ -176,7 +181,7 @@ describe('ppds.setDefaultEnvironment', () => {
         await handlers.get('ppds.setDefaultEnvironment')!(
             new EnvironmentTreeItem(PROD.url, PROD.displayName, null, false, 'discovered'));
 
-        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(PROD.url);
+        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(PROD.url, SHOWN);
         expect(vscode.window.showErrorMessage).toHaveBeenCalledOnce();
         expect(vi.mocked(vscode.window.showErrorMessage).mock.calls[0][0]).toBe(
             'Failed to set default environment: Environment not found');
@@ -214,7 +219,7 @@ describe('ppds.setDefaultEnvironment', () => {
 
         expect(confirm.mock.calls[0][0]).toBe(
             'Change the default environment for profile "work" from (none) to Prod Org (https://prod.crm.dynamics.com)?');
-        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(PROD.url);
+        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(PROD.url, SHOWN);
     });
 
     it('refuses without sending when there is no active profile', async () => {
@@ -246,7 +251,7 @@ describe('ppds.switchProfileEnvironmentManual', () => {
         expect(vi.mocked(vscode.window.showWarningMessage).mock.calls[0][0]).toBe(
             `Change the default environment for profile "work" from Dev Org (https://dev.crm.dynamics.com) to ${NEW_URL}?`);
         expect(daemon.envConfigSet).toHaveBeenCalledExactlyOnceWith({ environmentUrl: NEW_URL });
-        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(NEW_URL);
+        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(NEW_URL, SHOWN);
         expect(onChanged).toHaveBeenCalledOnce();
     });
 

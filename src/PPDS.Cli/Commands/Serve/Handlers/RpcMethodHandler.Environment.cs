@@ -90,18 +90,7 @@ public partial class RpcMethodHandler
         var store = _authServices.GetRequiredService<ProfileStore>();
         var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
-        AuthProfile? profile;
-        if (!string.IsNullOrWhiteSpace(profileName))
-        {
-            profile = collection.GetByNameOrIndex(profileName)
-                ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
-        }
-        else
-        {
-            profile = collection.ActiveProfile
-                ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
-        }
-
+        var profile = ResolveProfile(collection, profileName);
         var selectedUrl = profile.Environment?.Url?.TrimEnd('/').ToLowerInvariant();
         var profileKey = profile.Name ?? profile.DisplayIdentifier;
         var identity = DaemonConnectionPoolManager.CreateConnectionFingerprint(profile);
@@ -218,12 +207,13 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Selects an environment for the active profile.
+    /// Selects an environment for the named profile, or for the active one when none is named.
     /// Maps to: ppds env select --environment "env"
     /// </summary>
     [JsonRpcMethod("env/select")]
     public async Task<EnvSelectResponse> EnvSelectAsync(
         string environment,
+        string? profileName = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(environment))
@@ -236,11 +226,7 @@ public partial class RpcMethodHandler
         var store = _authServices.GetRequiredService<ProfileStore>();
         var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
-        var profile = collection.ActiveProfile;
-        if (profile == null)
-        {
-            throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
-        }
+        var profile = ResolveProfile(collection, profileName);
 
         // Use multi-layer resolution
         var credentialStore = _authServices.GetRequiredService<ISecureCredentialStore>();
@@ -256,9 +242,8 @@ public partial class RpcMethodHandler
         profile.Environment = resolved;
         await ProfileStoreCallAsync(() => store.SaveAsync(collection, cancellationToken));
 
-        // Invalidate the active profile's env list cache; other profiles' caches remain valid.
-        var activeProfileKey = profile.Name ?? profile.DisplayIdentifier;
-        _envCacheByProfile.TryRemove(activeProfileKey, out _);
+        // Invalidate this profile's env list cache; other profiles' caches remain valid.
+        _envCacheByProfile.TryRemove(profile.Name ?? profile.DisplayIdentifier, out _);
 
         return new EnvSelectResponse
         {

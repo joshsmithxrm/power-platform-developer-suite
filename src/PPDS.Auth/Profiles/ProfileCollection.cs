@@ -148,7 +148,7 @@ public sealed class ProfileCollection
     /// <summary>
     /// Gets a profile by name or index string.
     /// </summary>
-    /// <param name="nameOrIndex">The profile name or index (as string), including bracket notation like "[1]" or full DisplayIdentifier like "[1] MyProfile".</param>
+    /// <param name="nameOrIndex">The profile name or index (as string), including bracket notation like "[1]" or full DisplayIdentifier like "[1] MyProfile". With a name after the brackets, the profile at that index must have that name.</param>
     /// <returns>The profile, or null if not found.</returns>
     public AuthProfile? GetByNameOrIndex(string nameOrIndex)
     {
@@ -164,7 +164,11 @@ public sealed class ProfileCollection
                 var inner = nameOrIndex[1..bracketEnd];
                 if (int.TryParse(inner, out var bracketIndex))
                 {
-                    return GetByIndex(bracketIndex);
+                    var profile = GetByIndex(bracketIndex);
+                    var shownName = nameOrIndex[(bracketEnd + 1)..].Trim();
+                    return shownName.Length == 0 || string.Equals(profile?.Name, shownName, StringComparison.OrdinalIgnoreCase)
+                        ? profile
+                        : null;
                 }
             }
         }

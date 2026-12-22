@@ -5,6 +5,7 @@ import type { DaemonClient } from '../daemonClient.js';
 import type { QueryResultResponse } from '../types.js';
 import { isAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
+import { profileSelector } from '../utils/profileSelector.js';
 import {
     UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeBoundConnection, describeCancelledConfirmedError, describeDmlFailure, describePossibleWriteTargets, describeUnshownConfirmedResult,
     dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage, dmlWriteTargets, dmlWriteTargetsForDisplay, isDmlConfirmationRequired, unambiguousText, visibleLine, withoutLinkSyntax,
@@ -189,8 +190,7 @@ export class DataverseNotebookController implements vscode.Disposable {
         try {
             // Capture the originating document before opening asynchronous UI.
             const profile = await this.daemon.authWho();
-            const profileName = profile.name ?? String(profile.index);
-            const envResult = await this.daemon.envList(undefined, undefined, profileName);
+            const envResult = await this.daemon.envList(undefined, undefined, profileSelector(profile));
             const items = [
                 { label: 'Use session default', description: profile.environment?.displayName ?? 'No default selected', detail: profile.environment?.url, apiUrl: undefined as string | undefined, id: undefined as string | undefined },
                 ...envResult.environments.map(env => ({
@@ -239,7 +239,7 @@ export class DataverseNotebookController implements vscode.Disposable {
         const effectiveUrl = requestedUrl ?? sessionDefault?.url;
         if (!effectiveUrl) throw new Error('No environment selected. Choose a notebook binding or a session default.');
         const environmentUrl = normalizeEnvironmentUrl(effectiveUrl);
-        const environments = await this.daemon.envList(undefined, undefined, profileName);
+        const environments = await this.daemon.envList(undefined, undefined, profileSelector(profile));
         const environment = environments.environments.find(env => normalizeEnvironmentUrl(env.apiUrl) === environmentUrl);
         const config = await this.daemon.envConfigGet(environmentUrl);
         const defaultMatches = profile.environment?.url && normalizeEnvironmentUrl(profile.environment.url) === environmentUrl;

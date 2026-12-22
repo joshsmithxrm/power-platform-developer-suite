@@ -41,6 +41,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The profile you choose is the one that is used.** If another PPDS window or command deleted a profile while the extension still showed it, its number or name could belong to another account, and Delete, Rename, Select, Set Default Environment or an open panel then acted on that account's profile. The extension now says exactly which profile it means, and shows a message to refresh the list if that profile is gone. After you create a profile, the environment you pick is saved in that profile (#2156).
+- **A panel acts only when it knows its profile and environment.** If a panel could not read the profile list, or the active profile has no environment, its requests used whichever profile was active by then, also for Set Trace Level, Delete, Save and Publish All. The panel now reads the list again, does nothing with that click and says why (#2156, #2075).
+- Export in the query panel runs as the profile whose rows it shows, also in a panel opened from a notebook (#2075).
 - The third-party notices now list `dompurify` and `marked`, which the extension already included.
 - Data Explorer: a `TOP` or `DISTINCT` you typed is no longer removed before the query is sent. It used to be dropped whenever Top N and DISTINCT were not switched on in the menu, so the query returned other rows than asked for. Top N now replaces only the number, and keeps a typed `DISTINCT`. Where the panel cannot be sure that Top N or DISTINCT covers the whole result, as in a `UNION`, it does not run the query and says why (#2301).
 - Exporting a query says when the 100,000-row limit left rows out, and exporting a notebook cell says when the query has more rows than the cell returned.

@@ -1011,6 +1011,35 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         (await File.ReadAllTextAsync(_path)).Should().Be(content);
     }
 
+    /// <summary>A file of a newer PPDS can be read, but a save would drop what this version does not know, so it is refused.</summary>
+    [Fact]
+    public async Task AFileOfANewerVersion_IsRead_ButNeverRewritten()
+    {
+        await SeedAsync();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(_path))!;
+        json["version"] = ProfileStore.CurrentVersion + 1;
+        json["onlyInTheNewerVersion"] = "kept";
+        var content = json.ToJsonString();
+        await File.WriteAllTextAsync(_path, content);
+        using var store = new ProfileStore(_path);
+
+        var profiles = await store.LoadAsync();
+        profiles.Profiles.Should().HaveCount(2);
+        profiles.SetActiveByIndex(2);
+
+        foreach (var change in new Func<Task>[]
+                 {
+                     () => store.SaveAsync(profiles),
+                     () => store.SaveAsync(new ProfileCollection()),
+                     () => store.UpdateProfileAsync("one", p => p.LastUsedAt = DateTimeOffset.UtcNow),
+                 })
+        {
+            (await FluentActions.Awaiting(change).Should().ThrowAsync<ProfilesFileException>())
+                .Which.Message.Should().Contain("newer version of PPDS").And.Contain(Path.GetFullPath(_path));
+            (await File.ReadAllTextAsync(_path)).Should().Be(content);
+        }
+    }
+
     /// <summary>A load works in a folder this user cannot write (a load takes no lock and creates no lock file).</summary>
     [Fact]
     public async Task ALoadInAReadOnlyFolder_Works()

@@ -204,6 +204,9 @@ public sealed record ProfileSummary
     /// </summary>
     internal string? ProfileFingerprint { get; init; }
 
+    /// <summary>The profile's <see cref="RpcProfileIdentity"/>, for the daemon's answers (null for a summary not made from a profile).</summary>
+    internal string? ProfileIdentity { get; init; }
+
     /// <summary>
     /// Hashes the index, the name, the creation time and every sign-in identity field of a profile, so that two profiles
     /// have the same value only when all of these are equal. The hash does not reveal the account fields.
@@ -240,7 +243,8 @@ public sealed record ProfileSummary
             EnvironmentUrl = profile.Environment?.Url,
             CreatedAt = profile.CreatedAt,
             LastUsedAt = profile.LastUsedAt,
-            ProfileFingerprint = Fingerprint(profile)
+            ProfileFingerprint = Fingerprint(profile),
+            ProfileIdentity = RpcProfileIdentity.Create(profile)
         };
     }
 }
