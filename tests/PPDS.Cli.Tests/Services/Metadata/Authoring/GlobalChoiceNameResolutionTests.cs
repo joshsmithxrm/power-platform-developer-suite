@@ -637,7 +637,7 @@ public sealed class GlobalChoiceDeleteCommandTests
 
     private static async Task<(int Exit, string Stdout, string Stderr)> Invoke(IMetadataAuthoringService service, bool json, string? mode, CancellationToken token, string? input = null)
     {
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(service)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());

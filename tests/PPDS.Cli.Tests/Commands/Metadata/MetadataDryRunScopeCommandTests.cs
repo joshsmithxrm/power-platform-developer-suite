@@ -152,7 +152,7 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
         Task<ServiceProvider> Provider(CancellationToken token)
         {
             Assert.False(bound); bound = true; actualToken = token; providerCalls++;
-            return Task.FromResult(new ServiceCollection().AddSingleton(service.Object)
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object)
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
                 .BuildServiceProvider());
         }
@@ -224,7 +224,7 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
         service.Setup(s => s.DeleteOptionValueAsync(It.IsAny<DeleteOptionValueRequest>(), It.IsAny<CancellationToken>())).Returns((DeleteOptionValueRequest r, CancellationToken ct) => Done(r, ct));
         service.Setup(s => s.UpdateStatusReasonAsync(It.IsAny<UpdateStatusReasonRequest>(), It.IsAny<CancellationToken>())).Returns(async (UpdateStatusReasonRequest r, CancellationToken ct) => { await Done(r, ct); return MetadataLabelWriteResult.None; });
         service.Setup(s => s.RemoveStatusReasonAsync(It.IsAny<RemoveStatusReasonRequest>(), It.IsAny<CancellationToken>())).Returns((RemoveStatusReasonRequest r, CancellationToken ct) => Done(r, ct));
-        Task<ServiceProvider> Provider(CancellationToken ct) { actual = ct; providers++; return Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()); }
+        Task<ServiceProvider> Provider(CancellationToken ct) { actual = ct; providers++; return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()); }
         var command = MetadataCommandGroup.Create(Provider);
         Assert.NotEmpty(command.Parse((args + " --solution SyntheticSolution --dry-run").Split(' ')).Errors);
         using var stdout = new StringWriter(); using var stderr = new StringWriter(); using var cts = new CancellationTokenSource();
@@ -245,7 +245,7 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
     public async Task ServiceWithoutOptionalCapability_FailsClosedBeforeAnyDeleteCall()
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict); var providers = 0;
-        Task<ServiceProvider> Provider(CancellationToken _) { providers++; return Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()); }
+        Task<ServiceProvider> Provider(CancellationToken _) { providers++; return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()); }
         using var stdout = new StringWriter(); var oldOut = Console.Out;
         try
         {

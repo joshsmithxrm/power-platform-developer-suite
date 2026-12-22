@@ -313,7 +313,7 @@ public class CleanCommandTests : IDisposable
             using var output = new StringWriter();
             var exit = await CleanCommand.ExecuteAsync(new FileInfo(file), null, null, dryRun,
                 new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
-                _ => Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()),
+                _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()),
                 outputWriter: new JsonOutputWriter(output));
             using var document = JsonDocument.Parse(output.ToString());
             return (exit, document.RootElement.Clone(), service);

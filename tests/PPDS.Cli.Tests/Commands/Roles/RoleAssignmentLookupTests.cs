@@ -889,7 +889,7 @@ public sealed class RoleAssignmentLookupTests
     private Task<ServiceProvider> Provider(string? profile, string? environment, GlobalOptionValues options, CancellationToken ct)
     {
         var pool = _dataverse.Pool;
-        return Task.FromResult(new ServiceCollection()
+        return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IRoleService>(new RoleService(pool, new InactiveFakeShakedownGuard(), NullLogger<RoleService>.Instance))
             .AddSingleton<IUserService>(new UserService(pool, NullLogger<UserService>.Instance))
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile(), EnvironmentUrl = "https://contoso.example" })

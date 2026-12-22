@@ -211,7 +211,8 @@ public static class GlobalOptions
             Verbose = parseResult.GetValue(Resolve(parseResult.CommandResult.Command, Verbose)),
             Debug = parseResult.GetValue(Resolve(parseResult.CommandResult.Command, Debug)),
             OutputFormat = GetOutputFormatValue(parseResult),
-            CorrelationId = parseResult.GetValue(Resolve(parseResult.CommandResult.Command, CorrelationId))
+            CorrelationId = parseResult.GetValue(Resolve(parseResult.CommandResult.Command, CorrelationId)),
+            ConfirmEnvironment = parseResult.GetValue(EnvironmentConfirmation.Option)
         };
     }
 
@@ -318,6 +319,9 @@ public static class GlobalOptions
 /// </summary>
 public sealed class GlobalOptionValues
 {
+    /// <summary>The address given with <c>--confirm-env</c>. Null when it was not given, or the command does not write.</summary>
+    public string? ConfirmEnvironment { get; init; }
+
     /// <summary>
     /// Whether --quiet was specified.
     /// </summary>

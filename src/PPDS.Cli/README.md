@@ -180,7 +180,7 @@ The saved type decides whether writes to the environment need a confirmation: Pr
 
 #### Confirming a protected environment
 
-Form, view and flow state changes and `solutions import` write to a protected environment only when you confirm its address with `--confirm-env <url>`. (`api request` and `model-driven-app` have an older option without an address, `--confirm`.) Without it nothing is written and the command exits 11. At a terminal, `solutions import` asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+Every command that writes to Dataverse, except the `data` commands, writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
 
 A build machine normally has no saved types, so a pipeline needs the option for every environment:
 
