@@ -87,7 +87,7 @@ public sealed class MetadataDeletePreviewResult
     };
 
     internal PpdsException Refusal() => new DeleteRefusalException(
-        Status == "blocked" ? PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DependencyConflict : ErrorCodes.Operation.Internal,
+        Status == "blocked" ? PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DependencyConflict : ErrorCodes.MetadataAuthoring.DependencyCheckIncomplete,
         Status == "blocked" ? $"Deletion is blocked by {DistinctComponentCount} component(s) across {DependencyRowCount} dependency row(s)." : "Deletion dependency inspection is incomplete; no deletion is permitted.",
         RefusalExitCode, new Dictionary<string, object> { ["preview"] = this }, FailureCause);
 }

@@ -87,7 +87,6 @@ public sealed class PluginRegistrationConfig
     public void Validate()
     {
         var errors = new List<string>();
-        var hasDuplicateStepNames = false;
 
         foreach (var assembly in Assemblies)
         {
@@ -129,7 +128,6 @@ public sealed class PluginRegistrationConfig
                 {
                     if (origins.Count > 1)
                     {
-                        hasDuplicateStepNames = true;
                         errors.Add(
                             $"Plugin type '{type.TypeName}' has {origins.Count} steps resolving to the same name '{name}'. " +
                             $"Conflicting sources: {string.Join("; ", origins)}. " +
@@ -144,11 +142,7 @@ public sealed class PluginRegistrationConfig
         {
             var message = $"Plugin registration configuration is invalid:\n{string.Join("\n", errors)}";
 
-            // Duplicate step names are a user configuration error, not an internal failure (GH #1668).
-            if (hasDuplicateStepNames)
-                throw new PpdsException(ErrorCodes.Validation.InvalidValue, message);
-
-            throw new InvalidOperationException(message);
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue, message);
         }
     }
 }

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
 using PPDS.Migration.Models;
+using PPDS.Internal;
 
 namespace PPDS.Migration.Formats
 {
@@ -119,7 +120,7 @@ namespace PPDS.Migration.Formats
 
         private UserMappingCollection ParseMappings(XDocument doc)
         {
-            var root = doc.Root ?? throw new InvalidOperationException("User mapping XML has no root element");
+            var root = doc.Root ?? throw new InvalidOperationException("User mapping XML has no root element") { Data = { [ErrorCodeData.Key] = "Validation.SchemaInvalid" } };
             ValidateConflictStructure(root);
             var collection = new UserMappingCollection();
 

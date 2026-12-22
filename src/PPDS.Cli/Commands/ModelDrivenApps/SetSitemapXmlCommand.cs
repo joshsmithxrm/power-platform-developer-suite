@@ -74,7 +74,7 @@ public static class SetSitemapXmlCommand
         if (!File.Exists(xmlPath))
         {
             writer.WriteError(new StructuredError(ErrorCodes.Validation.FileNotFound, $"File not found: {xmlPath}"));
-            return ExitCodes.InvalidArguments;
+            return ExitCodes.NotFoundError;
         }
 
         try

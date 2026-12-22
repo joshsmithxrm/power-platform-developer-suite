@@ -135,7 +135,7 @@ public sealed class DataFilterRecheckCommandTests
                 _fake.Add("c", ("numberofemployees", 0));
         });
 
-        exit.Should().Be(ExitCodes.Failure);
+        exit.Should().Be(ExitCodes.PreconditionFailed);
         stdout.Should().Contain("Operation.SelectionChanged");
         _written.Should().BeEmpty();
     }

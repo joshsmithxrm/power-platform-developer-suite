@@ -116,7 +116,7 @@ public sealed class MetadataDeletePreviewTests
     {
         using var fixture = new Fixture { IncludeOption = false };
         var result = await fixture.RunAsync(noun, true, true);
-        Assert.Equal(ExitCodes.ValidationError, result.Exit);
+        Assert.Equal(ExitCodes.NotFoundError, result.Exit);
         using var document = JsonDocument.Parse(result.Out);
         Assert.False(document.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal("MetadataAuthoring.OptionNotFound", document.RootElement.GetProperty("error").GetProperty("code").GetString());
@@ -163,7 +163,7 @@ public sealed class MetadataDeletePreviewTests
     {
         using var fixture = new Fixture();
         var result = await fixture.RunAsync("entity", true, true, blankSolution: true);
-        Assert.Equal(ExitCodes.ValidationError, result.Exit);
+        Assert.Equal(ExitCodes.InvalidArguments, result.Exit);
         using var document = JsonDocument.Parse(result.Out);
         Assert.False(document.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal("Validation.RequiredField", document.RootElement.GetProperty("error").GetProperty("code").GetString());

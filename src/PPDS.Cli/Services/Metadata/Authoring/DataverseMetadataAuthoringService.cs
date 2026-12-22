@@ -948,7 +948,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     /// <summary>
     /// The relationship write failed. A Dataverse fault is a refusal: the single request was not applied, so nothing
     /// was changed, and only Dataverse's typed fault code is shown (its message can carry ids). Any other failure may
-    /// have no answer from Dataverse behind it, so its message says that the outcome is unknown. The mapper's classification (sign-in, connection) is kept.
+    /// have no answer from Dataverse behind it, so its outcome is unknown.
     /// </summary>
     private static PpdsException RelationshipWriteFailure(Exception ex)
     {
@@ -961,8 +961,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             return new PpdsException(MetadataErrorCodes.SdkOperationFailed,
                 AppendDataverseFaultCode("Dataverse refused the relationship update, so nothing was changed.", ex), ex);
 
-        return NormalizeColumnLabelSdkFailure(ex,
-            "The relationship update failed without an answer from Dataverse, so whether it was applied is unknown. Read the relationship's current settings (a dry run of the same update shows them) before trying again.");
+        return new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
+            "The relationship update failed without an answer from Dataverse, so whether it was applied is unknown. Read the relationship's current settings (a dry run of the same update shows them) before trying again.", ex);
     }
 
     /// <summary>

@@ -414,7 +414,7 @@ internal static class PluginImagePruningService
                 RequiresReauthentication = ex is PPDS.Dataverse.Resilience.DataverseAuthenticationException { RequiresReauthentication: true }
             };
 
-        var code = exitCode == ExitCodes.ConnectionError ? mapped.Code : ErrorCodes.Validation.InvalidValue;
+        var code = mapped.Code;
         return new PpdsException(code, userMessage, ex);
     }
 

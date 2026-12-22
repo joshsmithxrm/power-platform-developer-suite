@@ -202,7 +202,7 @@ public sealed class MetadataDeleteDependencyTests
     {
         using var f = new Fixture(family) { AllowDelete = true, DependencyShape = "more-records" };
         var ex = await Assert.ThrowsAnyAsync<PpdsException>(() => f.Run(dryRun: false));
-        Assert.Equal(ErrorCodes.Operation.Internal, ex.ErrorCode);
+        Assert.Equal(ErrorCodes.MetadataAuthoring.DependencyCheckIncomplete, ex.ErrorCode);
         Assert.Equal("Deletion dependency inspection is incomplete; no deletion is permitted.", ex.UserMessage);
         Assert.Equal(ExitCodes.Incomplete, ExceptionMapper.ToExitCode(ex));
         f.AssertReadsAndReturned();

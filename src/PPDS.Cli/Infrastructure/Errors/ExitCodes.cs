@@ -8,16 +8,16 @@ public static class ExitCodes
     /// <summary>Operation completed successfully.</summary>
     public const int Success = 0;
 
-    /// <summary>Partial success - some records failed but operation completed.</summary>
+    /// <summary>Some of the work was done and some was not, or a comparison found differences.</summary>
     public const int PartialSuccess = 1;
 
-    /// <summary>Operation failed - could not complete.</summary>
+    /// <summary>The operation failed, and no other code says more.</summary>
     public const int Failure = 2;
 
-    /// <summary>Invalid arguments provided.</summary>
+    /// <summary>An argument, or a file that was named, cannot be used as it is. Nothing was sent to Dataverse to change it.</summary>
     public const int InvalidArguments = 3;
 
-    /// <summary>Connection to Dataverse failed.</summary>
+    /// <summary>Dataverse or another service was not reached, did not answer in time, or asked to slow down.</summary>
     public const int ConnectionError = 4;
 
     /// <summary>Authentication failed.</summary>
@@ -29,18 +29,21 @@ public static class ExitCodes
     /// <summary>Mapping required - auto-mapping incomplete, need --generate-mapping or --skip-unmapped.</summary>
     public const int MappingRequired = 7;
 
-    /// <summary>Validation error - incomplete mapping file, schema mismatch, etc.</summary>
+    /// <summary>The input was read and did not pass a check: a mapping file, a filter that matches nothing, a limit.</summary>
     public const int ValidationError = 8;
 
-    /// <summary>Forbidden - action not allowed (e.g., deleting managed component).</summary>
+    /// <summary>Not allowed: a managed component or a missing privilege.</summary>
     public const int Forbidden = 9;
 
-    /// <summary>Precondition failed - operation blocked by current state (e.g., has children).</summary>
+    /// <summary>What is there now is in the way: dependents, a name in use, a draft or record that changed meanwhile.</summary>
     public const int PreconditionFailed = 10;
 
     /// <summary>Confirmation required - interactive prompt needed but stdin is redirected. Use --force to bypass.</summary>
     public const int ConfirmationRequired = 11;
 
-    /// <summary>The check could not be completed; the result is unknown (neither match nor drift).</summary>
+    /// <summary>
+    /// The command ran and could not establish the outcome: a check that was not completed, or a write that was not
+    /// confirmed (maintainer decision, #1672).
+    /// </summary>
     public const int Incomplete = 12;
 }

@@ -112,7 +112,7 @@ public sealed class MetadataDraftOptionReadTests
         Exception failure = interruption == "timeout" ? new TimeoutException("synthetic") : new OperationCanceledException("synthetic");
         using var f = new Fixture(kind) { InsertFailure = failure };
         var error = await Assert.ThrowsAsync<PpdsException>(() => f.AddAsync());
-        Assert.Equal(MetadataErrorCodes.SdkOperationFailed, error.ErrorCode);
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, error.ErrorCode);
         Assert.Same(failure, error.InnerException);
         Assert.Contains("whether it was added is unknown", error.Message);
         Assert.Contains(interruption == "timeout" ? "timed out after the request was sent" : "was cancelled after the request was sent", error.Message);
@@ -307,7 +307,7 @@ public sealed class MetadataDraftOptionReadTests
             f.WriteFailureFactory = () => { f.Cancel(); return f.Cancellation; };
             // The write was sent when the caller cancelled, so Dataverse may still finish it (#2047).
             var ex = await Assert.ThrowsAsync<PpdsException>(() => remove ? f.RemoveAsync(10000) : f.UpdateAsync(10000));
-            Assert.Equal(MetadataErrorCodes.SdkOperationFailed, ex.ErrorCode);
+            Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, ex.ErrorCode);
             Assert.Same(f.Cancellation, ex.InnerException);
             Assert.Contains($"was cancelled after the request was sent. Dataverse may still finish it, so whether it was {(remove ? "removed" : "updated")} is unknown.", ex.Message);
         }
@@ -318,15 +318,15 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("choice", false)]
     [InlineData("status", true)]
     [InlineData("choice", true)]
-    public async Task UpdateAndRemove_NonCallerCancellation_KeepsSdkFailure(string kind, bool remove)
+    public async Task UpdateAndRemove_NonCallerCancellation_IsNotConfirmed(string kind, bool remove)
     {
-        // A transport-level cancellation (caller's token not cancelled) may hide a committed write, so it keeps
-        // the previous MetadataAuthoring.SdkOperationFailed reporting.
+        // A transport-level cancellation (caller's token not cancelled) may hide a committed write, so it is
+        // reported like every other write without an answer.
         using var f = new Fixture(kind);
         var transport = new TaskCanceledException("Synthetic HTTP-layer timeout");
         f.WriteFailureFactory = () => transport;
         var ex = await Assert.ThrowsAsync<PpdsException>(() => remove ? f.RemoveAsync(10000) : f.UpdateAsync(10000));
-        Assert.Equal(MetadataErrorCodes.SdkOperationFailed, ex.ErrorCode);
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, ex.ErrorCode);
         Assert.Same(transport, ex.InnerException);
     }
 

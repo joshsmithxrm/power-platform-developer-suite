@@ -174,7 +174,7 @@ public sealed partial class MetadataLeaseLifetimeTests
         Assert.DoesNotContain("Synthetic SDK fault", error.Message); // a raw (non-PPDS) cause's text is never quoted
         Assert.NotEmpty(h.CacheEvents);
         Assert.DoesNotContain(h.AttemptedStages, s => s == "publish");
-        AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 2);
+        AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 12);
         h.AssertReturned();
     }
 
@@ -195,7 +195,7 @@ public sealed partial class MetadataLeaseLifetimeTests
         var cause = error.InnerException;
         while (cause != null && cause is not PPDS.Dataverse.Resilience.DataverseAuthenticationException) cause = cause.InnerException;
         Assert.Same(h.Injected, cause);
-        AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 2);
+        AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 12);
         h.AssertReturned();
     }
 
@@ -363,7 +363,7 @@ public sealed partial class MetadataLeaseLifetimeTests
             if (stage == "publish" && fault is "cancel" or "checkout-cancel") return MetadataErrorCodes.PublishNotCompleted;
             if (stage == "publish") return PublishAfterWrite;
             var isWrite = stage is "insert" or "option-update" or "option-remove" or "status-insert" or "table-create";
-            if (fault == "cancel" && isWrite) return MetadataErrorCodes.SdkOperationFailed; // Sent, so the outcome is unknown (#2047).
+            if (fault == "cancel" && isWrite) return MetadataErrorCodes.WriteNotConfirmed; // Sent, so the outcome is unknown (#2047).
             if (fault == "checkout" && (isWrite || CodedAcquisitionBoundaries().Any(row => (string)row[0] == route && (string)row[1] == stage)))
                 return ErrorCodes.Connection.Timeout;
             if (fault.StartsWith("checkout", StringComparison.Ordinal)) return null;

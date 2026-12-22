@@ -12,6 +12,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using PPDS.Internal;
 
 namespace PPDS.Auth.Profiles;
 
@@ -931,7 +932,7 @@ public sealed class ProfileStore : IDisposable
             _logger?.LogError(ex, "Failed to delete v1 profile file: {FilePath}", _filePath);
             throw new InvalidOperationException(
                 $"Failed to migrate from v1 profile schema. Please manually delete '{_filePath}' and re-authenticate.",
-                ex);
+                ex) { Data = { [ErrorCodeData.Key] = "Validation.ProfilesFileInvalid" } };
         }
     }
 

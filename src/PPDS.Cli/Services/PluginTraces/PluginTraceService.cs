@@ -415,7 +415,7 @@ public class PluginTraceService : IPluginTraceService
         }
 
         var org = result.Entities.FirstOrDefault()
-            ?? throw new InvalidOperationException("Organization record not found.");
+            ?? throw new PpdsException(ErrorCodes.PluginTrace.SetSettingsFailed, "Organization record not found.");
 
         // Update the trace setting
         var update = new Entity("organization", org.Id)

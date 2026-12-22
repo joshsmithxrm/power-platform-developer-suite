@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Invocation;
 using PPDS.Cli.Commands.Api;
 using PPDS.Cli.Commands.Auth;
 using PPDS.Cli.Commands.Forms;
@@ -112,10 +113,6 @@ public static class Program
 
             return await InvokeAsync(parseResult);
         }
-        catch (OperationCanceledException)
-        {
-            return ExitCodes.Success;
-        }
         catch (Exception ex)
         {
             var debug = args.Any(a => a == "--debug");
@@ -148,10 +145,33 @@ public static class Program
 
     /// <summary>
     /// Runs a parsed command line. A value refused by an option value rule (a damaged record id, #1949) ends the run
-    /// with <see cref="ExitCodes.InvalidArguments"/> before any command action runs.
+    /// with <see cref="ExitCodes.InvalidArguments"/> before any command action runs, and so does every other command line
+    /// the parser refuses, such as one without a required option.
     /// </summary>
     internal static async Task<int> InvokeAsync(ParseResult parseResult)
-        => OptionValueRules.Refusal(parseResult) ?? await parseResult.InvokeAsync();
+    {
+        if (OptionValueRules.Refusal(parseResult) is { } refused)
+            return refused;
+
+        try
+        {
+            // The parser's own handler would print a stack trace and exit 1, which means that a part of the work was done.
+            var exitCode = await parseResult.InvokeAsync(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
+            return parseResult.Action is ParseErrorAction ? ExitCodes.InvalidArguments : exitCode;
+        }
+        catch (Exception ex)
+        {
+            // A failure outside the command's own error handling, such as a filter file that is not valid JSON.
+            var options = parseResult.CommandResult.Command.Options;
+            var debug = options.OfType<Option<bool>>().Any(option => option.Name == "--debug" && parseResult.GetValue(option));
+            var format = options.OfType<Option<OutputFormat>>().Any(option => parseResult.GetValue(option) == OutputFormat.Json)
+                ? OutputFormat.Json
+                : OutputFormat.Text;
+            var (error, exitCode) = ExceptionMapper.MapWithExitCode(ex, debug: debug);
+            ServiceFactory.CreateOutputWriter(format, debug).WriteError(error);
+            return exitCode;
+        }
+    }
 
     /// <summary>Constructs the command tree without invoking startup or command actions.</summary>
     /// <param name="includeInternal">Whether to register the internal command group.</param>

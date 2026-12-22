@@ -1053,21 +1053,23 @@ Short options cannot be joined: write `-f json`, not `-fjson`.
 
 ## Exit Codes
 
+The error code decides the exit code. [Exit codes and error codes](https://joshsmithxrm.github.io/ppds-docs/docs/reference/exit-codes) lists the exit code of every error code, and the results that have an exit code without an error.
+
 | Code | Name | Description |
 |------|------|-------------|
-| 0 | Success | Operation completed successfully |
-| 1 | PartialSuccess | Some items failed. A data command that stopped at the first error also exits 1 |
-| 2 | Failure | Operation failed |
-| 3 | InvalidArguments | Invalid command-line arguments |
-| 4 | ConnectionError | Failed to connect to Dataverse |
-| 5 | AuthError | Authentication failed |
-| 6 | NotFoundError | Resource not found (profile, environment, file) |
-| 7 | MappingRequired | Auto-mapping incomplete; use `--generate-mapping` or `--skip-unmapped` |
-| 8 | ValidationError | Validation error (for example, an incomplete mapping file) |
-| 9 | Forbidden | Action not allowed (for example, deleting a managed component) |
-| 10 | PreconditionFailed | Operation blocked by current state (for example blocking dependencies) |
+| 0 | Success | It worked |
+| 1 | PartialSuccess | Some of the work was done and some was not, or a comparison found differences. A data command that stopped at the first error also exits 1 |
+| 2 | Failure | It failed, and no other code says more |
+| 3 | InvalidArguments | An argument, or a file you named, cannot be used as it is. Nothing was changed in Dataverse |
+| 4 | ConnectionError | Dataverse or another service was not reached, did not answer in time, or asked PPDS to slow down |
+| 5 | AuthError | Not signed in, or the sign-in was refused |
+| 6 | NotFoundError | Something you named does not exist: a profile, an environment, a file, a table, a record |
+| 7 | MappingRequired | `data load` could not match every column; use `--generate-mapping` or `--skip-unmapped` |
+| 8 | ValidationError | The input was read and did not pass a check: a mapping file, a filter that matches nothing, more records than `--max-affected` |
+| 9 | Forbidden | Not allowed: a managed component or a missing privilege |
+| 10 | PreconditionFailed | What is there now is in the way: dependents, a name in use, a draft or record that changed meanwhile |
 | 11 | ConfirmationRequired | A confirmation is missing or names another environment, and nothing was changed. The error names the option to use: `--confirm-env <url>` for a protected environment, `--force` for a question that nobody can answer because stdin is redirected |
-| 12 | Incomplete | The check could not be completed; the result is unknown (neither match nor drift). Used by `plugins diff` (0 match, 1 drift, 12 incomplete), version 2.0 `plugins deploy` post-deploy verification, and schema-delete dependency checks, both for `--dry-run` and for a real delete that is refused (blocked is 10). The data commands that write use it when Dataverse did not answer for a write: check the target before retrying |
+| 12 | Incomplete | The command ran and cannot say how it ended: a check that was not completed (`plugins diff`, the check after `plugins deploy`, the dependencies of a schema delete), or a write that was not confirmed (data, metadata, solution import, flows). Look at the environment before you run it again |
 
 ---
 

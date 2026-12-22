@@ -104,6 +104,7 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
             // #1761: a cancelled publish after the committed, confirmed update is MetadataAuthoring.PublishNotCompleted, not a plain cancellation.
             var publishCancel = kind == "cancel" && boundary.StartsWith("publish", StringComparison.Ordinal);
             var updateUnanswered = boundary == "update-sdk" && (kind is "cancel" or "timeout");
+            var publishUnanswered = boundary == "publish-sdk" && kind == "timeout";
             var wrappedCancel = publishCancel || updateUnanswered;
             if (publishCancel)
             {
@@ -135,13 +136,13 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
             var expectedCode = kind switch
             {
                 "coded" => "Synthetic.Coded",
-                "cancel" when publishCancel => MetadataErrorCodes.PublishNotCompleted,
-                "cancel" when updateUnanswered => MetadataErrorCodes.SdkOperationFailed,
+                _ when publishCancel || publishUnanswered => MetadataErrorCodes.PublishNotCompleted,
+                _ when updateUnanswered => MetadataErrorCodes.WriteNotConfirmed,
                 "cancel" => "Operation.Cancelled",
                 "timeout" or "pool" => "Connection.Timeout",
                 _ => "Operation.Internal"
             };
-            AssertCli(error, expectedCode, kind is "timeout" or "pool" ? 4 : 2);
+            AssertCli(error, expectedCode, wrappedCancel || publishUnanswered ? 12 : kind is "timeout" or "pool" ? 4 : 2);
             var afterUpdate = boundary.StartsWith("publish", StringComparison.Ordinal);
             Assert.Equal(afterUpdate ? "Changed" : "Existing", h.StoredLabel);
             Assert.Equal(afterUpdate || updateUnanswered ? new[] { "list", "entity" } : [], h.Cache.Select(e => e.Name));

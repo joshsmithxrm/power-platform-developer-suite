@@ -22,6 +22,7 @@ using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
+using PPDS.Internal;
 
 namespace PPDS.Migration.Export
 {
@@ -146,7 +147,7 @@ namespace PPDS.Migration.Export
                         entity.Fields.Any(field => field.IsFileColumn ||
                             field.Type.Equals("image", StringComparison.OrdinalIgnoreCase) ||
                             field.Type.Equals("binary", StringComparison.OrdinalIgnoreCase))))
-                        throw new InvalidOperationException("Bounded export does not permit relationship or binary/file expansion.");
+                        throw new InvalidOperationException("Bounded export does not permit relationship or binary/file expansion.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidArguments" } };
                 }
 
                 // Pre-fetch approximate record counts for partition routing.
@@ -647,9 +648,9 @@ namespace PPDS.Migration.Export
                         var cannotContinue = response.MoreRecords &&
                             (response.Entities.Count == 0 || response.Entities.Count == remaining);
                         if (exceedsBudget || cannotContinue)
-                            throw new InvalidOperationException("Bounded export exceeded its row budget or received an unsafe paging response; no rows were truncated.");
+                            throw new InvalidOperationException("Bounded export exceeded its row budget or received an unsafe paging response; no rows were truncated.") { Data = { [ErrorCodeData.Key] = "Data.ExportFailed" } };
                         if (response.MoreRecords && string.IsNullOrWhiteSpace(response.PagingCookie))
-                            throw new InvalidOperationException("Bounded export requires a nonempty paging cookie before continuation; simple paging is not supported.");
+                            throw new InvalidOperationException("Bounded export requires a nonempty paging cookie before continuation; simple paging is not supported.") { Data = { [ErrorCodeData.Key] = "Data.ExportFailed" } };
                     }
 
                     records.AddRange(WithoutUnrequestedParties(response.Entities, entitySchema));

@@ -63,7 +63,7 @@ public sealed class FlowActivationService : IFlowActivationService
                     throw new PpdsException(ErrorCodes.Validation.InvalidValue,
                         "Only modern cloud-flow definitions (category 5, type 1) can be enabled or disabled.");
                 if (!await IsSolutionMemberAsync(flow.Id, request.Solution, cancellationToken))
-                    throw new PpdsException("Flow.SolutionMembershipRequired",
+                    throw new PpdsException(ErrorCodes.Flow.SolutionMembershipRequired,
                         request.Solution is null ? "The flow must be a solution component."
                         : $"Flow '{flow.Id}' is not a component of solution '{request.Solution}'.");
                 selected = [flow];
@@ -92,8 +92,8 @@ public sealed class FlowActivationService : IFlowActivationService
                 EnvironmentUrl = _confirmation.Context.EnvironmentUrl,
                 Solution = request.Solution, RequestedState = request.TargetState,
                 DryRun = true, PlanHash = string.Empty, Flows = items, Excluded = excluded,
-                ErrorCode = overLimit ? "Flow.BatchLimitExceeded"
-                    : items.Any(i => i.Status == "blocked") ? "Flow.PreflightBlocked" : null,
+                ErrorCode = overLimit ? ErrorCodes.Flow.BatchLimitExceeded
+                    : items.Any(i => i.Status == "blocked") ? ErrorCodes.Flow.PreflightBlocked : null,
                 Message = overLimit
                     ? $"Selected {eligible.Count} eligible flows, exceeding --max-flows {request.MaxFlows}. No writes were made; raise the explicit limit or narrow the selection."
                     : items.Any(i => i.Status == "blocked")
@@ -105,7 +105,7 @@ public sealed class FlowActivationService : IFlowActivationService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException("Flow.PreflightFailed", "Could not inspect flow activation preconditions.", ex);
+            throw new PpdsException(ErrorCodes.Flow.PreflightFailed, "Could not inspect flow activation preconditions.", ex);
         }
     }
 
@@ -116,14 +116,14 @@ public sealed class FlowActivationService : IFlowActivationService
         progress ??= NullProgressReporter.Instance;
         // This entry point is mutating even if the fresh selection happens to be unchanged.
         if (_confirmation.Context.IsReadOnly)
-            throw new PpdsException("Flow.ReadOnly", "Flow state changes are not allowed in a read-only session. Use dry run.");
+            throw new PpdsException(ErrorCodes.Flow.ReadOnly, "Flow state changes are not allowed in a read-only session. Use dry run.");
         var plan = await PlanAsync(request, progress, cancellationToken);
         var items = plan.Flows.Select(f => f.Status == "would-change" ? f with { Status = "not-attempted" } : f).ToList();
         var result = plan with { DryRun = false, Flows = items };
         if (plan.ErrorCode is not null) return result;
         if (request.ExpectedPlanHash is not null &&
             !string.Equals(request.ExpectedPlanHash, plan.PlanHash, StringComparison.OrdinalIgnoreCase))
-            return result with { ErrorCode = "Flow.PlanChanged", Message = "The target or plan changed. Review a fresh dry run before executing." };
+            return result with { ErrorCode = ErrorCodes.Flow.PlanChanged, Message = "The target or plan changed. Review a fresh dry run before executing." };
 
         var hasChanges = items.Any(f => f.Status == "not-attempted");
         if (hasChanges || request.ConfirmEnvironment is not null)
@@ -143,7 +143,7 @@ public sealed class FlowActivationService : IFlowActivationService
                 var current = await _flows.GetByIdAsync(planned.Id, cancellationToken)
                     ?? throw new PpdsNotFoundException("Cloud flow", planned.Id.ToString());
                 if (!IsEligible(current) || !await IsSolutionMemberAsync(current.Id, request.Solution, cancellationToken))
-                    throw new PpdsException("Flow.PreconditionChanged", "Flow eligibility or solution membership changed after planning.");
+                    throw new PpdsException(ErrorCodes.Flow.PreconditionChanged, "Flow eligibility or solution membership changed after planning.");
                 var inspected = await InspectAsync(current, request.TargetState, cancellationToken);
                 if (inspected.Status == "unchanged")
                 {
@@ -151,7 +151,7 @@ public sealed class FlowActivationService : IFlowActivationService
                     continue;
                 }
                 if (inspected.Status == "blocked" || HashItem(inspected) != HashItem(planned))
-                    throw new PpdsException("Flow.PreconditionChanged", inspected.Message
+                    throw new PpdsException(ErrorCodes.Flow.PreconditionChanged, inspected.Message
                         ?? "Flow state or connection bindings changed after planning. Review a fresh dry run.");
 
                 // Acquire before marking submitted: cancellation while waiting for a lease cannot have written.
@@ -183,7 +183,7 @@ public sealed class FlowActivationService : IFlowActivationService
                 {
                     Status = submitted ? "unknown" : "cancelled",
                     Phase = writeAccepted ? "verification" : submitted ? "submission" : "precondition",
-                    ErrorCode = "Flow.Cancelled",
+                    ErrorCode = ErrorCodes.Flow.Cancelled,
                     Message = submitted ? "Cancelled after submission; inspect the flow before retrying."
                         : "Cancelled before submitting this flow's change."
                 };
@@ -195,7 +195,7 @@ public sealed class FlowActivationService : IFlowActivationService
                     ex is System.ServiceModel.FaultException<OrganizationServiceFault>;
                 var uncertain = submitted && !knownRejection;
                 var wrapped = ex as PpdsException ?? new PpdsException(
-                    uncertain ? "Flow.OutcomeUnknown" : "Flow.StateChangeFailed",
+                    uncertain ? ErrorCodes.Flow.OutcomeUnknown : ErrorCodes.Flow.StateChangeFailed,
                     knownRejection ? $"Dataverse rejected the state change: {ex.Message}"
                         : "Could not complete the flow state change. Inspect the flow before retrying.", ex);
                 items[index] = planned with
@@ -235,11 +235,11 @@ public sealed class FlowActivationService : IFlowActivationService
     {
         var item = BasicItem(flow, target);
         if (flow.State is not (FlowState.Draft or FlowState.Activated or FlowState.Suspended))
-            return item with { Status = "blocked", ErrorCode = "Flow.StateUnverified",
+            return item with { Status = "blocked", ErrorCode = ErrorCodes.Flow.StateUnverified,
                 Message = "The current flow state is missing or unsupported. No transition can be planned safely." };
         if (item.Status == "unchanged" || target == FlowState.Draft) return item;
         if (!flow.ConnectionReferencesVerified)
-            return item with { Status = "blocked", ErrorCode = "Flow.DependenciesUnverified",
+            return item with { Status = "blocked", ErrorCode = ErrorCodes.Flow.DependenciesUnverified,
                 Message = flow.ConnectionReferenceParseError ?? "Flow dependency definition could not be verified." };
         var references = new List<FlowReferenceDiagnostic>();
         foreach (var name in flow.ConnectionReferenceLogicalNames.Distinct(StringComparer.OrdinalIgnoreCase)
@@ -261,8 +261,8 @@ public sealed class FlowActivationService : IFlowActivationService
         }
         var blocked = references.Any(r => r.Status != "bound");
         return item with { References = references, Status = blocked ? "blocked" : item.Status,
-            ErrorCode = references.Any(r => r.Status == "unreadable") ? "Flow.DependenciesUnverified"
-                : blocked ? "Flow.ConnectionReferenceBlocked" : null,
+            ErrorCode = references.Any(r => r.Status == "unreadable") ? ErrorCodes.Flow.DependenciesUnverified
+                : blocked ? ErrorCodes.Flow.ConnectionReferenceBlocked : null,
             Message = blocked ? "Required connection references are missing, inactive, unbound, or unverified. Run 'ppds connection-references analyze'." : null };
     }
 
@@ -290,7 +290,7 @@ public sealed class FlowActivationService : IFlowActivationService
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested) { }
         return planned with { Status = "unknown", Phase = "verification", ObservedState = observed,
-            ErrorCode = "Flow.VerificationTimeout",
+            ErrorCode = ErrorCodes.Flow.VerificationTimeout,
             Message = $"Requested state was not verified within {request.VerificationTimeout.TotalSeconds:g} seconds. Inspect before retrying." };
     }
 

@@ -35,8 +35,14 @@ public sealed class ColumnLabelFailureClassificationTests(ITestOutputHelper outp
             : new TimeoutException("ClientSecret=" + SecretMarker);
         h.FaultOperation = operation;
         h.Fault = raw;
-        var expectedCode = failure == "auth" ? ErrorCodes.Auth.Expired : ErrorCodes.Connection.Timeout;
-        var expectedExit = failure == "auth" ? ExitCodes.AuthError : ExitCodes.ConnectionError;
+        // A write or a publish that was sent and not answered has an unknown outcome.
+        var (expectedCode, expectedExit) = (failure, operation) switch
+        {
+            ("auth", _) => (ErrorCodes.Auth.Expired, ExitCodes.AuthError),
+            (_, "UpdateAttribute") => (MetadataErrorCodes.WriteNotConfirmed, ExitCodes.Incomplete),
+            (_, "PublishXml") => (MetadataErrorCodes.PublishNotCompleted, ExitCodes.Incomplete),
+            _ => (ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError)
+        };
         string[] expectedOperations = operation switch
         {
             "RetrieveAttribute" => ["RetrieveAttribute"],

@@ -263,7 +263,7 @@ public static class RelationshipCommandGroup
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -509,7 +509,7 @@ public static class RelationshipCommandGroup
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -677,7 +677,7 @@ public static class RelationshipCommandGroup
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {

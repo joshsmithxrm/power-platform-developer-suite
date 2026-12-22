@@ -55,7 +55,8 @@ public sealed class StateCommandTests
         Assert.False(output.Success);
         Assert.Same(result, output.Data);
         Assert.NotNull(output.Error);
-        Assert.Equal(ExitCodes.PartialSuccess, StateCommand.GetExitCode(result));
+        Assert.Equal(ExitCodes.Incomplete, StateCommand.GetExitCode(result));
+        Assert.Equal(ErrorCodes.Flow.OutcomeUnknown, output.Error.Code);
     }
 
     [Theory]
@@ -109,7 +110,7 @@ public sealed class StateCommandTests
             var parsed = command.Parse(arguments);
             Assert.Empty(parsed.Errors);
             var exit = await parsed.InvokeAsync();
-            Assert.Equal(dryRun ? ExitCodes.Success : ExitCodes.Failure, exit);
+            Assert.Equal(dryRun ? ExitCodes.Success : ExitCodes.Incomplete, exit);
             Assert.NotNull(captured);
             Assert.Equal(target, captured.TargetState);
             Assert.Equal(TimeSpan.FromSeconds(17), captured.VerificationTimeout);

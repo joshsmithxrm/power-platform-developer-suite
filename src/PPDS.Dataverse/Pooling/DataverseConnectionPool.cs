@@ -668,7 +668,7 @@ namespace PPDS.Dataverse.Pooling
                             if (!seed.IsReady)
                             {
                                 throw new InvalidOperationException(
-                                    $"Seed connection not ready for {connectionName} after wait. LastError: {seed.LastError}");
+                                    $"Seed connection not ready for {connectionName} after wait. LastError: {seed.LastError}") { Data = { [ErrorCodeData.Key] = "Connection.Failed" } };
                             }
                         }
 

@@ -229,7 +229,7 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
 
         var (error, exitCode) = ExceptionMapper.MapWithExitCode(conflict);
         error.Code.Should().Be(ErrorCodes.Profile.ChangedElsewhere).And.Be("Profile.ChangedElsewhere");
-        exitCode.Should().Be(ExitCodes.Failure);
+        exitCode.Should().Be(ExitCodes.PreconditionFailed);
         error.Message.Should().Contain("Run the command again");
 
         using var services = new ServiceCollection().AddSingleton(stale).BuildServiceProvider();
@@ -262,7 +262,7 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
 
         var (error, exitCode) = ExceptionMapper.MapWithExitCode(locked);
         error.Code.Should().Be(ErrorCodes.Profile.Locked).And.Be("Profile.Locked");
-        exitCode.Should().Be(ExitCodes.Failure);
+        exitCode.Should().Be(ExitCodes.PreconditionFailed);
         error.Message.Should().Contain("another PPDS command");
 
         using var services = new ServiceCollection().AddSingleton(store).BuildServiceProvider();

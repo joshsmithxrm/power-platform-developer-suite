@@ -363,4 +363,63 @@ public class RawWebApiServiceTests
 
         Assert.Equal(body, capturedBody);
     }
+
+    public static TheoryData<string, Exception, string> RequestsWithoutAnAnswer => new()
+    {
+        { "POST", new TaskCanceledException("timeout", new TimeoutException()), ErrorCodes.Operation.WriteNotConfirmed },
+        { "DELETE", new HttpRequestException(HttpRequestError.ResponseEnded), ErrorCodes.Operation.WriteNotConfirmed },
+        { "PATCH", new HttpRequestException("reset", new IOException("reset")), ErrorCodes.Operation.WriteNotConfirmed },
+        // These never left the computer, or change nothing.
+        { "POST", new HttpRequestException(HttpRequestError.ConnectionError, "timed out", new System.Net.Sockets.SocketException(10060)), ErrorCodes.Connection.Failed },
+        { "POST", new HttpRequestException(HttpRequestError.NameResolutionError), ErrorCodes.Connection.Failed },
+        { "GET", new HttpRequestException(HttpRequestError.ResponseEnded), ErrorCodes.Connection.Failed },
+        { "GET", new TaskCanceledException("timeout", new TimeoutException()), ErrorCodes.Connection.Timeout },
+    };
+
+    [Theory]
+    [MemberData(nameof(RequestsWithoutAnAnswer))]
+    public async Task WithoutAnAnswer_AWriteThatWasSentIsNotConfirmed(string method, Exception failure, string expectedCode)
+    {
+        var handler = new Mock<HttpMessageHandler>();
+        handler.Protected()
+            .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .ThrowsAsync(failure);
+        var service = CreateService(new HttpClient(handler.Object));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => service.SendAsync(new RawWebApiRequest
+        {
+            EnvironmentUrl = EnvironmentUrl, Path = "/api/data/v9.2/accounts", Method = new HttpMethod(method)
+        }));
+
+        Assert.Equal(expectedCode, ExceptionMapper.Map(ex).Code);
+        Assert.Equal(expectedCode == ErrorCodes.Operation.WriteNotConfirmed ? 12 : 4, ExceptionMapper.ToExitCode(ex));
+    }
+
+    public static TheoryData<Exception, string> TokenFailures => new()
+    {
+        { new HttpRequestException(HttpRequestError.NameResolutionError), ErrorCodes.Connection.Failed },
+        // As PowerPlatformTokenProvider passes it on.
+        { new AuthenticationException("Failed to acquire token", new Azure.Identity.AuthenticationFailedException("failed",
+            new HttpRequestException(HttpRequestError.ConnectionError, "refused", new System.Net.Sockets.SocketException(10061)))), ErrorCodes.Connection.Failed },
+        { new AuthenticationException("Failed to acquire token", new Azure.Identity.AuthenticationFailedException("failed",
+            new Microsoft.Identity.Client.MsalServiceException("invalid_client", "expired", 401))), ErrorCodes.Api.AuthFailed },
+        { new AuthenticationException("No password found", ErrorCodes.Auth.InvalidCredentials), ErrorCodes.Api.AuthFailed },
+    };
+
+    [Theory]
+    [MemberData(nameof(TokenFailures))]
+    public async Task ATokenRequestWithoutAConnection_IsNotARefusedSignIn(Exception failure, string expectedCode)
+    {
+        _tokenProvider
+            .Setup(p => p.GetTokenForResourceAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+        var service = CreateService(CreateHttpClient(HttpStatusCode.OK, "{}"));
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => service.SendAsync(new RawWebApiRequest
+        {
+            EnvironmentUrl = EnvironmentUrl, Path = "/api/data/v9.2/accounts", Method = HttpMethod.Get
+        }));
+
+        Assert.Equal(expectedCode, ex.ErrorCode);
+    }
 }

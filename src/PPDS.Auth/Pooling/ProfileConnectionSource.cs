@@ -133,7 +133,7 @@ public sealed class ProfileConnectionSource : IDisposable
         {
             throw new InvalidOperationException(
                 $"Profile '{profile.DisplayIdentifier}' has no environment selected. " +
-                "Use 'ppds env select' to select an environment, or provide --environment.");
+                "Use 'ppds env select' to select an environment, or provide --environment.") { Data = { [ErrorCodeData.Key] = "Validation.RequiredField" } };
         }
 
         return new ProfileConnectionSource(
@@ -239,7 +239,7 @@ public sealed class ProfileConnectionSource : IDisposable
                 if (InteractiveSignInGuard.IsFinalSignInFailure(ex))
                     throw;
                 throw new InvalidOperationException(
-                    $"Failed to create connection for profile '{_profile.DisplayIdentifier}': {ex.Message}", ex);
+                    $"Failed to create connection for profile '{_profile.DisplayIdentifier}': {ex.Message}", ex) { Data = { [ErrorCodeData.Key] = ErrorCodeOf(ex) } };
             }
         }
         finally
@@ -317,4 +317,12 @@ public sealed class ProfileConnectionSource : IDisposable
             _lock.Dispose();
         }
     }
+
+    /// <summary>The code of what stopped the connection: the sign-in's own, or <c>Connection.Failed</c>.</summary>
+    internal static string ErrorCodeOf(Exception ex) => ex switch
+    {
+        AuthenticationException auth => auth.ErrorCode ?? "Auth.InvalidCredentials",
+        Microsoft.Identity.Client.MsalException => "Auth.InvalidCredentials",
+        _ => ex.Data[ErrorCodeData.Key] as string ?? "Connection.Failed"
+    };
 }

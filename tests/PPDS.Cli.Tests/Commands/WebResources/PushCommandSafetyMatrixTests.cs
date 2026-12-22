@@ -97,7 +97,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
                 output.Should().Contain("--overwrite-conflicts").And.NotContain("--allow-other-environment");
                 break;
             case Expect.WrongEnvironment:
-                run.Exit.Should().Be(ExitCodes.ConnectionError, output);
+                run.Exit.Should().Be(ExitCodes.InvalidArguments, output);
                 _fake.UpdateContentCallCount.Should().Be(0);
                 output.Should().Contain("--allow-other-environment").And.NotContain("--overwrite-conflicts");
                 break;
@@ -128,7 +128,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         var run = await RunAsync(Other, overwriteConflicts: true, allowOtherEnvironment: false,
             dryRun: dryRun);
 
-        run.Exit.Should().Be(ExitCodes.ConnectionError);
+        run.Exit.Should().Be(ExitCodes.InvalidArguments);
         _fake.UpdateContentCallCount.Should().Be(0);
     }
 
@@ -146,7 +146,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         var run = await InvokeThroughGroupAsync(options);
 
         run.Stderr.Should().Contain("does not exist");
-        run.Exit.Should().Be(ExitCodes.InvalidArguments);
+        run.Exit.Should().Be(ExitCodes.NotFoundError);
     }
 
     private async Task<Run> InvokeThroughGroupAsync(string[] options)

@@ -191,7 +191,7 @@ namespace PPDS.Migration.Import
             {
                 throw new InvalidOperationException(
                     "ImpersonateOwners requires UserMappings to be configured. " +
-                    "Provide a user mapping file with source-to-target user ID mappings.");
+                    "Provide a user mapping file with source-to-target user ID mappings.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidArguments" } };
             }
 
             await ImportPlanGuard.EnsureNoElasticTablesAsync(data.Schema, _connectionPool, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -2423,7 +2423,7 @@ namespace PPDS.Migration.Import
                 {
                     if (!acknowledged || !options.AcknowledgedUserId.HasValue)
                     {
-                        throw new InvalidOperationException($"Unresolved identity conflict for source user {er.Id}.");
+                        throw new InvalidOperationException($"Unresolved identity conflict for source user {er.Id}.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidValue" } };
                     }
 
                     return new EntityReference(EntityNames.SystemUser, options.AcknowledgedUserId.Value);

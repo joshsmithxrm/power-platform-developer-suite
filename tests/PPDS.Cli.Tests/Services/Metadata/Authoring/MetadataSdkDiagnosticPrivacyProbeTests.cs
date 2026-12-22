@@ -38,7 +38,7 @@ public sealed class MetadataSdkDiagnosticPrivacyProbeTests
         Assert.DoesNotContain(Sentinel(payloadKind), readFailure.UserMessage);
         var mapped = ExceptionMapper.MapWithExitCode(error);
         Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, mapped.Error.Code);
-        Assert.Equal(ExitCodes.Failure, mapped.ExitCode);
+        Assert.Equal(ExitCodes.Incomplete, mapped.ExitCode);
         Assert.DoesNotContain(Sentinel(payloadKind), mapped.Error.Message);
         sdk.AssertComplete();
     }

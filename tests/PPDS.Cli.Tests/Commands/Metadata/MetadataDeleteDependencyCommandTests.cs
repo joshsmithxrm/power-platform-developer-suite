@@ -142,7 +142,7 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
         var incompleteResult = await Run(incomplete, noun, true, dryRun: false);
         Assert.Equal(ExitCodes.Incomplete, incompleteResult.Exit);
         using (var json = JsonDocument.Parse(incompleteResult.Out))
-            Assert.Equal(ErrorCodes.Operation.Internal, json.RootElement.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(ErrorCodes.MetadataAuthoring.DependencyCheckIncomplete, json.RootElement.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal(2, incomplete.Requests.OfType<Microsoft.Crm.Sdk.Messages.RetrieveDependenciesForDeleteRequest>().Count());
         incomplete.AssertReadsAndReturned();
     }

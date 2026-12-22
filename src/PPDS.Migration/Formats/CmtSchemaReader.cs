@@ -9,6 +9,7 @@ using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
 using PPDS.Migration.Import;
 using PPDS.Migration.Models;
+using PPDS.Internal;
 
 namespace PPDS.Migration.Formats
 {
@@ -90,12 +91,12 @@ namespace PPDS.Migration.Formats
 
         private MigrationSchema ParseSchema(XDocument doc)
         {
-            var root = doc.Root ?? throw new InvalidOperationException("Schema XML has no root element");
+            var root = doc.Root ?? throw new InvalidOperationException("Schema XML has no root element") { Data = { [ErrorCodeData.Key] = "Validation.SchemaInvalid" } };
 
             // CMT format: <entities> root or <ImportExportXml> with <entities> child
             var entitiesElement = root.Name.LocalName.Equals("entities", StringComparison.OrdinalIgnoreCase)
                 ? root
-                : root.Element("entities") ?? throw new InvalidOperationException("Schema XML has no <entities> element");
+                : root.Element("entities") ?? throw new InvalidOperationException("Schema XML has no <entities> element") { Data = { [ErrorCodeData.Key] = "Validation.SchemaInvalid" } };
 
             var entities = new List<EntitySchema>();
             // Match MigrationSchema.GetEntity so a later "skip" cannot be hidden by the first definition.
@@ -125,7 +126,7 @@ namespace PPDS.Migration.Formats
             var logicalName = element.Attribute("name")?.Value;
             if (string.IsNullOrWhiteSpace(logicalName))
             {
-                throw new InvalidOperationException("Entity element is missing required 'name' attribute.");
+                throw new InvalidOperationException("Entity element is missing required 'name' attribute.") { Data = { [ErrorCodeData.Key] = "Validation.SchemaInvalid" } };
             }
             var displayName = element.Attribute("displayname")?.Value ?? logicalName;
             var objectTypeCode = ParseObjectTypeCode(
@@ -163,7 +164,7 @@ namespace PPDS.Migration.Formats
             // (.Value only returns concatenated text content, losing element structure)
             var filterElements = element.Elements("filter").ToList();
             if (filterElements.Count > 1)
-                throw new InvalidOperationException($"Table '{logicalName}' has more than one <filter> element in the schema. Put all its conditions in one.");
+                throw new InvalidOperationException($"Table '{logicalName}' has more than one <filter> element in the schema. Put all its conditions in one.") { Data = { [ErrorCodeData.Key] = "Validation.SchemaInvalid" } };
             var filterElement = filterElements.FirstOrDefault();
             string? fetchXmlFilter = null;
             if (filterElement != null)
@@ -194,7 +195,7 @@ namespace PPDS.Migration.Formats
             var logicalName = element.Attribute("name")?.Value;
             if (string.IsNullOrWhiteSpace(logicalName))
             {
-                throw new InvalidOperationException("Field element is missing required 'name' attribute.");
+                throw new InvalidOperationException("Field element is missing required 'name' attribute.") { Data = { [ErrorCodeData.Key] = "Validation.SchemaInvalid" } };
             }
             var displayName = element.Attribute("displayname")?.Value ?? logicalName;
             var type = element.Attribute("type")?.Value ?? "string";

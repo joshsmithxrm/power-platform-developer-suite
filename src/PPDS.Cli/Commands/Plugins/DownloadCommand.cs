@@ -387,11 +387,11 @@ public static class DownloadCommand
                 catch (Exception ex)
                 {
                     writer.WriteError(new StructuredError(
-                        ErrorCodes.Validation.DirectoryNotFound,
+                        ErrorCodes.Operation.FileAccessFailed,
                         $"Cannot create directory: {output}",
                         Details: ex.Message,
                         Target: output));
-                    errorCode = ExitCodes.Failure;
+                    errorCode = ErrorExitCodes.Of(ErrorCodes.Operation.FileAccessFailed);
                     return null;
                 }
             }
@@ -413,11 +413,11 @@ public static class DownloadCommand
                 catch (Exception ex)
                 {
                     writer.WriteError(new StructuredError(
-                        ErrorCodes.Validation.DirectoryNotFound,
+                        ErrorCodes.Operation.FileAccessFailed,
                         $"Cannot create directory: {directory}",
                         Details: ex.Message,
                         Target: directory));
-                    errorCode = ExitCodes.Failure;
+                    errorCode = ErrorExitCodes.Of(ErrorCodes.Operation.FileAccessFailed);
                     return null;
                 }
             }
@@ -429,7 +429,7 @@ public static class DownloadCommand
                 ErrorCodes.Validation.InvalidValue,
                 $"Output file already exists. Use --overwrite to replace it.",
                 Target: outputPath));
-            errorCode = ExitCodes.Failure;
+            errorCode = ErrorExitCodes.Of(ErrorCodes.Validation.InvalidValue);
             return null;
         }
 

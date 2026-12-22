@@ -93,13 +93,18 @@ public static class StateCommand
     {
         Success = result.Success,
         Data = result,
-        Error = result.Success ? null : new StructuredError(result.ErrorCode ?? "Flow.Incomplete",
+        Error = result.Success ? null : new StructuredError(
+            result.ErrorCode ?? (HasUnknownOutcome(result) ? ErrorCodes.Flow.OutcomeUnknown : ErrorCodes.Flow.Incomplete),
             result.Message ?? "One or more flow changes were not completed. Inspect the per-flow results.")
     };
 
     internal static int GetExitCode(FlowActivationResult result) => result.Success ? ExitCodes.Success
-        : result.ErrorCode is not null ? ExitCodes.PreconditionFailed
+        : result.ErrorCode is { } code ? ErrorExitCodes.Of(code)
+        : HasUnknownOutcome(result) ? ExitCodes.Incomplete
         : result.Flows.Any(f => f.Status == "succeeded") ? ExitCodes.PartialSuccess : ExitCodes.Failure;
+
+    /// <summary>A change was sent and its result was not seen, so the flow can be in either state.</summary>
+    private static bool HasUnknownOutcome(FlowActivationResult result) => result.Flows.Any(f => f.Status == "unknown");
 
     private static void WriteText(FlowActivationResult result)
     {

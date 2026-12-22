@@ -107,7 +107,7 @@ public static class WaitCommand
                 null,
                 importJobId.ToString());
             writer.WriteError(error);
-            return ExitCodes.Failure;
+            return ExitCodes.Incomplete;
         }
         catch (Exception ex)
         {

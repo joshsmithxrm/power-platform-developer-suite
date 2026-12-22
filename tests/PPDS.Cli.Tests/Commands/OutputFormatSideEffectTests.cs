@@ -107,11 +107,18 @@ public sealed class OutputFormatSideEffectTests : IDisposable
         if (format == OutputFormat.Json) Assert.Contains(System.Text.Json.JsonEncodedText.Encode(path).ToString(), _out.ToString());
 
         await File.WriteAllBytesAsync(path, [9]);
-        Assert.Equal(ExitCodes.Failure, await DownloadAsync(package, format, path, force: false));
+        Assert.Equal(ExitCodes.InvalidArguments, await DownloadAsync(package, format, path, force: false));
         Assert.Equal([9], await File.ReadAllBytesAsync(path));
 
         Assert.Equal(ExitCodes.Success, await DownloadAsync(package, format, path, force: true));
         Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(path));
+
+        // A folder that cannot be made, because a file has its name, is not a folder that somebody named wrongly.
+        foreach (var below in new[] { Path.Combine(path, "a.bin"), Path.Combine(path, "a") + Path.DirectorySeparatorChar })
+        {
+            Assert.Equal(ExitCodes.Failure, await DownloadAsync(package, OutputFormat.Json, below, force: false));
+            Assert.Contains(ErrorCodes.Operation.FileAccessFailed, _out.ToString());
+        }
     }
 
     [Theory]

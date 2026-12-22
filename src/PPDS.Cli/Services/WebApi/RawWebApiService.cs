@@ -5,6 +5,7 @@ using PPDS.Auth.Credentials;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Services.Environment;
+using PPDS.Internal;
 
 namespace PPDS.Cli.Services.WebApi;
 
@@ -47,8 +48,10 @@ public sealed class RawWebApiService : IRawWebApiService, IDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // Without a connection nobody refused the sign-in.
+            var code = ExceptionMapper.Map(ex).Code;
             throw new PpdsException(
-                "Api.AuthFailed",
+                code.StartsWith("Connection.", StringComparison.Ordinal) ? code : ErrorCodes.Api.AuthFailed,
                 $"Failed to acquire token for '{request.EnvironmentUrl}': {ex.Message}",
                 ex);
         }
@@ -92,10 +95,27 @@ public sealed class RawWebApiService : IRawWebApiService, IDisposable
         progress?.ReportPhase("Sending request");
         _logger.LogDebug("Sending {Method} {Url}", request.Method, url);
 
-        var response = await _httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
-        var body = response.Content != null
-            ? await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)
-            : string.Empty;
+        HttpResponseMessage response;
+        string body;
+        try
+        {
+            response = await _httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
+            body = response.Content != null
+                ? await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)
+                : string.Empty;
+        }
+        catch (Exception ex) when (WebApiWriteGuard.IsMutating(request.Method) && WriteTransport.IsUnanswered(ex))
+        {
+            throw new PpdsException(
+                ErrorCodes.Operation.WriteNotConfirmed,
+                $"The {request.Method} request was sent and Dataverse did not answer, so whether it was carried out is unknown. " +
+                "Look at the environment before you send it again.",
+                ex);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new PpdsException(ErrorCodes.Connection.Timeout, $"Dataverse did not answer the {request.Method} request in time.", ex);
+        }
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var header in response.Headers)

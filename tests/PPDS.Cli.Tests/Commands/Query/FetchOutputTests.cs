@@ -93,12 +93,13 @@ public sealed class FetchOutputTests
 
     public static TheoryData<Exception, string, string, int> Failures() => new()
     {
-        { new XmlException("The 'x' start tag does not match"), ErrorCodes.Query.InvalidFetchXml, "Invalid FetchXML: The 'x' start tag does not match", ExitCodes.Failure },
+        { new XmlException("The 'x' start tag does not match"), ErrorCodes.Query.InvalidFetchXml, "Invalid FetchXML: The 'x' start tag does not match", ExitCodes.InvalidArguments },
         { new ArgumentException("Invalid FetchXML: missing entity element", "fetchXml"), ErrorCodes.Query.InvalidFetchXml, "Invalid FetchXML: missing entity element", ExitCodes.InvalidArguments },
         { Fault("No column 'x'. orgIndex: 2, id: 7d1a2b3c-0000-4000-8000-00000000abcd"), ErrorCodes.Query.ExecutionFailed, "Dataverse refused the request: No column 'x'. orgIndex: 2, id: (id)", ExitCodes.Failure },
         // These have a code of their own, and what to do depends on it.
         { new ServiceProtectionException("one", TimeSpan.Zero, 1, Fault("Slow down")), ErrorCodes.Connection.Throttled, "Service protection limit hit for connection 'one'. Retry after 00:00:00.", ExitCodes.ConnectionError },
-        { new IOException("The connection was closed"), ErrorCodes.Operation.Internal, "The connection was closed", ExitCodes.Failure },
+        { new IOException("The connection was closed", new System.Net.Sockets.SocketException()), ErrorCodes.Connection.Failed, "The connection was closed", ExitCodes.ConnectionError },
+        { new InvalidOperationException("A defect"), ErrorCodes.Operation.Internal, "A defect", ExitCodes.Failure },
     };
 
     /// <summary>An agent can correct its query only if it is told that the query is wrong.</summary>

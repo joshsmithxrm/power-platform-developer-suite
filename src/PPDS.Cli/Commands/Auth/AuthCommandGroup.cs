@@ -225,7 +225,7 @@ public static class AuthCommandGroup
             if (validationError != null)
             {
                 Console.Error.WriteLine($"Error: {validationError}");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.InvalidArguments);
             }
 
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
@@ -235,7 +235,7 @@ public static class AuthCommandGroup
             if (!string.IsNullOrWhiteSpace(options.Name) && collection.IsNameInUse(options.Name))
             {
                 Console.Error.WriteLine($"Error: Profile name '{options.Name}' is already in use.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NameInUse);
             }
 
             var profile = new AuthProfile
@@ -309,7 +309,7 @@ public static class AuthCommandGroup
                     await CleanupCredentialsAsync();
                     ErrorOutput.WriteErrorLine($"--environment is required for {authMethod} authentication.");
                     ErrorOutput.WriteLine("Service principals must specify the full environment URL (e.g., https://org.crm.dynamics.com).");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
                 }
 
                 // Service principals must provide a full URL - they can't use global discovery
@@ -323,7 +323,7 @@ public static class AuthCommandGroup
                     Console.Error.WriteLine();
                     ErrorOutput.WriteLine("Service principals cannot access Global Discovery to resolve environment names.");
                     ErrorOutput.WriteLine("Use the full Dataverse URL for the environment.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Connection.InvalidEnvironmentUrl);
                 }
 
                 targetUrl = options.Environment;
@@ -417,7 +417,7 @@ public static class AuthCommandGroup
                             catch (AmbiguousMatchException ex)
                             {
                                 Console.Error.WriteLine($"Error: {ex.Message}");
-                                return ExitCodes.Failure;
+                                return ExceptionMapper.ToExitCode(ex);
                             }
 
                             if (resolved == null)
@@ -425,7 +425,7 @@ public static class AuthCommandGroup
                                 Console.Error.WriteLine($"Error: {EnvironmentResolver.DescribeNoMatch(environments, options.Environment)}");
                                 Console.Error.WriteLine();
                                 Console.Error.WriteLine("Use 'ppds env list' to see available environments.");
-                                return ExitCodes.Failure;
+                                return ErrorExitCodes.Of(ErrorCodes.Connection.EnvironmentNotFound);
                             }
 
                             // Validate we can actually connect to this environment before saving
@@ -442,7 +442,7 @@ public static class AuthCommandGroup
                                 Console.Error.WriteLine($"Error: Cannot access environment '{resolved.FriendlyName}': {validationEx.Message}");
                                 Console.Error.WriteLine();
                                 Console.Error.WriteLine("Profile was NOT created. Verify you have access to this environment.");
-                                return ExitCodes.Failure;
+                                return ExceptionMapper.ToExitCode(validationEx);
                             }
 
                             profile.Environment = new EnvironmentInfo
@@ -475,7 +475,7 @@ public static class AuthCommandGroup
                     return ExitCodes.AuthError;
                 }
                 Console.Error.WriteLine($"Error: Authentication failed: {ex.Message}");
-                return ExitCodes.Failure;
+                return ExceptionMapper.ToExitCode(ex);
             }
 
             // Add to collection (auto-selects if first profile)
@@ -510,7 +510,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
         finally
         {
@@ -673,7 +673,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -802,13 +802,13 @@ public static class AuthCommandGroup
             if (index == null && string.IsNullOrWhiteSpace(name))
             {
                 Console.Error.WriteLine("Error: Must provide either --index or --name.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
             }
 
             if (index != null && !string.IsNullOrWhiteSpace(name))
             {
                 Console.Error.WriteLine("Error: Must provide either --index or --name but not both.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.InvalidArguments);
             }
 
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
@@ -824,7 +824,7 @@ public static class AuthCommandGroup
                     Console.Error.WriteLine($"Error: Profile with index {index} not found.");
                     Console.Error.WriteLine();
                     Console.Error.WriteLine("Use 'ppds auth list' to see available profiles.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
                 }
             }
             else
@@ -835,7 +835,7 @@ public static class AuthCommandGroup
                     Console.Error.WriteLine($"Error: Profile '{name}' not found.");
                     Console.Error.WriteLine();
                     Console.Error.WriteLine("Use 'ppds auth list' to see available profiles.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
                 }
             }
 
@@ -856,7 +856,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -899,13 +899,13 @@ public static class AuthCommandGroup
             if (index == null && string.IsNullOrWhiteSpace(name))
             {
                 Console.Error.WriteLine("Error: Must provide either --index or --name.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
             }
 
             if (index != null && !string.IsNullOrWhiteSpace(name))
             {
                 Console.Error.WriteLine("Error: Must provide either --index or --name but not both.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.InvalidArguments);
             }
 
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
@@ -919,7 +919,7 @@ public static class AuthCommandGroup
                 if (profile == null)
                 {
                     Console.Error.WriteLine($"Error: Profile with index {index} not found.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
                 }
             }
             else
@@ -928,7 +928,7 @@ public static class AuthCommandGroup
                 if (profile == null)
                 {
                     Console.Error.WriteLine($"Error: Profile '{name}' not found.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
                 }
             }
 
@@ -959,7 +959,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -1011,7 +1011,7 @@ public static class AuthCommandGroup
             if (string.IsNullOrWhiteSpace(newName) && string.IsNullOrWhiteSpace(newEnvironment))
             {
                 Console.Error.WriteLine("Error: At least one update option (--name or --environment) must be specified.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
             }
 
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
@@ -1022,7 +1022,7 @@ public static class AuthCommandGroup
             if (profile == null)
             {
                 Console.Error.WriteLine($"Error: Profile with index {index} not found.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
             }
 
             if (!string.IsNullOrWhiteSpace(newName))
@@ -1030,7 +1030,7 @@ public static class AuthCommandGroup
                 if (collection.IsNameInUse(newName, profile.Index))
                 {
                     Console.Error.WriteLine($"Error: Profile name '{newName}' is already in use.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NameInUse);
                 }
                 var oldName = profile.DisplayIdentifier;
                 profile.Name = newName;
@@ -1049,7 +1049,7 @@ public static class AuthCommandGroup
                 if (!result.Success)
                 {
                     Console.Error.WriteLine($"Error: {result.ErrorMessage}");
-                    return ExitCodes.Failure;
+                    return ExceptionMapper.ToExitCode(ProfileService.ResolutionFailure(result));
                 }
 
                 profile.Environment = result.Environment;
@@ -1072,7 +1072,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -1123,13 +1123,13 @@ public static class AuthCommandGroup
             if (profile == null)
             {
                 Console.Error.WriteLine($"Error: Profile with index {index} not found.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
             }
 
             if (collection.IsNameInUse(newName, profile.Index))
             {
                 Console.Error.WriteLine($"Error: Profile name '{newName}' is already in use.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NameInUse);
             }
 
             var oldName = profile.DisplayIdentifier;
@@ -1145,7 +1145,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -1196,7 +1196,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -1431,7 +1431,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 

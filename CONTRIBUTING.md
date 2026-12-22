@@ -146,14 +146,16 @@ types in `src/PPDS.Extension/src/types.ts`, or an MCP tool and a CLI command), c
 Services throw `PpdsException`, or a subclass such as `PpdsNotFoundException` or
 `PpdsValidationException`, with a code from `ErrorCodes`. A CLI command catches the
 exception and calls `ExceptionMapper`: `Map` builds the structured error it writes
-and `ToExitCode` picks the `ExitCodes` value from the exception type or error code
-(`Program.cs` does the same for anything a command does not catch). Some commands
-catch a specific type first and choose the exit code themselves; the metadata
-commands, for example, return `ExitCodes.ValidationError` (8) for
-`MetadataValidationException`, which is not a `PpdsException`. So when you change
-an error, check both the mapper and the `catch` blocks of the commands that raise
-it. Start with `ErrorCodes.cs`, `ExitCodes.cs`, `ExceptionMapper.cs` and
-`PpdsException.cs` in `src/PPDS.Cli/Infrastructure/Errors/`.
+and `ToExitCode` returns the exit code of that error's code (`Program.cs` does the
+same for anything a command does not catch). `ErrorExitCodes.cs` has the exit code of
+every error code. A new code needs a row there, and a command that writes an error
+itself returns the exit code of that row; `ExitCodeContractTests` checks both, and
+writes the website's table when you run it with `PPDS_WRITE_DOCS=1`.
+
+PPDS.Auth, PPDS.Dataverse and PPDS.Migration do not know `PpdsException`. When the
+user can correct what went wrong, they put the code in the exception:
+`Data = { [ErrorCodeData.Key] = "Profile.NotFound" }`. Without it, an
+`InvalidOperationException` is reported as `Operation.Internal`, a defect in PPDS.
 
 ### Rebasing and `PublicAPI.Unshipped.txt`
 

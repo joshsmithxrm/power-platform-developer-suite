@@ -116,7 +116,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         await SaveProfilesAsync(A);
         SetAmbient(AppP, A);
         await AssertRefusalAsync(
-            () => ProfileServiceFactory.CreateFromProfilesAsync("p,absent", A), ErrorCodes.Auth.ProfileNotFound, ExitCodes.AuthError);
+            () => ProfileServiceFactory.CreateFromProfilesAsync("p,absent", A), ErrorCodes.Auth.ProfileNotFound, ExitCodes.NotFoundError);
     }
 
     [Theory]

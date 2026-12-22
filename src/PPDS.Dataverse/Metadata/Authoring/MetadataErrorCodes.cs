@@ -48,21 +48,22 @@ public static class MetadataErrorCodes
     public const string OptionNotFound = "MetadataAuthoring.OptionNotFound";
 
     /// <summary>
-    /// A Dataverse SDK request failed with an unexpected error. This makes no statement about whether a write was
-    /// applied: for a write that was sent and not answered the message says the outcome is unknown and how to check it.
+    /// A Dataverse SDK request failed with an unexpected error. A write that was sent and not answered is
+    /// <see cref="WriteNotConfirmed"/>.
     /// </summary>
     public const string SdkOperationFailed = "MetadataAuthoring.SdkOperationFailed";
 
     /// <summary>
-    /// The write request returned success, but a follow-up confirmation (for example the stored option colour) failed
-    /// or disagreed. The message states what was written and that publication was not attempted when it was requested.
+    /// The write was sent, and what Dataverse stored is not known or not what was asked: there was no answer, or a
+    /// follow-up confirmation (for example the stored option colour) failed or disagreed. The message states what was
+    /// sent or written, what to check, and that publication was not attempted when it was requested.
     /// </summary>
     public const string WriteNotConfirmed = "MetadataAuthoring.WriteNotConfirmed";
 
     /// <summary>
     /// The write was committed (and its labels confirmed, when labels were sent), but the publication requested with it
-    /// was cancelled: whether it was published is unknown when the publish request had been sent, and it is not published
-    /// when the cancellation came first. The message states what was written, which of the two applies, and the publish
+    /// was cancelled or not answered: whether it was published is unknown when the publish request had been sent, and it is
+    /// not published when a cancellation came first. The message states what was written, which of the two applies, and the publish
     /// command that completes it.
     /// </summary>
     public const string PublishNotCompleted = "MetadataAuthoring.PublishNotCompleted";

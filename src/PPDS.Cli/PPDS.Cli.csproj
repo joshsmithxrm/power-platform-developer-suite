@@ -46,6 +46,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\WriteTransport.cs" Link="Shared\WriteTransport.cs" />
     <InternalsVisibleTo Include="PPDS.Cli.Tests" />
     <InternalsVisibleTo Include="PPDS.Cli.DaemonTests" />
     <InternalsVisibleTo Include="PPDS.LiveTests" />

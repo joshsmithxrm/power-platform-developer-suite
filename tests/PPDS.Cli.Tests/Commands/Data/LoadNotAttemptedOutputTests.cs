@@ -308,7 +308,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
 
         var (exit, stdout, stderr) = await RunAsync(fake, 1, json, CancellationToken.None, "--continue-on-error");
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.AuthError, exit);
         Assert.DoesNotContain("AADSTS", stdout + stderr);
         if (json)
         {

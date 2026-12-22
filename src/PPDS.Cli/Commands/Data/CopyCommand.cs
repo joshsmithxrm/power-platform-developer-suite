@@ -377,7 +377,7 @@ public static class CopyCommand
         {
             progressReporter.Error(ImportCommand.EndedWithoutAnswer(),
                 "Copy stopped, not by the user. Some writes may have committed. Check the target before retrying.");
-            return ExitCodes.Failure;
+            return ExitCodes.Incomplete;
         }
         catch (OperationCanceledException)
         {

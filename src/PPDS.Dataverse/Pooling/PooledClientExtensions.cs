@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using PPDS.Internal;
 
 namespace PPDS.Dataverse.Pooling
 {
@@ -95,7 +96,7 @@ namespace PPDS.Dataverse.Pooling
             {
                 throw new InvalidOperationException(
                     $"A publish operation is already in progress for environment '{environmentKey}'. " +
-                    "Wait for it to complete before starting another.");
+                    "Wait for it to complete before starting another.") { Data = { [ErrorCodeData.Key] = "Operation.InProgress" } };
             }
 
             try
@@ -114,7 +115,7 @@ namespace PPDS.Dataverse.Pooling
                     $"is currently running in the environment ({ex.Detail?.Message ?? ex.Message}). " +
                     "Wait for the conflicting operation to complete, then re-run the command with --publish " +
                     "or run `ppds publish` to publish manually.",
-                    ex);
+                    ex) { Data = { [ErrorCodeData.Key] = "Operation.InProgress" } };
             }
             finally
             {
@@ -157,7 +158,7 @@ namespace PPDS.Dataverse.Pooling
             {
                 throw new InvalidOperationException(
                     $"A publish operation is already in progress for environment '{environmentKey}'. " +
-                    "Wait for it to complete before starting another.");
+                    "Wait for it to complete before starting another.") { Data = { [ErrorCodeData.Key] = "Operation.InProgress" } };
             }
 
             try
@@ -171,7 +172,7 @@ namespace PPDS.Dataverse.Pooling
                     "Publish-all could not start because another operation is currently running in the environment " +
                     $"({ex.Detail?.Message ?? ex.Message}). " +
                     "Wait for the conflicting operation to complete and retry.",
-                    ex);
+                    ex) { Data = { [ErrorCodeData.Key] = "Operation.InProgress" } };
             }
             finally
             {

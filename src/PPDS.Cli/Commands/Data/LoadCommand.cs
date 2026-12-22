@@ -411,7 +411,7 @@ public static class LoadCommand
         {
             Console.Error.WriteLine();
             ServiceFactory.CreateOutputWriter(outputFormat, debug).WriteError(ExceptionMapper.Map(ex, context: "loading data", debug: debug));
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 

@@ -93,7 +93,7 @@ public sealed class GetCommandReadFailureTests : IClassFixture<GetCommandReadFai
         { "connection: pool could not connect", ErrorCodes.Connection.Failed, ExitCodes.ConnectionError },
         { "timeout", ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError },
         { "timeout: HTTP request cancelled by its own timer", ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError },
-        { "other Dataverse fault", ErrorCodes.External.ServiceUnavailable, ExitCodes.Failure },
+        { "other Dataverse fault", ErrorCodes.External.ServiceUnavailable, ExitCodes.ConnectionError },
         // #2084: the real pool wraps HTTP 401/403 in DataverseConnectionException; the typed status decides (exit 5).
         { "HTTP 401 (pool wrapper, neutral message)", ErrorCodes.Auth.Expired, ExitCodes.AuthError },
         { "HTTP 401 (pool wrapper, connection wording)", ErrorCodes.Auth.Expired, ExitCodes.AuthError },
@@ -132,7 +132,7 @@ public sealed class GetCommandReadFailureTests : IClassFixture<GetCommandReadFai
 
         var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: true));
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.ConnectionError, exit);
         Assert.Equal(ErrorCodes.External.ServiceUnavailable, ErrorCode(stdout));
     }
 
@@ -152,7 +152,7 @@ public sealed class GetCommandReadFailureTests : IClassFixture<GetCommandReadFai
     [Theory]
     [InlineData("timeout", ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError)]
     [InlineData("throttled: number of requests", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError)]
-    [InlineData("other Dataverse fault", ErrorCodes.External.ServiceUnavailable, ExitCodes.Failure)]
+    [InlineData("other Dataverse fault", ErrorCodes.External.ServiceUnavailable, ExitCodes.ConnectionError)]
     [InlineData("HTTP 401 (pool wrapper, neutral message)", ErrorCodes.Auth.Expired, ExitCodes.AuthError)]
     [InlineData("HTTP 403 (pool wrapper, credentials wording)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError)]
     [MemberData(nameof(TypedStatusOnlyOutcomes))]
@@ -338,7 +338,7 @@ public sealed class GetCommandReadFailureTests : IClassFixture<GetCommandReadFai
 
         var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: true));
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.ConnectionError, exit);
         Assert.Equal(ErrorCodes.External.ServiceUnavailable, ErrorCode(stdout));
     }
 
@@ -350,7 +350,7 @@ public sealed class GetCommandReadFailureTests : IClassFixture<GetCommandReadFai
 
         var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: false));
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.ConnectionError, exit);
         Assert.Equal(ErrorCodes.External.ServiceUnavailable, ErrorCode(stdout));
     }
 
@@ -365,7 +365,7 @@ public sealed class GetCommandReadFailureTests : IClassFixture<GetCommandReadFai
 
         var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: false));
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.ConnectionError, exit);
         Assert.Equal(ErrorCodes.External.ServiceUnavailable, ErrorCode(stdout));
     }
 
@@ -406,12 +406,12 @@ public sealed class GetCommandReadFailureTests : IClassFixture<GetCommandReadFai
 
     /// <summary>
     /// GetCommand itself tells an absent resource (null result, exit 6) from a resource returned without content
-    /// (exit 2), whichever <see cref="IWebResourceService"/> implementation answers.
+    /// (exit 4), whichever <see cref="IWebResourceService"/> implementation answers.
     /// </summary>
     [Theory]
     [InlineData("absent", ExitCodes.NotFoundError, ErrorCodes.WebResource.NotFound)]
-    [InlineData("null content", ExitCodes.Failure, ErrorCodes.External.ServiceUnavailable)]
-    [InlineData("null content, binary type in the reply", ExitCodes.Failure, ErrorCodes.External.ServiceUnavailable)]
+    [InlineData("null content", ExitCodes.ConnectionError, ErrorCodes.External.ServiceUnavailable)]
+    [InlineData("null content, binary type in the reply", ExitCodes.ConnectionError, ErrorCodes.External.ServiceUnavailable)]
     public async Task Get_AlternateProvider_DistinguishesAbsentFromNullContent(string reply, int expectedExit, string expectedCode)
     {
         var service = AlternateProvider(reply switch
@@ -440,7 +440,7 @@ public sealed class GetCommandReadFailureTests : IClassFixture<GetCommandReadFai
     }
 
     [Theory]
-    [InlineData("null content", ExitCodes.Failure)]
+    [InlineData("null content", ExitCodes.ConnectionError)]
     [InlineData("absent", ExitCodes.NotFoundError)]
     [InlineData("read failure", ExitCodes.ConnectionError)]
     public async Task GetToOutputFile_FailedOrMissingRead_DoesNotOverwriteTheFile(string reply, int expectedExit)

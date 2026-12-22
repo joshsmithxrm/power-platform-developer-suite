@@ -131,7 +131,7 @@ public class MetadataAttributeOptionParseTests
 
         var exit = await parse.InvokeAsync();
 
-        exit.Should().Be(ExitCodes.ValidationError,
+        exit.Should().Be(ExitCodes.InvalidArguments,
             "--choice (global) and --option (local) are mutually exclusive (AC-53)");
     }
 }

@@ -183,6 +183,6 @@ public static class SqlCommand
             return await reader.ReadToEndAsync(cancellationToken);
         }
 
-        throw new InvalidOperationException("No SQL source provided.");
+        throw new PpdsException(ErrorCodes.Validation.RequiredField, "No SQL source provided.");
     }
 }

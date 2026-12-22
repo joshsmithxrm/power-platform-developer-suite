@@ -16,9 +16,9 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 public sealed class InvocationSourceUpdateSurfaceTests
 {
     [Theory]
-    [InlineData(ErrorCodes.Plugin.UpdateNotPersisted)]
-    [InlineData(ErrorCodes.Plugin.VerificationFailed)]
-    public async Task CliUpdateStep_VerificationFailureIsNonSuccess(string errorCode)
+    [InlineData(ErrorCodes.Plugin.UpdateNotPersisted, ExitCodes.Failure)]
+    [InlineData(ErrorCodes.Plugin.VerificationFailed, ExitCodes.Incomplete)]
+    public async Task CliUpdateStep_VerificationFailureIsNonSuccess(string errorCode, int expectedExit)
     {
         var stepId = Guid.NewGuid();
         var safeMessage = errorCode == ErrorCodes.Plugin.UpdateNotPersisted
@@ -46,7 +46,7 @@ public sealed class InvocationSourceUpdateSurfaceTests
             },
             outputWriter: new JsonOutputWriter(output));
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(expectedExit, exit);
         using var json = JsonDocument.Parse(output.ToString());
         Assert.False(json.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal(errorCode, json.RootElement.GetProperty("error").GetProperty("code").GetString());

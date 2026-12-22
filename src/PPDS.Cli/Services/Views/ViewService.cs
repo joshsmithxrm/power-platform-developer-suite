@@ -17,6 +17,7 @@ using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
+using PPDS.Internal;
 
 namespace PPDS.Cli.Services.Views;
 
@@ -566,10 +567,17 @@ public class ViewService : IViewService
         {
             await ConditionalUpdate.SendAsync(client, update, rowVersion, "view", ErrorCodes.View.StaleDraft, ct);
         }
+        catch (Exception ex) when (ex is not PpdsException && WriteTransport.IsUnanswered(ex))
+        {
+            throw new PpdsException(ErrorCodes.Operation.WriteNotConfirmed,
+                $"The update of view '{viewName}' was sent and Dataverse did not answer, so it may have been made. " +
+                "Look at the unpublished view before you try again. Nothing was published.", ex);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
         {
             var fault = DescribeDataverseFault(ex);
-            if (isManaged)
+            // Only Dataverse can say that the managed view cannot be changed.
+            if (isManaged && DataverseRefusal.Find(ex) is not null)
                 throw new PpdsException(ErrorCodes.View.ManagedComponentNotEditable,
                     $"Cannot update XML on managed view '{viewName}' ({fault}). " +
                     "The managed component may be locked for this change (iscustomizable = false).", ex);

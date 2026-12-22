@@ -235,7 +235,7 @@ public static class AttributeCommandGroup
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.InvalidValue,
                     "--choice attaches an existing global option set and cannot be combined with --option/--options/--options-file (which define a local option set)."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             OptionDefinition[]? options;
@@ -250,7 +250,7 @@ public static class AttributeCommandGroup
             catch (Exception ex)
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, ex.Message));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             return await ExecuteCreateAsync(
@@ -512,7 +512,7 @@ public static class AttributeCommandGroup
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -708,7 +708,7 @@ public static class AttributeCommandGroup
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -887,7 +887,7 @@ public static class AttributeCommandGroup
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -951,17 +951,17 @@ public static class AttributeCommandGroup
 
             string label; int? value; string? color;
             try { (label, value, color) = ParseOptionSpecNullable(spec); }
-            catch (Exception ex) { writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, ex.Message)); return ExitCodes.ValidationError; }
+            catch (Exception ex) { writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, ex.Message)); return ExitCodes.InvalidArguments; }
 
             if (string.IsNullOrWhiteSpace(label))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--option requires a non-empty label."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
             if (!value.HasValue && string.IsNullOrWhiteSpace(solution))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Provide an explicit value (Label:Value) or --solution to derive the option value."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             try
@@ -1006,7 +1006,7 @@ public static class AttributeCommandGroup
             catch (MetadataValidationException ex)
             {
                 writer.WriteError(StructuredError.Create(ex.ErrorCode, ex.Message));
-                return ExitCodes.ValidationError;
+                return ExceptionMapper.ToExitCode(ex);
             }
             catch (Exception ex)
             {
@@ -1058,18 +1058,18 @@ public static class AttributeCommandGroup
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (newLabel == null && string.IsNullOrEmpty(color))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Nothing to update: provide --new-label or --color."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             try
@@ -1121,7 +1121,7 @@ public static class AttributeCommandGroup
             catch (MetadataValidationException ex)
             {
                 writer.WriteError(StructuredError.Create(ex.ErrorCode, ex.Message));
-                return ExitCodes.ValidationError;
+                return ExceptionMapper.ToExitCode(ex);
             }
             catch (Exception ex)
             {
@@ -1171,12 +1171,12 @@ public static class AttributeCommandGroup
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
                 writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             var target = value.HasValue ? $"value {value}" : $"label '{label}'";
@@ -1243,7 +1243,7 @@ public static class AttributeCommandGroup
             catch (MetadataValidationException ex)
             {
                 writer.WriteError(StructuredError.Create(ex.ErrorCode, ex.Message));
-                return ExitCodes.ValidationError;
+                return ExceptionMapper.ToExitCode(ex);
             }
             catch (Exception ex)
             {

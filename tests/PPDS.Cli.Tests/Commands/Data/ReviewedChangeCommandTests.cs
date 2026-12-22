@@ -72,7 +72,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         var (exit, stdout, _) = await RunAsync(verb, null, "--reviewed", code, "-f", "json");
         var (_, _, stderr) = await RunAsync(verb, null, "--reviewed", code, "--force");
 
-        exit.Should().Be(ExitCodes.Failure);
+        exit.Should().Be(ExitCodes.PreconditionFailed);
         _written.Should().BeEmpty();
         using var output = JsonDocument.Parse(stdout);
         output.RootElement.GetProperty("error").GetProperty("code").GetString().Should().Be(ErrorCodes.Operation.SelectionChanged);
@@ -90,7 +90,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
     {
         var (exit, _, stderr) = await RunAsync(verb, () => _fake.Set("b", "description", "someone else's text"));
 
-        exit.Should().Be(ExitCodes.Failure);
+        exit.Should().Be(ExitCodes.PreconditionFailed);
         stderr.Should().Contain("1 of the 3 record(s) of 'account' changed after the preview.").And.Contain($"  Account b ({_fake.IdOf("b")})");
         _written.Should().BeEmpty();
     }
@@ -104,7 +104,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
 
         var (exit, _, stderr) = await RunAsync(verb, () => _fake.Remove("b"));
 
-        exit.Should().Be(ExitCodes.Failure);
+        exit.Should().Be(ExitCodes.PreconditionFailed);
         stderr.Should().Contain($"  Account b ({id}): no longer there");
         _written.Should().BeEmpty();
     }
@@ -175,7 +175,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         var (exit, stdout, _) = await RunAsync("update", null, "--reviewed", code, "-f", "json");
         (await CodeAsync("update")).Should().NotBe(code);
 
-        exit.Should().Be(ExitCodes.Failure);
+        exit.Should().Be(ExitCodes.PreconditionFailed);
         stdout.Should().Contain(ErrorCodes.Operation.SelectionChanged).And.Contain("Which ones differ cannot be told");
         _written.Should().BeEmpty();
     }
@@ -185,7 +185,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
     {
         var (exit, _, stderr) = await RunAsync("update", () => _fake.SetInRelatedTable("b", "description", "someone else's text"));
 
-        exit.Should().Be(ExitCodes.Failure);
+        exit.Should().Be(ExitCodes.PreconditionFailed);
         stderr.Should().Contain("1 of the 3 record(s) of 'account' changed after the preview.").And.Contain($"  Account b ({_fake.IdOf("b")})");
         _written.Should().BeEmpty();
     }
@@ -200,7 +200,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
 
         var (exit, stdout, _) = await RunAsync(verb, null, "--reviewed", code, "-f", "json");
 
-        exit.Should().Be(ExitCodes.Failure);
+        exit.Should().Be(ExitCodes.PreconditionFailed);
         stdout.Should().Contain(ErrorCodes.Operation.SelectionChanged).And.Contain("are not the ones of the preview");
         _written.Should().BeEmpty();
     }
@@ -220,7 +220,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
 
         var (exit, stdout, _) = await RunAsync(verb, null, "--reviewed", code, "-f", "json");
 
-        exit.Should().Be(noLongerMatching == 0 ? ExitCodes.Success : ExitCodes.Failure);
+        exit.Should().Be(noLongerMatching == 0 ? ExitCodes.Success : ExitCodes.PreconditionFailed);
         _written.Should().HaveCount(noLongerMatching == 0 ? 3 : 0);
         if (noLongerMatching > 0)
             stdout.Should().Contain(ErrorCodes.Operation.SelectionChanged).And.Contain("are not the ones of the preview");

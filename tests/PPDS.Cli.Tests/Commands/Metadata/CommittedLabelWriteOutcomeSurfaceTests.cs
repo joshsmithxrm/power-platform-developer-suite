@@ -54,7 +54,7 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
         var failure = code == MetadataErrorCodes.PublishNotCompleted ? PublishCancelled : ConfirmationNotRun;
         var (exit, stdout, _) = await InvokeCli(command + " --output-format json", failure);
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.Incomplete, exit);
         using var doc = JsonDocument.Parse(stdout);
         var error = doc.RootElement.GetProperty("error");
         Assert.Equal(code, error.GetProperty("code").GetString());
@@ -69,7 +69,7 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
         var failure = code == MetadataErrorCodes.PublishNotCompleted ? PublishCancelled : ConfirmationNotRun;
         var (exit, _, stderr) = await InvokeCli(command, failure);
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.Incomplete, exit);
         Assert.Contains(failure.UserMessage, stderr);
         // The text output names the environment the change was written to before the outcome.
         Assert.Contains("fixture.example.test", stderr);

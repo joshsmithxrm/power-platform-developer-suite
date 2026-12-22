@@ -252,7 +252,7 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
                     throw new InvalidOperationException(
                         "Interactive browser authentication is not available in this environment " +
                         "(SSH session, CI/CD, container, or no display). " +
-                        "Create a profile with device code authentication using 'ppds auth create --deviceCode'.");
+                        "Create a profile with device code authentication using 'ppds auth create --deviceCode'.") { Data = { [ErrorCodeData.Key] = "Auth.InteractiveSignInBlocked" } };
                 }
 
                 InteractiveSignInGuard.ThrowIfBlocked("browser");
@@ -277,7 +277,7 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
                 throw new InvalidOperationException(
                     $"No valid authentication method configured for Global Discovery. " +
                     $"Auth method '{_preferredAuthMethod}' is not supported. " +
-                    $"Use InteractiveBrowser or DeviceCode authentication.");
+                    $"Use InteractiveBrowser or DeviceCode authentication.") { Data = { [ErrorCodeData.Key] = "Operation.NotSupported" } };
             }
 
             if (_deviceCodeCallback == null)

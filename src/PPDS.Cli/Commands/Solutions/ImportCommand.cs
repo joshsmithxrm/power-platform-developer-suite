@@ -82,7 +82,7 @@ public static class ImportCommand
                     null,
                     file.FullName);
                 writer.WriteError(error);
-                return ExitCodes.InvalidArguments;
+                return ExitCodes.NotFoundError;
             }
 
             await using var serviceProvider = connect is not null
