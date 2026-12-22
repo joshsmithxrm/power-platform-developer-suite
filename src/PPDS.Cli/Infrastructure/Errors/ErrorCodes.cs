@@ -226,6 +226,12 @@ public static class ErrorCodes
         public const string EnvironmentConfigInvalid = PPDS.Auth.Profiles.EnvironmentConfigFileException.Code;
 
         /// <summary>
+        /// A <c>--filter</c> of <c>data delete</c> or <c>data update</c> holds a part that FetchXML cannot express exactly
+        /// (a function, arithmetic, a column compared with a column, NOT, a comparison with NULL, ...); nothing was read.
+        /// </summary>
+        public const string FilterNotSupported = "Validation.FilterNotSupported";
+
+        /// <summary>
         /// The profiles file exists but cannot be read: it is empty, cut short, not valid JSON or not the profile format.
         /// The message names the file and says what to do; the file is left unchanged, never deleted (#2001).
         /// </summary>
@@ -277,6 +283,11 @@ public static class ErrorCodes
 
         /// <summary>A conflicting operation is already in progress.</summary>
         public const string InProgress = "Operation.InProgress";
+
+        /// <summary>
+        /// The records a <c>--filter</c> matches changed between the preview and the write, so nothing was written.
+        /// </summary>
+        public const string SelectionChanged = "Operation.SelectionChanged";
     }
 
     /// <summary>
@@ -340,6 +351,12 @@ public static class ErrorCodes
 
         /// <summary>Subquery returned more than one row.</summary>
         public const string SubqueryMultipleRows = "Query.SubqueryMultipleRows";
+
+        /// <summary>
+        /// The column metadata of the table a <c>data delete</c> or <c>data update</c> <c>--filter</c> names could not be
+        /// read, so the filter's values cannot be checked against their columns' types; nothing was read or changed.
+        /// </summary>
+        public const string FilterMetadataUnavailable = "Query.FilterMetadataUnavailable";
     }
 
     /// <summary>

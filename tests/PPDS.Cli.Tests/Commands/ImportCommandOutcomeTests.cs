@@ -1,0 +1,536 @@
+using System.CommandLine;
+using System.IO.Compression;
+using System.Text.Json;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using PPDS.Auth.Profiles;
+using PPDS.Cli.Commands.Data;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Dataverse.Pooling;
+using PPDS.Migration.Import;
+using PPDS.Migration.Progress;
+using Xunit;
+
+namespace PPDS.Cli.Tests.Commands;
+
+[Collection(nameof(ConsoleCaptureCollection))]
+public sealed class ImportCommandOutcomeTests : IDisposable
+{
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ppds-import-");
+
+    public enum Scenario
+    {
+        Success, Rejected, Partial, Invalid, SchemaMismatch, Cancelled, CancelledAfterWrite, CancelledWithReceipt,
+        FileReportFailure, OccupiedReport, LateSummaryConflict, RejectedWithConflict, StreamFailure, CancelledSummary
+    }
+
+    public static IEnumerable<object[]> Outcomes()
+    {
+        foreach (var scenario in Enum.GetValues<Scenario>())
+        foreach (var report in new[] { false, true })
+        foreach (var json in new[] { false, true })
+        foreach (var cleanupFails in new[] { false, true })
+        {
+            if (!report && scenario is Scenario.FileReportFailure or Scenario.OccupiedReport or Scenario.LateSummaryConflict
+                or Scenario.RejectedWithConflict or Scenario.StreamFailure or Scenario.CancelledSummary)
+                continue;
+
+            yield return new object[] { scenario, report, json, cleanupFails };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Outcomes))]
+    public async Task Invoke_ReportsOneOutcomeAfterCleanup(
+        Scenario scenario, bool report, bool json, bool cleanupFails)
+    {
+        var file = CreateArchive();
+        var reportBase = Path.Combine(_directory.FullName, "report");
+        await using var paths = new ImportOutputManager(reportBase);
+        if (scenario == Scenario.OccupiedReport)
+            File.WriteAllText(paths.SummaryPath, "original");
+
+        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+        pool.SetupGet(p => p.SourceCount).Returns(1);
+        pool.Setup(p => p.GetTotalRecommendedParallelism()).Returns(2);
+        pool.Setup(p => p.ExecuteAsync(It.IsAny<WhoAmIRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WhoAmIResponse { Results = { ["UserId"] = Guid.NewGuid() } });
+        pool.Setup(p => p.DisposeAsync()).Returns(() => cleanupFails
+            ? ValueTask.FromException(new IOException("private-cleanup-details"))
+            : ValueTask.CompletedTask);
+
+        using var cancellation = new CancellationTokenSource();
+        var writes = 0;
+        var importer = new Mock<IImporter>(MockBehavior.Strict);
+        importer.Setup(i => i.ImportAsync(file, It.IsAny<ImportOptions>(),
+                It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, ImportOptions options, IProgressReporter progress, CancellationToken _) =>
+            {
+                Assert.Equal(report, options.OutputManager != null);
+                Assert.Equal(report, options.ErrorCallback != null);
+                if (scenario == Scenario.Invalid)
+                    throw new InvalidDataException("invalid archive");
+                if (scenario == Scenario.SchemaMismatch)
+                    throw new SchemaMismatchException("Missing column\naccount.address", new() { ["account"] = ["address"] });
+                if (scenario == Scenario.Cancelled)
+                    throw new OperationCanceledException();
+
+                options.OutputManager?.LogProgress("start");
+                writes++;
+                // Restoration reports this phase before the importer returns a result.
+                progress.Report(new ProgressEventArgs { Phase = MigrationPhase.Complete, Message = "Restoring steps" });
+                if (scenario == Scenario.CancelledAfterWrite)
+                    throw new OperationCanceledException();
+
+                if (scenario == Scenario.CancelledWithReceipt)
+                {
+                    ((IProgress<ImportResult>)progress).Report(new ImportResult
+                    {
+                        Success = false, RecordsImported = 1, TiersProcessed = 1,
+                        Warnings = [new ImportWarning { Code = ImportWarningCodes.PluginReenableFailed }]
+                    });
+                    throw new OperationCanceledException();
+                }
+                if (scenario == Scenario.FileReportFailure)
+                {
+                    progress.Error(new IOException("failed report"), "Import failed");
+                    ((IProgress<ImportResult>)progress).Report(new ImportResult
+                    {
+                        Success = false, RecordsImported = 1,
+                        Errors = [new MigrationError { Message = "private upload details" }],
+                        Warnings = [new ImportWarning { Code = "FILE_UPLOAD_FAILED" }]
+                    });
+                    throw new IOException("failed report");
+                }
+                var result = FinishImport(progress, scenario, paths.SummaryPath);
+                foreach (var error in result.Errors)
+                    options.ErrorCallback?.Invoke(error);
+                if (scenario == Scenario.CancelledSummary)
+                    cancellation.Cancel();
+                return Task.FromResult(result);
+            });
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IDataverseConnectionPool>(_ => pool.Object);
+        services.AddSingleton(importer.Object);
+        services.AddSingleton(new ResolvedConnectionInfo
+        {
+            Profile = new AuthProfile(), EnvironmentUrl = "https://test.invalid"
+        });
+
+        var command = ImportCommand.Create(() => Task.FromResult(services.BuildServiceProvider()));
+        var args = new List<string> { "--data", file };
+        if (scenario == Scenario.Invalid) args.Add("--debug");
+        if (json) args.AddRange(new[] { "--output-format", "json" });
+        if (report) args.AddRange(new[] { "--error-report", reportBase + ".json" });
+        var parsed = command.Parse(args.ToArray());
+        Assert.Empty(parsed.Errors);
+
+        using var output = new StringWriter();
+        var stderr = Console.Error;
+        int exit;
+        try
+        {
+            Console.SetError(output);
+            exit = await parsed.InvokeAsync(cancellationToken: cancellation.Token);
+        }
+        finally
+        {
+            Console.SetError(stderr);
+        }
+
+        pool.Verify(p => p.DisposeAsync(), Times.Once);
+        importer.Verify(i => i.ImportAsync(file, It.IsAny<ImportOptions>(),
+            It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(scenario is Scenario.Invalid or Scenario.SchemaMismatch or Scenario.Cancelled or Scenario.OccupiedReport ? 0 : 1, writes);
+        Assert.Equal(scenario == Scenario.Success && !cleanupFails ? 0 : 2, exit);
+        AssertFiles(paths, scenario, report);
+
+        var completed = !cleanupFails && scenario is Scenario.Success or Scenario.Rejected;
+        var text = output.ToString();
+        if (json)
+        {
+            var events = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+            if (report)
+            {
+                Assert.Contains(events, e => e.TryGetProperty("message", out var message)
+                    && message.GetString() is { } text
+                    && text.Contains(paths.ErrorsPath)
+                    && text.Contains(paths.ProgressPath)
+                    && text.Contains(paths.SummaryPath));
+            }
+            var terminal = Assert.Single(events, e => e.GetProperty("phase").GetString() is "complete" or "error");
+            Assert.Equal(events[^1], terminal);
+            Assert.Equal(completed ? "complete" : "error", terminal.GetProperty("phase").GetString());
+            text = terminal.GetRawText();
+        }
+        else
+        {
+            Assert.Equal(completed && scenario == Scenario.Success, text.Contains("Import succeeded."));
+            Assert.Equal(completed && scenario == Scenario.Rejected, text.Contains("Import completed with errors."));
+            Assert.Equal(completed || scenario == Scenario.SchemaMismatch ? 0 : 1, text.Split("ERROR: ").Length - 1);
+        }
+
+        Assert.DoesNotContain("private-cleanup-details", text);
+        Assert.Equal(cleanupFails, text.Contains("Connection cleanup failed"));
+        if (scenario == Scenario.OccupiedReport) Assert.Contains("Import output already exists", text);
+        if (scenario == Scenario.Invalid)
+        {
+            Assert.Contains("invalid archive", text);
+            Assert.Contains(nameof(ImportCommandOutcomeTests), text);
+        }
+        if (scenario == Scenario.SchemaMismatch) Assert.Contains("account.address", text);
+        if (scenario is Scenario.Cancelled or Scenario.CancelledAfterWrite or Scenario.CancelledWithReceipt)
+        {
+            Assert.Contains("cancelled by user", text);
+            Assert.Contains("writes may have committed", text);
+            Assert.Contains("Check the target before retrying", text);
+        }
+        if (scenario == Scenario.CancelledWithReceipt)
+        {
+            Assert.Contains("plugin steps may still be disabled", text);
+            Assert.DoesNotContain("report finalization was cancelled", text);
+            Assert.DoesNotContain("Import reported errors", text);
+        }
+        if (scenario == Scenario.FileReportFailure)
+        {
+            Assert.Contains("File upload failed", text);
+            Assert.DoesNotContain("private upload details", text);
+        }
+        if (scenario == Scenario.CancelledSummary) Assert.Contains("report finalization was cancelled", text);
+        if (scenario is Scenario.Partial or Scenario.StreamFailure)
+        {
+            Assert.Contains("original failure", text);
+            Assert.Contains("Successful deferred updates: 2", text);
+            Assert.Contains("Association targets reported successful: 3", text);
+            Assert.Contains("Failed association operations: 1", text);
+        }
+        if (!completed && writes == 1 && scenario != Scenario.CancelledAfterWrite)
+        {
+            Assert.Contains("Reported imported record count so far: 1", text);
+            Assert.Contains("Check the target before retrying", text);
+            Assert.Equal(scenario is Scenario.StreamFailure or Scenario.FileReportFailure or Scenario.LateSummaryConflict
+                or Scenario.RejectedWithConflict or Scenario.CancelledSummary,
+                text.Contains("Report output is incomplete"));
+            if (scenario is Scenario.Rejected or Scenario.RejectedWithConflict)
+            {
+                Assert.Contains("Import reported errors", text);
+                Assert.Contains("Failed entity writes: 1", text);
+                Assert.Contains("Sample import error: Region is required", text);
+            }
+        }
+    }
+
+    public enum LaterFailure { SummaryConflict, SummaryCancelled, CleanupFailure, CancelledWithReceipt }
+
+    public static IEnumerable<object[]> FileWarningOutcomes()
+    {
+        foreach (var later in Enum.GetValues<LaterFailure>())
+        foreach (var report in new[] { false, true })
+        foreach (var json in new[] { false, true })
+        foreach (var row in new[] { false, true })
+        {
+            if (!report && later is LaterFailure.SummaryConflict or LaterFailure.SummaryCancelled)
+                continue;
+            yield return new object[] { later, report, json, row };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(FileWarningOutcomes))]
+    public async Task ContinuedFileRejection_LaterFailureKeepsSanitizedFileWarning(
+        LaterFailure later, bool report, bool json, bool row)
+    {
+        var reportBase = Path.Combine(_directory.FullName, "report");
+        await using var paths = new ImportOutputManager(reportBase);
+        var (exit, output) = await InvokeAsync(reportBase, report, json, later == LaterFailure.CleanupFailure,
+            (options, progress, cancellation) =>
+            {
+                // The file phase streamed its rejection through a healthy error callback.
+                var fileError = new MigrationError
+                {
+                    EntityLogicalName = "account", RecordId = Guid.NewGuid(),
+                    Message = "File column 'attachment' upload failed: private-file-details note.txt"
+                };
+                options.ErrorCallback?.Invoke(fileError);
+                var rowError = new MigrationError { EntityLogicalName = "account", Message = "Region is required" };
+                if (row) options.ErrorCallback?.Invoke(rowError);
+                var result = new ImportResult
+                {
+                    Success = !row, RecordsImported = 1, SourceRecordCount = row ? 2 : 1, TiersProcessed = 1,
+                    EntityResults = [new EntityImportResult
+                    {
+                        EntityLogicalName = "account", RecordCount = row ? 2 : 1, SuccessCount = 1,
+                        FailureCount = row ? 1 : 0, Errors = row ? [rowError] : []
+                    }],
+                    Errors = row ? [rowError] : [],
+                    Warnings = [new ImportWarning
+                    {
+                        Code = "FILE_UPLOAD_FAILED",
+                        Message = "File upload failed for 1 file(s). Verify the target before retrying."
+                    }]
+                };
+                if (later == LaterFailure.CancelledWithReceipt)
+                {
+                    // An interrupted receipt also recovers the file error, listed first.
+                    result.Success = false;
+                    result.Errors = row ? [fileError, rowError] : [fileError];
+                    ((IProgress<ImportResult>)progress).Report(result);
+                    throw new OperationCanceledException();
+                }
+                progress.Complete(new MigrationResult
+                {
+                    Success = !row, SuccessCount = 1, FailureCount = row ? 1 : 0, Errors = result.Errors
+                });
+                if (later == LaterFailure.SummaryConflict)
+                    File.WriteAllText(paths.SummaryPath, "late");
+                if (later == LaterFailure.SummaryCancelled)
+                    cancellation.Cancel();
+                return result;
+            });
+
+        Assert.Equal(2, exit);
+        var terminal = Terminal(output, json, "error");
+        Assert.Equal(1, terminal.Split("File upload failed").Length - 1);
+        Assert.DoesNotContain("private-file-details", output);
+        Assert.DoesNotContain("note.txt", output);
+        Assert.Equal(row, terminal.Contains("Sample import error: Region is required"));
+        Assert.Equal(row, terminal.Contains("Sample import error"));
+        Assert.Contains("Reported imported record count so far: 1", terminal);
+        Assert.Contains("Check the target before retrying", terminal);
+        if (later == LaterFailure.SummaryCancelled)
+            Assert.Contains("report finalization was cancelled", terminal);
+        if (later == LaterFailure.CancelledWithReceipt)
+            Assert.Contains("cancelled by user", terminal);
+        if (later == LaterFailure.SummaryConflict)
+            Assert.Equal("late", File.ReadAllText(paths.SummaryPath));
+    }
+
+    public static IEnumerable<object[]> PluginWarningOutcomes()
+    {
+        foreach (var row in new[] { false, true })
+        foreach (var report in new[] { false, true })
+        foreach (var json in new[] { false, true })
+            yield return new object[] { row, report, json };
+    }
+
+    [Theory]
+    [MemberData(nameof(PluginWarningOutcomes))]
+    public async Task PluginReenableWarning_NormalCompletionWarnsOnceBeforeComplete(bool row, bool report, bool json)
+    {
+        var reportBase = Path.Combine(_directory.FullName, "report");
+        await using var paths = new ImportOutputManager(reportBase);
+        var stepId = Guid.NewGuid();
+        var (exit, output) = await InvokeAsync(reportBase, report, json, cleanupFails: false, (options, progress, _) =>
+        {
+            var rowError = new MigrationError { EntityLogicalName = "account", Message = "Region is required" };
+            if (row) options.ErrorCallback?.Invoke(rowError);
+            var result = new ImportResult
+            {
+                Success = !row, RecordsImported = 1, SourceRecordCount = row ? 2 : 1, TiersProcessed = 1,
+                Errors = row ? [rowError] : [],
+                // A step-specific warning and its roll-up.
+                Warnings =
+                [
+                    new ImportWarning
+                    {
+                        Code = ImportWarningCodes.PluginReenableFailed,
+                        Message = $"Plugin step {stepId} could not be re-enabled: private-plugin-details",
+                        Impact = "This plugin step remains disabled."
+                    },
+                    new ImportWarning
+                    {
+                        Code = ImportWarningCodes.PluginReenableFailed,
+                        Message = "1 of 1 plugin step(s) failed to re-enable after import.",
+                        Impact = "1 plugin step(s) remain disabled and must be re-enabled manually."
+                    }
+                ]
+            };
+            progress.Complete(new MigrationResult
+            {
+                Success = !row, SuccessCount = 1, FailureCount = row ? 1 : 0, Errors = result.Errors
+            });
+            return result;
+        });
+
+        Assert.Equal(row ? 2 : 0, exit);
+        const string advice = ImportCommand.ReportCompletion.PluginAdvice;
+        Assert.Equal(1, output.Split(advice).Length - 1);
+        Assert.DoesNotContain(stepId.ToString(), output);
+        Assert.DoesNotContain("private-plugin-details", output);
+        Assert.Equal(report, File.Exists(paths.SummaryPath));
+        if (json)
+        {
+            var events = ParseEvents(output);
+            var terminal = Assert.Single(events, e => e.GetProperty("phase").GetString() is "complete" or "error");
+            Assert.Equal(events[^1], terminal);
+            Assert.Equal("complete", terminal.GetProperty("phase").GetString());
+            Assert.Equal(!row, terminal.GetProperty("success").GetBoolean());
+            var warning = Assert.Single(events, e => e.TryGetProperty("message", out var message) &&
+                message.GetString()?.Contains(advice) == true);
+            Assert.Equal(events[^2], warning);
+        }
+        else
+        {
+            var header = row ? "Import completed with errors." : "Import succeeded.";
+            Assert.Equal(1, output.Split(header).Length - 1);
+            Assert.True(output.IndexOf(advice, StringComparison.Ordinal) < output.IndexOf(header, StringComparison.Ordinal));
+            Assert.DoesNotContain("ERROR: ", output);
+        }
+    }
+
+    // The command reads the archive's schema before it connects, so the archive needs one it can read.
+    private string CreateArchive()
+    {
+        var file = Path.Combine(_directory.FullName, "package.zip");
+        using var archive = ZipFile.Open(file, ZipArchiveMode.Create);
+        using var schema = new StreamWriter(archive.CreateEntry("data_schema.xml").Open());
+        schema.Write("""
+            <entities>
+              <entity name="account" displayname="Account" etc="1" primaryidfield="accountid" primarynamefield="name">
+                <fields><field name="name" displayname="Name" type="string" /></fields>
+              </entity>
+            </entities>
+            """);
+        return file;
+    }
+
+    private async Task<(int Exit, string Output)> InvokeAsync(string reportBase, bool report, bool json, bool cleanupFails,
+        Func<ImportOptions, IProgressReporter, CancellationTokenSource, ImportResult> import)
+    {
+        var file = CreateArchive();
+
+        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+        pool.SetupGet(p => p.SourceCount).Returns(1);
+        pool.Setup(p => p.GetTotalRecommendedParallelism()).Returns(2);
+        pool.Setup(p => p.ExecuteAsync(It.IsAny<WhoAmIRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WhoAmIResponse { Results = { ["UserId"] = Guid.NewGuid() } });
+        pool.Setup(p => p.DisposeAsync()).Returns(() => cleanupFails
+            ? ValueTask.FromException(new IOException("private-cleanup-details"))
+            : ValueTask.CompletedTask);
+
+        using var cancellation = new CancellationTokenSource();
+        var importer = new Mock<IImporter>(MockBehavior.Strict);
+        importer.Setup(i => i.ImportAsync(file, It.IsAny<ImportOptions>(),
+                It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, ImportOptions options, IProgressReporter progress, CancellationToken _) =>
+            {
+                Assert.Equal(report, options.OutputManager != null);
+                options.OutputManager?.LogProgress("start");
+                return Task.FromResult(import(options, progress, cancellation));
+            });
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IDataverseConnectionPool>(_ => pool.Object);
+        services.AddSingleton(importer.Object);
+        services.AddSingleton(new ResolvedConnectionInfo
+        {
+            Profile = new AuthProfile(), EnvironmentUrl = "https://test.invalid"
+        });
+
+        var command = ImportCommand.Create(() => Task.FromResult(services.BuildServiceProvider()));
+        var args = new List<string> { "--data", file };
+        if (json) args.AddRange(new[] { "--output-format", "json" });
+        if (report) args.AddRange(new[] { "--error-report", reportBase + ".json" });
+        var parsed = command.Parse(args.ToArray());
+        Assert.Empty(parsed.Errors);
+
+        using var output = new StringWriter();
+        var stderr = Console.Error;
+        int exit;
+        try
+        {
+            Console.SetError(output);
+            exit = await parsed.InvokeAsync(cancellationToken: cancellation.Token);
+        }
+        finally
+        {
+            Console.SetError(stderr);
+        }
+
+        pool.Verify(p => p.DisposeAsync(), Times.Once);
+        Assert.DoesNotContain("private-cleanup-details", output.ToString());
+        Assert.Equal(cleanupFails, output.ToString().Contains("Connection cleanup failed"));
+        return (exit, output.ToString());
+    }
+
+    private static JsonElement[] ParseEvents(string output) =>
+        output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+
+    // Returns the single terminal event, or the whole text output after checking its single error.
+    private static string Terminal(string output, bool json, string phase)
+    {
+        if (!json)
+        {
+            Assert.Equal(phase == "error" ? 1 : 0, output.Split("ERROR: ").Length - 1);
+            return output;
+        }
+
+        var events = ParseEvents(output);
+        var terminal = Assert.Single(events, e => e.GetProperty("phase").GetString() is "complete" or "error");
+        Assert.Equal(events[^1], terminal);
+        Assert.Equal(phase, terminal.GetProperty("phase").GetString());
+        return terminal.GetRawText();
+    }
+
+    private static ImportResult FinishImport(IProgressReporter progress, Scenario scenario, string summary)
+    {
+        if (scenario is Scenario.Partial or Scenario.StreamFailure)
+        {
+            var partial = new ImportResult
+            {
+                Success = false, RecordsImported = 1, SourceRecordCount = 2, RecordsUpdated = 2,
+                RelationshipsProcessed = 3, RelationshipsFailed = 1
+            };
+            progress.Error(new InvalidOperationException("original failure"), "Import failed");
+            if (scenario == Scenario.StreamFailure)
+            {
+                ((IProgress<ImportResult>)progress).Report(partial);
+                throw new IOException("error stream failed");
+            }
+            return partial;
+        }
+
+        var success = scenario is not (Scenario.Rejected or Scenario.RejectedWithConflict);
+        var result = new ImportResult
+        {
+            Success = success, RecordsImported = 1, SourceRecordCount = success ? 1 : 2
+        };
+        if (!success)
+        {
+            result.Errors = [new MigrationError { EntityLogicalName = "account", Message = "Region is required" }];
+            result.EntityResults = [new EntityImportResult
+            {
+                EntityLogicalName = "account", RecordCount = 2, SuccessCount = 1, FailureCount = 1,
+                Errors = result.Errors
+            }];
+        }
+        progress.Complete(new MigrationResult
+        {
+            Success = success, SuccessCount = 1, FailureCount = success ? 0 : 1, Errors = result.Errors
+        });
+        if (scenario is Scenario.LateSummaryConflict or Scenario.RejectedWithConflict)
+            File.WriteAllText(summary, "late");
+
+        return result;
+    }
+
+    private static void AssertFiles(ImportOutputManager paths, Scenario scenario, bool report)
+    {
+        var streams = report && scenario is not (Scenario.Invalid or Scenario.SchemaMismatch or Scenario.Cancelled or Scenario.OccupiedReport);
+        Assert.Equal(streams, File.Exists(paths.ProgressPath));
+        Assert.Equal(streams, File.Exists(paths.ErrorsPath));
+        Assert.Equal(report && scenario is not (Scenario.Invalid or Scenario.SchemaMismatch or Scenario.Cancelled or Scenario.CancelledAfterWrite or Scenario.CancelledWithReceipt or Scenario.FileReportFailure or Scenario.StreamFailure or Scenario.CancelledSummary),
+            File.Exists(paths.SummaryPath));
+        if (scenario == Scenario.OccupiedReport) Assert.Equal("original", File.ReadAllText(paths.SummaryPath));
+        if (scenario is Scenario.LateSummaryConflict or Scenario.RejectedWithConflict)
+            Assert.Equal("late", File.ReadAllText(paths.SummaryPath));
+    }
+
+    public void Dispose() => _directory.Delete(recursive: true);
+}

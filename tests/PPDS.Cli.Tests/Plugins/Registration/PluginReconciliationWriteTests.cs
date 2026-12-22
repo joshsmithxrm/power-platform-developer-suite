@@ -32,7 +32,14 @@ public partial class PluginReconciliationWriteTests
         pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(_client.Object);
         _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
-            .Callback<QueryBase, CancellationToken>((q, _) => _reads.Add((QueryExpression)q))
+            .Callback<QueryBase, CancellationToken>((q, _) =>
+            {
+                var query = (QueryExpression)q;
+                _reads.Add(query);
+                var handlerFilter = query.Criteria.Conditions.SingleOrDefault(c => c.AttributeName == "eventhandler");
+                if (query.EntityName == "sdkmessageprocessingstep" && handlerFilter != null)
+                    _existing["eventhandler"] = new EntityReference("plugintype", (Guid)handlerFilter.Values.Single());
+            })
             .ReturnsAsync(() => new EntityCollection(new List<Entity> { _existing }));
         _client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .Callback<Entity, CancellationToken>((e, _) => _writes.Add(e)).Returns(Task.CompletedTask);

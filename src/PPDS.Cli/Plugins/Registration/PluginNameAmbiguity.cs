@@ -3,8 +3,9 @@ using PPDS.Cli.Infrastructure.Errors;
 namespace PPDS.Cli.Plugins.Registration;
 
 /// <summary>
-/// Builds the refusal for a step or image name that matched more than one record (GH #1714), shared by the
-/// registration service and the MCP <c>ppds_plugins_get</c> tool so both report it the same way.
+/// Builds the refusal for a plug-in registration name that matched more than one record: steps and images
+/// (GH #1714), and assemblies, plug-in types, packages and service endpoints (GH #2018). Shared by the
+/// registration services and the MCP <c>ppds_plugins_get</c> tool so every surface reports it the same way.
 /// </summary>
 public static class PluginNameAmbiguity
 {
@@ -20,20 +21,27 @@ public static class PluginNameAmbiguity
     /// <summary>Context key that is true when Dataverse reported more matching rows than were read.</summary>
     public const string MoreMatchesKey = "moreMatches";
 
+    /// <summary>The default retry advice: give the id of one candidate instead of the name.</summary>
+    public const string UseIdHint = "Use the id of the one you mean";
+
     /// <summary>
     /// Creates the <see cref="ErrorCodes.Validation.InvalidValue"/> exception for a name that matched several records.
     /// </summary>
-    /// <param name="kind">"Step" or "Image".</param>
+    /// <param name="kind">The record kind as it starts the message, such as "Step", "Image", "Assembly" or "Plugin type".</param>
     /// <param name="name">The name the caller gave.</param>
-    /// <param name="candidates">Each matching row read: its id and a short description (message, table and plugin type, or parent step).</param>
+    /// <param name="candidates">Each matching row read: its id and a short description (for example its version, assembly or parent step).</param>
     /// <param name="moreRecords">True when Dataverse reported more matching rows than the page that was read.</param>
+    /// <param name="plural">The plural of <paramref name="kind"/> in lower case; defaults to <paramref name="kind"/> in lower case plus "s".</param>
+    /// <param name="retryHint">The advice placed before the candidate list; defaults to <see cref="UseIdHint"/>.</param>
     public static PpdsException Create(
         string kind,
         string name,
         IReadOnlyCollection<(Guid Id, string Description)> candidates,
-        bool moreRecords)
+        bool moreRecords,
+        string? plural = null,
+        string? retryHint = null)
     {
-        var plural = kind.ToLowerInvariant() + "s";
+        plural ??= kind.ToLowerInvariant() + "s";
         var listed = candidates.OrderBy(c => c.Id).Take(MaxListedCandidates).ToList();
         var notListed = candidates.Count - listed.Count;
 
@@ -46,7 +54,7 @@ public static class PluginNameAmbiguity
         // requires the candidate ids so the user can retry with one (as FlowService and ModelDrivenAppService do).
         var message =
             $"{kind} name '{name}' is ambiguous: it matches {count} {plural}, so none was selected. " +
-            $"Use the id of the one you mean: {string.Join("; ", listed.Select(c => c.Description))}{rest}.";
+            $"{retryHint ?? UseIdHint}: {string.Join("; ", listed.Select(c => c.Description))}{rest}.";
 
         var context = new Dictionary<string, object>
         {

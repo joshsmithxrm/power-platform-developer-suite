@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Serialization;
+using PPDS.Migration.Import;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 
@@ -80,6 +83,24 @@ namespace PPDS.Migration.Progress
         public int? UnresolvedLookupFailures { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of record writes known not to have run.
+        /// </summary>
+        public int? NotAttemptedCount { get; set; }
+
+        /// <summary>Number of deferred updates known not to have run.</summary>
+        public int? DeferredUpdatesNotAttempted { get; set; }
+
+        /// <summary>Number of primary writes awaiting confirmation in the target.</summary>
+        public int? RecordsUnconfirmed { get; set; }
+
+        /// <summary>Number of deferred writes awaiting confirmation in the target.</summary>
+        public int? DeferredUpdatesUnconfirmed { get; set; }
+
+        internal int UnconfirmedCount => Math.Max(
+            RecordsUnconfirmed.GetValueOrDefault() + DeferredUpdatesUnconfirmed.GetValueOrDefault(),
+            Errors?.Count(error => error.IsUnconfirmed) ?? 0);
+
+        /// <summary>
         /// Gets or sets the number of unresolved lookups left unset instead of failing the record.
         /// Only populated for import operations; null otherwise.
         /// </summary>
@@ -114,9 +135,6 @@ namespace PPDS.Migration.Progress
         /// <summary>True if the write outcome must be verified in the target before retrying.</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool IsUnconfirmed { get; init; }
-
-        // Retain an interrupted row in partial results without emitting a row-error callback for cancellation.
-        internal bool CancelledInFlight { get; init; }
 
         /// <summary>
         /// Gets or sets the phase where the error occurred.
@@ -169,5 +187,24 @@ namespace PPDS.Migration.Progress
 
         /// <summary>The effective write operation, when known.</summary>
         internal string? Operation { get; set; }
+
+        /// <summary>
+        /// A client release failure during primary or deferred writes is a run-level diagnostic.
+        /// Keep the error in the report stream without treating it as a failed record.
+        /// Internal and never serialized.
+        /// </summary>
+        [JsonIgnore]
+        internal bool CleanupDiagnostic { get; set; }
+
+        // The strict lookup stop follows the affected rows. Neither this line nor client cleanup
+        // can turn a confirmed write into a row rejection or a retry candidate.
+        internal bool IsRunDiagnostic => CleanupDiagnostic || this is
+        {
+            Phase: MigrationPhase.Importing, Pattern: UnresolvedLookupException.ErrorPattern,
+            RecordId: null, RecordIndex: null
+        };
+
+        internal bool IsRecordFailure => !IsUnconfirmed && !IsRunDiagnostic &&
+            Phase != MigrationPhase.ProcessingRelationships;
     }
 }

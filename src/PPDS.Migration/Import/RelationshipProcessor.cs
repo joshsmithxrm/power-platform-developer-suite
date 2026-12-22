@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -105,6 +106,11 @@ namespace PPDS.Migration.Import
             var exceptions = new ConcurrentBag<Exception>();
             var shouldStop = false;
 
+            // The first tracked reporting interruption of this run, captured where the tick throws it (#2218).
+            var interruption = new ReportingInterruption();
+
+            try
+            {
             await Parallel.ForEachAsync(
                 allOperations,
                 new ParallelOptions
@@ -205,12 +211,14 @@ namespace PPDS.Migration.Import
                     {
                         await client.ExecuteAsync(request).ConfigureAwait(false);
                         var newSuccess = Interlocked.Add(ref successCount, mappedTargetIds.Count);
+                        // Settled before the notice, so an interrupted import still reports it.
+                        context.RelationshipOutcomes?.AddSucceeded(mappedTargetIds.Count);
                         var current = Interlocked.Add(ref processedAssociations, mappedTargetIds.Count);
 
                         // Report progress (throttled to reduce log verbosity)
                         if (ShouldReportProgress(current, totalTargetAssociations))
                         {
-                            context.Progress.Report(new ProgressEventArgs
+                            ReportAssociationProgress(context, new ProgressEventArgs
                             {
                                 Phase = MigrationPhase.ProcessingRelationships,
                                 Entity = entityName,
@@ -219,10 +227,14 @@ namespace PPDS.Migration.Import
                                 Total = totalTargetAssociations,
                                 SuccessCount = newSuccess,
                                 Message = $"[M2M] {resolvedRelationshipName}"
-                            });
+                            }, interruption, cancellationToken);
                         }
                     }
-                    catch (Exception ex)
+                    // A failure to notify about a settled association is not an association outcome. It
+                    // escapes: this import's own report-write failure always, a cancellation the progress
+                    // observer threw always, and any other progress observer failure after a settled file
+                    // rejection (the tick lets through only what it does not drop).
+                    catch (Exception ex) when (!IsNotificationFailure(context, ex))
                     {
                         // Check if this is a "duplicate key" error - association already exists
                         // This is idempotent success: the desired state (association exists) is achieved
@@ -233,13 +245,14 @@ namespace PPDS.Migration.Import
 
                             // Count as success since the association exists (idempotent)
                             var newSuccess = Interlocked.Add(ref successCount, mappedTargetIds.Count);
+                            context.RelationshipOutcomes?.AddSucceeded(mappedTargetIds.Count);
                             var current = Interlocked.Add(ref processedAssociations, mappedTargetIds.Count);
                             Interlocked.Increment(ref skippedDuplicateCount);
 
                             // Report progress (throttled to reduce log verbosity)
                             if (ShouldReportProgress(current, totalTargetAssociations))
                             {
-                                context.Progress.Report(new ProgressEventArgs
+                                ReportAssociationProgress(context, new ProgressEventArgs
                                 {
                                     Phase = MigrationPhase.ProcessingRelationships,
                                     Entity = entityName,
@@ -248,7 +261,7 @@ namespace PPDS.Migration.Import
                                     Total = totalTargetAssociations,
                                     SuccessCount = newSuccess,
                                     Message = $"[M2M] {resolvedRelationshipName}"
-                                });
+                                }, interruption, cancellationToken);
                             }
                         }
                         else
@@ -257,6 +270,7 @@ namespace PPDS.Migration.Import
                             _logger?.LogDebug(ex, "Failed to associate {Source} with {TargetCount} targets via {Relationship}",
                                 sourceNewId, mappedTargetIds.Count, m2mData.RelationshipName);
                             Interlocked.Increment(ref failureCount);
+                            context.RelationshipOutcomes?.AddFailed();
 
                             if (!context.Options.ContinueOnError)
                             {
@@ -266,6 +280,18 @@ namespace PPDS.Migration.Import
                         }
                     }
                 }).ConfigureAwait(false);
+            }
+            // The interruption escaped its worker, so the loop failed. Once every worker has drained, the loop
+            // may surface something else instead: the client release that ran while the interruption unwound
+            // (await using), a sibling's ordinary release or acquisition fault recorded first, or a caller
+            // cancellation requested later (the loop then discards every recorded exception). The same exception
+            // object is restored, so the importer handles it exactly as if it had surfaced alone (#2218).
+            catch (Exception drained) when (interruption.First is { } first &&
+                                            !ReferenceEquals(drained, first.SourceException))
+            {
+                _logger?.LogDebug(drained, "M2M association phase stopped by a reporting interruption; this failure is logged, not surfaced");
+                first.Throw();
+            }
 
             // If we stopped due to errors in non-ContinueOnError mode, rethrow all
             if (!exceptions.IsEmpty)
@@ -279,7 +305,7 @@ namespace PPDS.Migration.Import
             // Report final completion (parallel counting may not hit exact total)
             if (totalTargetAssociations > 0)
             {
-                context.Progress.Report(new ProgressEventArgs
+                context.TrackedProgress.Report(new ProgressEventArgs
                 {
                     Phase = MigrationPhase.ProcessingRelationships,
                     Entity = "M2M",
@@ -318,6 +344,101 @@ namespace PPDS.Migration.Import
                 FailureCount = failureCount,
                 Duration = stopwatch.Elapsed
             };
+        }
+
+        /// <summary>
+        /// Reports a throttled association tick. Before any file rejection is settled, or without the
+        /// importer's tracker, this is a plain report and a failure keeps its existing handling, except
+        /// for this import's own report-write failure and a cancellation (see <see cref="IsNotificationFailure"/>).
+        /// </summary>
+        /// <remarks>
+        /// Once this import has settled a rejected file, a failure thrown by the progress observer for the
+        /// tick is dropped: it is neither an association failure nor (through the duplicate-key text check)
+        /// an association success, and it does not stop the phase. Cancellation is not dropped, and neither
+        /// is this import's own report-write failure (<see cref="ImportOutputManager.IdentifyWriteFailure"/>,
+        /// matched by the manager's identity): it stops the import, which reports the incomplete report.
+        /// Anything the observer did not throw keeps its existing handling. The tick goes through the
+        /// internal <see cref="ImportContext.TrackedProgress"/>, which records the observer's exception by
+        /// reference.
+        /// <para>
+        /// A reporting interruption the tick lets through (see <see cref="ReportingInterruption"/>) is also captured
+        /// in an exception filter, before the worker's client scope unwinds, unless the caller's
+        /// <paramref name="cancellationToken"/> was already cancelled when the tick started: an earlier caller
+        /// cancellation keeps its precedence. Nothing is caught or wrapped here.
+        /// </para>
+        /// </remarks>
+        private static void ReportAssociationProgress(
+            ImportContext context, ProgressEventArgs args, ReportingInterruption interruption,
+            CancellationToken cancellationToken)
+        {
+            // Read before the tick, so a cancellation requested by the observer itself is not an earlier one.
+            var cancelledBefore = cancellationToken.IsCancellationRequested;
+            try
+            {
+                context.TrackedProgress.Report(args);
+            }
+            catch (Exception ex) when (!cancelledBefore && interruption.Capture(context, ex))
+            {
+                // Unreachable: Capture always returns false, so the exception is never caught here.
+                throw;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException &&
+                                       !IsOwnReportFailure(context, ex) &&
+                                       context.ObserverFailures?.IsSettledProgressFailure(ex) == true)
+            {
+                // The rejection is already recorded and reported; only this progress tick is lost.
+            }
+        }
+
+        // This import's own report-write failure, by the manager's identity, not by type or message.
+        private static bool IsOwnReportFailure(ImportContext context, Exception ex) =>
+            context.Options.OutputManager?.IdentifyWriteFailure(ex) is not null;
+
+        /// <summary>
+        /// True when <paramref name="ex"/> stopped a notification about an association outcome that is already
+        /// counted, so it must not be counted again as a failed (or, by its text, an existing) association.
+        /// </summary>
+        /// <remarks>
+        /// This import's own report-write failure and a cancellation thrown by the progress observer qualify
+        /// with or without a file rejection. Any other progress observer failure qualifies only after a settled
+        /// file rejection; before one, it keeps its existing handling. Anything an observer did not throw
+        /// (an association failure, including a cancellation from the request) never qualifies.
+        /// </remarks>
+        private static bool IsNotificationFailure(ImportContext context, Exception ex)
+        {
+            if (IsOwnReportFailure(context, ex))
+                return true;
+            if (context.ObserverFailures is not { } observers)
+                return false;
+            return (ex is OperationCanceledException && observers.SourceOf(ex) == ObserverSource.Progress)
+                || observers.IsSettledProgressFailure(ex);
+        }
+
+        /// <summary>
+        /// The first tracked reporting interruption thrown by an association tick in one
+        /// <see cref="ProcessAsync"/> run: this import's own report-write failure (either stream, matched by the
+        /// manager's identity) or a cancellation the progress observer threw (matched by reference through
+        /// <see cref="ImportContext.ObserverFailures"/>). A cancellation raised anywhere else, such as one a
+        /// sibling worker induced, is never captured. Set once, by compare-exchange. Thread-safe.
+        /// </summary>
+        private sealed class ReportingInterruption
+        {
+            private ExceptionDispatchInfo? _first;
+
+            internal ExceptionDispatchInfo? First => Volatile.Read(ref _first);
+
+            // Runs in an exception filter, before any scope unwinds. Always returns false.
+            internal bool Capture(ImportContext context, Exception ex)
+            {
+                if (Volatile.Read(ref _first) == null &&
+                    (IsOwnReportFailure(context, ex) ||
+                     (ex is OperationCanceledException &&
+                      context.ObserverFailures?.SourceOf(ex) == ObserverSource.Progress)))
+                {
+                    Interlocked.CompareExchange(ref _first, ExceptionDispatchInfo.Capture(ex), null);
+                }
+                return false;
+            }
         }
 
         /// <summary>
