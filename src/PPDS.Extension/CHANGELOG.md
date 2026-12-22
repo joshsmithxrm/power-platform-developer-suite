@@ -32,7 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Data Explorer no longer offers Load More for a query run through the TDS endpoint, which has no result pages (#1799).
+- Data Explorer no longer offers Load More for a query run through the TDS endpoint, which has no result pages (#1799). "Explain Query" is not offered while the TDS toggle is on, because Dataverse runs the query itself.
 - The Solutions panel loads again. The daemon refused every request it sent, with "Unable to find method 'solutions/list/4'" (#2284).
 - On Windows, the extension asks for no console window when it starts its bundled `ppds`, so none can appear.
 - Plugin traces "delete older than N days" deletes only traces created strictly before now (UTC) less N days, compared on the full date and time; before, the daemon compared with `on-or-before`, which Microsoft documents as comparing with a date, so it could also delete traces from later the same day. N must be from 1 to 36500; the daemon refuses anything else with `Validation.InvalidValue` before connecting (#1920).

@@ -35,6 +35,9 @@ public class TdsQueryExecutor : ITdsQueryExecutor
     /// </summary>
     internal const int CommandTimeoutSeconds = 300;
 
+    /// <summary>How long a caller waits for a query to close.</summary>
+    private static readonly TimeSpan CloseGrace = TimeSpan.FromSeconds(5);
+
     /// <summary>
     /// Initializes a new instance of the <see cref="TdsQueryExecutor"/> class.
     /// </summary>
@@ -85,21 +88,24 @@ public class TdsQueryExecutor : ITdsQueryExecutor
         var records = new List<IReadOnlyDictionary<string, QueryValue>>();
         var moreRecords = false;
         var connecting = true;
+        SqlConnection? connection = null;
+        SqlCommand? command = null;
+        SqlDataReader? reader = null;
 
         try
         {
-            await using var connection = new SqlConnection(connectionString);
+            connection = new SqlConnection(connectionString);
             connection.AccessToken = token;
 
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             connecting = false;
 
-            await using var command = connection.CreateCommand();
+            command = connection.CreateCommand();
             command.CommandText = sql;
             command.CommandType = CommandType.Text;
             command.CommandTimeout = CommandTimeoutSeconds;
 
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
 
             columns = ExtractColumnsFromReader(reader);
 
@@ -107,10 +113,9 @@ public class TdsQueryExecutor : ITdsQueryExecutor
             {
                 if (maxRows.HasValue && records.Count >= maxRows.Value)
                 {
-                    // A further row exists: say so, and stop the server rather than let the reader read the
-                    // rest of the result when it closes.
+                    // A further row exists: say so, and leave the rest unread. The query is not cancelled for this:
+                    // see ReleaseAsync.
                     moreRecords = true;
-                    command.Cancel();
                     break;
                 }
 
@@ -125,6 +130,10 @@ public class TdsQueryExecutor : ITdsQueryExecutor
         catch (SqlException ex)
         {
             throw TdsError.Create(ex.Number, ex.Message, connecting, ex);
+        }
+        finally
+        {
+            await ReleaseAsync(connection, command, reader).ConfigureAwait(false);
         }
 
         stopwatch.Stop();
@@ -150,6 +159,42 @@ public class TdsQueryExecutor : ITdsQueryExecutor
             ExecutedFetchXml = null,
             IsAggregate = false
         };
+    }
+
+    /// <summary>
+    /// Closes the query, and waits only a moment for that.
+    /// </summary>
+    /// <remarks>
+    /// Closing a reader reads what is left of the result, up to the command's time limit. The caller already has its
+    /// rows or its cancellation, so the rest finishes in the background. The rest is not cancelled to save that time:
+    /// after a cancelled query the endpoint was seen to refuse new connections for about 30 seconds, and after a
+    /// query read to its end it was not (#1799). Callers therefore put their row limit in the statement.
+    /// </remarks>
+    private async Task ReleaseAsync(SqlConnection? connection, SqlCommand? command, SqlDataReader? reader)
+    {
+        var release = Task.Run(async () =>
+        {
+            try
+            {
+                if (reader != null) await reader.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is SqlException or InvalidOperationException or System.IO.IOException)
+            {
+                _logger?.LogDebug(ex, "Closing the TDS query failed");
+            }
+            finally
+            {
+                if (command != null) await command.DisposeAsync().ConfigureAwait(false);
+                if (connection != null) await connection.DisposeAsync().ConfigureAwait(false);
+            }
+        });
+
+        if (await Task.WhenAny(release, Task.Delay(CloseGrace)).ConfigureAwait(false) != release)
+        {
+            _logger?.LogWarning(
+                "Dataverse is still running a TDS query whose result is no longer read. That can take up to {Seconds} seconds.",
+                CommandTimeoutSeconds);
+        }
     }
 
     /// <summary>

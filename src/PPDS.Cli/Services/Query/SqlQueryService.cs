@@ -478,13 +478,18 @@ public sealed class SqlQueryService : ISqlQueryService
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Sql);
 
-        if (!request.UseTdsEndpoint && !HasNativeHint(request.Sql))
+        if (!request.UseTdsEndpoint && !await NativeSqlStatement.HasHintAsync(request.Sql).ConfigureAwait(false))
         {
             return null;
         }
 
         var statement = await NativeSqlStatement.ReadAsync(request.Sql).ConfigureAwait(false);
         var hints = QueryHintParser.Parse(statement.Fragment);
+
+        if (request.DmlSafety?.IsDryRun == true)
+        {
+            await NativeSqlStatement.RefuseIfAskedForAsync(useTds: true, request.Sql, "A dry run").ConfigureAwait(false);
+        }
 
         if (request.PageNumber > 1 || !string.IsNullOrEmpty(request.PagingCookie))
         {
@@ -504,6 +509,9 @@ public sealed class SqlQueryService : ISqlQueryService
         var defaultGivesWay = request.TopIsDefault && statement.LimitsItsRows;
         var maxRows = hints.MaxResultRows ?? (defaultGivesWay ? null : request.TopOverride);
 
+        // One row more than the limit, so that a cut result can be told from a complete one.
+        var sql = maxRows is >= 0 and < int.MaxValue ? statement.WithServerRowLimit(maxRows.Value + 1) ?? request.Sql : request.Sql;
+
         // Only these two hints mean anything here; the others steer PPDS's own planner, so they are not reported.
         var appliedHints = new List<string>();
         if (hints.UseTdsEndpoint == true) appliedHints.Add("USE_TDS");
@@ -512,7 +520,7 @@ public sealed class SqlQueryService : ISqlQueryService
         QueryResult result;
         try
         {
-            result = await _tdsQueryExecutor.ExecuteSqlAsync(request.Sql, maxRows, cancellationToken).ConfigureAwait(false);
+            result = await _tdsQueryExecutor.ExecuteSqlAsync(sql, maxRows, cancellationToken).ConfigureAwait(false);
         }
         catch (QueryExecutionException ex)
         {
@@ -536,14 +544,6 @@ public sealed class SqlQueryService : ISqlQueryService
             ExecutionMode = QueryExecutionMode.Tds
         };
     }
-
-    /// <summary>
-    /// Whether the text has a <c>-- ppds:USE_TDS</c> comment. Only comments count, not the same words in a string.
-    /// </summary>
-    private bool HasNativeHint(string sql) =>
-        sql.Contains("USE_TDS", StringComparison.OrdinalIgnoreCase)
-        && _queryParser.TryParse(sql, out var fragment, out _)
-        && QueryHintParser.Parse(fragment!).UseTdsEndpoint == true;
 
     private static QueryResult WithTotalCount(QueryResult result) => new()
     {

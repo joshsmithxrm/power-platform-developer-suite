@@ -592,8 +592,11 @@ moreBtn.addEventListener('click', (e) => {
     showDropdown(moreBtn, [
         { label: 'Load Query\u2026', action: 'loadQuery' },
         { label: 'Open in Notebook', action: 'openInNotebook' },
-        { label: '', action: 'separator' },
-        { label: 'Explain Query', action: 'explain' },
+        // Dataverse runs a TDS query itself, so there is no plan to show.
+        ...(useTds ? [] : [
+            { label: '', action: 'separator' },
+            { label: 'Explain Query', action: 'explain' },
+        ]),
         { label: '', action: 'separator' },
         { label: 'TDS Read Replica', action: 'toggleTds', checked: useTds },
         { label: '', action: 'separator' },

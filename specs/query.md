@@ -36,7 +36,7 @@ Daemon ──┤
 MCP ─────┘
     │
     ▼
-SqlQueryService.TryExecuteNativeAsync() ── TDS asked for → one SELECT, sent as typed → result as returned
+SqlQueryService.TryExecuteNativeAsync() ── TDS asked for → one SELECT, sent as typed plus any row limit → result as returned
     │
     ▼ (otherwise)
 SqlQueryService.PrepareExecutionAsync()
@@ -215,7 +215,11 @@ The VS Code extension surfaces query capabilities through webview panels served 
 
 **Data source banner:** When a query touches 2+ environments, a banner appears above results showing each source label styled with its environment color (e.g., "Data from: Contoso Dev (local) / QA (remote)"). Single-environment queries show no banner.
 
-**TDS Read Replica toggle:** The query panel menu includes a TDS Read Replica toggle. When enabled, queries route through the TDS Endpoint. The request must be exactly one SELECT without INTO; anything else is refused before it is sent (`Query.TdsIncompatible`). The text is sent as typed, and the result holds the columns and rows Dataverse returned, with no `*name` columns added. The endpoint has no result pages, so Load More is not offered and a request for a later page is refused; a result cut by the row limit reports `moreRecords`. The status text reflects the actual execution mode ("via TDS" or "via Dataverse") based on `SqlQueryResult.ExecutionMode`, not the toggle state.
+**TDS Read Replica toggle:** The query panel menu includes a TDS Read Replica toggle. When enabled, queries route through the TDS Endpoint. The request must be exactly one SELECT without INTO; anything else is refused before it is sent (`Query.TdsIncompatible`). The text is sent as typed, except that a row limit is added to it (see below). The result holds the columns and rows Dataverse returned, with no `*name` columns added. The endpoint has no result pages, so Load More is not offered and a request for a later page is refused; a result cut by the row limit reports `moreRecords`. The status text reflects the actual execution mode ("via TDS" or "via Dataverse") based on `SqlQueryResult.ExecutionMode`, not the toggle state.
+
+**TDS row limits and stopping a query:** A row limit (`top`, `MAX_ROWS`) is written into the statement as `TOP`, or as `OFFSET … FETCH` for a UNION or a SELECT in parentheses, one row above the limit so that `moreRecords` is known. A statement with its own TOP or FETCH is sent unchanged and read up to the limit. Without an `ORDER BY`, a limited UNION is ordered by its first column. PPDS does not cancel a query to enforce a limit, because of how the endpoint behaved in a live check (#1799): after a query was cancelled part-way, the next connection was refused or held for up to 29 seconds, although the whole query took 2 seconds; after queries limited by TOP or read to the end it was not. Whether the cancelled query itself goes on running could not be seen from outside. When the user cancels, PPDS returns at once and asks the server to stop, and SQL in that environment can be slow or refused for a while afterwards. Dataverse ends any query after five minutes.
+
+**TDS refusals:** `OPENQUERY`, `OPENROWSET`, `OPENDATASOURCE` and `NEXT VALUE FOR` are refused although they are part of a SELECT, because they can do more than read this environment. So is text the parser did not read to its end. Dry runs, execution plans and FetchXML are refused on this route, which has none.
 
 **DML dry-run response:** A `query/sql` request with `dmlSafety.isDryRun=true` returns the side-effect-free preview through the standard response contract. The response sets `dryRun`, `plan`, `executedFetchXml`, `rowCap`, and `requiresConfirmationForExecution`; no executor is dispatched, so `queryMode` is omitted. Compound scripts recursively expose each control-flow branch and planned data statement, with per-statement FetchXML. The dry-run fields are omitted for ordinary query responses. Service-level streaming previews expose the same plan and DML safety metadata on their single completion chunk.
 

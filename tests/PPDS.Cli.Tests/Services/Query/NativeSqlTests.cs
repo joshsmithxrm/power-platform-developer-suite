@@ -108,22 +108,77 @@ public class NativeSqlTests
     }
 
     [Theory]
-    [InlineData("SELECT name FROM account", 100)]
+    [InlineData("SELECT name FROM account", "SELECT TOP 101  name FROM account", 100)]
+    [InlineData("SELECT DISTINCT name FROM account ORDER BY name", "SELECT DISTINCT TOP 101  name FROM account ORDER BY name", 100)]
+    [InlineData("select /* all */ all name from account", "select /* all */ all TOP 101  name from account", 100)]
+    [InlineData("SELECT x.name FROM (SELECT TOP 5 name FROM account) x", "SELECT TOP 101  x.name FROM (SELECT TOP 5 name FROM account) x", 100)]
+    [InlineData("-- ppds:MAX_ROWS 7\nSELECT name FROM account", "-- ppds:MAX_ROWS 7\nSELECT TOP 8  name FROM account", 7)]
+    [InlineData("WITH a AS (SELECT name FROM account) SELECT name FROM a", "WITH a AS (SELECT name FROM account) SELECT TOP 101  name FROM a", 100)]
+    [InlineData("SELECT name FROM account ORDER BY name OFFSET 5 ROWS", "SELECT name FROM account ORDER BY name OFFSET 5 ROWS FETCH NEXT 101 ROWS ONLY", 100)]
+    [InlineData("SELECT TOP 5 name FROM account UNION ALL SELECT fullname FROM contact;", "SELECT TOP 5 name FROM account UNION ALL SELECT fullname FROM contact ORDER BY 1 OFFSET 0 ROWS FETCH NEXT 101 ROWS ONLY;", 100)]
+    [InlineData("SELECT name FROM account EXCEPT SELECT fullname FROM contact ORDER BY name DESC -- end", "SELECT name FROM account EXCEPT SELECT fullname FROM contact ORDER BY name DESC OFFSET 0 ROWS FETCH NEXT 101 ROWS ONLY -- end", 100)]
+    [InlineData("(SELECT name FROM account) ORDER BY name", "(SELECT name FROM account) ORDER BY name OFFSET 0 ROWS FETCH NEXT 101 ROWS ONLY", 100)]
+    public async Task ARowLimit_IsAppliedByTheServer(string sql, string sent, int limit)
+    {
+        Returns(Result());
+
+        var result = await CreateService().ExecuteAsync(Native(sql) with { TopOverride = 100, TopIsDefault = true });
+
+        // One row more than the limit, which is how a cut result is told from a complete one.
+        _tds.Verify(x => x.ExecuteSqlAsync(sent, limit, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(sql, result.OriginalSql);
+    }
+
+    [Theory]
     [InlineData("SELECT TOP 5 name FROM account", null)]
     [InlineData("(SELECT TOP 5 name FROM account)", null)]
     [InlineData("SELECT name FROM account ORDER BY name OFFSET 5 ROWS FETCH NEXT 500 ROWS ONLY", null)]
-    [InlineData("SELECT name FROM account ORDER BY name OFFSET 5 ROWS", 100)]
-    [InlineData("SELECT TOP 5 name FROM account UNION ALL SELECT fullname FROM contact", 100)]
-    [InlineData("SELECT x.name FROM (SELECT TOP 5 name FROM account) x", 100)]
-    [InlineData("-- ppds:MAX_ROWS 7\nSELECT name FROM account", 7)]
     [InlineData("-- ppds:MAX_ROWS 7\nSELECT TOP 500 name FROM account", 7)]
-    public async Task ADefaultRowLimit_AppliesUnlessTheStatementSetsItsOwn(string sql, int? expected)
+    public async Task AStatementWithItsOwnLimit_IsSentAsTyped(string sql, int? limit)
     {
         Returns(Result());
 
         await CreateService().ExecuteAsync(Native(sql) with { TopOverride = 100, TopIsDefault = true });
 
-        _tds.Verify(x => x.ExecuteSqlAsync(sql, expected, It.IsAny<CancellationToken>()), Times.Once);
+        _tds.Verify(x => x.ExecuteSqlAsync(sql, limit, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("SELECT name FROM account \uFFFF DELETE FROM account")]
+    [InlineData("SELECT name FROM account\uFFFF")]
+    [InlineData("SELECT name FROM account -- note \uFFFF\nDELETE FROM account")]
+    public async Task TextTheParserDidNotRead_IsRefused(string sql)
+    {
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => CreateService().ExecuteAsync(Native(sql)));
+
+        Assert.Equal(ErrorCodes.Query.TdsIncompatible, ex.ErrorCode);
+        Assert.Contains("cannot be read", ex.UserMessage);
+        _tds.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("SELECT\r\n\tname,\u00A0'\u00E9\u4E2D\U0001F600' AS [a \"b\"], N'it''s'\r\nFROM account -- caf\u00E9\r\n/* \u2028 */;\r\n")]
+    [InlineData("SELECT \"name\", 0x1F, 1.5e3, $5 FROM dbo.account AS a WHERE a.name <> '' /* one /* two */ */")]
+    public async Task OrdinaryText_IsReadToTheEnd(string sql)
+    {
+        Returns(Result());
+
+        await CreateService().ExecuteAsync(Native(sql));
+
+        _tds.Verify(x => x.ExecuteSqlAsync(sql, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("(", 30_000)]
+    [InlineData("/*", 90_000)]
+    [InlineData("CASE WHEN 1=1 THEN ", 9_000)]
+    public async Task DeeplyNestedTextWithTheComment_IsRefusedAndDoesNotEndTheProcess(string piece, int times)
+    {
+        var sql = "-- ppds:USE_TDS\nSELECT " + string.Concat(Enumerable.Repeat(piece, times));
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => CreateService().ExecuteAsync(new SqlQueryRequest { Sql = sql }));
+
+        Assert.Equal(ErrorCodes.Query.ParseError, ex.ErrorCode);
     }
 
     [Theory]
@@ -190,7 +245,7 @@ public class NativeSqlTests
     }
 
     [Theory]
-    [InlineData("(", 100_000)]
+    [InlineData("(", 30_000)]
     [InlineData("(SELECT ", 20_000)]
     [InlineData("/*", 90_000)]
     [InlineData("CASE WHEN 1=1 THEN ", 9_000)]
@@ -234,5 +289,50 @@ public class NativeSqlTests
         Assert.Equal(QueryExecutionMode.Tds, received[^1].ExecutionMode);
         Assert.Single(received, c => c.IsComplete);
         Assert.True(received[^1].IsComplete);
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM OPENQUERY(other, 'DELETE FROM t')", "OPENQUERY")]
+    [InlineData("SELECT * FROM OPENROWSET('SQLNCLI', 'Server=x;', 'SELECT 1') AS a", "OPENROWSET")]
+    [InlineData("SELECT * FROM opendatasource('SQLNCLI', 'Data Source=x').db.dbo.t", "OPENDATASOURCE")]
+    [InlineData("SELECT next /* x */ value\nfor dbo.numbers", "NEXT VALUE FOR")]
+    public async Task ASelectThatCanDoMoreThanRead_IsRefused(string sql, string named)
+    {
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => CreateService().ExecuteAsync(Native(sql)));
+
+        Assert.Equal(ErrorCodes.Query.TdsIncompatible, ex.ErrorCode);
+        Assert.Contains(named, ex.UserMessage);
+        _tds.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("SELECT name FROM account", true)]
+    [InlineData("-- ppds:USE_TDS\nSELECT name FROM account", false)]
+    public async Task ADryRun_RunsNothing(string sql, bool useTds)
+    {
+        var request = new SqlQueryRequest
+        {
+            Sql = sql,
+            UseTdsEndpoint = useTds,
+            DmlSafety = new DmlSafetyOptions { IsDryRun = true }
+        };
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => CreateService().ExecuteAsync(request));
+
+        Assert.Equal(ErrorCodes.Query.TdsIncompatible, ex.ErrorCode);
+        Assert.Contains("dry run", ex.UserMessage);
+        _tds.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(true, "SELECT 1", true)]
+    [InlineData(false, "-- ppds:USE_TDS\nSELECT 1", true)]
+    [InlineData(false, "SELECT 'ppds:USE_TDS'", false)]
+    [InlineData(false, "SELECT 1", false)]
+    public async Task APlanOrFetchXml_IsRefusedOnlyOnThisRoute(bool useTds, string sql, bool refused)
+    {
+        var ex = await Record.ExceptionAsync(() => NativeSqlStatement.RefuseIfAskedForAsync(useTds, sql, "FetchXML"));
+
+        Assert.Equal(refused, ex is PpdsException { ErrorCode: ErrorCodes.Query.TdsIncompatible });
     }
 }

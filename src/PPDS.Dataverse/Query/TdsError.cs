@@ -43,7 +43,8 @@ internal static class TdsError
                 QueryErrorCode.TdsConnectionFailed,
                 $"Could not connect to the Dataverse SQL (TDS) endpoint: {text} " +
                 "The endpoint may be switched off for this environment ('Enable TDS endpoint' in the environment's " +
-                $"product features), or a firewall may block port {TdsQueryExecutor.TdsPort}. FetchXML queries still work.",
+                $"product features), a firewall may block port {TdsQueryExecutor.TdsPort}, or a query that was just " +
+                "cancelled is still holding the endpoint; then it answers again after a minute or so. FetchXML queries still work.",
                 inner);
         }
 

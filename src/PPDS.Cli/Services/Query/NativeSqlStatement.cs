@@ -1,14 +1,17 @@
+using System.Globalization;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Query.Parsing;
+using PPDS.Query.Planning;
 
 namespace PPDS.Cli.Services.Query;
 
 /// <summary>
-/// Admits SQL text to the native route: exactly one SELECT, which Dataverse then runs as it was typed.
+/// Admits SQL text to the native route: exactly one SELECT, which Dataverse then runs.
 /// </summary>
 /// <remarks>
-/// Nothing is translated or evaluated here. The text is parsed only to refuse what is not one read-only statement
+/// Nothing is translated or evaluated here; the only text ever added is a row limit. The text is parsed to refuse
+/// what is not one read-only statement
 /// before it is sent; whether Dataverse supports the rest of the statement is Dataverse's answer to give.
 /// </remarks>
 internal sealed class NativeSqlStatement
@@ -22,10 +25,15 @@ internal sealed class NativeSqlStatement
 
     private const int ParserStackBytes = 640 * 1024 * 1024;
 
-    private NativeSqlStatement(TSqlFragment fragment, bool limitsItsRows)
+    private readonly string _sql;
+    private readonly SelectStatement _select;
+
+    private NativeSqlStatement(string sql, TSqlFragment fragment, SelectStatement select)
     {
+        _sql = sql;
+        _select = select;
         Fragment = fragment;
-        LimitsItsRows = limitsItsRows;
+        LimitsItsRows = HasRowLimit(select.QueryExpression);
     }
 
     /// <summary>The parsed text, for reading query hints.</summary>
@@ -46,10 +54,7 @@ internal sealed class NativeSqlStatement
     /// </exception>
     internal static async Task<NativeSqlStatement> ReadAsync(string sql)
     {
-        if (sql.Length > MaxLength)
-        {
-            throw Refuse($"The SQL text is too long ({sql.Length:N0} characters; the limit is {MaxLength:N0}).");
-        }
+        CheckLength(sql);
 
         var fragment = await ParseAsync(sql).ConfigureAwait(false);
 
@@ -79,7 +84,97 @@ internal sealed class NativeSqlStatement
             throw Refuse("SQL is read-only here, and SELECT INTO creates a table. Nothing was run.");
         }
 
-        return new NativeSqlStatement(fragment, HasRowLimit(select.QueryExpression));
+        if (FindMoreThanReading(fragment.ScriptTokenStream) is { } part)
+        {
+            throw Refuse($"SQL is read-only here, and {part} can do more than read. Nothing was run.");
+        }
+
+        return new NativeSqlStatement(sql, fragment, select);
+    }
+
+    /// <summary>
+    /// The text with a row limit that Dataverse applies itself, or null when the statement already limits its rows.
+    /// </summary>
+    /// <remarks>
+    /// Stopping a query part-way is not an alternative: Dataverse was seen to refuse new SQL connections for about
+    /// 30 seconds after a query was cancelled, however short the query was (#1799).
+    /// </remarks>
+    /// <param name="rows">The most rows to return.</param>
+    internal string? WithServerRowLimit(int rows)
+    {
+        var query = _select.QueryExpression;
+        if (rows < 0 || LimitsItsRows || query.ForClause != null)
+        {
+            return null;
+        }
+
+        var limit = rows.ToString(CultureInfo.InvariantCulture);
+
+        if (query.OffsetClause != null)
+        {
+            return InsertAfter(query.OffsetClause.LastTokenIndex, $" FETCH NEXT {limit} ROWS ONLY");
+        }
+
+        if (query is QuerySpecification)
+        {
+            return InsertAfter(FindSelectKeyword(query), $" TOP {limit} ");
+        }
+
+        // A UNION, or a SELECT in parentheses: a TOP would limit only one part of it. FETCH needs an ORDER BY; without
+        // one the statement asks for no order, so ordering by the first column is as good as any.
+        return query.OrderByClause != null
+            ? InsertAfter(query.OrderByClause.LastTokenIndex, $" OFFSET 0 ROWS FETCH NEXT {limit} ROWS ONLY")
+            : InsertAfter(query.LastTokenIndex, $" ORDER BY 1 OFFSET 0 ROWS FETCH NEXT {limit} ROWS ONLY");
+    }
+
+    /// <summary>Finds the token TOP follows: SELECT, or its DISTINCT or ALL.</summary>
+    private int FindSelectKeyword(TSqlFragment query)
+    {
+        var tokens = Fragment.ScriptTokenStream;
+        for (var i = query.FirstTokenIndex + 1; i <= query.LastTokenIndex; i++)
+        {
+            if (!IsSpace(tokens[i]))
+            {
+                return tokens[i].TokenType is TSqlTokenType.Distinct or TSqlTokenType.All ? i : query.FirstTokenIndex;
+            }
+        }
+
+        return query.FirstTokenIndex;
+    }
+
+    private string InsertAfter(int tokenIndex, string text)
+    {
+        var token = Fragment.ScriptTokenStream[tokenIndex];
+        return _sql.Insert(token.Offset + token.Text.Length, text);
+    }
+
+    private static bool IsSpace(TSqlParserToken token) => token.TokenType
+        is TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment or TSqlTokenType.MultilineComment;
+
+    /// <summary>
+    /// Names the part of a SELECT that can do more than read this environment, or null: OPENQUERY, OPENROWSET and
+    /// OPENDATASOURCE run a query elsewhere, given as text that is not checked; NEXT VALUE FOR advances a sequence.
+    /// </summary>
+    private static string? FindMoreThanReading(IList<TSqlParserToken> tokens)
+    {
+        var words = tokens.Where(token => !IsSpace(token)).ToList();
+        for (var i = 0; i < words.Count; i++)
+        {
+            if (words[i].TokenType is TSqlTokenType.OpenQuery or TSqlTokenType.OpenRowSet or TSqlTokenType.OpenDataSource)
+            {
+                return words[i].Text.ToUpperInvariant();
+            }
+
+            if (i + 2 < words.Count
+                && words[i].Text.Equals("NEXT", StringComparison.OrdinalIgnoreCase)
+                && words[i + 1].Text.Equals("VALUE", StringComparison.OrdinalIgnoreCase)
+                && words[i + 2].TokenType == TSqlTokenType.For)
+            {
+                return "NEXT VALUE FOR";
+            }
+        }
+
+        return null;
     }
 
     private static bool HasRowLimit(QueryExpression? query)
@@ -107,20 +202,82 @@ internal sealed class NativeSqlStatement
 
     private static PpdsException Refuse(string message) => new(ErrorCodes.Query.TdsIncompatible, message);
 
-    private static Task<TSqlFragment> ParseAsync(string sql)
+    /// <summary>
+    /// Whether the text asks for this route with a <c>-- ppds:USE_TDS</c> comment. Only comments count, not the same
+    /// words in a string. The text is split into tokens but not parsed, on the same bounded thread.
+    /// </summary>
+    internal static async Task<bool> HasHintAsync(string sql)
     {
-        var completion = new TaskCompletionSource<TSqlFragment>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!sql.Contains("USE_TDS", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        CheckLength(sql);
+
+        var tokens = await OnParserThreadAsync(() =>
+        {
+            using var reader = new StringReader(sql);
+            return new TSql160Parser(initialQuotedIdentifiers: true).GetTokenStream(reader, out _);
+        }).ConfigureAwait(false);
+
+        return QueryHintParser.Parse(new TSqlScript { ScriptTokenStream = tokens }).UseTdsEndpoint == true;
+    }
+
+    /// <summary>
+    /// Refuses a request for something this route does not have, such as a plan, when the caller or the text asks for
+    /// this route.
+    /// </summary>
+    internal static async Task RefuseIfAskedForAsync(bool useTds, string sql, string what)
+    {
+        if (useTds || await HasHintAsync(sql).ConfigureAwait(false))
+        {
+            throw Refuse($"{what} is not available for SQL that Dataverse runs itself (--tds, the TDS toggle or a " +
+                "'ppds:USE_TDS' comment): PPDS makes no plan and no FetchXML for it. Nothing was run.");
+        }
+    }
+
+    private static void CheckLength(string sql)
+    {
+        if (sql.Length > MaxLength)
+        {
+            throw Refuse($"The SQL text is too long ({sql.Length:N0} characters; the limit is {MaxLength:N0}).");
+        }
+    }
+
+    private static Task<TSqlFragment> ParseAsync(string sql) => OnParserThreadAsync(() =>
+    {
+        TSqlFragment fragment;
+        try
+        {
+            fragment = new QueryParser().Parse(sql);
+        }
+        catch (QueryParseException ex)
+        {
+            throw new PpdsException(ErrorCodes.Query.ParseError, ex.Message, ex);
+        }
+
+        // The parser takes some characters (U+FFFF) for the end of the text and reports no error, while the whole
+        // text would be sent. What was not read was not checked, so it is refused.
+        var read = fragment.ScriptTokenStream.Sum(token => token.Text?.Length ?? 0);
+        if (read != sql.Length)
+        {
+            throw Refuse($"The SQL text holds a character that cannot be read, at position {read + 1:N0}. Nothing was run.");
+        }
+
+        return fragment;
+    });
+
+    private static Task<T> OnParserThreadAsync<T>(Func<T> read)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var thread = new Thread(
             () =>
             {
                 try
                 {
-                    completion.SetResult(new QueryParser().Parse(sql));
-                }
-                catch (QueryParseException ex)
-                {
-                    completion.SetException(new PpdsException(ErrorCodes.Query.ParseError, ex.Message, ex));
+                    completion.SetResult(read());
                 }
                 catch (Exception ex)
                 {

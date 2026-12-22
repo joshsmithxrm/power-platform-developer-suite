@@ -224,6 +224,8 @@ public partial class RpcMethodHandler
             // ShowFetchXml mode: transpile only, no execution needed
             if (request.ShowFetchXml)
             {
+                await NativeSqlStatement.RefuseIfAskedForAsync(request.UseTds, request.Sql, "FetchXML");
+
                 try
                 {
                     var fetchXml = service.TranspileSql(request.Sql, request.Top);
@@ -604,6 +606,8 @@ public partial class RpcMethodHandler
 
         return await WithProfileAndEnvironmentAsync(request.ProfileName, request.EnvironmentUrl, async (sp, ct) =>
         {
+            await NativeSqlStatement.RefuseIfAskedForAsync(useTds: false, request.Sql, "An execution plan");
+
             var service = sp.GetRequiredService<ISqlQueryService>();
 
             try
