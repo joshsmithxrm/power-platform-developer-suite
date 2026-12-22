@@ -280,9 +280,8 @@ public sealed class McpSessionOptions
     /// A <c>--profile</c> value that can name a profile: a profile name as the profile store
     /// validates names (a letter or digit, then letters, digits, spaces, hyphens or
     /// underscores, ending with a letter or digit, at most 30 characters), a profile index
-    /// (<c>1</c>) or <c>[1]</c>. The displayed form <c>[1] Name</c> is not accepted:
-    /// <c>ProfileCollection.GetByNameOrIndex</c> resolves it by the index alone and ignores
-    /// the name, so <c>[1] read-only</c> would select profile 1 writable (#1718).
+    /// (<c>1</c>) or <c>[1]</c>. The displayed form <c>[1] Name</c> is not accepted, so a
+    /// merged flag such as <c>[1] read-only</c> is refused as a value (#1718).
     /// </summary>
     internal static bool IsValidProfileValue(string value)
     {

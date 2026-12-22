@@ -184,6 +184,27 @@ public sealed class DaemonShownProfileTests : IDisposable
         _pools.VerifyNoOtherCalls();
     }
 
+    /// <summary>#2042: a profile named "2" connects as itself, not as profile 2.</summary>
+    [Theory]
+    [InlineData("[3]")]
+    [InlineData(null)]
+    public async Task AProfileNamedLikeAnotherIndex_ConnectsAsItself(string? request)
+    {
+        await ShowSecondAsync("dev");
+        await ElsewhereAsync(profiles =>
+        {
+            profiles.Add(App("2", "app-number", 5));
+            profiles.SetActiveByIndex(3);
+        });
+
+        await FluentActions.Awaiting(() => _daemon.EnvironmentVariablesSetAsync("ppds_setting", "value", Url, request))
+            .Should().ThrowAsync<RpcException>("the fake pool gives no services");
+
+        _pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<AuthProfile>(used => used.ApplicationId == "app-number"), Url,
+            It.IsAny<Action<PPDS.Auth.Credentials.DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _pools.VerifyNoOtherCalls();
+    }
+
     [Theory]
     [InlineData("2")]
     [InlineData("[2]")]
