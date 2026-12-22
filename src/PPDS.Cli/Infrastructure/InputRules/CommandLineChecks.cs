@@ -116,8 +116,12 @@ internal static partial class CommandLineChecks
         var after = new HashSet<string>(StringComparer.Ordinal);
         var found = false;
         var unknownCommand = false;
+        // Whether the last token was an unknown option without '=', so that the next one may be its value.
+        var awaitingValue = false;
         foreach (var token in parseResult.Tokens)
         {
+            var mayBeValue = awaitingValue;
+            awaitingValue = false;
             // Never the text after '=': it may be a secret typed after a misspelled option.
             if (OptionName(token.Value) is { } name)
             {
@@ -131,7 +135,9 @@ internal static partial class CommandLineChecks
                 else if (arguments.Contains(token) || lists.Contains(token) || (token.Type == TokenType.Argument && leftOver.Contains(token.Value)))
                 {
                     found = true;
-                    if (!unknownCommand)
+                    awaitingValue = token.Value == name && !mayBeValue;
+                    // A secret can start with a dash, so what follows an unknown option is not named.
+                    if (!unknownCommand && !mayBeValue)
                     {
                         problems.Add($"{OptionValueRules.Quote(name)} is not an option of this command" + Closest(name, OwnOptions(command)) +
                             (arguments.Contains(token) ? ". If it is a value, put the options first, then '--' and the value" : ""));
