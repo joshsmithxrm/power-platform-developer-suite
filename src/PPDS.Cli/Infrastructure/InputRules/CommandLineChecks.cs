@@ -116,7 +116,7 @@ internal static partial class CommandLineChecks
         var after = new HashSet<string>(StringComparer.Ordinal);
         var found = false;
         var unknownCommand = false;
-        // Whether the last token was an unknown option without '=', so that the next one may be its value.
+        // Whether the last token was an unknown option without a value, so that the next one may be its value.
         var awaitingValue = false;
         foreach (var token in parseResult.Tokens)
         {
@@ -135,7 +135,9 @@ internal static partial class CommandLineChecks
                 else if (arguments.Contains(token) || lists.Contains(token) || (token.Type == TokenType.Argument && leftOver.Contains(token.Value)))
                 {
                     found = true;
-                    awaitingValue = token.Value == name && !mayBeValue;
+                    // Also when this text may itself be a value, and after a '=' with nothing behind it: a second mistyped
+                    // option is then reported on the next run, which is better than showing a secret.
+                    awaitingValue = token.Value.Length <= name.Length + 1;
                     // A secret can start with a dash, so what follows an unknown option is not named.
                     if (!unknownCommand && !mayBeValue)
                     {

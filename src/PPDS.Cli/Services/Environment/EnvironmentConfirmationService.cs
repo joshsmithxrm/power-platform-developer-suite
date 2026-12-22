@@ -70,7 +70,11 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
 
         var target = NormalizeUrl(Context.EnvironmentUrl);
         var supplied = confirmedEnvironment is not null;
-        if (supplied && !string.Equals(target, NormalizeUrl(confirmedEnvironment!), StringComparison.Ordinal))
+        var confirmedTarget = !supplied ? null : NormalizeOrganizationUrl(confirmedEnvironment!)
+            ?? throw new PpdsException(EnvironmentConfirmationErrorCodes.InvalidUrl,
+                "The environment to confirm (--confirm-env or confirmEnvironment) must be its full URL, starting with https:// " +
+                "and without credentials, query or fragment. No write was performed.");
+        if (supplied && !string.Equals(target, confirmedTarget, StringComparison.Ordinal))
             throw new PpdsException(EnvironmentConfirmationErrorCodes.TargetMismatch,
                 $"The acknowledgement does not match the resolved target '{target}'. No write was performed.");
 

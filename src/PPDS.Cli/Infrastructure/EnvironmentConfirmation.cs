@@ -12,10 +12,17 @@ namespace PPDS.Cli.Infrastructure;
 /// </summary>
 internal static class EnvironmentConfirmation
 {
+    /// <summary>Whether somebody can see the question and answer it. Replaceable in tests.</summary>
+    internal static Func<bool> CanAsk { get; set; } = () =>
+        SomebodyCanAnswer(Console.IsInputRedirected, Console.IsErrorRedirected, System.Environment.GetEnvironmentVariable);
+
     /// <summary>
-    /// Whether standard input is redirected; then nobody can answer, so nothing is asked. Replaceable in tests.
+    /// The question is on standard error and the answer comes from standard input, so both have to be a terminal. Some
+    /// build servers give a job a terminal that nobody is at, so the variables that they set count as well.
     /// </summary>
-    internal static Func<bool> IsInputRedirected { get; set; } = () => Console.IsInputRedirected;
+    internal static bool SomebodyCanAnswer(bool inputRedirected, bool errorRedirected, Func<string, string?> variable)
+        => !inputRedirected && !errorRedirected
+            && new[] { "CI", "TF_BUILD", "GITHUB_ACTIONS" }.All(name => string.IsNullOrEmpty(variable(name)));
 
     /// <summary>The option every command that writes takes. <see cref="GlobalOptions.GetValues"/> reads it.</summary>
     public static readonly Option<string?> Option = new("--confirm-env")
@@ -48,7 +55,7 @@ internal static class EnvironmentConfirmation
             await confirmation.EnsureConfirmedAsync(operation, confirmed, cancellationToken);
             return;
         }
-        catch (PpdsException ex) when (ex.ErrorCode == EnvironmentConfirmationErrorCodes.Required && !IsInputRedirected())
+        catch (PpdsException ex) when (ex.ErrorCode == EnvironmentConfirmationErrorCodes.Required && CanAsk())
         {
             // Asked below.
         }
