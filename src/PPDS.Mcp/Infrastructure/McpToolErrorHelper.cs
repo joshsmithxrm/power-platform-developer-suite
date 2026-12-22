@@ -38,6 +38,11 @@ public static class McpToolErrorHelper
     /// <param name="ex">The originating <see cref="PpdsException"/>.</param>
     /// <exception cref="McpException">Always thrown.</exception>
     public static void ThrowStructuredError(PpdsException ex)
+        => throw new McpException(StructuredError(ex), McpErrorCode.InternalError);
+
+    /// <summary>The JSON text that <see cref="ThrowStructuredError(PpdsException)"/> sends for <paramref name="ex"/>.</summary>
+    /// <param name="ex">The originating <see cref="PpdsException"/>.</param>
+    internal static string StructuredError(PpdsException ex)
     {
         var payload = new StructuredErrorPayload
         {
@@ -46,8 +51,7 @@ public static class McpToolErrorHelper
             Context = ex.Context?.ToDictionary(k => k.Key, v => v.Value?.ToString())
         };
 
-        var json = JsonSerializer.Serialize(payload, SerializerOptions);
-        throw new McpException(json, McpErrorCode.InternalError);
+        return JsonSerializer.Serialize(payload, SerializerOptions);
     }
 
     /// <summary>

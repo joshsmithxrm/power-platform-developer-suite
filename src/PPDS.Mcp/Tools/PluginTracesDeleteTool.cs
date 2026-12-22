@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
-using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using PPDS.Cli.Services.PluginTraces;
 using PPDS.Mcp.Infrastructure;
@@ -21,12 +20,6 @@ public sealed class PluginTracesDeleteTool : McpToolBase
     /// <param name="context">The MCP tool context.</param>
     public PluginTracesDeleteTool(McpToolContext context) : base(context) { }
 
-    // The argument names the tool declares, exactly as spelt in its schema.
-    private static readonly HashSet<string> DeclaredArguments = new(StringComparer.Ordinal)
-    {
-        "ids", "olderThanDays", "typeName", "messageName", "primaryEntity", "errorsOnly", "confirmEnvironment",
-    };
-
     // A refusal that reaches the MCP client with its code, its message and the field in its context.
     private static PpdsValidationException Invalid(string field, string message)
         => new(field, message) { Context = new Dictionary<string, object> { ["field"] = field } };
@@ -40,11 +33,6 @@ public sealed class PluginTracesDeleteTool : McpToolBase
     /// <param name="messageName">Delete traces matching this message name.</param>
     /// <param name="primaryEntity">Delete traces matching this entity logical name.</param>
     /// <param name="errorsOnly">Delete only traces with exceptions.</param>
-    /// <param name="requestContext">
-    /// The MCP request, bound by the SDK and not part of the tool's schema. Its raw argument names are
-    /// checked so that a name the tool does not declare is refused instead of being ignored. Null when the
-    /// tool is called in-process.
-    /// </param>
     /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result with count of deleted traces.</returns>
@@ -63,7 +51,6 @@ public sealed class PluginTracesDeleteTool : McpToolBase
         string? primaryEntity = null,
         [Description("Delete only traces that have exceptions")]
         bool? errorsOnly = null,
-        RequestContext<CallToolRequestParams>? requestContext = null,
         [Description(ConfirmEnvironmentEveryCallDescription)]
         string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
@@ -74,23 +61,6 @@ public sealed class PluginTracesDeleteTool : McpToolBase
             {
                 throw ReadOnlyRefusal(
                     "Cannot delete plugin traces: this MCP session is read-only.");
-            }
-
-            // An argument name the tool does not declare (a misspelling, another letter case, a daemon-only
-            // field such as mode or startDate, a wrapped filter) would be ignored by the binding and the
-            // delete would act on more traces than the caller described: refuse it, naming it.
-            if (requestContext?.Params?.Arguments is { } arguments)
-            {
-                var undeclared = arguments.Keys
-                    .Where(k => !DeclaredArguments.Contains(k))
-                    .OrderBy(k => k, StringComparer.Ordinal)
-                    .FirstOrDefault();
-                if (undeclared != null)
-                {
-                    throw Invalid(undeclared,
-                        $"'{undeclared}' is not a parameter of this tool; nothing was deleted. " +
-                        "Parameters (exact spelling): ids, olderThanDays, typeName, messageName, primaryEntity, errorsOnly, confirmEnvironment.");
-                }
             }
 
             // An empty or whitespace value is not a filter. Given alone, it is no mode ("at least one
