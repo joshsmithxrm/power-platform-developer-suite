@@ -39,7 +39,7 @@ function setupPanel(context = target): { panel: any; daemon: any } {
         authWho: vi.fn(), profilesInvalidate: vi.fn(),
         envConfigGet: vi.fn().mockResolvedValue({ resolvedType: 'Development' }),
         querySql: vi.fn().mockResolvedValue(queryResult), queryFetch: vi.fn().mockResolvedValue(queryResult),
-        queryComplete: vi.fn().mockResolvedValue({ items: [] }), queryExplain: vi.fn().mockResolvedValue({ plan: '<fetch/>', fetchXml: '<fetch/>' }),
+        queryComplete: vi.fn().mockResolvedValue({ items: [] }),
     };
     const panel = QueryPanel.show('test:' as unknown as vscode.Uri, daemon as unknown as DaemonClient, 'SELECT name FROM account', context.environmentUrl, context.environmentName, context);
     panels.push(panel);
@@ -79,22 +79,31 @@ describe('Notebook to Data Explorer target transfer', () => {
         expect(host.warning).toHaveBeenCalledWith(expect.stringContaining('Removed profile'));
     });
 
-    it('retains the transferred profile across initialization, completion, conversion, SQL/FetchXML and paging', async () => {
+    it('retains the transferred profile across initialization, completion, SQL/FetchXML and paging', async () => {
         const { panel, daemon } = setupPanel();
         await panel.initEnvironment();
         expect(daemon.authList).not.toHaveBeenCalled();
         await panel.handleMessage({ command: 'requestCompletions', requestId: 1, sql: 'SELECT ', cursorOffset: 7 });
-        await panel.handleMessage({ command: 'convertQuery', sql: 'SELECT name FROM account', toLanguage: 'xml' });
         await panel.handleMessage({ command: 'executeQuery', sql: 'SELECT name FROM account', language: 'sql' });
-        await panel.loadMore('cookie', 2);
         await panel.handleMessage({ command: 'executeQuery', sql: '<fetch/>', language: 'xml' });
         await panel.loadMore('cookie', 2);
-        for (const rpc of [daemon.querySql, daemon.queryFetch, daemon.queryComplete, daemon.queryExplain]) {
+        for (const rpc of [daemon.querySql, daemon.queryFetch, daemon.queryComplete]) {
             expect(rpc).toHaveBeenCalled();
             for (const [request] of rpc.mock.calls) {
                 expect(request).toMatchObject({ environmentUrl: target.environmentUrl, profileName: target.profileName, profileIdentity: target.profileIdentity });
             }
         }
+    });
+
+    it('converts FetchXML to SQL, and says why SQL is not converted instead of changing the editor', async () => {
+        const { panel } = setupPanel();
+        const posted = host.panels.at(-1).webview.postMessage;
+        await panel.handleMessage({ command: 'convertQuery', sql: '<fetch><entity name="account"><attribute name="name"/></entity></fetch>', toLanguage: 'sql' });
+        expect(posted).toHaveBeenLastCalledWith({ command: 'queryConverted', language: 'sql', content: expect.stringMatching(/select\s+name\s+from\s+account/i) });
+        posted.mockClear();
+        await panel.handleMessage({ command: 'convertQuery', sql: 'SELECT name FROM account', toLanguage: 'xml' });
+        expect(posted).not.toHaveBeenCalled();
+        expect(host.warning).toHaveBeenLastCalledWith(expect.stringContaining('cannot be converted to FetchXML'));
     });
 
     it.each(['environment', 'profile'])('refuses mismatched %s reuse at the panel cap', kind => {

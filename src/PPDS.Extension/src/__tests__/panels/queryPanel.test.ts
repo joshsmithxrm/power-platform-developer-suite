@@ -17,10 +17,8 @@ describe('QueryPanel message types', () => {
             // This test documents the message contract for each direction.
             const messages: QueryPanelWebviewToHost[] = [
                 { command: 'ready' },
-                { command: 'executeQuery', sql: 'SELECT name FROM account', useTds: false, language: 'sql' },
-                { command: 'showFetchXml', sql: 'SELECT name FROM account' },
+                { command: 'executeQuery', sql: 'SELECT name FROM account', language: 'sql' },
                 { command: 'loadMore', pagingCookie: 'abc', page: 2 },
-                { command: 'explainQuery', sql: 'SELECT name FROM account' },
                 { command: 'exportResults', format: 'csv' },
                 { command: 'saveQuery', sql: 'SELECT 1', language: 'sql' },
                 { command: 'loadQueryFromFile' },
@@ -32,7 +30,7 @@ describe('QueryPanel message types', () => {
                 { command: 'requestCompletions', requestId: 1, sql: 'SELECT ', cursorOffset: 7, language: 'sql' },
                 { command: 'webviewError', error: 'test', stack: 'trace' },
                 { command: 'cancelQuery' },
-                { command: 'convertQuery', sql: 'SELECT name FROM account', fromLanguage: 'sql', toLanguage: 'xml' },
+                { command: 'convertQuery', sql: '<fetch><entity name="account"/></fetch>', toLanguage: 'sql' },
                 { command: 'refresh' },
                 { command: 'requestEnvironmentList' },
             ];
@@ -41,7 +39,7 @@ describe('QueryPanel message types', () => {
             });
         });
 
-        it('executeQuery has optional useTds and language', () => {
+        it('executeQuery has an optional language', () => {
             const minimal: QueryPanelWebviewToHost = {
                 command: 'executeQuery',
                 sql: 'SELECT 1',
@@ -49,7 +47,6 @@ describe('QueryPanel message types', () => {
             const full: QueryPanelWebviewToHost = {
                 command: 'executeQuery',
                 sql: 'SELECT 1',
-                useTds: true,
                 language: 'xml',
             };
             expect(minimal.command).toBe('executeQuery');
@@ -76,11 +73,10 @@ describe('QueryPanel message types', () => {
             expect(msg.command).toBe('webviewError');
         });
 
-        it('convertQuery specifies source and target language', () => {
+        it('convertQuery names the target language', () => {
             const msg: QueryPanelWebviewToHost = {
                 command: 'convertQuery',
                 sql: '<fetch><entity name="account"/></fetch>',
-                fromLanguage: 'xml',
                 toLanguage: 'sql',
             };
             expect(msg.command).toBe('convertQuery');
@@ -186,7 +182,7 @@ describe('QueryPanel message types', () => {
             expect(result.totalCount).toBeNull();
         });
 
-        it('supports optional dataSources, appliedHints, and warnings', () => {
+        it('supports optional warnings', () => {
             const result: QueryResultResponse = {
                 success: true,
                 entityName: 'account',
@@ -201,12 +197,8 @@ describe('QueryPanel message types', () => {
                 executedFetchXml: null,
                 executionTimeMs: 5,
                 queryMode: null,
-                dataSources: [{ label: 'Dataverse', isRemote: false }],
-                appliedHints: ['NOLOCK'],
                 warnings: ['Query returned 0 rows'],
             };
-            expect(result.dataSources).toHaveLength(1);
-            expect(result.appliedHints).toHaveLength(1);
             expect(result.warnings).toHaveLength(1);
         });
     });

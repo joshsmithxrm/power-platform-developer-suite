@@ -143,29 +143,6 @@ public class GlobalOptionsOutputFormatTests
         Assert.Equal(OutputFormat.Csv, GlobalOptions.GetValues(result).OutputFormat);
     }
 
-    [Theory]
-    [InlineData("--explain")]
-    [InlineData("--show-fetchxml")]
-    public void Csv_OnQuerySql_WithExplainOrShowFetchXml_IsRejected(string subMode)
-    {
-        // These sub-modes render a plan / FetchXML blob, not a result set, so Csv must be
-        // rejected rather than silently falling back to Text (#1078).
-        var result = QueryCommandGroup.Create().Parse($"sql \"SELECT name FROM account\" {subMode} --output-format Csv");
-
-        Assert.Contains(
-            "CSV output is not supported with --explain or --show-fetchxml. Use --output-format Json or Text.",
-            JoinedErrors(result));
-    }
-
-    [Fact]
-    public void InvalidValue_OnQuerySql_WithExplain_StillReportsCleanMessage_NoCrash()
-    {
-        // The sub-mode validator must not throw when --output-format itself failed to parse.
-        var result = QueryCommandGroup.Create().Parse("sql \"SELECT name FROM account\" --explain --output-format Yaml");
-
-        Assert.Contains("Invalid value 'Yaml' for --output-format", JoinedErrors(result));
-    }
-
     [Fact]
     public void Csv_OnQueryFetch_Parses()
     {
@@ -357,6 +334,47 @@ public class GlobalOptionsOutputFormatTests
         var csv = CaptureStdout(() => FetchCommand.WriteCsvOutput(EmptyResultWithColumns()));
 
         Assert.Equal("name,total", csv.TrimEnd('\r', '\n'));
+    }
+
+    // ---- A cut result is never silent: CSV holds only rows, so stderr says so (#2301) ----
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WriteCsvOutput_SaysOnStderrThatRowsWereLeftOut(bool moreRecords)
+    {
+        var result = new QueryResult
+        {
+            EntityLogicalName = "account",
+            Columns = [new QueryColumn { LogicalName = "name" }],
+            Records = [new Dictionary<string, QueryValue> { ["name"] = QueryValue.Simple("Contoso") }],
+            Count = 1,
+            MoreRecords = moreRecords
+        };
+
+        foreach (var (write, hint) in new (Action, string)[]
+        {
+            (() => QueryResultFormatter.WriteCsvOutput(result), QueryResultFormatter.MoreRecordsHint),
+            (() => QueryResultFormatter.WriteCsvOutput(result, SqlCommand.RowLimitHint), SqlCommand.RowLimitHint),
+            (() => FetchCommand.WriteCsvOutput(result), QueryResultFormatter.MoreRecordsHint)
+        })
+        {
+            var original = Console.Error;
+            using var stderr = new StringWriter();
+            string csv;
+            Console.SetError(stderr);
+            try
+            {
+                csv = CaptureStdout(write);
+            }
+            finally
+            {
+                Console.SetError(original);
+            }
+
+            Assert.Equal(moreRecords ? hint : "", stderr.ToString().Trim());
+            Assert.Equal(["name", "Contoso"], csv.Split([(char)13, (char)10], StringSplitOptions.RemoveEmptyEntries));
+        }
     }
 
     private static QueryResult EmptyResultWithColumns() => new()

@@ -93,8 +93,6 @@
                 }, 300);
                 break;
 
-            case 'showFetchXml':
-            case 'explainQuery':
             case 'exportResults':
             case 'showHistory':
             case 'openInNotebook':

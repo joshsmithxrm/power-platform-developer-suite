@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Moq;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Client;
@@ -24,9 +25,9 @@ namespace PPDS.Tests.Shared;
 /// </summary>
 /// <remarks>
 /// For CreateMultiple, UpdateMultiple and UpsertMultiple a failing record fails its whole request with a
-/// non-retryable fault, as on a standard table, unless <see cref="PerRecordFaults"/> is set: then the fault carries
-/// <c>Plugin.BulkApiErrorDetails</c> naming only the failing records, as on an elastic table. Standard deletes
-/// answer per request inside ExecuteMultiple, and with ContinueOnError off stop at the first fault, leaving the requests
+/// non-retryable fault that names no record, as on a standard table, unless <see cref="PerRecordFaults"/> is set: then the fault carries
+/// <c>Plugin.BulkApiErrorDetails</c> naming only the failing records, as on an elastic table. Standard deletes and
+/// single creates, updates and upserts answer per request inside ExecuteMultiple, and with ContinueOnError off stop at the first fault, leaving the requests
 /// after it without a response; elastic deletes use the same error details. A cancelled token stops a request.
 /// </remarks>
 internal sealed class FakeBulkDataverse
@@ -71,6 +72,22 @@ internal sealed class FakeBulkDataverse
 
     /// <summary>Simulates client release after its last request, including one that failed.</summary>
     public Func<OrganizationRequest?, ValueTask>? OnClientRelease { get; set; }
+
+    /// <summary>The kind of table a metadata read reports: Standard, Elastic or Virtual. Null fails the read, so
+    /// the executor does not send the records of a refused batch again and the whole batch fails.</summary>
+    public string? TableType { get; set; } = "Standard";
+
+    /// <summary>The fault of a single create, update or upsert inside ExecuteMultiple, besides <see cref="FailingNames"/>.</summary>
+    public Func<Entity, OrganizationServiceFault?>? SingleWriteFault { get; set; }
+
+    /// <summary>
+    /// Fails an ExecuteMultiple as a whole after a part of it was applied: called after each request inside it with the
+    /// number run so far; what it returns is thrown.
+    /// </summary>
+    public Func<int, Exception?>? FaultInsideExecuteMultiple { get; set; }
+
+    /// <summary>The <c>name</c> of every record the fake has written, once for each time it was written.</summary>
+    public ConcurrentQueue<string> WrittenNames { get; } = new();
 
     /// <summary>Answers requests that are not bulk writes (for example metadata reads); null rejects them.</summary>
     public Func<OrganizationRequest, OrganizationResponse>? OtherRequests { get; set; }
@@ -190,6 +207,7 @@ internal sealed class FakeBulkDataverse
         {
             case CreateMultipleRequest create:
                 ThrowForFailingTargets(create.Targets);
+                RecordWritten(create.Targets.Entities);
                 return new CreateMultipleResponse
                 {
                     Results = { { "Ids", create.Targets.Entities.Select(_ => Guid.NewGuid()).ToArray() } }
@@ -197,10 +215,12 @@ internal sealed class FakeBulkDataverse
 
             case UpdateMultipleRequest update:
                 ThrowForFailingTargets(update.Targets);
+                RecordWritten(update.Targets.Entities);
                 return new UpdateMultipleResponse();
 
             case UpsertMultipleRequest upsert:
                 ThrowForFailingTargets(upsert.Targets);
+                RecordWritten(upsert.Targets.Entities);
                 var upsertResponse = new UpsertMultipleResponse();
                 upsertResponse["Results"] = upsert.Targets.Entities
                     .Select(_ =>
@@ -219,6 +239,15 @@ internal sealed class FakeBulkDataverse
                 var items = new ExecuteMultipleResponseItemCollection();
                 for (var i = 0; i < executeMultiple.Requests.Count; i++)
                 {
+                    if (i > 0 && FaultInsideExecuteMultiple?.Invoke(i) is { } fault) throw fault;
+
+                    if (executeMultiple.Requests[i] is not DeleteRequest)
+                    {
+                        items.Add(AnswerSingleWrite(executeMultiple.Requests[i], i));
+                        if (items[^1].Fault != null && stopAtFirstFault) break;
+                        continue;
+                    }
+
                     var target = ((DeleteRequest)executeMultiple.Requests[i]).Target;
                     var faulted = FailingIds.Contains(target.Id);
                     items.Add(new ExecuteMultipleResponseItem
@@ -266,8 +295,50 @@ internal sealed class FakeBulkDataverse
                     return OtherRequests(request);
                 }
 
+                if (request is RetrieveEntityRequest { EntityFilters: EntityFilters.Entity } read && TableType != null)
+                {
+                    var table = new EntityMetadata { LogicalName = read.LogicalName, TableType = TableType };
+                    return new RetrieveEntityResponse { Results = { { "EntityMetadata", table } } };
+                }
+
                 throw new InvalidOperationException($"FakeBulkDataverse does not answer {request.RequestName}.");
         }
+    }
+
+    private void RecordWritten(IEnumerable<Entity> records)
+    {
+        foreach (var record in records)
+        {
+            WrittenNames.Enqueue(record.GetAttributeValue<string>("name") ?? string.Empty);
+        }
+    }
+
+    private ExecuteMultipleResponseItem AnswerSingleWrite(OrganizationRequest request, int index)
+    {
+        var target = (Entity)request.Parameters["Target"];
+        if (SingleWriteFault?.Invoke(target) is { } given)
+        {
+            return new ExecuteMultipleResponseItem { RequestIndex = index, Fault = given };
+        }
+
+        if (target.GetAttributeValue<string>("name") is { } name && FailingNames.Contains(name))
+        {
+            return new ExecuteMultipleResponseItem
+            {
+                RequestIndex = index,
+                Fault = new OrganizationServiceFault { ErrorCode = NonRetryableErrorCode, Message = $"Simulated failure of {name}" }
+            };
+        }
+
+        RecordWritten([target]);
+        OrganizationResponse response = request switch
+        {
+            CreateRequest => new CreateResponse { Results = { { "id", Guid.NewGuid() } } },
+            UpdateRequest => new UpdateResponse(),
+            UpsertRequest => new UpsertResponse { Results = { { "RecordCreated", true } } },
+            _ => throw new InvalidOperationException($"FakeBulkDataverse does not answer {request.RequestName} inside ExecuteMultiple.")
+        };
+        return new ExecuteMultipleResponseItem { RequestIndex = index, Response = response };
     }
 
     private void ThrowForFailingTargets(EntityCollection targets)

@@ -116,9 +116,8 @@ public sealed class WriteToolEnvironmentConfirmationTests
             .ToList();
 
         Assert.Equal(Writers.Values.OrderBy(n => n, StringComparer.Ordinal), withParameter);
-        // The server-wide classification (every tool is a writer or a reader, ReadOnlyAndNotFoundErrorTests) lists one
-        // more writer: ppds_query_sql, which sends no INSERT, UPDATE or DELETE in any mode (#2085; pinned below).
-        Assert.Equal(ReadOnlyAndNotFoundErrorTests.WritingTools.Except(["ppds_query_sql"]).OrderBy(n => n, StringComparer.Ordinal),
+        // The server-wide classification (every tool is a writer or a reader, ReadOnlyAndNotFoundErrorTests) agrees.
+        Assert.Equal(ReadOnlyAndNotFoundErrorTests.WritingTools.OrderBy(n => n, StringComparer.Ordinal),
             withParameter);
     }
 
@@ -309,18 +308,6 @@ public sealed class WriteToolEnvironmentConfirmationTests
         var callsBefore = fixture.ServiceCalls;
         AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync(tool, confirm: null)));
         Assert.True(fixture.ServiceCalls > callsBefore, "the service that writes was reached");
-    }
-
-    [Fact]
-    public async Task QuerySql_InAWritableSession_NeverSendsDml()
-    {
-        // ppds_query_sql takes no confirmEnvironment because it sends no INSERT, UPDATE or DELETE in any mode (#2085).
-        using var fixture = await Fixture.CreateAsync(Protection("production"));
-
-        await Record(() => new QuerySqlTool(fixture.Context).ExecuteAsync("DELETE FROM account WHERE name = 'x'"));
-
-        fixture.Query.VerifyNoOtherCalls();
-        Assert.Equal(0, fixture.ServiceCalls);
     }
 
     [Fact]

@@ -264,8 +264,8 @@ public class PluginRegistrationServiceTests
         Assert.Equal(expectedId, result);
         var request = Assert.IsType<CreateRequest>(_executedRequest);
         var target = Assert.IsType<PluginPackage>(request.Target);
-        Assert.Equal("ppds_ppds_TestPackage", target.Name);
-        Assert.Equal("ppds_ppds_TestPackage", target.UniqueName);
+        Assert.Equal("ppds_TestPackage", target.Name);
+        Assert.Equal("ppds_TestPackage", target.UniqueName);
         Assert.Equal("2.4.6", target.Version);
         Assert.Equal(Convert.ToBase64String(packageBytes), target.Content);
         Assert.Equal("PPDSDemo", request.Parameters["SolutionUniqueName"]);
