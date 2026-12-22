@@ -17,7 +17,7 @@ namespace PPDS.Cli.Tests.Plugins.Registration;
 /// that every mutation method calls
 /// <see cref="PPDS.Cli.Infrastructure.Safety.IShakedownGuard.EnsureCanMutate"/>
 /// and propagates the resulting <see cref="PpdsException"/>. Covers AC-28.
-/// The theory row count MUST equal the 20-method mutation inventory.
+/// The theory row count MUST equal the 21-method mutation inventory.
 /// </summary>
 [Trait("Category", "Unit")]
 public class PluginRegistrationServiceGuardTests
@@ -43,6 +43,7 @@ public class PluginRegistrationServiceGuardTests
     [InlineData("AddToSolutionAsync")]
     [InlineData("UpdateAssemblyContentAsync")]
     [InlineData("UpdatePackageAsync")]
+    [InlineData("RegisterNewAssemblyAsync")]
     public async Task EveryMutationMethod_Blocks(string methodName)
     {
         // Arrange — guard is active, so every mutation method must throw.
@@ -89,6 +90,7 @@ public class PluginRegistrationServiceGuardTests
         "AddToSolutionAsync" => svc.AddToSolutionAsync(Guid.NewGuid(), 91, "solution", CancellationToken.None),
         "UpdateAssemblyContentAsync" => svc.UpdateAssemblyContentAsync(Guid.NewGuid(), new byte[] { 0x00 }, null, CancellationToken.None),
         "UpdatePackageAsync" => svc.UpdatePackageAsync(Guid.NewGuid().ToString(), new byte[] { 0x00 }, null, CancellationToken.None),
+        "RegisterNewAssemblyAsync" => svc.RegisterNewAssemblyAsync(new byte[] { 0x00 }, CancellationToken.None),
         _ => throw new ArgumentOutOfRangeException(nameof(methodName), methodName, null),
     };
 }

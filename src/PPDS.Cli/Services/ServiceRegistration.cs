@@ -75,25 +75,7 @@ public static class ServiceRegistration
         services.AddTransient<IProfileService, ProfileService>();
         services.AddTransient<IEnvironmentService, EnvironmentService>();
 
-        // Query services — factory delegate provides pool capacity for aggregate partitioning
-        services.AddTransient<ISqlQueryService>(sp =>
-        {
-            var queryExecutor = sp.GetRequiredService<IQueryExecutor>();
-            var tdsExecutor = sp.GetService<ITdsQueryExecutor>();
-            var bulkExecutor = sp.GetService<IBulkOperationExecutor>();
-            var metadataExecutor = sp.GetService<IMetadataQueryExecutor>();
-            var metadataProvider = sp.GetService<ICachedMetadataProvider>();
-            var pool = sp.GetRequiredService<IDataverseConnectionPool>();
-            var guard = sp.GetRequiredService<IShakedownGuard>();
-            return new SqlQueryService(
-                queryExecutor,
-                guard,
-                tdsExecutor,
-                bulkExecutor,
-                metadataExecutor,
-                pool.GetTotalRecommendedParallelism(),
-                metadataProvider);
-        });
+        services.AddTransient<ISqlQueryService, SqlQueryService>();
 
         // TDS Endpoint executor — per-environment, uses same auth pattern as IConnectionService
         services.AddTransient<ITdsQueryExecutor>(sp =>
@@ -184,29 +166,11 @@ public static class ServiceRegistration
 
             // Create token provider from profile
             var profile = connectionInfo.Profile;
-            IPowerPlatformTokenProvider tokenProvider;
-
-            if (profile.AuthMethod == AuthMethod.ClientSecret)
-            {
-                if (string.IsNullOrEmpty(profile.ApplicationId))
-                {
-                    throw new AuthenticationException(
-                        $"Profile '{profile.DisplayIdentifier}' is configured for ClientSecret auth but has no ApplicationId.",
-                        "Auth.InvalidCredentials");
-                }
-
-                // DI factory delegates are synchronous; GetAsync is safe here because
-                // credential store uses file I/O, not network calls that would benefit from async.
+            // DI factory delegates are synchronous; this reads the local credential store, not the network.
 #pragma warning disable PPDS012 // Sync-over-async: DI factory cannot be async
-                var storedCredential = credentialStore.GetAsync(profile.ApplicationId).GetAwaiter().GetResult();
+            IPowerPlatformTokenProvider tokenProvider =
+                PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
-                tokenProvider = PowerPlatformTokenProvider.FromProfileWithSecret(profile, storedCredential?.ClientSecret ?? "");
-            }
-            else
-            {
-                // User-delegated auth
-                tokenProvider = PowerPlatformTokenProvider.FromProfile(profile);
-            }
 
             return new ConnectionService(
                 tokenProvider,
@@ -224,23 +188,11 @@ public static class ServiceRegistration
             var logger = sp.GetRequiredService<ILogger<RawWebApiService>>();
             var profile = connectionInfo.Profile;
 
-            IPowerPlatformTokenProvider tokenProvider;
-            if (profile.AuthMethod == AuthMethod.ClientSecret)
-            {
-                if (string.IsNullOrEmpty(profile.ApplicationId))
-                    throw new AuthenticationException(
-                        $"Profile '{profile.DisplayIdentifier}' is configured for ClientSecret auth but has no ApplicationId.",
-                        "Auth.InvalidCredentials");
-
+            // DI factory delegates are synchronous; this reads the local credential store, not the network.
 #pragma warning disable PPDS012 // Sync-over-async: DI factory cannot be async
-                var storedCredential = credentialStore.GetAsync(profile.ApplicationId).GetAwaiter().GetResult();
+            IPowerPlatformTokenProvider tokenProvider =
+                PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
-                tokenProvider = PowerPlatformTokenProvider.FromProfileWithSecret(profile, storedCredential?.ClientSecret ?? "");
-            }
-            else
-            {
-                tokenProvider = PowerPlatformTokenProvider.FromProfile(profile);
-            }
 
             return new RawWebApiService(sp.GetRequiredService<IShakedownGuard>(), tokenProvider, new HttpClient(), logger);
         });

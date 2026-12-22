@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Three blank placeholder images that no page showed.
 - The Plugins panel's forms for custom APIs and data providers, which could not register or change anything (#2045). The panel still shows them, and unregisters custom APIs. Register and change them with `ppds custom-apis`, `ppds data-sources` and `ppds data-providers`.
+- **Breaking: SQL in the Data Explorer and notebooks is one read-only SELECT, which Dataverse runs itself** (#2301). Results are Dataverse's own. Statements that write, scripts and statements over two environments are refused before anything is sent, and Dataverse refuses `WITH` queries. Also gone: the TDS Read Replica toggle (SQL always runs this way), Explain Query, FetchXML preview, converting SQL to FetchXML (FetchXML to SQL still works), and Load More for SQL. To read further, raise the row limit or use `ORDER BY` with `OFFSET` and `FETCH`.
 
 ### Changed
 
@@ -40,8 +41,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Data Explorer: a `TOP` or `DISTINCT` you typed is no longer removed before the query is sent. It used to be dropped whenever Top N and DISTINCT were not switched on in the menu, so the query returned other rows than asked for. Top N now replaces only the number, and keeps a typed `DISTINCT`. Where the panel cannot be sure that Top N or DISTINCT covers the whole result, as in a `UNION`, it does not run the query and says why (#2301).
+- Exporting a query says when the 100,000-row limit left rows out, and exporting a notebook cell says when the query has more rows than the cell returned.
+- **PPDS: Test Connection** uses a FetchXML query, so it also works where the SQL endpoint is switched off.
 - Data Explorer and the shared environment picker now distinguish unnamed profiles, numeric names and names like "Profile 2". Late startup responses no longer replace your selection (#1659).
-- Data Explorer no longer offers Load More for a query run through the TDS endpoint, which has no result pages (#1799). "Explain Query" is not offered while the TDS toggle is on, because Dataverse runs the query itself.
 - The Connection References and Environment Variables panels list what the chosen solution contains. Before, choosing a solution always gave an empty list, and Connection References opened empty. **Sync Deployment Settings** removed every entry from an existing file and reported success; it now keeps the values of everything still in the solution, including typed entries for secret variables, and refuses a file that has nothing in common with the solution instead of emptying it. If you synced a file from either panel, check it against source control. After an environment change, both panels offer that environment's solutions (#2295).
 - The Solutions panel loads again. The daemon refused every request it sent, with "Unable to find method 'solutions/list/4'" (#2284).
 - The tooltip of a table cell such as `R&D` is now `R&D`, not `R&amp;D`.
@@ -51,6 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Plugins panel: steps and images can be edited, from the detail pane's **Update** button or a node's right-click menu. A form sends only what was changed (#2044).
 - **Breaking:** Plugins panel: registering a step or image never changes an existing one; before, it replaced the one with that name. If the name is taken, the form says so and keeps what you typed. Use **Update** to change it. To give a step on a webhook or a Service Bus endpoint a new secure configuration, unregister it and register it again (#2267).
 - Plugins panel: images show under their steps (#2274). The Message and Entity views group steps by their own message and table, and include the steps on webhooks and service endpoints (#2275). A custom API opens to its request parameters and response properties (#2276).
+- Plugins panel: **Register Assembly** uploads a .dll that is not registered yet, with every plug-in class in it. Either all of it is registered, or nothing. An assembly name that is taken is refused. A class whose base class is in an assembly outside the file is left out, and the panel names it.
 - Plugins panel: the Register Step form suggests messages and tables while you type, and the step and image forms list a table's columns to tick under **Choose Columns**.
 - Plugins panel: every form goes only to the environment and profile it was opened for. If the panel has moved to another since, nothing is sent (#2164).
 - Plugins panel: a form stays open, with what you typed, until the service accepts it, and shows the service's reason when it does not. It also survives a switch to another editor tab. Other failed actions show a message above the tree instead of replacing the tree (#2046). The toolbar wraps in a narrow panel.
