@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ResponseError } from 'vscode-jsonrpc/node';
 
 // ── Hoisted mocks (required for vi.mock factory) ────────────────────────────
 
@@ -451,7 +452,7 @@ describe('WebResourceFileSystemProvider', () => {
             expect(fake.webResourcesUpdate).not.toHaveBeenCalled();
 
             await fsp.writeFile(FILE as any, enc('first line'));
-            expect(fake.webResourcesUpdate).toHaveBeenCalledWith('wr-1', 'first line', ENV_URL, undefined);
+            expect(fake.webResourcesUpdate).toHaveBeenCalledWith('wr-1', 'first line', ENV_URL, undefined, undefined);
         });
 
         it('refuses an editable read without modifiedOn, and the document cannot then be saved', async () => {
@@ -575,8 +576,8 @@ describe('WebResourceFileSystemProvider', () => {
             await fsp.writeFile(FILE as any, enc('new content'));
 
             expect(fake.webResourcesUpdate).toHaveBeenCalledTimes(1);
-            expect(fake.webResourcesUpdate).toHaveBeenCalledWith('wr-1', 'new content', ENV_URL, undefined);
-            expect(mockShowInformationMessage).toHaveBeenCalledWith('Saved: file.js', 'Publish');
+            expect(fake.webResourcesUpdate).toHaveBeenCalledWith('wr-1', 'new content', ENV_URL, undefined, undefined);
+            expect(mockShowInformationMessage).toHaveBeenCalledWith('Saved: file.js in org.crm.dynamics.com', 'Publish');
         });
 
         it('fires change and save events after successful write', async () => {
@@ -690,7 +691,7 @@ describe('WebResourceFileSystemProvider', () => {
             expect(fake.webResourcesGet).toHaveBeenCalledTimes(2);
 
             await fsp.writeFile(FILE as any, enc('draft 2'));
-            expect(fake.webResourcesUpdate).toHaveBeenCalledWith('wr-1', 'draft 2', ENV_URL, undefined);
+            expect(fake.webResourcesUpdate).toHaveBeenCalledWith('wr-1', 'draft 2', ENV_URL, undefined, undefined);
         });
 
         // ── Publish prompt ──────────────────────────────────────────────
@@ -703,7 +704,7 @@ describe('WebResourceFileSystemProvider', () => {
             await fsp.writeFile(FILE as any, enc('new content'));
             await flush();
 
-            expect(fake.webResourcesPublish).toHaveBeenCalledWith(['wr-1'], ENV_URL, undefined);
+            expect(fake.webResourcesPublish).toHaveBeenCalledWith(['wr-1'], ENV_URL, undefined, ENV_URL);
             expect(mockShowInformationMessage).toHaveBeenCalledWith('Published: file.js');
         });
 
@@ -751,7 +752,7 @@ describe('WebResourceFileSystemProvider', () => {
 
             expect(fake.webResourcesUpdate).toHaveBeenCalledTimes(1);
             expect(mockShowWarningMessage).toHaveBeenCalledWith(expect.stringContaining('verification pending'));
-            expect(mockShowInformationMessage).not.toHaveBeenCalledWith('Saved: file.js', 'Publish');
+            expect(mockShowInformationMessage).not.toHaveBeenCalledWith('Saved: file.js in org.crm.dynamics.com', 'Publish');
             expect(mockFireOnDidSaveWebResource).toHaveBeenCalled();
         });
 
@@ -795,7 +796,7 @@ describe('WebResourceFileSystemProvider', () => {
             await fsp.writeFile(FILE as any, enc('v1'));
 
             expect(fake.webResourcesUpdate).toHaveBeenCalledTimes(2);
-            expect(fake.webResourcesUpdate).toHaveBeenLastCalledWith('wr-1', 'v1', ENV_URL, undefined);
+            expect(fake.webResourcesUpdate).toHaveBeenLastCalledWith('wr-1', 'v1', ENV_URL, undefined, undefined);
             expect(fake.draft?.content).toBe('v1');
         });
 
@@ -811,7 +812,7 @@ describe('WebResourceFileSystemProvider', () => {
             await fsp.writeFile(FILE as any, enc('mine'));
             await flush();
             expect(mockShowWarningMessage).toHaveBeenCalledWith(expect.stringContaining('someone else may have changed it'));
-            expect(mockShowInformationMessage).not.toHaveBeenCalledWith('Saved: file.js', 'Publish');
+            expect(mockShowInformationMessage).not.toHaveBeenCalledWith('Saved: file.js in org.crm.dynamics.com', 'Publish');
 
             // Saving the same text again must not be skipped as "no change", nor written silently
             mockShowWarningMessage.mockResolvedValueOnce(undefined);
@@ -899,7 +900,7 @@ describe('WebResourceFileSystemProvider', () => {
             expect(fake.webResourcesUpdate).toHaveBeenCalledTimes(2);
             expect(fake.draft?.content).toBe('v2');
             expect(conflictModalCount()).toBe(0);
-            expect(mockShowInformationMessage).toHaveBeenCalledWith('Saved: file.js', 'Publish');
+            expect(mockShowInformationMessage).toHaveBeenCalledWith('Saved: file.js in org.crm.dynamics.com', 'Publish');
         });
 
         it('next save asks before overwriting when the server changed after an unconfirmed write', async () => {
@@ -1273,7 +1274,7 @@ describe('WebResourceFileSystemProvider', () => {
 
             await revert(fsp, doc);
             await fsp.writeFile(FILE as any, enc('v1 + mine'));
-            expect(fake.webResourcesUpdate).toHaveBeenCalledWith('wr-1', 'v1 + mine', ENV_URL, undefined);
+            expect(fake.webResourcesUpdate).toHaveBeenCalledWith('wr-1', 'v1 + mine', ENV_URL, undefined, undefined);
             expect(conflictModalCount()).toBe(0);
         });
 
@@ -1515,6 +1516,47 @@ describe('WebResourceFileSystemProvider', () => {
 
     // ── registerEnvironment ─────────────────────────────────────────────
 
+    describe('a save to an environment that the daemon wants confirmed', () => {
+        /** The daemon has `url` saved as Production: it refuses, before it writes, what does not confirm the address. */
+        function protectedSetup(url: string) {
+            const { fake, fsp } = setup();
+            fsp.registerEnvironment('env-1', url);
+            const write = fake.webResourcesUpdate.getMockImplementation()!;
+            fake.webResourcesUpdate.mockImplementation(async (id: string, content: string, _url?: string, _profile?: string, confirm?: string) => {
+                if (confirm === url) return write(id, content);
+                throw new ResponseError(-32000, 'refused', { code: 'Environment.ConfirmationRequired', protectedEnvironment: { url, type: null } });
+            });
+            return { fake, fsp };
+        }
+
+        it('asks once, naming it, and saves', async () => {
+            const { fake, fsp } = protectedSetup('https://yes.crm.dynamics.com');
+            mockShowWarningMessage.mockResolvedValueOnce('Save');
+            await load(fsp);
+            await fsp.writeFile(FILE as any, enc('v2'));
+            await fsp.writeFile(FILE as any, enc('v3'));
+
+            expect(fake.draft?.content).toBe('v3');
+            expect(mockShowWarningMessage.mock.calls).toEqual([
+                ['Save file.js?', { modal: true, detail: expect.stringContaining('Environment: yes.crm.dynamics.com (no saved type)') }, 'Save'],
+            ]);
+        });
+
+        it('fails the save without a yes: nothing was written, and the next save asks again and saves', async () => {
+            const { fake, fsp } = protectedSetup('https://no.crm.dynamics.com');
+            mockShowWarningMessage.mockResolvedValueOnce(undefined).mockResolvedValueOnce('Save');
+            await load(fsp);
+            await expect(fsp.writeFile(FILE as any, enc('v2'))).rejects.toThrow(/cancelled.*not saved/);
+            expect(fake.draft?.content).toBe('v1');
+
+            const reads = fake.webResourcesGet.mock.calls.length;
+            await fsp.writeFile(FILE as any, enc('v2'));
+            expect(fake.draft?.content).toBe('v2');
+            // One read, after the save. A save whose outcome is unknown would have been looked up first.
+            expect(fake.webResourcesGet.mock.calls.length - reads).toBe(1);
+        });
+    });
+
     describe('registerEnvironment', () => {
         it('stores environment URL for use in readFile', async () => {
             const daemon = makeDaemon();
@@ -1548,8 +1590,8 @@ describe('WebResourceFileSystemProvider', () => {
             await fsp.writeFile(makeUri('/env-y~B/wr-1/file.js') as any, new TextEncoder().encode('for y'));
 
             expect(daemon.webResourcesUpdate.mock.calls).toEqual([
-                ['wr-1', 'for x', 'https://x.crm.dynamics.com', 'A'],
-                ['wr-1', 'for y', 'https://y.crm.dynamics.com', 'B'],
+                ['wr-1', 'for x', 'https://x.crm.dynamics.com', 'A', undefined],
+                ['wr-1', 'for y', 'https://y.crm.dynamics.com', 'B', undefined],
             ]);
         });
 
@@ -1588,9 +1630,9 @@ describe('WebResourceFileSystemProvider', () => {
             ]);
             const check = ['wr-1', ENV_URL, 'Dev'];
             expect(daemon.webResourcesGetModifiedOn.mock.calls).toEqual([check, check, check]);
-            const update = ['wr-1', 'mine', ENV_URL, 'Dev'];
+            const update = ['wr-1', 'mine', ENV_URL, 'Dev', undefined];
             expect(daemon.webResourcesUpdate.mock.calls).toEqual([update, update]);
-            expect(daemon.webResourcesPublish.mock.calls).toEqual([[['wr-1'], ENV_URL, 'Dev']]);
+            expect(daemon.webResourcesPublish.mock.calls).toEqual([[['wr-1'], ENV_URL, 'Dev', ENV_URL]]);
         });
 
         it('sends the panel profile when the save goes through the conflict resolution (#1727)', async () => {
@@ -1610,7 +1652,7 @@ describe('WebResourceFileSystemProvider', () => {
             await fsp.writeFile(makeUri('/env-1~Dev/wr-1/file.js') as any, new TextEncoder().encode('mine'));
 
             expect(daemon.webResourcesUpdate.mock.calls).toEqual([
-                ['wr-1', 'mine', 'https://org.crm.dynamics.com', 'Dev'],
+                ['wr-1', 'mine', 'https://org.crm.dynamics.com', 'Dev', undefined],
             ]);
             expect(daemon.webResourcesGetModifiedOn.mock.calls).toEqual([
                 ['wr-1', 'https://org.crm.dynamics.com', 'Dev'],
@@ -1654,11 +1696,11 @@ describe('WebResourceFileSystemProvider', () => {
                 const profiles = (calls: unknown[][]) => calls.map(call => call[call.length - 1]);
                 expect(profiles(daemon.webResourcesGet.mock.calls)).toEqual(['A', 'A', 'A', 'B', 'B', 'B']);
                 expect(daemon.webResourcesUpdate.mock.calls).toEqual([
-                    ['wr-1', 'by A', 'https://org.crm.dynamics.com', 'A'],
-                    ['wr-1', 'by B', 'https://org.crm.dynamics.com', 'B'],
+                    ['wr-1', 'by A', 'https://org.crm.dynamics.com', 'A', undefined],
+                    ['wr-1', 'by B', 'https://org.crm.dynamics.com', 'B', undefined],
                 ]);
                 expect(profiles(daemon.webResourcesGetModifiedOn.mock.calls)).toEqual(['A', 'B']);
-                expect(profiles(daemon.webResourcesPublish.mock.calls)).toEqual(['A', 'B']);
+                expect(daemon.webResourcesPublish.mock.calls.map(call => call[2])).toEqual(['A', 'B']);
             });
 
             it(`opening one resource from two panels on one environment (${order.join(' then ')}) gives two documents, each saved under its own profile (#1727)`, async () => {

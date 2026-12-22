@@ -305,6 +305,7 @@ public partial class RpcMethodHandler
         string? connectionId = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(logicalName))
@@ -314,7 +315,7 @@ public partial class RpcMethodHandler
                 "The 'logicalName' parameter is required");
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, profile, env, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, profile, env, ct) =>
         {
             var connRefService = sp.GetRequiredService<IConnectionReferenceService>();
             ConnectionInfo? connectionInfo;
