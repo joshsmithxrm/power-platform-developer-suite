@@ -85,8 +85,9 @@ internal static class CustomApiDeploymentPlanner
                 DisplayName: parameter.DisplayName ?? parameter.Name,
                 Name: parameter.Name,
                 Description: parameter.Description,
-                Type: int.TryParse(parameter.Type, out _) ? parameter.Type
-                    : Known(parameter.Type, "String", ParameterTypes, $"{owner}, parameter '{uniqueName}': type", problems),
+                // A file can hold the type's number, for example 10 for String.
+                Type: Known(int.TryParse(parameter.Type, out var number) ? CustomApiService.MapParameterTypeFromValue(number) : parameter.Type,
+                    "String", ParameterTypes, $"{owner}, parameter '{uniqueName}': type", problems),
                 LogicalEntityName: parameter.LogicalEntityName,
                 IsOptional: parameter.IsOptional,
                 Direction: direction == "Output" ? "Response" : "Request"));
@@ -156,8 +157,15 @@ internal static class CustomApiDeploymentPlanner
                 updates.Add((info.Id, update));
         }
         foreach (var (direction, info) in unlisted)
-            warnings.Add($"{owner} keeps {(direction == "Request" ? "input" : "output")} parameter '{info.UniqueName}', which is not in the file. " +
-                "Remove it with 'ppds custom-apis remove-parameter' if it is no longer needed.");
+        {
+            var kind = direction == "Request" ? "input" : "output";
+            // Versions before 2.0 stored every input as an output (GH #2315).
+            var misplaced = direction == "Response" && (file.Parameters ?? []).Any(p => p.Direction == "Request" &&
+                string.Equals(p.UniqueName, info.UniqueName, StringComparison.OrdinalIgnoreCase));
+            warnings.Add($"{owner} keeps {kind} parameter '{info.UniqueName}', " +
+                (misplaced ? "which the file has as an input; an older PPDS version registered inputs as outputs. " : "which is not in the file. ") +
+                $"To remove it, run: ppds custom-apis remove-parameter {file.UniqueName} {info.UniqueName} --direction {kind}");
+        }
 
         return new(file, stored,
             new CustomApiUpdateRequest(

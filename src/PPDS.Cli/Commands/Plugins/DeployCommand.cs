@@ -1064,18 +1064,22 @@ public static class DeployCommand
 
     /// <summary>
     /// Plans the file's Custom APIs before the first write. A root-level Custom API needs a plug-in type that is
-    /// registered or in the file; a nested one gets its type from its own assembly later. Dataverse registers a
-    /// package's types itself, also those the file does not list, so with a package only the later check applies.
+    /// registered or that this deployment registers first; a nested one gets its type from its own assembly later.
+    /// A single assembly's allTypeNames are not registered. Dataverse registers a package's types itself, also those
+    /// the file does not list, so with a package only the later check applies to a type the file does not name.
     /// </summary>
     internal static async Task<IReadOnlyDictionary<CustomApiConfig, CustomApiDeploymentPlan>> PlanCustomApisAsync(
         IPluginRegistrationService registrationService, ICustomApiService customApiService,
         PluginRegistrationConfig config, CancellationToken cancellationToken)
     {
         var assemblies = config.Assemblies ?? [];
-        var fileTypes = assemblies.SelectMany(a => a.Types.Select(t => t.TypeName).Concat(a.AllTypeNames)).ToHashSet(StringComparer.Ordinal);
-        var hasPackage = assemblies.Any(a => string.Equals(a.Type, "Nuget", StringComparison.OrdinalIgnoreCase));
+        var packages = assemblies.Where(a => string.Equals(a.Type, "Nuget", StringComparison.OrdinalIgnoreCase)).ToList();
+        var registeredFirst = assemblies.SelectMany(a => a.Types.Select(t => t.TypeName))
+            .Concat(packages.SelectMany(p => p.AllTypeNames)).ToHashSet(StringComparer.Ordinal);
+        var onlyListed = assemblies.Except(packages).SelectMany(a => a.AllTypeNames).ToHashSet(StringComparer.Ordinal);
         foreach (var api in config.CustomApis ?? [])
-            if (!hasPackage && !fileTypes.Contains(api.PluginTypeName) &&
+            if (!registeredFirst.Contains(api.PluginTypeName) &&
+                (packages.Count == 0 || onlyListed.Contains(api.PluginTypeName)) &&
                 await registrationService.GetPluginTypeByNameAsync(api.PluginTypeName, cancellationToken) is null)
                 throw PluginTypeNotRegistered(api);
         return await CustomApiDeploymentPlanner.PlanAsync(customApiService,

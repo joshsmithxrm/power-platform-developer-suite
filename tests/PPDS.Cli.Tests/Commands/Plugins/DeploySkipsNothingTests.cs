@@ -123,6 +123,23 @@ public sealed class DeploySkipsNothingTests : IDisposable
         VerifyNoWrites();
     }
 
+    // Deploy registers a single assembly's types only from "types", so the first write must not happen.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RootApiWhoseTypeIsOnlyListed_IsRefusedBeforeTheFirstWrite(bool withPackage)
+    {
+        var assembly = Assembly();
+        assembly.AllTypeNames = [Handler, ApiHandler];
+        assembly.Types = [new PluginTypeConfig { TypeName = Handler }];
+        List<PluginAssemblyConfig> assemblies = withPackage ? [assembly, new() { Name = "Package", Type = "Nuget" }] : [assembly];
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => DeployCommand.PlanCustomApisAsync(_registration.Object, _customApis.Object,
+            new PluginRegistrationConfig { Assemblies = assemblies, CustomApis = [Api(ApiHandler)] }, CancellationToken.None));
+
+        Assert.Equal(ErrorCodes.CustomApi.PluginTypeNotFound, error.ErrorCode);
+    }
+
     // Dataverse registers a package's types itself, also those the file does not list.
     [Fact]
     public async Task RootApi_WithAPackageInTheFile_IsNotRefusedBeforeTheUpload()
@@ -240,6 +257,35 @@ public sealed class DeploySkipsNothingTests : IDisposable
         Assert.Empty(CustomApiWrites());
         Assert.Contains("Total", output);
         Assert.Contains("which is not in the file", output);
+        Assert.Contains("remove-parameter contoso_Api Total --direction output", output);
+    }
+
+    // GH #2315: an older version stored the input as an output. Both now share a name, so the warning says which one to remove.
+    [Fact]
+    public async Task InputStoredAsAnOutput_IsAddedAndTheOutputReported()
+    {
+        var (exit, output) = await DeployExistingAsync(ApiWithParameters(), dryRun: false, stored => stored with
+        {
+            RequestParameters = [], ResponseProperties = [.. stored.RequestParameters, .. stored.ResponseProperties]
+        });
+
+        Assert.True(exit == ExitCodes.Success, output);
+        Assert.Equal(["AddParameterAsync"], CustomApiWrites());
+        Assert.Contains("an older PPDS version registered inputs as outputs", output);
+        Assert.Contains("remove-parameter contoso_Api Value --direction output", output);
+    }
+
+    // The service reads a type back as its name, so a number in the file must not look like a change.
+    [Fact]
+    public async Task TypeGivenAsItsNumber_IsUnchanged()
+    {
+        var api = ApiWithParameters();
+        api.Parameters![0].Type = "10";
+
+        var (exit, output) = await DeployExistingAsync(api, dryRun: false);
+
+        Assert.True(exit == ExitCodes.Success, output);
+        Assert.Empty(CustomApiWrites());
     }
 
     // GH #2315: the file says Input and Output, the service Request and Response.
@@ -264,6 +310,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
     [Theory]
     [InlineData("direction")]
     [InlineData("type")]
+    [InlineData("typeNumber")]
     [InlineData("bindingType")]
     [InlineData("duplicate")]
     public async Task ValuePpdsDoesNotKnow_IsRefusedBeforeTheFirstWrite(string problem)
@@ -275,6 +322,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
         {
             case "direction": api.Parameters![0].Direction = "Inward"; break;
             case "type": api.Parameters![0].Type = "Text"; break;
+            case "typeNumber": api.Parameters![0].Type = "99"; break;
             case "bindingType": api.BindingType = "Table"; break;
             case "duplicate": assembly.CustomApis.Add(ApiWithParameters()); break;
         }

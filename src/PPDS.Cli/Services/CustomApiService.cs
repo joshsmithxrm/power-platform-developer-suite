@@ -778,7 +778,7 @@ public sealed class CustomApiService : ICustomApiService
         _ => ProcessingStepNone // None is the default
     };
 
-    private static string MapParameterTypeFromValue(int value) => value switch
+    internal static string MapParameterTypeFromValue(int value) => value switch
     {
         TypeBoolean => "Boolean",
         TypeDateTime => "DateTime",
