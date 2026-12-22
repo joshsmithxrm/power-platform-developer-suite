@@ -97,6 +97,43 @@ public partial class DataverseMetadataAuthoringService
     }
 
     /// <summary>
+    /// Reads the cascade settings Dataverse stored for a created relationship. It can store another value than the one
+    /// sent: Merge is always Cascade when rows of the referenced table can be merged (#1942). A setting the caller gave
+    /// that was not stored is <c>WRITE_NOT_CONFIRMED</c>.
+    /// </summary>
+    private async Task<Dictionary<string, CascadeBehavior>> ConfirmCascadeAsync(
+        string schemaName, IReadOnlyDictionary<string, CascadeBehavior> given, CancellationToken ct)
+    {
+        var written = $"1:N relationship '{schemaName}' was created.";
+        var stored = await ReadCommittedWriteAsync("relationship", written, "cascade settings", "",
+            confirmation => ReadForConfirmationAsync(new RetrieveRelationshipRequest { Name = schemaName, RetrieveAsIfPublished = true },
+                r => ReadCascade((r as RetrieveRelationshipResponse)?.RelationshipMetadata), $"relationship '{schemaName}'", confirmation), ct).ConfigureAwait(false);
+
+        var mismatches = given.Where(g => stored[g.Key] != g.Value)
+            .Select(g => $"cascade {g.Key}: requested '{g.Value}', stored '{stored[g.Key]}'").ToList();
+        if (mismatches.Count > 0)
+            throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
+                $"{written} Dataverse did not store its {string.Join("; its ", mismatches)}. Check the relationship before re-running the command.");
+        return stored;
+    }
+
+    /// <summary>The six cascade settings, or null when the response does not carry all of them.</summary>
+    private static Dictionary<string, CascadeBehavior>? ReadCascade(RelationshipMetadataBase? relationship)
+    {
+        if ((relationship as OneToManyRelationshipMetadata)?.CascadeConfiguration is not { } configuration)
+            return null;
+        var settings = new Dictionary<string, CascadeBehavior>(StringComparer.Ordinal);
+        foreach (var (name, read, _) in CascadeSettingAccessors)
+        {
+            if (read(configuration) is not { } raw || ToCascadeBehavior(raw) is not { } value)
+                return null;
+            settings[name] = value;
+        }
+
+        return settings;
+    }
+
+    /// <summary>
     /// Confirms an option write (global option, local option, status reason or state value) with one as-if-published
     /// read: the base-language label and description when sent, and the colour when sent. Sends nothing when none was sent.
     /// Every failure from here on is <c>WRITE_NOT_CONFIRMED</c> naming what was committed and, when publication was

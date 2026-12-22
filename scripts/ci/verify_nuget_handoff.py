@@ -18,7 +18,6 @@ REPO = "joshsmithxrm/power-platform-developer-suite"
 REPO_ID = 1116020474
 PRODUCER = "build-package"
 JOB_NAME = "Build and validate NuGet package"
-PLUGIN_JOB = "Verify signed Plugins package"
 MANIFEST = "nuget-handoff.json"
 PACKAGES = {"Plugins": "PPDS.Plugins", "Dataverse": "PPDS.Dataverse", "Migration": "PPDS.Migration",
             "Auth": "PPDS.Auth", "Cli": "PPDS.Cli", "Query": "PPDS.Query", "Mcp": "PPDS.Mcp"}
@@ -119,16 +118,11 @@ def package_rows(directory, tag, source):
     require(len(rows) in {1, 2} and any(r["name"].endswith(".nupkg") for r in rows), "One package and optional symbols required")
     return rows
 
-def create(directory, tag, source, run_id, attempt, *, chain=None):
+def create(directory, tag, source, run_id, attempt):
     identity(tag, source, run_id, attempt)
-    plugins = tag.startswith("Plugins-v")
-    require(plugins == (chain is not None), "Plugins require an independently verified signing chain")
-    result = {"schema": 2 if plugins else 1, "repository": REPO, "source": source, "tag": tag, "run_id": str(run_id),
-              "run_attempt": str(attempt), "producer_job": "verify-signed-plugins" if plugins else PRODUCER,
+    result = {"schema": 1, "repository": REPO, "source": source, "tag": tag, "run_id": str(run_id),
+              "run_attempt": str(attempt), "producer_job": PRODUCER,
               "files": package_rows(directory, tag, source)}
-    if plugins:
-        validate_plugin_chain(chain)
-        result["signing_chain"] = chain
     raw = (json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n").encode()
     with (directory / MANIFEST).open("xb") as stream:
         stream.write(raw)
@@ -189,6 +183,8 @@ def timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+# The three Plugins helpers below serve only verify_plugin_signing.py, the retired separate signing step.
+# The publish handoff no longer calls them; they go when that script is deleted.
 def validate_plugin_chain(chain):
     require(isinstance(chain, dict) and set(chain) == {"policy_sha256", "public_key_sha256", "signer_sha256",
             "input_dll_sha256", "signed_dll_sha256", "build", "sign"}, "Malformed Plugins signing chain")
@@ -237,24 +233,15 @@ def verify(directory, tag, source, run_id, attempt, artifact_id, artifact_digest
     raw = regular_bytes(directory / MANIFEST, 2 * 1024 * 1024)
     require(sha(raw) == manifest_sha, "Handoff manifest hash mismatch")
     data = decode(raw)
-    plugins = tag.startswith("Plugins-v")
     keys = {"schema", "repository", "source", "tag", "run_id", "run_attempt", "producer_job", "files"}
-    require(set(data) == keys | ({"signing_chain"} if plugins else set())
-            and type(data["schema"]) is int and data["schema"] == (2 if plugins else 1) and data["repository"] == REPO and data["source"] == source and data["tag"] == tag
+    require(set(data) == keys
+            and type(data["schema"]) is int and data["schema"] == 1 and data["repository"] == REPO and data["source"] == source and data["tag"] == tag
             and data["run_id"] == str(run_id) and data["run_attempt"] == str(attempt)
-            and data["producer_job"] == ("verify-signed-plugins" if plugins else PRODUCER),
+            and data["producer_job"] == PRODUCER,
             "Handoff source/run/job mismatch")
     require(data["files"] == package_rows(directory, tag, source), "Package hashes or inventory changed after validation")
     base = "https://api.github.com/repos/" + REPO
-    job = artifact_job(artifact_id, artifact_digest, source, run_id, attempt, "nuget-package", PLUGIN_JOB if plugins else JOB_NAME, fetch=fetch)
-    if plugins:
-        validate_plugin_chain(data["signing_chain"])
-        policy, policy_sha = signing_policy(Path(__file__).with_name("plugin-signing-policy.json"))
-        require(data["signing_chain"].get("policy_sha256") == policy_sha
-                and data["signing_chain"].get("signer_sha256") == policy["signer"]["sha256"]
-                and data["signing_chain"].get("public_key_sha256") == policy["public_key_sha256"], "Plugins policy binding changed")
-        require(int(artifact_id) not in {int(data["signing_chain"][role]["artifact_id"]) for role in ("build", "sign")}, "Final Plugins artifact must be distinct")
-        verify_plugin_chain(data["signing_chain"], source, run_id, attempt, job, fetch=fetch)
+    job = artifact_job(artifact_id, artifact_digest, source, run_id, attempt, "nuget-package", JOB_NAME, fetch=fetch)
     reference = fetch(base + "/git/ref/tags/" + urllib.parse.quote(tag, safe=""))
     require(reference.get("ref") == "refs/tags/" + tag, "Exact release tag reference required")
     obj, seen = reference.get("object", {}), set()
@@ -280,13 +267,12 @@ def main(argv=None):
     parser.add_argument("command", choices=["create", "verify"])
     for name in ["directory", "tag", "source", "run-id", "attempt"]:
         parser.add_argument("--" + name, required=True, type=Path if name == "directory" else str)
-    for name in ["artifact-id", "artifact-digest", "manifest-sha", "output", "chain"]:
+    for name in ["artifact-id", "artifact-digest", "manifest-sha", "output"]:
         parser.add_argument("--" + name)
     args = parser.parse_args(argv)
     try:
         if args.command == "create":
-            chain = decode(regular_bytes(Path(args.chain), 2 * 1024 * 1024)) if args.chain else None
-            digest_value = create(args.directory, args.tag, args.source, args.run_id, args.attempt, chain=chain)
+            digest_value = create(args.directory, args.tag, args.source, args.run_id, args.attempt)
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
                 stream.write("manifest-sha256=" + digest_value + "\n")
         else:

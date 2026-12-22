@@ -52,6 +52,43 @@ vi.mock('child_process', () => ({
 
 import { DaemonClient } from '../daemonClient.js';
 import { showContextPicker } from '../panels/environmentPicker.js';
+import type {
+    PluginsRegisterImageParams, PluginsRegisterStepParams, PluginsUpdateImageParams, PluginsUpdateStepParams, ServiceBusRegisterParams,
+    ServiceEndpointsUpdateParams, WebhookRegisterParams,
+} from '../types.js';
+
+/**
+ * Every parameter a form can send. The type check fails here when one is added to or removed from
+ * its type in types.ts, and the test below when the fixture does not follow.
+ */
+type Members<T> = Record<keyof Required<T>, true>;
+const FORM_PARAMS: Record<string, Record<string, true>> = {
+    'plugins/registerStep': {
+        eventHandlerId: true, eventHandlerType: true, message: true, entity: true, secondaryEntity: true, stage: true, mode: true,
+        executionOrder: true, deployment: true, name: true, description: true, filteringAttributes: true, unsecureConfiguration: true,
+        secureConfiguration: true, asyncAutoDelete: true, canBeBypassed: true, canUseReadOnlyConnection: true,
+    } satisfies Members<PluginsRegisterStepParams>,
+    'plugins/updateStep': {
+        name: true, stage: true, mode: true, rank: true, deployment: true, description: true, filteringAttributes: true,
+        unsecureConfiguration: true, asyncAutoDelete: true, canBeBypassed: true, canUseReadOnlyConnection: true, resetFields: true,
+    } satisfies Members<PluginsUpdateStepParams>,
+    'plugins/registerImage': {
+        stepId: true, name: true, imageType: true, entityAlias: true, attributes: true, description: true, messagePropertyName: true,
+    } satisfies Members<PluginsRegisterImageParams>,
+    'plugins/updateImage': {
+        name: true, imageType: true, entityAlias: true, imageAttributes: true, description: true, messagePropertyName: true, resetFields: true,
+    } satisfies Members<PluginsUpdateImageParams>,
+    'serviceEndpoints/register Webhook': {
+        contractType: true, name: true, url: true, authType: true, authValue: true,
+    } satisfies Members<WebhookRegisterParams>,
+    'serviceEndpoints/register Queue': {
+        contractType: true, name: true, namespaceAddress: true, path: true, authType: true, sasKeyName: true, sasKey: true, sasToken: true,
+        messageFormat: true, userClaim: true,
+    } satisfies Members<ServiceBusRegisterParams>,
+    'serviceEndpoints/update': {
+        name: true, description: true, url: true, authType: true, authValue: true,
+    } satisfies Members<ServiceEndpointsUpdateParams>,
+};
 
 interface ContractRequest { client: string; method: string; params: Record<string, unknown> }
 
@@ -63,9 +100,17 @@ function send(client: DaemonClient, request: ContractRequest): Promise<unknown> 
     const p = request.params as Record<string, any>;
     const env = p.environmentUrl as string | undefined;
     const profile = p.profileName as string | undefined;
+    // The named parameters of a form's write, without its record and target.
+    const { environmentUrl: _env, profileName: _profile, id: _id, ...fields } = p;
     switch (request.client) {
         case 'pluginsRegisterAssembly': return client.pluginsRegisterAssembly({ id: p.id }, p.content, undefined, env, profile);
         case 'pluginsRegisterPackage': return client.pluginsRegisterPackage({ id: p.id }, p.content, undefined, env, profile);
+        case 'pluginsRegisterStep': return client.pluginsRegisterStep(fields as unknown as PluginsRegisterStepParams, env, profile);
+        case 'pluginsUpdateStep': return client.pluginsUpdateStep(p.id, fields, env, profile);
+        case 'pluginsRegisterImage': return client.pluginsRegisterImage(fields as unknown as PluginsRegisterImageParams, env, profile);
+        case 'pluginsUpdateImage': return client.pluginsUpdateImage(p.id, fields, env, profile);
+        case 'serviceEndpointsRegister': return client.serviceEndpointsRegister(fields as unknown as WebhookRegisterParams, env, profile);
+        case 'serviceEndpointsUpdate': return client.serviceEndpointsUpdate(p.id, fields, env, profile);
         case 'pluginsToggleStep': return client.pluginsToggleStep(p.id, p.enabled, env, profile);
         case 'pluginsUnregister': return client.pluginsUnregister(p.type, p.id, p.force, env, profile);
         case 'pluginsDownloadBinary': return client.pluginsDownloadBinary(p.type, p.id, env, profile);
@@ -92,6 +137,13 @@ describe('extension → daemon plugin request contract', () => {
             'plugins/registerAssembly', 'plugins/registerPackage', 'plugins/toggleStep', 'plugins/unregister',
             'plugins/downloadBinary', 'serviceEndpoints/unregister', 'customApis/unregister', 'env/config/set',
         ]));
+    });
+
+    it.each(Object.entries(FORM_PARAMS))('the fixture sends every parameter the forms can send with %s', (key, members) => {
+        const [method, contractType] = key.split(' ');
+        const request = requests.find(r => r.method === method && (!contractType || r.params['contractType'] === contractType))!;
+        const sent = Object.keys(request.params).filter(name => !['environmentUrl', 'profileName', 'id'].includes(name));
+        expect(sent.sort()).toEqual(Object.keys(members).sort());
     });
 
     it.each(requests.map(r => [r.method, r] as const))('%s is sent with exactly the contract params', async (_method, request) => {
