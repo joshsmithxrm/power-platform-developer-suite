@@ -122,6 +122,44 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         Assert.Equal(existing, await File.ReadAllTextAsync(output));
     }
 
+    // Extraction reads one assembly, so a merge must not remove the others the file describes.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Extract_MergingIntoAFileWithOtherAssemblies_KeepsThem(bool fileHasTheExtractedOne)
+    {
+        var dll = CompileDll();
+        var output = Path.Combine(_scratch, "registrations.json");
+        static string Other(string name) => $$"""
+            {"name":"{{name}}","type":"Assembly","path":"../{{name}}.dll","solution":"{{name}}Solution","note":"mine","types":[{"typeName":"{{name}}.Plugin",
+            "steps":[{"message":"Create","entity":"contact","stage":"PreOperation","executionOrder":7}]}]}
+            """;
+        var extracted = fileHasTheExtractedOne
+            ? """{"name":"Contoso.SchemaPlugins","type":"Assembly","path":"old.dll","solution":"ContosoSolution","types":[]},"""
+            : "";
+        await File.WriteAllTextAsync(output, $$"""{"version":"1.0","assemblies":[{{Other("First")}},{{extracted}}{{Other("Last")}}]}""");
+
+        var (exit, stdout, stderr) = await InvokeAsync(["--input", dll, "--output", output, "--output-format", "json"]);
+
+        Assert.True(exit == 0, stderr + stdout);
+        using var file = JsonDocument.Parse(await File.ReadAllTextAsync(output));
+        var assemblies = file.RootElement.GetProperty("assemblies").EnumerateArray().ToDictionary(a => a.GetProperty("name").GetString()!);
+        string[] order = fileHasTheExtractedOne ? ["First", "Contoso.SchemaPlugins", "Last"] : ["First", "Last", "Contoso.SchemaPlugins"];
+        Assert.Equal(order, file.RootElement.GetProperty("assemblies").EnumerateArray().Select(a => a.GetProperty("name").GetString()));
+        Assert.Equal("Contoso.SchemaPlugins.dll", assemblies["Contoso.SchemaPlugins"].GetProperty("path").GetString());
+        Assert.Single(assemblies["Contoso.SchemaPlugins"].GetProperty("types").EnumerateArray());
+        foreach (var name in new[] { "First", "Last" })
+        {
+            Assert.Equal(($"../{name}.dll", $"{name}Solution", "mine"), (assemblies[name].GetProperty("path").GetString(),
+                assemblies[name].GetProperty("solution").GetString(), assemblies[name].GetProperty("note").GetString()));
+            var step = assemblies[name].GetProperty("types")[0].GetProperty("steps")[0];
+            Assert.Equal(("contact", 7), (step.GetProperty("entity").GetString(), step.GetProperty("executionOrder").GetInt32()));
+        }
+
+        using var result = JsonDocument.Parse(stdout);
+        Assert.Equal(["First", "Last"], result.RootElement.GetProperty("data").GetProperty("keptAssemblies").EnumerateArray().Select(a => a.GetString()));
+    }
+
     private static string WithoutTime(string json)
     {
         var root = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();

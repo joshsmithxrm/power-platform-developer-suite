@@ -175,6 +175,7 @@ public static class ExtractCommand
             // Check for existing file and merge if not forced
             PluginRegistrationConfig config;
             var excludedSecrets = 0;
+            List<PluginAssemblyConfig> assemblies = [assemblyConfig];
             var existingFile = new FileInfo(outputPath);
 
             if (existingFile.Exists && !force)
@@ -189,6 +190,7 @@ public static class ExtractCommand
                 {
                     // Merge: preserve deployment settings from existing, update code-derived values from fresh
                     PluginExtractionMergeService.MergeAssemblyConfig(assemblyConfig, existingConfig, registrationVersion);
+                    assemblies = PluginExtractionMergeService.WithOtherAssemblies(assemblyConfig, existingConfig);
                 }
 
                 var version = registrationVersion ?? existingConfig?.Version ?? "1.0";
@@ -197,7 +199,7 @@ public static class ExtractCommand
                     Schema = PublishedSchemas.PluginRegistrationUrlFor(version),
                     Version = version,
                     GeneratedAt = DateTimeOffset.UtcNow,
-                    Assemblies = [assemblyConfig],
+                    Assemblies = assemblies,
                     ExtensionData = existingConfig?.ExtensionData
                 };
             }
@@ -213,7 +215,9 @@ public static class ExtractCommand
                 };
             }
 
-            excludedSecrets += PluginRegistrationJson.CountExcludedSecrets(config);
+            // Those of the other assemblies were counted with the existing file.
+            excludedSecrets += PluginRegistrationJson.CountExcludedSecrets(new PluginRegistrationConfig { Assemblies = [assemblyConfig] });
+            var kept = assemblies.Where(a => a != assemblyConfig).Select(a => a.Name).ToArray();
             var jsonContent = PluginRegistrationJson.SerializeForOutput(config);
 
             var stepCount = assemblyConfig.Types.Sum(t => t.Steps.Count);
@@ -225,7 +229,7 @@ public static class ExtractCommand
                     jsonWriter.WriteSuccess(PluginRegistrationJson.ToOutputElement(config), new { excludedSecrets });
                 else
                     jsonWriter.WriteSuccess(new { path = outputPath, version = config.Version, assembly = assemblyConfig.Name,
-                        typeCount = assemblyConfig.Types.Count, stepCount }, new { excludedSecrets });
+                        typeCount = assemblyConfig.Types.Count, stepCount, keptAssemblies = kept }, new { excludedSecrets });
             }
             else
             {
@@ -233,6 +237,7 @@ public static class ExtractCommand
                 if (excludedSecrets > 0) Console.Error.WriteLine($"{excludedSecrets} secure configuration value(s) excluded from output.");
                 Console.Error.WriteLine();
                 Console.Error.WriteLine($"Found {assemblyConfig.Types.Count} plugin type(s) with {stepCount} step(s)");
+                if (kept.Length > 0) Console.Error.WriteLine($"Also in the file, not extracted: {string.Join(", ", kept)}");
                 if (!toStdout) Console.Error.WriteLine($"Output: {outputPath}");
             }
 
