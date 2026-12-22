@@ -118,7 +118,7 @@ public class GlobalOptionsOutputFormatTests
     [Fact]
     public void Csv_OnDataLoad_IsRejected_ViaOAlias()
     {
-        var result = DataCommandGroup.Create().Parse("load --entity account --file test.csv -o Csv");
+        var result = DataCommandGroup.Create().Parse("load --entity account --file test.csv -f Csv");
 
         Assert.Contains("CSV output is not supported for 'data load'. Use --output-format Json or Text.", JoinedErrors(result));
     }
@@ -197,13 +197,12 @@ public class GlobalOptionsOutputFormatTests
     }
 
     [Fact]
-    public void DataLoad_OutputFormatKeepsOAlias_FBelongsToFile()
+    public void DataLoad_OutputFormatIsMinusF_AsEverywhere()
     {
         var loadCommand = LoadCommand.Create();
         var formatOption = loadCommand.Options.First(o => o.Name == "--output-format");
 
-        Assert.Contains("-o", formatOption.Aliases);
-        Assert.DoesNotContain("-f", formatOption.Aliases);
+        Assert.Equal(["-f"], formatOption.Aliases);
     }
 
     [Fact]

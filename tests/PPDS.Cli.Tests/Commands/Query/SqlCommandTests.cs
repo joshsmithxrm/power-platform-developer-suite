@@ -93,7 +93,6 @@ public class SqlCommandStructureTests
     {
         var option = _command.Options.FirstOrDefault(o => o.Name == "--top");
         Assert.NotNull(option);
-        Assert.Contains("-t", option!.Aliases);
     }
 
     [Fact]
@@ -101,7 +100,6 @@ public class SqlCommandStructureTests
     {
         var option = _command.Options.FirstOrDefault(o => o.Name == "--count");
         Assert.NotNull(option);
-        Assert.Contains("-c", option!.Aliases);
     }
 
     [Fact]

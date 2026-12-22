@@ -21,13 +21,13 @@ public static class WaitCommand
             Description = "The import job ID"
         });
 
-        var timeoutOption = new Option<int>("--timeout", "-t")
+        var timeoutOption = new Option<int>("--timeout")
         {
             Description = "Maximum wait time in minutes",
             DefaultValueFactory = _ => 30
         };
 
-        var intervalOption = new Option<int>("--interval", "-i")
+        var intervalOption = new Option<int>("--interval")
         {
             Description = "Poll interval in seconds",
             DefaultValueFactory = _ => 5

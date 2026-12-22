@@ -46,7 +46,7 @@ public static class ImportCommand
 
         var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption(severalTables: true);
 
-        var modeOption = new Option<ImportMode>("--mode", "-m")
+        var modeOption = new Option<ImportMode>("--mode")
         {
             Description = "Import mode: Create, Update, or Upsert. A table's own mode in the archive wins; a table marked skip is never written",
             DefaultValueFactory = _ => ImportMode.Upsert
@@ -78,7 +78,7 @@ public static class ImportCommand
             return ImportMode.Upsert;
         };
 
-        var userMappingOption = new Option<FileInfo?>("--user-mapping", "-u")
+        var userMappingOption = new Option<FileInfo?>("--user-mapping")
         {
             Description = "Path to user mapping XML file for remapping user references"
         };

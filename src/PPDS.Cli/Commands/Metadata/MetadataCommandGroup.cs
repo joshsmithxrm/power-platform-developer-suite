@@ -22,7 +22,7 @@ public static class MetadataCommandGroup
     /// <summary>
     /// Environment option for target environment.
     /// </summary>
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-env")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Override the environment URL. Takes precedence over profile's bound environment."
     };

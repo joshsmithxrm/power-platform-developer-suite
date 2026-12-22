@@ -31,7 +31,7 @@ public static class UpdateCommand
     internal static Command Create(
         Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Target entity logical name",
             Required = true
@@ -82,7 +82,7 @@ public static class UpdateCommand
             Description = "SQL condition selecting the records to update (e.g., \"statecode = 0 AND name like 'Contoso%'\"): a column compared with a literal, IN, LIKE, IS NULL or BETWEEN, joined by AND and OR; a choice or status column by its number, a yes/no column by 0 or 1; anything else is refused before any record is read"
         };
 
-        var setOption = new Option<string?>("--set", "-s")
+        var setOption = new Option<string?>("--set")
         {
             Description = "Field values to set: field=value pairs separated by commas. A value with no comma and no double quote is written as is; otherwise wrap the whole value in double quotes and double each quote in it (name=\"Smith, \"\"Jr\"\"\"). Unquoted null clears the column. Each value must be in its column's form (numbers as 1234.5, dates as 2024-01-15T09:30:00Z); anything else is refused before any record is read. Required for --id, --key, or --filter modes."
         };

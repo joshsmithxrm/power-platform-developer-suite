@@ -227,7 +227,7 @@ public static class EnvCommandGroup
 
     private static Command CreateSelectCommand()
     {
-        var envOption = new Option<string>("--environment", "-env")
+        var envOption = new Option<string>("--environment", "-e", "-env")
         {
             Description = "Default environment, named exactly: URL, unique name, display name or ID",
             Required = true
@@ -323,7 +323,7 @@ public static class EnvCommandGroup
     {
         var outputFormatOption = GlobalOptions.CreateOutputFormatOption();
 
-        var envOption = new Option<string?>("--environment", "-env")
+        var envOption = new Option<string?>("--environment", "-e", "-env")
         {
             Description = "Environment to query, named exactly: URL, unique name, display name or ID. Uses profile default if not specified."
         };
@@ -553,12 +553,12 @@ public static class EnvCommandGroup
         };
         typeOption.CompletionSources.Add(_ => EnvironmentTypeCompletions());
 
-        var colorOption = new Option<EnvironmentColor?>("--color", "-c")
+        var colorOption = new Option<EnvironmentColor?>("--color")
         {
             Description = "Status bar color. Valid values: Red, Green, Yellow, Cyan, Blue, Gray, Brown, BrightRed, BrightGreen, BrightYellow, BrightCyan, BrightBlue, White"
         };
 
-        var showOption = new Option<bool>("--show", "-s")
+        var showOption = new Option<bool>("--show")
         {
             Description = "Show current configuration for the environment"
         };
@@ -822,7 +822,7 @@ public static class EnvCommandGroup
         nameArgument.CompletionSources.Add(_ => EnvironmentTypeCompletions());
         nameArgument.Arity = ArgumentArity.ZeroOrOne;
 
-        var colorOption = new Option<EnvironmentColor?>("--color", "-c")
+        var colorOption = new Option<EnvironmentColor?>("--color")
         {
             Description = "Default color for this type"
         };

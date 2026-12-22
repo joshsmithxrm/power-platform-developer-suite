@@ -7,7 +7,7 @@ namespace PPDS.DocsGen.Cli.Tests;
 
 /// <summary>
 /// Runs the generator against the real built CLI (ppds.dll) to prove generated reference pages show the same
-/// short aliases as production <c>--help</c> (alias policies applied, #1536).
+/// short aliases as production <c>--help</c> (#1536).
 /// </summary>
 public sealed class CliReflectRealAssemblyTests
 {
@@ -33,17 +33,17 @@ public sealed class CliReflectRealAssemblyTests
             CancellationToken.None);
 
     [Theory]
-    [InlineData("views/get.md", "`-v`", "--view", "--verbose")]
-    [InlineData("query/history/clear.md", "`-f`", "--force", "--output-format")]
-    public async Task GeneratedPage_ListsEachShortAliasOnce(string page, string alias, string owner, string shared)
+    [InlineData("views/get.md", "`-v`", "--verbose", "--view")]
+    [InlineData("history/clear.md", "`-f`", "--output-format", "--force")]
+    public async Task GeneratedPage_ListsEachShortAliasOnce(string page, string alias, string owner, string other)
     {
         var result = await GenerateAsync();
         var contents = result.Files.Single(f => f.RelativePath.Replace('\\', '/') == page).Contents;
 
-        // Alias appears on exactly one row: the command-specific option that owns it.
+        // It appears on one row only: that of the option it stands for on every command.
         contents.Split('\n').Where(l => l.Contains(alias, StringComparison.Ordinal)).Should().ContainSingle()
             .Which.Should().Contain($"`{owner}`");
-        var sharedRow = contents.Split('\n').Single(l => l.StartsWith($"| `{shared}`", StringComparison.Ordinal));
-        sharedRow.Should().NotContain(alias);
+        var otherRow = contents.Split('\n').Single(l => l.StartsWith($"| `{other}`", StringComparison.Ordinal));
+        otherRow.Should().NotContain(alias);
     }
 }

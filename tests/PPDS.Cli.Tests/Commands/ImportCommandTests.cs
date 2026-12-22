@@ -632,7 +632,7 @@ public class ImportCommandTests : IDisposable
     [InlineData("")]
     public void Parse_ModeMustBeOneName(string value)
     {
-        var parsed = _command.Parse(["--data", _tempDataFile, "-m", value]);
+        var parsed = _command.Parse(["--data", _tempDataFile, "--mode", value]);
         Assert.NotEmpty(parsed.Errors);
     }
 

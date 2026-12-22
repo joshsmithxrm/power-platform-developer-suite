@@ -24,7 +24,7 @@ public static class ListCommand
             Description = "Filter by plugin type name (contains)"
         };
 
-        var messageOption = new Option<string?>("--message", "-m")
+        var messageOption = new Option<string?>("--message")
         {
             Description = "Filter by message name (contains), such as Create or Update"
         };
@@ -121,7 +121,7 @@ public static class ListCommand
         };
 
         // Pagination & output
-        var topOption = new Option<int>("--top", "-n")
+        var topOption = new Option<int>("--top")
         {
             Description = "Maximum number of results to return",
             DefaultValueFactory = _ => 100

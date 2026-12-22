@@ -20,7 +20,7 @@ public static class CleanCommand
     internal static Command Create(Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory,
         Func<string, CancellationToken, Task<byte[]>>? packageContentReader = null, IOutputWriter? outputWriter = null)
     {
-        var configOption = new Option<FileInfo>("--config", "-c")
+        var configOption = new Option<FileInfo>("--config")
         {
             Description = "Path to registrations.json",
             Required = true

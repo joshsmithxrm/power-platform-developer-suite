@@ -65,7 +65,7 @@ internal static class OptionValueRules
         }
 
         var unknown = CommandLineChecks.FindUnknownOptions(parseResult);
-        var refusals = unknown.Problems.Select(problem => Sentence(problem) + NotRun).ToList();
+        var refusals = unknown.Problems.Concat(OldSpellings.MovedShortOptions(parseResult)).Select(problem => Sentence(problem) + NotRun).ToList();
         for (SymbolResult? result = parseResult.CommandResult; result is not null; result = result.Parent)
         {
             if (result is not CommandResult command)
