@@ -1,17 +1,19 @@
 using System.ServiceModel;
 using System.Text.RegularExpressions;
+using System.Xml;
 using Microsoft.Xrm.Sdk;
 using PPDS.Cli.Services.Metadata.Authoring;
+using PPDS.Dataverse.Query.Execution;
 using PPDS.Dataverse.Security;
 
 namespace PPDS.Cli.Infrastructure.Errors;
 
 /// <summary>
-/// Words a refusal by Dataverse for a daemon client, which would otherwise see only "Internal error" (#2418, #2420).
-/// The text has no record ids and no server stack trace, known secret keys are redacted from it, and its length is limited, because a
-/// plug-in can write any text into it. The daemon log keeps the whole error.
+/// Says why Dataverse refused a request, for the clients of the daemon and the MCP server, which would otherwise see
+/// only "Internal error" (#2357, #2414, #2418, #2420). The text has no record ids and no server stack trace, known
+/// secret keys are redacted from it, and its length is limited, because a plug-in can write any text into it.
 /// </summary>
-internal static partial class DataverseRefusal
+public static partial class DataverseRefusal
 {
     private const int MaxReasonLength = 2000;
     /// <summary>How much of the text is searched. More than is shown, because leaving out ids and a stack trace shortens it.</summary>
@@ -41,7 +43,8 @@ internal static partial class DataverseRefusal
             : ErrorCodes.External.DataverseRefused;
 
     /// <summary>Why Dataverse refused. A missing privilege is named without the ids Dataverse puts around it.</summary>
-    internal static string Reason(FaultException<OrganizationServiceFault> fault)
+    /// <param name="fault">The fault that Dataverse returned.</param>
+    public static string Reason(FaultException<OrganizationServiceFault> fault)
     {
         var text = Searched(fault);
         if (MissingPrivilege().Match(text) is { Success: true } missing)
@@ -65,8 +68,11 @@ internal static partial class DataverseRefusal
     /// The message of a PPDS refusal, followed by what it leaves out: the names of the components that block a
     /// deletion, and Dataverse's reason.
     /// </summary>
-    internal static string Message(PpdsException ex)
+    /// <param name="ex">The refusal.</param>
+    public static string Message(PpdsException ex)
     {
+        ArgumentNullException.ThrowIfNull(ex);
+
         var message = ex.UserMessage;
         if (ex is DeleteRefusalException { Context: { } context } && context.TryGetValue("preview", out var value) && value is MetadataDeletePreviewResult preview)
         {
@@ -78,11 +84,29 @@ internal static partial class DataverseRefusal
         if (Find(ex) is not { } fault)
             return message;
 
+        var reason = Reason(fault);
+        if (message.Contains(reason, StringComparison.Ordinal))
+            return message;
+
         // A message that already quotes Dataverse gets the same text without ids in its place.
         return !string.IsNullOrWhiteSpace(fault.Message) && message.Contains(fault.Message, StringComparison.Ordinal)
-            ? message.Replace(fault.Message, Reason(fault), StringComparison.Ordinal)
-            : $"{message} {Reason(fault)}";
+            ? message.Replace(fault.Message, reason, StringComparison.Ordinal)
+            : $"{message} {reason}";
     }
+
+    /// <summary>
+    /// The error of a FetchXML query that PPDS did not send or complete, when its author can act on it; null for any
+    /// other failure. A refusal by Dataverse is not one of these: <see cref="Reason"/> words it.
+    /// </summary>
+    /// <param name="exception">What the query executor threw.</param>
+    public static PpdsException? OfFetchXml(Exception exception) => Find(exception) is not null ? null : exception switch
+    {
+        QueryExecutionException query => new PpdsException(query.ErrorCode, query.Message, query),
+        XmlException xml => new PpdsException(ErrorCodes.Query.InvalidFetchXml, $"Invalid FetchXML: {xml.Message}", xml),
+        ArgumentException { ParamName: "fetchXml" } argument => new PpdsException(ErrorCodes.Query.InvalidFetchXml,
+            argument.Message.Replace(" (Parameter 'fetchXml')", "", StringComparison.Ordinal), argument),
+        _ => null
+    };
 
     // Dataverse's own wording: "Principal user (Id=...) is missing prvReadAccount privilege (Id=...) on OTC=1 for entity 'account'".
     [GeneratedRegex(@"\bis missing (?<privilege>prv\w+) privilege\b(?:.*?\bfor entity '(?<table>\w+)')?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]

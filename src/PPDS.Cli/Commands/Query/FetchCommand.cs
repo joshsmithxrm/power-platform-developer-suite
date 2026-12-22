@@ -256,7 +256,7 @@ public static class FetchCommand
 
         if (result.MoreRecords)
         {
-            Console.Error.WriteLine(QueryResultFormatter.MoreRecordsHint);
+            Console.Error.WriteLine(QueryResultFormatter.PagingHint(result));
         }
 
         Console.WriteLine($"Execution Time: {result.ExecutionTimeMs}ms");
@@ -332,7 +332,7 @@ public static class FetchCommand
 
         if (result.MoreRecords)
         {
-            Console.Error.WriteLine(QueryResultFormatter.MoreRecordsHint);
+            Console.Error.WriteLine(QueryResultFormatter.PagingHint(result));
         }
     }
 

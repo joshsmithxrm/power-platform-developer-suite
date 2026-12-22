@@ -176,12 +176,12 @@ public partial class RpcMethodHandler
         {
             executedEnvironmentUrl = env.Url;
             var queryExecutor = sp.GetRequiredService<IQueryExecutor>();
-            var result = await queryExecutor.ExecuteFetchXmlAsync(
+            var result = await RunFetchXmlAsync(() => queryExecutor.ExecuteFetchXmlAsync(
                 query,
                 request.Page,
                 request.PagingCookie,
                 request.Count,
-                ct);
+                ct));
 
             var mapped = MapToResponse(result, query);
             mapped.QueryMode = "dataverse";
@@ -247,6 +247,22 @@ public partial class RpcMethodHandler
             throw new RpcException(
                 ErrorCodes.Validation.InvalidArguments,
                 "This FetchXML has its own 'page' or 'paging-cookie'. Remove it from the query: Load More reads the next pages, and an export reads all of them.");
+        }
+    }
+
+    /// <summary>
+    /// Runs a FetchXML query and says why it failed when that is about the query (#2414). A refusal by Dataverse is
+    /// worded in <see cref="SafeExecuteAsync"/>, as for every other request.
+    /// </summary>
+    private static async Task<QueryResult> RunFetchXmlAsync(Func<Task<QueryResult>> run)
+    {
+        try
+        {
+            return await run();
+        }
+        catch (Exception ex) when (DataverseRefusal.OfFetchXml(ex) is not null)
+        {
+            throw MapPpdsToRpcException(DataverseRefusal.OfFetchXml(ex)!);
         }
     }
 
@@ -415,37 +431,9 @@ public partial class RpcMethodHandler
 
             var queryExecutor = sp.GetRequiredService<IQueryExecutor>();
 
-            // Fetch all pages to export complete results
-            var allRecords = new List<Dictionary<string, object?>>();
-            List<QueryColumnInfo>? columns = null;
-            string? pagingCookie = null;
-            int? currentPage = null;
-            bool moreRecords;
-
-            do
-            {
-                var result = await queryExecutor.ExecuteFetchXmlAsync(
-                    fetchXml,
-                    currentPage,
-                    pagingCookie,
-                    false,
-                    ct);
-
-                var mapped = MapToResponse(result, fetchXml);
-                columns ??= mapped.Columns;
-
-                allRecords.AddRange(mapped.Records);
-                pagingCookie = mapped.PagingCookie;
-                moreRecords = mapped.MoreRecords;
-                currentPage = (currentPage ?? 1) + 1;
-
-                if (allRecords.Count >= MaxExportRecords)
-                {
-                    break; // Safety cap to prevent OOM on very large exports
-                }
-            } while (moreRecords);
-
-            return (columns: columns ?? [], records: allRecords, moreRecords);
+            var result = await RunFetchXmlAsync(() => queryExecutor.ExecuteFetchXmlAllPagesAsync(fetchXml, MaxExportRecords, ct));
+            var all = MapToResponse(result, fetchXml);
+            return (columns: all.Columns, records: all.Records, moreRecords: all.MoreRecords);
         }, cancellationToken);
 
         // Format the results

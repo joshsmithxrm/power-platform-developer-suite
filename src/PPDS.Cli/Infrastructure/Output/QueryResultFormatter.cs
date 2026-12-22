@@ -1,3 +1,4 @@
+using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
 
 namespace PPDS.Cli.Infrastructure.Output;
@@ -21,6 +22,13 @@ public static class QueryResultFormatter
     private const int MaxIdLength = 68;
 
     internal const string MoreRecordsHint = "More records available (use --page or --paging-cookie for continuation)";
+
+    internal const string AddOrderHint =
+        "More records available. Before you use --page, add <order attribute=\"...\" /> to the FetchXML for each column (<order alias=\"...\" /> in a grouped query): without an order, rows can come twice or be missing.";
+
+    /// <summary>The way to read the rows that follow a FetchXML result.</summary>
+    internal static string PagingHint(QueryResult result)
+        => FetchXmlPageSize.NeedsOrderToPage(result) ? AddOrderHint : MoreRecordsHint;
 
     /// <summary>
     /// Writes query results as an aligned table to stdout.
@@ -54,7 +62,7 @@ public static class QueryResultFormatter
 
         if (result.MoreRecords)
         {
-            Console.Error.WriteLine(pagingHint ?? MoreRecordsHint);
+            Console.Error.WriteLine(pagingHint ?? PagingHint(result));
         }
 
         Console.Error.WriteLine($"Execution Time: {result.ExecutionTimeMs}ms");
@@ -143,7 +151,7 @@ public static class QueryResultFormatter
 
         if (result.MoreRecords)
         {
-            Console.Error.WriteLine(pagingHint ?? MoreRecordsHint);
+            Console.Error.WriteLine(pagingHint ?? PagingHint(result));
         }
     }
 
