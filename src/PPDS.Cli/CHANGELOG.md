@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `data import` and `data copy` can write activities, such as tasks and emails, and other tables whose key is not named after the table. Before, Dataverse refused every such record, because the ID was sent as `taskid` instead of `activityid` (#2447).
 - **Breaking:** the daemon's `query/export` refuses a `distinct` or grouped FetchXML query without an `order` that has more than one page, and `query fetch` asks for an `order` where it suggested `--page`. Without one, rows could come twice or be missing while the total was right. Add an `order` to the FetchXML (#2413).
 - When a FetchXML query cannot be read or Dataverse refuses it, the daemon says why, instead of "Internal error in QueryFetchAsync" (#2414).
 - The daemon's `query/fetch` takes `top` as the number of rows per page, and reports `moreRecords` and a paging cookie when there are more. Before, a cut result looked complete. With `top`, and in `query/export`, FetchXML with its own `page` or `paging-cookie` is refused: the pages are counted from 1, so rows came twice or were missing.

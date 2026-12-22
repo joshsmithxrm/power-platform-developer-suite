@@ -931,7 +931,7 @@ namespace PPDS.Migration.Export
         {
             // Query intersect entity to get all associations
             var intersectEntity = rel.IntersectEntity ?? rel.Name;
-            var sourceIdField = $"{entitySchema.LogicalName}id";
+            var sourceIdField = string.IsNullOrEmpty(entitySchema.PrimaryIdField) ? $"{entitySchema.LogicalName}id" : entitySchema.PrimaryIdField;
             var targetIdField = rel.TargetEntityPrimaryKey ?? $"{rel.Entity2}id";
 
             // C4: validate and escape all values interpolated into FetchXML to prevent injection.

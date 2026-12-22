@@ -759,6 +759,36 @@ public class TieredImporterLaterPhaseTests
         select new object[] { step, continueOnError };
 
     [Theory]
+    [InlineData(ImportMode.Create, "task", "activityid", "activityid")]
+    [InlineData(ImportMode.Update, "task", "activityid", "activityid")]
+    [InlineData(ImportMode.Upsert, "task", "activityid", "activityid")]
+    [InlineData(ImportMode.Upsert, "account", "accountid", "accountid")]
+    [InlineData(ImportMode.Upsert, "account", "", "accountid")]
+    public async Task RecordId_IsSentInTheTablesOwnKeyColumn(ImportMode mode, string table, string schemaKey, string expected)
+    {
+        // An activity has no "taskid": Dataverse refuses the whole request when it is sent (#2447).
+        var upserts = new List<Entity>();
+        _bulk.Setup(x => x.UpsertMultipleAsync(It.IsAny<string>(), It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<Entity> r, BulkOperationOptions _, DataverseClientOptions _, IProgress<ProgressSnapshot> _, CancellationToken _) =>
+            {
+                upserts.AddRange(r);
+                return new BulkOperationResult { SuccessCount = 1, Errors = Array.Empty<BulkOperationError>() };
+            });
+        var id = Guid.NewGuid();
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new[] { new EntitySchema { LogicalName = table, PrimaryIdField = schemaKey } } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { [table] = new[] { new Entity(table, id) { ["subject"] = "S" } } }
+        };
+
+        await CreateImporter().ImportAsync(data, Plan(tables: table), new ImportOptions { Mode = mode, UseBulkApis = true });
+
+        var written = _creates.Concat(_updates).Concat(upserts).Should().ContainSingle().Subject;
+        written.Attributes.Keys.Should().BeEquivalentTo(expected, "subject");
+        written[expected].Should().Be(id);
+    }
+
+    [Theory]
     [InlineData(ImportMode.Create)]
     [InlineData(ImportMode.Upsert)]
     public async Task DuplicateRule_IsWrittenWithItsTableNamesAndNotWithTheSourcesTypeCodes(ImportMode mode)
