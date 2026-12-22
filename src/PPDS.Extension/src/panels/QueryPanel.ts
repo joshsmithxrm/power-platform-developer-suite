@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { type CancellationToken, CancellationTokenSource, ResponseError } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { profileSelector } from '../utils/profileSelector.js';
+import { profileSelector, selectorIdentity, selectorLabel } from '../utils/profileSelector.js';
 import type { DiagnosticItem, QueryResultResponse } from '../types.js';
 import { showQueryHistory } from '../commands/queryHistoryCommand.js';
 import { handleAuthError, isAuthError } from '../utils/errorUtils.js';
@@ -28,6 +28,11 @@ import { topNNote, type SentTopN } from './webview/shared/result-status.js';
 interface CapturedQueryProfile {
     profileName: string;
     profileIdentity?: string;
+}
+
+/** The one form for a profile: a notebook gives the identity beside the name, the tree inside it. */
+function boundSelector(profile: CapturedQueryProfile): string {
+    return profile.profileIdentity ? `${selectorLabel(profile.profileName)}#${profile.profileIdentity}` : profile.profileName;
 }
 
 /** Environment and profile of one execution, frozen when it starts. */
@@ -82,9 +87,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
 
     static show(extensionUri: vscode.Uri, daemon: DaemonClient, initialSql?: string, envUrl?: string, envDisplayName?: string, profile?: CapturedQueryProfile): QueryPanel | undefined {
         if (QueryPanel.instances.length >= QueryPanel.MAX_PANELS) {
-            // A notebook's query is captured with its profile's identity; the tree gives only the name.
-            const open = QueryPanel.showOpenPanel(QueryPanel.instances, envUrl, envDisplayName, profile?.profileName,
-                p => profile?.profileIdentity === undefined || p.profileIdentity === profile.profileIdentity);
+            const open = QueryPanel.showOpenPanel(QueryPanel.instances, envUrl, envDisplayName, profile && boundSelector(profile));
             if (open && initialSql) {
                 open.postMessage({ command: 'loadQuery', sql: initialSql });
             }
@@ -122,6 +125,10 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     protected readonly panelLabel = 'Data Explorer';
     private readonly initialSql: string | undefined;
     private profileIdentity: string | undefined;
+
+    protected override get profileSelector(): string | undefined {
+        return this.profileName && boundSelector({ profileName: this.profileName, profileIdentity: this.profileIdentity });
+    }
 
     private get queryTarget(): { environmentUrl?: string; profileName?: string; profileIdentity?: string } {
         return { environmentUrl: this.environmentUrl, profileName: this.profileName, profileIdentity: this.profileIdentity };
@@ -225,6 +232,10 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             }
             case 'requestCompletions': {
                 const requestId = message.requestId;
+                if (!this.hasTarget) { // The daemon would read the tables and columns of the active profile's environment.
+                    this.postMessage({ command: 'completionResult', requestId, items: [] });
+                    break;
+                }
                 try {
                     const result = await this.daemon.queryComplete({
                         sql: message.sql,
@@ -258,7 +269,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                     this.postMessage({ command: 'loadQuery', sql: this.initialSql });
                 }
                 // Initialize environment from active profile
-                void this.initEnvironment();
+                void this.initialize(() => this.initEnvironment());
                 break;
             case 'webviewError':
                 this.logWebviewError(message.error, message.stack);
@@ -333,7 +344,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                     if (!this.environmentType && config?.resolvedType) {
                         this.environmentType = config.resolvedType;
                     }
-                    this.postMessage({ command: 'updateEnvironment', name: env.displayName, url: env.url, profileName: this.profileName, envType: this.environmentType, envColor: this.environmentColor });
+                    this.postMessage({ command: 'updateEnvironment', name: env.displayName, url: env.url, profileName: selectorLabel(this.profileName), envType: this.environmentType, envColor: this.environmentColor });
                     this.updatePanelTitle(this.panelId, QueryPanel.instances.length > 1);
                 }
                 break;
@@ -414,7 +425,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             await this.loadInitialColor(this.environmentUrl, current);
             if (!current()) return;
         }
-        this.postMessage({ command: 'updateEnvironment', name: this.environmentDisplayName ?? 'No environment', url: this.environmentUrl ?? null, profileName: this.profileName, envType: this.environmentType, envColor: this.environmentColor });
+        this.postMessage({ command: 'updateEnvironment', name: this.environmentDisplayName ?? 'No environment', url: this.environmentUrl ?? null, profileName: selectorLabel(this.profileName), envType: this.environmentType, envColor: this.environmentColor });
         this.updatePanelTitle(this.panelId, QueryPanel.instances.length > 1);
     }
 
@@ -480,6 +491,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     private async pinTarget(target: CapturedQueryTarget): Promise<CapturedQueryTarget | string> {
         if (!target.environmentUrl) return 'the environment URL of this panel is not known, so the statement cannot be confirmed. Select an environment, then run it again';
         if (target.profileIdentity) return target;
+        const shown = selectorIdentity(target.profileName);
+        if (shown) return Object.freeze({ ...target, profileIdentity: shown });
         if (!target.profileName) return 'the profile of this panel is not known yet, so the statement cannot be confirmed. Wait for the panel to show its profile, then run it again';
         let who: Awaited<ReturnType<DaemonClient['authWho']>>;
         try {
@@ -693,7 +706,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         const cancellation = token.onCancellationRequested(() => abort.abort());
         let answer: DmlConfirmation;
         try {
-            answer = await confirmDmlExecution(sql, pinned, { ...options, signal: abort.signal });
+            answer = await confirmDmlExecution(sql, { ...pinned, profileName: selectorLabel(pinned.profileName) }, { ...options, signal: abort.signal });
         } finally {
             cancellation.dispose();
             this.abortSignal.removeEventListener('abort', onDispose);
@@ -895,7 +908,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             format,
             includeHeaders,
             environmentUrl: this.environmentUrl,
-            profileName: this.profileName,
+            profileName: this.profileSelector, // The profile whose rows are shown (#2075).
         };
         if (this.lastLanguage === 'xml') {
             params.fetchXml = this.lastSql!;

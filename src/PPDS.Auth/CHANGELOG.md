@@ -33,6 +33,8 @@ Will be the first published 1.2.x version. 1.2.0 was tagged but never published 
 
 ### Fixed
 
+- `ProfileStore` refuses to change a profiles file that a newer PPDS version wrote, with `ProfilesFileException`. It can still read the file. Before, a save dropped every field this version does not know and marked the file as its own version.
+- **Breaking:** `ProfileCollection.GetByNameOrIndex("[2] name")` returns profile 2 only if it has that name. It ignored the name before (#2156).
 - `PowerPlatformTokenProvider` accepts managed identity, GitHub and Azure DevOps federation, and user name with password (#2363). It refused them, so SQL queries and API requests did not work with such profiles.
 - When Microsoft refuses a client secret, a certificate or a federated sign-in, the error says why. It ended at `authentication failed:` (#2392).
 - When Azure DevOps federation is refused during a SQL query or an API request, the error says to check `SYSTEM_ACCESSTOKEN`.

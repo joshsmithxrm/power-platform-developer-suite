@@ -174,7 +174,7 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
             "auth/who" => () => handler.AuthWhoAsync(ct),
             "auth/select" => () => handler.AuthSelectAsync(name: "one", cancellationToken: ct),
             "env/list" => () => handler.EnvListAsync(cancellationToken: ct),
-            "env/select" => () => handler.EnvSelectAsync("dev", ct),
+            "env/select" => () => handler.EnvSelectAsync("dev", cancellationToken: ct),
             "env/who" => () => handler.EnvWhoAsync(ct),
             "profiles/create" => () => handler.ProfilesCreateAsync("DeviceCode", name: "new", cancellationToken: ct),
             "profiles/delete" => () => handler.ProfilesDeleteAsync(name: "one", cancellationToken: ct),

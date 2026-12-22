@@ -64,7 +64,7 @@ afterEach(() => {
 function baseDaemon<T extends Record<string, unknown>>(extra: T) {
     return {
         onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
-        authList: vi.fn().mockResolvedValue({ profiles: [] }),
+        authList: vi.fn().mockResolvedValue({ profiles: [{ index: 1, name: 'main', isActive: true, environment: null }] }),
         envList: vi.fn().mockResolvedValue({ environments: [] }),
         envConfigGet: vi.fn().mockResolvedValue({}),
         ...extra,
