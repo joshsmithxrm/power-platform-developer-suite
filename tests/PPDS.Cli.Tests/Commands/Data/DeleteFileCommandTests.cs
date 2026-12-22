@@ -4,7 +4,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
+using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Metadata;
@@ -32,6 +34,7 @@ public sealed class DeleteFileCommandTests : IDisposable
     private readonly List<List<Guid>> _deleteCalls = [];
     private readonly Mock<IDataQueryService> _query = new(MockBehavior.Strict);
     private int _providers;
+    private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
 
     public DeleteFileCommandTests()
     {
@@ -69,6 +72,7 @@ public sealed class DeleteFileCommandTests : IDisposable
         return Task.FromResult(new ServiceCollection()
             .AddSingleton(_query.Object)
             .AddSingleton(_bulk.Object)
+            .AddSingleton(_shakedown)
             .AddSingleton<IRecordIdFileService>(new RecordIdFileService(metadata.Object, NullLogger<RecordIdFileService>.Instance))
             .BuildServiceProvider());
     }
@@ -109,6 +113,21 @@ public sealed class DeleteFileCommandTests : IDisposable
             Console.SetOut(previousOut);
             Console.SetError(previousError);
         }
+    }
+
+    [Fact]
+    public async Task DuringAShakedown_ADeleteIsRefused_AndADryRunStillWorks()
+    {
+        _shakedown = new ActiveFakeShakedownGuard();
+        var content = $"accountid\n{Child1}\n";
+
+        var (refused, output) = await Run(content, ".csv");
+        var (dryRun, _) = await Run(content, ".csv", "--dry-run");
+
+        Assert.Equal(ExitCodes.Failure, refused);
+        Assert.Contains("shakedown", output.RootElement.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(ExitCodes.Success, dryRun);
+        Assert.Empty(_deleteCalls);
     }
 
     [Fact]

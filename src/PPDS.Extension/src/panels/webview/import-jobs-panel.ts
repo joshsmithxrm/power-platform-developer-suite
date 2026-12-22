@@ -5,7 +5,7 @@
 import { escapeHtml, formatDateTime } from './shared/dom-utils.js';
 import type { ImportJobsPanelWebviewToHost, ImportJobsPanelHostToWebview, ImportJobViewDto } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable, formatStatusCount } from './shared/data-table.js';
 
@@ -170,10 +170,7 @@ document.getElementById('reconnect-refresh')!.addEventListener('click', (e) => {
 });
 
 // ── Message handling ──
-window.addEventListener('message', (event: MessageEvent<ImportJobsPanelHostToWebview>) => {
-    const msg = event.data;
-    // VS Code sends internal messages that lack 'command' — ignore them
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<ImportJobsPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'updateEnvironment':
             updateEnvironmentDisplay(msg.profileName, msg.name);

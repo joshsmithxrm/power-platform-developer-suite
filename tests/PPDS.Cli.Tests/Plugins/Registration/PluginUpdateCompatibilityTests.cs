@@ -12,7 +12,7 @@ public partial class PluginReconciliationWriteTests
         var config = Step();
         config.Description = "";
         config.FilteringAttributes = "";
-        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null);
+        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id));
         var write = Assert.Single(_writes);
         Assert.False(write.Contains("description"));
         Assert.False(write.Contains("filteringattributes"));
