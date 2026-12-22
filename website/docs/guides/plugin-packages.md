@@ -6,8 +6,8 @@ description: Select supported package frameworks and diagnose local reference-ca
 # Prepare plugin packages and recover extraction
 
 Power Platform Developer Suite (PPDS) extracts registration metadata locally
-before deploying plugins. This guide describes published **CLI 1.4.2**,
-including `net48` package acceptance and protected-cache fixes.
+before deploying plugins. This guide describes **CLI 1.4.2** and
+**CLI 1.4.3**, the current release, including `net48` package acceptance and protected-cache fixes.
 
 ## Choose a framework and deployment path
 

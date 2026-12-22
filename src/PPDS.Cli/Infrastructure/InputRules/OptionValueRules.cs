@@ -101,7 +101,7 @@ internal static class OptionValueRules
             Console.Error.WriteLine($"Error: {message}");
         }
 
-        foreach (var error in parseResult.Errors.Where(e => !refusals.Contains(e.Message) &&
+        foreach (var error in parseResult.Errors.Where(e => !unknown.IsOldCommand && !refusals.Contains(e.Message) &&
             !refusals.Contains(Sentence(e.Message) + NotRun) &&
             !unknown.Withheld.Any(text => e.Message.Contains($"'{text}'", StringComparison.Ordinal))))
         {

@@ -36,6 +36,27 @@ public interface IEnvironmentConfirmationService
         string operation,
         string? confirmedEnvironment = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>The target and its write protection as saved now. Reads only; it neither asks nor acknowledges.</summary>
+    Task<EnvironmentWriteProtection> GetProtectionAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>The write protection of one environment.</summary>
+/// <param name="EnvironmentUrl">The normalized address.</param>
+/// <param name="Type">The saved type; Unknown when none is saved.</param>
+/// <param name="Protection">The protection that follows from it.</param>
+/// <param name="MissingTypeNote">Says that only the missing type makes it protected; empty otherwise.</param>
+public sealed record EnvironmentWriteProtection(
+    string EnvironmentUrl, EnvironmentType Type, ProtectionLevel Protection, string MissingTypeNote)
+{
+    /// <summary>
+    /// Whether a write needs the environment confirmed. Anything but Development does, so a level that is not a defined
+    /// member can never pass unconfirmed (#1829).
+    /// </summary>
+    public bool NeedsConfirmation => Protection is not ProtectionLevel.Development;
+
+    /// <summary>For example "(type: Production, protection: Production)".</summary>
+    public string Describe() => $"(type: {Type}, protection: {Protection})";
 }
 
 /// <summary>Stable codes for target acknowledgement failures.</summary>

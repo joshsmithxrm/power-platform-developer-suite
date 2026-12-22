@@ -6,7 +6,7 @@ sidebar_position: 1
 
 # Data-correctness notice: SQL in PPDS 1.x
 
-**Affected:** PPDS CLI 1.4.2 and earlier, the VS Code extension 1.6.2 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. These are the current releases. There is no fixed 1.x version.
+**Affected:** PPDS CLI 1.4.3 and earlier, the VS Code extension 1.6.3 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. These are the current releases. There is no fixed 1.x version.
 
 ## What is wrong
 

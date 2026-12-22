@@ -49,6 +49,20 @@ public sealed class CommandLineChecksTests
         return (Nullable.GetUnderlyingType(type) ?? type).IsEnum;
     }
 
+    /// <summary>A profile saved with a blank name cannot be chosen by its name (#2062).</summary>
+    [Theory]
+    [InlineData("auth create --name", "")]
+    [InlineData("auth create --name", "  ")]
+    [InlineData("auth update --index 1 --name", "")]
+    [InlineData("auth name --index 1 --name", "")]
+    public void ABlankProfileName_IsRefused(string line, string name)
+    {
+        var parsed = Program.Parse(Root.Value, [.. line.Split(' '), name]);
+
+        Assert.Equal("Profile name cannot be blank", Assert.Single(parsed.Errors).Message);
+        Assert.Empty(Program.Parse(Root.Value, [.. line.Split(' '), "Dev"]).Errors);
+    }
+
     [Fact]
     public void UnknownOption_IsRefusedByEveryCommandWithAPositionalArgument()
     {
@@ -108,6 +122,13 @@ public sealed class CommandLineChecksTests
     [InlineData("solutions export MySolution --clientsecrt hunter2")]
     [InlineData("auth create --clientsecrt=hunter2")]
     [InlineData("auth create --clientsecrt hunter2")]
+    [InlineData("auth create --clientsecrt -hunter2")]
+    [InlineData("auth create --clientsecrt --hunter2")]
+    [InlineData("solutions export --clientsecrt -hunter2")]
+    [InlineData("auth create --serviceprincpal --clientsecrt -hunter2")]
+    [InlineData("auth create --a --b --clientsecrt --hunter2")]
+    [InlineData("auth create --clientsecrt= -hunter2")]
+    [InlineData("auth create --serviceprincpal --clientsecrt= -hunter2")]
     [InlineData("auth creat --clientsecret hunter2")]
     [InlineData("auth creat --clientsecret=hunter2")]
     [InlineData("data schema --entities account --clientsecrt hunter2")]
@@ -118,6 +139,18 @@ public sealed class CommandLineChecksTests
         Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.NotEmpty(error);
         Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("auth create --bogus=1 --wrong")]
+    [InlineData("auth create --bogus value --wrong")]
+    [InlineData("auth create --bogus value --wrong=1")]
+    public void EveryMisspelledOption_IsNamed(string line)
+    {
+        var (_, error) = Refuse(line.Split(' '));
+
+        Assert.Contains("'--bogus'", error, StringComparison.Ordinal);
+        Assert.Contains("'--wrong'", error, StringComparison.Ordinal);
     }
 
     [Fact]

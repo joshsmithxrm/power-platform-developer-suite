@@ -1,3 +1,5 @@
+using PPDS.Dataverse.BulkOperations;
+
 namespace PPDS.Cli.CsvLoader;
 
 /// <summary>
@@ -99,6 +101,9 @@ public sealed record LoadError
     /// Human-readable error message.
     /// </summary>
     public string Message { get; init; } = string.Empty;
+
+    /// <summary>The batch that Dataverse refused as a whole with this one error; null when the error is about this row alone.</summary>
+    public RefusedBatch? RefusedBatch { get; init; }
 
     /// <summary>
     /// The problematic value from the CSV, if applicable.

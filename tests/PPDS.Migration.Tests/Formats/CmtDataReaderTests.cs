@@ -50,6 +50,30 @@ public class CmtDataReaderTests
         await act.Should().ThrowAsync<FileNotFoundException>();
     }
 
+    // A caller can tell a file that is no data archive from a fault in the program (#2118).
+    [Theory]
+    [InlineData(null, "<entities/>", "Data archive does not contain a schema file*")]
+    [InlineData("<entities/>", null, "Data archive does not contain data.xml")]
+    [InlineData("<entities/>", "<other/>", "Data XML has no <entities> element")]
+    public async Task ReadAsync_AFileThatIsNoDataArchive_IsInvalidData(string? schema, string? data, string message)
+    {
+        using var archive = new MemoryStream();
+        using (var zip = new ZipArchive(archive, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, content) in new[] { ("data_schema.xml", schema), ("data.xml", data) })
+            {
+                if (content == null) continue;
+                using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+                writer.Write(content);
+            }
+        }
+        archive.Position = 0;
+
+        var act = async () => await new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive);
+
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage(message);
+    }
+
     [Fact]
     public async Task ReadAsync_RoundTripPreservesExplicitEmptyTableAlongsidePopulatedAndAbsentTables()
     {

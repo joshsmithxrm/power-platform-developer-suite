@@ -38,10 +38,7 @@ public sealed class SolutionsComponentsTool : McpToolBase
     {
         try
         {
-            if (!Guid.TryParse(solutionId, out var id))
-            {
-                throw new ArgumentException($"Invalid solution ID: '{solutionId}'. Must be a valid GUID.");
-            }
+            var id = ReadRecordId(solutionId, nameof(solutionId));
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(solutionId), solutionId)).ConfigureAwait(false);
             var service = serviceProvider.GetRequiredService<ISolutionService>();
