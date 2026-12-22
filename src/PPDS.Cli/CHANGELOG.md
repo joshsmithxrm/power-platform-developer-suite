@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `query history clear` and `plugin-traces delete --ids` ask before they delete, as with text output. With `--output-format json` they deleted without asking. When standard input is redirected nobody can answer, so they stop with exit code 11 and `Operation.ConfirmationRequired`; add `--force`. An answer piped into them is no longer read. `plugin-traces delete --older-than` uses the same code; it was 3.
   - `plugins extract` and `plugins download` write their file. With JSON output they wrote none. `plugins extract` then reports the path and the counts; the new `--stdout` prints the configuration instead of writing it. **A script that reads the configuration from `plugins extract --output-format json` must add `--stdout`:** without it the command still exits 0, but prints only that summary. `plugins download` adds `path` to its result, and refuses to replace a file without `--force`.
   - `webresources get --output <file>` writes the file. With JSON output it ignored the option and exited 0. The result then has `path` instead of `content`.
+- **Breaking: `query fetch` writes only the table to stdout,** as `query sql` does (#2137). The entity, the counts, the time, "No records found." and the paging cookie go to stderr. A script that reads the cookie from the text output should use `-f json`.
 - `query/export` stops SQL at 100,000 rows, as it does FetchXML, and says in `moreRecords` whether rows were left out.
 
 ### Fixed
