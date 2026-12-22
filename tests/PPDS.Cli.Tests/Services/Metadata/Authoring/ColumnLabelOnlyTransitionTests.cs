@@ -394,11 +394,12 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         Assert.DoesNotContain(h.Requests, r => r is PublishXmlRequest);
     }
 
+    // The fourteenth, the file column, is updated through the Web API: ColumnRequiredLevelWebApiTests.
     public static IEnumerable<object[]> GenericTypes() => new[] { "string", "memo", "integer", "bigint", "decimal", "double", "money",
-        "boolean", "datetime", "multiselect", "picklist", "image", "file", "lookup" }.Select(type => new object[] { type });
+        "boolean", "datetime", "multiselect", "picklist", "image", "lookup" }.Select(type => new object[] { type });
 
     [Theory, MemberData(nameof(GenericTypes)), Trait("AC", "AC-128")]
-    public async Task ExistingFourteenTypes_KeepFreshPayloadAndMergeContract(string type)
+    public async Task ExistingTypes_KeepFreshPayloadAndMergeContract(string type)
     {
         using var h = new ColumnLabelHarness(type, output);
         var original = h.SourceXml();
@@ -409,7 +410,6 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         Assert.True(update.MergeLabels);
         var expected = ColumnLabelHarness.Fresh(type);
         expected.LogicalName = ColumnLabelHarness.Column; expected.SchemaName = ColumnLabelHarness.Schema;
-        expected.RequiredLevel = null; // #1919: the file type's constructor sets None; a level not asked for is not sent.
         RequestedLabels(expected, request);
         Assert.True(XNode.DeepEquals(ColumnLabelHarness.Serialize(expected), ColumnLabelHarness.Serialize(update.Attribute)));
         Assert.Equal(original, h.SourceXml());
