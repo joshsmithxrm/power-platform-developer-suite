@@ -27,30 +27,56 @@ public class ConsoleProgressReporterTests : IDisposable
 
     private string GetOutput() => _capturedStdErr.ToString();
 
-    [Fact]
-    public void Ids_AreShortenedInEveryListOfAnImport_AndNotInOtherErrors()
+    [Theory]
+    [InlineData("samples while writing")]
+    [InlineData("final list, no known cause")]
+    [InlineData("final list, mixed causes")]
+    [InlineData("stopped import")]
+    public void Ids_AreShortenedWhereverAnImportErrorIsPrinted(string place)
     {
         var id = Guid.NewGuid();
         var other = Guid.NewGuid();
         var reporter = new ConsoleProgressReporter { OperationName = "Import" };
-        var error = new MigrationError
+        MigrationError Rejected(string text) => new()
         {
-            Phase = MigrationPhase.Importing, EntityLogicalName = "account", RecordId = id,
-            Message = $"account With Id = {id:D} and {other:N} Does Not Exist"
+            Phase = MigrationPhase.Importing, EntityLogicalName = "account", RecordId = id, Message = text
         };
+        var error = Rejected($"Row {id:D} by {other:N} is refused");
 
-        reporter.Report(new ProgressEventArgs
+        switch (place)
         {
-            Phase = MigrationPhase.Importing, Entity = "account", Current = 1, Total = 1, FailureCount = 1, ErrorSamples = [error]
-        });
-        reporter.Complete(new MigrationResult { Success = false, FailureCount = 1, Errors = [error] });
-        reporter.Error(new ImportFailureException(error), "Import failed");
+            case "samples while writing":
+                reporter.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Importing, Entity = "account", Current = 1, Total = 1, FailureCount = 1, ErrorSamples = [error]
+                });
+                break;
+            case "final list, no known cause":
+                reporter.Complete(new MigrationResult { Success = false, FailureCount = 1, Errors = [error] });
+                break;
+            case "final list, mixed causes":
+                reporter.Complete(new MigrationResult
+                {
+                    Success = false, FailureCount = 2, Errors = [error, Rejected($"contact With Id = {other:D} Does Not Exist")]
+                });
+                break;
+            default:
+                reporter.Error(new ImportFailureException(error), "Import failed");
+                break;
+        }
 
         var output = GetOutput();
-        output.Should().Contain(id.ToString("D")[..8] + "...").And.Contain(other.ToString("N")[..8] + "...");
-        output.Should().NotContain(id.ToString("D")).And.NotContain(other.ToString("N"));
+        output.Should().Contain($"Row {id.ToString("D")[..8]}... by {other.ToString("N")[..8]}... is refused");
+        output.Should().NotContain(id.ToString("D")).And.NotContain(other.ToString("N")).And.NotContain(other.ToString("D"));
+        if (place == "final list, mixed causes")
+            output.Should().Contain($"contact With Id = {other.ToString("D")[..8]}... Does Not Exist").And.NotContain("Error Pattern");
+    }
 
-        reporter.Error(new InvalidOperationException($"No profile {id:D}"), null);
+    [Fact]
+    public void Error_ThatIsNotAnImportFailure_KeepsTheFullId()
+    {
+        var id = Guid.NewGuid();
+        new ConsoleProgressReporter().Error(new InvalidOperationException($"No profile {id:D}"), null);
         GetOutput().Should().Contain($"No profile {id:D}", "the reader needs the full id to act on it");
     }
 
