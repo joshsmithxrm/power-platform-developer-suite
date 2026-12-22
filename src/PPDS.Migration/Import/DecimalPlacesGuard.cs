@@ -14,26 +14,28 @@ using PPDS.Migration.Models;
 namespace PPDS.Migration.Import
 {
     /// <summary>
-    /// Refuses an import whose amounts the target would round (#2330). Dataverse rounds an amount with more decimal places
-    /// than the target keeps and reports success, so the import would store another amount and not say so.
+    /// Refuses an import whose numbers the target would round (#2330). Dataverse rounds a decimal, floating point or currency
+    /// value with more decimal places than the target keeps and reports success, so the import would store another number
+    /// and not say so.
     /// </summary>
-    internal static class AmountPlacesGuard
+    internal static class DecimalPlacesGuard
     {
-        internal const string Reason = "AmountWouldBeRounded";
+        internal const string Reason = "NumberWouldBeRounded";
 
         private const string CurrencyTable = "transactioncurrency";
         private const int Shown = 10;
 
         /// <summary>
-        /// Checks every amount the import would write. The target is read only when an amount has decimals.
-        /// A record that a record filter would leave out later is checked too: a filter may depend on earlier writes.
+        /// Checks every number of the data that the import would write. The target is read only when a number has decimals.
+        /// A record that a record filter would leave out later is checked too, and a number that a caller's own transformer
+        /// sets is not: both may depend on earlier writes.
         /// </summary>
-        /// <exception cref="ImportRefusedException">The target would round an amount. Nothing was written.</exception>
+        /// <exception cref="ImportRefusedException">The target would round a number. Nothing was written.</exception>
         internal static async Task EnsureKeptAsync(
             ImportContext context, ISchemaValidator validator, IDataverseConnectionPool pool, CancellationToken cancellationToken)
         {
             var (data, options) = (context.Data, context.Options);
-            var amounts = new List<(string Table, string Column, Entity Record, decimal Value)>();
+            var numbers = new List<(string Table, string Column, Entity Record, object Value)>();
             foreach (var name in context.Plan.Tiers.SelectMany(tier => tier.Entities))
             {
                 if (!data.EntityData.TryGetValue(name, out var records) || ModeOf(data, options, name) is not { } mode)
@@ -47,32 +49,31 @@ namespace PPDS.Migration.Import
                     cancellationToken.ThrowIfCancellationRequested();
                     foreach (var (column, value) in record.Attributes)
                     {
-                        if (value is Money { Value: var amount } && amount != decimal.Truncate(amount) &&
-                            validator.ShouldIncludeField(column, mode, fields, out _))
+                        if (HasDecimals(value) && validator.ShouldIncludeField(column, mode, fields, out _))
                         {
-                            amounts.Add((name, column, record, amount));
+                            numbers.Add((name, column, record, value));
                         }
                     }
                 }
             }
 
-            if (amounts.Count == 0)
+            if (numbers.Count == 0)
             {
                 return;
             }
 
-            var columns = new Dictionary<(string, string), MoneyAttributeMetadata>();
-            foreach (var table in amounts.Select(a => a.Table).Distinct(StringComparer.OrdinalIgnoreCase))
+            var columns = new Dictionary<(string, string), AttributeMetadata>();
+            foreach (var table in numbers.Select(n => n.Table).Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                foreach (var column in await ReadMoneyColumnsAsync(pool, table, cancellationToken).ConfigureAwait(false))
+                foreach (var column in await ReadColumnsAsync(pool, table, cancellationToken).ConfigureAwait(false))
                 {
                     columns[Key(table, column.LogicalName)] = column;
                 }
             }
 
-            // A target column of another type refuses the amount itself.
-            amounts.RemoveAll(a => !columns.ContainsKey(Key(a.Table, a.Column)));
-            var places = amounts.Any(a => CurrencyPlaces.AreNeededFor(columns[Key(a.Table, a.Column)]))
+            // Dataverse itself refuses a number for a column of another type.
+            numbers.RemoveAll(n => !columns.TryGetValue(Key(n.Table, n.Column), out var column) || !IsFor(n.Value, column));
+            var places = numbers.Any(n => CurrencyPlaces.AreNeededFor(columns[Key(n.Table, n.Column)]))
                 ? WithImportedCurrencies(await CurrencyPlaces.ReadAsync(pool, cancellationToken).ConfigureAwait(false), data, options)
                 : null;
 
@@ -81,12 +82,18 @@ namespace PPDS.Migration.Import
             var problems = new List<string>();
             var uncertain = false;
             var advice = new SortedSet<string>(StringComparer.Ordinal);
-            foreach (var (table, name, record, amount) in amounts)
+            foreach (var (table, name, record, number) in numbers)
             {
                 var column = columns[Key(table, name)];
-                var (currency, unknown) = column.PrecisionSource == 2 ? CurrencyWrittenWith(record, table, context, validator, places!, importedCurrencies) : default;
-                var kept = CurrencyPlaces.KeptBy(column, places, currency) ?? 0;
-                if (decimal.Round(amount, kept) == amount)
+                var (currency, unknown) = column is MoneyAttributeMetadata { PrecisionSource: 2 }
+                    ? CurrencyWrittenWith(record, table, context, validator, places!, importedCurrencies) : default;
+                var kept = column switch
+                {
+                    DecimalAttributeMetadata d => d.Precision,
+                    DoubleAttributeMetadata d => d.Precision,
+                    _ => CurrencyPlaces.KeptBy((MoneyAttributeMetadata)column, places, currency)
+                } ?? 0;
+                if (Fits(number, kept))
                 {
                     continue;
                 }
@@ -104,10 +111,10 @@ namespace PPDS.Migration.Import
             if (problems.Count > 0)
             {
                 throw new ImportRefusedException(Reason,
-                    $"The target would {(uncertain ? "or might " : "")}round {problems.Count} amount(s) in this data and store another value. Nothing was imported." +
+                    $"The target would {(uncertain ? "or might " : "")}round {problems.Count} number(s) in this data and store another value. Nothing was imported." +
                     Environment.NewLine + string.Join(Environment.NewLine, problems.Take(Shown)) + Environment.NewLine +
                     (problems.Count > Shown ? $"  and {problems.Count - Shown} more." + Environment.NewLine : "") +
-                    string.Join(" ", advice.Prepend("Round these amounts in the source, or raise the precision in the target.")));
+                    string.Join(" ", advice.Prepend("Round these numbers in the source, or raise the precision in the target.")));
             }
         }
 
@@ -161,13 +168,46 @@ namespace PPDS.Migration.Import
 
         private static (string, string) Key(string table, string column) => (table.ToLowerInvariant(), column.ToLowerInvariant());
 
-        private static async Task<IEnumerable<MoneyAttributeMetadata>> ReadMoneyColumnsAsync(
+        private static bool HasDecimals(object? value) => value switch
+        {
+            Money money => money.Value != decimal.Truncate(money.Value),
+            decimal number => number != decimal.Truncate(number),
+            double number => number != Math.Truncate(number),
+            _ => false
+        };
+
+        private static bool IsFor(object value, AttributeMetadata column) => value switch
+        {
+            Money => column is MoneyAttributeMetadata,
+            decimal => column is DecimalAttributeMetadata,
+            _ => column is DoubleAttributeMetadata
+        };
+
+        private static bool Fits(object value, int places) => value switch
+        {
+            Money money => decimal.Round(money.Value, places) == money.Value,
+            decimal number => decimal.Round(number, places) == number,
+            _ => Fits((double)value, places)
+        };
+
+        /// <summary>
+        /// Most decimal numbers have no exact double. Dataverse returns the double nearest to the rounded number, so that one
+        /// fits, and so does one next to it, which is the same number after another program's arithmetic.
+        /// </summary>
+        internal static bool Fits(double value, int places)
+        {
+            var rounded = double.Parse(value.ToString("F" + places.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture),
+                CultureInfo.InvariantCulture);
+            return value == rounded || value == Math.BitIncrement(rounded) || value == Math.BitDecrement(rounded);
+        }
+
+        private static async Task<IEnumerable<AttributeMetadata>> ReadColumnsAsync(
             IDataverseConnectionPool pool, string table, CancellationToken cancellationToken)
         {
             await using var client = await pool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             var response = (RetrieveEntityResponse)await client.ExecuteAsync(
                 new RetrieveEntityRequest { LogicalName = table, EntityFilters = EntityFilters.Attributes }, cancellationToken).ConfigureAwait(false);
-            return response.EntityMetadata.Attributes?.OfType<MoneyAttributeMetadata>() ?? [];
+            return response.EntityMetadata.Attributes ?? [];
         }
 
         /// <summary>

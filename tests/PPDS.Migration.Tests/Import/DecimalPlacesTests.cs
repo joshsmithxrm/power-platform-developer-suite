@@ -16,11 +16,12 @@ using Xunit;
 namespace PPDS.Migration.Tests.Import;
 
 /// <summary>
-/// An import is refused before its first write when the target would round an amount (#2330). Dataverse was seen to store
-/// 31.25 as 31 for a currency with 0 places and to report success.
+/// An import is refused before its first write when the target would round a number (#2330). Dataverse was seen to store
+/// 31.25 as 31 for a currency with 0 places, 1.23456 as 1.235 in a decimal column and 12.123456789 as 12.12346 in a floating
+/// point column, and to report success.
 /// </summary>
 [Trait("Category", "Unit")]
-public class AmountPlacesTests
+public class DecimalPlacesTests
 {
     private static readonly Guid Dollar = new("11111111-1111-1111-1111-111111111111"); // 2 places
     private static readonly Guid Yen = new("22222222-2222-2222-2222-222222222222"); // 0 places
@@ -31,7 +32,7 @@ public class AmountPlacesTests
     private readonly Mock<IBulkOperationExecutor> _bulk = new();
     private readonly List<Entity> _written = [];
 
-    public AmountPlacesTests()
+    public DecimalPlacesTests()
     {
         _pool.Setup(p => p.Statistics).Returns(new PoolStatistics());
         _pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -81,13 +82,69 @@ public class AmountPlacesTests
         }
 
         var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() => ImportAsync(Data(("order", null, [Order(("own", "1.5", null)), record]))));
-        Assert.Equal("AmountWouldBeRounded", refusal.Reason);
+        Assert.Equal("NumberWouldBeRounded", refusal.Reason);
         Assert.Contains($"order.{column}, record {record.Id}", refusal.Message);
         Assert.Contains("Nothing was imported", refusal.Message);
         Assert.DoesNotContain(amount, refusal.Message);
         Assert.Equal(column == "cur" && currency == null, refusal.Message.Contains("include transactioncurrencyid in the export"));
         Assert.Equal(column == "cur" && currency == null, refusal.Message.Contains("would or might round"));
         Assert.Empty(_written);
+    }
+
+    public static TheoryData<string, object, bool> Numbers => new()
+    {
+        { "rate", 1.235m, true }, // 3 places
+        { "rate", 1.2350000000m, true }, // as Dataverse returns decimals
+        { "rate", 1.23456m, false },
+        { "rate", 1.2355m, false },
+        { "ratio", 12.12346, true }, // 5 places
+        { "ratio", -12.12346, true },
+        { "ratio", 12.123456789, false },
+        { "ratio", 12.123455, false },
+        { "ratio", 0.1 + 0.2, true }, // 0.30000000000000004, the double next to 0.3
+        { "ratio", 0.300000000001, false },
+        { "ratio", 98765432109.87654, true },
+        { "ratio", 1e-9, false },
+        { "ratio", 1e22, true },
+        { "fixedrate", 1.23456m, true } // not written
+    };
+
+    [Theory]
+    [MemberData(nameof(Numbers))]
+    public async Task DecimalAndFloatingPoint_FollowTheColumnsOwnPlaces(string column, object value, bool imported)
+    {
+        // Their places are in the column, so no currency is read.
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("No right to read this table."));
+        var record = new Entity("order", Guid.NewGuid()) { [column] = value };
+
+        if (imported)
+        {
+            await ImportAsync(Data(("order", null, [record])));
+            Assert.Single(_written);
+            return;
+        }
+
+        var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() => ImportAsync(Data(("order", null, [record]))));
+        Assert.Contains($"order.{column}, record {record.Id}: the target keeps {(column == "rate" ? 3 : 5)} decimal place(s).", refusal.Message);
+        Assert.Contains("would round 1 number(s)", refusal.Message);
+        Assert.Empty(_written);
+    }
+
+    /// <summary>Dataverse returned the double nearest to the rounded number for each of 240 random coordinates.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    [InlineData(5)]
+    public void EveryFloatingPointValueThatDataverseReturns_Fits(int places)
+    {
+        var random = new Random(2330);
+        for (var i = 0; i < 20_000; i++)
+        {
+            var sent = (random.NextDouble() * 2 - 1) * Math.Pow(10, random.Next(0, 12));
+            var returned = double.Parse(sent.ToString("F" + places, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture);
+            Assert.True(DecimalPlacesGuard.Fits(returned, places), returned.ToString("R"));
+        }
     }
 
     [Fact]
@@ -218,7 +275,7 @@ public class AmountPlacesTests
 
         var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() => ImportAsync(Data(("order", null, records))));
 
-        Assert.Contains("would round 12 amount(s)", refusal.Message);
+        Assert.Contains("would round 12 number(s)", refusal.Message);
         Assert.Equal(10, records.Count(r => refusal.Message.Contains(r.Id.ToString())));
         Assert.Contains("and 2 more", refusal.Message);
     }
@@ -264,6 +321,9 @@ public class AmountPlacesTests
             ?
             [
                 Money("own", 0, 3), Money("org", 1, 4), Money("cur", 2, 4), Money("readonly", 2, 4, writable: false),
+                Writable(new DecimalAttributeMetadata { LogicalName = "rate", Precision = 3 }),
+                Writable(new DecimalAttributeMetadata { LogicalName = "fixedrate", Precision = 3 }, false),
+                Writable(new DoubleAttributeMetadata { LogicalName = "ratio", Precision = 5 }),
                 Writable(new LookupAttributeMetadata { LogicalName = "transactioncurrencyid" })
             ]
             : [Writable(new IntegerAttributeMetadata { LogicalName = "currencyprecision" })];

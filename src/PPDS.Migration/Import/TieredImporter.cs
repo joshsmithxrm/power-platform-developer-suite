@@ -241,7 +241,7 @@ namespace PPDS.Migration.Import
                 cancellationToken);
 
             // Only the lookup schedule knows whether a record's currency is in the write that carries its amounts.
-            await AmountPlacesGuard.EnsureKeptAsync(context, _schemaValidator, _connectionPool, cancellationToken).ConfigureAwait(false);
+            await DecimalPlacesGuard.EnsureKeptAsync(context, _schemaValidator, _connectionPool, cancellationToken).ConfigureAwait(false);
 
             // Opening the report set can fail. Do it after validation and before changing the target.
             options.OutputManager?.BeginImport();
