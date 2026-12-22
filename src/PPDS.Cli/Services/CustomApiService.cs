@@ -203,6 +203,12 @@ public sealed class CustomApiService : ICustomApiService
         var update = new Entity(CustomAPI.EntityLogicalName) { Id = id };
         var hasChanges = false;
 
+        if (request.Name is not null)
+        {
+            update[CustomAPI.Fields.Name] = request.Name;
+            hasChanges = true;
+        }
+
         if (request.DisplayName is not null)
         {
             update[CustomAPI.Fields.DisplayName] = request.DisplayName;
@@ -346,6 +352,12 @@ public sealed class CustomApiService : ICustomApiService
 
         var update = new Entity(existing.LogicalName) { Id = parameterId };
         var hasChanges = false;
+
+        if (request.Name is not null)
+        {
+            update[CustomAPIRequestParameter.Fields.Name] = request.Name;
+            hasChanges = true;
+        }
 
         if (request.DisplayName is not null)
         {
@@ -766,7 +778,7 @@ public sealed class CustomApiService : ICustomApiService
         _ => ProcessingStepNone // None is the default
     };
 
-    private static string MapParameterTypeFromValue(int value) => value switch
+    internal static string MapParameterTypeFromValue(int value) => value switch
     {
         TypeBoolean => "Boolean",
         TypeDateTime => "DateTime",

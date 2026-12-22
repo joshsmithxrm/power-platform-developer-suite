@@ -557,6 +557,10 @@ public static class ImportCommand
                     cancellationToken);
             }
         }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
+        }
         catch (SchemaAttributeException ex)
         {
             // The archive's schema holds a setting PPDS cannot read; nothing was imported (#2081)

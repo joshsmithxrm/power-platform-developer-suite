@@ -417,13 +417,15 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         Assert.True(exit == ExitCodes.Success, output.ToString());
         registration.Verify(s => s.GetPluginTypeByNameAsync(TypeName, AssemblyV1, It.IsAny<CancellationToken>()), Times.Once);
         registration.Verify(s => s.GetPluginTypeByNameAsync(TypeName, It.IsAny<CancellationToken>()), Times.Never);
-        registration.Verify(s => s.GetPluginTypeByNameAsync("Contoso.Root.Plugin", It.IsAny<CancellationToken>()), Times.Once);
+        // Once before the first write and once to bind the Custom API.
+        registration.Verify(s => s.GetPluginTypeByNameAsync("Contoso.Root.Plugin", It.IsAny<CancellationToken>()), Times.Exactly(2));
         customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.UniqueName == "contoso_Nested" && r.PluginTypeId == First),
             It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
         registration.Verify(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<string?>(), It.IsAny<CancellationToken>()),
             ownerHasType ? Times.Never() : Times.Once());
         customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.UniqueName == "contoso_Root" && r.PluginTypeId == Second),
             It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        customApis.Verify(s => s.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
         customApis.VerifyNoOtherCalls();
     }
 
