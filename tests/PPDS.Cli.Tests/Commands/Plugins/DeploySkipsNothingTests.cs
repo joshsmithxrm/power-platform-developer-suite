@@ -170,6 +170,22 @@ public sealed class DeploySkipsNothingTests : IDisposable
         VerifyNoWrites();
     }
 
+    // The type of the root entry is not registered, which is not what is wrong with the file.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACustomApiTwiceInTheFile_IsRefusedWithBothPlaces_BeforeItsTypeIsLookedUp(bool dryRun)
+    {
+        var assembly = AssemblyWithApi("Contoso");
+
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [assembly], CustomApis = [Api("Contoso.Plugins.NotRegistered")] }, dryRun);
+
+        Assert.NotEqual(ExitCodes.Success, exit);
+        Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ErrorCode(output));
+        Assert.Contains($"is in the file 2 times: at the root and under {Name}. Nothing was deployed.", output);
+        VerifyNoWrites();
+    }
+
     // Deploy registers a single assembly's types only from "types", so the first write must not happen.
     [Theory]
     [InlineData(false)]

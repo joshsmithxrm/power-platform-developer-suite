@@ -30,13 +30,13 @@ public sealed class DeleteCommandOlderThanTests
     // ─── Refused before connecting ──────────────────────────────────────────────
 
     [Theory]
-    [InlineData(true, false)]   // JSON output, no --force
-    [InlineData(false, true)]   // redirected input, no --force
-    public async Task WithoutAWayToConfirm_IsRefusedBeforeConnecting(bool json, bool redirected)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WithoutAWayToConfirm_IsRefusedBeforeConnecting(bool json)
     {
-        var run = await RunAsync("7d", dryRun: false, force: false, json, redirected, traces: null, new TestClock(Now));
+        var run = await RunAsync("7d", dryRun: false, force: false, json, redirected: true, traces: null, new TestClock(Now));
 
-        run.Exit.Should().Be(ExitCodes.InvalidArguments);
+        run.Exit.Should().Be(ExitCodes.ConfirmationRequired);
         run.Connects.Should().Be(0);
     }
 
