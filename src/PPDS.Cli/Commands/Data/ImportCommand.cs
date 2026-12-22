@@ -5,7 +5,6 @@ using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
-using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Security;
@@ -45,7 +44,7 @@ public static class ImportCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption(severalTables: true);
 
         var modeOption = new Option<ImportMode>("--mode", "-m")
         {
@@ -140,6 +139,7 @@ public static class ImportCommand
             dataOption,
             DataCommandGroup.ProfileOption,
             DataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option,
             bypassPluginsOption,
             bypassFlowsOption,
             continueOnErrorOption,
@@ -173,6 +173,7 @@ public static class ImportCommand
             var data = parseResult.GetValue(dataOption)!;
             var profile = parseResult.GetValue(DataCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(DataCommandGroup.EnvironmentOption);
+            var confirmedEnvironment = parseResult.GetValue(EnvironmentConfirmation.Option);
             var bypassPluginsValue = parseResult.GetValue(bypassPluginsOption);
             var bypassFlows = parseResult.GetValue(bypassFlowsOption);
             var continueOnError = parseResult.GetValue(continueOnErrorOption);
@@ -197,7 +198,7 @@ public static class ImportCommand
             var bypassPlugins = DataCommandGroup.ParseBypassPlugins(bypassPluginsValue);
 
             return await ExecuteAsync(
-                profile, environment, data, bypassPlugins, bypassFlows,
+                profile, environment, confirmedEnvironment, data, bypassPlugins, bypassFlows,
                 continueOnError, mode, userMappingFile, stripOwnerFields,
                 skipMissingColumns, resolveLookups, skipUnresolvedLookups,
                 impersonateOwners, outputFormat, verbose, debug, errorReport, providerFactory, cancellationToken);
@@ -428,6 +429,7 @@ public static class ImportCommand
     private static async Task<int> ExecuteAsync(
         string? profileName,
         string? environment,
+        string? confirmedEnvironment,
         FileInfo data,
         CustomLogicBypass bypassPlugins,
         bool bypassFlows,
@@ -476,7 +478,7 @@ public static class ImportCommand
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken);
 
-            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.import");
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data.import", confirmedEnvironment, cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {

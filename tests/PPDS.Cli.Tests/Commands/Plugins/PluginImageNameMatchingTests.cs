@@ -119,13 +119,16 @@ public sealed class PluginImageNameMatchingTests
     [InlineData("2.0", "Before")]
     [InlineData("2.0", "BEFORE")]
     [InlineData("1.0", "before")]
-    public async Task ConfiguredNamesCollidingIgnoringCase_AreRejectedBeforeAnyWrite_ByDeployAndDiff(string version, string second)
+    [InlineData("2.0", "Beforé")]
+    [InlineData("1.0", "Beforé")]
+    [InlineData("2.0", "Before ")]
+    public async Task ConfiguredNamesDataverseTreatsAsOne_AreRejectedBeforeAnyWrite_ByDeployAndDiff(string version, string second)
     {
         using var store = new Store(version);
         store.AddConfiguredImage(second);
 
         Assert.Equal(3, await store.DeployAsync());
-        Assert.Contains("equal ignoring case", store.LastDeployOutput);
+        Assert.Contains("equal ignoring case, accents and trailing spaces", store.LastDeployOutput);
         Assert.Contains(Store.StepName, store.LastDeployOutput);
         Assert.Equal(0, store.Writes); // no assembly upload, type upsert, step or image write
         Assert.Equal(0, store.Connections); // rejected before connecting
@@ -148,7 +151,7 @@ public sealed class PluginImageNameMatchingTests
         {
             Assert.Equal(3, await store.DeployAsync(clean: true));
             Assert.Equal(3, await store.CleanAsync());
-            Assert.Contains("equal ignoring case", store.LastCleanOutput);
+            Assert.Contains("equal ignoring case, accents and trailing spaces", store.LastCleanOutput);
             Assert.Equal(0, store.Writes);
             Assert.Equal(0, store.Deletes);
             Assert.Equal(0, store.Connections);
@@ -275,15 +278,20 @@ public sealed class PluginImageNameMatchingTests
     }
 
     [Fact]
-    public void SharedRule_IsOrdinalIgnoreCase_AndPairsCaseOnlyDifferences()
+    public void SharedRule_ComparesLikeDataverse()
     {
-        // Pinned to the ordinal comparer: a culture-sensitive one would differ for some inputs.
-        Assert.Same(StringComparer.OrdinalIgnoreCase, PluginImageNames.Comparer);
+        // What a Dataverse filter on "pic" finds was observed in a live environment (#1666).
         Assert.True(PluginImageNames.Same("PreImage", "preimage"));
         Assert.False(PluginImageNames.Same("PreImage", "PostImage"));
-        // Known unpaired cases (see PluginImageNames remarks): other collation-equal differences are not paired.
-        Assert.False(PluginImageNames.Same("Pré", "Pre"));
-        Assert.False(PluginImageNames.Same("Pre ", "Pre"));
+        foreach (var same in new[] { "PIC", "p\u00edc", "pi\u0301c", "pic ", "P\u00cdC  " })
+        {
+            Assert.True(PluginImageNames.Same("pic", same), same);
+            Assert.Equal(PluginImageNames.Comparer.GetHashCode("pic"), PluginImageNames.Comparer.GetHashCode(same));
+        }
+        Assert.False(PluginImageNames.Same("pic", " pic"));
+        Assert.False(PluginImageNames.Same("pic1", "pic2"));
+        Assert.False(PluginImageNames.Same("pic_a", "pica"));
+        Assert.False(PluginImageNames.Same("pic-a", "pica"));
     }
 
     private static void AssertImageCounts(string output, int created, int updated)

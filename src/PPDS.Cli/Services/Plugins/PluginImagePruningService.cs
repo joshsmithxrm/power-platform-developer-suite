@@ -356,7 +356,7 @@ internal static class PluginImagePruningService
         if (collisions.Count == 0) return;
         Require(false,
             "Image cleanup cannot select duplicate image names within a step. In the environment, these stored images " +
-            "on one step have names equal ignoring case: " +
+            $"on one step have names equal {PluginImageNames.Ignoring}: " +
             string.Join("; ", collisions.Select(g =>
             {
                 var rows = string.Join(", ", g.Select(i => $"'{i.Name}' ({i.Id:D})"));

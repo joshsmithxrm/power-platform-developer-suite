@@ -266,7 +266,7 @@ public sealed class BaseLanguageLabelWriteTests
         var world = new World(French) { Publish = true, CancelPublish = true };
         var error = await Assert.ThrowsAsync<PpdsException>(() => world.RunAsync(path));
         Assert.Equal(MetadataErrorCodes.PublishNotCompleted, error.ErrorCode);
-        Assert.Contains("The change is saved, but publication (--publish) was cancelled, so whether it is published is unknown.", error.Message);
+        Assert.Contains("The change is saved, but publication (--publish) was cancelled, so whether it is published is unknown: Dataverse may still finish it.", error.Message);
         Assert.Contains($"Run 'ppds metadata publish {(path == "create-table" ? "new_created" : World.Table)}' to publish it.", error.Message);
         if (path is "create-table" or "update-table" or "create-column" or "update-column" or "update-finite-column")
             Assert.Contains("Its labels were confirmed.", error.Message);

@@ -70,7 +70,8 @@ Import facts worth knowing (all real flags, see reference):
 file-driven — distinct from the schema-driven export/import loop above. Each
 previews with `--dry-run`. Run `update` / `delete` with `--reviewed` (next
 section), and `truncate` with `--force`, only after the user has seen the preview
-and approved it.
+and approved it. In a protected environment, `import`, `copy` (for its target),
+`load` and `truncate` also need `--confirm-env <url>`; `--dry-run` says so.
 
 ```bash
 # CSV → table; upsert on an alternate key so re-runs don't duplicate rows
@@ -117,7 +118,7 @@ ppds data update --entity contact --file fix.csv --dry-run -f json
    over: the review code covers the listed records, and cannot see that a
    related record, such as the parent account, changed.
 5. Run the command of step 2 with `--reviewed <reviewCode>` in place of
-   `--dry-run`. If it exits with `Operation.SelectionChanged`, nothing was
+   `--dry-run`. The code also confirms a protected environment. If it exits with `Operation.SelectionChanged`, nothing was
    written and `changedRecords` names the records known to differ: go back to
    step 1. Never switch to `--force`, which compares nothing.
 6. Check the result with a query that also counts records that should not change.

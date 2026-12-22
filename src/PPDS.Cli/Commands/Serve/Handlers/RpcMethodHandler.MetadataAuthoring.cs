@@ -75,6 +75,7 @@ public partial class RpcMethodHandler
         int? primaryAttributeMaxLength = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -88,7 +89,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(ownershipType))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'ownershipType' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -141,6 +142,7 @@ public partial class RpcMethodHandler
         bool dryRun = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -148,7 +150,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(entityLogicalName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'entityLogicalName' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -196,6 +198,7 @@ public partial class RpcMethodHandler
         bool dryRun = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -203,7 +206,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(entityLogicalName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'entityLogicalName' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -254,6 +257,7 @@ public partial class RpcMethodHandler
         string? falseLabel = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -270,7 +274,7 @@ public partial class RpcMethodHandler
         if (!EnumMemberName.TryParse<Authoring.SchemaColumnType>(columnType, out var parsedColumnType))
             throw new RpcException(ErrorCodes.Validation.InvalidValue, $"Invalid column type '{columnType}'");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -333,6 +337,7 @@ public partial class RpcMethodHandler
         bool dryRun = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -342,7 +347,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(columnLogicalName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'columnLogicalName' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -393,6 +398,7 @@ public partial class RpcMethodHandler
         bool dryRun = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -402,7 +408,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(columnLogicalName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'columnLogicalName' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -443,6 +449,7 @@ public partial class RpcMethodHandler
         bool dryRun = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -458,7 +465,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(lookupDisplayName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'lookupDisplayName' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -508,6 +515,7 @@ public partial class RpcMethodHandler
         string? intersectEntitySchemaName = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -519,7 +527,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(schemaName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'schemaName' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -560,6 +568,7 @@ public partial class RpcMethodHandler
         bool dryRun = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -567,7 +576,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(schemaName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'schemaName' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -606,6 +615,7 @@ public partial class RpcMethodHandler
         bool isMultiSelect = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -615,7 +625,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(displayName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'displayName' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -661,6 +671,7 @@ public partial class RpcMethodHandler
         bool dryRun = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -668,7 +679,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(name))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -712,6 +723,7 @@ public partial class RpcMethodHandler
         bool dryRun = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -725,7 +737,7 @@ public partial class RpcMethodHandler
         if (keyAttributes == null || keyAttributes.Length == 0)
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'keyAttributes' parameter is required and must not be empty");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -772,6 +784,7 @@ public partial class RpcMethodHandler
         bool dryRun = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(solutionUniqueName))
@@ -781,7 +794,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(keyLogicalName))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'keyLogicalName' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IMetadataAuthoringService>();
             try
@@ -810,8 +823,8 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// A label write that was committed but not confirmed (WRITE_NOT_CONFIRMED) or whose requested publication did not
-    /// complete (PUBLISH_NOT_COMPLETED). Its service-authored message says what was written and how to check, so it is
-    /// passed to the client with its own code instead of the redacted internal error (#1761).
+    /// complete (PUBLISH_NOT_COMPLETED). Its service-authored message says what was written and how to check, and
+    /// reaches the client with its own code (#1761), as every PpdsException does.
     /// </summary>
     private static bool IsCommittedLabelWriteOutcome(PpdsException ex)
         => ex.ErrorCode is Authoring.MetadataErrorCodes.WriteNotConfirmed or Authoring.MetadataErrorCodes.PublishNotCompleted;

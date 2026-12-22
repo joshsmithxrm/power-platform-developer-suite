@@ -50,6 +50,6 @@ The fault behind `errorsOnly` also affects lists. A list of failed traces shows 
 
 ## The fix
 
-PPDS 2.0 fixes all of this, and is not released yet. Its PPDS.Mcp refuses an empty filter and an argument it does not know, deletes only failed traces with `errorsOnly`, and compares whole names when it deletes. It is also read-only unless you start it with `--allow-writes`. In its MCP server, CLI and VS Code extension, a delete by age takes only traces older than asked ([#1920](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1920)), and the lists of failed and successful traces are right ([#2364](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2364)).
+PPDS 2.0 fixes all of this, and is not released yet. Its PPDS.Mcp only reads, so it has no tool that deletes, and it refuses an argument it does not know. In its CLI and VS Code extension, a delete by age takes only traces older than asked ([#1920](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1920)), and the lists of failed and successful traces are right ([#2364](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2364)).
 
 This notice will be updated when PPDS 2.0 is released.

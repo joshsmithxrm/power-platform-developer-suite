@@ -174,7 +174,7 @@ public sealed class MetadataOptionInputGrammarCommandTests
     private static async Task<(int Exit, string Stdout)> Invoke(IMetadataAuthoringService service, string[] args)
     {
         Task<ServiceProvider> Provider(CancellationToken _) =>
-            Task.FromResult(new ServiceCollection().AddSingleton(service).BuildServiceProvider());
+            Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service).BuildServiceProvider());
         using var stdout = new StringWriter(); using var stderr = new StringWriter();
         var oldOut = Console.Out; var oldError = Console.Error;
         try

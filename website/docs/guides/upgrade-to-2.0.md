@@ -1,11 +1,11 @@
 ---
 title: Upgrade to PPDS 2.0
-description: Commands and options that PPDS CLI 2.0 removed or renamed, and what to use instead.
+description: Commands, options and MCP tools that PPDS 2.0 removed or renamed, and what to use instead.
 ---
 
 # Upgrade to PPDS 2.0
 
-PPDS CLI 2.0 is unreleased. This page lists the commands and options that it removes or renames. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Cli/CHANGELOG.md) has every other change.
+PPDS 2.0 is unreleased. This page lists the commands and options that the CLI removes or renames, the tools that the MCP server removes, and what changes for new plug-in registration files. The changelogs of the [CLI](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Cli/CHANGELOG.md) and the [MCP server](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Mcp/CHANGELOG.md) have every other change.
 
 ## Removed and renamed commands and options
 
@@ -15,12 +15,28 @@ A command line that still has one of these is refused before it connects. The me
 | Command | Old | What to do |
 |---|---|---|
 | `ppds` | `interactive` | The terminal UI was removed, and `ppds` alone now prints the help. Use PPDS for VS Code, or `ppds query` in a terminal. |
+| `ppds api request` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds custom-apis unregister` | `--force` | Use `--cascade` to delete its request parameters and response properties as well. `-f` is now short for `--output-format`. |
+| `ppds data-sources unregister` | `--force` | Use `--cascade` to delete its data providers as well. |
 | `ppds data delete` | `--limit` | Use `--max-affected`, which works the same: if more records match, nothing is deleted. |
 | `ppds data load` | `--force` | Use `--skip-unmapped`, which works the same: columns that match no column of the table are left out. |
 | `ppds data update` | `--limit` | Use `--max-affected`, which works the same: if more records match, nothing is updated. |
 | `ppds forms` | `reorder-fields` | Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field. |
+| `ppds model-driven-app add-copilot` | `--force` | Use `--ignore-eligibility` to add the Copilot to an app that is reported as unsupported. |
+| `ppds model-driven-app add-copilot` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app add-table` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app remove-copilot` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app remove-table` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-charts` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-forms` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-sitemap-xml` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-views` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds plugins download assembly` | `--force` | Use `--overwrite` to replace the file. `-f` is now short for `--output-format`. |
+| `ppds plugins download package` | `--force` | Use `--overwrite` to replace the file. `-f` is now short for `--output-format`. |
+| `ppds plugins extract` | `--force` | Use `--overwrite` to replace the file instead of merging into it. `-f` is now short for `--output-format`. |
 | `ppds plugins register image` | `--solution`, `-s` | Leave it out: an image is in the solution of its step. |
 | `ppds plugins register type` | `--solution`, `-s` | Give `--solution` to `plugins register assembly`: a plug-in type is in the solution of its assembly. |
+| `ppds plugins unregister` | `--force` | Use `--cascade` to delete everything registered under it as well. `-f` is now short for `--output-format`. |
 | `ppds query` | `explain` | Dataverse runs the SQL itself, so there is no plan to show. Run it with `query sql`. |
 | `ppds query sql` | `--tds` | Leave it out: SQL always runs this way. |
 | `ppds query sql` | `--show-fetchxml`, `--explain` | There is no replacement: SQL is not translated to FetchXML any more. Without the option, the query runs. |
@@ -28,5 +44,72 @@ A command line that still has one of these is refused before it connects. The me
 | `ppds query sql` | `--confirm` | SQL only reads now. To change records, use `data update`, `data delete` or `data load`. The first two ask before they write: preview with `--dry-run`, then give `--reviewed` with the code it prints, or `--force` to skip the question. |
 | `ppds query sql` | `--no-limit` | It only applied to SQL that changes records, and SQL only reads now. `data update` and `data delete` have no limit unless you give `--max-affected`. |
 | `ppds query sql` | `--page`, `--paging-cookie` | Page in the SQL with `ORDER BY ... OFFSET ... ROWS FETCH NEXT ... ROWS ONLY`, or use `query fetch`, which has both options. |
+| `ppds service-endpoints unregister` | `--force` | Use `--cascade` to delete the steps that use it as well. `-f` is now short for `--output-format`. |
+| `ppds webresources pull` | `--force` | Use `--overwrite` to replace files that you have edited since the last pull. |
 | `ppds webresources push` | `--force` | It turned off two different checks. Use `--overwrite-conflicts` to push over changes made on the server since the last pull, and `--allow-other-environment` to push a folder pulled from another environment; give both only if you mean both. |
 <!-- old-spellings:end -->
+
+## Removed MCP tools
+
+The MCP server only reads now, with 15 tools. An agent that needs more, or that writes, runs the CLI. A call to a removed tool is refused before anything runs, and the message says what to use instead. `--read-only` is still accepted and changes nothing.
+
+<!-- removed-tools:start -->
+| Removed tool | What to do |
+|---|---|
+| `ppds_connection_references_analyze` | Use `ppds connection-references analyze`. |
+| `ppds_connection_references_get` | Use `ppds connection-references get`. |
+| `ppds_connection_references_list` | Use `ppds connection-references list`. |
+| `ppds_custom_apis_list` | Use `ppds custom-apis list`. |
+| `ppds_data_analyze` | Use the tool `ppds_query_sql` to count records and read a few, and `ppds_metadata_entity` for the table's columns. |
+| `ppds_data_providers_list` | Use `ppds data-providers list`, and `ppds data-sources list` for the data sources. |
+| `ppds_environment_variables_get` | Use `ppds environment-variables get`. |
+| `ppds_environment_variables_list` | Use `ppds environment-variables list`. |
+| `ppds_environment_variables_set` | Use `ppds environment-variables set`. |
+| `ppds_import_jobs_get` | Use `ppds import-jobs get`. |
+| `ppds_import_jobs_list` | Use `ppds import-jobs list`. |
+| `ppds_metadata_add_column` | Use `ppds metadata attribute create`. |
+| `ppds_metadata_add_option_value` | Use `ppds metadata optionset add-option` for a global choice, and `ppds metadata attribute add-option` for a column's own options. |
+| `ppds_metadata_create_choice` | Use `ppds metadata optionset create`. |
+| `ppds_metadata_create_key` | Use `ppds metadata key create`. |
+| `ppds_metadata_create_relationship` | Use `ppds metadata relationship create`. |
+| `ppds_metadata_create_table` | Use `ppds metadata entity create`. |
+| `ppds_metadata_update_choice` | Use `ppds metadata optionset update`. |
+| `ppds_metadata_update_column` | Use `ppds metadata attribute update`. |
+| `ppds_metadata_update_relationship` | Use `ppds metadata relationship update`. |
+| `ppds_metadata_update_table` | Use `ppds metadata entity update`. |
+| `ppds_plugin_traces_delete` | Use `ppds plugin-traces delete`. It deletes by id or by age and has no filter: find the ids with `ppds plugin-traces list`, which has filters. |
+| `ppds_service_endpoints_list` | Use `ppds service-endpoints list`. |
+| `ppds_web_resources_get` | Use `ppds webresources get`. |
+| `ppds_web_resources_list` | Use `ppds webresources list`. |
+| `ppds_web_resources_publish` | Use `ppds webresources publish`. |
+<!-- removed-tools:end -->
+
+## New plug-in registration files
+
+`ppds plugins extract` gives a new `registrations.json` registration version 2.0. It was 1.0. A file that exists keeps its version, also when you replace it with `--overwrite`.
+
+:::caution[If your pipeline creates the file on every run]
+Such a pipeline now gets a 2.0 file each time. Its next `ppds plugins deploy` **resets settings that the file leaves out**. Under 1.0 they stayed as they were in Dataverse.
+:::
+
+| | Version 1.0 | Version 2.0 |
+|---|---|---|
+| A setting that the file leaves out, such as a filter or a description | Stays as it is in Dataverse | Is reset to the PPDS default |
+| `plugins diff` | Compares few of the settings that the file leaves out | Compares all settings except secure configuration |
+| `--clean` | Deletes steps that are not in the file | Deletes only images that are not in the file |
+| A step that is not in the file | Does not change the exit code | The deploy exits 1 until you remove the step with `ppds plugins unregister step` |
+
+Secure configuration that the file leaves out stays as it is in both versions.
+
+Two settings need attention under 2.0:
+
+- **`canUseReadOnlyConnection`** cannot change after a step is created. If it is on in Dataverse and the file leaves it out, the deploy is refused and nothing is written. Put `"canUseReadOnlyConnection": true` on the step.
+- **`canBeBypassed`** is set to false when the file leaves it out, as Dataverse does for a new step. Prerelease versions of the CLI set it to true. If you already have a 2.0 file and want true, put `"canBeBypassed": true` on the step.
+
+**To keep the old behaviour,** add the option to the command that creates the file:
+
+```bash
+ppds plugins extract --input MyPlugins.dll --output registrations.json --registration-version 1.0
+```
+
+**To move to 2.0,** run `ppds plugins deploy --config registrations.json --dry-run` first. It lists what would change. Put each setting that you want to keep into the plug-in's attributes or into the file.

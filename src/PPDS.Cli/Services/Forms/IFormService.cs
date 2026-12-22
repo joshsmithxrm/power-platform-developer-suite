@@ -9,7 +9,7 @@ namespace PPDS.Cli.Services.Forms;
 
 /// <summary>
 /// Domain service for Dataverse systemform operations.
-/// Single code path for CLI, Extension, and MCP (Constitution A1, A2).
+/// Single code path for every surface (Constitution A1, A2).
 /// </summary>
 public interface IFormService
 {
@@ -18,10 +18,6 @@ public interface IFormService
     Task<ListResult<FormInfo>> ListAsync(string entityLogicalName, CancellationToken ct = default);
 
     Task<FormDetail?> GetAsync(string entityLogicalName, string formName, bool unpublished = false, CancellationToken ct = default);
-
-    Task<FormAuthoringResult> AddFieldDraftAsync(AddFieldDraftRequest request, IProgressReporter? reporter = null, CancellationToken ct = default);
-
-    Task<FormAuthoringResult> PublishFormEntityAsync(PublishFormEntityRequest request, IProgressReporter? reporter = null, CancellationToken ct = default);
 
     // ── Set XML ───────────────────────────────────────────────────────────
 

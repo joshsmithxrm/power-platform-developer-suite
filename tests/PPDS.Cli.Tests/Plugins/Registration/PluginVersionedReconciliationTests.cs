@@ -50,7 +50,7 @@ public sealed class PluginVersionedReconciliationTests
         var plan = PluginRegistrationNormalizer.NormalizeStep(step, step.OperationIntent);
         foreach (var key in new[] { "description", "filteringAttributes", "unsecureConfiguration", "runAsUser" }) Assert.Null(plan[key]);
         Assert.Equal(false, plan["asyncAutoDelete"]);
-        Assert.Equal(true, plan["canBeBypassed"]);
+        Assert.Equal(false, plan["canBeBypassed"]);
         Assert.Equal(false, plan["canUseReadOnlyConnection"]);
         var image = new PluginImageConfig { Name = "before", ImageType = "PreImage" };
         step.Images.Add(image);

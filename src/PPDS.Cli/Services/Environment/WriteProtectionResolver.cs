@@ -11,8 +11,8 @@ namespace PPDS.Cli.Services.Environment;
 /// <para>
 /// Every writer uses one rule: an explicit per-environment protection value wins; otherwise the saved
 /// type decides, and an environment with no saved type (no entry, an entry without a type, or type
-/// Unknown) is Production. The environment-confirmation gate, <c>api request</c> and the model-driven-app
-/// writers all read it through the helpers below.
+/// Unknown) is Production. Every CLI command and daemon request that writes reads it
+/// through <see cref="IEnvironmentConfirmationService"/>.
 /// </para>
 /// <para>
 /// Saving an entry without a type changes nothing (#1829); recording a weaker type is a lowering.
@@ -39,8 +39,8 @@ public static class WriteProtectionResolver
     }
 
     /// <summary>
-    /// Protection used by the environment-confirmation gate, <c>api request</c> and the model-driven-app
-    /// writers: <see cref="Resolve"/> of the saved type (Unknown when there is no entry or no type).
+    /// The protection that every write reads: <see cref="Resolve"/> of the saved type (Unknown when there is no entry
+    /// or no type) and the protection set for the environment.
     /// </summary>
     public static ProtectionLevel ResolveForConfirmation(EnvironmentConfig? config)
         => Resolve(config?.Type ?? EnvironmentType.Unknown, config?.Protection);
@@ -80,8 +80,7 @@ public static class WriteProtectionResolver
 /// <param name="From">The protection before the change.</param>
 /// <param name="To">The protection after the change.</param>
 /// <remarks>
-/// Every writer reads the same protection: the environment-confirmation gate (forms, views, flows),
-/// model-driven apps and <c>api request</c>.
+/// Every CLI command and daemon request that writes reads the same protection.
 /// </remarks>
 public sealed record ProtectionLowering(ProtectionLevel From, ProtectionLevel To)
 {

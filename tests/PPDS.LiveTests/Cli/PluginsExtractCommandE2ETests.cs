@@ -110,12 +110,12 @@ public class PluginsExtractCommandE2ETests : CliE2ETestBase
         result1.ExitCode.Should().Be(0, $"StdErr: {result1.StdErr}");
         File.Exists(outputPath).Should().BeTrue();
 
-        // Second extraction with --force should succeed without merging
+        // Second extraction with --overwrite should succeed without merging
         var result2 = await RunCliAsync(
             "plugins", "extract",
             "--input", TestPluginAssemblyPath,
             "--output", outputPath,
-            "--force");
+            "--overwrite");
 
         result2.ExitCode.Should().Be(0, $"StdErr: {result2.StdErr}");
         // Verify file was overwritten (not merged)

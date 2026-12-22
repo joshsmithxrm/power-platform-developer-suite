@@ -95,6 +95,56 @@ public sealed partial class OldSpellingsTests
         Assert.True(missing.Count == 0, "Add what replaces them to OldSpellings.All:\n" + string.Join('\n', missing));
     }
 
+    // An option that kept its short name but gave it to another option runs something else than before, without a refusal.
+    [Fact]
+    public void AShortOptionThatNowBelongsToAnotherOption_IsInTheTable()
+    {
+        var missing = new List<string>();
+        foreach (var file in Directory.GetFiles(Path.Combine(PathHelpers.RepoRoot(), "skills", "captured-help"), "ppds_*.txt").Order(StringComparer.Ordinal))
+        {
+            var path = Path.GetFileNameWithoutExtension(file).Split('_')[1..];
+            if (Resolve(path) is not { } command) continue;
+            // The old help lists a short name twice where two options had it. The first one got it.
+            var before = OptionLinesIn(File.ReadAllText(file))
+                .SelectMany(names => names.Where(name => name.Length == 2).Select(alias => (Alias: alias, Names: names))).DistinctBy(option => option.Alias);
+            foreach (var (alias, names) in before)
+            {
+                var now = command.Options.Concat(Root.Options).FirstOrDefault(option => option.Name == alias || option.Aliases.Contains(alias));
+                if (now is null || names.Any(name => name != alias && (now.Name == name || now.Aliases.Contains(name)))) continue;
+                var said = OldSpellings.All.Any(old => old.Command == string.Join(' ', path) && old.Names.Intersect(names).Any() &&
+                    old.Instead.Contains($"`{alias}` is now short for `{now.Name}`", StringComparison.Ordinal));
+                if (!said) missing.Add($"{string.Join(' ', path)} {alias}: was {string.Join(", ", names)}, now {now.Name}");
+            }
+        }
+
+        Assert.True(missing.Count == 0, "Say in OldSpellings.All what the short option means now:\n" + string.Join('\n', missing));
+    }
+
+    // A later rename must not leave the table pointing at a name that is gone.
+    [Fact]
+    public void WhatTheTablePointsTo_Exists()
+    {
+        var missing = new List<string>();
+        foreach (var old in OldSpellings.All)
+        {
+            var named = QuotedText().Matches(old.Instead).Select(match => match.Groups[1].Value.Split(' ')).ToList();
+            var targets = named.Select(words => Resolve(words[0] == "ppds" ? words[1..] : words[..^words.Count(word => word.StartsWith('-'))]))
+                .OfType<Command>().Prepend(Resolve(old.Command.Split(' ', StringSplitOptions.RemoveEmptyEntries))!).ToList();
+            foreach (var words in named.Where(words => char.IsAsciiLetterLower(words[0][0])))
+            {
+                if (Resolve((words[0] == "ppds" ? words[1..] : words).TakeWhile(word => !word.StartsWith('-')).ToArray()) is null) missing.Add($"{old.Command}: {string.Join(' ', words)}");
+            }
+
+            missing.AddRange(named.SelectMany(words => words).Where(word => word.StartsWith('-') && !targets.Any(target => Has(target, word)))
+                .Select(option => $"{old.Command}: {option}"));
+        }
+
+        Assert.True(missing.Count == 0, "These are named as the replacement and do not exist:\n" + string.Join('\n', missing));
+    }
+
+    [GeneratedRegex("`([^`]+)`")]
+    private static partial Regex QuotedText();
+
     [Fact]
     public void TheUpgradeGuide_HasTheSameTable()
     {
@@ -121,13 +171,14 @@ public sealed partial class OldSpellingsTests
         command.Options.Concat(Root.Options).Any(option => option.Name == name || option.Aliases.Contains(name)) ||
         command.Subcommands.Any(child => child.Name == name || child.Aliases.Contains(name));
 
-    private static IEnumerable<string> OptionsIn(string help)
+    private static IEnumerable<string> OptionsIn(string help) => OptionLinesIn(help).SelectMany(names => names);
+
+    private static IEnumerable<string[]> OptionLinesIn(string help)
     {
         var options = help.ReplaceLineEndings("\n").Split("\nOptions:\n", 2);
         if (options.Length < 2) yield break;
         foreach (Match line in OptionLine().Matches(options[1].Split("\n\n", 2)[0]))
-            foreach (var name in line.Groups["names"].Value.Split(", "))
-                yield return name;
+            yield return line.Groups["names"].Value.Split(", ");
     }
 
     [GeneratedRegex(@"^  (?<names>-[^\s,]+(, -[^\s,]+)*)", RegexOptions.Multiline)]

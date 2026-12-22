@@ -79,8 +79,8 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Environment.ConfirmationRequired` | The environment is protected; nothing was written — show the user the change and the URL in the message, and add `--confirm-env <url>` only after they agree. |
 | `Operation.SelectionChanged` | The records of a `data update` or `data delete` changed after the preview; nothing was written — preview again and show the user the new preview, never retry with `--force`. |
 | `Plugin.HasChildren` | Unregistering something with children — remove children first (message lists them). |
-| `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--force` does not help. |
-| `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--force` does not help. |
+| `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--cascade` does not help. |
+| `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--cascade` does not help. |
 | `Solution.ImportFailed` | The import failed — `ppds import-jobs get <id>` gives the reason. |
 | `Solution.ImportUnconfirmed` | It is not known whether the import ran — look with `ppds import-jobs list` before you import again. |
 | `WebResource.Conflict` | Server copy changed since pull — pull into a second folder, put the edits into the files there, and push that folder. |

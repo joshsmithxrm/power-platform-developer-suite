@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using PPDS.Auth.Profiles;
 using PPDS.LiveTests.Infrastructure;
 using FluentAssertions;
 using Xunit;
@@ -395,9 +396,18 @@ public abstract class CliE2ETestBase : IAsyncLifetime
     /// <summary>
     /// Async initialization called before each test.
     /// </summary>
-    public virtual Task InitializeAsync()
+    public virtual async Task InitializeAsync()
     {
-        return Task.CompletedTask;
+        // The configured environment is a test environment. Without a saved type it would count as Production, and every
+        // command that writes would need --confirm-env (#1015).
+        if (string.IsNullOrWhiteSpace(Configuration.DataverseUrl))
+            return;
+        using var store = new EnvironmentConfigStore(Path.Combine(IsolatedConfigDir, "environments.json"));
+        await store.UpdateAsync(collection =>
+        {
+            collection.Environments.Add(new EnvironmentConfig { Url = Configuration.DataverseUrl, Type = EnvironmentType.Development });
+            return true;
+        });
     }
 
     /// <summary>

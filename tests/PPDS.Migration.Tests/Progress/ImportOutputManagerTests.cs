@@ -1,4 +1,5 @@
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using PPDS.Migration.Models;
 using System.Text.Json;
 using Moq;
@@ -8,6 +9,7 @@ using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
 using PPDS.Migration.Progress;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Progress;
@@ -277,7 +279,7 @@ public sealed class ImportOutputManagerTests : IDisposable
             foreach (var path in paths) File.WriteAllText(path, "preserve");
         }
 
-        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict).AnswerTableTypes();
         var bulk = new Mock<IBulkOperationExecutor>(MockBehavior.Strict);
         var validator = new Mock<ISchemaValidator>(MockBehavior.Strict);
         var validationError = new InvalidDataException("Cannot validate target metadata.");
@@ -296,6 +298,7 @@ public sealed class ImportOutputManagerTests : IDisposable
         Assert.Equal(bytes, await File.ReadAllBytesAsync(archive));
         if (existing) Assert.All(paths, path => Assert.Equal("preserve", File.ReadAllText(path)));
         else Assert.False(Directory.Exists(Path.GetDirectoryName(report)));
+        pool.Verify(p => p.ExecuteAsync(It.IsAny<RetrieveMetadataChangesRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         pool.VerifyNoOtherCalls();
         bulk.VerifyNoOtherCalls();
         validator.Verify(v => v.LoadTargetFieldMetadataAsync(It.IsAny<IEnumerable<string>>(),
@@ -309,7 +312,7 @@ public sealed class ImportOutputManagerTests : IDisposable
     public async Task OccupiedSummary_StopsBeforePluginOrDataChanges(bool loggedSetup)
     {
         var plugins = new Mock<IPluginStepManager>(MockBehavior.Strict);
-        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict).AnswerTableTypes();
         var bulk = new Mock<IBulkOperationExecutor>(MockBehavior.Strict);
         var prober = new BulkOperationProber(bulk.Object);
         var validator = new Mock<ISchemaValidator>();
@@ -345,6 +348,7 @@ public sealed class ImportOutputManagerTests : IDisposable
             Assert.Equal(before, ReadStreaming(output.ProgressPath));
             Assert.Empty(ReadStreaming(output.ErrorsPath));
         }
+        pool.Verify(p => p.ExecuteAsync(It.IsAny<RetrieveMetadataChangesRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         pool.VerifyNoOtherCalls();
         plugins.VerifyNoOtherCalls();
         bulk.VerifyNoOtherCalls();

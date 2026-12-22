@@ -2,7 +2,7 @@
 
 Run with: python -m pytest tests/ci/test_milestone_release_check.py -v
 
-Covers AC-03 and AC-09 from specs/release-cycle.md.
+See "When to release" in docs/RELEASE.md.
 """
 from __future__ import annotations
 

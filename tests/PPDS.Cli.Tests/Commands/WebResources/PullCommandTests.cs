@@ -39,7 +39,7 @@ public class PullCommandTests
     [InlineData("--type")]
     [InlineData("--name")]
     [InlineData("--strip-prefix")]
-    [InlineData("--force")]
+    [InlineData("--overwrite")]
     [InlineData("--profile")]
     [InlineData("--environment")]
     public void Create_HasOption(string optionName)
@@ -74,7 +74,7 @@ public class PullCommandTests
             .ReturnsAsync(new ListResult<WebResourceInfo> { Items = [], TotalCount = 0 });
         var sync = new WebResourceSyncService(resources.Object, NullLogger<WebResourceSyncService>.Instance);
         var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(
-            ["webresources", "pull", folder.FullName, "--solution", "core", "--force", "--output-format", "json"]);
+            ["webresources", "pull", folder.FullName, "--solution", "core", "--overwrite", "--output-format", "json"]);
         Assert.Empty(parsed.Errors);
         Assert.Equal("pull", parsed.CommandResult.Command.Name);
 
@@ -112,6 +112,44 @@ public class PullCommandTests
             PullCommand.ConnectOverride.Value = null;
             folder.Delete(recursive: true);
         }
+    }
+
+    // #2473
+    [Fact]
+    public async Task SkippedFiles_AreNamedByReason_AndALongListSaysHowToSeeTheRest()
+    {
+        SkippedResource[] skipped =
+        [
+            new("new_/edited.js", "locally modified"),
+            .. Enumerable.Range(1, 22).Select(i => new SkippedResource($"new_/image{i:00}.png", "binary type"))
+        ];
+        var sync = new Mock<IWebResourceSyncService>();
+        sync.Setup(s => s.PullAsync(It.IsAny<PullOptions>(), It.IsAny<IOperationProgress?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PullResult(23, [], skipped, []));
+        var oldError = Console.Error;
+        using var errors = new StringWriter();
+        PullCommand.ConnectOverride.Value = _ => Task.FromResult(new ServiceCollection()
+            .AddSingleton(sync.Object)
+            .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "fixture" }, EnvironmentUrl = "https://current.example.test" })
+            .BuildServiceProvider());
+        try
+        {
+            Console.SetError(errors);
+            var exit = await PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(["webresources", "pull", "folder"]).InvokeAsync();
+
+            exit.Should().Be(ExitCodes.Success);
+        }
+        finally
+        {
+            Console.SetError(oldError);
+            PullCommand.ConnectOverride.Value = null;
+        }
+
+        var text = errors.ToString().ReplaceLineEndings("\n");
+        text.Should().Contain("Skipped, locally modified (1):\n  new_/edited.js\n")
+            .And.Contain("Skipped, binary type (22):\n  new_/image01.png\n")
+            .And.Contain("  new_/image20.png\n  ... and 2 more. Use -f json to list them all.")
+            .And.NotContain("image21");
     }
 
     [Fact]

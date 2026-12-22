@@ -30,9 +30,9 @@ public static class UnregisterCommand
             Description = "Name or GUID of the entity to unregister"
         });
 
-        var forceOption = new Option<bool>("--force", "-f")
+        var cascadeOption = new Option<bool>("--cascade")
         {
-            Description = "Force cascade delete of all child entities",
+            Description = "Also delete everything registered under it: types, steps and images",
             DefaultValueFactory = _ => false
         };
 
@@ -40,8 +40,9 @@ public static class UnregisterCommand
         {
             entityTypeArg,
             nameOrIdArg,
-            forceOption,
+            cascadeOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption
         };
 
@@ -52,12 +53,12 @@ public static class UnregisterCommand
         {
             var entityType = parseResult.GetValue(entityTypeArg)!;
             var nameOrId = parseResult.GetValue(nameOrIdArg)!;
-            var force = parseResult.GetValue(forceOption);
+            var cascade = parseResult.GetValue(cascadeOption);
             var profile = parseResult.GetValue(PluginsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginsCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(entityType, nameOrId, force, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(entityType, nameOrId, cascade, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -66,7 +67,7 @@ public static class UnregisterCommand
     internal static async Task<int> ExecuteAsync(
         string entityType,
         string nameOrId,
-        bool force,
+        bool cascade,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -98,6 +99,7 @@ public static class UnregisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.unregister", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
@@ -112,7 +114,7 @@ public static class UnregisterCommand
                 registrationService,
                 normalizedType,
                 nameOrId,
-                force,
+                cascade,
                 cancellationToken);
 
             if (globalOptions.IsJsonMode)
@@ -159,16 +161,16 @@ public static class UnregisterCommand
         IPluginRegistrationService service,
         string entityType,
         string nameOrId,
-        bool force,
+        bool cascade,
         CancellationToken cancellationToken)
     {
         return entityType switch
         {
             "image" => await UnregisterImageAsync(service, nameOrId, cancellationToken),
-            "step" => await UnregisterStepAsync(service, nameOrId, force, cancellationToken),
-            "type" => await UnregisterTypeAsync(service, nameOrId, force, cancellationToken),
-            "assembly" => await UnregisterAssemblyAsync(service, nameOrId, force, cancellationToken),
-            "package" => await UnregisterPackageAsync(service, nameOrId, force, cancellationToken),
+            "step" => await UnregisterStepAsync(service, nameOrId, cascade, cancellationToken),
+            "type" => await UnregisterTypeAsync(service, nameOrId, cascade, cancellationToken),
+            "assembly" => await UnregisterAssemblyAsync(service, nameOrId, cascade, cancellationToken),
+            "package" => await UnregisterPackageAsync(service, nameOrId, cascade, cancellationToken),
             _ => throw new InvalidOperationException($"Unknown entity type: {entityType}")
         };
     }
@@ -191,7 +193,7 @@ public static class UnregisterCommand
     private static async Task<UnregisterResult> UnregisterStepAsync(
         IPluginRegistrationService service,
         string nameOrId,
-        bool force,
+        bool cascade,
         CancellationToken cancellationToken)
     {
         var step = await service.GetStepByNameOrIdAsync(nameOrId, cancellationToken)
@@ -201,13 +203,13 @@ public static class UnregisterCommand
                 "Step",
                 ErrorCodes.Plugin.NotFound);
 
-        return await service.UnregisterStepAsync(step.Id, force, cancellationToken);
+        return await service.UnregisterStepAsync(step.Id, cascade, cancellationToken);
     }
 
     private static async Task<UnregisterResult> UnregisterTypeAsync(
         IPluginRegistrationService service,
         string nameOrId,
-        bool force,
+        bool cascade,
         CancellationToken cancellationToken)
     {
         var pluginType = await service.GetPluginTypeByNameOrIdAsync(nameOrId, cancellationToken)
@@ -217,19 +219,19 @@ public static class UnregisterCommand
                 "Type",
                 ErrorCodes.Plugin.NotFound);
 
-        return await service.UnregisterPluginTypeAsync(pluginType.Id, force, cancellationToken);
+        return await service.UnregisterPluginTypeAsync(pluginType.Id, cascade, cancellationToken);
     }
 
     private static async Task<UnregisterResult> UnregisterAssemblyAsync(
         IPluginRegistrationService service,
         string nameOrId,
-        bool force,
+        bool cascade,
         CancellationToken cancellationToken)
     {
         // Try by ID first, then by name
         if (Guid.TryParse(nameOrId, out var id))
         {
-            return await service.UnregisterAssemblyAsync(id, force, cancellationToken);
+            return await service.UnregisterAssemblyAsync(id, cascade, cancellationToken);
         }
 
         var assembly = await service.GetAssemblyByNameAsync(nameOrId, cancellationToken)
@@ -239,19 +241,19 @@ public static class UnregisterCommand
                 "Assembly",
                 ErrorCodes.Plugin.NotFound);
 
-        return await service.UnregisterAssemblyAsync(assembly.Id, force, cancellationToken);
+        return await service.UnregisterAssemblyAsync(assembly.Id, cascade, cancellationToken);
     }
 
     private static async Task<UnregisterResult> UnregisterPackageAsync(
         IPluginRegistrationService service,
         string nameOrId,
-        bool force,
+        bool cascade,
         CancellationToken cancellationToken)
     {
         // Try by ID first, then by name
         if (Guid.TryParse(nameOrId, out var id))
         {
-            return await service.UnregisterPackageAsync(id, force, cancellationToken);
+            return await service.UnregisterPackageAsync(id, cascade, cancellationToken);
         }
 
         var package = await service.GetPackageByNameAsync(nameOrId, cancellationToken)
@@ -261,7 +263,7 @@ public static class UnregisterCommand
                 "Package",
                 ErrorCodes.Plugin.NotFound);
 
-        return await service.UnregisterPackageAsync(package.Id, force, cancellationToken);
+        return await service.UnregisterPackageAsync(package.Id, cascade, cancellationToken);
     }
 
     private static void WriteHumanOutput(UnregisterResult result)
@@ -307,7 +309,7 @@ public static class UnregisterCommand
                     childParts.Add($"{ex.ImageCount} image(s)");
 
                 Console.Error.WriteLine($"  {ex.EntityType} has {string.Join(" with ", childParts)}.");
-                Console.Error.WriteLine("  Use --force to cascade delete all children.");
+                Console.Error.WriteLine("  Use --cascade to delete them as well.");
                 break;
 
             default:

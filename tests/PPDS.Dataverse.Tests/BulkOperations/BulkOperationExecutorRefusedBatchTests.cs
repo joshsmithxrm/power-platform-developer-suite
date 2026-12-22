@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.ServiceModel;
 using System.ServiceModel.Security;
 using FluentAssertions;
+using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Moq;
@@ -159,7 +160,8 @@ public class BulkOperationExecutorRefusedBatchTests
         { new MessageSecurityException("The HTTP request is unauthorized"), true },
         { Fault("The ticket is not valid", unchecked((int)0x8004A101)), true },
         { new HttpRequestException("Failed", null, HttpStatusCode.Unauthorized), true },
-        { new HttpRequestException("Failed", null, HttpStatusCode.Forbidden), false }
+        { new HttpRequestException("Failed", null, HttpStatusCode.Forbidden), false },
+        { new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.", new HttpRequestException("Failed")), true }
     };
 
     [Theory]
@@ -191,6 +193,160 @@ public class BulkOperationExecutorRefusedBatchTests
         thrown.Which.InnerException.Should().BeOfType<DataverseAuthenticationException>().Which.RequiresReauthentication.Should().Be(signInAgain);
         fake.Requests.OfType<CreateMultipleRequest>().Should().HaveCount(4, "the second batch is tried three times and the third is not sent");
         fake.WrittenNames.Should().BeEquivalentTo(["r0", "r1", "r2"]);
+    }
+
+    [Fact]
+    public async Task SignInThatTheUserCancels_IsNotAskedForAgain()
+    {
+        var fake = Fake(false);
+        fake.BeforeAnswer = (_, _) => throw new MsalClientException(MsalError.AuthenticationCanceledError, "User canceled authentication.");
+
+        await FluentActions.Awaiting(() => RunAsync(fake, Operation.Create)).Should().ThrowAsync<DataverseConnectionException>();
+
+        fake.Requests.OfType<CreateMultipleRequest>().Should().ContainSingle();
+        fake.Pool.Verify(pool => pool.InvalidateSeed(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SignInServiceThatDoesNotAnswer_IsTriedAgainAndThenStopsTheRun()
+    {
+        var fake = Fake(false);
+        fake.BeforeAnswer = (_, _) => throw new MsalServiceException("service_not_available", "Down", 503) { IsRetryable = true };
+
+        var thrown = await FluentActions.Awaiting(() => RunAsync(fake, Operation.Create)).Should().ThrowAsync<DataverseConnectionException>();
+
+        thrown.Which.Message.Should().Contain("Connection failure after 3 attempts").And.Contain("the sign-in service did not answer or is busy");
+        thrown.Which.PartialResult!.NotAttemptedCount.Should().Be(7);
+        fake.Requests.OfType<CreateMultipleRequest>().Should().HaveCount(3);
+        fake.WrittenNames.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task RunThatALostSignInStops_SaysWhatWasDone(int parallelism)
+    {
+        // Three batches: one is written, and the sign-in is lost for the others.
+        var fake = new FakeBulkDataverse(parallelism);
+        fake.BeforeAnswer = (request, _) => request is CreateMultipleRequest create && create.Targets.Entities.All(e => (string)e["name"] != "r0")
+            ? throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.")
+            : Task.CompletedTask;
+        var records = Enumerable.Range(0, 7).Select(i => new Entity("account") { ["name"] = $"r{i}" }).ToList();
+
+        var thrown = await FluentActions.Awaiting(() => fake.CreateExecutor(parallelism).CreateMultipleAsync(
+            "account", records, new BulkOperationOptions { BatchSize = 3, MaxParallelBatches = parallelism, ContinueOnError = true }))
+            .Should().ThrowAsync<DataverseConnectionException>();
+
+        var done = thrown.Which.PartialResult!;
+        (done.SuccessCount, done.FailureCount, done.NotAttemptedCount).Should().Be((fake.WrittenNames.Count, 0, 7 - fake.WrittenNames.Count));
+        if (parallelism == 1) done.SuccessCount.Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData(false)] // it loses the sign-in too, only later
+    [InlineData(true)] // Dataverse answers it
+    public async Task BatchUnderWayWhenAnotherLosesTheSignIn_IsNotTakenForCancelled(bool answered)
+    {
+        var bothSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = 0;
+        var fake = new FakeBulkDataverse(2) { BreaksOffOnCancel = true };
+        fake.BeforeAnswer = async (request, _) =>
+        {
+            if (Interlocked.Increment(ref sent) == 2) bothSent.SetResult();
+            await bothSent.Task;
+            if (((CreateMultipleRequest)request).Targets.Entities.Any(e => (string)e["name"] == "r0"))
+            {
+                // Long enough for the other batch to give up.
+                await Task.Delay(150);
+                if (answered) return;
+            }
+            throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.");
+        };
+        var records = Enumerable.Range(0, 8).Select(i => new Entity("account") { ["name"] = $"r{i}" }).ToList();
+
+        var thrown = await FluentActions.Awaiting(() => fake.CreateExecutor(2).CreateMultipleAsync(
+            "account", records, new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = 2, ContinueOnError = true }))
+            .Should().ThrowAsync<DataverseConnectionException>();
+
+        var done = thrown.Which.PartialResult!;
+        done.WasCancelled.Should().BeFalse();
+        (done.SuccessCount, done.FailureCount, done.NotAttemptedCount).Should().Be(answered ? (2, 0, 6) : (0, 0, 8));
+        fake.WrittenNames.Should().BeEquivalentTo(answered ? ["r0", "r1"] : Array.Empty<string>());
+    }
+
+    [Fact]
+    public async Task SignInLostBeforeTheCallerCancels_IsAnErrorAndNotACancelledRun()
+    {
+        using var caller = new CancellationTokenSource();
+        var underWay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new FakeBulkDataverse(2) { BreaksOffOnCancel = true };
+        fake.BeforeAnswer = async (request, _) =>
+        {
+            if (((CreateMultipleRequest)request).Targets.Entities.Any(e => (string)e["name"] == "r0"))
+            {
+                underWay.TrySetResult();
+                // Long enough for the other batch to give up.
+                await Task.Delay(150);
+                await caller.CancelAsync();
+                return;
+            }
+            await underWay.Task;
+            throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.");
+        };
+        var records = Enumerable.Range(0, 8).Select(i => new Entity("account") { ["name"] = $"r{i}" }).ToList();
+
+        var thrown = await FluentActions.Awaiting(() => fake.CreateExecutor(2).CreateMultipleAsync("account", records,
+            new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = 2, ContinueOnError = true }, cancellationToken: caller.Token))
+            .Should().ThrowAsync<DataverseConnectionException>();
+
+        var done = thrown.Which.PartialResult!;
+        (done.SuccessCount, done.Errors.Count(e => e.IsUnconfirmed), done.NotAttemptedCount).Should().Be((0, 2, 6));
+    }
+
+    [Fact]
+    public async Task BatchThatMayHaveRunAndWaitsWhenAnotherLosesTheSignIn_IsUnconfirmed()
+    {
+        const int deadlock = -2147204784;
+        var refused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new FakeBulkDataverse(2);
+        fake.BeforeAnswer = async (request, _) =>
+        {
+            if (((CreateMultipleRequest)request).Targets.Entities.Any(e => (string)e["name"] == "r0"))
+            {
+                refused.TrySetResult();
+                throw Fault("Transaction was deadlocked", deadlock);
+            }
+            await refused.Task;
+            throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.");
+        };
+        var records = Enumerable.Range(0, 4).Select(i => new Entity("account") { ["name"] = $"r{i}" }).ToList();
+
+        var thrown = await FluentActions.Awaiting(() => fake.CreateExecutor(2).CreateMultipleAsync(
+            "account", records, new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = 2, ContinueOnError = true }))
+            .Should().ThrowAsync<DataverseConnectionException>();
+
+        var done = thrown.Which.PartialResult!;
+        done.Errors.Select(e => (e.Index, e.IsUnconfirmed)).Should().Equal((0, true), (1, true));
+        (done.NotAttemptedCount, done.WasCancelled).Should().Be((2, false));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BatchThatMayHaveRunBeforeTheSignInWasLost_IsUnconfirmed(bool serviceDown)
+    {
+        const int deadlock = -2147204784;
+        var fake = Fake(false);
+        fake.BeforeAnswer = (_, attempt) => attempt == 1
+            ? throw Fault("Transaction was deadlocked", deadlock)
+            : throw (serviceDown
+                ? new MsalServiceException("service_not_available", "Down", 503) { IsRetryable = true }
+                : new MsalUiRequiredException("invalid_grant", "The refresh token has expired."));
+
+        var result = await fake.CreateExecutor().CreateMultipleAsync("account", [new Entity("account") { ["name"] = "r0" }]);
+
+        result.Errors.Should().ContainSingle().Which.IsUnconfirmed.Should().BeTrue();
+        result.NotAttemptedCount.Should().Be(0);
     }
 
     [Theory]

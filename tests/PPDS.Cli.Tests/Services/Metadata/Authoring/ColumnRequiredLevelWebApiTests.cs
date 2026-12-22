@@ -220,6 +220,7 @@ public sealed class ColumnRequiredLevelWebApiTests
     {
         { new TimeoutException("SENTINEL"), "timed out", ErrorCodes.Connection.Timeout },
         { new HttpRequestException("SENTINEL", null, System.Net.HttpStatusCode.BadGateway), "failed without an answer", MetadataErrorCodes.SdkOperationFailed },
+        { new HttpRequestException("SENTINEL", null, System.Net.HttpStatusCode.RequestTimeout), "failed without an answer", MetadataErrorCodes.SdkOperationFailed },
         { new HttpRequestException("SENTINEL"), "failed without an answer", MetadataErrorCodes.SdkOperationFailed },
         { new OperationCanceledException("SENTINEL"), "was cancelled", MetadataErrorCodes.SdkOperationFailed },
     };

@@ -128,6 +128,7 @@ public partial class RpcMethodHandler
         string value,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(schemaName))
@@ -144,7 +145,7 @@ public partial class RpcMethodHandler
                 "The 'value' parameter is required");
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var envVarService = sp.GetRequiredService<IEnvironmentVariableService>();
             var success = await envVarService.SetValueAsync(schemaName, value, ct);

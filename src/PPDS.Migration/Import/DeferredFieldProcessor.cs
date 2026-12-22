@@ -44,7 +44,7 @@ namespace PPDS.Migration.Import
         }
 
         private const string NotWrittenReason =
-            "this import tried to write the referenced record and could not confirm it";
+            "the referenced record was not sent, or its write could not be confirmed";
         private const string NotStartedReason =
             "the referenced record was not sent, because the import stopped before its table";
 
@@ -391,8 +391,8 @@ namespace PPDS.Migration.Import
             catch (Exception ex)
             {
                 // The probe is the first call. An executor that stops with an exception publishes what it sent, and
-                // that is then the second one. Without it, nobody knows how far the call got.
-                if (!oneByOne && returnedCalls < 2)
+                // that is then the second one. Without it, nobody knows how far the call got, unless the exception says it.
+                if (!oneByOne && returnedCalls < 2 && ex is not DataverseConnectionException { PartialResult: not null })
                     outcomes.AddUnknown(updates.Count - returnedCalls);
                 if (offset == 0 || IsInterruption(context, ex))
                     throw;
@@ -436,7 +436,8 @@ namespace PPDS.Migration.Import
                     client = await _connectionPool
                         .GetClientAsync(null, cancellationToken: cancellationToken)
                         .ConfigureAwait(false);
-                    await client.ExecuteAsync(updateRequest).ConfigureAwait(false);
+                    await SingleWrite.SendAsync(
+                        client, () => client.ExecuteAsync(updateRequest), CancellationToken.None).ConfigureAwait(false);
 
                     // Confirmed when ExecuteAsync returns, before the client is released, so neither a release
                     // failure nor an interruption loses it, and an interrupted import still reports it.
@@ -467,6 +468,12 @@ namespace PPDS.Migration.Import
 
                     if (IsInterruption(context, ex))
                         interruption = ExceptionDispatchInfo.Capture(ex);
+                    // This update was not sent, and no later one can be. The importer counts them as not attempted.
+                    else if (!unconfirmed && SingleWrite.IsStop(ex))
+                    {
+                        outcomes.MarkStop(ex, cleanupDiagnostic: true);
+                        interruption = ExceptionDispatchInfo.Capture(ex);
+                    }
                     else if (!unconfirmed)
                         rejection = ex;
                 }

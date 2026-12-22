@@ -21,17 +21,18 @@ public static class UnregisterCommand
             Description = "Custom API unique name or GUID"
         });
 
-        var forceOption = new Option<bool>("--force", "-f")
+        var cascadeOption = new Option<bool>("--cascade")
         {
-            Description = "Force cascade delete of dependent parameters and response properties",
+            Description = "Also delete its request parameters and response properties",
             DefaultValueFactory = _ => false
         };
 
         var command = new Command("unregister", "Unregister a Custom API from Dataverse")
         {
             uniqueNameOrIdArgument,
-            forceOption,
+            cascadeOption,
             CustomApisCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             CustomApisCommandGroup.EnvironmentOption
         };
 
@@ -40,12 +41,12 @@ public static class UnregisterCommand
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var uniqueNameOrId = parseResult.GetValue(uniqueNameOrIdArgument)!;
-            var force = parseResult.GetValue(forceOption);
+            var cascade = parseResult.GetValue(cascadeOption);
             var profile = parseResult.GetValue(CustomApisCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(CustomApisCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(uniqueNameOrId, force, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(uniqueNameOrId, cascade, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -53,7 +54,7 @@ public static class UnregisterCommand
 
     private static async Task<int> ExecuteAsync(
         string uniqueNameOrId,
-        bool force,
+        bool cascade,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -70,6 +71,7 @@ public static class UnregisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "custom-apis.unregister", globalOptions, cancellationToken);
 
             var customApiService = serviceProvider.GetRequiredService<ICustomApiService>();
 
@@ -91,7 +93,7 @@ public static class UnregisterCommand
                 return ExitCodes.NotFoundError;
             }
 
-            await customApiService.UnregisterAsync(api.Id, force, cancellationToken: cancellationToken);
+            await customApiService.UnregisterAsync(api.Id, cascade, cancellationToken: cancellationToken);
 
             var result = new UnregisterResult
             {
