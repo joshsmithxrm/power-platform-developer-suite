@@ -25,7 +25,7 @@ public class PluginStepAttributeTests
         Assert.Null(attribute.SecondaryEntityLogicalName);
         Assert.Equal(PluginDeployment.ServerOnly, attribute.Deployment);
         Assert.Null(attribute.RunAsUser);
-        Assert.True(attribute.CanBeBypassed);
+        Assert.False(attribute.CanBeBypassed);
         Assert.False(attribute.CanUseReadOnlyConnection);
         Assert.Equal(PluginInvocationSource.Parent, attribute.InvocationSource);
     }
@@ -215,17 +215,17 @@ public class PluginStepAttributeTests
     }
 
     [Fact]
-    public void CanBeBypassed_DefaultsToTrue()
+    public void CanBeBypassed_DefaultsToFalse()
     {
         var attribute = new PluginStepAttribute();
-        Assert.True(attribute.CanBeBypassed);
+        Assert.False(attribute.CanBeBypassed);
     }
 
     [Fact]
-    public void CanBeBypassed_CanBeSetToFalse()
+    public void CanBeBypassed_CanBeSetToTrue()
     {
-        var attribute = new PluginStepAttribute { CanBeBypassed = false };
-        Assert.False(attribute.CanBeBypassed);
+        var attribute = new PluginStepAttribute { CanBeBypassed = true };
+        Assert.True(attribute.CanBeBypassed);
     }
 
     [Fact]

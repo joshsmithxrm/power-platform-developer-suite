@@ -105,7 +105,7 @@ Without `--overwrite`, CLI 2.0 refuses to merge into a 1.1.0 file and leaves it 
 
 ## Migrate a deployment
 
-If you are migrating from 1.1.0, follow the caution above first. Substitute your built DLL, solution, and exact target environment name. Extract runs locally. For preview and deployment, replace `dev-admin` with your saved profile name. Run the deployment line separately after reviewing the preview.
+If you are migrating from 1.1.0, follow the caution above first. A new file gets registration version 2.0 in CLI 2.0, so a deploy [resets settings that the file leaves out](./upgrade-to-2.0.md#new-plug-in-registration-files). To keep them, add `--registration-version 1.0` to the extract command. Substitute your built DLL, solution, and exact target environment name. Extract runs locally. For preview and deployment, replace `dev-admin` with your saved profile name. Run the deployment line separately after reviewing the preview.
 
 **Before (1.2.0-alpha3)**
 
