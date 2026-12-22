@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Projects that reference this package no longer get NuGet warnings (NU1903) for two high-severity .NET denial-of-service advisories, [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89). It now requires Microsoft.Bcl.Cryptography and System.Text.Json 10.0.16 or later.
 - `IMetadataQueryService.GetKeysAsync`, and `GetEntityAsync` with keys but without attributes, return the table's alternate keys. They returned an empty list for every table, because Dataverse sends the keys only together with the columns (#1770).
 - **Breaking:** `TdsQueryExecutor` returns every column of a result (a repeated name gets a number, an unnamed column its position), reads decimals of any size without padding or overflow, sets `MoreRecords` when `maxRows` cut the result, and allows five minutes for a query. Failures are `QueryExecutionException` with `Query.TdsConnectionFailed` or `Query.ExecutionFailed` and the reason Dataverse gave, instead of a `SqlException` (#1799).
 - A failed interactive connection no longer opens additional sign-in prompts. (#2265)
