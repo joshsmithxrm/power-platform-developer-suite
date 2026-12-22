@@ -69,8 +69,7 @@ public sealed class QueryFetchTool : McpToolBase
             || ex is ArgumentException { ParamName: nameof(fetchXml) } && !string.IsNullOrWhiteSpace(fetchXml))
         {
             // Not sent: the text is not XML, or it has no usable fetch and entity element.
-            McpToolErrorHelper.ThrowStructuredError(new PpdsException(ErrorCodes.Query.InvalidFetchXml,
-                ex is XmlException ? $"Invalid FetchXML: {ex.Message}" : ex.Message.Replace($" (Parameter '{nameof(fetchXml)}')", ""), ex));
+            McpToolErrorHelper.ThrowStructuredError(DataverseRefusal.OfFetchXml(ex)!);
             throw; // unreachable — ThrowStructuredError always throws
         }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not ArgumentException)

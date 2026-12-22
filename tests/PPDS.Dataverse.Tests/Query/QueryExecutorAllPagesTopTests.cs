@@ -10,6 +10,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Query;
+using PPDS.Dataverse.Query.Execution;
 using Xunit;
 
 namespace PPDS.Dataverse.Tests.Query;
@@ -31,7 +32,10 @@ public class QueryExecutorAllPagesTopTests
     {
         private readonly int _rows;
 
-        public FakeTable(int rows) => _rows = rows;
+        private readonly bool _cookies;
+
+        /// <param name="cookies">False for a distinct or grouped query, for which Dataverse sends none.</param>
+        public FakeTable(int rows, bool cookies = true) => (_rows, _cookies) = (rows, cookies);
 
         public List<string> Sent { get; } = new();
 
@@ -74,7 +78,7 @@ public class QueryExecutorAllPagesTopTests
             {
                 EntityName = "account",
                 MoreRecords = more,
-                PagingCookie = more ? $"cookie-after-{end - 1}" : string.Empty
+                PagingCookie = more && _cookies ? $"cookie-after-{end - 1}" : string.Empty
             };
         }
 
@@ -109,6 +113,45 @@ public class QueryExecutorAllPagesTopTests
         Assert.Equal(
             Enumerable.Range(0, result.Count).Select(i => (object?)$"row-{i}"),
             result.Records.Select(r => r["name"].Value));
+    }
+
+    /// <summary>Pages of a distinct query without an order repeat rows and miss others (#2413).</summary>
+    [Theory]
+    [InlineData("", 5_001, null, 1, false)]
+    [InlineData("", 5_000, null, 1, true)]
+    [InlineData("", 12_000, 5_000, 1, true)]
+    [InlineData("<order attribute=\"name\" />", 12_000, null, 3, true)]
+    [InlineData("<!-- <order attribute=\"name\" /> -->", 12_000, null, 1, false)]
+    public async Task WithoutAPagingCookie_ASecondPageNeedsAnOrder(string order, int rows, int? maxRecords, int requests, bool read)
+    {
+        var table = new FakeTable(rows, cookies: false);
+        var fetch = $"<fetch distinct=\"true\"><entity name=\"account\"><attribute name=\"name\" />{order}</entity></fetch>";
+
+        var reading = () => table.CreateExecutor().ExecuteFetchXmlAllPagesAsync(fetch, maxRecords);
+
+        if (read)
+        {
+            AssertDistinctRowsInOrder(await reading());
+        }
+        else
+        {
+            var ex = await Assert.ThrowsAsync<QueryExecutionException>(reading);
+            Assert.Contains("Add <order attribute=\"name\" /> after <attribute name=\"name\" ... />", ex.Message);
+        }
+
+        Assert.Equal(requests, table.Sent.Count);
+    }
+
+    [Theory]
+    [InlineData("<fetch aggregate=\"true\"><entity name=\"account\"><attribute name=\"accountid\" alias=\"n\" aggregate=\"count\" /><attribute name=\"name\" alias=\"g\" groupby=\"true\" /></entity></fetch>",
+        "Add <order alias=\"g\" /> after <attribute name=\"name\" ... />")]
+    [InlineData("<fetch distinct=\"1\"><entity name=\"account\"><all-attributes /></entity></fetch>", "Add <order attribute=\"...\" /> to the FetchXML for each column.")]
+    public async Task TheRefusalNamesTheOrderToAdd(string fetchXml, string expected)
+    {
+        var ex = await Assert.ThrowsAsync<QueryExecutionException>(
+            () => new FakeTable(5_001, cookies: false).CreateExecutor().ExecuteFetchXmlAllPagesAsync(fetchXml));
+
+        Assert.Contains(expected, ex.Message);
     }
 
     [Fact]
