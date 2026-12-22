@@ -800,6 +800,18 @@ public class ConsoleProgressReporterTests : IDisposable
     }
 
     [Fact]
+    public void Complete_HandlerFailedForAWholeTable_SaysSoInsteadOfCountingRecords()
+    {
+        new ConsoleProgressReporter { OperationName = "Import" }.Complete(new MigrationResult
+        {
+            Success = false, SuccessCount = 4, FailureCount = 1,
+            Errors = new[] { new MigrationError { Phase = MigrationPhase.ProcessingStateTransitions, EntityLogicalName = "duplicaterule", Message = "Handler failed" } }
+        });
+
+        GetOutput().Should().Contain("  duplicaterule: 1 error(s) for the whole table");
+    }
+
+    [Fact]
     public void Complete_ShowsErrorMessage_WhenFailed()
     {
         var reporter = new ConsoleProgressReporter { OperationName = "Import" };

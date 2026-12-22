@@ -294,6 +294,7 @@ namespace PPDS.Migration.Progress
                         var parts = new List<string>();
                         if (records.Failed > 0) parts.Add($"{records.Failed:N0} failed");
                         if (records.Incomplete > 0) parts.Add($"{records.Incomplete:N0} incomplete");
+                        if (parts.Count == 0) parts.Add($"{group.Count():N0} error(s) for the whole table");
                         Console.Error.WriteLine($"  {group.Key}: {string.Join(", ", parts)}");
                         // Show sample RecordIds if available
                         var sampleIds = group

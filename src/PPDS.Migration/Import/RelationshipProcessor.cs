@@ -109,7 +109,6 @@ namespace PPDS.Migration.Import
             // Track all exceptions for non-ContinueOnError mode
             var exceptions = new ConcurrentBag<Exception>();
             var outcomes = context.RelationshipOutcomes ?? new RelationshipTally();
-            var failedTargets = 0;
             var shouldStop = false;
 
             // The first tracked reporting interruption of this run, captured where the tick throws it (#2218).
@@ -181,6 +180,11 @@ namespace PPDS.Migration.Import
                         {
                             Interlocked.Increment(ref unverifiedLinks);
                         }
+                        if (written)
+                        {
+                            context.Links.Start();
+                            context.Links.Settle();
+                        }
                         Interlocked.Increment(ref processedAssociations);
                         context.Warnings.AddWarning(new ImportWarning
                         {
@@ -209,6 +213,7 @@ namespace PPDS.Migration.Import
                     {
                         if (shouldStop)
                             return;
+                        ct.ThrowIfCancellationRequested();
 
                         var relatedEntities = new EntityReferenceCollection();
                         foreach (var targetId in targetIds)
@@ -224,6 +229,7 @@ namespace PPDS.Migration.Import
                         };
                         request.ApplyBypassOptions(context.Options);
 
+                        context.Links.Start(targetIds.Count);
                         try
                         {
                             await client.ExecuteAsync(request).ConfigureAwait(false);
@@ -232,6 +238,7 @@ namespace PPDS.Migration.Import
                         // Send each link on its own to find out which ones exist.
                         catch (Exception ex) when (targetIds.Count > 1 && IsDuplicateAssociationError(ex))
                         {
+                            context.Links.Start(-targetIds.Count);
                             foreach (var targetId in targetIds)
                                 requests.Enqueue(new[] { targetId });
                             continue;
@@ -247,9 +254,9 @@ namespace PPDS.Migration.Import
                         {
                             _logger?.LogDebug(ex, "Failed to associate {Source} with {TargetCount} targets via {Relationship}",
                                 sourceNewId, targetIds.Count, m2mData.RelationshipName);
-                            Interlocked.Increment(ref failureCount);
-                            Interlocked.Add(ref failedTargets, targetIds.Count);
-                            outcomes.AddFailed(DescribeFailure(entityName, m2mData, targetIds, ex));
+                            Interlocked.Add(ref failureCount, targetIds.Count);
+                            context.Links.Settle(targetIds.Count);
+                            outcomes.AddFailed(DescribeFailure(entityName, m2mData, targetIds, ex), targetIds.Count);
 
                             if (!context.Options.ContinueOnError)
                             {
@@ -262,6 +269,7 @@ namespace PPDS.Migration.Import
 
                         // Settled before the notice, so an interrupted import still reports it, and a failing notice
                         // can no longer change it.
+                        context.Links.Settle(targetIds.Count);
                         var newSuccess = Interlocked.Add(ref successCount, targetIds.Count);
                         outcomes.AddSucceeded(targetIds.Count);
                         var current = Interlocked.Add(ref processedAssociations, targetIds.Count);
@@ -316,9 +324,9 @@ namespace PPDS.Migration.Import
                 var stop = allExceptions.Length == 1
                     ? allExceptions[0]
                     : new AggregateException("Multiple M2M association failures", allExceptions);
-                // The rows are recorded above. Say how many links were not sent.
+                // The rows are recorded above.
                 if (outcomes.Failed > 0)
-                    context.RejectionStop = new RejectionStop(stop, totalTargetAssociations - processedAssociations - failedTargets);
+                    context.RejectionStop = stop;
                 throw stop;
             }
 

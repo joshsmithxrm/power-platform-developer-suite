@@ -218,7 +218,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             Assert.Contains("original failure", text);
             Assert.Contains("Successful deferred updates: 2", text);
             Assert.Contains("Association targets reported successful: 3", text);
-            Assert.Contains("Failed association operations: 1", text);
+            Assert.Contains("Association targets reported failed: 1", text);
         }
         if (!completed && writes == 1 && scenario != Scenario.CancelledAfterWrite)
         {

@@ -1403,8 +1403,8 @@ public class TieredImporterTests
                 Assert.Single(outcome.Reported));
         }
 
-        // The phase never returned. Its settled outcomes are reported in the phase's own units: associated
-        // targets, and failed association operations. The interrupted notice is never a failed association.
+        // The phase never returned. Its settled outcomes are reported in the phase's own units: association
+        // targets. The interrupted notice is never a failed association.
         progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == notice)), Times.Once);
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
         Assert.Empty(_pluginStepManager.Invocations);
@@ -1520,7 +1520,7 @@ public class TieredImporterTests
     [InlineData(true)]
     public async Task OtherFailure_InAPostImportHandler_FailsTheImportAndTheNextStepStillRuns(bool otherReport)
     {
-        // An ordinary handler failure, or another report's write failure, leaves the table's records incomplete (#1945).
+        // An ordinary handler failure, or another report's write failure, is one error for the table (#1945).
         using var root = new TemporaryReportDirectory();
         using var output = new ImportOutputManager(Path.Combine(root.Path, "run"));
         using var other = BreakableReport(root.Path, "other");

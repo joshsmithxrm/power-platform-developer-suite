@@ -43,9 +43,9 @@ public class RelationshipProcessorTests
 
     [Theory]
     [InlineData(false, 2, 0)]
-    [InlineData(true, 0, 1)]
-    public async Task ProcessAsync_CountsSuccessfulTargetsAndFailedOperationsSeparately(
-        bool reject, int successfulTargets, int failedOperations)
+    [InlineData(true, 0, 2)]
+    public async Task ProcessAsync_CountsLinksWhetherTheRequestSucceedsOrFails(
+        bool reject, int successfulTargets, int failedTargets)
     {
         var source = Guid.NewGuid();
         var targets = new List<Guid> { Guid.NewGuid(), Guid.NewGuid() };
@@ -68,7 +68,8 @@ public class RelationshipProcessorTests
         _client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r =>
             r is AssociateRequest && ((AssociateRequest)r).RelatedEntities.Count == 2)), Times.Once);
         result.SuccessCount.Should().Be(successfulTargets);
-        result.FailureCount.Should().Be(failedOperations);
+        result.FailureCount.Should().Be(failedTargets);
+        result.Errors.Should().HaveCount(reject ? 1 : 0, "one request gives one error");
     }
 
     [Theory]
@@ -128,7 +129,7 @@ public class RelationshipProcessorTests
 
         result.Success.Should().BeFalse();
         result.SuccessCount.Should().Be(0);
-        result.FailureCount.Should().Be(1);
+        result.FailureCount.Should().Be(links);
         result.Errors.Should().ContainSingle().Which.Message.Should().Contain(text);
     }
 

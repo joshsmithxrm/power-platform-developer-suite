@@ -60,6 +60,7 @@ namespace PPDS.Migration.Import.Handlers
                 if (!context.TryGetWrittenId(entityLogicalName, sourceId, out var confirmedId) || confirmedId != targetId)
                     continue;
                 cancellationToken.ThrowIfCancellationRequested();
+                var started = false;
                 try
                 {
                     await using var client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -67,10 +68,16 @@ namespace PPDS.Migration.Import.Handlers
                     {
                         ["DuplicateRuleId"] = targetId
                     };
+                    started = true;
+                    context.Publications.Start();
                     await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+                    context.Publications.Settle();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    if (!started)
+                        context.Publications.Start();
+                    context.Publications.Settle();
                     _logger?.LogWarning(ex, "Failed to publish duplicate rule {RuleId}", targetId);
                     context.HandlerErrors.Enqueue(new MigrationError
                     {

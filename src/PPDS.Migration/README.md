@@ -74,11 +74,11 @@ Use `SourceRecordCount` for input size and each entity's `RecordCount` for actua
 
 An import succeeds only if every step succeeded. A rejected deferred lookup, file upload, state change, duplicate rule publication or association makes `Success` false and adds an error with the table, record ID and phase. File errors use `MigrationPhase.ProcessingFiles`.
 
-`RecordsFailed` counts records that were not written. `RecordsIncomplete` counts records that were written and then missed at least one later step, each once. `MigrationResult.FailureCount` counts operations, so one record can count more than once. `MigrationResult.EmptyTables` and `SkippedTables` name the tables that had no records and those marked `skip`.
+`RecordsFailed` counts records that were not written. `RecordsIncomplete` counts records that were written and then missed at least one later step, each once. A post-import handler that fails for a whole table is an error, but no record is counted for it. `MigrationResult.FailureCount` counts operations, so one record can count more than once. `MigrationResult.EmptyTables` and `SkippedTables` name the tables that had no records and those marked `skip`.
 
-If a rejection stops an import after its records were written, `LATER_PHASES_SKIPPED` says how much work was not attempted. With `ContinueOnError = false`, a rejected file upload or association stops the import. A rejected state change or rule publication, or a deferred lookup rejected in a bulk update, is reported and the next step still runs.
+If an import stops or is cancelled after its records were written, `LATER_PHASES_SKIPPED` says how much of the current step and of each later step was not attempted, and how much was sent without an answer. With `ContinueOnError = false`, a rejected file upload or association stops the import. A rejected state change or rule publication, or a deferred lookup rejected in a bulk update, is reported and the next step still runs.
 
-If a request for several associations is refused because one of them exists, the importer sends each one on its own.
+If a request for several associations is refused because one of them exists, the importer sends each one on its own. `RelationshipsProcessed` and `RelationshipsFailed` count associations. A refused request that carries several gives one error.
 
 Relationship counts are separate. A cleanup diagnostic can fail the run without converting a successful write into a rejection.
 

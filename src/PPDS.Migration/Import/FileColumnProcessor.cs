@@ -70,8 +70,6 @@ namespace PPDS.Migration.Import
             var stopwatch = Stopwatch.StartNew();
             var successCount = 0;
             var failureCount = 0;
-            var total = context.Data.FileData.Sum(table => table.Value.Count);
-            var withheld = 0; // files of records that were not written
 
             context.TrackedProgress.Report(new ProgressEventArgs
             {
@@ -90,7 +88,6 @@ namespace PPDS.Migration.Import
                         && context.Data.EntityData.TryGetValue(entityName, out var rows)
                         && rows.Any(row => row.Id == fileData.RecordId))
                     {
-                        withheld++;
                         continue;
                     }
                     if (!context.TryGetWrittenId(entityName, fileData.RecordId, out var targetRecordId))
@@ -113,10 +110,11 @@ namespace PPDS.Migration.Import
 
                         var stop = new InvalidOperationException(
                             $"No ID mapping found for {entityName}/{fileData.RecordId}. Cannot upload file column '{fileData.FieldName}'.");
-                        context.RejectionStop = new RejectionStop(stop, total - withheld - successCount - failureCount);
+                        context.RejectionStop = stop;
                         throw stop;
                     }
 
+                    context.FileUploads.Start();
                     try
                     {
                         await _transferHelper.UploadAsync(
@@ -128,6 +126,7 @@ namespace PPDS.Migration.Import
                             fileData.MimeType,
                             cancellationToken).ConfigureAwait(false);
 
+                        context.FileUploads.Settle();
                         successCount++;
 
                         _logger?.LogDebug(
@@ -140,6 +139,7 @@ namespace PPDS.Migration.Import
                             "Failed to upload file column {Field} for {Entity}/{RecordId}",
                             fileData.FieldName, entityName, targetRecordId);
 
+                        context.FileUploads.Settle();
                         failureCount++;
                         var error = new MigrationError
                         {
@@ -154,7 +154,7 @@ namespace PPDS.Migration.Import
 
                         if (!context.Options.ContinueOnError)
                         {
-                            context.RejectionStop = new RejectionStop(ex, total - withheld - successCount - failureCount);
+                            context.RejectionStop = ex;
                             throw;
                         }
                     }

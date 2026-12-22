@@ -69,8 +69,8 @@ public class TieredImporterLaterPhaseTests
     /// <summary>Requests of these names are refused by the target.</summary>
     private readonly HashSet<string> _rejectedRequests = new();
 
-    /// <summary>Runs before each state change is answered, with its number.</summary>
-    private Action<int>? _onStateChange;
+    /// <summary>Runs before a request is answered, with its name and how many of that name were sent.</summary>
+    private Action<string, int>? _onRequest;
 
     private const string RejectionReason = "Refused by a rule. Password=do-not-print;";
 
@@ -172,8 +172,7 @@ public class TieredImporterLaterPhaseTests
         }
 
         _writes.Enqueue((request.RequestName, IdsIn(request).ToArray()));
-        if (request.RequestName == "SetState")
-            _onStateChange?.Invoke(_writes.Count(w => w.What == "SetState"));
+        _onRequest?.Invoke(request.RequestName, _writes.Count(w => w.What == request.RequestName));
         if (_rejectedRequests.Contains(request.RequestName))
         {
             throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
@@ -875,8 +874,10 @@ public class TieredImporterLaterPhaseTests
             ["name"] = $"A{i}", ["statecode"] = new OptionSetValue(1), ["statuscode"] = new OptionSetValue(2)
         }).ToList();
         using var stop = new CancellationTokenSource();
-        _onStateChange = number =>
+        _onRequest = (name, number) =>
         {
+            if (name != "SetState")
+                return;
             if (number == 1)
                 throw LinkFaults.Fault(-2147220891, RejectionReason);
             if (number == stopAt && how == StateStop.Cancelled)
@@ -910,6 +911,178 @@ public class TieredImporterLaterPhaseTests
         error.Message.Should().Contain("Refused by a rule").And.NotContain("do-not-print");
         receipt.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped)
             .Which.Message.Should().Contain($"Not attempted: {60 - stopAt} state or status change(s).");
+    }
+
+    // Four accounts with a file and a state change each, four rules to publish, and four contacts with a link each.
+    private static MigrationData FourOfEverything()
+    {
+        Entity[] Four(string table, Action<Entity>? fill = null) => Enumerable.Range(0, 4).Select(_ =>
+        {
+            var row = new Entity(table, Guid.NewGuid()) { ["name"] = "N" };
+            fill?.Invoke(row);
+            return row;
+        }).ToArray();
+        var accounts = Four("account", row =>
+        {
+            row["statecode"] = new OptionSetValue(1);
+            row["statuscode"] = new OptionSetValue(2);
+        });
+        var contacts = Four("contact");
+        return new MigrationData
+        {
+            Schema = new MigrationSchema
+            {
+                Entities = new[] { "account", "contact", "duplicaterule" }
+                    .Select(table => new EntitySchema { LogicalName = table, PrimaryIdField = table + "id" }).ToList()
+            },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["account"] = accounts, ["contact"] = contacts, ["duplicaterule"] = Four("duplicaterule")
+            },
+            RelationshipData = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+            {
+                ["contact"] = contacts.Select((contact, i) => new ManyToManyRelationshipData
+                {
+                    RelationshipName = "contact_account", SourceEntityName = "contact", SourceId = contact.Id,
+                    TargetEntityName = "account", TargetIds = new List<Guid> { accounts[i].Id }
+                }).ToList()
+            },
+            FileData = new Dictionary<string, IReadOnlyList<FileColumnData>>
+            {
+                ["account"] = accounts.Select(account => new FileColumnData
+                {
+                    RecordId = account.Id, FieldName = "new_document", FileName = "synthetic.txt", MimeType = "text/plain", Data = new byte[] { 1 }
+                }).ToList()
+            }
+        };
+    }
+
+    private const string Links = "many-to-many association(s)", Rules = "duplicate rule publication(s)",
+        States = "state or status change(s)", Files = "file upload(s)";
+
+    [Theory]
+    [InlineData(FailingStep.File, true, $"Not attempted: 2 {Files}, 4 {States}, 4 {Rules}, 4 {Links}. Sent, but not confirmed: 1 {Files}. To finish, ")]
+    [InlineData(FailingStep.State, true, $"Not attempted: 2 {States}, 4 {Rules}, 4 {Links}. Sent, but not confirmed: 1 {States}. To finish, ")]
+    [InlineData(FailingStep.Publication, true, $"Not attempted: 2 {Rules}, 4 {Links}. Sent, but not confirmed: 1 {Rules}. To finish, ")]
+    // A link request is always waited for.
+    [InlineData(FailingStep.Association, true, $"Not attempted: 2 {Links}. To finish, ")]
+    // Without cancellation, a refused file or link stops the import.
+    [InlineData(FailingStep.File, false, $"Not attempted: 2 {Files}, 4 {States}, 4 {Rules}, 4 {Links}. Correct the error, then ")]
+    [InlineData(FailingStep.Association, false, $"Not attempted: 2 {Links}. Correct the error, then ")]
+    public async Task StoppedAtTheSecondItemOfAStep_SaysWhatIsLeftOfThatStepAndTheLaterOnes(FailingStep step, bool cancel, string expected)
+    {
+        using var stop = new CancellationTokenSource();
+        _onRequest = (name, number) =>
+        {
+            if (name != RequestOf(step) || number != 2)
+                return;
+            if (!cancel)
+                throw LinkFaults.Fault(-2147220891, RejectionReason);
+            stop.Cancel();
+            if (step != FailingStep.Association)
+                throw new OperationCanceledException(stop.Token);
+        };
+        ImportResult? receipt = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(r => receipt = r);
+
+        try
+        {
+            receipt = await CreateImporter(probe: new DuplicateRuleHandler(_pool.Object)).ImportAsync(FourOfEverything(), EveryStepPlan(),
+                new ImportOptions { Mode = ImportMode.Create, ContinueOnError = cancel }, progress.Object, stop.Token);
+        }
+        catch (OperationCanceledException) when (cancel)
+        {
+        }
+
+        _writes.Count(w => w.What == RequestOf(step)).Should().Be(2);
+        receipt!.RecordsImported.Should().Be(12);
+        receipt.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped).Which.Message.Should().Be(
+            $"The import stopped after the records were written. {expected}import all of the data again in Upsert mode.");
+    }
+
+    [Fact]
+    public async Task CancelledWhileLinksAreSentOneByOne_CountsTheOnesNotSent()
+    {
+        // The first request has all four links and is refused because one exists. Two are then sent alone.
+        var data = FourOfEverything();
+        var links = data.RelationshipData["contact"];
+        links[0].TargetIds = data.EntityData["account"].Select(a => a.Id).ToList();
+        data.RelationshipData = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>> { ["contact"] = new[] { links[0] } };
+        using var stop = new CancellationTokenSource();
+        _onRequest = (name, number) =>
+        {
+            if (name == "Associate" && number == 1)
+                throw LinkFaults.Exists();
+            if (name == "Associate" && number == 3)
+                stop.Cancel();
+        };
+        ImportResult? receipt = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(r => receipt = r);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter().ImportAsync(data, EveryStepPlan(),
+            new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true }, progress.Object, stop.Token));
+
+        receipt!.RelationshipsProcessed.Should().Be(2);
+        receipt.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped)
+            .Which.Message.Should().Contain($"Not attempted: 2 {Links}. To finish");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RefusedRequestWithSeveralLinks_CountsEachLinkAndGivesOneError(bool continueOnError)
+    {
+        var data = FourOfEverything();
+        var links = data.RelationshipData["contact"];
+        links[0].TargetIds = data.EntityData["account"].Select(a => a.Id).ToList();
+        data.RelationshipData = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>> { ["contact"] = new[] { links[0] } };
+        _rejectedRequests.Add("Associate");
+
+        var result = await CreateImporter().ImportAsync(data, EveryStepPlan(),
+            new ImportOptions { Mode = ImportMode.Create, ContinueOnError = continueOnError });
+
+        result.Success.Should().BeFalse();
+        result.RelationshipsProcessed.Should().Be(0);
+        result.RelationshipsFailed.Should().Be(4);
+        result.Errors.Should().ContainSingle();
+        result.Warnings.Should().NotContain(w => w.Code == ImportWarningCodes.LaterPhasesSkipped, "every link was sent");
+    }
+
+    [Fact]
+    public async Task HandlerThatFailsForAWholeTable_IsAnErrorButNotAnIncompleteRecord()
+    {
+        var handler = new Mock<IPostImportHandler>();
+        handler.Setup(h => h.CanHandle("account")).Returns(true);
+        handler.Setup(h => h.ExecuteAsync("account", It.IsAny<ImportContext>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("handler broke"));
+        MigrationResult? completed = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Complete(It.IsAny<MigrationResult>())).Callback<MigrationResult>(r => completed = r);
+
+        var result = await CreateImporter(probe: handler.Object).ImportAsync(FourOfEverything(), EveryStepPlan(),
+            new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true }, progress.Object);
+
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("handler broke");
+        result.RecordsIncomplete.Should().Be(0);
+        completed!.RecordsIncomplete.Should().BeNull();
+        completed.FailureCount.Should().Be(1);
+        var dir = Directory.CreateTempSubdirectory("ppds-handler-");
+        try
+        {
+            using var output = new ImportOutputManager(Path.Combine(dir.FullName, "run"));
+            foreach (var error in result.Errors) output.LogError(error);
+            await output.WriteSummaryAsync(result, null, null);
+            using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(output.SummaryPath));
+            summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(0);
+            summary.RootElement.TryGetProperty("recordsIncomplete", out var incomplete).Should().BeFalse($"{incomplete}");
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 
     [Fact]

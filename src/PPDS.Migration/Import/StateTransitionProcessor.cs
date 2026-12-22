@@ -54,7 +54,8 @@ namespace PPDS.Migration.Import
             var stopwatch = Stopwatch.StartNew();
             var successCount = 0;
             var failureCount = 0;
-            var outcomes = context.StateChanges ?? new StateChangeTally();
+            var errors = new List<MigrationError>();
+            var tally = context.StateChanges;
             var entityNames = transitions.GetEntityNames().ToList();
             var totalTransitions = transitions.Count;
             var processed = 0;
@@ -76,13 +77,7 @@ namespace PPDS.Migration.Import
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     processed++;
-                    var attempted = false;
-                    void Attempt()
-                    {
-                        if (!attempted)
-                            outcomes.AddAttempted();
-                        attempted = true;
-                    }
+                    var started = false;
 
                     try
                     {
@@ -101,13 +96,15 @@ namespace PPDS.Migration.Import
                         if (await IsAlreadyInTargetStateAsync(client, entityName, targetId, transition, cancellationToken).ConfigureAwait(false))
                         {
                             _logger?.LogDebug("Skipping already-in-target-state {Entity}/{Id}", entityName, targetId);
-                            Attempt();
+                            tally.Start();
+                            tally.Settle();
                             successCount++; // Count as success - already in desired state
                             continue;
                         }
 
                         cancellationToken.ThrowIfCancellationRequested();
-                        Attempt();
+                        started = true;
+                        tally.Start();
                         if (transition.SdkMessage == null)
                         {
                             // Default path: SetStateRequest (AC-06)
@@ -133,20 +130,25 @@ namespace PPDS.Migration.Import
                             await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
                         }
 
+                        tally.Settle();
                         successCount++;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        Attempt();
+                        if (!started)
+                            tally.Start();
+                        tally.Settle();
                         failureCount++;
                         _logger?.LogWarning(ex, "State transition failed for {Entity}/{Id}", entityName, transition.RecordId);
-                        outcomes.AddFailed(new MigrationError
+                        var error = new MigrationError
                         {
                             Phase = MigrationPhase.ProcessingStateTransitions,
                             EntityLogicalName = entityName,
                             RecordId = transition.RecordId,
                             Message = "State change failed: " + ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
-                        });
+                        };
+                        errors.Add(error);
+                        tally.AddError(error);
                     }
 
                     if (processed % 50 == 0)
@@ -173,7 +175,7 @@ namespace PPDS.Migration.Import
                 SuccessCount = successCount,
                 FailureCount = failureCount,
                 Duration = stopwatch.Elapsed,
-                Errors = outcomes.Errors
+                Errors = errors
             };
         }
 

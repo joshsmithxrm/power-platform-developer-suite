@@ -134,12 +134,17 @@ namespace PPDS.Migration.Import
         // outside the importer.
         internal DeferredTally? DeferredOutcomes { get; set; }
 
-        // Set by TieredImporter, one per import. The state phase records each change here, so an interrupted import
-        // still reports the refused ones. Null outside the importer.
-        internal StateChangeTally? StateChanges { get; set; }
+        // What each later step has done so far, so an interrupted import can say what it did not do.
+        internal StepTally FileUploads { get; } = new();
+        internal StepTally StateChanges { get; } = new();
+        internal StepTally Links { get; } = new();
 
-        // Set by the file and relationship phases when a rejection stops them. Matched by reference.
-        internal RejectionStop? RejectionStop { get; set; }
+        // The same for the table that a post-import handler is working on. The importer starts a new one for each table.
+        internal StepTally Publications { get; set; } = new();
+
+        // The exception the file or relationship phase stopped with, after it recorded the rejection as an error that
+        // names the record. Matched by reference.
+        internal Exception? RejectionStop { get; set; }
 
         // Failures of a post-import handler that do not stop it. The importer adds them to its errors.
         internal ConcurrentQueue<MigrationError> HandlerErrors { get; } = new();
@@ -166,11 +171,4 @@ namespace PPDS.Migration.Import
         /// </summary>
         public Dictionary<string, int>? TargetEntityTypeCodes { get; set; }
     }
-
-    /// <summary>
-    /// The exception a phase stopped with, after it recorded the rejection as an error that names the record.
-    /// </summary>
-    /// <param name="Exception">The exception that the phase throws.</param>
-    /// <param name="NotAttempted">Work of this phase that was not sent.</param>
-    internal sealed record RejectionStop(Exception Exception, int NotAttempted);
 }

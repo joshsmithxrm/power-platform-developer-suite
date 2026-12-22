@@ -71,7 +71,7 @@ namespace PPDS.Migration.Progress
         public int? M2MCount { get; set; }
 
         /// <summary>
-        /// Gets or sets the number of M2M relationship failures.
+        /// Gets or sets the number of M2M links that were refused. One refused request can carry several.
         /// Only populated for import operations; null otherwise.
         /// </summary>
         public int? RelationshipsFailed { get; set; }
@@ -262,7 +262,8 @@ namespace PPDS.Migration.Progress
                 Failed++;
             else if (error.RecordId is { } id)
                 _incomplete.Add(((error.EntityLogicalName ?? string.Empty).ToLowerInvariant(), id));
-            else
+            // A post-import handler that failed for a whole table names no record, so it says nothing about how many.
+            else if (error.Phase != MigrationPhase.ProcessingStateTransitions)
                 _incompleteWithoutId++;
         }
 

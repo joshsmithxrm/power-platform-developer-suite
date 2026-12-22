@@ -360,7 +360,7 @@ public static class ImportCommand
             if (Result is { RecordsIncomplete: > 0 })
                 failures += $"Imported records that missed a later step: {Result.RecordsIncomplete}. ";
             if (Result is { RelationshipsFailed: > 0 })
-                failures += $"Failed association operations: {Result.RelationshipsFailed}. ";
+                failures += $"Association targets reported failed: {Result.RelationshipsFailed}. ";
             if (Result is { UnresolvedLookupFailures: > 0 })
                 failures += $"Records that failed due to unresolved lookups: {Result.UnresolvedLookupFailures}. ";
             if (Result is { UnresolvedLookupsSkipped: > 0 })
