@@ -48,7 +48,7 @@ public class PluginVersionedOutputTests
             using var result = JsonDocument.Parse(output.ToString());
             var error = result.RootElement.GetProperty("error");
             Assert.Equal(ErrorCodes.Validation.InvalidValue, error.GetProperty("code").GetString());
-            Assert.Contains("--force", error.GetProperty("message").GetString());
+            Assert.Contains("--cascade", error.GetProperty("message").GetString());
         }
         finally { File.Delete(path); }
     }

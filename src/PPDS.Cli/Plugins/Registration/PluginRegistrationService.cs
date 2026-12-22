@@ -2537,7 +2537,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         if (images.Count > 0 && !force)
         {
             throw new UnregisterException(
-                $"Cannot unregister step: {step.Name}. Step has {images.Count} image(s). Use --force to cascade delete all images.",
+                $"Cannot unregister step: {step.Name}. Step has {images.Count} image(s). Use --cascade to cascade delete all images.",
                 step.Name,
                 "Step",
                 ErrorCodes.Plugin.HasChildren,
@@ -2604,7 +2604,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         if (steps.Count > 0 && !force)
         {
             throw new UnregisterException(
-                $"Cannot unregister plugin type: {pluginType.TypeName}. Type has {steps.Count} active step(s). Use --force to cascade delete all steps and images.",
+                $"Cannot unregister plugin type: {pluginType.TypeName}. Type has {steps.Count} active step(s). Use --cascade to cascade delete all steps and images.",
                 pluginType.TypeName,
                 "Type",
                 ErrorCodes.Plugin.HasChildren,
@@ -2672,7 +2672,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             if (uses.Count > 0)
                 throw new UnregisterException(
                     $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. A data provider still uses {(entityType == "Type" ? "it" : "one of its plugin types")}: {string.Join(", ", uses)}. " +
-                    "Nothing was deleted. Remove that data provider with 'ppds data-providers unregister', or give it another type, then try again. --force does not help.",
+                    "Nothing was deleted. Remove that data provider with 'ppds data-providers unregister', or give it another type, then try again. --cascade does not help.",
                     entityName, entityType, ErrorCodes.Plugin.InUse)
                 {
                     InTheWay = string.Join(", ", uses)
@@ -2692,7 +2692,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         if (others > 0)
             throw new UnregisterException(
                 $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. {others} other component(s) still use it, for example a workflow that runs one of its activities. " +
-                "Nothing was deleted. Remove or change them first, then try again. --force does not help.",
+                "Nothing was deleted. Remove or change them first, then try again. --cascade does not help.",
                 entityName, entityType, ErrorCodes.Plugin.InUse);
     }
 
@@ -2727,7 +2727,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         {
             throw new UnregisterException(
                 $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. Something else still uses it, for example a workflow that runs one of its activities. " +
-                "Nothing was deleted. Remove or change that first, then try again. --force does not help.",
+                "Nothing was deleted. Remove or change that first, then try again. --cascade does not help.",
                 entityName,
                 entityType,
                 ErrorCodes.Plugin.InUse);
@@ -2807,7 +2807,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         if (totalSteps > 0 && !force)
         {
             throw new UnregisterException(
-                $"Cannot unregister assembly: {assembly.Name}. Assembly has {types.Count} plugin type(s) with {totalSteps} active step(s). Use --force to cascade delete all children.",
+                $"Cannot unregister assembly: {assembly.Name}. Assembly has {types.Count} plugin type(s) with {totalSteps} active step(s). Use --cascade to cascade delete all children.",
                 assembly.Name,
                 "Assembly",
                 ErrorCodes.Plugin.HasChildren,
@@ -2875,11 +2875,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         // A hidden step in any assembly must stop this before the first assembly loses its types.
         var steps = await ListStepsToUnregisterAsync("Package", package.Name, types, cancellationToken);
 
-        // A package always brings its assemblies and their types, so only steps, which someone added, need --force.
+        // A package always brings its assemblies and their types, so only steps, which someone added, need --cascade.
         if (steps.Count > 0 && !force)
         {
             throw new UnregisterException(
-                $"Cannot unregister package: {package.Name}. Package has {assemblies.Count} assembly(ies) with {types.Count} plugin type(s) and {steps.Count} active step(s). Use --force to cascade delete all children.",
+                $"Cannot unregister package: {package.Name}. Package has {assemblies.Count} assembly(ies) with {types.Count} plugin type(s) and {steps.Count} active step(s). Use --cascade to cascade delete all children.",
                 package.Name,
                 "Package",
                 ErrorCodes.Plugin.HasChildren,

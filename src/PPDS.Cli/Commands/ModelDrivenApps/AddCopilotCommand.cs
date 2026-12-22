@@ -26,7 +26,7 @@ public static class AddCopilotCommand
             Description = "Preview the appelement that would be created (and the eligibility verdict); makes no changes"
         };
 
-        var forceOption = new Option<bool>("--force")
+        var ignoreEligibilityOption = new Option<bool>("--ignore-eligibility")
         {
             Description = "Wire the Copilot even if the app is reported unsupported for the app-assistant agent"
         };
@@ -37,7 +37,7 @@ public static class AddCopilotCommand
             botOption,
             ModelDrivenAppCommandGroup.PublishOption,
             dryRunOption,
-            forceOption,
+            ignoreEligibilityOption,
             ModelDrivenAppCommandGroup.ConfirmOption,
             ModelDrivenAppCommandGroup.ProfileOption,
             ModelDrivenAppCommandGroup.EnvironmentOption
@@ -51,12 +51,12 @@ public static class AddCopilotCommand
             var bot = parseResult.GetValue(botOption);
             var publish = parseResult.GetValue(ModelDrivenAppCommandGroup.PublishOption);
             var dryRun = parseResult.GetValue(dryRunOption);
-            var force = parseResult.GetValue(forceOption);
+            var ignoreEligibility = parseResult.GetValue(ignoreEligibilityOption);
             var confirm = parseResult.GetValue(ModelDrivenAppCommandGroup.ConfirmOption);
             var profile = parseResult.GetValue(ModelDrivenAppCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(ModelDrivenAppCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
-            return await ExecuteAsync(app, bot, publish, dryRun, force, confirm, profile, environment, globalOptions, ct);
+            return await ExecuteAsync(app, bot, publish, dryRun, ignoreEligibility, confirm, profile, environment, globalOptions, ct);
         });
 
         return command;
@@ -67,7 +67,7 @@ public static class AddCopilotCommand
         string? bot,
         bool publish,
         bool dryRun,
-        bool force,
+        bool ignoreEligibility,
         bool confirm,
         string? profile,
         string? environment,
@@ -103,7 +103,7 @@ public static class AddCopilotCommand
                 Console.Error.WriteLine();
             }
 
-            var options = new CopilotOptions(publish, dryRun, force, confirm);
+            var options = new CopilotOptions(publish, dryRun, ignoreEligibility, confirm);
             var result = await service.AddCopilotAsync(appName, bot, options, null, ct);
 
             if (globalOptions.IsJsonMode)
@@ -134,14 +134,14 @@ public static class AddCopilotCommand
                 Console.Error.WriteLine("  (a unique suffix is appended automatically if this name is already taken)");
                 Console.Error.WriteLine(result.EligibilityReason == null
                     ? "  eligibility           = OK (app supports the app-assistant agent)"
-                    : $"  eligibility           = UNSUPPORTED — {result.EligibilityReason} (re-run without --dry-run and with --force to wire anyway)");
+                    : $"  eligibility           = UNSUPPORTED — {result.EligibilityReason} (re-run without --dry-run and with --ignore-eligibility to wire anyway)");
                 Console.Error.WriteLine("No changes made.");
             }
             else
             {
                 if (result.Forced && result.EligibilityReason != null)
                 {
-                    Console.Error.WriteLine($"WARNING: app reported unsupported ({result.EligibilityReason}) — wired anyway because --force was set.");
+                    Console.Error.WriteLine($"WARNING: app reported unsupported ({result.EligibilityReason}) — wired anyway because --ignore-eligibility was set.");
                 }
 
                 Console.Error.WriteLine($"Wired Copilot '{result.BotName}' into app '{result.AppName}' (appelement {result.AppElementId}).");

@@ -21,15 +21,15 @@ public static class UnregisterCommand
             Description = "Data source logical name or GUID"
         });
 
-        var forceOption = new Option<bool>("--force")
+        var cascadeOption = new Option<bool>("--cascade")
         {
-            Description = "Cascade-delete all child data providers. Required if any providers exist."
+            Description = "Also delete its data providers"
         };
 
         var command = new Command("unregister", "Unregister a data source and cascade-delete all child data providers")
         {
             nameOrIdArgument,
-            forceOption,
+            cascadeOption,
             DataSourcesCommandGroup.ProfileOption,
             DataSourcesCommandGroup.EnvironmentOption
         };
@@ -39,12 +39,12 @@ public static class UnregisterCommand
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var nameOrId = parseResult.GetValue(nameOrIdArgument)!;
-            var force = parseResult.GetValue(forceOption);
+            var cascade = parseResult.GetValue(cascadeOption);
             var profile = parseResult.GetValue(DataSourcesCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(DataSourcesCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(nameOrId, force, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(nameOrId, cascade, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -52,7 +52,7 @@ public static class UnregisterCommand
 
     private static async Task<int> ExecuteAsync(
         string nameOrId,
-        bool force,
+        bool cascade,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -90,7 +90,7 @@ public static class UnregisterCommand
                 return ExitCodes.NotFoundError;
             }
 
-            await dataProviderService.UnregisterDataSourceAsync(existing.Id, force: force, cancellationToken: cancellationToken);
+            await dataProviderService.UnregisterDataSourceAsync(existing.Id, force: cascade, cancellationToken: cancellationToken);
 
             var result = new UnregisterResult
             {

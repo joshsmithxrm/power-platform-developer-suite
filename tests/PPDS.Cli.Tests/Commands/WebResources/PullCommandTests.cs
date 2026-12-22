@@ -39,7 +39,7 @@ public class PullCommandTests
     [InlineData("--type")]
     [InlineData("--name")]
     [InlineData("--strip-prefix")]
-    [InlineData("--force")]
+    [InlineData("--overwrite")]
     [InlineData("--profile")]
     [InlineData("--environment")]
     public void Create_HasOption(string optionName)
@@ -74,7 +74,7 @@ public class PullCommandTests
             .ReturnsAsync(new ListResult<WebResourceInfo> { Items = [], TotalCount = 0 });
         var sync = new WebResourceSyncService(resources.Object, NullLogger<WebResourceSyncService>.Instance);
         var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(
-            ["webresources", "pull", folder.FullName, "--solution", "core", "--force", "--output-format", "json"]);
+            ["webresources", "pull", folder.FullName, "--solution", "core", "--overwrite", "--output-format", "json"]);
         Assert.Empty(parsed.Errors);
         Assert.Equal("pull", parsed.CommandResult.Command.Name);
 

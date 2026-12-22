@@ -28,7 +28,7 @@ envelope; **stdout carries only data**:
 | 4 | Connection error | Verify environment URL (`ppds env who`); check network; retry once. |
 | 5 | Authentication failed | Run `ppds auth who`; re-authenticate (`ppds auth create` / `ppds auth select`); for service principals check secret/cert expiry. |
 | 6 | Not found (profile, environment, file) | Verify the name with the matching `list` command before retrying. |
-| 7 | Mapping required — auto-mapping incomplete | Data import path: generate a mapping (`--generate-mapping`) or pass `--force` knowingly. |
+| 7 | Mapping required — auto-mapping incomplete | Data import path: generate a mapping (`--generate-mapping`) or pass `--skip-unmapped` to leave the unmatched columns out. |
 | 8 | Validation error — incomplete mapping/schema mismatch | Fix the input file/schema; do not force past it blindly. |
 | 9 | Forbidden — action not allowed (e.g. deleting a managed component) | Stop. Explain to the user why the platform refuses; do not look for bypasses. |
 | 10 | Precondition failed — blocked by current state (e.g. has children) | Resolve the dependency first (the message names it). |
@@ -76,8 +76,8 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Operation.ConfirmationRequired` | The command asks first and nobody can answer (redirected input); nothing was changed — show the user what it would do, and add `--force` only after they agree. |
 | `Operation.SelectionChanged` | The records of a `data update` or `data delete` changed after the preview; nothing was written — preview again and show the user the new preview, never retry with `--force`. |
 | `Plugin.HasChildren` | Unregistering something with children — remove children first (message lists them). |
-| `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--force` does not help. |
-| `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--force` does not help. |
+| `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--cascade` does not help. |
+| `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--cascade` does not help. |
 | `Solution.ImportFailed` | Check `ppds importjobs list` / `ppds importjobs get` for the job detail. |
 | `WebResource.Conflict` | Server copy changed since pull — re-pull, merge, then push. |
 | `View.ManagedComponentNotEditable` | Managed component — edits belong in the source (unmanaged) environment. |

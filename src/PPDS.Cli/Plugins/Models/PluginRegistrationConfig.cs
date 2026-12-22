@@ -163,7 +163,7 @@ public sealed class PluginAssemblyConfig
         if (Types.Count == 0 && ExtensionData?.Keys.Contains("plugins", StringComparer.OrdinalIgnoreCase) == true)
             throw new PpdsException(ErrorCodes.Validation.InvalidValue,
                 $"Assembly '{Name}' uses the PPDS.Tools 1.x 'plugins' list, which the CLI does not read. " +
-                "Save a copy and re-run 'ppds plugins extract --input <dll-or-nupkg> --output <registrations-file> --force'.");
+                "Save a copy and re-run 'ppds plugins extract --input <dll-or-nupkg> --output <registrations-file> --overwrite'.");
     }
 
     /// <summary>Validated file operation intent, including assemblies with no configured steps.</summary>

@@ -39,9 +39,9 @@ Key behaviors (verified against the released CLI):
   (`new_/scripts/app.js` → `scripts/app.js`); the prefix is restored on push.
 - `push` detects **server conflicts** (someone edited since your pull) and
   **environment mismatch** (folder pulled from a different environment than
-  the current connection). `--force` skips both checks — that is a safety
-  override: re-pull and merge instead unless the user explicitly accepts
-  clobbering (`WebResource.Conflict` is the error code you'll see).
+  the current connection). `--overwrite-conflicts` skips the first check and
+  `--allow-other-environment` the second. Both are safety overrides: re-pull
+  and merge instead unless the user explicitly accepts clobbering (`WebResource.Conflict` is the error code you'll see).
 - `push --dry-run` is the preview step the safety model requires.
 - Publishing alone (no content change): `ppds webresources publish <names>`.
 - Single-file writes without the tracked folder: `ppds webresources create

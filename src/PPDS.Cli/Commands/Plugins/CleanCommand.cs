@@ -36,7 +36,7 @@ public static class CleanCommand
             "Remove registrations that are not in the configuration. Version 1.0/missing: delete orphaned steps and " +
             "now-empty unconfigured types. Version 2.0: delete only owned images not listed on configured steps (every " +
             "configured step needs an explicit images list); steps and types are never deleted, and orphaned steps stay " +
-            "drift (deploy verification exits 1) until removed with 'ppds plugins unregister step <step-id>' (add --force if it has images). " +
+            "drift (deploy verification exits 1) until removed with 'ppds plugins unregister step <step-id>' (add --cascade if it has images). " +
             "Secure configuration of configured steps is never read or changed; version 1.0 removes an orphaned step's " +
             "secure configuration record together with that step.")
         {
