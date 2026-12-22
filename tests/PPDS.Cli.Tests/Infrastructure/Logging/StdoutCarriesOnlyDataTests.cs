@@ -41,12 +41,12 @@ public sealed class StdoutCarriesOnlyDataTests
     /// <summary>Connected commands checked with text output.</summary>
     public static TheoryData<string, string> TextCommands() => Matrix(
         $"solutions list --environment {FixtureUrl}",
-        $"query sql SELECT|name|FROM|account --environment {FixtureUrl}");
+        $"query fetch <fetch><entity|name='account'/></fetch> --environment {FixtureUrl}");
 
     /// <summary>Connected commands checked with JSON output (web resources is the command of the live report).</summary>
     public static TheoryData<string, string> JsonCommands() => Matrix(
         $"solutions list --environment {FixtureUrl}",
-        $"query sql SELECT|name|FROM|account --environment {FixtureUrl}",
+        $"query fetch <fetch><entity|name='account'/></fetch> --environment {FixtureUrl}",
         $"webresources list --environment {FixtureUrl}");
 
     private static TheoryData<string, string> Matrix(params string[] commands)

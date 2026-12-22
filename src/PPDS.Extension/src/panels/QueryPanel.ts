@@ -9,7 +9,7 @@ import { handleAuthError, isAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import { queryDefaultTop } from '../utils/config.js';
 import {
-    type DmlConfirmation, type DmlConfirmationOptions, type DmlTarget, UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure,
+    type DmlConfirmation, type DmlConfirmationOptions, type DmlTarget, confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure,
     describeUnshownConfirmedResult, dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage, dmlWriteTargets, isDmlConfirmationRequired,
     CANCEL_PENDING, CANCEL_PENDING_CONFIRMED, CANCEL_PENDING_LOCAL, DML_SUBMITTED_MAY_HAVE_APPLIED as SUBMITTED_MAY_HAVE_APPLIED,
 } from '../utils/dmlSafety.js';
@@ -51,6 +51,9 @@ type AnswerOwner = 'current' | 'replaced' | 'closed' | 'switched';
 const SWITCHED_NOT_SHOWN = 'Not shown: the panel\'s environment or profile changed while this query was running. Run it again for the current environment.';
 const SWITCHED_PAGE_NOT_SHOWN = 'Not shown: the panel\'s environment or profile changed while the next page was loading. Run the query again for the current environment.';
 const NO_PAGE_FOR_TARGET = 'Load More is not available: there is no result for the panel\'s current environment and profile. Run the query again.';
+/** Said with an export that the row limit cut short. */
+const partial = (result: { rowCount: number; moreRecords?: boolean }): string =>
+    result.moreRecords ? `. The query has more rows; an export holds at most ${result.rowCount}.` : '';
 const LOAD_MORE_CANCELLED = 'Load More cancelled. The rows already loaded are kept.';
 
 export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryPanelHostToWebview> {
@@ -98,8 +101,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     private allRecords: Record<string, unknown>[] = [];
     private lastResult: QueryResultResponse | undefined;
     private lastSql: string | undefined;
-    private lastUseTds = false;
-    /** Language used for the last query (for loadMore to use the same execution path). */
+    /** Language of the last query; only FetchXML has result pages. */
     private lastLanguage = 'sql';
     /** True when the last result came from a confirmed (DML-capable) execution; such results are never paged. */
     private lastWasConfirmedDml = false;
@@ -163,16 +165,10 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     protected async handleMessage(message: QueryPanelWebviewToHost): Promise<void> {
         switch (message.command) {
             case 'executeQuery':
-                await this.executeQuery(message.sql, false, message.useTds, message.language);
-                break;
-            case 'showFetchXml':
-                await this.showFetchXml(message.sql);
+                await this.executeQuery(message.sql, false, message.language);
                 break;
             case 'loadMore':
                 await this.loadMore(message.pagingCookie, message.page);
-                break;
-            case 'explainQuery':
-                await this.explainQuery(message.sql);
                 break;
             case 'exportResults':
                 await this.exportResults(message.format);
@@ -253,28 +249,21 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 break;
             case 'convertQuery': {
                 const { sql, toLanguage } = message;
+                if (toLanguage === 'xml') {
+                    void vscode.window.showWarningMessage('SQL cannot be converted to FetchXML. To write FetchXML, clear the editor first.');
+                    break;
+                }
                 try {
-                    let converted: string;
-                    if (toLanguage === 'xml') {
-                        // SQL → FetchXML: use daemon's explain endpoint (fetchXml field has clean XML)
-                        const result = await this.daemon.queryExplain({
-                            sql,
-                            ...this.queryTarget,
-                        });
-                        converted = result.fetchXml ?? result.plan;
-                    } else {
-                        // FetchXML → SQL: use client-side transpiler
-                        const { FetchXmlToSqlTranspiler } = await import('../utils/fetchXmlToSql.js');
-                        const transpiler = new FetchXmlToSqlTranspiler();
-                        const result = transpiler.transpile(sql);
-                        if (!result.success) {
-                            throw new Error(result.error || 'Transpilation failed');
-                        }
-                        converted = result.sql;
+                    // FetchXML → SQL: use client-side transpiler
+                    const { FetchXmlToSqlTranspiler } = await import('../utils/fetchXmlToSql.js');
+                    const transpiler = new FetchXmlToSqlTranspiler();
+                    const result = transpiler.transpile(sql);
+                    if (!result.success) {
+                        throw new Error(result.error || 'Transpilation failed');
                     }
                     this.postMessage({
                         command: 'queryConverted',
-                        content: converted,
+                        content: result.sql,
                         language: toLanguage,
                     });
                 } catch (error) {
@@ -290,7 +279,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             }
             case 'refresh':
                 if (this.lastSql) {
-                    await this.executeQuery(this.lastSql, false, this.lastUseTds, this.lastLanguage);
+                    await this.executeQuery(this.lastSql, false, this.lastLanguage);
                 }
                 break;
             case 'requestEnvironmentList': {
@@ -345,7 +334,6 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         this.queryCts?.dispose();
         this.pageCts?.cancel();
         this.lastSql = undefined;
-        this.lastUseTds = false;
         this.lastResult = undefined;
         this.allRecords = [];
         // super.dispose() has its own _disposed guard to prevent re-entrancy
@@ -355,7 +343,6 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     /** Forgets the last statement and its result, so Refresh, Load More and Export have nothing to replay. */
     private clearLastResult(): void {
         this.lastSql = undefined;
-        this.lastUseTds = false;
         this.lastLanguage = 'sql';
         this.lastWasConfirmedDml = false;
         this.lastResult = undefined;
@@ -496,7 +483,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
      * `notice` is shown in that new attempt's confirmation (for example after a partial attempt).
      */
     private async executeQuery(
-        sql: string, isRetry = false, useTds?: boolean, language?: string, confirmedTarget?: CapturedQueryTarget, notice?: string,
+        sql: string, isRetry = false, language?: string, confirmedTarget?: CapturedQueryTarget, notice?: string,
     ): Promise<void> {
         // Cancel any in-flight query and create a fresh token
         this.queryCts?.cancel();
@@ -518,13 +505,12 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         try {
             this.postMessage({ command: 'executionStarted' });
             const defaultTop = queryDefaultTop();
-            const tds = useTds ?? false;
 
             let result: QueryResultResponse;
             if (language === 'xml') {
                 result = await this.daemon.queryFetch({ fetchXml: sql, top: defaultTop, ...request }, token);
             } else {
-                result = await this.daemon.querySql({ sql, top: defaultTop, useTds: tds, ...request, dmlSafety: { isConfirmed } }, token);
+                result = await this.daemon.querySql({ sql, top: defaultTop, ...request, dmlSafety: { isConfirmed } }, token);
             }
             // A late answer never posts its result or updates panel state (#1662); the answer to a
             // confirmed request still says what happened to the statement.
@@ -534,7 +520,6 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 return;
             }
             this.lastSql = sql;
-            this.lastUseTds = tds;
             this.lastLanguage = language ?? 'sql';
             // Only a confirmed execution can have run DML. Its result is never paged: load-more
             // replays lastSql, and a DML statement must not be replayed outside this confirmation.
@@ -600,7 +585,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 // DML confirmation required — prompt the user (once per execution; a confirmed
                 // request that is still refused is shown as an error, never re-prompted).
                 if (!isConfirmed && isDmlConfirmationRequired(error)) {
-                    await this.confirmAndExecute(sql, isRetry, useTds, language, target, token, {
+                    await this.confirmAndExecute(sql, isRetry, language, target, token, {
                         serverMessage: dmlServerMessage(error), writeTargets: dmlWriteTargets(error), notice,
                     });
                     return;
@@ -626,7 +611,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             // The retry is always unconfirmed: a DML statement goes back through the daemon's
             // guard and a fresh modal for the target captured by that new attempt.
             if (await handleAuthError(this.daemon, error, isRetry, () =>
-                this.executeQuery(sql, true, useTds, language, undefined, reachedExecution ? AUTH_RETRY_NOTICE : undefined),
+                this.executeQuery(sql, true, language, undefined, reachedExecution ? AUTH_RETRY_NOTICE : undefined),
             target.profileName)) {
                 return;
             }
@@ -667,7 +652,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
 
     /** Asks for one confirmation for `sql` on `target`, then sends the one confirmed request for that pair. */
     private async confirmAndExecute(
-        sql: string, isRetry: boolean, useTds: boolean | undefined, language: string | undefined,
+        sql: string, isRetry: boolean, language: string | undefined,
         target: CapturedQueryTarget, token: CancellationToken, options: Omit<DmlConfirmationOptions, 'signal'>,
     ): Promise<void> {
         const superseded = (): boolean => this.abortSignal.aborted || this.queryCts?.token !== token;
@@ -723,48 +708,12 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             });
             return;
         }
-        await this.executeQuery(sql, isRetry, useTds, language, pinned);
-    }
-
-    private async showFetchXml(sql: string): Promise<void> {
-        try {
-            const result = await this.daemon.queryExplain({ sql, ...this.queryTarget });
-            if (result.plan) {
-                const { ExplainDocumentProvider } = await import('../providers/explainDocumentProvider.js');
-                if (ExplainDocumentProvider.instance) {
-                    await ExplainDocumentProvider.instance.show(result.plan, 'xml');
-                } else {
-                    const doc = await vscode.workspace.openTextDocument({ content: result.plan, language: 'xml' });
-                    await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside);
-                }
-            }
-        } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
-            void showErrorWithReport(`FetchXML preview failed: ${msg}`);
-        }
-    }
-
-    private async explainQuery(sql: string): Promise<void> {
-        try {
-            const result = await this.daemon.queryExplain({ sql, ...this.queryTarget });
-            const language = result.format === 'fetchxml' ? 'xml' : 'plaintext';
-            const { ExplainDocumentProvider } = await import('../providers/explainDocumentProvider.js');
-            if (ExplainDocumentProvider.instance) {
-                await ExplainDocumentProvider.instance.show(result.plan, language);
-            } else {
-                // Fallback if provider not registered
-                const doc = await vscode.workspace.openTextDocument({ content: result.plan, language });
-                await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside);
-            }
-        } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
-            void showErrorWithReport(`EXPLAIN failed: ${msg}`);
-        }
+        await this.executeQuery(sql, isRetry, language, pinned);
     }
 
     private async loadMore(pagingCookie: string, page: number): Promise<void> {
-        if (!this.lastResult || !this.lastSql) {
-            // Nothing to page for this target, for example after an environment or profile switch (#2025).
+        if (!this.lastResult || !this.lastSql || this.lastLanguage !== 'xml') {
+            // SQL has no result pages; nothing to page for this target, for example after an environment or profile switch (#2025).
             this.postMessage({ command: 'queryError', error: NO_PAGE_FOR_TARGET });
             return;
         }
@@ -801,25 +750,12 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         try {
             this.postMessage({ command: 'executionStarted' });
 
-            let result: QueryResultResponse;
-            if (this.lastLanguage === 'xml') {
-                result = await this.daemon.queryFetch({
-                    fetchXml: this.lastSql,
-                    page,
-                    pagingCookie,
-                    ...this.queryTarget,
-                }, pageToken);
-            } else {
-                result = await this.daemon.querySql({
-                    sql: this.lastSql,
-                    page,
-                    pagingCookie,
-                    useTds: this.lastUseTds,
-                    ...this.queryTarget,
-                    // Never confirmed: a page request must not be able to execute DML.
-                    dmlSafety: { ...UNCONFIRMED_DML_SAFETY },
-                }, pageToken);
-            }
+            const result = await this.daemon.queryFetch({
+                fetchXml: this.lastSql,
+                page,
+                pagingCookie,
+                ...this.queryTarget,
+            }, pageToken);
             if (!stillWanted()) return;
 
             if (this.allRecords.length + result.records.length > QueryPanel.MAX_CLIENT_RECORDS) {
@@ -857,7 +793,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 const exportParams = this.buildExportParams('tsv', true);
                 const result = await this.daemon.queryExport(exportParams);
                 await vscode.env.clipboard.writeText(result.content);
-                vscode.window.showInformationMessage(`Copied ${result.rowCount} rows from ${source.name} to clipboard`);
+                vscode.window.showInformationMessage(`Copied ${result.rowCount} rows from ${source.name} to clipboard${partial(result)}`);
             } catch (error) {
                 const msg = error instanceof Error ? error.message : String(error);
                 void showErrorWithReport(`Export failed: ${msg}`);
@@ -911,7 +847,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
 
             if (isClipboard) {
                 await vscode.env.clipboard.writeText(result.content);
-                vscode.window.showInformationMessage(`Copied ${result.rowCount} rows from ${source.name} to clipboard`);
+                vscode.window.showInformationMessage(`Copied ${result.rowCount} rows from ${source.name} to clipboard${partial(result)}`);
                 return;
             }
 
@@ -924,7 +860,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             });
             if (uri) {
                 await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(result.content));
-                vscode.window.showInformationMessage(`Exported ${result.rowCount} rows from ${source.name} to ${uri.fsPath}`);
+                vscode.window.showInformationMessage(`Exported ${result.rowCount} rows from ${source.name} to ${uri.fsPath}${partial(result)}`);
             }
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
@@ -1049,8 +985,6 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
 </div>
 
 <div class="transpile-warning-banner" id="transpile-warning-banner" style="display:none"></div>
-
-<div class="data-source-banner" id="data-source-banner" style="display:none"></div>
 
 <div class="dml-failure-banner error-state" id="dml-failure-banner" role="alert" style="display:none"></div>
 

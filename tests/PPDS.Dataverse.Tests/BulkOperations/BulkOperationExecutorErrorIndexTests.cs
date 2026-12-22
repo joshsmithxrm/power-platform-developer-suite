@@ -236,6 +236,7 @@ public class BulkOperationExecutorErrorIndexTests
     public async Task StandardTable_FailedBatches_ReportEveryRecordAtItsInputPosition(Operation operation, bool parallel)
     {
         var fake = CreateFake(parallel);
+        fake.TableType = null; // a refused batch is not sent again
         foreach (var name in FailingNames) fake.FailingNames.Add(name);
 
         var result = await RunAsync(fake, operation, parallel, elastic: false);
@@ -299,6 +300,7 @@ public class BulkOperationExecutorErrorIndexTests
     {
         // DNS resolution fails on the first attempt for batch [2,3], so it is safe to retry.
         var fake = CreateFake(parallel: false);
+        fake.TableType = null; // a refused batch is not sent again
         fake.FailingNames.Add("r3");
         fake.FailingNames.Add("r6");
         var failedOnce = 0;
@@ -344,6 +346,7 @@ public class BulkOperationExecutorErrorIndexTests
     public async Task RequestsSent_AreUnchanged()
     {
         var fake = CreateFake(parallel: false);
+        fake.TableType = null; // a refused batch is not sent again
         foreach (var name in FailingNames) fake.FailingNames.Add(name);
         var executor = fake.CreateExecutor();
 

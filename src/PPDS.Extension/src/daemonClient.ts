@@ -32,7 +32,6 @@ import type {
     QueryHistoryListResponse,
     QueryHistoryDeleteResponse,
     QueryExportResponse,
-    QueryExplainResponse,
     ProfileCreateResponse,
     ProfileDeleteResponse,
     ProfileRenameResponse,
@@ -258,7 +257,6 @@ const RPC_QUERY_VALIDATE = new RequestType<Record<string, unknown>, QueryValidat
 const RPC_QUERY_HISTORY_LIST = new RequestType<Record<string, unknown>, QueryHistoryListResponse, void>('query/history/list', ParameterStructures.byPosition);
 const RPC_QUERY_HISTORY_DELETE = new RequestType<Record<string, unknown>, QueryHistoryDeleteResponse, void>('query/history/delete', ParameterStructures.byPosition);
 const RPC_QUERY_EXPORT = new RequestType<Record<string, unknown>, QueryExportResponse, void>('query/export', ParameterStructures.byPosition);
-const RPC_QUERY_EXPLAIN = new RequestType<Record<string, unknown>, QueryExplainResponse, void>('query/explain', ParameterStructures.byPosition);
 
 /** File name of the ppds CLI binary on this platform. */
 const PPDS_BINARY_NAME = `ppds${process.platform === 'win32' ? '.exe' : ''}`;
@@ -986,7 +984,7 @@ export class DaemonClient implements vscode.Disposable {
     // ── Query methods ───────────────────────────────────────────────────────
 
     /**
-     * Executes a SQL query against the active Dataverse environment.
+     * Runs one read-only SQL SELECT, which Dataverse executes itself.
      */
     async querySql(params: {
         sql: string;
@@ -994,11 +992,7 @@ export class DaemonClient implements vscode.Disposable {
         environmentUrl?: string;
         profileName?: string;
         top?: number;
-        page?: number;
-        pagingCookie?: string;
         count?: boolean;
-        showFetchXml?: boolean;
-        useTds?: boolean;
         dmlSafety?: { isConfirmed?: boolean; isDryRun?: boolean; noLimit?: boolean; rowCap?: number };
     }, token?: CancellationToken): Promise<QueryResultResponse> {
         await this.ensureConnected();
@@ -1077,7 +1071,7 @@ export class DaemonClient implements vscode.Disposable {
         return result;
     }
 
-    // ── Query Export & Explain ──────────────────────────────────────────────
+    // ── Query Export ──────────────────────────────────────────────
 
     /**
      * Exports query results in the specified format (CSV, TSV, or JSON).
@@ -1096,19 +1090,6 @@ export class DaemonClient implements vscode.Disposable {
         this.log.info(`Calling query/export...`);
         const result = await this.connection!.sendRequest(RPC_QUERY_EXPORT, params);
         this.log.debug(`Exported ${result.rowCount} rows as ${result.format}`);
-        return result;
-    }
-
-    /**
-     * Returns the execution plan (FetchXML) for a SQL query.
-     * Since Dataverse SQL is transpiled to FetchXML, the transpiled FetchXML
-     * serves as the execution plan.
-     */
-    async queryExplain(params: { sql: string; environmentUrl?: string; profileName?: string; profileIdentity?: string }): Promise<QueryExplainResponse> {
-        await this.ensureConnected();
-        this.log.debug('Calling query/explain...');
-        const result = await this.connection!.sendRequest(RPC_QUERY_EXPLAIN, params);
-        this.log.debug(`Got explain plan (${result.format})`);
         return result;
     }
 

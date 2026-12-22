@@ -109,7 +109,6 @@ public class ProtocolContractTests : IClassFixture<DaemonTestFixture>
         "profiles/invalidate",
         "profiles/rename",
         "query/complete",
-        "query/explain",
         "query/export",
         "query/fetch",
         "query/history/delete",

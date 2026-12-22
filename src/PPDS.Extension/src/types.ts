@@ -116,8 +116,6 @@ export interface QueryResultResponse {
     executedFetchXml: string | null;
     executionTimeMs: number;
     queryMode?: 'tds' | 'dataverse' | null;
-    dataSources?: { label: string; isRemote: boolean }[];
-    appliedHints?: string[];
     warnings?: string[];
     dryRun?: boolean;
     plan?: QueryPlanDescription;
@@ -276,14 +274,8 @@ export interface QueryExportResponse {
     content: string;
     format: string;
     rowCount: number;
-}
-
-// ── Explain ─────────────────────────────────────────────────────────────────
-
-export interface QueryExplainResponse {
-    plan: string;
-    format: string;
-    fetchXml?: string;
+    /** True when the export stopped at its row limit. */
+    moreRecords?: boolean;
 }
 
 // ── IntelliSense / Completion types ─────────────────────────────────

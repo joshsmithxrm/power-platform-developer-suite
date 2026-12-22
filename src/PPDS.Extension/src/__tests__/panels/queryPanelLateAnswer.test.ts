@@ -41,6 +41,8 @@ const CONFIRM = 'Execute Anyway';
 const DML = 'DELETE FROM account WHERE name = 1';
 const FIRST = 'SELECT name FROM account';
 const SECOND = 'SELECT fullname FROM contact';
+// Only FetchXML has result pages.
+const FETCH = '<fetch><entity name="account"/></fetch>';
 const NOT_SHOWN = 'Not shown: the panel\'s environment or profile changed while this query was running. Run it again for the current environment.';
 
 function response(overrides: Partial<QueryResultResponse> = {}): QueryResultResponse {
@@ -193,11 +195,12 @@ describe('Data Explorer: an answer that arrives after a newer execution started'
 
     it('a late page of Load More is not appended to the newer result', async () => {
         const { panel, daemon, posted } = setupPanel();
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
         let page!: Held;
-        daemon.querySql.mockImplementation((params: any) => params.page
+        daemon.queryFetch.mockImplementation((params: any) => params.page
             ? new Promise((resolve, reject) => { page = { resolve, reject }; })
-            : Promise.resolve(response({ records: [{ fullname: 'Newer' }] })));
+            : Promise.resolve(response()));
+        daemon.querySql.mockResolvedValue(response({ records: [{ fullname: 'Newer' }] }));
         const loading = panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
         await vi.waitFor(() => expect(page).toBeDefined());
         await panel.handleMessage({ command: 'executeQuery', sql: SECOND, language: 'sql' });
@@ -366,9 +369,9 @@ describe('Data Explorer: an answer that arrives after the panel switched environ
 
     it('a late page of Load More is not appended after the switch', async () => {
         const { panel, daemon, posted } = setupPanel();
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
         let page!: Held;
-        daemon.querySql.mockImplementation(() => new Promise((resolve, reject) => { page = { resolve, reject }; }));
+        daemon.queryFetch.mockImplementation(() => new Promise((resolve, reject) => { page = { resolve, reject }; }));
         const loading = panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
         await vi.waitFor(() => expect(page).toBeDefined());
         await switchTo(panel, OTHER_ENV);
@@ -387,8 +390,8 @@ const CLEARED = 'The environment or profile changed. Run a query to see results 
 
 describe('Data Explorer: Load More and Export after the panel switched environment or profile', () => {
     async function runPagedQuery(panel: any, daemon: any): Promise<void> {
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'From Target' }], moreRecords: true, pagingCookie: 'target-cookie' }));
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'From Target' }], moreRecords: true, pagingCookie: 'target-cookie' }));
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
     }
 
     it('a switch clears the last result and tells the webview to drop its rows and paging state', async () => {
@@ -437,11 +440,11 @@ describe('Data Explorer: Load More and Export after the panel switched environme
         const { panel, daemon, posted } = setupPanel();
         await runPagedQuery(panel, daemon);
         await switchTo(panel, OTHER_ENV);
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'From Other' }], moreRecords: true, pagingCookie: 'other-cookie' }));
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'From Other, page 2' }] }));
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'From Other' }], moreRecords: true, pagingCookie: 'other-cookie' }));
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'From Other, page 2' }] }));
         await panel.handleMessage({ command: 'loadMore', pagingCookie: 'other-cookie', page: 2 });
-        expect(daemon.querySql).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pagingCookie: 'other-cookie', environmentUrl: OTHER }), expect.anything());
+        expect(daemon.queryFetch).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pagingCookie: 'other-cookie', environmentUrl: OTHER }), expect.anything());
         expect(panel.allRecords).toEqual([{ name: 'From Other' }, { name: 'From Other, page 2' }]);
         const rows = posted().filter(message => message.command === 'queryResult' || message.command === 'appendResults')
             .flatMap(message => message.data.records.map((record: any) => record.name));
@@ -468,7 +471,7 @@ describe('Data Explorer: Load More and Export after the panel switched environme
         host.saveDialog.mockResolvedValue({ fsPath: 'query_results.csv' });
         await panel.handleMessage({ command: 'exportResults' });
         expect(host.quickPick.mock.calls[0][1].title).toBe('Export 1 rows from Target Env');
-        expect(daemon.queryExport).toHaveBeenCalledWith(expect.objectContaining({ sql: FIRST, environmentUrl: ENV, profileName: 'p' }));
+        expect(daemon.queryExport).toHaveBeenCalledWith(expect.objectContaining({ fetchXml: FETCH, environmentUrl: ENV, profileName: 'p' }));
         expect(host.info).toHaveBeenLastCalledWith('Exported 1 rows from Target Env to query_results.csv');
     });
 
@@ -480,7 +483,7 @@ describe('Data Explorer: Load More and Export after the panel switched environme
         if (!captured) panel.profileName = sent;
         await runPagedQuery(panel, daemon);
         await panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
-        const more = daemon.querySql.mock.calls.at(-1)[0];
+        const more = daemon.queryFetch.mock.calls.at(-1)[0];
         expect(more).toMatchObject(captured ? { page: 2, profileIdentity: 'id' } : { page: 2, profileName: sent });
         await panel.handleMessage({ command: 'exportResults', format: 'clipboard' });
         expect(daemon.queryExport).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ profileName: sent }));
@@ -509,11 +512,11 @@ describe('Data Explorer: Load More and Export after the panel switched environme
 
 describe('Data Explorer: Cancel during Load More', () => {
     async function holdPage(panel: any, daemon: any): Promise<{ page: () => Held; token: () => any; loading: Promise<void> }> {
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'Page 1' }], moreRecords: true, pagingCookie: 'cookie' }));
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'Page 1' }], moreRecords: true, pagingCookie: 'cookie' }));
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
         let page: Held | undefined;
         let token: any;
-        daemon.querySql.mockImplementation((_params: any, cancellation: any) => {
+        daemon.queryFetch.mockImplementation((_params: any, cancellation: any) => {
             token = cancellation;
             return new Promise((resolve, reject) => { page = { resolve, reject }; });
         });
@@ -689,8 +692,8 @@ describe('Data Explorer: the same environment picked twice in quick succession',
 
     it('the result on screen is kept and Load More still pages it', async () => {
         const { panel, daemon, posted } = setupPanel(false);
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'Page 1' }], moreRecords: true, pagingCookie: 'cookie' }));
-        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'Page 1' }], moreRecords: true, pagingCookie: 'cookie' }));
+        await panel.handleMessage({ command: 'executeQuery', sql: FETCH, language: 'xml' });
         const { configs, first, second } = await pickTwice(panel, daemon);
         configs[1].resolve({ resolvedColor: 'Blue' });
         await second;
@@ -698,7 +701,7 @@ describe('Data Explorer: the same environment picked twice in quick succession',
         await first;
         expect(commands(posted())).not.toContain('resultsCleared');
         expect(panel.allRecords).toEqual([{ name: 'Page 1' }]);
-        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'Page 2' }] }));
+        daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'Page 2' }] }));
         await panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
         expect(posted().at(-1)).toMatchObject({ command: 'appendResults' });
         expect(panel.allRecords).toEqual([{ name: 'Page 1' }, { name: 'Page 2' }]);
