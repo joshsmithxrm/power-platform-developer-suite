@@ -364,6 +364,13 @@ public static class UpdateCommand
                 var ids = await dataQueryService.QueryIdsByFilterAsync(entity, filter, limit, cancellationToken);
                 if (ids.Count == 0)
                 {
+                    // The reviewed records no longer match: that is a refusal, not a run with nothing to do.
+                    if (reviewed != null)
+                    {
+                        await dataQueryService.EnsureReviewedAsync(
+                            new DataChange(DataChangeKind.Update, entity, []), reviewed, cancellationToken);
+                    }
+
                     if (!globalOptions.IsJsonMode)
                     {
                         Console.Error.WriteLine("No records match the filter.");
@@ -464,7 +471,7 @@ public static class UpdateCommand
                 }
                 else
                 {
-                    ReviewedChange.WriteCode(preview!);
+                    ReviewedChange.WriteCode(preview!, shown);
                     Console.Error.WriteLine("[Dry-Run] No records updated.");
                 }
                 return ExitCodes.Success;

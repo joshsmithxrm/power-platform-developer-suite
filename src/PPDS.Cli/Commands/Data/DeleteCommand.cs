@@ -318,6 +318,13 @@ public static class DeleteCommand
                 idsToDelete = (await dataQueryService.QueryIdsByFilterAsync(entity, filter, limit, cancellationToken)).ToList();
                 if (idsToDelete.Count == 0)
                 {
+                    // The reviewed records no longer match: that is a refusal, not a run with nothing to do.
+                    if (reviewed != null)
+                    {
+                        await dataQueryService.EnsureReviewedAsync(
+                            new DataChange(DataChangeKind.Delete, entity, []), reviewed, cancellationToken);
+                    }
+
                     if (!globalOptions.IsJsonMode)
                     {
                         Console.Error.WriteLine("No records match the filter.");
@@ -352,13 +359,14 @@ public static class DeleteCommand
                 ? await dataQueryService.PreviewChangeAsync(change, cancellationToken)
                 : null;
 
+            var shown = idsToDelete.Count <= 10 ? idsToDelete.Count : 5;
+
             // Show preview and get confirmation
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine($"Records to delete: {idsToDelete.Count}");
                 Console.Error.WriteLine();
 
-                var shown = idsToDelete.Count <= 10 ? idsToDelete.Count : 5;
                 if (shown < idsToDelete.Count)
                 {
                     Console.Error.WriteLine($"  (showing first {shown} of {idsToDelete.Count})");
@@ -397,7 +405,7 @@ public static class DeleteCommand
                 }
                 else
                 {
-                    ReviewedChange.WriteCode(preview!);
+                    ReviewedChange.WriteCode(preview!, shown);
                     Console.Error.WriteLine("[Dry-Run] No records deleted.");
                 }
                 return ExitCodes.Success;

@@ -64,7 +64,7 @@ public sealed record UpdatePreviewValue(string? Value, string? Label = null, boo
         column?.Options?.FirstOrDefault(o => o.Value == choice.Value)?.Label;
 
     // A stored 1.5 comes back as 1.5000000000, which is the same number.
-    private static string Number(decimal value) => value.ToString("0.############################", CultureInfo.InvariantCulture);
+    internal static string Number(decimal value) => value.ToString("0.############################", CultureInfo.InvariantCulture);
 
     private static bool IsDateOnly(AttributeMetadataDto? column) =>
         column?.DateTimeBehavior == "DateOnly" ||

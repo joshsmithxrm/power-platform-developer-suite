@@ -18,7 +18,7 @@ internal static class ReviewedChange
     {
         var option = new Option<string?>("--reviewed")
         {
-            Description = $"The review code that --dry-run gave: {verb}s without a prompt, but only if it is the change of that preview and none of its records was written or deleted since; otherwise nothing is {verb}d and the changed records are named. A change in a related table is not noticed: if the records were selected by one, run that query again first. Nor is a record written in the moment between this check and the {verb}"
+            Description = $"The review code that --dry-run gave: {verb}s without a prompt, but only if it is the change of that preview and none of its records was written or deleted since; otherwise nothing is {verb}d, and the changed records are named when it can be told which they are. A change in a related table is not noticed: if the records were selected by one, run that query again first. Nor is a record written in the moment between this check and the {verb}. --bypass-plugins and --bypass-flows are not part of the code"
         };
         option.Validators.Add(result =>
         {
@@ -31,10 +31,15 @@ internal static class ReviewedChange
     }
 
     /// <summary>Writes the review code of a dry run, or why there is none.</summary>
-    internal static void WriteCode(DataChangePreview preview)
+    internal static void WriteCode(DataChangePreview preview, int shown)
     {
         if (preview.ReviewCode != null)
         {
+            if (shown < preview.Records.Count)
+            {
+                Console.Error.WriteLine($"{preview.Records.Count - shown} more record(s) are not shown above; the review code covers them too. To see them all, use -f json.");
+            }
+
             Console.Error.WriteLine($"Review code: {preview.ReviewCode}");
             Console.Error.WriteLine("To make exactly this change, run the command again with --reviewed and this code instead of --dry-run.");
         }

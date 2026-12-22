@@ -244,8 +244,7 @@ public sealed class DataQueryService : IDataQueryService
         {
             var columns = (await _metadata.GetAttributesAsync(change.Entity, cancellationToken))
                 .ToDictionary(c => c.LogicalName, StringComparer.OrdinalIgnoreCase);
-            var (organization, current) = await ReadRecordsAsync(
-                change, columns, change.Records.SelectMany(r => r.Attributes.Keys), cancellationToken);
+            var (organization, current) = await ReadRecordsAsync(change, columns, cancellationToken);
             var states = States(change, columns, current);
             var records = change.Records.Select((record, index) =>
             {
@@ -275,12 +274,13 @@ public sealed class DataQueryService : IDataQueryService
 
         var (_, now) = await ReadStatesAsync(preview.Change, cancellationToken);
         var changed = preview.States.Zip(now)
-            .Where(pair => pair.First.Found != pair.Second.Found || pair.First.Version != pair.Second.Version)
+            .Where(pair => pair.First.Found != pair.Second.Found || pair.First.Version != pair.Second.Version ||
+                pair.First.Values != pair.Second.Values)
             .Select(pair => pair.Second with { Name = pair.Second.Name ?? pair.First.Name })
             .ToList();
         if (changed.Count > 0)
         {
-            throw new RecordsChangedException(preview.Change, changed);
+            throw new RecordsChangedException(preview.Change, changed, complete: true);
         }
     }
 
@@ -301,7 +301,7 @@ public sealed class DataQueryService : IDataQueryService
         {
             var columns = (await _metadata.GetAttributesAsync(change.Entity, cancellationToken))
                 .ToDictionary(c => c.LogicalName, StringComparer.OrdinalIgnoreCase);
-            var (organization, current) = await ReadRecordsAsync(change, columns, [], cancellationToken);
+            var (organization, current) = await ReadRecordsAsync(change, columns, cancellationToken);
             return (organization, States(change, columns, current));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -317,11 +317,10 @@ public sealed class DataQueryService : IDataQueryService
     private async Task<(string? Organization, Dictionary<Guid, Entity> Records)> ReadRecordsAsync(
         DataChange change,
         Dictionary<string, AttributeMetadataDto> columns,
-        IEnumerable<string> fields,
         CancellationToken cancellationToken)
     {
         var idColumn = columns.Values.First(c => c.IsPrimaryId).LogicalName;
-        var readable = fields
+        var readable = change.Records.SelectMany(r => r.Attributes.Keys)
             .Append(NameColumn(columns))
             .Append(VersionColumn)
             .OfType<string>()
@@ -358,8 +357,9 @@ public sealed class DataQueryService : IDataQueryService
         var name = NameColumn(columns);
         return change.Records.Select(record => current.TryGetValue(record.Id, out var row)
             ? new RecordState(record.Id, name == null ? null : row.GetAttributeValue<string>(name), Found: true,
-                row.Contains(VersionColumn) ? row[VersionColumn] as long? : null)
-            : new RecordState(record.Id, Name: null, Found: false, Version: null)).ToList();
+                row.Contains(VersionColumn) ? row[VersionColumn] as long? : null,
+                ReviewCode.HashValues(row, record.Attributes.Keys))
+            : new RecordState(record.Id, Name: null, Found: false, Version: null, Values: "")).ToList();
     }
 
     private static string? NoReviewCodeReason(string? organization, IReadOnlyList<RecordState> states)
@@ -372,7 +372,7 @@ public sealed class DataQueryService : IDataQueryService
 
         if (states.Any(s => s.Version == null))
         {
-            return "Dataverse gives no row version for this table, so a change made after this preview would not be noticed.";
+            return "Dataverse gives no row version for this table, so not every change made after this preview would be noticed.";
         }
 
         return organization == null ? "Dataverse did not say which environment this is." : null;

@@ -33,11 +33,12 @@ public sealed class ReviewedChangeCommandTests : IDisposable
 {
     private readonly FakeFetchXmlDataverse _fake = new("account");
     private readonly List<Guid> _written = [];
+    private bool _byFilter;
     private readonly string _file = Path.Combine(Path.GetTempPath(), $"ppds-reviewed-{Guid.NewGuid():N}.csv");
 
     public ReviewedChangeCommandTests()
     {
-        foreach (var label in new[] { "a", "b", "c" }) _fake.Add(label, ("name", $"Account {label}"), ("description", "old"));
+        foreach (var label in new[] { "a", "b", "c" }) _fake.Add(label, ("name", $"Account {label}"), ("description", "old"), ("accountnumber", "before"));
         WriteFile("new", "a", "b", "c");
     }
 
@@ -77,7 +78,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         output.RootElement.GetProperty("changedRecords").EnumerateArray()
             .Select(r => (r.GetProperty("recordId").GetGuid(), r.GetProperty("name").GetString(), r.GetProperty("found").GetBoolean()))
             .Should().Equal((_fake.IdOf("b"), "Account b", true), (gone, null, false));
-        stderr.Should().Contain("2 of the 3 record(s) of 'account' changed after the preview. Nothing was changed.")
+        stderr.Should().Contain("At least 2 of the record(s) of 'account' changed after the preview. Nothing was changed.")
             .And.Contain($"  Account b ({_fake.IdOf("b")})").And.Contain($"  {gone}: no longer there").And.NotContain("Account a");
     }
 
@@ -120,14 +121,12 @@ public sealed class ReviewedChangeCommandTests : IDisposable
 
     [Theory]
     [InlineData("other value")]
-    [InlineData("fewer records")]
     [InlineData("other environment")]
     [InlineData("other operation")]
     public async Task ACodeOfAnotherChange_IsRefused(string difference)
     {
         var code = await CodeAsync(difference == "other operation" ? "delete" : "update");
         if (difference == "other value") WriteFile("newer", "a", "b", "c");
-        if (difference == "fewer records") WriteFile("new", "a", "b");
         if (difference == "other environment") _fake.OrganizationId = Guid.NewGuid();
 
         var (exit, stdout, _) = await RunAsync("update", null, "--reviewed", code, "-f", "json");
@@ -135,6 +134,82 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         exit.Should().Be(ExitCodes.InvalidArguments);
         stdout.Should().Contain(ErrorCodes.Validation.InvalidValue).And.Contain("The review code is for another change");
         _written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task APreviewedValueChangedWithoutANewRowVersion_IsNotOverwritten()
+    {
+        var code = await CodeAsync("update");
+        _fake.SetInRelatedTable("b", "description", "someone else's text");
+
+        var (exit, stdout, _) = await RunAsync("update", null, "--reviewed", code, "-f", "json");
+        (await CodeAsync("update")).Should().NotBe(code);
+
+        exit.Should().Be(ExitCodes.Failure);
+        stdout.Should().Contain(ErrorCodes.Operation.SelectionChanged).And.Contain("Which ones differ cannot be told");
+        _written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task APreviewedValueChangedWithoutANewRowVersionWhileThePreviewIsRead_IsNamed_AndNothingIsWritten()
+    {
+        var (exit, _, stderr) = await RunAsync("update", () => _fake.SetInRelatedTable("b", "description", "someone else's text"));
+
+        exit.Should().Be(ExitCodes.Failure);
+        stderr.Should().Contain("1 of the 3 record(s) of 'account' changed after the preview.").And.Contain($"  Account b ({_fake.IdOf("b")})");
+        _written.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task AFileWithOtherRecords_IsRefused(string verb)
+    {
+        var code = await CodeAsync(verb);
+        WriteFile("new", "a", "b");
+
+        var (exit, stdout, _) = await RunAsync(verb, null, "--reviewed", code, "-f", "json");
+
+        exit.Should().Be(ExitCodes.Failure);
+        stdout.Should().Contain(ErrorCodes.Operation.SelectionChanged).And.Contain("are not the ones of the preview");
+        _written.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("update", 0)]
+    [InlineData("update", 1)]
+    [InlineData("update", 3)]
+    [InlineData("delete", 0)]
+    [InlineData("delete", 1)]
+    [InlineData("delete", 3)]
+    public async Task AFilterThatSelectsOtherRecords_IsRefused_AlsoWhenItSelectsNone(string verb, int noLongerMatching)
+    {
+        _byFilter = true;
+        var code = await CodeAsync(verb);
+        foreach (var label in new[] { "a", "b", "c" }.Take(noLongerMatching)) _fake.Set(label, "accountnumber", "after");
+
+        var (exit, stdout, _) = await RunAsync(verb, null, "--reviewed", code, "-f", "json");
+
+        exit.Should().Be(noLongerMatching == 0 ? ExitCodes.Success : ExitCodes.Failure);
+        _written.Should().HaveCount(noLongerMatching == 0 ? 3 : 0);
+        if (noLongerMatching > 0)
+            stdout.Should().Contain(ErrorCodes.Operation.SelectionChanged).And.Contain("are not the ones of the preview");
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task AFilterThatSelectsNothing_DoesNotAcceptTextThatIsNoCode(string verb)
+    {
+        _byFilter = true;
+        foreach (var label in new[] { "a", "b", "c" }) _fake.Set(label, "accountnumber", "after");
+
+        var (exit, stdout, _) = await RunAsync(verb, null, "--reviewed", "nonsense", "-f", "json");
+        var (exitWithoutCode, _, _) = await RunAsync(verb, null, "--force", "-f", "json");
+
+        exit.Should().Be(ExitCodes.InvalidArguments);
+        stdout.Should().Contain("is not a review code");
+        exitWithoutCode.Should().Be(ExitCodes.Success, "without a code there is nothing to compare");
     }
 
     [Theory]
@@ -204,7 +279,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
 
         var (_, _, stderr) = await RunAsync("update", null, "--reviewed", code);
 
-        stderr.Should().Contain("1 of the 1001 record(s)").And.Contain("  r1000 (");
+        stderr.Should().Contain("At least 1 of the record(s)").And.Contain("  r1000 (");
         _written.Should().BeEmpty();
     }
 
@@ -228,7 +303,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         return output.RootElement.GetProperty("reviewCode").GetString()!;
     }
 
-    /// <summary>Runs the command on the file. With <paramref name="whileAsked"/> the person confirms, after it has run.</summary>
+    /// <summary>Runs the command on the file, or on a filter when <see cref="_byFilter"/> is set. With <paramref name="whileAsked"/> the person confirms, after it has run.</summary>
     private async Task<(int Exit, string Stdout, string Stderr)> RunAsync(string verb, Action? whileAsked, params string[] args)
     {
         var (oldOut, oldError, oldIn, oldRedirected) = (Console.Out, Console.Error, Console.In, DataCommandGroup.IsInputRedirected);
@@ -240,7 +315,10 @@ public sealed class ReviewedChangeCommandTests : IDisposable
             Console.SetIn(new Confirmation($"{verb} 3", whileAsked));
             DataCommandGroup.IsInputRedirected = () => whileAsked == null;
             var command = verb == "delete" ? DeleteCommand.Create(Provider) : UpdateCommand.Create(Provider);
-            var parsed = command.Parse(["--entity", "account", "--file", _file, .. args]);
+            string[] input = !_byFilter ? ["--file", _file]
+                : verb == "delete" ? ["--filter", "accountnumber = 'before'"]
+                : ["--filter", "accountnumber = 'before'", "--set", "description=new"];
+            var parsed = command.Parse(["--entity", "account", .. input, .. args]);
             parsed.Errors.Should().BeEmpty();
             return (await parsed.InvokeAsync(), stdout.ToString(), stderr.ToString());
         }

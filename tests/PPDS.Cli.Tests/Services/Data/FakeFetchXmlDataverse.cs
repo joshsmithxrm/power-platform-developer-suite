@@ -63,6 +63,13 @@ internal sealed class FakeFetchXmlDataverse
         _versions[row.Id] = ++_lastVersion;
     }
 
+    /// <summary>
+    /// Changes a value of a row whose row version stays, as Dataverse does for a value it keeps in another table: the
+    /// city of an account is written in the table of addresses.
+    /// </summary>
+    public void SetInRelatedTable(string label, string column, object? value) =>
+        _rows.Single(r => r.Label == label).Values[column] = value;
+
     /// <summary>Deletes a row, as another user would between two reads.</summary>
     public void Remove(string label) => _rows.RemoveAll(r => r.Label == label);
 

@@ -42,7 +42,11 @@ public sealed record DataChangePreview(
 /// <param name="Name">The value of the table's primary name column, if known.</param>
 /// <param name="Found">False when Dataverse returned no such record.</param>
 /// <param name="Version">The row version, which Dataverse raises on every write to the record; null when it gave none.</param>
-public sealed record RecordState(Guid Id, string? Name, bool Found, long? Version);
+/// <param name="Values">
+/// A hash of the current values of the columns an update writes. Some of them are kept in another table, such as the
+/// address of an account: a write there changes the value and not the row version.
+/// </param>
+public sealed record RecordState(Guid Id, string? Name, bool Found, long? Version, string Values);
 
 /// <summary>
 /// The records are not as they were in the preview, so nothing was written (#1705).
@@ -51,17 +55,20 @@ public sealed class RecordsChangedException : PpdsException
 {
     /// <summary>Initializes a new instance of the <see cref="RecordsChangedException"/> class.</summary>
     /// <param name="change">The change that was refused.</param>
-    /// <param name="records">The records that differ, as they are now; empty when it cannot be told which ones do.</param>
-    public RecordsChangedException(DataChange change, IReadOnlyList<RecordState> records)
+    /// <param name="records">The records known to differ, as they are now; empty when it cannot be told which ones do.</param>
+    /// <param name="complete">Whether these are all the records that differ.</param>
+    public RecordsChangedException(DataChange change, IReadOnlyList<RecordState> records, bool complete)
         : base(ErrorCodes.Operation.SelectionChanged,
             (records.Count == 0
-                ? $"The records of '{change.Entity}' are not as they were in the preview."
-                : $"{records.Count} of the {change.Records.Count} record(s) of '{change.Entity}' changed after the preview.") +
+                ? $"The records of '{change.Entity}' are not the ones of the preview, or not as they were in it. Which ones differ cannot be told."
+                : complete
+                    ? $"{records.Count} of the {change.Records.Count} record(s) of '{change.Entity}' changed after the preview."
+                    : $"At least {records.Count} of the record(s) of '{change.Entity}' changed after the preview.") +
             " Nothing was changed. Run the command again with --dry-run and check the new preview.")
     {
         Records = records;
     }
 
-    /// <summary>The records that differ, as they are now. Empty when it cannot be told which ones do.</summary>
+    /// <summary>The records known to differ, as they are now. Empty when it cannot be told which ones do.</summary>
     public IReadOnlyList<RecordState> Records { get; }
 }
