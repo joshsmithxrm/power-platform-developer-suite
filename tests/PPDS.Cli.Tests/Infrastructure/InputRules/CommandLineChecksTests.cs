@@ -49,6 +49,20 @@ public sealed class CommandLineChecksTests
         return (Nullable.GetUnderlyingType(type) ?? type).IsEnum;
     }
 
+    /// <summary>A profile saved with a blank name cannot be chosen by its name (#2062).</summary>
+    [Theory]
+    [InlineData("auth create --name", "")]
+    [InlineData("auth create --name", "  ")]
+    [InlineData("auth update --index 1 --name", "")]
+    [InlineData("auth name --index 1 --name", "")]
+    public void ABlankProfileName_IsRefused(string line, string name)
+    {
+        var parsed = Program.Parse(Root.Value, [.. line.Split(' '), name]);
+
+        Assert.Equal("Profile name cannot be blank", Assert.Single(parsed.Errors).Message);
+        Assert.Empty(Program.Parse(Root.Value, [.. line.Split(' '), "Dev"]).Errors);
+    }
+
     [Fact]
     public void UnknownOption_IsRefusedByEveryCommandWithAPositionalArgument()
     {

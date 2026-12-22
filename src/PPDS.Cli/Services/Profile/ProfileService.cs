@@ -293,7 +293,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             // Build profile
             var profile = new AuthProfile
             {
-                Name = request.Name,
+                Name = string.IsNullOrWhiteSpace(request.Name) ? null : request.Name,
                 AuthMethod = authMethod,
                 Cloud = cloud,
                 TenantId = request.TenantId,
