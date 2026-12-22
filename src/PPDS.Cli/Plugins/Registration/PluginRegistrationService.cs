@@ -33,8 +33,6 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     private readonly IShakedownGuard _guard;
     private readonly ILogger<PluginRegistrationService> _logger;
 
-    // Cache for entity type codes (ETCs) - some like pluginpackage vary by environment
-
     #region Dataverse Constants
 
     // Solution component type codes (from Microsoft.Crm.Sdk.Messages.ComponentType)
@@ -1231,6 +1229,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         _guard.EnsureCanMutate("plugins.assembly.upsert");
         // Refuses a name shared by several assemblies (Validation.InvalidValue) before any write.
         var existing = await GetAssemblyByNameAsync(name, cancellationToken);
+        if (!string.IsNullOrEmpty(solutionName)) await RequireUnmanagedSolutionAsync(solutionName, cancellationToken);
 
         if (existing != null)
         {
@@ -1292,6 +1291,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 $"Assembly '{existing.Name}' belongs to a plugin package and cannot be updated on its own. Update the package instead.");
 
         EnsureFileIsAssembly(content, existing.Name);
+
+        if (!string.IsNullOrEmpty(solutionName)) await RequireUnmanagedSolutionAsync(solutionName, cancellationToken);
 
         // Only the binary is sent: the record keeps its own name, isolation mode and source type.
         var entity = new PluginAssembly
@@ -2599,7 +2600,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 ErrorCodes.Plugin.NotFound);
 
         // Check for steps
-        var steps = await ListStepsForTypeAsync(pluginTypeId, options: null, cancellationToken);
+        var steps = await ListStepsToUnregisterAsync("Type", pluginType.TypeName, [pluginType], cancellationToken);
 
         if (steps.Count > 0 && !force)
         {
@@ -2630,6 +2631,34 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         result.TypesDeleted = 1;
 
         return result;
+    }
+
+    /// <summary>
+    /// Lists the steps of the types that are about to be deleted, and refuses when one is hidden (GH #2378). Dataverse
+    /// does not delete a type that still has a step, and a hidden step is usually the one it made for a Custom API,
+    /// which would stop working without it.
+    /// </summary>
+    private async Task<List<PluginStepInfo>> ListStepsToUnregisterAsync(
+        string entityType, string entityName, IEnumerable<PluginTypeInfo> types, CancellationToken cancellationToken)
+    {
+        var steps = new List<PluginStepInfo>();
+        var hidden = new List<string>();
+        foreach (var type in types)
+        {
+            var typeSteps = await ListStepsForTypeAsync(type.Id, new PluginListOptions(IncludeHidden: true), cancellationToken);
+            steps.AddRange(typeSteps);
+            hidden.AddRange(typeSteps.Where(step => step.IsHidden).Select(step => $"\"{step.Name}\" ({step.Id}) of {type.TypeName}"));
+        }
+
+        if (hidden.Count > 0)
+            throw new UnregisterException(
+                $"Hidden steps are in the way, and PPDS does not delete them for you: {string.Join(", ", hidden)}. Nothing was deleted. " +
+                "Dataverse makes such a step for each Custom API. Remove the Custom API first with 'ppds custom-apis unregister', " +
+                "or a hidden step of your own with 'ppds plugins unregister step', then try again.",
+                entityName,
+                entityType,
+                ErrorCodes.Operation.NotSupported);
+        return steps;
     }
 
     /// <summary>
@@ -2665,13 +2694,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         // Get types and their steps
         var types = await ListTypesForAssemblyAsync(assemblyId, cancellationToken);
-        var totalSteps = 0;
-
-        foreach (var type in types)
-        {
-            var steps = await ListStepsForTypeAsync(type.Id, options: null, cancellationToken);
-            totalSteps += steps.Count;
-        }
+        var totalSteps = (await ListStepsToUnregisterAsync("Assembly", assembly.Name, types, cancellationToken)).Count;
 
         if (totalSteps > 0 && !force)
         {
@@ -2740,6 +2763,10 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             EntityName = package.Name,
             EntityType = "Package"
         };
+
+        // A hidden step in any assembly must stop this before the first assembly loses its types.
+        foreach (var assembly in assemblies)
+            await ListStepsToUnregisterAsync("Package", package.Name, await ListTypesForAssemblyAsync(assembly.Id, cancellationToken), cancellationToken);
 
         // Package-owned assemblies cannot be deleted directly. Delete their manually
         // registered descendants, then let deleting the package cascade the assemblies.
@@ -2884,6 +2911,13 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
     #region Private Helpers
 
+    /// <inheritdoc />
+    public async Task RequireUnmanagedSolutionAsync(string solutionName, CancellationToken cancellationToken = default)
+    {
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        await RequireUnmanagedSolutionAsync(solutionName, client, cancellationToken);
+    }
+
     private async Task RequireUnmanagedSolutionAsync(string solutionName, IOrganizationService client, CancellationToken cancellationToken)
     {
         var query = new QueryExpression(Solution.EntityLogicalName) { ColumnSet = new ColumnSet(Solution.Fields.IsManaged) };
@@ -2893,7 +2927,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 $"Solution '{solutionName}' was not found. Give its unique name, not its display name. Nothing was written.");
         if (solution.GetAttributeValue<bool?>(Solution.Fields.IsManaged) == true)
             throw new PpdsException(ErrorCodes.Validation.InvalidValue,
-                $"Solution '{solutionName}' is managed, so a step cannot be added to it. Nothing was written.");
+                $"Solution '{solutionName}' is managed, so nothing can be added to it. Nothing was written.");
     }
 
     private async Task<Guid> CreateStepAsync(
