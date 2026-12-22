@@ -259,8 +259,9 @@ public sealed class ColumnRequiredLevelWebApiTests
         var env = new FakeColumnEnvironment(Text(AttributeRequiredLevel.None));
         env.WebFaults[FakeColumnEnvironment.WebPut] = new HttpRequestException("SENTINEL", null, System.Net.HttpStatusCode.Forbidden);
 
-        var ex = await Assert.ThrowsAsync<PpdsException>(() => env.Service.UpdateColumnAsync(Update(r => r.RequiredLevel = "Required")));
+        var ex = await Assert.ThrowsAnyAsync<PpdsException>(() => env.Service.UpdateColumnAsync(Update(r => r.RequiredLevel = "Required")));
 
+        Assert.Equal(ErrorCodes.Auth.InsufficientPermissions, ex.ErrorCode);
         Assert.Contains("403", ex.UserMessage);
         Assert.Contains("Nothing was changed", ex.UserMessage);
     }

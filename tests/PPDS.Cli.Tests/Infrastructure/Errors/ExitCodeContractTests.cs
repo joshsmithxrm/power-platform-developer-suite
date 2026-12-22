@@ -63,6 +63,7 @@ public class ExitCodeContractTests
             ("plugins clean", 1, "some of the registrations were not deleted"),
             ("plugins diff", 1, "the environment differs from the file"),
             ("plugins diff", 12, "a part of the environment could not be read"),
+            ("plugins deploy", 2, "an assembly was not deployed; its own error code is in the output"),
             ("plugins deploy", 1, "the check after the deployment found a difference"),
             ("plugins deploy", 12, "the check after the deployment could not be completed"),
         ]),

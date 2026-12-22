@@ -235,14 +235,17 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 
 | What happened | Before | Now |
 |---|---|---|
-| A write was sent and could not be confirmed: a change of a table, column or choice (`MetadataAuthoring.WriteNotConfirmed`, `MetadataAuthoring.PublishNotCompleted`), `solutions import`, `flows enable`, `flows disable`, a view, a plug-in step or image, `forms repair-bindings` | 1, 2 or 10 | 12 |
+| A write was sent and could not be confirmed: a change of a table, column or choice (`MetadataAuthoring.WriteNotConfirmed`, `MetadataAuthoring.PublishNotCompleted`), the publish after it, `solutions import`, `flows enable`, `flows disable`, a view, a plug-in step or image, `forms repair-bindings` | 1, 2 or 10 | 12 |
 | `import-jobs wait` stopped waiting, so the import can still be running | 2 | 12 |
+| Dataverse did not answer a change of a table, column or choice in time | 4 | 12 |
 | `data copy` or `data import` was broken off, not by you, after records may have been written | 2 | 12 |
 | An `auth` or `env` command failed | 2 | The exit code of the error: 3, 4, 5, 6 or 10 |
 | `data export`, `data schema`, `data load` or `data copy` failed before it wrote anything | 2 | The exit code of the error |
 | A profile or an environment does not exist | 2, 4 or 5 | 6 |
+| The command line is not complete, for example without a required option | 1 | 3 |
 | An environment name fits more than one environment, or an environment URL is not valid | 4 | 3 |
-| A file you named does not exist: `solutions import`, `deployment-settings validate`, `model-driven-app set-sitemap-xml` | 3 | 6 |
+| `webresources push` or `webresources pull` found a folder of another environment | 4 | 3 |
+| A file you named does not exist: `solutions import`, `deployment-settings validate`, `model-driven-app set-sitemap-xml`, `webresources push` | 3 | 6 |
 | A `metadata` command got a value or a set of options that it cannot use | 8 | 3 |
 | A `metadata` command got a table or an option that does not exist | 8 | 6 |
 | A `metadata` command got a name that is already taken | 8 | 10 |
@@ -250,7 +253,7 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 | A name is in use, other components depend on it, or a draft or record changed meanwhile | 2 | 10 |
 | The environment is read-only, the component is managed, or a privilege is missing | 2 | 9 |
 | The SQL or FetchXML cannot be read, or SQL is not one read-only SELECT | 2 | 3 |
-| The SQL endpoint cannot be used | 2 | 4 |
+| The SQL endpoint cannot be used, or a web resource came back without its content | 2 | 4 |
 | `deployment-settings validate` found errors in the file | 2 | 8 |
 | `solutions export` got a path outside the folder it may write to | 8 | 3 |
 
@@ -268,3 +271,19 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 | The components that depend on the one to delete could not all be read | `MetadataAuthoring.DependencyCheckIncomplete` |
 
 A `forms` command that fails for another reason than the form XML, such as a lost connection, has the code of that reason instead of `Forms.InvalidFormXml`.
+
+## Secrets that start with `@`
+
+`ppds auth create --password @secret.txt` used to read the password from that file. This was never documented. **Now `@secret.txt` itself is the password,** without a warning, because a real password can start with `@`. The same holds for `--clientSecret`, `--certificatePassword`, `--auth-value`, `--sas-key` and `--secure-config`.
+
+To use a secret from a file, let the shell read it:
+
+```bash
+ppds auth create --username user@example.com --password "$(cat secret.txt)"
+```
+
+```powershell
+ppds auth create --username user@example.com --password (Get-Content secret.txt)
+```
+
+In a build job, set the client secret in the variable `PPDS_SPN_SECRET` instead.
