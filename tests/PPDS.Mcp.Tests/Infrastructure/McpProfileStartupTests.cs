@@ -64,7 +64,6 @@ public sealed class McpProfileStartupTests : IDisposable
         using var context = await CreateContextAsync(options);
 
         (await context.GetActiveProfileAsync()).Name.Should().Be("Dev");
-        context.IsReadOnly.Should().BeTrue();
     }
 
     private async Task<McpToolContext> CreateContextAsync(McpSessionOptions options, Action? onProviderCreated = null)
@@ -74,7 +73,7 @@ public sealed class McpProfileStartupTests : IDisposable
         await store.SaveAsync(new ProfileCollection { Profiles = [dev], ActiveProfileIndex = 1 });
         var context = new McpToolContext(store, new Mock<ISecureCredentialStore>().Object, options)
         {
-            ServiceProviderFactory = (_, _, _, _) =>
+            ServiceProviderFactory = (_, _) =>
             {
                 onProviderCreated?.Invoke();
                 return new ServiceCollection().BuildServiceProvider();

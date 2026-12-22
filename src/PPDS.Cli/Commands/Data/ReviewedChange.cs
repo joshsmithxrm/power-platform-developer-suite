@@ -1,8 +1,11 @@
 using System.CommandLine;
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Data;
+using PPDS.Cli.Services.Environment;
 
 namespace PPDS.Cli.Commands.Data;
 
@@ -20,7 +23,7 @@ internal static class ReviewedChange
         var keptElsewhere = verb == "delete" ? " This includes values that Dataverse keeps in another table, such as the address of an account." : "";
         var option = new Option<string?>("--reviewed")
         {
-            Description = $"The review code that --dry-run gave: {verb}s without a prompt, but only if it is the change of that preview and none of its records was written or deleted since; otherwise nothing is {verb}d, and the changed records are named when it can be told which they are. A change in a related table is not noticed: if the records were selected by one, run that query again first.{keptElsewhere} Nor is a record written in the moment between this check and the {verb}. --bypass-plugins and --bypass-flows are not part of the code"
+            Description = $"The review code that --dry-run gave: {verb}s without a prompt, but only if it is the change of that preview and none of its records was written or deleted since; otherwise nothing is {verb}d, and the changed records are named when it can be told which they are. A change in a related table is not noticed: if the records were selected by one, run that query again first.{keptElsewhere} Nor is a record written in the moment between this check and the {verb}. --bypass-plugins and --bypass-flows are not part of the code. The code confirms the environment too, so --confirm-env is not needed"
         };
         option.Validators.Add(result =>
         {
@@ -32,9 +35,19 @@ internal static class ReviewedChange
         return option;
     }
 
-    /// <summary>Writes the review code of a dry run, or why there is none.</summary>
-    internal static void WriteCode(DataChangePreview preview, int shown)
+    /// <summary>
+    /// The address that counts as confirmed. The review code is only valid for the environment of its preview, and the
+    /// preview showed that environment next to the code, so <c>--reviewed</c> confirms it (#1015). An address given with
+    /// <c>--confirm-env</c> is still compared.
+    /// </summary>
+    internal static string? ConfirmedEnvironment(IServiceProvider services, GlobalOptionValues options, string? reviewed) =>
+        options.ConfirmEnvironment ??
+        (reviewed == null ? null : services.GetRequiredService<IEnvironmentConfirmationService>().Context.EnvironmentUrl);
+
+    /// <summary>Writes the environment and the review code of a dry run, or why there is no code.</summary>
+    internal static void WriteCode(DataChangePreview preview, PreviewedEnvironment environment, int shown)
     {
+        environment.Write(hasReviewCode: preview.ReviewCode != null);
         if (preview.ReviewCode != null)
         {
             if (shown < preview.Records.Count)

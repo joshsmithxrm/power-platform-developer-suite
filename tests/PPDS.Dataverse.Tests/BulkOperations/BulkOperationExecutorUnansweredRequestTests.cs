@@ -295,27 +295,71 @@ public class BulkOperationExecutorUnansweredRequestTests
         result.WasCancelled.Should().BeFalse();
     }
 
-    /// <summary>A parallel run that is cancelled throws, so it cannot report the unanswered batches as succeeded.</summary>
-    [Fact]
-    public async Task Parallel_Cancelled_Throws()
+    /// <summary>
+    /// Two batches at a time. One was answered, two are under way when the caller cancels, and two were never sent (#2404).
+    /// </summary>
+    [Theory]
+    [InlineData(Operation.Create)]
+    [InlineData(Operation.Update)]
+    [InlineData(Operation.Upsert)]
+    [InlineData(Operation.Delete)]
+    public async Task Parallel_Cancelled_ReturnsTheCounts(Operation operation)
     {
-        var fake = new FakeBulkDataverse(parallelism: 4);
+        var fake = new FakeBulkDataverse(parallelism: 2);
+        using var cts = new CancellationTokenSource();
+        fake.CancelWithTwoBatchesUnderWay(cts);
+        var options = new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = 2 };
+
+        var result = await RunAsync(fake.CreateExecutor(maxParallelBatches: 2), operation, 10, options, cts.Token);
+
+        result.WasCancelled.Should().BeTrue();
+        (result.SuccessCount, result.FailureCount, result.NotAttemptedCount).Should().Be((2, 4, 4));
+        result.Errors.Should().HaveCount(4).And.OnlyContain(e => e.IsUnconfirmed && e.RecordId == IdFor(e.Index));
+        fake.Requests.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task Parallel_CancelledWhileTheLastBatchesAreAnswered_IsNotCancelled()
+    {
+        var fake = new FakeBulkDataverse(parallelism: 2);
         using var cts = new CancellationTokenSource();
         fake.BeforeAnswer = (_, attempt) =>
         {
-            if (attempt == 1)
-            {
-                cts.Cancel();
-                throw new OperationCanceledException(cts.Token);
-            }
-
+            if (attempt == 3) cts.Cancel();
             return Task.CompletedTask;
         };
-        var options = new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = 4, ContinueOnError = false };
 
-        var act = () => fake.CreateExecutor(maxParallelBatches: 4).DeleteMultipleAsync(Entity, Ids(8), options, cancellationToken: cts.Token);
+        var result = await RunAsync(fake.CreateExecutor(maxParallelBatches: 2), Operation.Delete, 6,
+            new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = 2 }, cts.Token);
 
-        await act.Should().ThrowAsync<OperationCanceledException>();
+        result.WasCancelled.Should().BeFalse();
+        (result.SuccessCount, result.NotAttemptedCount).Should().Be((6, 0));
+    }
+
+    /// <summary>The server refused the batch with a deadlock, and the caller cancels while the next attempt is waited for.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task CancelledWhileWaitingToTryAgain_CountsEveryRecord(int parallelism)
+    {
+        var fake = new FakeBulkDataverse(parallelism);
+        using var cts = new CancellationTokenSource();
+        fake.BeforeAnswer = (_, _) =>
+        {
+            cts.CancelAfter(50);
+            throw new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault
+            {
+                ErrorCode = unchecked((int)0x80044150), Message = "Transaction was deadlocked on lock resources"
+            });
+        };
+
+        var result = await RunAsync(fake.CreateExecutor(maxParallelBatches: parallelism), Operation.Create, 4,
+            new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = parallelism }, cts.Token);
+
+        result.WasCancelled.Should().BeTrue();
+        (result.SuccessCount + result.FailureCount + result.NotAttemptedCount).Should().Be(4);
+        result.FailureCount.Should().BeGreaterThanOrEqualTo(2);
+        result.Errors.Should().OnlyContain(e => e.IsUnconfirmed);
     }
 
     private static Task<BulkOperationResult> RunAsync(

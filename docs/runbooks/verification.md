@@ -178,21 +178,17 @@ src/PPDS.Mcp/bin/Debug/net10.0/ppds-mcp-server --version --read-only
 
 `--version` anywhere prints the version and exits 0 before validating
 arguments or starting the host. Otherwise, unknown or invalid arguments
-and combining both access modes produce an error on stderr and exit 3
-before hosting. Set logging with `--log-level <level>` or
+produce an error on stderr and exit 3 before hosting. Set logging with `--log-level <level>` or
 `--log-level=<level>`. The default is Warning unless
 `PPDS_MCP_LOG_LEVEL` specifies a valid level.
 
-The server starts read-only. Only the exact standalone `--allow-writes`
-switch enables write mode. It does not override other protections. Verify
-mode selection with isolated fixtures.
-SQL remains SELECT-only in both modes. Check that a refused write in a
-read-only session returns `Environment.ReadOnly` and ends with
-“Writes are refused unless the server is started with --allow-writes.”
+Every tool only reads. `McpToolRegistrationTests` holds the exact list, so a
+new tool is a deliberate change there. Check that `ppds_query_sql` refuses
+anything but a SELECT.
 
 Test the protocol with an actual client.
-[FormsProtocolTests](../../tests/PPDS.Mcp.Tests/Tools/FormsProtocolTests.cs)
-uses `McpClientFactory` and `StreamClientTransport` with isolated services.
+[StrictArgumentsTests](../../tests/PPDS.Mcp.Tests/Infrastructure/StrictArgumentsTests.cs)
+runs the registered server over in-memory pipes with raw JSON-RPC lines.
 Complete `initialize` and the `notifications/initialized` notification before
 `tools/list` or `tools/call`. Check argument
 schemas, valid and invalid inputs, `content`, `isError` and useful diagnostics.
@@ -200,8 +196,7 @@ After startup, stdout carries JSON-RPC only. Logs belong on stderr.
 
 For authorized live reads only, use the built server in an isolated MCP
 client after Phase 0. Obtain permission before changing any persistent
-client settings. Pass the bare `--read-only` flag. Never enable writes
-for this exercise. Pin the approved `--profile` and `--environment` URL at
+client settings. Pin the approved `--profile` and `--environment` URL at
 startup. Without `--allowed-env`, switching is disabled. If separately
 authorized, repeat that flag only for approved URLs. A different
 terminal's profile switch does not retarget an existing server. Confirm

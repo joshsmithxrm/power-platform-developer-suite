@@ -24,9 +24,10 @@ public class TruncateCommandOutputTests
 {
     private readonly Mock<IDataTruncateService> _service = new();
     private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
+    private EnvironmentType? _type = EnvironmentType.Development;
 
     private Task<ServiceProvider> Provider(string? profile, string? environment, GlobalOptionValues options, CancellationToken ct)
-        => Task.FromResult(new ServiceCollection()
+        => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation(_type)
             .AddSingleton(_service.Object)
             .AddSingleton(_shakedown)
             .AddSingleton(new ResolvedConnectionInfo { EnvironmentUrl = "https://test.invalid", Profile = new AuthProfile() })
@@ -65,6 +66,28 @@ public class TruncateCommandOutputTests
             Console.SetOut(previousOut);
             Console.SetError(previousError);
         }
+    }
+
+    [Fact]
+    public async Task AProtectedEnvironment_NeedsItsAddress_AlsoWithForce_AndADryRunSaysSo()
+    {
+        _type = EnvironmentType.Production;
+        var result = new DataTruncateResult { DeletedCount = 3 };
+
+        var (preview, stdout, _) = await RunAs(3, result, json: true, "--dry-run");
+        var (_, _, text) = await RunAs(3, result, json: false, "--dry-run");
+        var (refused, _, stderr) = await RunAs(3, result, json: false);
+
+        Assert.Equal(ExitCodes.Success, preview);
+        using var output = JsonDocument.Parse(stdout);
+        Assert.True(output.RootElement.GetProperty("environment").GetProperty("needsConfirmation").GetBoolean());
+        Assert.Contains($"add --confirm-env {TestEnvironmentConfirmation.Url}", text);
+        Assert.Equal(ExitCodes.ConfirmationRequired, refused);
+        Assert.Contains($"--confirm-env {TestEnvironmentConfirmation.Url}", stderr);
+        _service.Verify(s => s.TruncateAsync(It.IsAny<string>(), It.IsAny<DataTruncateOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        await RunAs(3, result, json: false, "--confirm-env", TestEnvironmentConfirmation.Url);
+        _service.Verify(s => s.TruncateAsync(It.IsAny<string>(), It.IsAny<DataTruncateOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

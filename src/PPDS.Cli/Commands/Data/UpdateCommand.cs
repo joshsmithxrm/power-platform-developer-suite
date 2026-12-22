@@ -6,7 +6,6 @@ using Microsoft.Xrm.Sdk;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
-using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Progress;
@@ -175,7 +174,8 @@ public static class UpdateCommand
             bypassFlowsOption,
             continueOnErrorOption,
             DataCommandGroup.ProfileOption,
-            DataCommandGroup.EnvironmentOption
+            DataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -303,6 +303,13 @@ public static class UpdateCommand
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken)
                 : await providerFactory(profileName, environment, globalOptions, cancellationToken);
+
+            // --force only skips the question about the records.
+            if (!dryRun)
+            {
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data.update",
+                    ReviewedChange.ConfirmedEnvironment(serviceProvider, globalOptions, reviewed), cancellationToken);
+            }
 
             if (!globalOptions.IsJsonMode)
             {
@@ -452,12 +459,14 @@ public static class UpdateCommand
             // Dry-run mode: show what would be updated and exit
             if (dryRun)
             {
+                var previewed = await EnvironmentConfirmation.DescribeAsync(serviceProvider, cancellationToken);
                 if (globalOptions.IsJsonMode)
                 {
                     WriteJsonResult(new UpdateResult
                     {
                         Success = true,
                         DryRun = true,
+                        Environment = previewed,
                         RecordCount = entitiesToUpdate.Count,
                         RecordIds = entitiesToUpdate.Select(e => e.Id).ToList(),
                         Records = preview!.Records.Select(ToRecordInfo).ToList(),
@@ -467,13 +476,11 @@ public static class UpdateCommand
                 }
                 else
                 {
-                    ReviewedChange.WriteCode(preview!, shown);
+                    ReviewedChange.WriteCode(preview!, previewed, shown);
                     Console.Error.WriteLine("[Dry-Run] No records updated.");
                 }
                 return ExitCodes.Success;
             }
-
-            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.update");
 
             // Confirmation prompt (unless --force or --reviewed)
             if (reviewed != null)
@@ -544,8 +551,8 @@ public static class UpdateCommand
                 progress: progress,
                 cancellationToken: cancellationToken);
 
-            // A run of one batch at a time returns its partial counts when cancelled (a parallel run throws). Report it
-            // as a cancellation, with the counts so far, when the cancellation cut a batch short; a run whose every
+            // A cancelled run returns its partial counts. Report it as a cancellation, with the counts so far, when the
+            // cancellation cut it short; a run whose every
             // batch was answered before the cancellation arrived finished, and is reported as such.
             var cancelled = result.WasCancelled;
             var unconfirmed = result.Errors.Count(e => e.IsUnconfirmed);
@@ -764,6 +771,7 @@ public static class UpdateCommand
         public bool Success { get; init; }
         public bool Cancelled { get; init; }
         public bool DryRun { get; init; }
+        public PreviewedEnvironment? Environment { get; init; }
         public int RecordCount { get; init; }
         public int UpdatedCount { get; init; }
         public int FailedCount { get; init; }

@@ -270,7 +270,7 @@ public sealed class UpdatePreviewCommandTests
             ColumnValueTestSupport.Date("createdon", DateTimeBehavior.UserLocal, DateTimeFormat.DateAndTime),
             ColumnValueTestSupport.YesNo("donotemail"), ColumnValueTestSupport.MultiChoice("interests"), ColumnValueTestSupport.MultiChoice("morechoices"),
             new ImageAttributeMetadata { LogicalName = "entityimage" }, new LookupAttributeMetadata { LogicalName = "partylist" });
-        return Task.FromResult(new ServiceCollection()
+        return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IDataQueryService>(new DataQueryService(
                 _fake.CreatePool(), FilterTestColumns.Provider(read), NullLogger<DataQueryService>.Instance))
             .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(written.Object))

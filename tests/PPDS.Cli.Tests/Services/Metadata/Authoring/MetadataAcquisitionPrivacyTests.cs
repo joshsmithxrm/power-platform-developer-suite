@@ -1,5 +1,3 @@
-using System.Text.Json;
-using ModelContextProtocol;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Cli.Infrastructure.Errors;
@@ -8,14 +6,12 @@ using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Resilience;
-using PPDS.Mcp.Infrastructure;
 using Xunit;
 
-namespace PPDS.Mcp.Tests.Tools;
+namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 
 /// <summary>
-/// Runs the real service acquisition path and actual structured-error helper.
-/// This is a unit boundary check, not a protocol or live Dataverse test.
+/// The text of a failed sign-in stays in the inner exception: a metadata write that cannot get a connection shows a fixed message.
 /// </summary>
 [Trait("Category", "Unit")]
 public sealed class MetadataAcquisitionPrivacyTests
@@ -25,7 +21,7 @@ public sealed class MetadataAcquisitionPrivacyTests
     [InlineData("custom-credential", "Synthetic.ProviderCode", false)]
     [InlineData("expired", ErrorCodes.Auth.Expired, true)]
     [InlineData("permission", ErrorCodes.Auth.InsufficientPermissions, false)]
-    public async Task RawAuthDetail_StaysInCauseAndOutOfMcpPayload(string kind, string expectedCode, bool requiresReauthentication)
+    public async Task RawAuthDetail_StaysInTheCause_AndOutOfTheMessage(string kind, string expectedCode, bool requiresReauthentication)
     {
         const string marker = "SYNTHETIC_PRIVATE_AUTHENTICATION_DETAIL";
         Exception original = kind switch
@@ -48,12 +44,8 @@ public sealed class MetadataAcquisitionPrivacyTests
         Assert.Equal(expectedCode, error.ErrorCode);
         Assert.Equal(ExitCodes.AuthError, ExceptionMapper.ToExitCode(error));
         Assert.Equal(requiresReauthentication, error.RequiresReauthentication);
-        var actual = Assert.Throws<McpException>(() => McpToolErrorHelper.ThrowStructuredError(error));
-        using var payload = JsonDocument.Parse(actual.Message);
-        Assert.Equal(expectedCode, payload.RootElement.GetProperty("errorCode").GetString());
-        Assert.DoesNotContain(marker, actual.Message);
-        Assert.DoesNotContain(marker, error.UserMessage);
-        Assert.Equal("Could not acquire a Dataverse connection.", payload.RootElement.GetProperty("userMessage").GetString());
+        Assert.Equal("Could not acquire a Dataverse connection.", error.UserMessage);
+        Assert.DoesNotContain(marker, ExceptionMapper.Map(error).Message);
         pool.Verify(p => p.GetClientAsync(null, null, CancellationToken.None), Times.Once);
         pool.VerifyNoOtherCalls();
         guard.Verify(g => g.EnsureCanMutate("metadata.option.add"), Times.Once);

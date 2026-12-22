@@ -161,7 +161,7 @@ A detail pane sits under the table, is hidden until a row is selected, and close
 ## Naming RPC methods and MCP tools
 
 - **RPC methods**: `{domain}/{operation}`, with a camelCase domain: `connectionReferences/list`, `environmentVariables/syncDeploymentSettings`, `importJobs/get`. Sub-resources add a segment: `env/config/get`, `query/history/list`.
-- **MCP tools** (`src/PPDS.Mcp/Tools/`): `ppds_{domain}_{operation}` in snake_case, set with `[McpServerTool(Name = "...")]`: `ppds_connection_references_list`, `ppds_auth_who`. MCP tools cover reads and queries and some writes (for example `ppds_metadata_create_table`, `ppds_environment_variables_set`, `ppds_forms_publish`); UI-only actions such as opening a browser or copying to the clipboard do not need one.
+- **MCP tools** (`src/PPDS.Mcp/Tools/`): `ppds_{domain}_{operation}` in snake_case, set with `[McpServerTool(Name = "...")]`: `ppds_plugins_list`, `ppds_auth_who`. MCP tools only read, and most RPC methods have none: the list in `McpToolRegistrationTests` is deliberate.
 - **Daemon client methods**: the RPC name in camelCase: `environmentVariables/list` becomes `environmentVariablesList`.
 
 ## Panels and cross-panel consistency

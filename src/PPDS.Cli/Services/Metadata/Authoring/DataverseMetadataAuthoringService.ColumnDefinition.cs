@@ -50,7 +50,7 @@ public partial class DataverseMetadataAuthoringService
                 ["MSCRM.SolutionUniqueName"] = request.SolutionUniqueName
             }, ct), ct).ConfigureAwait(false);
         }
-        catch (HttpRequestException ex) when (ex.StatusCode is { } status && (int)status < 500)
+        catch (HttpRequestException ex) when (ex.StatusCode is { } status && IsRefusal(status))
         {
             throw NormalizeColumnLabelSdkFailure(ex, $"The column update was refused with HTTP status {(int)status} and no reason from Dataverse. Nothing was changed.");
         }
