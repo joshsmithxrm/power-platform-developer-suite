@@ -50,6 +50,9 @@ public sealed class UpdateCheckService : IUpdateCheckService
     // Test seams preserve production scheduling while allowing deterministic
     // cache-age and completion assertions instead of wall-clock sleeps.
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>The version a stored check is compared with: the running one, whichever version stored the check.</summary>
+    internal string RunningVersion { get; init; } = ErrorOutput.Version;
     internal Task BackgroundRefreshTask { get; private set; } = Task.CompletedTask;
 
     /// <summary>
@@ -106,8 +109,6 @@ public sealed class UpdateCheckService : IUpdateCheckService
         if (versions is null)
             return null;
 
-        var current = TryParseVersion(currentVersion);
-
         // Always populate both versions regardless of user's track (AC-19).
         // Track-based filtering is a presentation concern (notifier/command).
         var latestStable = versions
@@ -122,12 +123,31 @@ public sealed class UpdateCheckService : IUpdateCheckService
             .OrderDescending()
             .FirstOrDefault();
 
-        // Honestly computed — no track filtering at the data model level
+        var result = Evaluate(currentVersion, latestStable?.ToString(), latestPreRelease?.ToString(), Clock.GetUtcNow());
+
+        await WriteCacheAsync(result, cancellationToken).ConfigureAwait(false);
+
+        return result;
+    }
+
+    /// <summary>
+    /// Works out what is available for <paramref name="currentVersion"/> from the latest versions. A pre-release
+    /// counts only when it is newer than the latest stable version too: <c>--prerelease</c> installs the newest of both.
+    /// </summary>
+    private static UpdateCheckResult Evaluate(
+        string currentVersion, string? latestStableVersion, string? latestPreReleaseVersion, DateTimeOffset checkedAt)
+    {
+        var current = TryParseVersion(currentVersion);
+        var latestStable = TryParseVersion(latestStableVersion);
+        var latestPreRelease = TryParseVersion(latestPreReleaseVersion);
+
+        // No track filtering at the data model level
         var stableUpdateAvailable = latestStable is not null
             && (current is null || latestStable > current);
 
         var preReleaseUpdateAvailable = latestPreRelease is not null
-            && (current is null || latestPreRelease > current);
+            && (current is null || latestPreRelease > current)
+            && (latestStable is null || latestPreRelease > latestStable);
 
         // Primary command: stable if available, else pre-release
         string? command = null;
@@ -141,21 +161,17 @@ public sealed class UpdateCheckService : IUpdateCheckService
             ? UpdateCommandPreRelease
             : null;
 
-        var result = new UpdateCheckResult
+        return new UpdateCheckResult
         {
             CurrentVersion = currentVersion,
-            LatestStableVersion = latestStable?.ToString(),
-            LatestPreReleaseVersion = latestPreRelease?.ToString(),
+            LatestStableVersion = latestStableVersion,
+            LatestPreReleaseVersion = latestPreReleaseVersion,
             StableUpdateAvailable = stableUpdateAvailable,
             PreReleaseUpdateAvailable = preReleaseUpdateAvailable,
             UpdateCommand = command,
             PreReleaseUpdateCommand = preReleaseUpdateCommand,
-            CheckedAt = Clock.GetUtcNow()
+            CheckedAt = checkedAt
         };
-
-        await WriteCacheAsync(result, cancellationToken).ConfigureAwait(false);
-
-        return result;
     }
 
     /// <inheritdoc/>
@@ -176,7 +192,8 @@ public sealed class UpdateCheckService : IUpdateCheckService
             if (Clock.GetUtcNow() - result.CheckedAt > CacheTtl)
                 return null;
 
-            return result;
+            // Another version may have stored this check, so its own comparison is not used
+            return Evaluate(RunningVersion, result.LatestStableVersion, result.LatestPreReleaseVersion, result.CheckedAt);
         }
         catch
         {
@@ -318,7 +335,7 @@ public sealed class UpdateCheckService : IUpdateCheckService
         CancellationToken cancellationToken)
     {
         var cached = GetCachedResult()
-            ?? await CheckAsync(ErrorOutput.Version, cancellationToken).ConfigureAwait(false);
+            ?? await CheckAsync(RunningVersion, cancellationToken).ConfigureAwait(false);
 
         if (cached is null)
         {

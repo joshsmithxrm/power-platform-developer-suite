@@ -50,6 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **PPDS: Test Connection** uses a FetchXML query, so it also works where the SQL endpoint is switched off.
 - Data Explorer and the shared environment picker now distinguish unnamed profiles, numeric names and names like "Profile 2". Late startup responses no longer replace your selection (#1659).
 - The Connection References and Environment Variables panels list what the chosen solution contains. Before, choosing a solution always gave an empty list, and Connection References opened empty. **Sync Deployment Settings** removed every entry from an existing file and reported success; it now keeps the values of everything still in the solution, including typed entries for secret variables, and refuses a file that has nothing in common with the solution instead of emptying it. If you synced a file from either panel, check it against source control. After an environment change, both panels offer that environment's solutions (#2295).
+- In the Plugin Traces panel, the Exceptions and Success filters show only those traces. Exceptions showed every trace and Success none (#2364).
 - The Solutions panel loads again. The daemon refused every request it sent, with "Unable to find method 'solutions/list/4'" (#2284).
 - The tooltip of a table cell such as `R&D` is now `R&D`, not `R&amp;D`.
 - On Windows, the extension asks for no console window when it starts its bundled `ppds`, so none can appear.

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -135,18 +136,28 @@ public sealed class UsernamePasswordCredentialProvider : ICredentialProvider
     }
 
     /// <summary>The user's sign-in as a credential, for callers that need a token for another resource.</summary>
-    internal TokenCredential Credential => new PasswordCredential(this);
-
-    private sealed class PasswordCredential(UsernamePasswordCredentialProvider provider) : TokenCredential
+    internal TokenCredential Credential => new PasswordCredential(async (scopes, cancellationToken) =>
     {
+        await EnsureMsalClientInitializedAsync().ConfigureAwait(false);
+        var result = await SignInAsync(scopes, cancellationToken).ConfigureAwait(false);
+        return new AccessToken(result.AccessToken, result.ExpiresOn);
+    });
+
+    /// <summary>Signs in again only when the token for the requested scopes has less than five minutes left.</summary>
+    internal sealed class PasswordCredential(Func<string[], CancellationToken, Task<AccessToken>> signIn) : TokenCredential
+    {
+        private readonly ConcurrentDictionary<string, AccessToken> _tokens = new(StringComparer.OrdinalIgnoreCase);
+
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
             throw new NotSupportedException("Use GetTokenAsync.");
 
         public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
         {
-            await provider.EnsureMsalClientInitializedAsync().ConfigureAwait(false);
-            var result = await provider.SignInAsync(requestContext.Scopes, cancellationToken).ConfigureAwait(false);
-            return new AccessToken(result.AccessToken, result.ExpiresOn);
+            var key = string.Join(' ', requestContext.Scopes);
+            if (_tokens.TryGetValue(key, out var token) && token.ExpiresOn > DateTimeOffset.UtcNow.AddMinutes(5))
+                return token;
+
+            return _tokens[key] = await signIn(requestContext.Scopes, cancellationToken).ConfigureAwait(false);
         }
     }
 

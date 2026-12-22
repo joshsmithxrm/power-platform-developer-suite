@@ -189,20 +189,7 @@ public static class RelatedCommand
                 {
                     Console.WriteLine($"Traces for entity: {recordEntity}");
                     Console.WriteLine();
-                    Console.WriteLine($"{"#",-3} {"Depth",-5} {"Type",-35} {"Message",-12} {"Duration",-10} {"Status",-6}");
-                    Console.WriteLine(new string('-', 75));
-
-                    int idx = 1;
-                    foreach (var trace in traces)
-                    {
-                        var type = Truncate(trace.TypeName, 35);
-                        var message = Truncate(trace.MessageName ?? "-", 12);
-                        var duration = trace.DurationMs.HasValue ? $"{trace.DurationMs}ms" : "-";
-                        var status = trace.HasException ? "Error" : "OK";
-
-                        Console.WriteLine($"{idx,-3} {trace.Depth,-5} {type,-35} {message,-12} {duration,-10} {status,-6}");
-                        idx++;
-                    }
+                    WriteTraceTable(traces);
 
                     Console.WriteLine();
                     Console.WriteLine($"Total: {traces.Count} trace(s)");
@@ -298,20 +285,7 @@ public static class RelatedCommand
             {
                 Console.WriteLine($"Related traces for correlation ID: {lookupCorrelationId}");
                 Console.WriteLine();
-                Console.WriteLine($"{"#",-3} {"Depth",-5} {"Type",-35} {"Message",-12} {"Duration",-10} {"Status",-6}");
-                Console.WriteLine(new string('-', 75));
-
-                int idx = 1;
-                foreach (var trace in traces)
-                {
-                    var type = Truncate(trace.TypeName, 35);
-                    var message = Truncate(trace.MessageName ?? "-", 12);
-                    var duration = trace.DurationMs.HasValue ? $"{trace.DurationMs}ms" : "-";
-                    var status = trace.HasException ? "Error" : "OK";
-
-                    Console.WriteLine($"{idx,-3} {trace.Depth,-5} {type,-35} {message,-12} {duration,-10} {status,-6}");
-                    idx++;
-                }
+                WriteTraceTable(traces);
 
                 Console.WriteLine();
                 Console.WriteLine($"Total: {traces.Count} related trace(s)");
@@ -324,6 +298,24 @@ public static class RelatedCommand
             var error = ExceptionMapper.Map(ex, context: "getting related plugin traces", debug: globalOptions.Debug);
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
+        }
+    }
+
+    internal static void WriteTraceTable(List<PluginTraceInfo> traces)
+    {
+        Console.WriteLine($"{"#",-3} {"Id",-36} {"Depth",-5} {"Type",-35} {"Message",-12} {"Duration",-10} {"Status",-6}");
+        Console.WriteLine(new string('-', 113));
+
+        int idx = 1;
+        foreach (var trace in traces)
+        {
+            var type = Truncate(trace.TypeName, 35);
+            var message = Truncate(trace.MessageName ?? "-", 12);
+            var duration = trace.DurationMs.HasValue ? $"{trace.DurationMs}ms" : "-";
+            var status = trace.HasException ? "Error" : "OK";
+
+            Console.WriteLine($"{idx,-3} {trace.Id,-36} {trace.Depth,-5} {type,-35} {message,-12} {duration,-10} {status,-6}");
+            idx++;
         }
     }
 
