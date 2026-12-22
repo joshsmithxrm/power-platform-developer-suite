@@ -113,7 +113,7 @@ public sealed class MetadataWriteOutcomeTests
     {
         var data = new TheoryData<string, string>();
         foreach (var path in Operations.Keys)
-            foreach (var kind in new[] { "timeout", "connection" })
+            foreach (var kind in new[] { "timeout", "connection", "http408" })
                 data.Add(path, kind);
         return data;
     }
@@ -121,9 +121,12 @@ public sealed class MetadataWriteOutcomeTests
     [Theory, MemberData(nameof(Interruptions))]
     public async Task NoAnswerFromDataverse_SaysTheOutcomeIsUnknown(string path, string kind)
     {
-        Exception failure = kind == "timeout"
-            ? new TimeoutException("secret-marker")
-            : new InvalidOperationException("secret-marker", new HttpRequestException("secret-marker", new IOException("secret-marker")));
+        Exception failure = kind switch
+        {
+            "timeout" => new TimeoutException("secret-marker"),
+            "http408" => new HttpRequestException("secret-marker", null, System.Net.HttpStatusCode.RequestTimeout),
+            _ => new InvalidOperationException("secret-marker", new HttpRequestException("secret-marker", new IOException("secret-marker"))),
+        };
         var world = new World { OnWrite = _ => throw failure };
 
         var error = await Assert.ThrowsAsync<PpdsException>(() => world.RunAsync(path));

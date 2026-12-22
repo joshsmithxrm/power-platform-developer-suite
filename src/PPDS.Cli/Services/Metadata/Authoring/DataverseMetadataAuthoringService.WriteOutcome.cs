@@ -81,7 +81,7 @@ public partial class DataverseMetadataAuthoringService
         for (var cause = ex; cause is not null; cause = cause.InnerException)
         {
             if (cause is HttpRequestException { StatusCode: { } status })
-                return (int)status >= 500; // Below that the request was refused.
+                return !IsRefusal(status);
             if (cause is TimeoutException or OperationCanceledException or HttpRequestException or IOException
                 or System.Net.Sockets.SocketException or System.Net.WebException
                 || cause is CommunicationException and not FaultException)
@@ -90,6 +90,13 @@ public partial class DataverseMetadataAuthoringService
 
         return false;
     }
+
+    /// <summary>
+    /// True when the HTTP status says that the request was refused. A 5xx does not, and neither does 408: a proxy can
+    /// give up waiting while Dataverse goes on with the request.
+    /// </summary>
+    private static bool IsRefusal(System.Net.HttpStatusCode status)
+        => (int)status < 500 && status != System.Net.HttpStatusCode.RequestTimeout;
 
     private static string InterruptionAfterSend(Exception ex, CancellationToken ct)
     {
