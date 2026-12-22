@@ -44,7 +44,7 @@ public sealed class CertificateFileCredentialProvider : ICredentialProvider
     public string? HomeAccountId => null; // Service principals don't use MSAL user cache
 
     /// <inheritdoc />
-    public string? AccessToken => null; // Connection string auth doesn't expose the token
+    public string? AccessToken => null; // The Dataverse client gets the token itself
 
     /// <inheritdoc />
     public System.Security.Claims.ClaimsPrincipal? IdTokenClaims => null;
@@ -71,6 +71,7 @@ public sealed class CertificateFileCredentialProvider : ICredentialProvider
         if (string.IsNullOrWhiteSpace(tenantId))
             throw new ArgumentException("TenantId is required and cannot be empty.", nameof(tenantId));
 
+        ConnectClient = Connect;
         _applicationId = applicationId;
         _certificatePath = certificatePath;
         _certificatePassword = certificatePassword;
@@ -149,21 +150,18 @@ public sealed class CertificateFileCredentialProvider : ICredentialProvider
         // Normalize URL
         environmentUrl = environmentUrl.TrimEnd('/');
 
-        // Load certificate
-        LoadCertificate();
+        // The client signs with the certificate again whenever it renews its token, and its clones share it. They can
+        // outlive this provider, so the client gets a certificate of its own that Dispose does not close.
+        var certificate = CertificateFile.Load(_certificatePath, _certificatePassword);
 
-        // Build connection string
-        var connectionString = BuildConnectionString(environmentUrl);
-
-        // Create ServiceClient
-        InteractiveSignInGuard.ThrowIfInteractiveConnectionString(connectionString);
         ServiceClient client;
         try
         {
-            client = new ServiceClient(connectionString);
+            client = ConnectClient(certificate, new Uri(environmentUrl));
         }
         catch (Exception ex)
         {
+            certificate.Dispose();
             throw new AuthenticationException(
                 $"Failed to create ServiceClient: {SensitiveValueRedactor.Redact(ex.Message)}", ex);
         }
@@ -180,6 +178,7 @@ public sealed class CertificateFileCredentialProvider : ICredentialProvider
             finally
             {
                 client.Dispose();
+                certificate.Dispose();
             }
             throw new AuthenticationException($"Failed to connect to Dataverse: {error}");
         }
@@ -190,114 +189,30 @@ public sealed class CertificateFileCredentialProvider : ICredentialProvider
         return Task.FromResult(client);
     }
 
+    /// <summary>Connects a client that signs in with the certificate it is given. Tests replace it.</summary>
+    internal Func<X509Certificate2, Uri, ServiceClient> ConnectClient { get; init; }
+
+    // A client that is not a unique instance can get the connection of another environment from the client library's cache.
+    private ServiceClient Connect(X509Certificate2 certificate, Uri environmentUrl) => new(
+        certificate,
+        StoreName.My,
+        certificate.Thumbprint,
+        environmentUrl,
+        useUniqueInstance: true,
+        orgDetail: null,
+        clientId: _applicationId,
+        redirectUri: null);
+
     /// <summary>Returns the certificate from the file. This provider disposes it.</summary>
-    internal X509Certificate2 GetCertificate()
-    {
-        LoadCertificate();
-        return _certificate!;
-    }
-
-    /// <summary>
-    /// Loads the certificate from the file.
-    /// </summary>
-    private void LoadCertificate()
-    {
-        if (_certificate != null)
-            return;
-
-        if (!File.Exists(_certificatePath))
-        {
-            throw new AuthenticationException($"Certificate file not found: {_certificatePath}");
-        }
-
-        try
-        {
-            var flags = X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet;
-
-#if NET9_0_OR_GREATER
-            // Use X509CertificateLoader for .NET 9+ (X509Certificate2 constructors are obsolete)
-            _certificate = X509CertificateLoader.LoadPkcs12FromFile(
-                _certificatePath,
-                _certificatePassword,
-                flags);
-#else
-            _certificate = string.IsNullOrEmpty(_certificatePassword)
-                ? new X509Certificate2(_certificatePath, (string?)null, flags)
-                : new X509Certificate2(_certificatePath, _certificatePassword, flags);
-#endif
-
-            if (!_certificate.HasPrivateKey)
-            {
-                throw new AuthenticationException("Certificate does not contain a private key.");
-            }
-        }
-        catch (Exception ex) when (ex is not AuthenticationException)
-        {
-            throw new AuthenticationException(
-                $"Failed to load certificate: {SensitiveValueRedactor.Redact(ex.Message)}", ex);
-        }
-    }
-
-    /// <summary>
-    /// Builds a connection string for the ServiceClient.
-    /// </summary>
-    private string BuildConnectionString(string environmentUrl)
-    {
-        var builder = new System.Text.StringBuilder();
-        builder.Append("AuthType=Certificate;");
-        builder.Append($"Url={environmentUrl};");
-        builder.Append($"ClientId={_applicationId};");
-        builder.Append($"CertificateThumbprint={_certificate!.Thumbprint};");
-        builder.Append($"TenantId={_tenantId};");
-
-        // Add authority for non-public clouds
-        if (_cloud != CloudEnvironment.Public)
-        {
-            var authority = CloudEndpoints.GetAuthorityUrl(_cloud, _tenantId);
-            builder.Append($"Authority={authority};");
-        }
-
-        // Store certificate in current user store temporarily for ServiceClient to find
-        StoreCertificateTemporarily();
-
-        return builder.ToString().TrimEnd(';');
-    }
-
-    /// <summary>
-    /// Temporarily stores the certificate in the current user certificate store
-    /// so ServiceClient can find it by thumbprint.
-    /// </summary>
-    private void StoreCertificateTemporarily()
-    {
-        try
-        {
-            using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
-            store.Open(OpenFlags.ReadWrite);
-
-            // Check if already in store
-            var existing = store.Certificates.Find(
-                X509FindType.FindByThumbprint,
-                _certificate!.Thumbprint,
-                false);
-
-            if (existing.Count == 0)
-            {
-                store.Add(_certificate);
-            }
-        }
-        catch (Exception ex)
-        {
-            // Log warning but don't fail - ServiceClient may still work with in-memory cert
-            Console.Error.WriteLine($"Warning: Could not store certificate in cert store ({ex.Message}). Authentication may still succeed.");
-        }
-    }
+    internal X509Certificate2 GetCertificate() =>
+        _certificate ??= CertificateFile.Load(_certificatePath, _certificatePassword);
 
     /// <inheritdoc />
     public Task<CachedTokenInfo?> GetCachedTokenInfoAsync(
         string environmentUrl,
         CancellationToken cancellationToken = default)
     {
-        // Certificate auth uses connection string internally - we don't have access to MSAL cache.
+        // The Dataverse client gets the token itself, so its MSAL cache is out of reach.
         // Return estimated expiry if we've authenticated, otherwise null.
         if (_tokenExpiresAt.HasValue)
         {
