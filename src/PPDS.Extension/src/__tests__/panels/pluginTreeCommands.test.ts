@@ -282,6 +282,17 @@ describe('plugin tree context-menu commands', () => {
         expect(posted().filter((m: any) => m.command === 'nodeRemoved')).toEqual([]);
     });
 
+    it.each([['package', PKG_ID, 'one of its plug-in types'], ['type', STEP_ID, 'it']])('names the data provider that uses a %s', async (nodeType, nodeId, used) => {
+        const error = Object.assign(new Error('Try \'ppds data-providers unregister\'. --force does not help.'), { data: { code: 'Plugin.InUse', target: '"Contoso data" uses Contoso.Plugin' } });
+        const panel = openPanel(fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(error) }));
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
+
+        expect(posted().find((m: any) => m.command === 'actionError').message).toContain(
+            `"S": a data provider still uses ${used}: "Contoso data" uses Contoso.Plugin. Nothing was deleted. Remove or change that data provider first.`);
+    });
+
     it.each([
         ['package', PKG_ID, 'it or one of its plug-in types'], ['assembly', ASM_ID, 'it or one of its plug-in types'], ['type', STEP_ID, 'it'],
     ])('says that nothing was deleted when something else uses a %s', async (nodeType, nodeId, used) => {
@@ -291,7 +302,7 @@ describe('plugin tree context-menu commands', () => {
         await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
 
         expect(posted().find((m: any) => m.command === 'actionError').message).toContain(
-            `"S": something else still uses ${used}, for example a data provider. Nothing was deleted. Remove or change that first.`);
+            `"S": something else still uses ${used}, for example a workflow. Nothing was deleted. Remove or change that first.`);
         expect(posted().filter((m: any) => m.command === 'nodeRemoved')).toEqual([]);
     });
 

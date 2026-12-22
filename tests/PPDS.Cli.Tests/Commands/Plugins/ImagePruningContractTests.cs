@@ -266,6 +266,7 @@ public sealed class ImagePruningContractTests
                 .Callback<Guid, CancellationToken>((id, _) => { DeletedImages.Add(id); Images.RemoveAll(i => i.Id == id); }).Returns(Task.CompletedTask);
             Service.Setup(s => s.DeleteStepAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .Callback<Guid, CancellationToken>((id, _) => DeletedSteps.Add(id)).Returns(Task.CompletedTask);
+            Service.Setup(s => s.ListDataProvidersByPluginTypeAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<Guid, string>());
             Service.Setup(s => s.DeletePluginTypeAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .Callback<Guid, CancellationToken>((id, _) => DeletedTypes.Add(id)).Returns(Task.CompletedTask);
         }

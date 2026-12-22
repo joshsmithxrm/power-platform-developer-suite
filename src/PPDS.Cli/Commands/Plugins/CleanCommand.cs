@@ -313,6 +313,17 @@ public static class CleanCommand
 
         var orphanStepIds = matches.Where(m => m.IsOrphaned).Select(m => m.Env!.Id).ToHashSet();
 
+        // The file keeps a type that has configured steps, is in allTypeNames or handles a configured Custom API
+        // (the step Dataverse adds for such an API is hidden, so the type looks empty here).
+        bool IsInFile(PluginTypeInfo type) =>
+            assemblyConfig.Types.Any(t => t.TypeName == type.TypeName && t.Steps.Count > 0) ||
+            assemblyConfig.AllTypeNames.Contains(type.TypeName) ||
+            (assemblyConfig.CustomApis ?? []).Concat(rootCustomApis ?? []).Any(api => api.PluginTypeName == type.TypeName);
+
+        // Read before the first delete, so that a failure here leaves everything as it was.
+        var dataProviders = existingTypes.All(IsInFile) ? new Dictionary<Guid, string>()
+            : await service.ListDataProvidersByPluginTypeAsync(cancellationToken);
+
         foreach (var existingType in existingTypes)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -347,17 +358,7 @@ public static class CleanCommand
                 }
             }
 
-            // Check if type is orphaned (no configured steps, not in allTypeNames and handles no configured
-            // Custom API; the step Dataverse adds for such an API is hidden, so the type looks empty here)
-            var typeHasConfiguredSteps = assemblyConfig.Types
-                .Any(t => t.TypeName == existingType.TypeName && t.Steps.Count > 0);
-
-            var typeInAllTypeNames = assemblyConfig.AllTypeNames.Contains(existingType.TypeName);
-
-            var typeHandlesCustomApi = (assemblyConfig.CustomApis ?? []).Concat(rootCustomApis ?? [])
-                .Any(api => api.PluginTypeName == existingType.TypeName);
-
-            if (!typeHasConfiguredSteps && !typeInAllTypeNames && !typeHandlesCustomApi)
+            if (!IsInFile(existingType))
             {
                 // Calculate remaining steps in memory instead of re-querying
                 var remainingStepsCount = steps.Count - orphanedStepsInType.Count;
@@ -367,6 +368,12 @@ public static class CleanCommand
                 {
                     Warn($"Type {existingType.TypeName} is not in the file, but it is kept because it has the hidden step \"{hidden.Name}\" ({hidden.Id}). " +
                         "Dataverse makes such a step for each Custom API. Remove the Custom API or the step first to delete the type.");
+                }
+                else if (remainingStepsCount == 0 && dataProviders.TryGetValue(existingType.Id, out var providers))
+                {
+                    // Dataverse would delete a type that belongs to a package, and leave the data provider pointing at nothing (GH #2273).
+                    Warn($"Type {existingType.TypeName} is not in the file, but it is kept because the data provider {providers} uses it. " +
+                        "Remove that data provider or give it another type first to delete the type.");
                 }
                 else if (remainingStepsCount == 0)
                 {
