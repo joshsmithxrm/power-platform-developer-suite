@@ -130,6 +130,10 @@ def test_all_seven_canonical_routes_preserved(tag):
     assert h.identity(tag,SOURCE,'17','1')==(h.PACKAGES[tag.split('-v')[0]],'1.2.1')
 
 
+@pytest.mark.parametrize('tag',['Query-v1.2.1','Unknown-v1.2.1'])
+def test_a_tag_of_no_published_package_is_refused(tag):
+    with pytest.raises(h.Error,match='Canonical component tag'):h.identity(tag,SOURCE,'17','1')
+
 @pytest.mark.parametrize('component',list(h.PACKAGES))
 def test_every_package_uses_the_same_build_package_handoff(tmp_path,component):
     package_id=h.PACKAGES[component]

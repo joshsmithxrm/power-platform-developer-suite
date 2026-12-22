@@ -70,7 +70,7 @@ def decode(raw):
     return json.loads(raw, object_pairs_hook=unique)
 
 def identity(tag, source, run_id, attempt):
-    match = re.fullmatch(r"(Plugins|Dataverse|Migration|Auth|Cli|Query|Mcp)-v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)", tag)
+    match = re.fullmatch(r"(Plugins|Dataverse|Migration|Auth|Cli|Mcp)-v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)", tag)
     require(match and re.fullmatch(r"[0-9a-f]{40}", source), "Canonical component tag/source required")
     require(re.fullmatch(r"[1-9][0-9]*", str(run_id)) and re.fullmatch(r"[1-9][0-9]*", str(attempt)), "Run/attempt required")
     return PACKAGES[match[1]], match[2]
