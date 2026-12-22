@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ErrorCodes, ResponseError } from 'vscode-jsonrpc/node';
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../../daemonClient.js';
@@ -191,6 +192,22 @@ describe('the Plugins panel\'s writes', () => {
         expect(ask).not.toHaveBeenCalled();
         expect(sent()).toEqual([]);
         expect(posted()[0]).toMatchObject({ ok: false, message: expect.stringContaining('The panel has moved') });
+    });
+
+    it('says that a change may have been made when the daemon ends before it answers', async () => {
+        const lost = new ResponseError(ErrorCodes.PendingResponseRejected, 'Pending response rejected since connection got disposed');
+        const { save, daemon, panel, posted } = open();
+        const toggle = vi.fn().mockRejectedValue(lost);
+        const unregister = vi.fn().mockRejectedValue(lost);
+        Object.assign(daemon, { pluginsToggleStep: toggle, pluginsUnregister: unregister });
+        daemon.pluginsUpdateStep.mockRejectedValue(lost);
+
+        await save({ command: 'updateStep', id: ID, currentName: 'S', changes: { executionOrder: 5 } });
+        await panel.runTreeAction('disableStep', ID, 'step', 'S');
+        await panel.runTreeAction('unregister', ID, 'step', 'S');
+
+        expect(posted().map(m => m.message)).toEqual(Array(3).fill(expect.stringContaining('the change may have been made. Check it before you try again.')));
+        for (const method of [toggle, unregister, daemon.pluginsUpdateStep]) expect(method).toHaveBeenCalledTimes(1);
     });
 
     it('says which classes a new assembly was registered without', async () => {

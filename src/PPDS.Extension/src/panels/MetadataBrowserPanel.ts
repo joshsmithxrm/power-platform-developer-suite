@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { askToWrite, sendWrite } from '../utils/confirmedWrite.js';
+import { askToWrite, describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
@@ -271,7 +271,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
                 await this.refreshAll();
             }
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to create table: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to create table: ${msg}` });
         }
@@ -300,7 +300,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
                 void showErrorWithReport(result.error ?? 'Delete failed');
             }
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to delete table: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to delete table: ${msg}` });
         }
@@ -333,7 +333,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
                 await this.loadEntityDetail(entityLogicalName);
             }
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to create column: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to create column: ${msg}` });
         }
@@ -362,7 +362,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
                 void showErrorWithReport(result.error ?? 'Delete failed');
             }
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to delete column: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to delete column: ${msg}` });
         }

@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
 import type { TraceFilterDto } from '../types.js';
-import { askToWrite, sendWrite } from '../utils/confirmedWrite.js';
+import { askToWrite, describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 
 import { WebviewPanelBase } from './WebviewPanelBase.js';
@@ -301,7 +301,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             this.postMessage({ command: 'deleteComplete', deletedCount: result.deletedCount });
             await this.loadTraces();
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to delete traces: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to delete traces: ${msg}` });
         }
@@ -317,7 +317,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             this.postMessage({ command: 'deleteComplete', deletedCount: result.deletedCount });
             await this.loadTraces();
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to delete traces: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to delete traces: ${msg}` });
         }
@@ -351,7 +351,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             if (result === 'cancelled' || this.movedFrom(target, `Set the trace level to '${level}'`)) return;
             await this.loadTraceLevel();
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to set trace level: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to set trace level: ${msg}` });
         }
