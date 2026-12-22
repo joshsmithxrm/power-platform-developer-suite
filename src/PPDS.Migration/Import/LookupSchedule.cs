@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Microsoft.Xrm.Sdk;
+using PPDS.Migration.Constants;
 using PPDS.Migration.Models;
 
 namespace PPDS.Migration.Import;
@@ -18,6 +19,10 @@ internal sealed class LookupSchedule
     private readonly Dictionary<string, HashSet<Guid>> _rows = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _required = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<Guid, int>> _levels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ImportContext _context;
+    private readonly Func<EntityReference, EntityReference?> _mapUser;
+    private readonly Func<string, bool> _notSent;
+    private readonly Func<string, string, ImportMode, bool> _canWrite;
 
     /// <summary>
     /// The schema with each lookup marked required only if the target enforces it, or null when nothing changes.
@@ -39,12 +44,17 @@ internal sealed class LookupSchedule
     }
 
     /// <param name="context">The import, with its plan, data and target metadata.</param>
-    /// <param name="sentAsMapped">True for a reference that user mapping resolves, so it waits for no record.</param>
+    /// <param name="mapUser">Applies the user mapping and its fallbacks, or returns null.</param>
     /// <param name="notSent">True for a column the import options remove from every write.</param>
+    /// <param name="canWrite">Whether the target lets a table's column be set by an operation.</param>
     /// <param name="token">Cancels the scan.</param>
-    internal LookupSchedule(ImportContext context, Func<EntityReference, bool> sentAsMapped,
-        Func<string, bool> notSent, CancellationToken token)
+    internal LookupSchedule(ImportContext context, Func<EntityReference, EntityReference?> mapUser,
+        Func<string, bool> notSent, Func<string, string, ImportMode, bool> canWrite, CancellationToken token)
     {
+        _context = context;
+        _mapUser = mapUser;
+        _notSent = notSent;
+        _canWrite = canWrite;
         var data = context.Data;
         for (var position = 0; position < context.Plan.Tiers.Count; position++)
             foreach (var table in context.Plan.Tiers[position].Entities)
@@ -83,7 +93,7 @@ internal sealed class LookupSchedule
                 token.ThrowIfCancellationRequested();
                 foreach (var (field, parent) in RequiredLinks(row, fields))
                 {
-                    if (sentAsMapped(parent)) continue;
+                    if (IsMappedUser(parent, orDefault: true)) continue;
                     var from = new Row(table.ToLowerInvariant(), row.Id);
                     var to = new Row(parent.LogicalName.ToLowerInvariant(), parent.Id);
                     if (from.Table != to.Table && _order[to.Table] >= _order[from.Table])
@@ -115,7 +125,7 @@ internal sealed class LookupSchedule
         }
         if (remaining.Count > 0)
             throw new ImportRefusedException("RequiredLookupCycle",
-                $"Records refer to each other in a cycle through {DescribeCycle(data, remaining, sentAsMapped)}, which the target requires. " +
+                $"Records refer to each other in a cycle through {DescribeCycle(data, remaining)}, which the target requires. " +
                 "No order can write them. Nothing was written. Change one of the references in the data, then import again.");
         if (writtenTooLate != null)
             throw new ImportRefusedException("RequiredLookupOrder",
@@ -134,7 +144,7 @@ internal sealed class LookupSchedule
     }
 
     // Only on refusal, trace one actual cycle. Records waiting on it can also remain in the queue.
-    private string DescribeCycle(MigrationData data, Dictionary<Row, int> remaining, Func<EntityReference, bool> sentAsMapped)
+    private string DescribeCycle(MigrationData data, Dictionary<Row, int> remaining)
     {
         var links = new Dictionary<Row, (Row Parent, string Field)>();
         foreach (var (table, required) in _required)
@@ -146,7 +156,7 @@ internal sealed class LookupSchedule
                 foreach (var (field, lookup) in RequiredLinks(row, required))
                 {
                     var parent = new Row(lookup.LogicalName.ToLowerInvariant(), lookup.Id);
-                    if (sentAsMapped(lookup) || !remaining.ContainsKey(parent)) continue;
+                    if (IsMappedUser(lookup, orDefault: true) || !remaining.ContainsKey(parent)) continue;
                     links.TryAdd(source, (parent, $"{table}.{field}"));
                     break;
                 }
@@ -188,9 +198,46 @@ internal sealed class LookupSchedule
 
     /// <summary>
     /// True when a value in a deferred column waits: it names a record this import writes later, or in the same
-    /// table. Every other value belongs to the first write. The answer never changes during an import.
+    /// table. Every other value belongs to the first write, including a user that has its own mapping. The answer
+    /// never changes during an import.
     /// </summary>
     internal bool Defers(string table, string field, EntityReference target) =>
-        !IsRequired(table, field) && IsScheduled(target) &&
+        !IsRequired(table, field) && IsScheduled(target) && !IsMappedUser(target, orDefault: false) &&
         _order.TryGetValue(table, out var own) && _order[target.LogicalName] >= own;
+
+    /// <summary>
+    /// What to do with a value that waited. The update that sets it is always an Update, whatever the import's mode.
+    /// </summary>
+    internal DeferredWrite HowToSet(string table, string field)
+    {
+        if (_notSent(field)) return DeferredWrite.LeftOut;
+        if (_canWrite(table, field, ImportMode.Update)) return DeferredWrite.Update;
+        var mode = _context.Data.Schema.GetEntity(table)?.ImportMode ?? _context.Options.Mode;
+        return _canWrite(table, field, mode) ? DeferredWrite.CreateOnly : DeferredWrite.LeftOut;
+    }
+
+    /// <summary>The reference to send for a record this import did not try to write.</summary>
+    internal EntityReference ForUnwritten(EntityReference target) =>
+        _mapUser(target) ?? new EntityReference(target.LogicalName, target.Id);
+
+    // A user's own mapping always applies. The default user stands in only for a user this import does not write.
+    private bool IsMappedUser(EntityReference target, bool orDefault) =>
+        target.LogicalName.Equals(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase) &&
+        _context.Options.UserMappings is { } users &&
+        (users.Mappings.ContainsKey(target.Id) || users.IdentityConflicts.ContainsKey(target.Id) ||
+         (orDefault && (users.DefaultUserId.HasValue ||
+             (users.UseCurrentUserAsDefault && _context.Options.CurrentUserId.HasValue))));
+}
+
+/// <summary>How a lookup value that waited for its record can be set.</summary>
+internal enum DeferredWrite
+{
+    /// <summary>By the deferred update.</summary>
+    Update,
+
+    /// <summary>Not at all: the target accepts the column only when the record is created.</summary>
+    CreateOnly,
+
+    /// <summary>The import leaves this column out of every write.</summary>
+    LeftOut
 }

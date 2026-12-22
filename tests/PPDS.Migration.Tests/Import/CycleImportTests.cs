@@ -33,6 +33,11 @@ public class CycleImportTests
     private bool _continueOnError = true;
     private bool _useBulkApis = true;
     private UserMappingCollection? _userMappings;
+    private Guid? _currentUserId;
+    private bool _stripOwnerFields;
+
+    /// <summary>Columns the target does not accept for an operation.</summary>
+    private readonly List<(string Field, ImportMode Mode)> _notWritable = new();
     private readonly Mock<IProgressReporter> _progress = new();
 
     public CycleImportTests(ITestOutputHelper output) => _output = output;
@@ -290,7 +295,7 @@ public class CycleImportTests
         target.FirstWritesPerRecord("contact").Keys.Should().Equal(c2);
         target.FirstWriteLookups("contact", c2).Should().NotContainKey("parentcustomerid", target.Report(result));
         target.DeferredUpdates().Should().Equal(c2);
-        result.UnresolvedLookupFailures.Should().Be(existsInTarget ? 0 : 1);
+        result.UnresolvedLookupFailures.Should().Be(0);
         if (existsInTarget)
         {
             AssertCleanImport(target, result, SourceLookups(contacts), recordCount: 1);
@@ -299,6 +304,9 @@ public class CycleImportTests
 
         target.Rejections.Should().ContainSingle();
         target.FinalLookups().Should().BeEmpty();
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle(e => e.RecordId == c2 && e.Phase == MigrationPhase.ProcessingDeferredFields)
+            .Which.Message.Should().Contain("not yet written", "the target's reason is reported");
     }
 
     [Theory]
@@ -378,6 +386,13 @@ public class CycleImportTests
                 It.IsAny<string>(), It.IsAny<ImportMode>(),
                 It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny))
             .Returns(true);
+        foreach (var (field, refusedMode) in _notWritable)
+        {
+            schemaValidator
+                .Setup(v => v.ShouldIncludeField(field, refusedMode,
+                    It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny))
+                .Returns(false);
+        }
 
         var importer = new TieredImporter(
             target.Fake.Pool.Object,
@@ -401,6 +416,8 @@ public class CycleImportTests
             ContinueOnError = _continueOnError,
             UseBulkApis = _useBulkApis,
             UserMappings = _userMappings,
+            CurrentUserId = _currentUserId,
+            StripOwnerFields = _stripOwnerFields,
             SkipUnresolvedLookups = _skipUnresolved
         };
 
@@ -768,6 +785,78 @@ public class CycleImportTests
         AssertCleanImport(target, result, new Dictionary<string, Guid>(), 2);
         var sent = target.Fake.Requests.OfType<CreateMultipleRequest>().SelectMany(r => r.Targets.Entities).Single(e => e.Id == row.Id);
         sent.Attributes.Should().ContainKey("new_accountid").WhoseValue.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Import_HeldBackLookup_IsCheckedAgainstTheUpdateThatSetsIt(bool createAllowed, bool updateAllowed)
+    {
+        if (!createAllowed) _notWritable.Add(("parentaccountid", ImportMode.Create));
+        if (!updateAllowed) _notWritable.Add(("parentaccountid", ImportMode.Update));
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("account", ("parentaccountid", "lookup", "account")));
+        var target = new SimulatedTarget(schema);
+        var parent = Record("account", Guid.NewGuid(), "Parent");
+        var child = Record("account", Guid.NewGuid(), "Child", ("parentaccountid", "account", parent.Id));
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create, new List<Entity> { child, parent });
+
+        result.Success.Should().BeTrue(target.Report(result));
+        target.FirstWriteLookups("account", child.Id).Should().BeEmpty();
+        target.DeferredUpdates().Should().BeEquivalentTo(updateAllowed ? new[] { child.Id } : Array.Empty<Guid>());
+        // A column that can be set only on create cannot be set here, so it is listed. One the target
+        // never accepts is left out, as in a first write.
+        result.Warnings.Count(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped && w.Message.Contains(child.Id.ToString()))
+            .Should().Be(createAllowed ? 1 : 0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Import_StrippedOwner_IsNotSetByTheDeferredPhase(bool strip)
+    {
+        _stripOwnerFields = strip;
+        var schema = CyclePlanTests.Schema(
+            CyclePlanTests.Table("account", ("ownerid", "owner", "team")),
+            CyclePlanTests.Table("team", ("new_accountid", "lookup", "account")));
+        RequireInTarget("team", "new_accountid");
+        var target = new SimulatedTarget(schema);
+        var team = Record("team", Guid.NewGuid(), "T");
+        var account = Record("account", Guid.NewGuid(), "A", ("ownerid", "team", team.Id));
+        team["new_accountid"] = account.ToEntityReference();
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create, new List<Entity> { account }, new List<Entity> { team });
+
+        result.Success.Should().BeTrue(target.Report(result));
+        target.FirstWriteLookups("account", account.Id).Should().BeEmpty();
+        target.DeferredUpdates().Should().BeEquivalentTo(strip ? Array.Empty<Guid>() : new[] { account.Id });
+        target.FinalLookups().ContainsKey($"account:{account.Id}.ownerid").Should().Be(!strip);
+    }
+
+    [Theory]
+    [InlineData("mapped")]
+    [InlineData("default")]
+    [InlineData("defaultFiltered")]
+    public async Task Import_LookupToAUserInTheData_FollowsTheUserMapping(string kind)
+    {
+        // A user's own mapping applies at once. The default user stands in only when this import does not write the user.
+        var manager = Record("systemuser", Guid.NewGuid(), "Manager");
+        var user = Record("systemuser", Guid.NewGuid(), "User", ("parentsystemuserid", "systemuser", manager.Id));
+        var other = Guid.NewGuid();
+        _currentUserId = other;
+        _userMappings = new UserMappingCollection { UseCurrentUserAsDefault = true };
+        if (kind == "mapped")
+            _userMappings.Mappings[manager.Id] = new PPDS.Migration.Models.UserMapping { SourceUserId = manager.Id, TargetUserId = other };
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("systemuser", ("parentsystemuserid", "lookup", "systemuser")));
+        var target = new SimulatedTarget(schema, ("systemuser", other));
+        var filters = kind == "defaultFiltered" ? new IRecordFilter[] { new DropRecordFilter("systemuser", manager.Id) } : Array.Empty<IRecordFilter>();
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create, null, filters, new List<Entity> { user, manager });
+
+        result.Success.Should().BeTrue(target.Report(result));
+        target.FirstWriteLookups("systemuser", user.Id).ContainsKey("parentsystemuserid").Should().Be(kind == "mapped");
+        target.FinalLookups()[$"systemuser:{user.Id}.parentsystemuserid"].Should().Be(kind == "default" ? manager.Id : other);
     }
 
     [Fact]

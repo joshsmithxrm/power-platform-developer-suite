@@ -629,12 +629,12 @@ public class TieredImporterLaterPhaseTests
         data.Schema.Entities[0].Fields = new[] { new FieldSchema { LogicalName = "primarycontactid", Type = "lookup", LookupEntity = "contact" } };
         data.Schema.Entities[1].Fields = new[] { new FieldSchema { LogicalName = "parentcustomerid", Type = "lookup", LookupEntity = "account" } };
         data.EntityData["account"][0]["primarycontactid"] = new EntityReference("contact", contact);
-        var plan = new ExecutionPlanBuilder().Build(new DependencyGraphBuilder().Build(data.Schema), data.Schema);
-        var tier = plan.Tiers.Should().ContainSingle().Subject;
-        plan.DeferredFields["account"].Should().Contain("primarycontactid");
-        plan.DeferredFields.Should().NotContainKey("contact");
-        // Run one of the allowed same-tier schedules deterministically.
-        tier.Entities = new[] { "contact", "account" };
+        // An SDK caller's plan can write a table before the one it refers to without deferring the lookup.
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new[] { "contact", "account" } } },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "primarycontactid" } }
+        };
 
         var result = await CreateImporter().ImportAsync(data, plan,
             new ImportOptions { Mode = ImportMode.Create, MaxParallelEntities = 1 });
@@ -831,7 +831,9 @@ public class TieredImporterLaterPhaseTests
             result.Errors.Should().ContainSingle(e => e.RecordId == contact && e.Message.Contains("parentcustomerid"));
         }
         _writes.Should().NotContain(w => w.What == "Associate");
-        _updates.Should().NotContain(e => e.Contains("parentaccountid"));
+        // The child account's deferred lookup follows the same rule as the contact's.
+        _updates.Count(e => e.GetAttributeValue<EntityReference>("parentaccountid")?.Id == parent)
+            .Should().Be(outcome == "filtered" ? 1 : 0);
         result.RelationshipsSkipped.Should().Be(2);
         _existenceQueries.Should().BeEmpty();
         if (outcome != "failed") WritesTo(parent).Should().BeEmpty();
@@ -999,7 +1001,7 @@ public class TieredImporterLaterPhaseTests
         var expected=scenario=="confirmed";
         Assert.False(queried);
         Assert.Equal(expected ? 0 : 1, result.RelationshipsSkipped);
-        Assert.True(attempted && unresolved==(scenario=="unknown"||scenario=="short") && immediate==(expected || omit || scenario is "filtered" or "skipped") && deferred==expected && link==expected,line);
+        Assert.True(attempted && unresolved==(scenario=="unknown"||scenario=="short") && immediate==(expected || omit || scenario is "filtered" or "skipped") && deferred==(expected || scenario=="filtered") && link==expected,line);
     }
 
     [Theory]

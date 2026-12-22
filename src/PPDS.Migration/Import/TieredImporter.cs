@@ -234,8 +234,11 @@ namespace PPDS.Migration.Import
             };
 
             context.Lookups = new LookupSchedule(context,
-                reference => RemapUser(reference, options) != null,
-                field => options.StripOwnerFields && IsOwnerField(field), cancellationToken);
+                reference => RemapUser(reference, options),
+                field => options.StripOwnerFields && IsOwnerField(field),
+                (table, field, mode) => _schemaValidator.ShouldIncludeField(
+                    field, mode, targetFieldMetadata.GetFieldsForEntity(table), out _),
+                cancellationToken);
 
             // Opening the report set can fail. Do it after validation and before changing the target.
             options.OutputManager?.BeginImport();
@@ -931,7 +934,7 @@ namespace PPDS.Migration.Import
                 RelationshipsProcessed = relationshipResult.SuccessCount,
                 RelationshipsFailed = relationshipResult.FailureCount,
                 RelationshipsSkipped = skippedLinks,
-                UnresolvedLookupFailures = deferredResult.Errors.Count(e => !e.IsUnconfirmed),
+                UnresolvedLookupFailures = deferredResult.UnresolvedCount,
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 Phase1Duration = phase1Duration,
@@ -1084,7 +1087,7 @@ namespace PPDS.Migration.Import
                 RelationshipsFailed = relationshipResult?.FailureCount ?? 0,
                 RelationshipsSkipped = warnings.GetWarnings().Count(w => w.Code is ImportWarningCodes.ReferencesNotSent or ImportWarningCodes.RoleMappingSkipped or ImportWarningCodes.SourceSkipped),
                 UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved
-                    ? unresolved.Errors.Count : deferredResult?.Errors.Count(e => !e.IsUnconfirmed) ?? 0,
+                    ? unresolved.Errors.Count : deferredResult?.UnresolvedCount ?? 0,
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 EntityResults = entityResults.ToArray(),

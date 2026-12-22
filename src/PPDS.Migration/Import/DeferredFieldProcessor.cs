@@ -112,6 +112,22 @@ namespace PPDS.Migration.Import
                             if (context.Lookups?.Defers(entityName, fieldName, er) == false)
                                 continue;
 
+                            var how = context.Lookups?.HowToSet(entityName, fieldName) ?? DeferredWrite.Update;
+                            if (how == DeferredWrite.CreateOnly)
+                            {
+                                context.Warnings.AddWarning(new ImportWarning
+                                {
+                                    Code = ImportWarningCodes.UnresolvedLookupSkipped,
+                                    Entity = entityName,
+                                    Message = $"Record {record.Id}: lookup {fieldName} -> {er.LogicalName} {er.Id} was left unset: " +
+                                              "the target accepts this column only when the record is created, and the record it " +
+                                              "names is written later.",
+                                    Impact = "1 lookup left unset"
+                                });
+                            }
+                            if (how != DeferredWrite.Update)
+                                continue;
+
                             if (context.TryGetWrittenId(er.LogicalName, er.Id, out var mappedId))
                             {
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);
@@ -121,7 +137,7 @@ namespace PPDS.Migration.Import
                             {
                                 // The same rule as the first write: this import did not try to write the record
                                 // (a filter left it out), so the lookup is sent and Dataverse decides.
-                                update[fieldName] = new EntityReference(er.LogicalName, er.Id);
+                                update[fieldName] = context.Lookups?.ForUnwritten(er) ?? new EntityReference(er.LogicalName, er.Id);
                                 hasUpdates = true;
                             }
                             else
@@ -256,7 +272,8 @@ namespace PPDS.Migration.Import
             foreach (var fieldName in fields)
             {
                 if (record.Contains(fieldName) && record[fieldName] is EntityReference er &&
-                    context.Lookups?.Defers(entityName, fieldName, er) != false)
+                    context.Lookups?.Defers(entityName, fieldName, er) != false &&
+                    context.Lookups?.HowToSet(entityName, fieldName) is null or DeferredWrite.Update)
                 {
                     context.Warnings.AddWarning(new ImportWarning
                     {
@@ -312,6 +329,14 @@ namespace PPDS.Migration.Import
                 {
                     outcomes.AddUnconfirmed(entityName, sourceIds[offset + error.Index]);
                     unconfirmed++;
+                }
+                foreach (var error in returned.Errors.Where(error => !error.IsUnconfirmed))
+                {
+                    // Without a position, the error still says why, but not which record.
+                    var index = offset + error.Index;
+                    outcomes.AddRejection(entityName,
+                        error.Index >= 0 && index < sourceIds.Count ? sourceIds[index] : Guid.Empty,
+                        error.ErrorCode, error.Message);
                 }
                 // The SDK includes uncertain writes in FailureCount for compatibility.
                 outcomes.AddRejected(returned.FailureCount - unconfirmed);
@@ -448,7 +473,14 @@ namespace PPDS.Migration.Import
                         Message = ConnectionStringRedactor.RedactExceptionMessage(rejection.Message)
                     });
 
-                    if (!context.Options.ContinueOnError)
+                    // A strict stop reports the rejection itself.
+                    if (context.Options.ContinueOnError)
+                    {
+                        outcomes.AddRejection(entityName, sourceIds[i],
+                            (rejection as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail?.ErrorCode,
+                            rejection.Message);
+                    }
+                    else
                     {
                         // A strict rejection is the primary outcome and stops the phase, once, even when the
                         // release then threw a cancellation or this import's own report failure (#2218). That
