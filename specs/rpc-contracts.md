@@ -178,7 +178,7 @@ Every parameter that names a profile accepts:
 | `[2] dev` | Profile 2, only if its name is `dev` |
 | `dev#<profileIdentity>`, `[2]#<profileIdentity>` | The profile that was shown, whatever its name and index are now. The text before `#` is used in messages only |
 
-If the profile of the last form is gone or signs in as another account, the daemon refuses with `Profile.ChangedElsewhere` before it changes or connects to anything. All methods resolve the profile in `RpcMethodHandler.ResolveProfile` or `RpcProfileIdentity.Resolve`. The extension sends the last form for every profile a user chose or a panel was opened for (`profileSelector.ts`), and shows only the text before `#`.
+If the profile of the last form is gone or signs in as another account, the daemon refuses with `Profile.ChangedElsewhere` before it changes or connects to anything. All methods resolve the profile in `RpcMethodHandler.ResolveProfile` or `RpcProfileIdentity.Resolve`. The extension sends the last form for every profile a user chose or a panel was opened for (`profileSelector.ts`), and shows only the text before `#`. `profiles/create` returns the new profile's `profileIdentity`, so the environment picked next is saved in that profile. A panel that does not know its profile and environment sends no request for them (`WebviewPanelBase.handleWithoutTarget`), because a request without a profile acts on the active one.
 
 ### Protocol Version and Handshake
 

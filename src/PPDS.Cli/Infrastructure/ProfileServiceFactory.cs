@@ -185,14 +185,17 @@ public static class ProfileServiceFactory
     private static AuthProfile SelectProfile(ProfileCollection collection, string name, string profileOption)
     {
         var byName = collection.GetByName(name);
-        var profile = collection.GetByNameOrIndex(name) ?? byName
-            ?? throw new ProfileBindingException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{name}' not found.");
+        var profile = collection.GetByNameOrIndex(name) ?? byName;
+        // "[N] name": the lookup finds nothing when profile N exists under another name.
+        var bracketEnd = name.StartsWith('[') ? name.IndexOf(']') : -1;
+        if (byName is null && bracketEnd > 0 && bracketEnd < name.Length - 1 &&
+            (profile ?? collection.GetByNameOrIndex(name[..(bracketEnd + 1)])) is { } indexed &&
+            !string.Equals(name, indexed.DisplayIdentifier, StringComparison.OrdinalIgnoreCase))
+            throw new ProfileBindingException($"{profileOption} index and display name do not match.");
+        if (profile is null)
+            throw new ProfileBindingException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{name}' not found.");
         if (byName != null && byName.Index != profile.Index)
             throw new ProfileBindingException($"Ambiguous {profileOption} selector '{name}'. Use a bracketed index.");
-        if (byName is null && name.StartsWith('[') &&
-            name != $"[{profile.Index}]" &&
-            !string.Equals(name, profile.DisplayIdentifier, StringComparison.OrdinalIgnoreCase))
-            throw new ProfileBindingException($"{profileOption} index and display name do not match.");
         return profile;
     }
 

@@ -432,14 +432,14 @@ async function runCreateProfileWizard(
     }
 
     // Create the profile via daemon with progress indicator
-    await vscode.window.withProgress(
+    const created = await vscode.window.withProgress(
         {
             location: vscode.ProgressLocation.Notification,
             title: 'Creating authentication profile...',
             cancellable: false,
         },
         async () => {
-            await daemonClient.profilesCreate({
+            return daemonClient.profilesCreate({
                 name: profileName || undefined,
                 authMethod: selectedMethod.authMethodId,
                 ...params,
@@ -464,7 +464,7 @@ async function runCreateProfileWizard(
                     title: 'Discovering environments...',
                     cancellable: false,
                 },
-                () => daemonClient.envList(),
+                () => daemonClient.envList(undefined, undefined, profileSelector(created)),
             );
 
             if (envResult.environments.length > 0) {
@@ -482,7 +482,7 @@ async function runCreateProfileWizard(
                 });
 
                 if (selectedEnv) {
-                    await daemonClient.envSelect(selectedEnv.apiUrl);
+                    await daemonClient.envSelect(selectedEnv.apiUrl, profileSelector(created));
                     refreshProfiles();
                 }
             }

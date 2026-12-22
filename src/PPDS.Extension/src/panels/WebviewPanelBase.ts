@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import type { ProfileInfo } from '../types.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
-import { profileSelector, selectorLabel, selects } from '../utils/profileSelector.js';
+import { profileSelector, sameProfile, selectorLabel, selects } from '../utils/profileSelector.js';
 
 import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
 
@@ -17,6 +17,13 @@ function organizationUrlKey(value: string | undefined): string | undefined {
         return undefined;
     }
 }
+
+/** Messages that reach no environment, choose one, or only help to write a query. All others need the panel's profile and environment. */
+const NEEDS_NO_TARGET: ReadonlySet<string> = new Set([
+    'ready', 'webviewError', 'copyToClipboard', 'requestClipboard', 'requestEnvironmentList', 'openHelp', 'persistState',
+    'cancelQuery', 'saveQuery', 'loadQueryFromFile', 'openInNotebook', 'showHistory', 'openRecordUrl',
+    'convertQuery', 'requestCompletions', 'requestValidation',
+]);
 
 /**
  * Base class for webview panels with safe messaging, lifecycle management,
@@ -41,6 +48,9 @@ export abstract class WebviewPanelBase<
     private readonly _requestGenerations = new Map<string, number>();
     private _environmentEpoch = 0;
     private _acceptedPicks = 0;
+    private _start: (() => Promise<void>) | undefined;
+    private _starting: Promise<void> | undefined;
+    private _restarting = false;
 
     // ── Shared environment state ──────────────────────────────────────
     protected environmentUrl: string | undefined;
@@ -60,6 +70,11 @@ export abstract class WebviewPanelBase<
         if (!profileName) return;
         this.profileName = profileName;
         this._profileSource = 'preset';
+    }
+
+    /** The panel's own profile as requests name it (see `profileSelector`). */
+    protected get profileSelector(): string | undefined {
+        return this.profileName;
     }
 
     /** True when the panel was opened for a given profile rather than the active one. */
@@ -105,18 +120,17 @@ export abstract class WebviewPanelBase<
         environmentUrl: string | undefined,
         environmentName: string | undefined,
         profileName: string | undefined,
-        matches: (panel: T) => boolean = () => true,
     ): T | undefined {
         const url = organizationUrlKey(environmentUrl);
         const match = url && profileName
-            ? open.find(p => organizationUrlKey(p.environmentUrl) === url && p.profileName === profileName && matches(p))
+            ? open.find(p => organizationUrlKey(p.environmentUrl) === url && sameProfile(p.profileSelector, profileName))
             : undefined;
         if (match) {
             match.panel?.reveal();
             return match;
         }
         const requested = environmentUrl
-            ? `, and none is on ${environmentName ?? environmentUrl}${profileName ? ` with profile "${profileName}"` : ''}`
+            ? `, and none is on ${environmentName ?? environmentUrl}${profileName ? ` with profile "${selectorLabel(profileName)}"` : ''}`
             : '';
         void vscode.window.showWarningMessage(
             `${open.length} ${open[0].panelLabel} panels are open, which is the most at once${requested}. Close one of them, then try again.`,
@@ -152,7 +166,9 @@ export abstract class WebviewPanelBase<
         this.disposables.push(
             panel.webview.onDidReceiveMessage((msg: TIncoming) => {
                 try {
-                    const result = this.handleMessage(msg);
+                    const result = this.hasTarget || NEEDS_NO_TARGET.has(msg.command)
+                        ? this.handleMessage(msg)
+                        : this.handleWithoutTarget(msg);
                     if (result instanceof Promise) {
                         result.catch((err: unknown) => {
                             const errMsg = err instanceof Error ? err.message : String(err);
@@ -168,6 +184,46 @@ export abstract class WebviewPanelBase<
             }),
             panel.onDidDispose(() => this.dispose()),
         );
+    }
+
+    /** Whether the panel knows which profile and environment it acts on. */
+    private get hasTarget(): boolean {
+        return !!this.profileName && !!this.environmentUrl;
+    }
+
+    /** Runs the panel's start, and keeps it so that a panel whose start failed can run it again. */
+    protected initialize(start: () => Promise<void>): Promise<void> {
+        this._start = start;
+        const running = start().finally(() => {
+            if (this._starting === running) this._starting = undefined;
+        });
+        this._starting = running;
+        return running;
+    }
+
+    /**
+     * A message for a panel that does not know its profile or environment. Sent on, the daemon would
+     * act on whichever profile is active by then, which the panel never showed (#2156). A message sent
+     * while the panel starts waits for that. After a failed start the panel starts again, but the
+     * message is dropped: the user has not seen the profile and environment it would act on.
+     */
+    private async handleWithoutTarget(message: TIncoming): Promise<void> {
+        if (this._starting && !this._restarting) {
+            await this._starting;
+            if (this._disposed) return;
+            if (this.hasTarget) return this.handleMessage(message);
+        } else if (this._start) {
+            this._restarting = true;
+            try {
+                await (this._starting ?? this.initialize(this._start));
+            } finally {
+                this._restarting = false;
+            }
+            if (this._disposed || (this.hasTarget && message.command === 'refresh')) return;
+        }
+        void vscode.window.showWarningMessage(this.hasTarget
+            ? `Nothing was done, because this panel had not read its profile and environment. It now uses ${this.environmentDisplayName ?? this.environmentUrl} with profile "${selectorLabel(this.profileName)}". Check them, then try again.`
+            : 'Nothing was done, because this panel does not know its profile and environment. Choose an environment in the panel, then try again.');
     }
 
     protected postMessage(message: TOutgoing): void {
@@ -186,7 +242,8 @@ export abstract class WebviewPanelBase<
                 // every panel's TOutgoing includes, but TypeScript can't verify that
                 // structurally from the base class.
                 this.postMessage({ command: 'daemonReconnected' } as unknown as TOutgoing);
-                this.onDaemonReconnected();
+                if (this.hasTarget) this.onDaemonReconnected();
+                else if (this._start && !this._starting) void this.initialize(this._start);
             })
         );
     }
@@ -255,7 +312,11 @@ export abstract class WebviewPanelBase<
      * Standard initialization flow: auth → env resolution → config → title → data load.
      * Called from subclass `handleMessage` when receiving the 'ready' message.
      */
-    protected async initializePanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
+    protected initializePanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
+        return this.initialize(() => this.startPanel(daemon, panelId, multipleInstances));
+    }
+
+    private async startPanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
         const current = this.beginRequest('initialize');
         try {
             if (this._profileSource !== 'picked') {
@@ -285,7 +346,11 @@ export abstract class WebviewPanelBase<
                 envType: this.environmentType,
                 envColor: this.environmentColor,
             } as unknown as TOutgoing);
-            await this.onInitialized();
+            if (this.hasTarget) {
+                await this.onInitialized();
+            } else {
+                this.postMessage({ command: 'error', message: 'No environment is selected for the active profile. Choose an environment in this panel.' } as unknown as TOutgoing);
+            }
         } catch (error) {
             if (!current()) return;
             const msg = error instanceof Error ? error.message : String(error);

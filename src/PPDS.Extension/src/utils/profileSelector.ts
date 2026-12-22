@@ -32,6 +32,12 @@ export function selectorIdentity(selector: string | undefined): string | undefin
     return selector === undefined ? undefined : IDENTITY.exec(selector)?.[1];
 }
 
+/** Whether two selectors name one profile. With an identity only the identity counts; a name alone never matches one with an identity. */
+export function sameProfile(a: string | undefined, b: string | undefined): boolean {
+    const identity = selectorIdentity(a);
+    return identity === selectorIdentity(b) && (identity !== undefined || a === b);
+}
+
 /** Whether a selector names this profile, also after the profile was renamed. */
 export function selects(selector: string | undefined, profile: Pick<ProfileInfo, 'name' | 'index' | 'profileIdentity'>): boolean {
     const identity = selectorIdentity(selector);

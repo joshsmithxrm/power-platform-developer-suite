@@ -92,6 +92,9 @@ internal static class RpcProfileIdentity
             return collection.GetByNameOrIndex(selector);
 
         var matches = collection.All.Where(profile => Matches(profile, identity)).Take(2).ToArray();
+        if (matches.Length > 1)
+            throw new RpcException(ErrorCodes.Profile.ChangedElsewhere,
+                $"Two saved profiles are the same as '{label}', so nothing was done. Delete one of them with 'ppds auth delete --index'.");
         return matches.Length == 1
             ? matches[0]
             : throw new RpcException(ErrorCodes.Profile.ChangedElsewhere,

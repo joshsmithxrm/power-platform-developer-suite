@@ -115,6 +115,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
     [InlineData(",p", false)]
     [InlineData("p, ,q", false)]
     [InlineData("[1] q", false)]
+    [InlineData("[1] q", true)]
     public async Task ExplicitMalformedSelector_CannotFallBack(string names, bool singleEntryPoint)
     {
         await SaveProfilesAsync(A);
@@ -122,6 +123,15 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         await AssertRefusalAsync(() => singleEntryPoint
             ? ProfileServiceFactory.CreateFromProfileAsync(names, A)
             : ProfileServiceFactory.CreateFromProfilesAsync(names, A));
+    }
+
+    [Fact]
+    public async Task IndexWithAnotherName_SaysThatTheyDoNotMatch()
+    {
+        await SaveProfilesAsync(A);
+        SetAmbient(AppP, A);
+        var error = await AssertRefusalAsync(() => ProfileServiceFactory.CreateFromProfileAsync("[1] q", A));
+        Assert.Equal("--profile index and display name do not match.", error.Message);
     }
 
     [Fact]

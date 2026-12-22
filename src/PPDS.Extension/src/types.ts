@@ -170,6 +170,7 @@ export interface ProfileCreateResponse {
     index: number;
     name: string | null;
     identity: string;
+    profileIdentity?: string;
     authMethod: string;
     environment: string | null;
 }

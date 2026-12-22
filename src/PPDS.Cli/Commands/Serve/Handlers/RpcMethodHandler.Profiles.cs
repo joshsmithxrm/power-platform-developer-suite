@@ -178,6 +178,7 @@ public partial class RpcMethodHandler
                 Index = result.Index,
                 Name = result.Name,
                 Identity = result.Identity,
+                ProfileIdentity = result.ProfileIdentity,
                 AuthMethod = result.AuthMethod.ToString(),
                 Environment = result.EnvironmentUrl,
             };
@@ -332,6 +333,11 @@ public class ProfileCreateResponse
     public string? Name { get; set; }
 
     [JsonPropertyName("identity")] public string Identity { get; set; } = "";
+
+    /// <summary>The new profile's identity, as in <see cref="ProfileInfo.ProfileIdentity"/>.</summary>
+    [JsonPropertyName("profileIdentity")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileIdentity { get; set; }
 
     [JsonPropertyName("authMethod")] public string AuthMethod { get; set; } = "";
 

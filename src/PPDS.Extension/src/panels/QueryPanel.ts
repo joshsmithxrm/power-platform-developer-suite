@@ -29,6 +29,11 @@ interface CapturedQueryProfile {
     profileIdentity?: string;
 }
 
+/** The one form for a profile: a notebook gives the identity beside the name, the tree inside it. */
+function boundSelector(profile: CapturedQueryProfile): string {
+    return profile.profileIdentity ? `${selectorLabel(profile.profileName)}#${profile.profileIdentity}` : profile.profileName;
+}
+
 /** Environment and profile of one execution, frozen when it starts. */
 interface CapturedQueryTarget extends DmlTarget {
     readonly environmentUrl?: string;
@@ -74,9 +79,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
 
     static show(extensionUri: vscode.Uri, daemon: DaemonClient, initialSql?: string, envUrl?: string, envDisplayName?: string, profile?: CapturedQueryProfile): QueryPanel | undefined {
         if (QueryPanel.instances.length >= QueryPanel.MAX_PANELS) {
-            // A notebook's query is captured with its profile's identity; the tree gives only the name.
-            const open = QueryPanel.showOpenPanel(QueryPanel.instances, envUrl, envDisplayName, profile?.profileName,
-                p => profile?.profileIdentity === undefined || p.profileIdentity === profile.profileIdentity);
+            const open = QueryPanel.showOpenPanel(QueryPanel.instances, envUrl, envDisplayName, profile && boundSelector(profile));
             if (open && initialSql) {
                 open.postMessage({ command: 'loadQuery', sql: initialSql });
             }
@@ -110,6 +113,10 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     protected readonly panelLabel = 'Data Explorer';
     private readonly initialSql: string | undefined;
     private profileIdentity: string | undefined;
+
+    protected override get profileSelector(): string | undefined {
+        return this.profileName && boundSelector({ profileName: this.profileName, profileIdentity: this.profileIdentity });
+    }
 
     private get queryTarget(): { environmentUrl?: string; profileName?: string; profileIdentity?: string } {
         return { environmentUrl: this.environmentUrl, profileName: this.profileName, profileIdentity: this.profileIdentity };
@@ -234,7 +241,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                     this.postMessage({ command: 'loadQuery', sql: this.initialSql });
                 }
                 // Initialize environment from active profile
-                void this.initEnvironment();
+                void this.initialize(() => this.initEnvironment());
                 break;
             case 'webviewError':
                 this.logWebviewError(message.error, message.stack);
@@ -869,8 +876,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             format,
             includeHeaders,
             environmentUrl: this.environmentUrl,
-            // An export runs as the profile whose rows are shown. A notebook's profile has its identity beside its name.
-            profileName: this.profileIdentity ? `${this.profileName}#${this.profileIdentity}` : this.profileName,
+            profileName: this.profileSelector, // The profile whose rows are shown (#2075).
         };
         if (this.lastLanguage === 'xml') {
             params.fetchXml = this.lastSql!;

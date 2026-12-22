@@ -12,7 +12,9 @@ vi.mock('vscode', () => ({
     window: {
         showWarningMessage: vi.fn(), showInformationMessage: vi.fn(), showErrorMessage: vi.fn(),
         showInputBox: vi.fn(), showQuickPick: vi.fn(),
+        withProgress: vi.fn((_options: unknown, run: () => Promise<unknown>) => run()),
     },
+    ProgressLocation: { Notification: 15 },
 }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 
@@ -66,5 +68,27 @@ describe.each([
         vi.mocked(vscode.window.showWarningMessage).mockResolvedValue('Invalidate' as never);
         await host.handlers.get('ppds.invalidateProfile')!({ profile });
         expect(daemon.profilesInvalidate).toHaveBeenCalledExactlyOnceWith(sent);
+    });
+});
+
+describe('creating a profile', () => {
+    it('lists the environments of the new profile and saves the chosen one in it, whichever profile is active by then', async () => {
+        vi.clearAllMocks();
+        const url = 'https://a.crm.dynamics.com';
+        const daemon = {
+            onDeviceCode: vi.fn(),
+            profilesCreate: vi.fn().mockResolvedValue({ index: 3, name: 'new', identity: 'u', profileIdentity: IDENTITY, authMethod: 'DeviceCode', environment: null }),
+            envList: vi.fn().mockResolvedValue({ environments: [{ friendlyName: 'A', apiUrl: url }] }),
+            envSelect: vi.fn(),
+        };
+        registerProfileCommands({ subscriptions: [] } as unknown as vscodeTypes.ExtensionContext, daemon as unknown as DaemonClient, vi.fn());
+        vi.mocked(vscode.window.showInputBox).mockResolvedValue('new');
+        vi.mocked(vscode.window.showQuickPick).mockImplementation(async (items: any) =>
+            items.find((item: any) => item.authMethodId === 'DeviceCode') ?? items[0]);
+
+        await host.handlers.get('ppds.createProfile')!();
+
+        expect(daemon.envList).toHaveBeenCalledExactlyOnceWith(undefined, undefined, `new#${IDENTITY}`);
+        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(url, `new#${IDENTITY}`);
     });
 });

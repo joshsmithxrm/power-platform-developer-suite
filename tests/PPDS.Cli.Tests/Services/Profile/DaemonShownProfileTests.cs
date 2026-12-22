@@ -85,6 +85,36 @@ public sealed class DaemonShownProfileTests : IDisposable
         profiles.GetByIndex(2)!.ApplicationId.Should().Be("app-new", "the new account takes over the number");
     }
 
+    [Fact]
+    public async Task ACreatedProfile_IsNamedByTheIdentityThatTheListShows()
+    {
+        await ElsewhereAsync(profiles => profiles.Add(App("new", "app-new", 1)));
+        var saved = (await _store.LoadAsync(CancellationToken.None)).GetByIndex(1)!;
+        var service = new Mock<IProfileService>();
+        service.Setup(s => s.CreateProfileAsync(It.IsAny<ProfileCreateRequest>(), It.IsAny<Action<DeviceCodeInfo>?>(),
+                It.IsAny<Func<Action<DeviceCodeInfo>?, PreAuthDialogResult>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ProfileSummary.FromAuthProfile(saved, isActive: true));
+        await using var services = new ServiceCollection().AddSingleton(_store).AddSingleton(service.Object).BuildServiceProvider();
+        using var daemon = new RpcMethodHandler(_pools.Object, services);
+
+        var created = await daemon.ProfilesCreateAsync("ClientSecret", name: "new");
+
+        var listed = (await daemon.AuthListAsync(CancellationToken.None)).Profiles.Single();
+        created.ProfileIdentity.Should().NotBeNullOrEmpty().And.Be(listed.ProfileIdentity);
+    }
+
+    [Fact]
+    public async Task TwoProfilesWithOneIdentity_AreNotTakenForARemovedOne()
+    {
+        var shown = await ShowSecondAsync("dev");
+        await ElsewhereAsync(profiles => profiles.Add(App("copy", "app-shown", 1)));
+
+        var refused = await FluentActions.Awaiting(() => Send("profiles/delete", shown)).Should().ThrowAsync<RpcException>();
+
+        refused.Which.Message.Should().StartWith("Two saved profiles are the same as 'dev'");
+        (await _store.LoadAsync(CancellationToken.None)).All.Should().HaveCount(3);
+    }
+
     private Task Send(string method, string profile) => method switch
     {
         "profiles/delete" => _daemon.ProfilesDeleteAsync(name: profile),
