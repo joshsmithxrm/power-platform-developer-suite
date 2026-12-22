@@ -55,11 +55,11 @@ public sealed class PluginTracesDeleteTool : McpToolBase
         string[]? ids = null,
         [Description("Delete traces created more than this many days ago (a whole number from 1 to 36500; the cut-off is now in UTC less the days). Use for bulk cleanup.")]
         int? olderThanDays = null,
-        [Description("Delete traces matching this plugin type name")]
+        [Description("Delete traces of this plugin type: the whole class name with its namespace (e.g., 'Contoso.Plugins.AccountCreate'), not a part of it")]
         string? typeName = null,
-        [Description("Delete traces matching this message name (e.g., 'Create', 'Update')")]
+        [Description("Delete traces of this message: the whole name (e.g., 'Create', 'Update')")]
         string? messageName = null,
-        [Description("Delete traces matching this entity logical name (e.g., 'account')")]
+        [Description("Delete traces of this entity: the whole logical name (e.g., 'account')")]
         string? primaryEntity = null,
         [Description("Delete only traces that have exceptions")]
         bool? errorsOnly = null,

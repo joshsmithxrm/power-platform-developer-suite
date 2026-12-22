@@ -639,6 +639,14 @@ public interface IPluginRegistrationService
     #region Solution Operations
 
     /// <summary>
+    /// Refuses a solution that does not exist or is managed, so that nothing is written before the failure.
+    /// </summary>
+    /// <param name="solutionName">The solution unique name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PpdsException">The solution was not found, or it is managed.</exception>
+    Task RequireUnmanagedSolutionAsync(string solutionName, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Adds a component to a solution.
     /// </summary>
     /// <param name="componentId">The component ID.</param>

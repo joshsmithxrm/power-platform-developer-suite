@@ -104,9 +104,9 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
     /// Creates a provider that uses the credential of another provider. The credential is created when the first token
     /// is requested, so a command that needs no token never opens a certificate or looks for a pipeline.
     /// </summary>
-    private PowerPlatformTokenProvider(
+    internal PowerPlatformTokenProvider(
         AuthProfile profile,
-        IDisposable credentialProvider,
+        IDisposable? credentialProvider,
         Func<TokenCredential> createCredential)
     {
         _applicationId = profile.ApplicationId;
@@ -339,7 +339,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
         catch (AuthenticationFailedException ex)
         {
             throw new AuthenticationException(
-                $"Failed to acquire token for {resource}: {SensitiveValueRedactor.Redact(ex.Message)}", ex);
+                $"Failed to acquire token for {resource}: {SignInFailure.Describe(ex)}", ex);
         }
     }
 
