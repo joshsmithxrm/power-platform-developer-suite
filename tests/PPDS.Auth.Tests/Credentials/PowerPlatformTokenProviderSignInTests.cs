@@ -102,6 +102,10 @@ public sealed class PowerPlatformTokenProviderSignInTests : IDisposable
         typeof(AzurePipelinesCredential)
             .GetProperty("SystemAccessToken", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
             .GetValue(credential).Should().Be("fixture-access-token");
+
+        var refused = new AuthenticationFailedException("OIDC token not found in response.");
+        SignInFailure.Describe(refused, credential).Should().StartWith(refused.Message).And.Contain("SYSTEM_ACCESSTOKEN");
+        SignInFailure.Describe(refused).Should().Be(refused.Message);
     }
 
     [Theory]

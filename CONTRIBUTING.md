@@ -101,7 +101,7 @@ credentials.
 |------|--------------|----------------|-------|
 | Application Services | Unit, mocked dependencies | `Unit` | Mock `IDataverseConnectionPool` and `IProgressReporter` |
 | Dataverse SDK behaviour | FakeXrmEasy | none needed | In `tests/PPDS.Dataverse.IntegrationTests`, based on `FakeXrmEasyTestsBase`; runs in the unit filter |
-| Query engine | Unit, pure functions | `Unit` | Deterministic transforms |
+| SQL and FetchXML text | Unit, pure functions | `Unit` | Checks and changes to a query before it is sent |
 | CLI commands and MCP tools | Unit, mocked services | `Unit` | Handlers are thin; test the service, plus parameter validation |
 | Extension panels | Vitest | n/a | Message contracts and handler behaviour |
 | Live Dataverse | Integration | `Integration` | In `tests/PPDS.LiveTests` |

@@ -80,65 +80,15 @@ public sealed class EnvironmentConfigFileErrorTests : IDisposable
         (await ReadFailureAsync()).Message.Should().Contain("environment number 2");
     }
 
-    public static TheoryData<string, string, string> SafetySettingNotAName => new()
-    {
-        { "cross_env_dml_policy", "2", "ReadOnly, Prompt, Allow" },
-        { "cross_env_dml_policy", "42", "ReadOnly, Prompt, Allow" },
-        { "cross_env_dml_policy", "\"ReadOnly, Allow\"", "ReadOnly, Prompt, Allow" },
-        { "cross_env_dml_policy", "\"2\"", "ReadOnly, Prompt, Allow" },
-        { "bypass_custom_plugins", "3", "None, Synchronous, Asynchronous, All" },
-        { "bypass_custom_plugins", "\"Synchronous, Asynchronous\"", "None, Synchronous, Asynchronous, All" },
-        { "datetime_mode", "1", "Utc, Local, EnvironmentTimezone" },
-        { "datetime_mode", "\"Utc,Local\"", "Utc, Local, EnvironmentTimezone" },
-    };
-
-    [Theory]
-    [MemberData(nameof(SafetySettingNotAName))]
-    public async Task ASafetySettingThatIsNotAName_FailsTheRead_AndIsNamed(string setting, string rawValue, string accepted)
-    {
-        File.WriteAllText(_path,
-            $$"""{ "environments": [ { "url": "{{Url}}", "type": "Development", "safety_settings": { "{{setting}}": {{rawValue}} } } ] }""");
-
-        var failure = await ReadFailureAsync();
-
-        failure.Field.Should().Be($"safety_settings.{setting}");
-        failure.Message.Should().Contain(Url).And.Contain($"'safety_settings.{setting}'").And.Contain(accepted);
-        using var store = new EnvironmentConfigStore(_path);
-        await FluentActions.Awaiting(() => store.GetConfigAsync(Url)).Should().ThrowAsync<EnvironmentConfigFileException>();
-    }
-
-    [Theory]
-    [InlineData("\"prompt\"", CrossEnvironmentDmlPolicy.Prompt)]
-    [InlineData("\"ALLOW\"", CrossEnvironmentDmlPolicy.Allow)]
-    [InlineData("\"ReadOnly\"", CrossEnvironmentDmlPolicy.ReadOnly)]
-    public async Task ASafetySettingName_InAnyCase_IsRead(string rawValue, CrossEnvironmentDmlPolicy expected)
-    {
-        File.WriteAllText(_path,
-            $$"""{ "environments": [ { "url": "{{Url}}", "safety_settings": { "cross_env_dml_policy": {{rawValue}} } } ] }""");
-        using var store = new EnvironmentConfigStore(_path);
-
-        (await store.GetConfigAsync(Url))!.SafetySettings!.CrossEnvironmentDmlPolicy.Should().Be(expected);
-    }
-
+    /// <summary>Versions before 2.0 could hold settings for SQL that writes. Nothing reads them now.</summary>
     [Fact]
-    public async Task ASafetySetting_IsWrittenByName_AndReadBack()
+    public async Task AFileWithSafetySettings_StillLoads()
     {
-        using (var store = new EnvironmentConfigStore(_path))
-        {
-            await store.UpdateAsync(collection =>
-            {
-                collection.Environments.Add(new EnvironmentConfig
-                {
-                    Url = Url,
-                    SafetySettings = new QuerySafetySettings { CrossEnvironmentDmlPolicy = CrossEnvironmentDmlPolicy.Prompt }
-                });
-                return true;
-            });
-        }
+        File.WriteAllText(_path,
+            $$"""{ "environments": [ { "url": "{{Url}}", "type": "Development", "safety_settings": { "cross_env_dml_policy": "Allow", "max_result_rows": 5 } } ] }""");
+        using var store = new EnvironmentConfigStore(_path);
 
-        File.ReadAllText(_path).Should().Contain("\"cross_env_dml_policy\": \"Prompt\"");
-        using var reread = new EnvironmentConfigStore(_path);
-        (await reread.GetConfigAsync(Url))!.SafetySettings!.CrossEnvironmentDmlPolicy.Should().Be(CrossEnvironmentDmlPolicy.Prompt);
+        (await store.GetConfigAsync(Url))!.Type.Should().Be(EnvironmentType.Development);
     }
 
     [Fact]

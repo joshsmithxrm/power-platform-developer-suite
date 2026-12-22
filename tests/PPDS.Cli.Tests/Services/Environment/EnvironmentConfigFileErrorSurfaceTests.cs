@@ -119,35 +119,4 @@ public sealed class EnvironmentConfigFileErrorSurfaceTests : IDisposable
         failure.StructuredErrorCode.Should().Be(ErrorCodes.Validation.EnvironmentConfigInvalid);
         ShouldNameFileEntryAndField(failure.Message);
     }
-
-    // ---- cross_env_dml_policy that is not a defined member ------------------------------------------------------
-
-    [Theory]
-    [InlineData(42, ProtectionLevel.Development)]
-    [InlineData(-1, ProtectionLevel.Development)]
-    [InlineData(3, ProtectionLevel.Test)]
-    public void AnUndefinedCrossEnvironmentPolicy_IsReadOnly_TheStrictest(int value, ProtectionLevel target)
-    {
-        var statement = new QueryParser().ParseStatement("DELETE FROM account WHERE name = 'x'");
-        var guard = new DmlSafetyGuard();
-
-        var undefined = guard.CheckCrossEnvironmentDml(statement,
-            new QuerySafetySettings { CrossEnvironmentDmlPolicy = (CrossEnvironmentDmlPolicy)value }, "local", "B", target);
-        var readOnly = guard.CheckCrossEnvironmentDml(statement,
-            new QuerySafetySettings { CrossEnvironmentDmlPolicy = CrossEnvironmentDmlPolicy.ReadOnly }, "local", "B", target);
-
-        undefined.IsBlocked.Should().BeTrue("an undefined policy must not behave like Allow");
-        undefined.ErrorCode.Should().Be(readOnly.ErrorCode);
-        undefined.BlockReason.Should().Be(readOnly.BlockReason);
-    }
-
-    [Fact]
-    public void AnUndefinedCrossEnvironmentPolicy_StillLetsReadOnlyStatementsThrough()
-    {
-        var statement = new QueryParser().ParseStatement("SELECT name FROM account");
-
-        new DmlSafetyGuard().CheckCrossEnvironmentDml(statement,
-            new QuerySafetySettings { CrossEnvironmentDmlPolicy = (CrossEnvironmentDmlPolicy)42 }, "local", "B", ProtectionLevel.Development)
-            .IsBlocked.Should().BeFalse();
-    }
 }
