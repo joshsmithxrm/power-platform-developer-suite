@@ -9,13 +9,6 @@ namespace PPDS.Migration.Models
     /// </summary>
     public class EntitySchema
     {
-        internal EntitySchema WithFields(IReadOnlyList<FieldSchema> fields)
-        {
-            var copy = (EntitySchema)MemberwiseClone();
-            copy.Fields = fields;
-            return copy;
-        }
-
         /// <summary>
         /// Gets or sets the entity logical name (e.g., "account").
         /// </summary>

@@ -660,7 +660,7 @@ public sealed class PluginDiffReconciliationTests
             case "asyncAutoDelete": f.Step.Mode = f.Env.Mode = "Asynchronous"; f.Step.AsyncAutoDelete = false; f.Env.AsyncAutoDelete = true; break;
             case "canBeBypassed": f.Step.CanBeBypassed = null; f.Env.CanBeBypassed = false; break;
             case "canUseReadOnlyConnection": f.Step.CanUseReadOnlyConnection = null; f.Env.CanUseReadOnlyConnection = true; break;
-            case "invocationSource": f.Step.InvocationSource = "Parent"; f.Env.InvocationSource = "Child"; break;
+            case "invocationSource": f.Env.InvocationSource = "Child"; break;
             case "attributes": f.Image.Attributes = null; break;
             case "imageDescription": f.Image.Description = ""; f.EnvImage.Description = "old"; expectedProperty = "description"; break;
         }
@@ -846,25 +846,6 @@ public sealed class PluginDiffReconciliationTests
         f.Service.Verify(s => s.ListStepsForTypeAsync(It.IsAny<Guid>(),
             It.Is<PluginListOptions>(o => o.IncludeHidden), It.IsAny<CancellationToken>()), Times.Exactly(2));
         // Strict mock has no mutation methods configured: either comparison would throw on a write.
-    }
-
-    // GH #1520: the hidden step Dataverse adds for a Custom API does not make a comparison incomplete.
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task StepDataverseAddsForACustomApi_IsExcludedAndTheComparisonStaysComplete(bool includeHidden)
-    {
-        var f = Fixture();
-        var added = new PluginStepInfo { Id = Guid.NewGuid(), Name = "CustomApi 'contoso_Api' implementation", Message = "contoso_Api",
-            PrimaryEntity = "none", Stage = "MainOperation", Mode = "Synchronous", IsEnabled = true, IsHidden = true };
-        f.Service.Setup(s => s.ListStepsForTypeAsync(It.IsAny<Guid>(), It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([f.Env, added]);
-
-        var result = await new PluginDiffService(f.Service.Object).CompareAssemblyAsync(f.Config, includeHidden: includeHidden);
-
-        Assert.True(result.IsComplete);
-        Assert.False(result.HasDrift);
-        Assert.Contains(result.Coverage.Excluded, item => item.Path == $"step:{added.Id}");
     }
 
     [Fact]

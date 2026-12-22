@@ -279,12 +279,10 @@ public class ResolveExternalLookupsTests
         offWrites.Should().ContainSingle(w =>
             !w.StartsWith("UpsertMultipleAsync ") && w.Contains($"parentaccountid=account/{ParentAccountId}"),
             "the deferred phase sets the parent that is in the data");
-        offWrites.Should().ContainSingle(w =>
-            w.StartsWith($"UpsertMultipleAsync {ParentAccountId} ") && w.Contains($"parentaccountid=account/{MissingAccountId}"),
-            "a parent outside the data waits for nothing, so it is in the first write");
-        off.Success.Should().BeTrue();
-        off.UnresolvedLookupsSkipped.Should().Be(0);
-        off.UnresolvedLookupFailures.Should().Be(0);
+        offWrites.Should().NotContain(w => w.Contains(MissingAccountId.ToString()), "the missing parent is never sent");
+        off.Success.Should().Be(skipUnresolvedLookups);
+        off.UnresolvedLookupsSkipped.Should().Be(skipUnresolvedLookups ? 1 : 0);
+        off.UnresolvedLookupFailures.Should().Be(skipUnresolvedLookups ? 0 : 1);
 
         onWrites.Should().Equal(offWrites);
         on.Success.Should().Be(off.Success, "the exit code follows it");

@@ -216,32 +216,5 @@ public class CleanCommandTests : IDisposable
         mock.Verify(s => s.DeleteStepAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    // A type that only handles a Custom API has no visible step. Without allTypeNames it must still be kept.
-    [Theory]
-    [InlineData("nested")]
-    [InlineData("root")]
-    [InlineData("none")]
-    public async Task CleanAssemblyAsync_KeepsTheTypeOfAConfiguredCustomApi(string configured)
-    {
-        var typeId = Guid.NewGuid();
-        var mock = new Mock<IPluginRegistrationService>();
-        mock.Setup(s => s.GetAssemblyByNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PluginAssemblyInfo { Id = Guid.NewGuid(), Name = "MyPlugin" });
-        mock.Setup(s => s.ListTypesForAssemblyAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([new() { Id = typeId, TypeName = "MyPlugin.ApiHandler" }]);
-        mock.Setup(s => s.ListStepsForTypeAsync(typeId, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([]);
-        List<CustomApiConfig> apis = [new() { UniqueName = "contoso_Api", PluginTypeName = "MyPlugin.ApiHandler" }];
-        var assemblyConfig = new PluginAssemblyConfig { Name = "MyPlugin", CustomApis = configured == "nested" ? apis : null };
-
-        var result = await CleanCommand.CleanAssemblyAsync(mock.Object, assemblyConfig, dryRun: false,
-            new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
-            rootCustomApis: configured == "root" ? apis : null);
-
-        Assert.Equal(configured == "none" ? 1 : 0, result.OrphanedTypes.Count);
-        mock.Verify(s => s.DeletePluginTypeAsync(typeId, It.IsAny<CancellationToken>()),
-            configured == "none" ? Times.Once() : Times.Never());
-    }
-
     #endregion
 }

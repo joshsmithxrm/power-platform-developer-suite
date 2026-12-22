@@ -48,9 +48,6 @@ namespace PPDS.Migration.Import
         /// </summary>
         public IReadOnlyList<MigrationError> Errors { get; init; } = Array.Empty<MigrationError>();
 
-        // Records in Errors whose deferred lookup could not be resolved, as opposed to refused by Dataverse.
-        internal int UnresolvedCount { get; init; }
-
         /// <summary>
         /// Creates a successful result with no records processed (phase skipped).
         /// </summary>

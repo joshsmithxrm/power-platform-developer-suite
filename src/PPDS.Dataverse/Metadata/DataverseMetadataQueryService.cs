@@ -99,8 +99,7 @@ public class DataverseMetadataQueryService : IMetadataQueryService
             .ConfigureAwait(false);
 
         var entityFilters = EntityFilters.Entity;
-        // Dataverse returns the alternate keys only together with the columns (#1770).
-        if (includeAttributes || includeKeys) entityFilters |= EntityFilters.Attributes;
+        if (includeAttributes) entityFilters |= EntityFilters.Attributes;
         if (includeRelationships) entityFilters |= EntityFilters.Relationships;
         if (includePrivileges) entityFilters |= EntityFilters.Privileges;
 
@@ -503,8 +502,7 @@ public class DataverseMetadataQueryService : IMetadataQueryService
         var request = new RetrieveEntityRequest
         {
             LogicalName = entityLogicalName,
-            // Dataverse returns the alternate keys only together with the columns; with Entity alone they are null (#1770).
-            EntityFilters = EntityFilters.Entity | EntityFilters.Attributes,
+            EntityFilters = EntityFilters.Entity,
             RetrieveAsIfPublished = false
         };
 

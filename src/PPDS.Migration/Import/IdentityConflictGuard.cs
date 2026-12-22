@@ -41,6 +41,7 @@ namespace PPDS.Migration.Import
                 // Share only deterministic exclusions. Stateful filters depend on earlier writes.
                 var filterUsers = filters.OfType<SystemUserHandler>().Any(f => f.CanHandle(name));
                 var mode = schema?.ImportMode ?? options.Mode;
+                plan.DeferredFields.TryGetValue(name, out var deferred);
                 var fields = metadata.GetFieldsForEntity(name);
                 foreach (var record in records)
                 {
@@ -73,12 +74,12 @@ namespace PPDS.Migration.Import
 
                         // These paths bypass reference mapping. Never silently drop
                         // an explicitly chosen owner and let the server select one.
-                        // A user with a decision is never held back for the deferred phase.
-                        if (field.Key.Equals("ownerid", StringComparison.OrdinalIgnoreCase) &&
-                            (options.StripOwnerFields || !validator.ShouldIncludeField(field.Key, mode, fields, out _)))
+                        if (deferred?.Contains(field.Key, StringComparer.OrdinalIgnoreCase) == true ||
+                            (field.Key.Equals("ownerid", StringComparison.OrdinalIgnoreCase) &&
+                                (options.StripOwnerFields || !validator.ShouldIncludeField(field.Key, mode, fields, out _))))
                         {
                             throw new InvalidOperationException(
-                                $"Cannot apply the identity decision for user {user.Id} to stripped or unwritable field {name}.{field.Key}.");
+                                $"Cannot apply the identity decision for user {user.Id} to deferred, stripped or unwritable field {name}.{field.Key}.");
                         }
 
                         needsImporter |= acknowledged;

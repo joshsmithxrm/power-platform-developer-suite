@@ -339,12 +339,8 @@ public sealed class CsvDataLoader
         }
 
         // 7. Convert every cell; any problem refuses the whole file and nothing is written.
-        var currencyPlaces = await CurrencyPlaces.ReadIfNeededAsync(_pool,
-            headers.Select((h, i) => (TryGetMappedColumn(mappings, h, out _, out var field) ? attributesByName.GetValueOrDefault(field) : null,
-                table.Rows.Select(r => r[i]))),
-            cancellationToken);
         var entities = BuildEntities(table, options.EntityLogicalName, keyFields, primaryId, mappings, attributesByName,
-            lookupResolver, currencyPlaces, problems, cancellationToken);
+            lookupResolver, problems, cancellationToken);
         problems.AddRange(lookupResolver.Errors.Select(e => new DataValueProblem(e.RowNumber, e.Column, e.Message)));
         if (problems.Count > 0)
         {
@@ -759,7 +755,6 @@ public sealed class CsvDataLoader
         Dictionary<string, ColumnMappingEntry> mappings,
         Dictionary<string, AttributeMetadata> attributesByName,
         LookupResolver lookupResolver,
-        CurrencyPlaces? currencyPlaces,
         List<DataValueProblem> problems,
         CancellationToken cancellationToken)
     {
@@ -769,9 +764,6 @@ public sealed class CsvDataLoader
         // CheckMappings has refused the primary id together with --key.
         var idHeader = primaryId == null ? null : FindHeaderForField(headers, mappings, primaryId);
         var rowOfId = new Dictionary<Guid, int>();
-        // The record's currency is read first: it decides how many places the row's amounts may have.
-        var currencyHeader = FindHeaderForField(headers, mappings, CurrencyPlaces.RecordCurrencyColumn);
-        var valueHeaders = headers.OrderBy(h => h == currencyHeader ? 0 : 1).ToArray();
 
         for (var index = 0; index < table.Rows.Count; index++)
         {
@@ -860,8 +852,7 @@ public sealed class CsvDataLoader
                 }
             }
 
-            Guid? rowCurrency = null;
-            foreach (var header in valueHeaders)
+            foreach (var header in headers)
             {
                 if (header == idHeader || !TryGetMappedColumn(mappings, header, out var mapping, out var field))
                 {
@@ -887,10 +878,6 @@ public sealed class CsvDataLoader
                     if (entityRef != null)
                     {
                         entity[field] = entityRef;
-                        if (header == currencyHeader)
-                        {
-                            rowCurrency = entityRef.Id;
-                        }
                     }
                     else
                     {
@@ -903,7 +890,7 @@ public sealed class CsvDataLoader
 
                 // CheckMappings has refused a mapped field that is not a column.
                 var attrMetadata = attributesByName[field];
-                var (success, value, errorMessage) = parser.TryCoerceValue(rawValue, attrMetadata, mapping, currencyPlaces, rowCurrency);
+                var (success, value, errorMessage) = parser.TryCoerceValue(rawValue, attrMetadata, mapping);
                 if (!success)
                 {
                     problems.Add(new DataValueProblem(rowNumber, header, errorMessage ?? "The value is not valid for the column."));

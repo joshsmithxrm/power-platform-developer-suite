@@ -7,13 +7,6 @@ namespace PPDS.Migration.Models
     /// </summary>
     public class FieldSchema
     {
-        internal FieldSchema WithRequired(bool required)
-        {
-            var copy = (FieldSchema)MemberwiseClone();
-            copy.IsRequired = required;
-            return copy;
-        }
-
         /// <summary>
         /// Gets or sets the field logical name.
         /// </summary>

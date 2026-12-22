@@ -45,7 +45,7 @@ namespace PPDS.Migration.Analysis
             {
                 var tierEntities = graph.Tiers[i];
                 var hasCircular = graph.CircularReferences.Any(cr =>
-                    cr.Entities.Any(e => tierEntities.Contains(e, StringComparer.OrdinalIgnoreCase)));
+                    cr.Entities.Any(e => tierEntities.Contains(e)));
 
                 tiers.Add(new ImportTier
                 {
@@ -61,45 +61,50 @@ namespace PPDS.Migration.Analysis
                 }
             }
 
-            // Single-reference lookups that can name a record written in the same or a later tier. The importer
-            // decides per value, and keeps the ones the target requires in the first write.
+            // Identify deferred fields
             var deferredFields = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var entitySchema in schema.Entities)
+            foreach (var circularRef in graph.CircularReferences)
             {
-                if (!entityTierMap.TryGetValue(entitySchema.LogicalName, out var entityTier))
-                {
-                    continue;
-                }
+                var circularSet = new HashSet<string>(circularRef.Entities, StringComparer.OrdinalIgnoreCase);
+                var entityOrder = DetermineCircularProcessingOrder(circularRef, schema);
 
-                var deferred = new List<string>();
-
-                foreach (var field in entitySchema.Fields)
+                for (var i = 0; i < entityOrder.Count; i++)
                 {
-                    // A partylist value is a collection of activity parties, which the deferred phase does not
-                    // write; it stays in the first write.
-                    if (!field.IsLookup || string.IsNullOrEmpty(field.LookupEntity) ||
-                        field.Type.Equals("partylist", StringComparison.OrdinalIgnoreCase))
+                    var entityName = entityOrder[i];
+                    var entitySchema = schema.GetEntity(entityName);
+                    if (entitySchema == null) continue;
+
+                    var deferred = new List<string>();
+
+                    foreach (var field in entitySchema.Fields)
                     {
-                        continue;
+                        if (!field.IsLookup || string.IsNullOrEmpty(field.LookupEntity))
+                        {
+                            continue;
+                        }
+
+                        // If target is in circular reference and processed after this entity, defer
+                        // Also defer self-referencing lookups (entity references itself) since parent
+                        // records may be in the same batch as children
+                        if (circularSet.Contains(field.LookupEntity))
+                        {
+                            var targetIndex = entityOrder.IndexOf(field.LookupEntity);
+                            var isSelfReference = field.LookupEntity.Equals(entityName, StringComparison.OrdinalIgnoreCase);
+                            if (targetIndex > i || isSelfReference)
+                            {
+                                deferred.Add(field.LogicalName);
+                                _logger?.LogDebug("Deferring {Entity}.{Field} -> {Target}{Reason}",
+                                    entityName, field.LogicalName, field.LookupEntity,
+                                    isSelfReference ? " (self-reference)" : "");
+                            }
+                        }
                     }
 
-                    var notYetWritten = field.LookupEntity.Split('|')
-                        .Select(t => t.Trim())
-                        .Where(t => entityTierMap.TryGetValue(t, out var targetTier) && targetTier >= entityTier)
-                        .ToList();
-
-                    if (notYetWritten.Count > 0)
+                    if (deferred.Count > 0)
                     {
-                        deferred.Add(field.LogicalName);
-                        _logger?.LogDebug("Deferring {Entity}.{Field} -> {Targets}",
-                            entitySchema.LogicalName, field.LogicalName, string.Join("|", notYetWritten));
+                        deferredFields[entityName] = deferred;
                     }
-                }
-
-                if (deferred.Count > 0)
-                {
-                    deferredFields[entitySchema.LogicalName] = deferred;
                 }
             }
 
@@ -115,6 +120,38 @@ namespace PPDS.Migration.Analysis
                 DeferredFields = deferredFields,
                 ManyToManyRelationships = m2mRelationships
             };
+        }
+
+        private List<string> DetermineCircularProcessingOrder(CircularReference circularRef, MigrationSchema schema)
+        {
+            // Heuristic: Process entities in order of lookup count (fewer lookups first)
+            // This minimizes the number of deferred fields
+            var lookupCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var circularSet = new HashSet<string>(circularRef.Entities, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var entityName in circularRef.Entities)
+            {
+                var entitySchema = schema.GetEntity(entityName);
+                if (entitySchema == null)
+                {
+                    lookupCounts[entityName] = 0;
+                    continue;
+                }
+
+                // Count lookups to other entities in the circular reference
+                var count = entitySchema.Fields.Count(f =>
+                    f.IsLookup &&
+                    !string.IsNullOrEmpty(f.LookupEntity) &&
+                    circularSet.Contains(f.LookupEntity));
+
+                lookupCounts[entityName] = count;
+            }
+
+            // Sort by lookup count (ascending), then alphabetically for consistency
+            return circularRef.Entities
+                .OrderBy(e => lookupCounts.GetValueOrDefault(e, 0))
+                .ThenBy(e => e, StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
     }
 }

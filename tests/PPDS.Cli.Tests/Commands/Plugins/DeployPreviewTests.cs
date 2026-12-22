@@ -174,7 +174,7 @@ public sealed class DeployPreviewTests
             else
             {
                 _artifact = Path.Combine(Path.GetTempPath(), $"preview-{Guid.NewGuid():N}.dll");
-                File.WriteAllBytes(_artifact, PluginPackageTestFixture.CreateAssembly("Contoso.RuntimePlugins"));
+                File.WriteAllBytes(_artifact, [0x4d, 0x5a]);
                 Service.Setup(s => s.GetAssemblyByNameAsync("Contoso.RuntimePlugins", token))
                     .ReturnsAsync(new PluginAssemblyInfo { Id = assemblyId, Name = "Contoso.RuntimePlugins" });
             }

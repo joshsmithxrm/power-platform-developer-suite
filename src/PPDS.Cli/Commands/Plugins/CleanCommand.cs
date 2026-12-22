@@ -149,7 +149,7 @@ public static class CleanCommand
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     packages.TryGetValue(assemblyConfig.Name, out var package);
-                    results.Add(await CleanAssemblyAsync(registrationService, assemblyConfig, dryRun, globalOptions, cancellationToken, package, config.CustomApis));
+                    results.Add(await CleanAssemblyAsync(registrationService, assemblyConfig, dryRun, globalOptions, cancellationToken, package));
                 }
             }
 
@@ -216,8 +216,7 @@ public static class CleanCommand
         bool dryRun,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken,
-        PluginPackageResolution? packageResolution = null,
-        IReadOnlyList<CustomApiConfig>? rootCustomApis = null)
+        PluginPackageResolution? packageResolution = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (assemblyConfig.OperationIntent == RegistrationOperationIntent.Reconcile)
@@ -329,17 +328,13 @@ public static class CleanCommand
                 }
             }
 
-            // Check if type is orphaned (no configured steps, not in allTypeNames and handles no configured
-            // Custom API; the step Dataverse adds for such an API is hidden, so the type looks empty here)
+            // Check if type is orphaned (no configured steps and not in allTypeNames)
             var typeHasConfiguredSteps = assemblyConfig.Types
                 .Any(t => t.TypeName == existingType.TypeName && t.Steps.Count > 0);
 
             var typeInAllTypeNames = assemblyConfig.AllTypeNames.Contains(existingType.TypeName);
 
-            var typeHandlesCustomApi = (assemblyConfig.CustomApis ?? []).Concat(rootCustomApis ?? [])
-                .Any(api => api.PluginTypeName == existingType.TypeName);
-
-            if (!typeHasConfiguredSteps && !typeInAllTypeNames && !typeHandlesCustomApi)
+            if (!typeHasConfiguredSteps && !typeInAllTypeNames)
             {
                 // Calculate remaining steps in memory instead of re-querying
                 var remainingStepsCount = steps.Count - orphanedStepsInType.Count;

@@ -110,7 +110,8 @@ public sealed partial class PluginRegistrationService
                 if (resolution.SolutionName is not null)
                     request.Parameters["SolutionUniqueName"] = resolution.SolutionName;
                 await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-                return await SendUploadAsync("package", async () => { await ExecuteAsync(request, client, cancellationToken); return existingId; });
+                await ExecuteAsync(request, client, cancellationToken);
+                return existingId;
             }
 
             var entity = new PluginPackage
@@ -120,7 +121,7 @@ public sealed partial class PluginRegistrationService
                 Version = resolution.ArtifactVersion,
                 Content = Convert.ToBase64String(nupkgContent)
             };
-            return await SendUploadAsync("package", () => CreateWithSolutionHeaderAsync(entity, resolution.SolutionName, cancellationToken));
+            return await CreateWithSolutionHeaderAsync(entity, resolution.SolutionName, cancellationToken);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }

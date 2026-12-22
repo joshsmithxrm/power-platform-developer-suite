@@ -414,12 +414,7 @@ public class DeferredFieldProcessorTests
         var snapshot = tally.Snapshot();
         snapshot.SuccessCount.Should().Be(stopped ? 1 : 2);
         snapshot.FailureCount.Should().Be(1);
-        // A strict stop carries the rejection itself. Otherwise the row names the record and the reason.
-        if (continueOnError)
-            snapshot.Errors.Should().ContainSingle(e => e.RecordId == context.Data.EntityData["team"][1].Id)
-                .Which.Message.Should().EndWith("update rejected");
-        else
-            snapshot.Errors.Should().BeEmpty();
+        snapshot.Errors.Should().BeEmpty();
     }
 
     [Theory]

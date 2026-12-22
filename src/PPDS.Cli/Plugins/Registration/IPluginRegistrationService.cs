@@ -108,7 +108,7 @@ public interface IPluginRegistrationService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Returns attribute metadata for an entity.
+    /// Returns attribute metadata for an entity, without the columns Dataverse derives from another one.
     /// </summary>
     /// <param name="entityLogicalName">The logical name of the entity.</param>
     /// <param name="cancellationToken">Cancellation token.</param>

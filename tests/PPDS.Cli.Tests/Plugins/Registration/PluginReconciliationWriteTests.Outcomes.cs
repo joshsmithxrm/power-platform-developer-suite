@@ -70,9 +70,9 @@ public partial class PluginReconciliationWriteTests
     {
         var artifact = Path.Combine(Path.GetTempPath(), $"ppds-outcomes-{Guid.NewGuid():N}.dll");
         var configFile = artifact + ".json";
-        File.WriteAllBytes(artifact, PluginPackageTestFixture.CreateAssembly("Second"));
-        File.WriteAllBytes(artifact + ".first.dll", PluginPackageTestFixture.CreateAssembly("First"));
-        File.WriteAllBytes(artifact + ".last.dll", PluginPackageTestFixture.CreateAssembly("Never"));
+        File.WriteAllBytes(artifact, [0x4d, 0x5a]);
+        File.WriteAllBytes(artifact + ".first.dll", [0x4d, 0x5a]);
+        File.WriteAllBytes(artifact + ".last.dll", [0x4d, 0x5a]);
         try
         {
             Exception failure = cancel ? new OperationCanceledException("PRIVATE-FAILURE") : new InvalidOperationException("PRIVATE-FAILURE");

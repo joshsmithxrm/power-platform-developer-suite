@@ -454,9 +454,6 @@ public static class ErrorCodes
         /// <summary>Assembly or package has no binary content.</summary>
         public const string NoContent = "Plugin.NoContent";
 
-        /// <summary>Dataverse refused an uploaded assembly or package; the message gives its reason.</summary>
-        public const string UploadRefused = "Plugin.UploadRefused";
-
         /// <summary>Package download failed or returned incomplete binary data.</summary>
         public const string DownloadFailed = "Plugin.DownloadFailed";
 

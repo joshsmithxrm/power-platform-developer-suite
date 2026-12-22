@@ -216,7 +216,7 @@ public static class ImportCommand
     {
         Description = "Omit unresolved optional lookups and report each omission. Required lookups still fail. " +
             "Immediate lookups use user mappings first, then confirmed writes. An attempted but unconfirmed write leaves the lookup unresolved. " +
-            "Other lookups are sent with their source ID, including to records outside the data, and Dataverse accepts or rejects them.",
+            "Other immediate lookups keep their source ID. Deferred lookups need confirmed writes for both rows.",
         DefaultValueFactory = _ => false
     };
 

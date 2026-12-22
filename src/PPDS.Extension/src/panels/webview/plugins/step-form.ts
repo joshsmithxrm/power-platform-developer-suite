@@ -4,13 +4,18 @@ import {
     STEP_DEPLOYMENTS, STEP_MODES, STEP_STAGES, isAsyncOnly, stepChanges, stepFormAccess, stepFormValues, stepRegistration,
     withStored, type StepFormValues,
 } from '../shared/plugin-form-fields.js';
+import { tableOf, type LoadChoices } from '../shared/plugin-choices.js';
 import type { PluginStepDetail } from '../../../types.js';
 
 import { checkbox, checkboxRow, field, note, numberInput, select, textArea, textInput } from './form-controls.js';
+import { columnPicker, suggestingField } from './pickers.js';
 import type { FormDefinition, ReadForm } from './plugin-forms.js';
 
-/** `contractType`: the contract of the endpoint the step runs, when it runs one. */
-export interface StepFormContext { contractType?: string }
+export interface StepFormContext {
+    /** The contract of the endpoint the step runs, when it runs one. */
+    contractType?: string;
+    load: LoadChoices;
+}
 
 export function registerStepForm(
     handler: StepHandler, handlerName: string, target: PluginDetailTarget, context: StepFormContext,
@@ -42,7 +47,7 @@ export function updateStepForm(
 }
 
 /** Adds the step fields and returns how to read them. */
-function stepFields(content: HTMLElement, step: PluginStepDetail | undefined, { contractType }: StepFormContext): () => StepFormValues {
+function stepFields(content: HTMLElement, step: PluginStepDetail | undefined, { contractType, load }: StepFormContext): () => StepFormValues {
     const initial = stepFormValues(step, contractType);
     const message = textInput(initial.message);
     const primaryEntity = textInput(initial.primaryEntity);
@@ -54,6 +59,10 @@ function stepFields(content: HTMLElement, step: PluginStepDetail | undefined, { 
     const mode = select(withStored(STEP_MODES, initial.mode), initial.mode);
     const order = numberInput(initial.executionOrder);
     const filteringAttributes = textArea(initial.filteringAttributes);
+    const columns = columnPicker(
+        'Filtering Columns (comma-separated; Update messages only)', filteringAttributes,
+        () => tableOf(primaryEntity.value), 'Enter a table first', table => load({ list: 'columns', table }),
+    );
     const deployment = select(withStored(STEP_DEPLOYMENTS, initial.deployment), initial.deployment);
     const unsecureConfiguration = textArea(initial.unsecureConfiguration);
     const secureConfiguration = textArea();
@@ -63,15 +72,16 @@ function stepFields(content: HTMLElement, step: PluginStepDetail | undefined, { 
 
     if (isAsyncOnly(contractType)) content.appendChild(note('Steps on this endpoint run asynchronously, after the operation.'));
     content.append(
-        field(step ? 'Message (read-only)' : 'Message *', message),
-        field(step ? 'Table (read-only)' : 'Table', primaryEntity),
+        // Only registration sets the message and the table, so only it needs suggestions.
+        step ? field('Message (read-only)', message) : suggestingField('Message *', message, () => load({ list: 'messages' })),
+        step ? field('Table (read-only)', primaryEntity) : suggestingField('Table', primaryEntity, () => load({ list: 'tables' })),
         field(step ? 'Secondary Table (read-only)' : 'Secondary Table', secondaryEntity),
         field(step ? 'Step Name *' : 'Step Name (blank for an automatic name)', name),
         field('Description', description),
         field('Stage *', stage),
         field('Mode *', mode),
         field('Execution Order *', order),
-        field('Filtering Columns (comma-separated; Update messages only)', filteringAttributes),
+        columns.element,
         field('Deployment', deployment),
         field('Unsecure Configuration', unsecureConfiguration),
     );
@@ -111,6 +121,7 @@ function stepFields(content: HTMLElement, step: PluginStepDetail | undefined, { 
         restrict(stage, access.stages, step?.stage);
         restrict(mode, access.modes, undefined);
         filteringAttributes.disabled = !access.filteringAttributes;
+        columns.refresh();
         asyncAutoDelete.disabled = !access.asyncAutoDelete;
         canBeBypassed.disabled = !access.canBeBypassed;
         canUseReadOnlyConnection.disabled = !access.canUseReadOnlyConnection;
@@ -123,6 +134,7 @@ function stepFields(content: HTMLElement, step: PluginStepDetail | undefined, { 
     });
     mode.addEventListener('change', applyAccess);
     message.addEventListener('input', applyAccess);
+    primaryEntity.addEventListener('input', applyAccess);
     applyAccess();
     return read;
 }

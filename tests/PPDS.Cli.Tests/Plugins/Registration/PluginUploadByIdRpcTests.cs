@@ -135,25 +135,4 @@ public partial class PluginReconciliationWriteTests
         registration.VerifyAll();
         Assert.Single(registration.Invocations);
     }
-
-    // GH #2162: a refused upload by name reaches the caller with its reason, not as a redacted internal error.
-    [Theory]
-    [InlineData("assembly")]
-    [InlineData("package")]
-    public async Task Rpc_RegisterUpload_ByName_PassesTheReasonDataverseGaveOn(string kind)
-    {
-        var refusal = new PpdsException(ErrorCodes.Plugin.UploadRefused, "Dataverse refused the upload: Handler is missing.");
-        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
-        registration.Setup(s => s.UpsertAssemblyAsync("Contoso.Plugins", It.IsAny<byte[]>(), null, It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
-        registration.Setup(s => s.UpsertPackageAsync("Contoso.Plugins", It.IsAny<byte[]>(), null, It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
-        using var fixture = await RpcFixture.CreateAsync(registration.Object);
-        var content = Convert.ToBase64String(UploadBytes);
-
-        var ex = await Assert.ThrowsAsync<RpcException>(() => kind == "assembly"
-            ? fixture.Handler.PluginsRegisterAssemblyAsync("Contoso.Plugins", content)
-            : fixture.Handler.PluginsRegisterPackageAsync("Contoso.Plugins", content));
-
-        Assert.Equal(ErrorCodes.Plugin.UploadRefused, ex.StructuredErrorCode);
-        Assert.Contains("Handler is missing", ex.Message);
-    }
 }

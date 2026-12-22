@@ -18,15 +18,6 @@ public sealed record ColumnValueOptions
 
     /// <summary>Text labels mapped to choice values, matched exactly before the value is read as an integer.</summary>
     public IReadOnlyDictionary<string, int>? OptionLabels { get; init; }
-
-    /// <summary>
-    /// The places of currency columns that take them from the organization or the record's currency, or null when they were
-    /// not read. Without them such a column takes whole amounts only.
-    /// </summary>
-    public CurrencyPlaces? CurrencyPlaces { get; init; }
-
-    /// <summary>The currency the same row or <c>--set</c> gives the record, or null when it gives none.</summary>
-    public Guid? RecordCurrency { get; init; }
 }
 
 /// <summary>
@@ -59,9 +50,9 @@ public readonly record struct ColumnValueResult(bool IsAdmitted, object? Value, 
 /// <item>
 /// Decimal, floating point and currency: an optional sign, digits, and optionally one point and digits. No thousands
 /// separator, no comma, no exponent, no currency symbol, no white space; at most 28 significant digits and 28 places. No
-/// more places than the column keeps. Currency: at most 4, and by the column's precision source the column's own precision,
-/// the organization's pricing precision, or the precision of the currency given with the value, else the fewest places of
-/// any currency (<see cref="CurrencyPlaces"/>); whole amounts only when that is not known. A floating-point value must be held by a double whose shortest round-trip digits are exactly the
+/// more places than the column keeps. Currency: the column's precision (at most 4) when the column itself is the precision
+/// source; when the source is the organization's pricing precision or the record's currency, which are not read here,
+/// whole amounts only. A floating-point value must be held by a double whose shortest round-trip digits are exactly the
 /// digits written; negative zero is sent as zero.
 /// </item>
 /// <item>Yes/no: <c>true</c>/<c>false</c>, <c>yes</c>/<c>no</c>, <c>y</c>/<c>n</c>, <c>1</c>/<c>0</c>, in any case.</item>
@@ -118,7 +109,7 @@ public static class ColumnValueConverter
             AttributeTypeCode.BigInt => ConvertBigInt(text),
             AttributeTypeCode.Decimal => ConvertDecimal(text, (column as DecimalAttributeMetadata)?.Precision),
             AttributeTypeCode.Double => ConvertDouble(text, (column as DoubleAttributeMetadata)?.Precision),
-            AttributeTypeCode.Money => ConvertMoney(text, column as MoneyAttributeMetadata, options),
+            AttributeTypeCode.Money => ConvertMoney(text, column as MoneyAttributeMetadata),
             AttributeTypeCode.Boolean => ConvertBoolean(text),
             AttributeTypeCode.DateTime => ConvertDateTime(text, column as DateTimeAttributeMetadata, options?.DateFormat),
             AttributeTypeCode.Uniqueidentifier => RecordIdText.TryParse(text, out var id)
@@ -203,49 +194,29 @@ public static class ColumnValueConverter
         return read.Refusal != null ? ColumnValueResult.Refuse(read.Refusal) : ColumnValueResult.Admit(read.Value);
     }
 
-    private static ColumnValueResult ConvertMoney(string text, MoneyAttributeMetadata? column, ColumnValueOptions? options)
+    private static ColumnValueResult ConvertMoney(string text, MoneyAttributeMetadata? column)
     {
-        // PrecisionSource 0: the column's own Precision governs; 1: the organization's pricing precision; 2: the precision
-        // of the record's currency. Dataverse rounds to it and reports success, so more places are refused.
-        var places = options?.CurrencyPlaces;
-        var currencyKnown = false;
-        var given = 0;
-        if (options?.RecordCurrency is { } currency && places != null)
+        // PrecisionSource 0: the column's own Precision governs; 1: the organization's pricing decimal precision; 2: the
+        // record's currency precision. Only the first is in the column's metadata, so with the others a value with
+        // places could be rounded to a precision not read here: whole amounts only, until that precision is read.
+        if (column?.PrecisionSource is not 0)
         {
-            currencyKnown = places.ByCurrency.TryGetValue(currency, out given);
+            var whole = ReadDecimal(text, 4, "A currency column");
+            if (whole.Refusal != null)
+            {
+                return ColumnValueResult.Refuse(whole.Refusal);
+            }
+
+            return whole.Value != decimal.Truncate(whole.Value)
+                ? ColumnValueResult.Refuse(
+                    "The currency column takes its decimal places from the organization's pricing precision or the record's " +
+                    "currency, which is not read here, so it takes whole amounts only.")
+                : ColumnValueResult.Admit(new Money(whole.Value));
         }
 
-        var source = column?.PrecisionSource;
-        if (source == 2 && places != null && options?.RecordCurrency != null && !currencyKnown)
-        {
-            return ColumnValueResult.Refuse(
-                $"The currency given for the record in {CurrencyPlaces.RecordCurrencyColumn} is not one of this environment, so how many decimal places the amount keeps is not known.");
-        }
-
-        var kept = source switch
-        {
-            0 => column!.Precision ?? MaxMoneyPlaces,
-            1 => places?.Organization,
-            2 => currencyKnown ? given : places?.Fewest,
-            _ => null
-        };
-
-        var read = ReadDecimal(text, Math.Min(kept ?? MaxMoneyPlaces, MaxMoneyPlaces), "A currency column");
-        if (read.Refusal != null)
-        {
-            // The fewest places count only because the record's currency is not known: say how to give it, when a currency
-            // of the organization would hold the value.
-            var another = source == 2 && !currencyKnown && kept is { } fewest && places!.ByCurrency.Values.Max() is var most
-                && most > fewest && ReadDecimal(text, Math.Min(most, MaxMoneyPlaces), "A currency column").Refusal == null;
-            return ColumnValueResult.Refuse(another
-                ? $"{read.Refusal} The record's currency decides how many it keeps. It is not given here, so the fewest of any currency count. " +
-                  $"It can be given in {CurrencyPlaces.RecordCurrencyColumn}, but that also sets the record's currency: for an existing record, give the one it already has."
-                : read.Refusal);
-        }
-
-        return kept == null && read.Value != decimal.Truncate(read.Value)
-            ? ColumnValueResult.Refuse("How many decimal places the currency column keeps is not known, so it takes whole amounts only.")
-            : ColumnValueResult.Admit(new Money(read.Value));
+        // Currency keeps at most four places whatever its precision says.
+        var read = ReadDecimal(text, column.Precision is { } p ? Math.Min(p, 4) : 4, "A currency column");
+        return read.Refusal != null ? ColumnValueResult.Refuse(read.Refusal) : ColumnValueResult.Admit(new Money(read.Value));
     }
 
     private static ColumnValueResult ConvertDouble(string text, int? precision)
@@ -308,9 +279,6 @@ public static class ColumnValueConverter
     private static string Lower(string what) => char.ToLowerInvariant(what[0]) + what[1..];
 
     private const int MaxDigits = 28;
-
-    /// <summary>The most places a currency value is sent with, whatever its precision says.</summary>
-    private const int MaxMoneyPlaces = 4;
 
     /// <summary>
     /// The significant digits (no leading or trailing zeros, <c>"0"</c> for zero), with the sign, and the power of ten of

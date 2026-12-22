@@ -1,4 +1,3 @@
-using PPDS.Cli.Tests.Plugins;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -375,9 +374,6 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         registration.Setup(s => s.ListTypesForAssemblyAsync(AssemblyV1, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, "Contoso.Unrelated", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(First);
-        // GH #1517: a type the assembly does not have yet is registered there, not skipped.
-        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(First);
         var rows = new List<Entity> { Type(Second, AssemblyV2, "2.0") };
         if (ownerHasType) rows.Add(Type(First, AssemblyV1, "1.0"));
         var client = ClientReturning();
@@ -419,9 +415,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         registration.Verify(s => s.GetPluginTypeByNameAsync(TypeName, It.IsAny<CancellationToken>()), Times.Never);
         registration.Verify(s => s.GetPluginTypeByNameAsync("Contoso.Root.Plugin", It.IsAny<CancellationToken>()), Times.Once);
         customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.UniqueName == "contoso_Nested" && r.PluginTypeId == First),
-            It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
-        registration.Verify(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<string?>(), It.IsAny<CancellationToken>()),
-            ownerHasType ? Times.Never() : Times.Once());
+            It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), ownerHasType ? Times.Once() : Times.Never());
         customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.UniqueName == "contoso_Root" && r.PluginTypeId == Second),
             It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
         customApis.VerifyNoOtherCalls();
@@ -821,7 +815,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
     private FileInfo AssemblyFile()
     {
         var path = Path.Combine(_directory, AssemblyName + ".dll");
-        if (!File.Exists(path)) File.WriteAllBytes(path, PluginPackageTestFixture.CreateAssembly(AssemblyName));
+        if (!File.Exists(path)) File.WriteAllBytes(path, [0x4d, 0x5a, 0x01]);
         return new FileInfo(path);
     }
 

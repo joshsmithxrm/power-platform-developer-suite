@@ -185,8 +185,8 @@ namespace PPDS.Migration.Import
         /// </summary>
         /// <remarks>
         /// <para>
-        /// A deferred lookup (one that names a record written later in the same import, set after all records
-        /// are written) is unresolved when the write of the record it names was tried and not confirmed. A record the entity phase did not
+        /// A deferred lookup (a self-referencing or circular lookup set after all records are written)
+        /// requires a confirmed write for the referenced record. A record the entity phase did not
         /// write gets no deferred update, whatever this setting. When the outcome of a write cannot be
         /// matched to its records (a failure that names no record, a record with no reported outcome, or
         /// too few successes), none of its records counts as written: they get no deferred update, and each deferred

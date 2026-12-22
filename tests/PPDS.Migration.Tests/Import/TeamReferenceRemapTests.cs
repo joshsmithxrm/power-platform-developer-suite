@@ -512,7 +512,7 @@ public class TeamReferenceRemapTests
         {
             var (own, other) = entity == "team" ? (teamSending, accountSending) : (accountSending, teamSending);
             own.TrySetResult();
-            await other.Task.WaitAsync(TimeSpan.FromMinutes(5));
+            await other.Task.WaitAsync(TimeSpan.FromSeconds(30));
         };
 
         var result = await ImportWithProgressAsync(

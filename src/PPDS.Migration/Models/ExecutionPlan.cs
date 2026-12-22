@@ -14,9 +14,7 @@ namespace PPDS.Migration.Models
         public IReadOnlyList<ImportTier> Tiers { get; set; } = Array.Empty<ImportTier>();
 
         /// <summary>
-        /// Gets or sets the lookup columns whose values can be set after all records are written.
-        /// The importer decides per value: one that names a record written later in the same import waits,
-        /// and every other value is part of the record's first write.
+        /// Gets or sets fields that must be deferred (set to null initially, updated after all records exist).
         /// Key is entity logical name, value is list of field names to defer.
         /// </summary>
         public IReadOnlyDictionary<string, IReadOnlyList<string>> DeferredFields { get; set; }
@@ -80,7 +78,7 @@ namespace PPDS.Migration.Models
     }
 
     /// <summary>
-    /// Represents a lookup column whose values may have to wait until all records are written.
+    /// Represents a field that must be deferred during initial import.
     /// </summary>
     public class DeferredField
     {

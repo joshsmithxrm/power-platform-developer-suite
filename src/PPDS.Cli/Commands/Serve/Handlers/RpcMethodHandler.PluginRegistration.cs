@@ -161,7 +161,16 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
-            var attributes = await registrationService.ListEntityAttributesAsync(entityLogicalName, ct);
+            List<AttributeMetadataInfo> attributes;
+            try
+            {
+                attributes = await registrationService.ListEntityAttributesAsync(entityLogicalName, ct);
+            }
+            catch (PpdsException ex)
+            {
+                throw MapPpdsToRpcException(ex);
+            }
+
             return new PluginsEntityAttributesResponse
             {
                 Attributes = attributes.Select(a => new AttributeInfoDto
@@ -246,8 +255,18 @@ public partial class RpcMethodHandler
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
             var bytes = Convert.FromBase64String(content);
-            // A shared name (GH #2018), a file of another assembly (GH #2286) or a refusal by Dataverse (GH #2162).
-            var assemblyId = await PassOnPpdsErrorsAsync(() => registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct));
+            Guid assemblyId;
+            try
+            {
+                assemblyId = await registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct);
+            }
+            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            {
+                // GH #2018: a name shared by more than one registered assembly is refused before the
+                // upload. Pass the refusal on with its code and candidate ids instead of the redacted
+                // internal error, so the caller can retry with the assembly it means.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new PluginsRegisterResponse { Id = assemblyId.ToString() };
         }, cancellationToken);
@@ -298,7 +317,7 @@ public partial class RpcMethodHandler
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
             var bytes = Convert.FromBase64String(content);
-            var packageId = await PassOnPpdsErrorsAsync(() => registrationService.UpsertPackageAsync(name, bytes, solutionName, ct));
+            var packageId = await registrationService.UpsertPackageAsync(name, bytes, solutionName, ct);
 
             return new PluginsRegisterResponse { Id = packageId.ToString() };
         }, cancellationToken);

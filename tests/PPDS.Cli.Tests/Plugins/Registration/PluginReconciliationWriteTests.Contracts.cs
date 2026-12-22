@@ -62,9 +62,9 @@ public partial class PluginReconciliationWriteTests
         config.OperationIntent = RegistrationOperationIntent.Deploy;
         await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null);
         var write = Assert.Single(_writes);
-        foreach (var key in new[] { "filteringattributes", "configuration", "description", "impersonatinguserid", "asyncautodelete", "canbebypassed", "canusereadonlyconnection", "invocationsource" })
+        foreach (var key in new[] { "filteringattributes", "configuration", "description", "impersonatinguserid", "asyncautodelete", "canbebypassed", "canusereadonlyconnection" })
             Assert.False(write.Contains(key), key);
-        Assert.True(write.Contains("supporteddeployment"));
+        Assert.True(write.Contains("supporteddeployment")); Assert.True(write.Contains("invocationsource"));
     }
 
     [Fact]
@@ -231,7 +231,7 @@ public partial class PluginReconciliationWriteTests
     public async Task DeployUserPreflight_FailureBeforeArtifactUpload_ForPreviewAndReal(bool dryRun)
     {
         var path = Path.Combine(Path.GetTempPath(), "ppds-user-preflight-" + Guid.NewGuid().ToString("N") + ".dll");
-        await File.WriteAllBytesAsync(path, PluginPackageTestFixture.CreateAssembly("Research"));
+        await File.WriteAllBytesAsync(path, [1, 2, 3]);
         try
         {
             var step = Step(); step.RunAsUser = "missing@example.invalid";
