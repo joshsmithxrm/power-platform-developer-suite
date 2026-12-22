@@ -104,8 +104,15 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
         if (mappingPath != null)
         {
             var mappingContent = await File.ReadAllTextAsync(mappingPath, cancellationToken).ConfigureAwait(false);
-            columnMappings = new Dictionary<string, ColumnMappingEntry>(
-                CsvMappingFile.Read(mappingContent).Columns ?? [], StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                columnMappings = new Dictionary<string, ColumnMappingEntry>(
+                    CsvMappingFile.Read(mappingContent).Columns, StringComparer.OrdinalIgnoreCase);
+            }
+            catch (SchemaVersionException ex)
+            {
+                throw new DataValuesRefusedException([new DataValueProblem(null, null, ex.Message)]);
+            }
         }
 
         // The file is read exactly first: quoting, line breaks in quoted fields, field counts, header names (#1936).
@@ -260,10 +267,9 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
     /// </summary>
     private static string? MappingRefusal(ColumnMappingEntry? mapping, AttributeMetadata column)
     {
-        if (!string.IsNullOrEmpty(mapping?.DateFormat) && column is DateTimeAttributeMetadata
-            && ColumnValueConverter.DateFormatRefusal(mapping.DateFormat) is { } badFormat)
+        if (CsvRecordParser.SettingsRefusal(mapping, column) is { } refusal)
         {
-            return badFormat;
+            return refusal;
         }
 
         if (mapping?.Lookup is not { } lookup)

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
@@ -312,7 +313,15 @@ public sealed class CsvDataLoader
         }
 
         // 5. The mapped columns and lookup configurations fit the table, before any lookup is read.
-        var problems = CheckMappings(headers, mappings, attributesByName, options.AlternateKeyFields, options.RefuseOneSidedColumns);
+        var primaryId = PrimaryIdOf(entityMetadata);
+        var keyFields = KeyFields(options.AlternateKeyFields);
+        if (keyFields is [var only] && string.Equals(only, primaryId, StringComparison.OrdinalIgnoreCase)
+            && FindHeaderForField(headers, mappings, only) != null)
+        {
+            keyFields = []; // --key names the primary id: the same as a file that gives it without --key
+        }
+
+        var problems = CheckMappings(headers, mappings, attributesByName, keyFields, primaryId);
         problems.AddRange(await CheckLookupKeyFieldsAsync(headers, mappings, cancellationToken));
         if (problems.Count > 0)
         {
@@ -330,7 +339,8 @@ public sealed class CsvDataLoader
         }
 
         // 7. Convert every cell; any problem refuses the whole file and nothing is written.
-        var entities = BuildEntities(table, options, mappings, attributesByName, lookupResolver, problems, cancellationToken);
+        var entities = BuildEntities(table, options.EntityLogicalName, keyFields, primaryId, mappings, attributesByName,
+            lookupResolver, problems, cancellationToken);
         problems.AddRange(lookupResolver.Errors.Select(e => new DataValueProblem(e.RowNumber, e.Column, e.Message)));
         if (problems.Count > 0)
         {
@@ -535,8 +545,8 @@ public sealed class CsvDataLoader
         string[] headers,
         Dictionary<string, ColumnMappingEntry> mappings,
         Dictionary<string, AttributeMetadata> attributesByName,
-        string? alternateKeyFields,
-        bool refuseOneSided)
+        string[] keyFields,
+        string? primaryId)
     {
         var problems = new List<DataValueProblem>();
         var mappedFields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -561,9 +571,20 @@ public sealed class CsvDataLoader
                 continue;
             }
 
-            // A column that takes no value when a record is created and none when it is updated (createdon) is refused.
-            // A column that takes one of the two only is refused while RefuseOneSidedColumns is true.
-            if (TakesNoValueForUpsert(attr, refuseOneSided))
+            // The primary id says which record the row is: the load updates that record, or creates it with that id. It
+            // is never a value to change, so it takes one on create only and is still not one-sided.
+            if (string.Equals(attr.LogicalName, primaryId, StringComparison.OrdinalIgnoreCase) && attr.IsValidForCreate != false)
+            {
+                if (keyFields.Length > 0)
+                {
+                    problems.Add(new DataValueProblem(null, header,
+                        $"The column gives the record's id ('{attr.LogicalName}') and --key names another way to find the record; " +
+                        "leave out --key, or skip the column in a mapping file."));
+                }
+            }
+            // A load is an upsert, which creates or updates each row, so a column that takes a value in only one of the two
+            // (statecode in many tables), or in neither (createdon), could be ignored or refused for some rows.
+            else if (attr.IsValidForCreate == false || attr.IsValidForUpdate == false)
             {
                 var takes = (attr.IsValidForCreate, attr.IsValidForUpdate) switch
                 {
@@ -576,10 +597,9 @@ public sealed class CsvDataLoader
                 continue;
             }
 
-            if (!string.IsNullOrEmpty(mapping.DateFormat) && attr is DateTimeAttributeMetadata
-                && ColumnValueConverter.DateFormatRefusal(mapping.DateFormat) is { } badFormat)
+            if (CsvRecordParser.SettingsRefusal(mapping, attr) is { } settingsRefusal)
             {
-                problems.Add(new DataValueProblem(null, header, badFormat));
+                problems.Add(new DataValueProblem(null, header, settingsRefusal));
                 continue;
             }
 
@@ -619,20 +639,22 @@ public sealed class CsvDataLoader
                 "(a comma) and the header."));
         }
 
-        if (!string.IsNullOrEmpty(alternateKeyFields))
+        foreach (var keyField in keyFields)
         {
-            foreach (var keyField in alternateKeyFields.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(k => k.Trim()))
+            var keyHeader = FindHeaderForField(headers, mappings, keyField);
+            if (!attributesByName.ContainsKey(keyField))
             {
-                if (!attributesByName.ContainsKey(keyField))
-                {
-                    problems.Add(new DataValueProblem(null, FindHeaderForField(headers, mappings, keyField),
-                        $"The alternate key field '{keyField}' is not a column of the table."));
-                }
-                else if (FindHeaderForField(headers, mappings, keyField) == null)
-                {
-                    problems.Add(new DataValueProblem(null, null,
-                        $"The alternate key field '{keyField}' is not a column of the file."));
-                }
+                problems.Add(new DataValueProblem(null,
+                    keyHeader ?? headers.FirstOrDefault(h => string.Equals(h, keyField, StringComparison.OrdinalIgnoreCase)),
+                    $"The alternate key field '{keyField}' is not a column of the table."));
+            }
+            else if (keyHeader == null)
+            {
+                var skipped = headers.FirstOrDefault(h => mappings.GetValueOrDefault(h) is { Skip: true } entry
+                    && string.Equals(string.IsNullOrEmpty(entry.Field) ? h : entry.Field, keyField, StringComparison.OrdinalIgnoreCase));
+                problems.Add(new DataValueProblem(null, skipped, skipped != null
+                    ? $"The mapping file skips this column, and it is the only one for alternate key field '{keyField}'; do not skip it, or leave out --key."
+                    : $"The alternate key field '{keyField}' is not a column of the file."));
             }
         }
 
@@ -698,20 +720,12 @@ public sealed class CsvDataLoader
               "compares text, and another type would be read in the machine's culture; match by a text column, or by GUID.";
     }
 
-    /// <summary>
-    /// Whether <c>data load</c> refuses a column that takes a value only when a record is created (such as the primary id
-    /// column) or only when it is updated (<c>statecode</c> in many tables). A load is an upsert, which creates or updates
-    /// each row, so the value could be ignored or refused for some rows; the whole file is refused before anything is
-    /// written instead. A column valid for neither is refused either way.
-    /// </summary>
-    internal const bool RefuseOneSidedColumns = true;
+    private static string[] KeyFields(string? alternateKeyFields) =>
+        alternateKeyFields?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
 
-    private static bool TakesNoValueForUpsert(AttributeMetadata attr, bool refuseOneSided)
-    {
-        var notOnCreate = attr.IsValidForCreate == false;
-        var notOnUpdate = attr.IsValidForUpdate == false;
-        return refuseOneSided ? notOnCreate || notOnUpdate : notOnCreate && notOnUpdate;
-    }
+    private static string? PrimaryIdOf(EntityMetadata table) => !string.IsNullOrEmpty(table.PrimaryIdAttribute)
+        ? table.PrimaryIdAttribute
+        : table.Attributes?.FirstOrDefault(a => a.IsPrimaryId == true)?.LogicalName;
 
     private static IEnumerable<(string ColumnName, LookupConfig Config)> GetLookupConfigs(
         Dictionary<string, ColumnMappingEntry> mappings,
@@ -730,7 +744,9 @@ public sealed class CsvDataLoader
 
     private static List<Entity> BuildEntities(
         StrictCsvFileTable table,
-        CsvLoadOptions options,
+        string entityLogicalName,
+        string[] keyFields,
+        string? primaryId,
         Dictionary<string, ColumnMappingEntry> mappings,
         Dictionary<string, AttributeMetadata> attributesByName,
         LookupResolver lookupResolver,
@@ -740,9 +756,9 @@ public sealed class CsvDataLoader
         var entities = new List<Entity>();
         var parser = new CsvRecordParser();
         var headers = table.Headers.ToArray();
-        var keyFields = string.IsNullOrEmpty(options.AlternateKeyFields)
-            ? []
-            : options.AlternateKeyFields.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(k => k.Trim()).ToArray();
+        // CheckMappings has refused the primary id together with --key.
+        var idHeader = primaryId == null ? null : FindHeaderForField(headers, mappings, primaryId);
+        var rowOfId = new Dictionary<Guid, int>();
 
         for (var index = 0; index < table.Rows.Count; index++)
         {
@@ -751,8 +767,27 @@ public sealed class CsvDataLoader
             var row = table.Rows[index];
             string Cell(string header) => row[Array.IndexOf(headers, header)];
 
-            var entity = new Entity(options.EntityLogicalName);
+            var entity = new Entity(entityLogicalName);
             var hasError = false;
+
+            // The record's id, by the same rules as data update --file: never empty, never on two rows.
+            if (idHeader != null)
+            {
+                if (!RecordIdText.TryParse(Cell(idHeader), out var id))
+                {
+                    problems.Add(new DataValueProblem(rowNumber, idHeader,
+                        $"The cell is not a record id: {RecordIdText.Rule}; and not the empty (all-zero) GUID."));
+                    hasError = true;
+                }
+                else if (!rowOfId.TryAdd(id, rowNumber))
+                {
+                    problems.Add(new DataValueProblem(rowNumber, idHeader, $"The record id is also on row {rowOfId[id]}."));
+                    hasError = true;
+                }
+
+                entity.Id = id;
+            }
+
             var processedKeyFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // Set alternate key if specified (CheckMappings has refused a key field that is not a column)
@@ -814,7 +849,7 @@ public sealed class CsvDataLoader
 
             foreach (var header in headers)
             {
-                if (!TryGetMappedColumn(mappings, header, out var mapping, out var field))
+                if (header == idHeader || !TryGetMappedColumn(mappings, header, out var mapping, out var field))
                 {
                     continue;
                 }
@@ -869,7 +904,7 @@ public sealed class CsvDataLoader
                 continue;
             }
 
-            if (entity.Attributes.Count == 0 && entity.KeyAttributes.Count == 0)
+            if (entity.Attributes.Count == 0 && entity.KeyAttributes.Count == 0 && entity.Id == Guid.Empty)
             {
                 // An upsert of nothing creates an empty record.
                 problems.Add(new DataValueProblem(rowNumber, null, "The row has no value for any mapped column, so it would create an empty record."));
@@ -895,33 +930,16 @@ public sealed class CsvDataLoader
         return field != null && mapping != null;
     }
 
+    /// <summary>
+    /// The header whose cells are the field's values, or null. Every header has a mapping entry by now, so a skipped column
+    /// is never used, nor one that only has the field's name while the mapping sends it to another field.
+    /// </summary>
     private static string? FindHeaderForField(
         string[] headers,
         Dictionary<string, ColumnMappingEntry> mappings,
-        string fieldName)
-    {
-        foreach (var header in headers)
-        {
-            if (mappings.TryGetValue(header, out var mapping) &&
-                string.Equals(mapping.Field, fieldName, StringComparison.OrdinalIgnoreCase))
-            {
-                return header;
-            }
-        }
-
-        // Otherwise a header with the field's own name, unless the mapping sends that header to another field: its cells
-        // are then that field's values, not the key's.
-        foreach (var header in headers)
-        {
-            if (string.Equals(header, fieldName, StringComparison.OrdinalIgnoreCase)
-                && string.IsNullOrEmpty(mappings.GetValueOrDefault(header)?.Field))
-            {
-                return header;
-            }
-        }
-
-        return null;
-    }
+        string fieldName) =>
+        headers.FirstOrDefault(h => TryGetMappedColumn(mappings, h, out _, out var field)
+            && string.Equals(field, fieldName, StringComparison.OrdinalIgnoreCase));
 
     private static MappingValidationResult ValidateMapping(
         string[] headers,

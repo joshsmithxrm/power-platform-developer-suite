@@ -49,6 +49,7 @@ public sealed class CsvDataLoaderValueTests : IDisposable
         new DateTimeAttributeMetadata { LogicalName = "createdon", IsValidForCreate = false, IsValidForUpdate = false },
         new UniqueIdentifierAttributeMetadata { LogicalName = "test_widgetid", IsValidForCreate = true, IsValidForUpdate = false },
         new IntegerAttributeMetadata { LogicalName = "test_stage", IsValidForCreate = false, IsValidForUpdate = true },
+        new StringAttributeMetadata { LogicalName = "test_origin", IsValidForCreate = true, IsValidForUpdate = false },
         Text("test_first_name"),
         Text("test_firstname"),
         Text("code"),
@@ -97,8 +98,7 @@ public sealed class CsvDataLoaderValueTests : IDisposable
     }
 
     internal static async Task<Run> LoadAsync(string csvPath, bool dryRun = false, string? key = null,
-        CsvMappingConfig? mapping = null, bool force = false, TestTable? parents = null,
-        bool refuseOneSided = CsvDataLoader.RefuseOneSidedColumns)
+        CsvMappingConfig? mapping = null, bool force = false, TestTable? parents = null)
     {
         var pool = PoolWithTables(new TestTable(Table, Table + "id", WidgetColumns()), parents ?? Parents());
         var upserts = new List<List<Entity>>();
@@ -123,7 +123,6 @@ public sealed class CsvDataLoaderValueTests : IDisposable
                 DryRun = dryRun,
                 Mapping = mapping,
                 Force = force,
-                RefuseOneSidedColumns = refuseOneSided,
             });
             return new Run(result, null, upserts);
         }
@@ -491,7 +490,6 @@ public sealed class CsvDataLoaderValueTests : IDisposable
 
     [Theory]
     [InlineData("createdon", "2024-01-15T00:00:00Z")]  // valid for neither create nor update
-    [InlineData("test_widgetid", "8b0f6c2e-3c1d-4a5b-9e7f-0123456789ab")] // valid for create only
     [InlineData("test_stage", "3")]                    // valid for update only
     public async Task A_column_that_takes_no_value_on_create_or_on_update_is_refused(string column, string cell)
     {
@@ -588,17 +586,32 @@ public sealed class CsvDataLoaderValueTests : IDisposable
 
     // ---- Review round 3 ----
 
-    [Fact]
-    public async Task A_key_column_skipped_in_the_mapping_still_has_its_date_format_checked()
+    [Theory]
+    [InlineData("""{ "field": "test_code", "skip": true }""")]
+    [InlineData("""{ "field": "test_code", "skip": true, "dateFormat": "dd/MM" }""")]
+    public async Task A_skipped_column_is_never_the_key(string skipped)
     {
-        // Round 3, must-fix 3: the mapping check skips a "skip" entry, and the key path still used its dateFormat, so only
-        // the converter's own check refused dd/MM (which takes the current year).
-        var mapping = MappingJson("""
-            { "columns": { "test_name": { "field": "test_name" },
-                           "test_day": { "field": "test_day", "skip": true, "dateFormat": "dd/MM" } } }
+        // Before, the first header mapped to the key field was the key, skipped or not: OLD1 was sent as the key and NEW1
+        // was dropped, so another record was written with success.
+        var csv = Csv("old_code,new_code,test_name\nOLD1,NEW1,first\n");
+        var mapping = MappingJson($$"""
+            { "columns": { "old_code": {{skipped}}, "new_code": { "field": "test_code" }, "test_name": { "field": "test_name" } } }
             """);
-        var run = await LoadAsync(Csv("test_name,test_day\nfirst,15/01\n"), key: "test_day", mapping: mapping);
-        AssertRefused(run, "1:test_day");
+        var run = await LoadAsync(csv, key: "test_code", mapping: mapping);
+        var entity = Assert.Single(Assert.Single(run.Upserts));
+        Assert.Equal("NEW1", Assert.Single(entity.KeyAttributes).Value);
+        Assert.Equal("test_name=text:first", DescribeRows([entity]));
+    }
+
+    [Theory]
+    [InlineData("""{ "field": "test_code", "skip": true }""")]
+    [InlineData("""{ "skip": true }""")]
+    public async Task A_key_whose_only_column_is_skipped_is_refused(string entry)
+    {
+        var mapping = MappingJson($$"""{ "columns": { "test_code": {{entry}}, "test_name": { "field": "test_name" } } }""");
+        var run = await LoadAsync(Csv("test_code,test_name\nOLD1,first\n"), key: "test_code", mapping: mapping);
+        AssertRefused(run, ":test_code");
+        Assert.Contains("The mapping file skips this column", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -609,6 +622,13 @@ public sealed class CsvDataLoaderValueTests : IDisposable
     [InlineData("""{ "columns": { "test_name": { "field": "test_name", "lookup": { "entity": "a", "matchby": "guid" } } } }""", "test_name")]
     [InlineData("""{ "columns": { "test_name": { "field": "test_name", "skip": "yes" } } }""", "test_name")]
     [InlineData("""{ "columns": { "test_name": { "field": 5 } } }""", "test_name")]
+    [InlineData("""{ "columns": { "test_name": { "field": "test_name", "field": "test_code" } } }""", "test_name")]
+    [InlineData("""{ "columns": { "test_name": { "field": "test_name", "lookup": { "entity": "a", "entity": "b" } } } }""", "test_name")]
+    [InlineData("""{ "columns": { "test_kind": { "field": "test_kind", "optionsetMap": { "A": 1, "A": 2 } } } }""", "test_kind")]
+    [InlineData("""{ "columns": { "test_name": { "skip": true } }, "columns": { } }""", null)]
+    [InlineData("""{ "columns": { "test_name": { "field": "test_name" } }, "defaults": { "test_code": "x" } }""", null)]
+    [InlineData("""{ "columns": { "test_name": { "field": "test_name" } }, "Defaults": { "test_code": "x" } }""", null)]
+    [InlineData("""{ "version": "1.0" }""", null)]
     [InlineData("""{ "columns": [ ] }""", null)]
     [InlineData("""{ not json""", null)]
     public void A_mapping_file_the_serializer_would_read_loosely_is_refused(string json, string? column)
@@ -621,11 +641,20 @@ public sealed class CsvDataLoaderValueTests : IDisposable
         Assert.Equal(column, Assert.Single(ex.Problems).Column);
     }
 
+    [Theory]
+    [InlineData("9.0")]
+    [InlineData("2.0")]
+    [InlineData("next")]
+    public void A_mapping_of_another_major_version_is_refused_for_its_version_and_not_for_its_content(string version)
+    {
+        Assert.Throws<SchemaVersionException>(() => MappingJson($$"""{ "version": "{{version}}", "fields": { } }"""));
+    }
+
     [Fact]
     public void A_generated_mapping_with_its_annotations_is_read()
     {
         var mapping = MappingJson("""
-            { "$schema": "x", "version": "1.0", "entity": "test_widget",
+            { "$schema": "x", "version": "1.0", "entity": "test_widget", "generatedAt": "2026-01-02T03:04:05Z", "defaults": null, "_note": "n",
               "columns": { "test_name": { "field": "test_name", "_status": "auto-matched", "_note": "n", "_csvSample": ["a"],
                                           "lookup": { "entity": "account", "matchBy": "guid", "_options": ["o"] } } } }
             """);
@@ -647,24 +676,71 @@ public sealed class CsvDataLoaderValueTests : IDisposable
         Assert.Contains("test_code", across.Refusal.Problems[0].Message, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_one_sided_column_follows_the_one_setting_and_a_column_valid_for_neither_is_refused_either_way(bool refuseOneSided)
+    [Fact]
+    public async Task A_column_that_takes_a_value_only_on_create_or_only_on_update_is_refused()
     {
-        // Review round 2, must-fix 6: both settings of CsvDataLoader.RefuseOneSidedColumns are tested.
-        const string Id = "8b0f6c2e-3c1d-4a5b-9e7f-0123456789ab";
-        var oneSided = await LoadAsync(Csv($"test_name,test_widgetid,test_stage\nfirst,{Id},3\n"), refuseOneSided: refuseOneSided);
-        if (refuseOneSided)
-        {
-            AssertRefused(oneSided, ":test_widgetid", ":test_stage");
-        }
-        else
-        {
-            Assert.Equal($"test_name=text:first, test_stage=int:3, test_widgetid=guid:{Id}", DescribeRows(Assert.Single(oneSided.Upserts)));
-        }
+        AssertRefused(await LoadAsync(Csv("test_name,test_stage,test_origin\nfirst,3,x\n")), ":test_stage", ":test_origin");
+        AssertRefused(await LoadAsync(Csv("test_name,createdon\nfirst,2024-01-15T00:00:00Z\n")), ":createdon");
+    }
 
-        AssertRefused(await LoadAsync(Csv("test_name,createdon\nfirst,2024-01-15T00:00:00Z\n"), refuseOneSided: refuseOneSided), ":createdon");
+    [Theory]
+    [InlineData(null)]
+    [InlineData("test_widgetid")]
+    [InlineData(" Test_WidgetId ")]
+    public async Task The_primary_id_is_the_records_id_and_not_a_value(string? key)
+    {
+        // As on develop: a file with the primary id updates the record with that id, or creates it with that id.
+        var run = await LoadAsync(Csv($"test_widgetid,test_name\n{AccountId},first\n{ContactId.ToUpperInvariant()},\n"), key: key);
+        var rows = Assert.Single(run.Upserts);
+        Assert.Equal([Guid.Parse(AccountId), Guid.Parse(ContactId)], rows.Select(r => r.Id));
+        Assert.Equal("test_name=text:first | ", DescribeRows(rows));
+        Assert.All(rows, r => Assert.Empty(r.KeyAttributes));
+    }
+
+    [Fact]
+    public async Task A_primary_id_cell_that_is_empty_not_an_id_or_repeated_refuses_the_file()
+    {
+        var run = await LoadAsync(Csv($"""
+            test_widgetid,test_name
+            {AccountId},first
+            ,second
+            00000000-0000-0000-0000-000000000000,third
+            {AccountId.ToUpperInvariant()},fourth
+            {ContactId.Replace("-", "")},fifth
+            """));
+        AssertRefused(run, "2:test_widgetid", "3:test_widgetid", "4:test_widgetid", "5:test_widgetid");
+        Assert.Contains("also on row 1", run.Refusal!.Problems[2].Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("test_code")]
+    [InlineData("test_code,test_widgetid")]
+    public async Task The_primary_id_together_with_another_key_is_refused(string key)
+    {
+        var csv = Csv($"test_widgetid,test_code,test_name\n{AccountId},K1,first\n");
+        AssertRefused(await LoadAsync(csv, key: key), ":test_widgetid");
+
+        // Skipped, it is not the record's id, and the key decides.
+        var mapping = MappingJson("""
+            { "columns": { "test_widgetid": { "skip": true }, "test_code": { "field": "test_code" }, "test_name": { "field": "test_name" } } }
+            """);
+        var entity = Assert.Single(Assert.Single((await LoadAsync(csv, key: "test_code", mapping: mapping)).Upserts));
+        Assert.Equal(Guid.Empty, entity.Id);
+        Assert.Equal("K1", Assert.Single(entity.KeyAttributes).Value);
+    }
+
+    [Theory]
+    [InlineData("test_count", "1", "\"optionsetMap\": { \"1\": 2 }", "is not a choice column")]
+    [InlineData("test_code", "1", "\"optionsetMap\": { \"1\": 2 }", "is not a choice column")]
+    [InlineData("test_code", "15/01/2024", "\"dateFormat\": \"dd/MM/yyyy\"", "is not a date and time column")]
+    public async Task A_mapping_setting_the_column_cannot_use_is_refused_and_not_ignored(string column, string cell, string setting, string expected)
+    {
+        var mapping = MappingJson($$"""
+            { "columns": { "test_name": { "field": "test_name" }, "{{column}}": { "field": "{{column}}", {{setting}} } } }
+            """);
+        var run = await LoadAsync(Csv($"test_name,{column}\nfirst,{cell}\n"), mapping: mapping);
+        AssertRefused(run, $":{column}");
+        Assert.Contains(expected, run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
     }
 
     [Theory]
