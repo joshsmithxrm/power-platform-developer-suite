@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Migration.Export;
 using PPDS.Migration.Formats;
@@ -270,6 +271,9 @@ public static class CopyCommand
                 debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback, beforeInteractiveAuth: null,
                 cancellationToken, "--target-profile", "--target-env");
+
+            // Before the export, so a refused copy does no work.
+            sourceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.copy");
 
             if (outputFormat != OutputFormat.Json)
             {

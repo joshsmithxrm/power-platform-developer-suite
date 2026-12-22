@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Flows;
 using PPDS.Cli.Services.Flows.Utilities;
 using PPDS.Cli.Services.Solutions;
@@ -21,6 +22,7 @@ namespace PPDS.Cli.Services.ConnectionReferences;
 /// </summary>
 public class ConnectionReferenceService : IConnectionReferenceService
 {
+    private readonly IShakedownGuard _guard;
     private readonly IDataverseConnectionPool _pool;
     private readonly IFlowService _flowService;
     private readonly ILogger<ConnectionReferenceService> _logger;
@@ -28,14 +30,17 @@ public class ConnectionReferenceService : IConnectionReferenceService
     /// <summary>
     /// Initializes a new instance of the <see cref="ConnectionReferenceService"/> class.
     /// </summary>
+    /// <param name="guard">Refuses writes during a shakedown.</param>
     /// <param name="pool">The connection pool.</param>
     /// <param name="flowService">The flow service for relationship analysis.</param>
     /// <param name="logger">The logger.</param>
     public ConnectionReferenceService(
+        IShakedownGuard guard,
         IDataverseConnectionPool pool,
         IFlowService flowService,
         ILogger<ConnectionReferenceService> logger)
     {
+        _guard = guard ?? throw new ArgumentNullException(nameof(guard));
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _flowService = flowService ?? throw new ArgumentNullException(nameof(flowService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -273,6 +278,8 @@ public class ConnectionReferenceService : IConnectionReferenceService
         string? connectionId,
         CancellationToken cancellationToken = default)
     {
+        _guard.EnsureCanMutate("connectionreferences.bind");
+
         if (string.IsNullOrWhiteSpace(logicalName))
         {
             throw new PpdsException(ErrorCodes.Validation.RequiredField, "Connection reference logical name is required.");

@@ -7,6 +7,7 @@ using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.WebApi;
+using PPDS.Cli.Tests.Services.Shared;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Services.WebApi;
@@ -34,7 +35,7 @@ public class RawWebApiServiceTests
     }
 
     private RawWebApiService CreateService(HttpClient httpClient, ProtectionLevel protectionLevel = ProtectionLevel.Development)
-        => new(_tokenProvider.Object, httpClient, _logger.Object);
+        => new(new InactiveFakeShakedownGuard(), _tokenProvider.Object, httpClient, _logger.Object);
 
     private static HttpClient CreateHttpClient(HttpStatusCode statusCode, string body, string contentType = "application/json")
     {
@@ -72,6 +73,26 @@ public class RawWebApiServiceTests
             });
         getLastRequest = () => captured;
         return new HttpClient(handler.Object);
+    }
+
+    [Fact]
+    public async Task DuringAShakedown_AWriteIsRefusedBeforeSigningIn_AndAReadStillWorks()
+    {
+        var service = new RawWebApiService(new ActiveFakeShakedownGuard(), _tokenProvider.Object,
+            CreateHttpClient(HttpStatusCode.OK, "{}"), _logger.Object);
+        RawWebApiRequest Request(HttpMethod method) => new()
+        {
+            EnvironmentUrl = EnvironmentUrl,
+            Path = "/api/data/v9.2/accounts",
+            Method = method,
+            IsConfirmed = true
+        };
+
+        var refused = await Assert.ThrowsAsync<PpdsException>(() => service.SendAsync(Request(HttpMethod.Post)));
+
+        Assert.Equal(ErrorCodes.Safety.ShakedownActive, refused.ErrorCode);
+        _tokenProvider.Verify(p => p.GetTokenForResourceAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.True((await service.SendAsync(Request(HttpMethod.Get))).IsSuccess);
     }
 
     // AC-01: GET valid path returns response body
