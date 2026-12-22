@@ -335,6 +335,45 @@ public class BulkOperationExecutorRefusedBatchTests
         }
     }
 
+    /// <summary>
+    /// Without ContinueOnError the refused batch is not sent again, so each of its errors says that it is shared (#1708). A
+    /// record is pointed at only when the error contains its ID or that of its lookup.
+    /// </summary>
+    [Theory]
+    [InlineData("Standard", true)]
+    [InlineData("Elastic", false)]
+    [InlineData(null, false)]
+    public async Task ErrorsOfARefusedBatch_SayThatTheyAreShared(string? tableType, bool nothingWritten)
+    {
+        var missing = Guid.NewGuid();
+        var records = Records(6);
+        records[4]["parentaccountid"] = new EntityReference(Table, missing);
+        records[5]["parentaccountid"] = new EntityReference(Table, Guid.NewGuid());
+        var fake = Fake(parallel: false, "r4");
+        fake.TableType = tableType;
+        fake.RefusalText = $"account With Id = {missing} Does Not Exist";
+
+        var result = await fake.CreateExecutor(maxParallelBatches: 1)
+            .CreateMultipleAsync(Table, records, new BulkOperationOptions { BatchSize = 3, ContinueOnError = false, MaxParallelBatches = 1 });
+
+        fake.WrittenNames.Should().BeEquivalentTo(["r0", "r1", "r2"]);
+        fake.Requests.Last().Should().BeOfType<RetrieveEntityRequest>("reading it before the last batch would hold back the stop");
+        result.Errors.Select(e => (e.Index, e.RefusedBatch)).Should().Equal(
+            (3, new RefusedBatch(3, nothingWritten, HasIdInError: false)),
+            (4, new RefusedBatch(3, nothingWritten, HasIdInError: true)),
+            (5, new RefusedBatch(3, nothingWritten, HasIdInError: false)));
+    }
+
+    [Fact]
+    public async Task ErrorOfABatchWithOneRecord_IsItsOwn()
+    {
+        var fake = Fake(parallel: false, "r1");
+
+        var result = await RunAsync(fake, Operation.Update, options: new BulkOperationOptions { BatchSize = 1, ContinueOnError = false });
+
+        result.Errors.Should().ContainSingle().Which.RefusedBatch.Should().BeNull();
+    }
+
     [Fact]
     public async Task ErrorOfASingleWrite_PointsOnlyAtItsOwnRecord()
     {

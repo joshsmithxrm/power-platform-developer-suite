@@ -22,17 +22,18 @@ envelope; **stdout carries only data**:
 | Exit code | Meaning | What an agent should do |
 |-----------|---------|------------------------|
 | 0 | Success | Continue. |
-| 1 | Partial success — some records failed, operation completed | Inspect per-record failures on stderr/output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
+| 1 | Partial success — some records failed; a data command may have stopped at the first one | Inspect per-record failures on stderr/output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
 | 2 | Failure — operation could not complete | Read the stderr error envelope; act on the `error.code` per the table below. |
 | 3 | Invalid arguments | Re-check flags against this skill's `references/cli-*.md` tables — a flag was probably hallucinated or mistyped. |
 | 4 | Connection error | Verify environment URL (`ppds env who`); check network; retry once. |
 | 5 | Authentication failed | Run `ppds auth who`; re-authenticate (`ppds auth create` / `ppds auth select`); for service principals check secret/cert expiry. |
 | 6 | Not found (profile, environment, file) | Verify the name with the matching `list` command before retrying. |
 | 7 | Mapping required — auto-mapping incomplete | Data import path: generate a mapping (`--generate-mapping`) or pass `--force` knowingly. |
-| 8 | Validation error — incomplete mapping/schema mismatch | Fix the input file/schema; do not force past it blindly. |
+| 8 | Validation error — for example an incomplete mapping | Fix the input file/schema; do not force past it blindly. |
 | 9 | Forbidden — action not allowed (e.g. deleting a managed component) | Stop. Explain to the user why the platform refuses; do not look for bypasses. |
 | 10 | Precondition failed — blocked by current state (e.g. has children) | Resolve the dependency first (the message names it). |
 | 11 | Confirmation required — interactive prompt needed but stdin redirected | A safety prompt fired in a non-interactive context. Surface the pending action to the human; only rerun with the documented confirm/force flag after explicit approval. |
+| 12 | Incomplete — the result is unknown: a check could not be completed, or a data write got no answer | Check the target environment first. Do not treat it as success, and do not retry a write before you know whether it happened. |
 
 ## Error codes by category (`error.code` on stderr)
 

@@ -104,6 +104,9 @@ internal sealed class FakeBulkDataverse
     /// <summary>Every request received, in arrival order.</summary>
     public ConcurrentQueue<OrganizationRequest> Requests { get; } = new();
 
+    /// <summary><see cref="Requests"/> without the reads of a table's type.</summary>
+    public IEnumerable<OrganizationRequest> Writes => Requests.Where(request => request is not RetrieveEntityRequest);
+
     /// <summary>The ids whose standard deletes (inside ExecuteMultiple) the fake ran and answered as succeeded.</summary>
     public ConcurrentQueue<Guid> DeletedIds { get; } = new();
 
