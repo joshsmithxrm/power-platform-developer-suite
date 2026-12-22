@@ -75,14 +75,6 @@ dotnet add package PPDS.Auth
 
 Profile storage, credential providers, and Global Discovery Service integration.
 
-### SQL query engine
-
-```bash
-dotnet add package PPDS.Query
-```
-
-Use [the query library reference](/docs/reference/libraries#ppdsquery) to check the supported query APIs.
-
 ### Package References
 
 Use the package feed for current package versions and supported frameworks. When deploying plug-ins, check the [plug-in package guidance](../guides/plugin-packages.md) for the deployment target.

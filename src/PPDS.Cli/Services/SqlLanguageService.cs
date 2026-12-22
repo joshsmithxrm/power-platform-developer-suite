@@ -5,10 +5,10 @@ using System.Threading.Tasks;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Sql.Intellisense;
-using SqlCompletionEngine = PPDS.Query.Intellisense.SqlCompletionEngine;
-using SqlCursorContext = PPDS.Query.Intellisense.SqlCursorContext;
-using SqlSourceTokenizer = PPDS.Query.Intellisense.SqlSourceTokenizer;
-using SqlValidator = PPDS.Query.Intellisense.SqlValidator;
+using SqlCompletionEngine = PPDS.Cli.Services.Query.Intellisense.SqlCompletionEngine;
+using SqlCursorContext = PPDS.Cli.Services.Query.Intellisense.SqlCursorContext;
+using SqlSourceTokenizer = PPDS.Cli.Services.Query.Intellisense.SqlSourceTokenizer;
+using SqlValidator = PPDS.Cli.Services.Query.Intellisense.SqlValidator;
 
 namespace PPDS.Cli.Services;
 

@@ -45,7 +45,6 @@ A successful read returns up to one account visible to your identity. In VS Code
 | [PPDS.Migration](https://www.nuget.org/packages/PPDS.Migration/) | Schema-driven data migration |
 | [PPDS.Auth](https://www.nuget.org/packages/PPDS.Auth/) | Authentication profiles and credential management |
 | [PPDS.Plugins](https://www.nuget.org/packages/PPDS.Plugins/) | Declarative plug-in registration attributes |
-| [PPDS.Query](https://www.nuget.org/packages/PPDS.Query/) | Dataverse query APIs |
 
 ## Related projects
 

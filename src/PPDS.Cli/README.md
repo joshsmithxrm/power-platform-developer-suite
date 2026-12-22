@@ -235,7 +235,7 @@ Options:
 - `--bypass-flows` - Bypass Power Automate flows
 - `--error-report` - Use a new report base for each run, such as `reports/run-001`. The CLI removes a final extension and adds `.errors.jsonl`, `.progress.log` and `.summary.json`. For example, `run.001` and `run.002` both select `run`. Keep reports separate from input data and mappings. Existing outputs are refused after validation. A stream write failure stops the run and prevents a new summary. If the final progress line fails, a summary may already exist. When the command reports incomplete output, check the target before retrying with a fresh report name. A partial error file may omit failed rows.
 - The command waits for the report writer and service provider to finish their cleanup attempts before it sends the final import progress event. The summary file describes the import and can exist before cleanup finishes. Cleanup can fail after writes succeed. On cancellation during import, the CLI reports available counts. When restoration reports a failure, the CLI warns that plugin steps may still be disabled, in a progress event before the final event when the import completes. When a file upload failed and a later step fails, the final error says so without file details. Check their state before retrying even if no warning appears. Check the reported counts and the target before retrying, even if the command exits with an error. In JSON mode the command lists report destinations in an initial progress event on stderr. These paths do not guarantee that files were written. Progress events are JSON objects. The CLI header and diagnostic logs can also appear on stderr as plain text.
-- `--continue-on-error` - Continue on individual record failures. Without it, the import starts no further table after a rejected or unconfirmed row, and names the tables it did not write
+- `--continue-on-error` - Continue on individual record failures. Without it, the import sends no further batch of a table after a rejected or unconfirmed row in it, and starts no further table. Other tables that have already started are finished. The import names the tables it did not write
 - `--output-format`, `-f` - Output format (Text or Json)
 - `--verbose`, `-v` - Verbose logging
 - `--debug` - Diagnostic logging
@@ -340,7 +340,7 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written
+- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written and no further batch is sent; batches already sent finish
 - `--force` - Skip unmatched columns (when auto-mapping is incomplete)
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
@@ -417,7 +417,7 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written
+- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written and no further batch is sent; batches already sent finish
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
@@ -464,7 +464,7 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures
+- `--continue-on-error` - Continue on individual record failures (default: true). With `false`, a batch stops at its first failure and no further batch is sent; batches already sent finish, and the records left are listed as not attempted
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
