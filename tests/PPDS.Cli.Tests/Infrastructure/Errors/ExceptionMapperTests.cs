@@ -30,6 +30,21 @@ public class ExceptionMapperTests
         Assert.Equal(ErrorCodes.Auth.ProfileNotFound, error.Code);
     }
 
+    [Theory]
+    [InlineData(ErrorCodes.Auth.TokenCacheUnavailable)]
+    [InlineData(ErrorCodes.Auth.InteractiveSignInBlocked)]
+    public void MapWithExitCode_PreservesSignInFailureInsideConnectionError(string code)
+    {
+        var cause = new AuthenticationException("Sign-in needs attention", code);
+        var connectionError = new DataverseConnectionException("test", "Connection failed", cause);
+
+        var (error, exitCode) = ExceptionMapper.MapWithExitCode(connectionError);
+
+        Assert.Equal(code, error.Code);
+        Assert.Equal(cause.Message, error.Message);
+        Assert.Equal(ExitCodes.AuthError, exitCode);
+    }
+
     [Fact]
     public void Map_DataverseConnectionException_ReturnsConnectionFailed()
     {
@@ -87,6 +102,37 @@ public class ExceptionMapperTests
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, error.Code);
         Assert.Equal("ConnectionString", error.Target);
+    }
+
+    [Fact]
+    public async Task MapWithExitCode_ArchiveValueFormatException_ReturnsArchiveValueInvalid()
+    {
+        // #1943: a data archive value that is not in its column type's format, raised by the real reader.
+        var stream = new MemoryStream();
+        using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (var writer = new StreamWriter(archive.CreateEntry("data_schema.xml").Open()))
+            {
+                writer.Write(@"<entities><entity name=""account"" displayname=""Account""><fields><field name=""revenue"" type=""money"" displayname=""Revenue"" /></fields></entity></entities>");
+            }
+
+            using (var writer = new StreamWriter(archive.CreateEntry("data.xml").Open()))
+            {
+                writer.Write(@"<entities><entity name=""account""><records><record id=""11111111-1111-1111-1111-111111111111""><field name=""revenue"" value=""1,5"" /></record></records></entity></entities>");
+            }
+        }
+
+        stream.Position = 0;
+        var reader = new PPDS.Migration.Formats.CmtDataReader(new PPDS.Migration.Formats.CmtSchemaReader());
+        var ex = await Assert.ThrowsAsync<PPDS.Migration.Formats.ArchiveValueFormatException>(() => reader.ReadAsync(stream));
+
+        var (error, exitCode) = ExceptionMapper.MapWithExitCode(ex);
+
+        Assert.Equal(ErrorCodes.Validation.ArchiveValueInvalid, error.Code);
+        Assert.Equal("Validation.ArchiveValueInvalid", error.Code);
+        Assert.Equal("revenue", error.Target);
+        Assert.Equal(ExitCodes.InvalidArguments, exitCode);
+        Assert.DoesNotContain("11111111-1111-1111-1111-111111111111", error.Message);
     }
 
     [Fact]

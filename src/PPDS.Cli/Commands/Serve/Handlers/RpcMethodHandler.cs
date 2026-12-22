@@ -71,7 +71,7 @@ public partial class RpcMethodHandler : IDisposable
     // Discovery cache for env/list — keyed by profile name so each profile's discovered
     // environments are cached independently. ConcurrentDictionary provides thread-safe
     // reads and writes without explicit locking.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (List<EnvironmentInfo> environments, long expiry)> _envCacheByProfile = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (List<EnvironmentInfo> environments, long expiry, string identity)> _envCacheByProfile = new();
     private static readonly TimeSpan DiscoveryCacheTtl = TimeSpan.FromMinutes(5);
 
     /// <summary>
@@ -225,7 +225,7 @@ public partial class RpcMethodHandler : IDisposable
             var store = _authServices.GetRequiredService<ProfileStore>();
             var collection = await store.LoadAsync(cancellationToken);
 
-            var profile = collection.ActiveProfile
+            var profile = collection.ActiveProfile?.Clone()
                 ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
 
             var environment = profile.Environment
@@ -236,8 +236,8 @@ public partial class RpcMethodHandler : IDisposable
             // Use the pool manager to get a cached service provider. This reuses the existing
             // connection pool instead of creating a new ServiceClient on every RPC call.
             var activeProfileName = profile.Name ?? profile.DisplayIdentifier;
-            var serviceProvider = await _poolManager.GetOrCreateServiceProviderAsync(
-                new[] { activeProfileName },
+            var serviceProvider = await _poolManager.GetOrCreateCurrentServiceProviderAsync(
+                profile,
                 environment.Url,
                 deviceCodeCallback: DaemonDeviceCodeHandler.CreateCallback(_rpc, activeProfileName),
                 cancellationToken: cancellationToken);
@@ -306,12 +306,12 @@ public partial class RpcMethodHandler : IDisposable
             }
             else if (!string.IsNullOrWhiteSpace(profileName))
             {
-                profile = collection.GetByNameOrIndex(profileName)
+                profile = collection.GetByNameOrIndex(profileName)?.Clone()
                     ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
             }
             else
             {
-                profile = collection.ActiveProfile
+                profile = collection.ActiveProfile?.Clone()
                     ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
             }
 
@@ -331,7 +331,8 @@ public partial class RpcMethodHandler : IDisposable
             }
 
             // Build an EnvironmentInfo for the resolved URL
-            var resolvedEnvironment = profile.Environment?.Url?.Equals(resolvedUrl, StringComparison.OrdinalIgnoreCase) == true
+            var resolvedEnvironment = !string.IsNullOrWhiteSpace(profile.Environment?.Url) &&
+                EnvironmentConfirmationService.NormalizeConnectionUrl(profile.Environment.Url) == EnvironmentConfirmationService.NormalizeConnectionUrl(resolvedUrl)
                 ? profile.Environment
                 : new PPDS.Auth.Profiles.EnvironmentInfo { Url = resolvedUrl, DisplayName = resolvedUrl };
 
@@ -340,8 +341,8 @@ public partial class RpcMethodHandler : IDisposable
             var serviceProvider = profileIdentity is not null
                 ? await _poolManager.GetOrCreateCapturedServiceProviderAsync(
                     profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken)
-                : await _poolManager.GetOrCreateServiceProviderAsync(
-                    new[] { resolvedProfileName }, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken);
+                : await _poolManager.GetOrCreateCurrentServiceProviderAsync(
+                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken);
 
             return await action(serviceProvider, profile, resolvedEnvironment, cancellationToken);
         });

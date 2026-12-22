@@ -4,6 +4,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Migration.Export;
+using PPDS.Migration.Formats;
 using PPDS.Migration.Progress;
 
 namespace PPDS.Cli.Commands.Data;
@@ -176,6 +177,9 @@ public static class ExportCommand
 
         try
         {
+            // Refuse a schema setting PPDS cannot read before signing in (#2081)
+            await SchemaAttributeRefusal.CheckSchemaFileAsync(schema.FullName, cancellationToken);
+
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
@@ -210,6 +214,11 @@ public static class ExportCommand
         {
             progressReporter.Error(new OperationCanceledException(), "Export cancelled by user.");
             return ExitCodes.Failure;
+        }
+        catch (SchemaAttributeException ex)
+        {
+            // The schema holds a setting PPDS cannot read; nothing was exported (#2081)
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
         }
         catch (Exception ex)
         {

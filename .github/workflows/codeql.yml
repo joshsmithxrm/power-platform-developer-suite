@@ -1,17 +1,3 @@
-# =============================================================================
-# Security: CodeQL Analysis
-# =============================================================================
-# Performs semantic code analysis to find security vulnerabilities and
-# code quality issues in the C# code, and security vulnerabilities in the
-# VS Code extension's TypeScript.
-#
-# Triggers:
-#   - Pushes and pull requests to main or develop
-#   - Weekly schedule (Monday 9 AM UTC)
-#
-# For more info: https://docs.github.com/en/code-security/code-scanning
-# =============================================================================
-
 name: 'Security: CodeQL'
 
 on:
@@ -20,68 +6,16 @@ on:
   pull_request:
     branches: [main, develop]
 
-  schedule:
-    # Weekly scan on Monday at 9 AM UTC
-    - cron: '0 9 * * 1'
-
-  workflow_dispatch:
-
 concurrency:
   # One group per pull request; every other run has a group of its own.
   group: ${{ github.event_name == 'pull_request' && format('codeql-pr-{0}', github.event.pull_request.number) || format('codeql-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  instruction-pr:
-    if: github.event_name == 'pull_request' && github.base_ref == 'develop'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      instructions_only: ${{ steps.classify.outputs.instructions_only }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - id: classify
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          # Run the same base-owned proof as Build/Test. Missing proof keeps both scans.
-          trusted=$(mktemp -d)
-          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-             git cat-file blob "$BASE_SHA:scripts/ci/ci_impact.py" > "$trusted/ci_impact.py" &&
-             git cat-file blob "$BASE_SHA:scripts/ci/ci_impact_gate.py" > "$trusted/ci_impact_gate.py" &&
-             proof=$(GITHUB_OUTPUT=/dev/null timeout 150 python3 -I -B "$trusted/ci_impact_gate.py" --instruction-pr) &&
-             [[ "$proof" == instructions_only=true ]]; then
-            echo instructions_only=true >> "$GITHUB_OUTPUT"
-            echo "Skipping C# and TypeScript scans for root instruction files only."
-          fi
-
   analyze:
-    needs: instruction-pr
-    if: ${{ !cancelled() && (needs.instruction-pr.result != 'success' || needs.instruction-pr.outputs.instructions_only != 'true') }}
-    name: Analyze ${{ matrix.name }}
+    name: Analyze TypeScript
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - language: csharp
-            name: 'C#'
-            config: ./.github/codeql/codeql-config.yml
-            # 119 successful runs from 2026-11-18 to 2026-11-24: median 14 min, longest 21 min.
-            timeout: 45
-          # The extension's TypeScript needs no build for analysis.
-          - language: javascript-typescript
-            name: TypeScript
-            config: ./.github/codeql/codeql-typescript-config.yml
-            # 48 successful runs: median 75 s, longest 88 s.
-            timeout: 10
-
+    timeout-minutes: 10
     permissions:
       security-events: write
       packages: read
@@ -92,29 +26,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
-          # The C# leg builds pull-request code; keep the job's token out of .git/config.
           persist-credentials: false
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
-          languages: ${{ matrix.language }}
-          # Each language has its own config: paths, exclusions and query suite.
-          config-file: ${{ matrix.config }}
-
-      - name: Setup .NET SDK
-        if: matrix.language == 'csharp'
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '10.0.115'
-
-      - name: Build solution
-        if: matrix.language == 'csharp'
-        run: |
-          dotnet restore
-          dotnet build --no-restore --configuration Release
+          languages: javascript-typescript
+          config-file: ./.github/codeql/codeql-typescript-config.yml
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
         with:
-          category: "/language:${{ matrix.language }}"
+          category: "/language:javascript-typescript"

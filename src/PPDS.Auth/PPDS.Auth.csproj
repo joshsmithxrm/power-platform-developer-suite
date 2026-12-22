@@ -3,6 +3,7 @@
   <PropertyGroup>
     <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
     <RootNamespace>PPDS.Auth</RootNamespace>
+    <DefineConstants>$(DefineConstants);PPDS_AUTH</DefineConstants>
     <AssemblyName>PPDS.Auth</AssemblyName>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>

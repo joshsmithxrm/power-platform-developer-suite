@@ -7,7 +7,7 @@ import { showErrorWithReport } from '../utils/errorNotify.js';
  * Changing the default environment (#1726).
  *
  * The default environment is the active profile's saved environment in the shared profile store; the
- * PPDS CLI, TUI and MCP server use it whenever no environment is given. The extension changes it only
+ * PPDS CLI and MCP server use it whenever no environment is given. The extension changes it only
  * through the two commands registered here, and only after a modal confirmation that names the profile,
  * the current default and the new one. Selecting an environment in the Profiles tree never changes it.
  */
@@ -76,7 +76,7 @@ export async function setDefaultEnvironment(
     const currentLabel = current ? describeEnvironment(current.displayName, current.url) : '(none)';
     const confirmed = await confirm(
         `Change the default environment for profile "${profileName}" from ${currentLabel} to ${newLabel}?`,
-        'The PPDS CLI, TUI and MCP server use the default environment for every command that does not name '
+        'The PPDS CLI and MCP server use the default environment for every command that does not name '
         + 'an environment.',
     );
     if (!confirmed) {

@@ -460,6 +460,7 @@ public sealed class PluginStepFieldCapabilityTests
             _existing = new Entity(StepTable, StepId)
             {
                 ["name"] = "Capability regression",
+                ["eventhandler"] = new EntityReference("plugintype", TypeId),
                 ["statecode"] = new OptionSetValue(0),
                 ["mode"] = new OptionSetValue(1),
                 ["stage"] = new OptionSetValue(40),

@@ -162,7 +162,7 @@ public sealed class InteractiveBrowserCredentialProvider : ICredentialProvider
         environmentUrl = environmentUrl.TrimEnd('/');
 
         // Ensure MSAL client is initialized
-        await EnsureMsalClientInitializedAsync().ConfigureAwait(false);
+        await EnsureMsalClientInitializedAsync(forceInteractive).ConfigureAwait(false);
 
         // Get token and prime the cache (may prompt user for interactive auth)
         await GetTokenAsync(environmentUrl, forceInteractive, cancellationToken).ConfigureAwait(false);
@@ -257,12 +257,16 @@ public sealed class InteractiveBrowserCredentialProvider : ICredentialProvider
             }
             else
             {
+                MsalClientBuilder.CheckSavedCache(_cacheHelper);
                 AuthDebugLog.WriteLine("  No account found for silent auth - skipping to interactive");
             }
         }
 
+        using var prompt = Pooling.ConnectionAttempt.BeginPrompt();
         // Interactive browser authentication
         AuthDebugLog.WriteLine("  Starting interactive browser authentication...");
+
+        InteractiveSignInGuard.ThrowIfBlocked("browser");
 
         // Invoke callback before opening browser (allows TUI to show dialog)
         if (_beforeInteractiveAuth != null)
@@ -286,7 +290,7 @@ public sealed class InteractiveBrowserCredentialProvider : ICredentialProvider
             }
         }
 
-        InteractiveSignInGuard.ThrowIfBlocked("browser");
+        cancellationToken.ThrowIfCancellationRequested();
         AuthenticationOutput.WriteLine();
         AuthenticationOutput.WriteLine("Opening browser for authentication...");
 
@@ -370,7 +374,7 @@ public sealed class InteractiveBrowserCredentialProvider : ICredentialProvider
     /// <summary>
     /// Ensures the MSAL client is initialized with token cache.
     /// </summary>
-    private async Task EnsureMsalClientInitializedAsync()
+    private async Task EnsureMsalClientInitializedAsync(bool forceInteractive = false)
     {
         if (_msalClient != null)
             return;
@@ -381,8 +385,9 @@ public sealed class InteractiveBrowserCredentialProvider : ICredentialProvider
         // authorities produce cache misses across invocations causing repeated login prompts.
         // Per MSAL multi-tenant public-client docs, the tenant override is applied per-request
         // via .WithTenantId() on AcquireToken* calls (see GetTokenAsync below).
-        _msalClient = MsalClientBuilder.CreateClient(_cloud, tenantId: null, MsalClientBuilder.RedirectUriOption.Localhost);
-        _cacheHelper = await MsalClientBuilder.CreateAndRegisterCacheAsync(_msalClient).ConfigureAwait(false);
+        var client = MsalClientBuilder.CreateClient(_cloud, tenantId: null, MsalClientBuilder.RedirectUriOption.Localhost);
+        _cacheHelper = await MsalClientBuilder.CreateAndRegisterCacheAsync(client, forceInteractive: forceInteractive).ConfigureAwait(false);
+        _msalClient = client;
     }
 
     /// <inheritdoc />
