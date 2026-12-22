@@ -1,4 +1,4 @@
-# Codecov Configuration
+# Windows Full verification uploads coverage on main and pull requests targeting main.
 # https://docs.codecov.com/docs/codecov-yaml
 
 coverage:

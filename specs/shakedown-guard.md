@@ -313,7 +313,7 @@ Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌
 
 ## Re-validation Plan
 
-These live qualification checks remain exit criteria for the findings. Unit tests alone cannot satisfy them. Retain these post-merge qualification scenarios as separate work. They deliberately target writes. Never use them as probes during a read-only shakedown. Require [P1–P7](test-gates.md#proof-before-merge), permission for any effect if a control fails, and an exclusive disposable target with owned fixtures. Check each layer in isolation with mocks first. A hook refusal does not prove the service refused. Never disable an active protection to reach a deeper layer.
+These live qualification checks remain exit criteria for the findings. Unit tests alone cannot satisfy them. Retain these post-merge qualification scenarios as separate work. They deliberately target writes. Never use them as probes during a read-only shakedown. Require [live proof requirements](test-gates.md#live-proof), permission for any effect if a control fails, and an exclusive disposable target with owned fixtures. Check each layer in isolation with mocks first. A hook refusal does not prove the service refused. Never disable an active protection to reach a deeper layer.
 
 | RV-ID | Scenario | Expected outcome |
 |-------|----------|------------------|

@@ -13,7 +13,7 @@ Related documents:
   CLI/Extension co-release, publisher checks, public artifact verification,
   signing and keys, and the native runtime.
 - [specs/release-cycle.md](../../specs/release-cycle.md) decides when a release
-  is warranted (patch labels, milestones, cadence floor) and the branching policy.
+  is warranted (patch labels and milestones) and the branching policy.
 - [docs/runbooks/docs-release.md](docs-release.md) covers the docs-site release
   that a unified `v*` tag triggers.
 
@@ -56,20 +56,21 @@ Use a **Maintainer runs** block with the actual versions and full commit hash.
 Each tag command must name that hash. Wait for confirmation that the maintainer
 completed each wave. Verify and report its public results before preparing the next wave.
 
-Get explicit maintainer approval separately for each release branch or main
-push, remote branch deletion, PR creation, transition to ready or merge.
+GitHub lets only the maintainer update `main`, so prepare a PR to `main` and hand it over to merge.
+Get explicit maintainer approval separately for each release branch push,
+remote branch deletion, PR creation or transition to ready.
 The same applies to issue creation, comments, contributor replies, issue or
 PR closure and changes to the maintainer's installed CLI or extension.
 Preserve the co-release issue as the durable opt-out record. Obtain any
-required contributor consent under the [merge policy](../MERGE-POLICY.md).
+required contributor consent under the [contributor lifecycle](../CONTRIBUTOR-LIFECYCLE.md#choose-the-landing-route-early).
 
 ## When to Use
 
 - Cutting a coordinated prerelease or stable release (`X.Y.0`)
 - Shipping a focused patch after a `release:patch` fix has merged (see
   [Patch Release Procedure](#patch-release-procedure))
-- Acting on a release issue opened by `post-merge-release-check.yml`,
-  `milestone-release-check.yml` or `release-cadence-check.yml`
+- Acting on a release issue opened by `post-merge-release-check.yml` or
+  `milestone-release-check.yml`
 
 Not for:
 
@@ -229,7 +230,7 @@ prepare the exact reply and decision and get that decision rather than leaving
 closeout silently unowned or marking it done. Use the policy's explicit
 no-contribution record when nothing external is included. None of this grants
 merge, publication or communication authority; who may merge is in
-[MERGE-POLICY.md](../MERGE-POLICY.md#who-merges).
+[MERGE-POLICY.md](../MERGE-POLICY.md#who-decides).
 
 ### 4. Version Bumps
 
@@ -279,10 +280,13 @@ strong-name key change forces a major. Both rules are in the
 
 ### 6. Pre-Merge Verification
 
+The pull request to `main` runs Full verification. To run it separately, dispatch it on a branch or tag that points at
+the release commit; this works once `full-verification.yml` is on `main`. Confirm the resolved SHA and check every job.
+
 Run every gate below locally. Build and Test check PRs and pushes on both
 `develop` and `main`. A push of a short-lived release branch alone does not
 exercise those gates. For a PR to `main` the [test gates](../../specs/test-gates.md)
-require the full Build and Test suites, including .NET tests. Verify every
+require Full verification alongside the fast checks. Verify every
 affected job on the exact commit. Local verification remains required.
 
 ```bash
@@ -351,7 +355,7 @@ The PR body contains:
 
 PR #785 is a worked reference (`gh pr view 785 --json body`).
 
-When CI on the draft is green, mark it ready with `gh pr ready <pr-number>`.
+When CI on the draft is green, mark it ready with `gh pr ready <pr-number>`. The maintainer merges it.
 
 ### 8. Post-Merge: Prepare the Tag Commands
 
@@ -720,9 +724,7 @@ Verify and report each wave before moving on.
 **Compare with main after publication.** Verify each cherry-pick against
 its source commit and check for differences. If every fix is already on
 `main`, there is no merge to perform. Otherwise reconcile each difference
-through the [protected PR process](../MERGE-POLICY.md). Require the
-maintainer's explicit decision, independent review, checks and a squash
-pinned to the reviewed head. Verify the result before cleanup.
+in a reviewed PR to `main`, which the maintainer merges. Verify the result before cleanup.
 
 **Cleanup is optional.** Keep the branch until every fix is on `main`.
 Check for uncommitted or unpublished work and inspect `git worktree list`.
@@ -799,7 +801,7 @@ set `NuGetAuditMode=direct` in `Directory.Build.props` to unblock CI.
 
 **Prevention:** run all the Step 6 gates locally, then open the release PR as a
 draft and let its CI finish before marking it ready (Step 7), so these surface
-before the merge. PRs to `main` require the full Build and Test suites (Step 6).
+before the merge. PRs to `main` require Full verification (Step 6).
 
 ### Large tag batches suppress GitHub Actions events
 

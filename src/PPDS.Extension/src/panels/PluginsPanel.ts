@@ -10,17 +10,20 @@ import { getEnvironmentPickerHtml } from './environmentPicker.js';
 import type {
     PluginsPanelWebviewToHost,
     PluginsPanelHostToWebview,
+    PluginDetailTarget,
     PluginTreeData,
     PluginTreeNode,
     PluginEntityChild,
 } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
 import { pluginRpcFields } from './webview/shared/plugin-form-fields.js';
+import { isServiceEndpointEntityType, requireEndpointUpdateTarget, serviceEndpointNodeId, serviceEndpointRpcFields } from './webview/shared/service-endpoint-form.js';
 
 export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, PluginsPanelHostToWebview> {
     private static instances: PluginsPanel[] = [];
     private static nextId = 1;
     private readonly panelId: number;
+    private detailSeq = 0;
 
     private static readonly MAX_PANELS = 5;
 
@@ -244,7 +247,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
         // Build service endpoints tree nodes (from consolidated plugins/list response)
         const serviceEndpoints: PluginTreeNode[] = pluginsResult.serviceEndpoints.map(ep => ({
-            id: `serviceendpoint:${ep.id}`,
+            id: serviceEndpointNodeId(ep.id),
             name: ep.name,
             nodeType: 'serviceEndpoint',
             isManaged: ep.isManaged,
@@ -356,36 +359,47 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     private async loadDetail(nodeId: string, nodeType: string): Promise<void> {
         const isCurrent = this.beginRequest('detail');
+        const seq = this.nextDetailSeq();
         try {
+            if (!this.environmentUrl) throw new Error('Select an environment to load the detail.');
+            const target = { environmentUrl: this.environmentUrl, profileName: this.profileName };
             const colonIdx = nodeId.indexOf(':');
             const id = colonIdx >= 0 ? nodeId.slice(colonIdx + 1) : nodeId;
 
             let entity: Record<string, unknown>;
 
             if (nodeType === 'customApi') {
-                const result = await this.daemon.customApisGet(id, this.environmentUrl, this.profileName);
+                const result = await this.daemon.customApisGet(id, target.environmentUrl, target.profileName);
                 if (!isCurrent()) return;
                 entity = result.api as unknown as Record<string, unknown>;
             } else if (nodeType === 'serviceEndpoint' || nodeType === 'webhook') {
-                const result = await this.daemon.serviceEndpointsGet(id, this.environmentUrl, this.profileName);
+                const result = await this.daemon.serviceEndpointsGet(id, target.environmentUrl, target.profileName);
                 if (!isCurrent()) return;
                 entity = result.endpoint as unknown as Record<string, unknown>;
             } else if (nodeType === 'dataSource' || nodeType === 'dataProvider') {
                 // No dedicated get endpoint — skip detail load
                 return;
             } else {
-                const result = await this.daemon.pluginsGet(nodeType, id, this.environmentUrl, this.profileName);
+                const result = await this.daemon.pluginsGet(nodeType, id, target.environmentUrl, target.profileName);
                 if (!isCurrent()) return;
                 // Extract entity from type-specific property
                 entity = result.assembly ?? result.package ?? result.pluginType ?? result.step ?? result.image ?? {};
             }
 
-            this.postMessage({ command: 'detailLoaded', detail: entity });
+            this.postMessage({ command: 'detailLoaded', detail: entity, nodeId, seq, target });
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
             this.postMessage({ command: 'detailError', message: `Failed to load detail: ${msg}` });
         }
+    }
+
+    /**
+     * Sequence number for a detail read, taken when the read starts. The webview keeps a detail only
+     * if it is for the selected node and newer than the one it holds (plugin-detail-state.ts).
+     */
+    private nextDetailSeq(): number {
+        return ++this.detailSeq;
     }
 
     private async handleToggle(id: string, enabled: boolean): Promise<void> {
@@ -515,15 +529,17 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Registering ${entityType}...` },
                 async () => {
+                    if (isServiceEndpointEntityType(entityType)) {
+                        await this.daemon.serviceEndpointsRegister(
+                            serviceEndpointRpcFields(entityType, fields, false), this.environmentUrl, this.profileName);
+                        return;
+                    }
                     switch (entityType) {
                         case 'step':
                             await this.daemon.pluginsRegisterStep(pluginRpcFields('step', fields, parentId), this.environmentUrl, this.profileName);
                             break;
                         case 'image':
                             await this.daemon.pluginsRegisterImage(pluginRpcFields('image', fields, parentId), this.environmentUrl, this.profileName);
-                            break;
-                        case 'serviceEndpoint':
-                            await this.daemon.serviceEndpointsRegister(fields, this.environmentUrl, this.profileName);
                             break;
                         case 'customApi':
                             await this.daemon.customApisRegister(fields, this.environmentUrl, this.profileName);
@@ -544,21 +560,25 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     private async handleUpdate(message: Extract<PluginsPanelWebviewToHost, { command: 'updateEntity' }>): Promise<void> {
         const { entityType, id, fields } = message;
+        const target = 'target' in message ? message.target : undefined;
         const sameEnvironment = this.captureEnvironment();
 
         try {
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Updating ${entityType}...` },
                 async () => {
+                    if (isServiceEndpointEntityType(entityType)) {
+                        requireEndpointUpdateTarget(target, this.environmentUrl, this.profileName);
+                        await this.daemon.serviceEndpointsUpdate(
+                            id, serviceEndpointRpcFields(entityType, fields, true), target.environmentUrl, target.profileName);
+                        return;
+                    }
                     switch (entityType) {
                         case 'step':
                             await this.daemon.pluginsUpdateStep(id, pluginRpcFields('step', fields, undefined, true), this.environmentUrl, this.profileName);
                             break;
                         case 'image':
                             await this.daemon.pluginsUpdateImage(id, pluginRpcFields('image', fields, undefined, true), this.environmentUrl, this.profileName);
-                            break;
-                        case 'serviceEndpoint':
-                            await this.daemon.serviceEndpointsUpdate(id, fields, this.environmentUrl, this.profileName);
                             break;
                         case 'customApi':
                             await this.daemon.customApisUpdate(id, fields, this.environmentUrl, this.profileName);
@@ -571,20 +591,34 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         } catch (error) {
             // The outcome of a write is always reported, even after an environment switch.
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+            const endpoint = isServiceEndpointEntityType(entityType)
+                ? { nodeId: serviceEndpointNodeId(id), seq: this.nextDetailSeq(), retry: sameEnvironment() }
+                : undefined;
+            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}`, endpoint });
             return;
         }
 
+        await this.refreshAfterUpdate(entityType, id, sameEnvironment, target);
+    }
+
+    /** Reads the updated record back and refreshes its tree node (and, for a service endpoint, its detail). */
+    private async refreshAfterUpdate(entityType: string, id: string, sameEnvironment: () => boolean, target?: PluginDetailTarget): Promise<void> {
         // Only the refreshed view of the node is guarded.
         const isCurrent = this.beginRequest(`refresh:${id}`);
+        // Taken before the read-back starts, so it outranks any detail read that began before the save.
+        const seq = this.nextDetailSeq();
+        if (isServiceEndpointEntityType(entityType) && sameEnvironment()) {
+            this.postMessage({ command: 'endpointWriteFinished', nodeId: serviceEndpointNodeId(id), seq });
+        }
         try {
             // Reload detail for the updated node, routing through the correct endpoint
             let updatedEntity: Record<string, unknown> | null;
+            const isServiceEndpoint = isServiceEndpointEntityType(entityType);
             if (entityType === 'customApi') {
                 const result = await this.daemon.customApisGet(id, this.environmentUrl, this.profileName);
                 updatedEntity = result.api as unknown as Record<string, unknown>;
-            } else if (entityType === 'serviceEndpoint') {
-                const result = await this.daemon.serviceEndpointsGet(id, this.environmentUrl, this.profileName);
+            } else if (isServiceEndpoint && target) {
+                const result = await this.daemon.serviceEndpointsGet(id, target.environmentUrl, target.profileName);
                 updatedEntity = result.endpoint as unknown as Record<string, unknown>;
             } else {
                 const result = await this.daemon.pluginsGet(entityType, id, this.environmentUrl, this.profileName);
@@ -594,15 +628,27 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             this.postMessage({
                 command: 'nodeUpdated',
                 node: {
-                    id: id,
+                    // A service endpoint update carries the daemon's GUID; its tree node is keyed serviceendpoint:<GUID>.
+                    id: isServiceEndpoint ? serviceEndpointNodeId(id) : id,
                     name: String(updatedEntity?.['name'] ?? id),
-                    nodeType: entityType,
+                    // Service endpoint tree nodes all carry the 'serviceEndpoint' node type.
+                    nodeType: isServiceEndpoint ? 'serviceEndpoint' : entityType,
                 },
             });
+            if (isServiceEndpoint && target && updatedEntity) {
+                // The saved record becomes the node's detail (and the next edit's source) if that node
+                // is still selected; the webview ignores it otherwise (plugin-detail-state.ts).
+                this.postMessage({ command: 'detailLoaded', detail: updatedEntity, nodeId: serviceEndpointNodeId(id), seq, target });
+            }
         } catch (error) {
             if (!sameEnvironment() || !isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+            if (isServiceEndpointEntityType(entityType)) {
+                this.postMessage({ command: 'error', endpoint: { nodeId: serviceEndpointNodeId(id), seq, retry: false },
+                    message: `The change was saved, but the record could not be read again: ${msg}. Select it again.` });
+            } else {
+                this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+            }
         }
     }
 
@@ -654,6 +700,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     ${getEnvironmentPickerHtml()}
 </div>
 
+<div id="endpoint-error" role="alert" hidden></div>
 <div class="content">
     <div id="tree-container" class="tree-pane">
         <div class="empty-state" id="empty-state">Loading plugin registrations...</div>
