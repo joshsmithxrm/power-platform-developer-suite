@@ -38,7 +38,7 @@ public static class UpdateCommand
 
         var authTypeOption = new Option<string?>("--auth-type")
         {
-            Description = "New authentication type"
+            Description = "New authentication type. Webhooks: WebhookKey, HttpHeader or HttpQueryString. Service Bus: SASKey or SASToken"
         };
 
         var authValueOption = new Option<string?>("--auth-value")

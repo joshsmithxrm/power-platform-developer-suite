@@ -635,7 +635,8 @@ public static class NupkgExtractor
                     }
                 }
 
-                if (!definition.BaseType.IsNil)
+                if (!definition.BaseType.IsNil
+                    && !AssemblyExtractor.IsDataverseSdkTypeReference(type.Assembly.Reader, definition.BaseType))
                 {
                     if (TryResolve(type.Assembly, definition.BaseType, [], out var baseType))
                     {
@@ -683,11 +684,11 @@ public static class NupkgExtractor
             if (reference.ResolutionScope.Kind != HandleKind.AssemblyReference)
                 return true;
 
-            // Dataverse packages target .NET Framework 4.6.2/4.7.1. A reference into the exact
-            // strong-named core library is terminal because mscorlib cannot depend on IPlugin.
+            // Dataverse packages target .NET Framework 4.6.2/4.7.1. A reference to a library signed
+            // with the framework's own key is terminal because it cannot depend on IPlugin.
             // Everything else remains unresolved and therefore a possible candidate; in
             // particular, a custom simple name beginning with "System." is not trusted.
-            return !AssemblyExtractor.IsNetFrameworkCoreAssemblyReference(
+            return !AssemblyExtractor.IsNetFrameworkAssemblyReference(
                 context.Reader,
                 (AssemblyReferenceHandle)reference.ResolutionScope);
         }

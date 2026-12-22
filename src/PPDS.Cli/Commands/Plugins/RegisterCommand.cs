@@ -418,7 +418,7 @@ public static class RegisterCommand
 
         var nameOption = new Option<string?>("--name")
         {
-            Description = "Step display name (auto-generated if not specified)"
+            Description = "Step display name (auto-generated if not specified). A step with the given name is updated; if a generated name is already taken, the command stops without writing"
         };
 
         var secureConfigOption = new Option<string?>("--secure-config")
@@ -519,7 +519,8 @@ public static class RegisterCommand
             };
 
             // Auto-generate step name if not specified
-            var stepName = name ?? $"{typeName}: {message} of {entity}";
+            var nameIsGenerated = string.IsNullOrWhiteSpace(name);
+            var stepName = nameIsGenerated ? $"{typeName}: {message} of {entity}" : name!;
 
             await using var serviceProvider = serviceProviderFactory is not null
                 ? await serviceProviderFactory(cancellationToken)
@@ -568,7 +569,7 @@ public static class RegisterCommand
                 return ExitCodes.NotFoundError;
             }
 
-            if (name is null && isId)
+            if (nameIsGenerated && isId)
                 stepName = $"{handlerName}: {message} of {entity}";
 
             // Get message ID
@@ -602,6 +603,7 @@ public static class RegisterCommand
             var stepConfig = new PluginStepConfig
             {
                 Name = stepName,
+                NameIsGenerated = nameIsGenerated,
                 Message = message,
                 Entity = entity,
                 Stage = stage,

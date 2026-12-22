@@ -11,7 +11,7 @@ namespace PPDS.Cli.CsvLoader;
 /// - Same or lower version: Silent proceed
 ///
 /// Properties prefixed with underscore (_) are metadata - ignored at runtime but help humans.
-/// Unknown properties are ignored via [JsonExtensionData] for forward compatibility.
+/// Any other property the version does not have is refused when the file is read (<see cref="CsvMappingFile"/>).
 /// </remarks>
 public static class CsvMappingSchema
 {
