@@ -166,12 +166,7 @@ public partial class RpcMethodHandler
                 "The 'fetchXml' parameter is required");
         }
 
-        // Inject top attribute if specified
-        var query = request.FetchXml;
-        if (request.Top.HasValue)
-        {
-            query = InjectTopAttribute(query, request.Top.Value);
-        }
+        var query = request.Top is { } rows ? FetchXmlPageSize.ApplyDefault(request.FetchXml, rows) : request.FetchXml;
 
         string? executedEnvironmentUrl = null;
         var response = await WithProfileAndEnvironmentAsync(request.ProfileName, request.EnvironmentUrl, async (sp, _, env, ct) =>
@@ -627,6 +622,8 @@ public class QueryFetchRequest
 {
     [JsonPropertyName("profileIdentity")] public string? ProfileIdentity { get; set; }
     [JsonPropertyName("fetchXml")] public string FetchXml { get; set; } = "";
+
+    /// <summary>Rows per page, for a query that has no <c>top</c> or <c>count</c> of its own. Send it with every page.</summary>
     [JsonPropertyName("top")] public int? Top { get; set; }
     [JsonPropertyName("page")] public int? Page { get; set; }
     [JsonPropertyName("pagingCookie")] public string? PagingCookie { get; set; }

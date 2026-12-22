@@ -176,25 +176,6 @@ public partial class RpcMethodHandler
     /// Uses string manipulation (not XML parsing) because the FetchXML
     /// comes from our generator and always has a predictable format.
     /// </summary>
-    private static string InjectTopAttribute(string fetchXml, int top)
-    {
-        var fetchIndex = fetchXml.IndexOf("<fetch", StringComparison.OrdinalIgnoreCase);
-        if (fetchIndex < 0) return fetchXml;
-
-        var endOfFetch = fetchXml.IndexOf('>', fetchIndex);
-        if (endOfFetch < 0) return fetchXml;
-
-        var fetchElement = fetchXml.Substring(fetchIndex, endOfFetch - fetchIndex);
-
-        if (fetchElement.Contains("top=", StringComparison.OrdinalIgnoreCase))
-        {
-            return fetchXml; // Already has top, don't override
-        }
-
-        var insertPoint = fetchIndex + "<fetch".Length;
-        return fetchXml.Substring(0, insertPoint) + $" top=\"{top}\"" + fetchXml.Substring(insertPoint);
-    }
-
     private static QueryResultResponse MapToResponse(QueryResult result, string? fetchXml)
     {
         return new QueryResultResponse

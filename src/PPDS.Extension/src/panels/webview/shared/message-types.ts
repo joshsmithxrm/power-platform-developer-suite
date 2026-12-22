@@ -6,13 +6,14 @@
 
 // Import daemon response types that appear in message payloads
 import type { QueryResultResponse, CompletionItemDto, MetadataEntityDetailDto, WebResourceInfoDto, MetadataGlobalChoiceSummaryDto, MetadataOptionSetDto, MetadataAuthoringResult, MetadataDeleteResult } from '../../../types.js';
+import type { SentTopN } from './result-status.js';
 
 // ── Query Panel ─────────────────────────────────────────────────────────────
 
 /** Messages the Query Panel webview sends to the extension host. */
 export type QueryPanelWebviewToHost =
     | { command: 'ready' }
-    | { command: 'executeQuery'; sql: string; language?: string }
+    | { command: 'executeQuery'; sql: string; language?: string; topN?: number | null }
     | { command: 'loadMore'; pagingCookie: string; page: number }
     | { command: 'exportResults'; format?: string }
     | { command: 'saveQuery'; sql: string; language: string }
@@ -38,7 +39,7 @@ export type QueryPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; url: string | null; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'executionStarted' }
     /** dmlFailure: set when a DML execution reported failed rows (counts and reason, shown as an error). */
-    | { command: 'queryResult'; data: QueryResultResponse; dmlFailure?: string }
+    | { command: 'queryResult'; data: QueryResultResponse; dmlFailure?: string; sentTopN?: SentTopN }
     /** message: why nothing ran (declined, review dismissed); the webview shows it instead of the default text. */
     | { command: 'queryCancelled'; message?: string }
     /** The cancel was sent to the daemon, which has not answered yet; message states no outcome. */

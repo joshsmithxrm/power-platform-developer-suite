@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The daemon's `query/fetch` takes `top` as the number of rows per page, and reports `moreRecords` and a paging cookie when there are more. Before, a cut result looked complete.
 - `solutions export` checks `--output` before it connects. A path outside the current folder, or in a folder that does not exist, was refused only after the whole export had run. The exit codes are unchanged.
 - `api request` and the `model-driven-app` commands say when a write is refused only because the environment has no saved type. The message named the environment as Production and did not say why.
 - `data update` shows what it would change before you confirm, and with `--dry-run`. For up to 10 records (the first 5 when there are more) it lists each column's current and new value, next to the total number of records. The `--dry-run` JSON has them in `sample`. If the current values cannot be read, nothing is updated. With `--force` no values are read. (#2367)

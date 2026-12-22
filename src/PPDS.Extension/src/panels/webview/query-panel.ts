@@ -6,6 +6,7 @@ import { escapeHtml, escapeAttr, sanitizeValue } from './shared/dom-utils.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './shared/message-types.js';
 import type { QueryResultResponse, QueryColumnInfo } from '../../types.js';
 import { applyQueryModifiers } from './shared/query-modifiers.js';
+import { rowCountText, type SentTopN } from './shared/result-status.js';
 import { assertNever } from './shared/assert-never.js';
 import { escapeCancels, setCancelling as setCancelControl } from './shared/cancel-control.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
@@ -121,6 +122,8 @@ let sortColumn = -1;
 let sortAsc = true;
 let isExecuting = false;
 let topN: number | null = null;
+/** The Top N that the result on screen was sent with. */
+let sentTopN: SentTopN | undefined;
 let useDistinct = false;
 
 // ── Record URL state ──
@@ -279,7 +282,7 @@ function runEditorText(): void {
         showError(query.problem);
         return;
     }
-    vscode.postMessage({ command: 'executeQuery', sql: query.sql, language: currentLanguage });
+    vscode.postMessage({ command: 'executeQuery', sql: query.sql, language: currentLanguage, topN });
 }
 
 // ── Language auto-detection ──
@@ -801,6 +804,7 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'queryResult':
             if (editor) monaco.editor.setModelMarkers(editor.getModel()!, 'ppds', []);
+            sentTopN = msg.sentTopN;
             handleQueryResult(msg.data);
             showDmlFailure(msg.dmlFailure);
             break;
@@ -1023,7 +1027,7 @@ function handleLoadMoreCancelled(message: string): void {
     resultsFilter.setItems(allRows);
     loadMoreBar.style.display = moreRecords && pagingCookie ? '' : 'none';
     statusText.textContent = message;
-    rowCountEl.textContent = allRows.length + ' row' + (allRows.length !== 1 ? 's' : '') + (moreRecords ? ' (more available)' : '');
+    rowCountEl.textContent = rowCountText(allRows.length, moreRecords, sentTopN);
 }
 
 function setDiagnosticMarkers(diagnostics: Array<{ start: number; length: number; severity: string; message: string }>): void {
@@ -1070,7 +1074,7 @@ function showError(error: string): void {
 
 function updateStatus(data: QueryResultResponse): void {
     statusText.textContent = 'Ready';
-    rowCountEl.textContent = allRows.length + ' row' + (allRows.length !== 1 ? 's' : '') + (moreRecords ? ' (more available)' : '');
+    rowCountEl.textContent = rowCountText(allRows.length, moreRecords, sentTopN);
     const timeText = data.executionTimeMs ? 'in ' + data.executionTimeMs + 'ms' : '';
     const modeText = data.queryMode === 'tds' ? ' via TDS' : data.queryMode === 'dataverse' ? ' via Dataverse' : '';
     executionTimeEl.textContent = timeText + modeText;

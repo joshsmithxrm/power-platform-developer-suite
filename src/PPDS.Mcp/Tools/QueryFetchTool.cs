@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
+using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
 using PPDS.Mcp.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -43,8 +44,8 @@ public sealed class QueryFetchTool : McpToolBase
             // Validate required params and create service provider.
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(fetchXml), fetchXml)).ConfigureAwait(false);
 
-            // Inject top attribute if not already present.
-            var query = InjectTopAttribute(fetchXml, maxRows);
+            // A page size, so that the result says when there are more rows.
+            var query = FetchXmlPageSize.ApplyDefault(fetchXml, maxRows);
 
             var queryExecutor = serviceProvider.GetRequiredService<IQueryExecutor>();
 
@@ -68,24 +69,5 @@ public sealed class QueryFetchTool : McpToolBase
             McpToolErrorHelper.ThrowStructuredError(ex);
             throw; // unreachable — ThrowStructuredError always throws
         }
-    }
-
-    private static string InjectTopAttribute(string fetchXml, int top)
-    {
-        var fetchIndex = fetchXml.IndexOf("<fetch", StringComparison.OrdinalIgnoreCase);
-        if (fetchIndex < 0) return fetchXml;
-
-        var endOfFetch = fetchXml.IndexOf('>', fetchIndex);
-        if (endOfFetch < 0) return fetchXml;
-
-        var fetchElement = fetchXml.Substring(fetchIndex, endOfFetch - fetchIndex);
-
-        if (fetchElement.Contains("top=", StringComparison.OrdinalIgnoreCase))
-        {
-            return fetchXml; // Already has top, don't override.
-        }
-
-        var insertPoint = fetchIndex + "<fetch".Length;
-        return fetchXml.Substring(0, insertPoint) + $" top=\"{top}\"" + fetchXml.Substring(insertPoint);
     }
 }

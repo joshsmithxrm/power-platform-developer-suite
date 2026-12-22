@@ -1,18 +1,27 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../../daemonClient.js';
 import { QueryPanel } from '../../panels/QueryPanel.js';
+import { rowCountText } from '../../panels/webview/shared/result-status.js';
 
-const host = vi.hoisted(() => ({ inputBox: vi.fn(), postMessage: vi.fn() }));
+const host = vi.hoisted(() => ({ inputBox: vi.fn(), postMessage: vi.fn(), info: vi.fn(), copy: vi.fn() }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1, Beside: 2 },
+    CancellationTokenSource: class {
+        token = { isCancellationRequested: false };
+        cancel(): void { this.token.isCancellationRequested = true; }
+        dispose(): void { /* nothing to release */ }
+    },
+    env: { clipboard: { writeText: host.copy } },
+    workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     window: {
         showInputBox: host.inputBox,
+        showInformationMessage: host.info,
         createWebviewPanel: () => ({
             reveal: vi.fn(), dispose: vi.fn(), onDidDispose: () => ({ dispose: vi.fn() }), title: '',
             webview: { asWebviewUri: (uri: string) => uri, cspSource: 'test:', postMessage: host.postMessage, onDidReceiveMessage: () => ({ dispose: vi.fn() }) },
@@ -54,6 +63,69 @@ describe('Data Explorer Top N', () => {
 
         for (const valid of ['', ' ', '1', ' 10 ', '5000']) expect(validateInput(valid), valid).toBeUndefined();
         for (const invalid of ['0', '-1', '1.5', '10abc', 'ten', '1 0', '9999999999']) expect(validateInput(invalid), invalid).toBeTypeOf('string');
+    });
+});
+
+describe('a limited result', () => {
+    it.each([
+        [1, false, undefined, '1 row'],
+        [100, true, undefined, '100 rows (more available)'],
+        [10, false, { topN: 10, language: 'sql' }, '10 rows (limited by Top N: 10)'],
+        [3, false, { topN: 10, language: 'sql' }, '3 rows (Top N: 10)'],
+        [100, true, { topN: 10, language: 'xml' }, '100 rows (more available; Top N applies only to SQL)'],
+    ])('%i rows, more: %s, Top N: %j reads "%s"', (rows, more, sent, expected) => {
+        expect(rowCountText(rows, more, sent)).toBe(expected);
+    });
+
+    const answer = { success: true, columns: [], records: Array.from({ length: 10 }, (_, i) => ({ name: `${i}` })), count: 10, moreRecords: false, pagingCookie: null, pageNumber: 1, isAggregate: false, executionTimeMs: 1 };
+    let panel: any;
+    let daemon: any;
+
+    async function run(message: Record<string, unknown>): Promise<any> {
+        host.postMessage.mockClear();
+        await panel.handleMessage(message);
+        return host.postMessage.mock.calls.map(call => call[0]).find(posted => posted.command === 'queryResult');
+    }
+
+    beforeEach(() => {
+        daemon = {
+            onDidReconnect: () => ({ dispose: vi.fn() }), authList: vi.fn().mockResolvedValue({ profiles: [] }),
+            querySql: vi.fn().mockResolvedValue(answer), queryFetch: vi.fn().mockResolvedValue({ ...answer, moreRecords: true, pagingCookie: 'cookie' }),
+            queryExport: vi.fn().mockResolvedValue({ content: '', format: 'tsv', rowCount: 10, moreRecords: false }),
+        };
+        panel = QueryPanel.show('test:' as unknown as vscode.Uri, daemon as DaemonClient, undefined, 'https://a.example.test', 'A',
+            { profileName: 'p', profileIdentity: 'id' });
+    });
+    afterEach(() => { panel?.dispose(); host.info.mockReset(); });
+
+    it('names the Top N that the query was sent with, also after Refresh and in the export message', async () => {
+        const sentTopN = { topN: 10, language: 'sql' };
+        expect(await run({ command: 'executeQuery', sql: 'SELECT TOP 10 name FROM account', language: 'sql', topN: 10 })).toMatchObject({ sentTopN });
+
+        // This one fails, so Refresh runs the first query again.
+        daemon.querySql.mockRejectedValueOnce(new Error('refused'));
+        await run({ command: 'executeQuery', sql: 'SELECT nope FROM account', language: 'sql', topN: null });
+        expect(await run({ command: 'refresh' })).toMatchObject({ sentTopN });
+
+        await panel.exportResults('clipboard');
+        expect(host.info).toHaveBeenCalledWith('Copied 10 rows from A to clipboard. Limited by Top N: 10.');
+    });
+
+    it('says nothing when Top N was off', async () => {
+        await run({ command: 'executeQuery', sql: 'SELECT TOP 10 name FROM account', language: 'sql', topN: 10 });
+        expect(await run({ command: 'executeQuery', sql: 'SELECT name FROM account', language: 'sql', topN: null })).not.toHaveProperty('sentTopN');
+
+        await panel.exportResults('clipboard');
+        expect(host.info).toHaveBeenCalledWith('Copied 10 rows from A to clipboard');
+    });
+
+    it('asks for every FetchXML page with the size of the first', async () => {
+        const fetchXml = '<fetch><entity name="account" /></fetch>';
+        await run({ command: 'executeQuery', sql: fetchXml, language: 'xml', topN: null });
+        await run({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
+
+        expect(daemon.queryFetch).toHaveBeenNthCalledWith(1, expect.objectContaining({ fetchXml, top: 100 }), expect.anything());
+        expect(daemon.queryFetch).toHaveBeenNthCalledWith(2, expect.objectContaining({ fetchXml, top: 100, page: 2, pagingCookie: 'cookie' }), expect.anything());
     });
 });
 
