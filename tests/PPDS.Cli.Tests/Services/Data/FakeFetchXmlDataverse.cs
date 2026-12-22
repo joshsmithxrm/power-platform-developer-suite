@@ -13,7 +13,7 @@ namespace PPDS.Cli.Tests.Services.Data;
 /// A recording fake of Dataverse for the data commands' filter path: it records every client taken from the pool and
 /// every FetchXML sent, and answers FetchXML from in-memory rows with Dataverse's own semantics, not SQL's:
 /// <c>ne</c>, <c>not-in</c>, <c>not-like</c>, <c>not-begin-with</c> and <c>not-end-with</c> match rows whose column is
-/// NULL (observed live, specs/query.md on the SQL write-safety work), <c>not-between</c> does not, a date and time value
+/// NULL (observed live), <c>not-between</c> does not, a date and time value
 /// without a zone is read in the calling user's time zone (here UTC-05:00), a date alone is compared as written (a
 /// date-only column), text compares ignoring case and trailing
 /// spaces, and results come in pages (the <c>count</c> attribute, 5,000 by default, with <c>MoreRecords</c> and a paging

@@ -15,8 +15,8 @@ using Xunit.Sdk;
 namespace PPDS.LiveTests.Metadata;
 
 /// <summary>
-/// Pins a Dataverse behaviour observed on an English-base organisation with French provisioned (2026-11-17/18, see
-/// specs/metadata-authoring.md "Second-language labels dropped for a while"): for stretches of several minutes to more
+/// Pins a Dataverse behaviour observed on an English-base organisation with French provisioned (2026-11-17/18):
+/// for stretches of several minutes to more
 /// than 45 minutes, Dataverse acknowledges metadata writes from a process but stores none of their second-language
 /// labels (local options, column display names, new global choice options), while it still returns translations stored
 /// before. A global choice created, published, updated and deleted, then the first table a fresh process creates,

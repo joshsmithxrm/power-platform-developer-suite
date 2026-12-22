@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking:** the daemon's `query/export` refuses a `distinct` or grouped FetchXML query without an `order` that has more than one page, and `query fetch` asks for an `order` where it suggested `--page`. Without one, rows could come twice or be missing while the total was right. Add an `order` to the FetchXML (#2413).
+- When Dataverse refuses a FetchXML query, the daemon says why, instead of "Internal error in QueryFetchAsync" (#2414).
 - The daemon's `query/fetch` takes `top` as the number of rows per page, and reports `moreRecords` and a paging cookie when there are more. Before, a cut result looked complete. With `top`, and in `query/export`, FetchXML with its own `page` or `paging-cookie` is refused: the pages are counted from 1, so rows came twice or were missing.
 - Very long or deeply nested SQL no longer ends the process, and with it the daemon behind the VS Code extension. This covers `--filter` of `data schema`, `data update` and `data delete`, and SQL completion and validation in the editors. Text over 200,000 characters, or with more than 5,000 parentheses open at one place, is refused with an error (#1952).
 - `solutions export` checks `--output` before it connects. A path outside the current folder, or in a folder that does not exist, was refused only after the whole export had run. The exit codes are unchanged.

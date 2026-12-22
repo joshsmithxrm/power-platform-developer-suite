@@ -13,7 +13,6 @@ using Xunit;
 namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-108")]
 public sealed class MetadataCreateMissingPrefixTests
 {
     [Theory]

@@ -116,9 +116,6 @@ src/PPDS.Cli/Services/ConnectionService.cs
 tests/PPDS.Cli.Tests/Services/ConnectionServiceTests.cs
 ```
 
-When a test covers an acceptance criterion from a spec in `specs/`, tag it with
-`[Trait("AC", "AC-12")]` and reference the test from the spec's AC table.
-
 Codecov reports patch coverage for new code as pass or fail, with an 80% target
 and a 5% threshold (`codecov.yml`). `scripts/Test-NewCodeCoverage.ps1` gives a
 similar local view.
@@ -179,17 +176,16 @@ phantom API-drift conflicts.
 - Keep each PR focused on one fix or feature. Split independently testable
   changes when that makes them easier to review.
 
-### Do I need a spec?
+### Do I need a design first?
 
-Not for a bug fix or a small change. Specs in `specs/` describe larger features;
-if your change affects one, say so in the PR and a maintainer will update the spec.
-If you are proposing a substantial new feature, the issue is the place to discuss
-whether it needs one. Maintainers can use the [spec maintenance guide](specs/spec-governance.md#maintaining-specs).
+Not for a bug fix or a small change. If you are proposing a substantial new
+feature, discuss the design in its issue before you write the code. The
+[design notes](docs/design) explain why the main parts work the way they do.
+If your change goes against one of them, say so in the PR and update the note.
 
-If your bug fix changes behaviour that an existing test or a spec's acceptance
-criterion asserts, even one described as deliberate, change the test in the same
-PR. Update the acceptance criterion's text too, or point it out in the PR
-description so a maintainer can, and say in the PR what changed and why.
+If your bug fix changes behaviour that an existing test asserts, even one
+described as deliberate, change the test in the same PR, and say in the PR
+what changed and why.
 
 ### Checks
 
@@ -229,8 +225,8 @@ Never commit secrets (`.env` files, credentials, certificates or key files).
 
 ## Code standards
 
-The rules are in [AGENTS.md](AGENTS.md#rules-the-code-will-not-tell-you) and in
-Part 1 of the [architecture principles](specs/CONSTITUTION.md), which applies to all code.
+The rules are in [AGENTS.md](AGENTS.md#rules-the-code-will-not-tell-you), and
+the reasons behind the main designs are in the [design notes](docs/design).
 Trace a request from its surface through the shared Application Service and back.
 In addition:
 
@@ -280,8 +276,7 @@ power-platform-developer-suite/
 ├── scripts/               # Build, install and CI helper scripts
 ├── skills/                # PPDS Skills for coding agents
 ├── website/               # The documentation site
-├── specs/                 # Feature specifications and the constitution
-└── docs/                  # Maintainer and process documentation
+└── docs/                  # Design notes, maintainer and process documentation
 ```
 
 Each package has its own README: [Plugins](src/PPDS.Plugins/README.md),
@@ -293,7 +288,7 @@ Each package has its own README: [Plugins](src/PPDS.Plugins/README.md),
 
 - Questions: open a [Discussion](https://github.com/joshsmithxrm/power-platform-developer-suite/discussions).
 - Bugs: open an [Issue](https://github.com/joshsmithxrm/power-platform-developer-suite/issues).
-- Design background: see `specs/`.
+- Design background: see the [design notes](docs/design).
 
 ## License
 

@@ -43,6 +43,5 @@ Record the commit, operation, expected and actual results, independent check and
 
 Review an outside contributor's code before running it. Never give code that has not been reviewed any credentials.
 Check writes with a separate SDK read-back, and reads against data whose content you know independently.
-For SQL value computation, compare against real SQL Server.
 Keep secrets, environment addresses, private identities and personal paths out of public evidence.
 See the [live test design guide](../docs/runbooks/verification.md#live-test-design).

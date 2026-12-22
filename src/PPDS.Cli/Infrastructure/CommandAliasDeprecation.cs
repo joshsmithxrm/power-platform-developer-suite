@@ -17,8 +17,8 @@ namespace PPDS.Cli.Infrastructure;
 /// <c>command.Aliases.Add("old-name")</c> is automatically covered — no map to keep in sync.
 ///
 /// Introduced for #1246 (kebab-case command renames: plugin-traces, environment-variables,
-/// connection-references, import-jobs). Per I1 in specs/CONSTITUTION.md, this writes to
-/// stderr only — stdout is reserved for data.
+/// connection-references, import-jobs). This writes to stderr only — stdout is
+/// reserved for data (AGENTS.md).
 /// </remarks>
 public static class CommandAliasDeprecation
 {
@@ -32,7 +32,7 @@ public static class CommandAliasDeprecation
 
     /// <summary>
     /// Overload accepting an explicit <see cref="TextWriter"/>. Production code should use the
-    /// single-argument overload (always stderr, per I1 in specs/CONSTITUTION.md); this overload
+    /// single-argument overload (always stderr, because stdout carries only data); this overload
     /// exists so tests can assert on output via an isolated <see cref="StringWriter"/> instead of
     /// swapping the process-wide <see cref="Console.Error"/>, which is unsafe under xUnit's
     /// default cross-class test parallelization (observed flaky when many test classes redirect

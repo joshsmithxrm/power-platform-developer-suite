@@ -204,7 +204,6 @@ public sealed class ImagePruningSafetyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-136")]
     public async Task ActualCleanCommand_DryRunText_ListsEachPlannedImageWithoutDeleting()
     {
         var f = new Fixture();

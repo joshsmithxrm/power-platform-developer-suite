@@ -103,7 +103,7 @@ public class RpcMethodHandlerHelloTests
     [Fact]
     public void ProtocolVersion_EqualsTheExtensionConstant()
     {
-        // The extension carries the same number; specs/rpc-contracts.md says the two are equal in every release.
+        // The extension carries the same number; docs/design/daemon-protocol.md says the two are equal in every release.
         var source = File.ReadAllText(Path.Combine(
             PathHelpers.RepoRoot(), "src", "PPDS.Extension", "src", "daemonProtocol.ts"));
         var match = System.Text.RegularExpressions.Regex.Match(

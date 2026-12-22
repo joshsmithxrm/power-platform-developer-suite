@@ -55,7 +55,6 @@ public sealed class PluginRoundTripConvergenceTests
     };
 
     [Theory]
-    [Trait("AC", "AC-133")]
     [MemberData(nameof(Properties))]
     public async Task Version2_ValueThenOmission_ConvergesStoredRowToDefaultAndDiffMatches(string property)
     {
@@ -80,7 +79,6 @@ public sealed class PluginRoundTripConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-138")]
     [MemberData(nameof(Version1ComparedProperties))]
     public async Task Version1_ValueThenOmission_ComparedAttributeSetIsPreservedAndDiffReportsDriftWithGuidance(string property)
     {
@@ -125,7 +123,6 @@ public sealed class PluginRoundTripConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-138")]
     [MemberData(nameof(Version1ComparedProperties))]
     public async Task Version1_ExplicitNullAttributeSet_FollowingTheGuidanceClearsTheStoredValue(string property)
     {
@@ -160,7 +157,6 @@ public sealed class PluginRoundTripConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-138")]
     [MemberData(nameof(Version1ComparedProperties))]
     public async Task Version1_ResetFields_ClearsComparedAttributeSetAndDiffMatches(string property)
     {
@@ -182,7 +178,6 @@ public sealed class PluginRoundTripConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-133")]
     [MemberData(nameof(Version1AdvisoryProperties))]
     public async Task Version1_ValueThenOmission_PreservesStoredValueDiffMatchesAndNoticeListsIt(string property)
     {
@@ -224,7 +219,6 @@ public sealed class PluginRoundTripConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-134")]
     [InlineData("2.0")]
     [InlineData("1.0")]
     public async Task SecureConfiguration_SuppliedThenOmitted_IsPreservedAndNeverMakesVerificationFail(string version)

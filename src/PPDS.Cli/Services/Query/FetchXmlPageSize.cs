@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using PPDS.Dataverse.Query;
 
 namespace PPDS.Cli.Services.Query;
 
@@ -37,6 +38,21 @@ public static partial class FetchXmlPageSize
             return false;
         }
     }
+
+    /// <summary>
+    /// True when there are more rows, but pages read by their number alone could repeat rows and miss others: a distinct or
+    /// grouped query, for which Dataverse sends no paging cookie, without an order (#2413).
+    /// </summary>
+    public static bool NeedsOrderToPage(QueryResult result)
+        => result.MoreRecords
+            && string.IsNullOrEmpty(result.PagingCookie)
+            && !string.IsNullOrEmpty(result.ExecutedFetchXml)
+            && XDocument.Parse(result.ExecutedFetchXml).Root is { } fetch
+            && (IsTrue(fetch.Attribute("distinct")) || IsTrue(fetch.Attribute("aggregate")))
+            && !fetch.Descendants("order").Any();
+
+    private static bool IsTrue(XAttribute? attribute)
+        => attribute?.Value.Trim() is { } value && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
 
     [GeneratedRegex(@"\s(top|count)\s*=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OwnLimit();

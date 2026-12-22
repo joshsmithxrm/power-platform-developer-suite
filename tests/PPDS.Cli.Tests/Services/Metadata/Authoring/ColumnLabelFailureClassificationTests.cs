@@ -26,7 +26,6 @@ public sealed class ColumnLabelFailureClassificationTests(ITestOutputHelper outp
     [InlineData("string", "RetrieveAttribute", "timeout")]
     [InlineData("legacy-primary", "RetrieveAttribute", "auth")]
     [InlineData("legacy-primary", "RetrieveAttribute", "timeout")]
-    [Trait("AC", "AC-127")]
     public async Task RawSdkFailures_RetainClassificationAndPrivateOutput(string shape, string operation, string failure)
     {
         using var h = new ColumnLabelHarness(shape, output);

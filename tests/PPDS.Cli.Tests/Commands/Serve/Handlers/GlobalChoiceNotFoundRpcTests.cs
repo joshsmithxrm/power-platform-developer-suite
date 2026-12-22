@@ -25,7 +25,6 @@ public sealed class GlobalChoiceNotFoundRpcTests
     private const string Missing = "mayo_Missing";
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task DeleteGlobalChoice_UnknownName_IsOperationNotFound()
     {
         using var fake = new GlobalChoiceServerFake();
@@ -40,7 +39,6 @@ public sealed class GlobalChoiceNotFoundRpcTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task GlobalOptionSet_UnknownName_IsOperationNotFound()
     {
         var query = new Mock<IMetadataQueryService>(MockBehavior.Strict);
