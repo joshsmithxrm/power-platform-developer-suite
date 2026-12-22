@@ -20,15 +20,7 @@ Use a trusted revision, isolated test home and temporary PPDS configuration
 target overrides and personal settings. Use an isolated test account or
 sandbox if necessary. A blank configuration alone does not isolate OS
 credential stores. Keep screenshots and logs private. Choose a fresh,
-absolute `TEMP` directory outside the checkout for exported evidence. The
-harnesses also create session state beside the tools. Use a disposable
-workspace you control, with no existing sessions or stale process files.
-Use `close` only after verifying that the daemon is healthy and belongs to
-your session. Never run it as a recovery step on stale or uncertain state.
-Both harnesses can signal a process named by a stale session file during
-`launch` or `close`. The operating system may have reused that identifier.
-If a daemon exits unexpectedly, leave its session untouched and start from
-a fresh isolated workspace. Check ownership again before any cleanup.
+absolute `TEMP` directory outside the checkout for exported evidence.
 
 Use the [.NET and Node prerequisites](../../CONTRIBUTING.md#prerequisites).
 For offline checks, prevent external access and use prepared SDKs and
@@ -100,176 +92,81 @@ and 12 incomplete. Respect confirmation and target checks.
 
 ## Extension
 
-Tool: `src/PPDS.Extension/tools/webview-cdp.mjs` (`@playwright/test` +
-`@vscode/test-electron`). It drives a VS Code window through a background
-daemon.
+There are two ways to check a panel. Neither opens a window on your desktop.
 
-- A first launch can download VS Code. The extension loads
-  from source (`--extensionDevelopmentPath`).
-- `launch --build` runs `npm run compile` in `src/PPDS.Extension`, then
-  `dotnet build src/PPDS.Cli/PPDS.Cli.csproj -c Debug` for the daemon.
-  CSS changes need `--build` too: esbuild bundles the CSS, and webviews do
-  not hot-reload it.
-- `launch` with a live session prints "already running" and does not
-  relaunch, so `close` before a rebuild.
-- `launch --vsix <file>` installs a packaged VSIX into the session extensions
-  directory instead. Start with a fresh session.
-- `--session <name>` distinguishes instances.
-  Use the same name for each command. Avoid `close --all` on shared machines.
+| Way | Use it for |
+|---|---|
+| Windowless panel check: `src/PPDS.Extension/tools/panel-browser.mjs` | A panel's layout, controls, messages and results, against a live environment |
+| [VS Code end-to-end tests](../../src/PPDS.Extension/e2e/README.md), which GitHub runs on a virtual screen | Activation, the command palette, notebooks and the write confirmation |
 
-**Always pass `--ext "power-platform-developer-suite"`** to `eval`, `click`,
-`type`, `select`, `text` and `wait`. VS Code may have other webviews open
-(walkthrough, settings); without `--ext` you can act on the wrong one.
+The windowless check opens the real panel page in a headless browser, connected
+to the real panel code and the real daemon. A small stand-in replaces VS Code.
+The stand-in records each question and gives the answer your check chooses.
 
-### Worked example
+It does not run the page inside VS Code's own frame, and its screenshots show
+layout, not theme colours.
 
-This example is **connected**. Complete Phase 0 first. Use an exclusive
-test workspace, a single PPDS webview and synthetic data.
+**Nothing checks right-click menu contents, native dialogs or theme colours.**
+Report a change to any of them as untested.
 
-```bash
-node src/PPDS.Extension/tools/webview-cdp.mjs launch --build
-```
+Do not open VS Code on someone's desktop to test the extension.
 
-In the isolated VS Code window, open the command palette manually. Find
-`PPDS: Open Data Explorer`. Confirm the exact command and its context before
-pressing Enter. Stop if the choice is ambiguous. The harness's `command`
-helper runs the first fuzzy match automatically, so this step stays manual.
+### Open a panel
+
+This is **connected**. Complete Phase 0 first. It uses the saved profile you
+name, which must be the active one. Interactive sign-in is turned off, so it
+fails instead of opening a browser.
 
 ```bash
-# Phase A: inspect the active panel before editing
-node src/PPDS.Extension/tools/webview-cdp.mjs wait --ext "power-platform-developer-suite"
-node src/PPDS.Extension/tools/webview-cdp.mjs connect
-node src/PPDS.Extension/tools/webview-cdp.mjs screenshot "$TEMP/data-explorer.png"
-node src/PPDS.Extension/tools/webview-cdp.mjs logs --channel "PPDS"
+npm run ext:compile
+dotnet build src/PPDS.Cli/PPDS.Cli.csproj -f net10.0 -v q
+node src/PPDS.Extension/tools/panel-browser.mjs SolutionsPanel \
+  --profile <profile> --environment <url> --screenshot "$TEMP/solutions.png"
 ```
 
-Verify the frame, target and current editor before replacing its text. Stop if any is ambiguous.
+It prints the panel's status line. It exits 1 if the panel shows an error,
+reports one, or is still loading after two minutes. `PPDS_SHAKEDOWN` and
+`PPDS_CONFIG_DIR` still apply; variables that choose another profile,
+environment or credential do not.
+The panel name is a class in `src/PPDS.Extension/src/panels`. Rebuild after
+a change to the extension, its CSS or the CLI. On Windows it uses Edge.
+Elsewhere run `npx playwright install chromium` in `src/PPDS.Extension` once.
 
-```bash
-# Phase B: prepare an approved synthetic read
-node src/PPDS.Extension/tools/webview-cdp.mjs eval 'monaco.editor.getEditors()[0].setValue("SELECT TOP 5 name FROM account")' --ext "power-platform-developer-suite"
-node src/PPDS.Extension/tools/webview-cdp.mjs eval 'monaco.editor.getEditors()[0].getValue()' --ext "power-platform-developer-suite"
+### Check an interaction
+
+Write a short script and keep it outside the checkout unless it is worth keeping.
+`page` is a [Playwright page](https://playwright.dev/docs/api/class-page).
+
+```js
+import { openPanel } from '<checkout>/src/PPDS.Extension/tools/panel-browser.mjs';
+
+const opened = await openPanel({ panel: 'PluginsPanel', profile, environmentUrl });
+try {
+    const { page, vscode, ppds, loaded } = opened;
+    await loaded();                        // throws if the panel shows an error
+    vscode.answer = dialog => undefined;   // dismiss every question
+    await page.locator('#refresh-btn').click();
+    await page.screenshot({ path: 'after-refresh.png' });
+    console.log(vscode.dialogs);           // what the panel asked, and the answer it got
+    console.log(await ppds('solutions', 'list')); // the same build, profile and environment
+} finally {
+    await opened.close();
+}
 ```
 
-Confirm only the expected read is present and the panel targets the
-approved fixture. Check completion and results before taking the screenshot.
-
-```bash
-node src/PPDS.Extension/tools/webview-cdp.mjs click "#execute-btn" --ext "power-platform-developer-suite"
-node src/PPDS.Extension/tools/webview-cdp.mjs screenshot "$TEMP/after-query.png"
-node src/PPDS.Extension/tools/webview-cdp.mjs logs
-
-# Phase C: cleanup
-node src/PPDS.Extension/tools/webview-cdp.mjs close
-```
-
-Inspect the screenshot and logs locally. Screenshots include the whole window.
+Test a write by dismissing its question first and confirming that nothing
+changed. Only then answer it, on data your check created. Read the result back
+with `ppds` rather than trusting the panel. Each `ppds` call signs in again, so
+pause between calls in a loop. The query editor is Monaco: set its
+text with `page.evaluate(() => monaco.editor.getEditors()[0].setValue('...'))`.
 
 Interaction checks are required for query, data and panel changes, including `SqlQueryService`, `RpcMethodHandler`, `QueryPanel`,
 `query-panel.ts`, and anything under data rendering or panel interactions.
-
-### Commands
-
-| Command | Purpose |
-|---------|---------|
-| `launch [workspace] [--build] [--vsix file]` | Start VS Code with the extension (90s timeout) |
-| `close [--all]` | Shut down VS Code and the daemon |
-| `connect` | List webview frames: index, extension id, title, `*` if visible |
-| `command "<title>"` | Open the command palette, type the title, press Enter on the first match |
-| `wait [ms] [--ext id]` | Wait for a webview to appear (default 30000) |
-| `screenshot <file.png>` | Capture the whole VS Code window (`--page`/`--ext`/`--target` are ignored) |
-| `eval "<js>"` | Evaluate JS in the webview (or the workbench with `--page`); prints the JSON result |
-| `text "<selector>"` | Print an element's `textContent` |
-| `click "<selector>" [--right]` | Click (right-click with `--right`) |
-| `type "<selector>" "<text>"` | Fill an input; falls back to click + Ctrl+A + typing |
-| `select "<selector>" "<value>"` | Choose a `<select>` option |
-| `key "<combo>"` | Press keys on whatever has focus in the window (`--page`/`--ext` do not apply) |
-| `mouse <mousedown\|mousemove\|mouseup> <x> <y>` | Raw mouse event at window coordinates |
-| `logs [--channel name]` | Console log of the window, or an output channel's log file |
-| `notebook run` / `notebook run-all` | Run the focused cell / all cells |
-| `download <publisher.name> <version>` | Fetch a Marketplace VSIX into the current directory, for `launch --vsix` |
-
-Targeting flags for `eval`, `text`, `click`, `type`, `select`:
-`--ext <id>` filters by extension id. `--target <N|active>` selects by
-index after filtering or uses the single visible webview. `--page` targets
-the VS Code workbench, including the sidebar, tabs, menus and palette.
-
-Key names: `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `ArrowUp`,
-`ArrowDown`, `ArrowLeft`, `ArrowRight`, `space` (case-insensitive) or any
-Playwright key name; modifiers `ctrl`, `shift`, `alt`, `meta`. `up`/`down`
-are not mapped; use `arrowup`/`arrowdown`.
-
-### Command titles
-
-The palette shows each command as `PPDS: <title>` (category `PPDS` in
-`src/PPDS.Extension/package.json`). Panels: `PPDS: Open Data Explorer`,
-`PPDS: Open Notebooks`, `PPDS: New Notebook`, `PPDS: Open Solutions`,
-`PPDS: Open Import Jobs`, `PPDS: Open Plugin Traces`,
-`PPDS: Open Plugin Registration`, `PPDS: Open Metadata Browser`,
-`PPDS: Open Connection References`, `PPDS: Open Environment Variables`,
-`PPDS: Open Web Resources`. Other useful ones: `PPDS: Show Logs`,
-`PPDS: Restart Daemon`, `PPDS: Select Profile`, and the
-`PPDS Debug: Daemon Status` / `Extension State` / `Tree View State` /
-`Panel State` diagnostics. Check `package.json` for other commands.
-The helper presses Enter on the first fuzzy match. Panel titles can also
-belong to tree-context commands ending in `ForEnv`. Use the manual palette
-procedure above when more than one command could match.
-
-### Patterns
-
-Each snippet below is a separate example. Never paste the block as a
-sequence. Only use trusted expressions and synthetic data. Never inspect
-secrets with `eval`. Check focus before any shortcut and review each cell
-before a notebook run. Do not execute an unreviewed notebook or change
-a shared clipboard.
-
-```bash
-# Monaco: `type` does NOT work on the Monaco editor. Use eval.
-node src/PPDS.Extension/tools/webview-cdp.mjs eval 'monaco.editor.getEditors()[0].setValue("SELECT TOP 10 name FROM account")' --ext "power-platform-developer-suite"
-node src/PPDS.Extension/tools/webview-cdp.mjs eval 'monaco.editor.getEditors()[0].getValue()' --ext "power-platform-developer-suite"
-
-# Context menu on a result cell, then pick Copy
-node src/PPDS.Extension/tools/webview-cdp.mjs click "td[data-row='1']" --right --ext "power-platform-developer-suite"
-node src/PPDS.Extension/tools/webview-cdp.mjs screenshot "$TEMP/context-menu.png"
-node src/PPDS.Extension/tools/webview-cdp.mjs click ".context-menu [data-action='copy']" --ext "power-platform-developer-suite"
-
-# Keyboard shortcut / command palette
-node src/PPDS.Extension/tools/webview-cdp.mjs key "ctrl+shift+p"
-node src/PPDS.Extension/tools/webview-cdp.mjs key "Escape"
-
-# One approved synthetic notebook cell
-node src/PPDS.Extension/tools/webview-cdp.mjs notebook run
-```
-
-**Notebooks:** use `notebook run`, which clicks the cell's run button.
-Running a cell through `command "Notebook: ..."` opens the palette and
-takes focus from the cell, and `key "ctrl+enter"` may trigger
-`executeAndInsertBelow` depending on keybinding context. (`notebook run`
-falls back to the palette only when it cannot find the button.)
-
-### Logs
-
-- `logs` prints the window's console messages captured since launch
-  (`.webview-cdp-console-<session>.log` next to the tool; deleted on
-  `close`, so read it first).
-- `logs --channel "PPDS"` prints every `PPDS.log` under the session profile
-  (`src/PPDS.Extension/tools/.webview-cdp-profile-<session>/logs/`). The
-  profile persists across launches, so output can include earlier runs.
-- The `PPDS` LogOutputChannel writes to
-  `<user-data-dir>/logs/<window>/exthost/JoshSmithXRM.power-platform-developer-suite/PPDS.log`.
-  Numbered files such as `1-CodeLens.log` belong to core VS Code services.
 
 ### When a screenshot is required
 
 Required for changes to rendered UI: CSS, layout, theme variables, message
 wiring (postMessage/onMessage), HTML templates, DOM structure. Also exercise changed registrations, handlers, error paths and enablement conditions where relevant.
-
-### Error recovery (Extension)
-
-- If launch fails or hangs, inspect the build output and private log files.
-  Use `logs` or `close` only if you have verified the daemon is healthy and
-  belongs to your session. Otherwise, leave the session untouched and use
-  a fresh isolated workspace.
 
 ---
 
