@@ -48,9 +48,19 @@ public interface IQueryExecutor
 
     /// <summary>
     /// Executes a FetchXML query with automatic paging. With no <paramref name="maxRecords"/> it reads
-    /// every page, so the result holds every matching row.
+    /// every page.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// Dataverse answers each page as a separate query. Rows can be missed or repeated between pages when the order
+    /// of the query is not unique or rows change during the read. Order by a unique column, such as the primary id,
+    /// to avoid the first. Dataverse adds no order of its own to a <c>distinct</c> query.
+    /// </para>
+    /// <para>
+    /// When the query names no columns (<c>all-attributes</c>), <see cref="QueryResult.Columns"/> holds every column
+    /// that has a value in any row read. A <c>page</c> or <c>paging-cookie</c> already in a query that is read in
+    /// pages is ignored: the read starts at the first page.
+    /// </para>
     /// <para>
     /// The whole result is held in memory. For very large tables, pass <paramref name="maxRecords"/>
     /// to limit the number of rows retained, or read one page at a time with
@@ -67,8 +77,8 @@ public interface IQueryExecutor
     /// run the query again with a larger cap or none.
     /// </para>
     /// <para>
-    /// During paging, a page that reports more rows must contain rows and must not repeat a non-empty
-    /// incoming cookie, even on the page that reaches the cap. Otherwise the read throws
+    /// During paging, a page that reports more rows must contain rows and must not return a
+    /// non-empty cookie that an earlier page returned, even on the page that reaches the cap. Otherwise the read throws
     /// <see cref="Execution.QueryExecutionException"/> (<see cref="Execution.QueryErrorCode.ExecutionFailed"/>)
     /// and discards the rows read so far. This check applies only to paged reads.
     /// </para>
@@ -80,6 +90,11 @@ public interface IQueryExecutor
     /// a <see cref="QueryResult.PagingCookie"/>, because continuing page by page would not stop at
     /// <c>top</c>. A <c>top</c> that is not a whole number is sent once, as written, and the server's
     /// <see cref="QueryResult.MoreRecords"/> is reported unchanged.
+    /// </para>
+    /// <para>
+    /// Elastic tables return at most 500 rows in one page. A <c>top</c> from 501 to 5,000 on such a table is sent
+    /// once and can therefore return fewer rows, with <see cref="QueryResult.MoreRecords"/> set to <c>true</c>.
+    /// A larger cap does not change that: remove <c>top</c> and pass <paramref name="maxRecords"/> instead.
     /// </para>
     /// </remarks>
     /// <param name="fetchXml">The FetchXML query to execute.</param>

@@ -297,15 +297,27 @@ public class QueryExecutor : IQueryExecutor
         // Above that the server returns one page of 5000 and says more exist, so read it in pages
         // (ExecuteFetchXmlAsync rewrites top as a 5000-row page size) and trim to top below.
         // A top that is not a whole number is sent once as written and the server's answer is reported.
-        var topAttribute = XDocument.Parse(fetchXml).Root?.Attribute("top");
+        var fetchDocument = XDocument.Parse(fetchXml);
+        var topAttribute = fetchDocument.Root?.Attribute("top");
         int? top = topAttribute != null && int.TryParse(topAttribute.Value, out var parsedTop) ? parsedTop : null;
         var sendOnce = topAttribute != null && (top is null || top <= MaxPageSize);
+
+        // The read starts at page 1, so a paging cookie left in the query from an earlier read must not be sent: it
+        // could start the read partway through, and the result would still be reported as complete.
+        if (!sendOnce && fetchDocument.Root?.Attribute("paging-cookie") is { } leftoverCookie)
+        {
+            leftoverCookie.Remove();
+            fetchXml = fetchDocument.ToString(SaveOptions.DisableFormatting);
+        }
 
         // The most rows to return: the caller's cap, or top when that is lower.
         var limit = top.HasValue && (!maxRecords.HasValue || top.Value < maxRecords.Value) ? top : maxRecords;
 
         var allRecords = new List<IReadOnlyDictionary<string, QueryValue>>();
         IReadOnlyList<QueryColumn>? columns = null;
+        var columnNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var laterPageAddsColumns = false;
+        var seenCookies = new HashSet<string>(StringComparer.Ordinal);
         string? entityLogicalName = null;
         var isAggregate = false;
         string? executedFetchXml = null;
@@ -328,7 +340,15 @@ public class QueryExecutor : IQueryExecutor
                 cancellationToken
             ).ConfigureAwait(false);
 
+            // Columns named in the query are the same on every page. Columns inferred from the rows are not: Dataverse
+            // omits empty values, so a column can first appear on a later page.
+            var isFirstPage = columns is null;
             columns ??= lastPage.Columns;
+            foreach (var column in lastPage.Columns)
+            {
+                laterPageAddsColumns |= columnNames.Add(column.Alias ?? column.LogicalName) && !isFirstPage;
+            }
+
             entityLogicalName ??= lastPage.EntityLogicalName;
             isAggregate = lastPage.IsAggregate;
             executedFetchXml ??= lastPage.ExecutedFetchXml;
@@ -350,12 +370,11 @@ public class QueryExecutor : IQueryExecutor
                     $"Paging stopped: page {pageNumber} of the {entityLogicalName} query returned no rows but reported that more rows follow.");
             }
 
-            if (!string.IsNullOrEmpty(lastPage.PagingCookie)
-                && string.Equals(lastPage.PagingCookie, pagingCookie, StringComparison.Ordinal))
+            if (!string.IsNullOrEmpty(lastPage.PagingCookie) && !seenCookies.Add(lastPage.PagingCookie))
             {
                 throw new QueryExecutionException(
                     QueryErrorCode.ExecutionFailed,
-                    $"Paging stopped: page {pageNumber} of the {entityLogicalName} query returned the same paging cookie as the page before it, so the next page would repeat rows.");
+                    $"Paging stopped: page {pageNumber} of the {entityLogicalName} query returned the same paging cookie as an earlier page, so the next page would repeat rows.");
             }
 
             // Stop at the cap: Dataverse pages hold up to 5000 rows, so a caller asking for 100
@@ -367,6 +386,11 @@ public class QueryExecutor : IQueryExecutor
 
             pagingCookie = lastPage.PagingCookie;
             pageNumber++;
+        }
+
+        if (laterPageAddsColumns)
+        {
+            columns = InferColumnsFromRecords(allRecords);
         }
 
         // Trim to the cap or top when the last page overshot it.

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Crm.Sdk.Messages;
@@ -779,6 +780,74 @@ public class QueryExecutorAllPagesTests
 
         Assert.Equal(PPDS.Dataverse.Query.Execution.QueryErrorCode.ExecutionFailed, ex.ErrorCode);
         verifyCalls(2);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(8)]
+    public async Task ExecuteFetchXmlAllPagesAsync_Refuses_APageThatReturnsAnyEarlierCookie(int? maxRecords)
+    {
+        // Cookies A, B, A: not the cookie of the page before, but the read would go round in a circle.
+        var (mockPool, _, verifyCalls) = CreateMockPoolWithPages(
+            BuildPage("account", count: 2, moreRecords: true, pagingCookie: "A"),
+            BuildPage("account", count: 2, moreRecords: true, pagingCookie: "B"),
+            BuildPage("account", count: 2, moreRecords: true, pagingCookie: "A"),
+            BuildPage("account", count: 2, moreRecords: false, pagingCookie: null));
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var ex = await Assert.ThrowsAsync<PPDS.Dataverse.Query.Execution.QueryExecutionException>(
+            () => executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml, maxRecords));
+
+        Assert.Equal(PPDS.Dataverse.Query.Execution.QueryErrorCode.ExecutionFailed, ex.ErrorCode);
+        verifyCalls(3);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_AllAttributes_ColumnsIncludeAColumnFirstSeenOnALaterPage()
+    {
+        // Dataverse omits empty values, so page 1 does not show that the table has a telephone1 column.
+        var page1 = BuildPage("account", count: 2, moreRecords: true, pagingCookie: "A");
+        var page2 = BuildPage("account", count: 2, moreRecords: false, pagingCookie: null);
+        page2.Entities[1]["telephone1"] = "555-0100";
+        var (mockPool, _, verifyCalls) = CreateMockPoolWithPages(page1, page2);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(
+            "<fetch><entity name='account'><all-attributes /></entity></fetch>");
+
+        Assert.Equal(4, result.Count);
+        Assert.True(result.Records[3].ContainsKey("telephone1"));
+        Assert.Single(result.Columns, c => c.LogicalName == "telephone1");
+        foreach (var name in result.Records.SelectMany(r => r.Keys).Distinct())
+        {
+            Assert.Single(result.Columns, c => c.LogicalName == name);
+        }
+        verifyCalls(2);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_DoesNotSendAPagingCookieLeftInTheQuery()
+    {
+        var sent = new List<string>();
+        var (mockPool, mockClient, _) = CreateMockPoolWithPages();
+        var pages = new Queue<EntityCollection>(new[]
+        {
+            BuildPage("account", count: 2, moreRecords: true, pagingCookie: null),
+            BuildPage("account", count: 1, moreRecords: false, pagingCookie: null)
+        });
+        mockClient.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Callback<QueryBase, CancellationToken>((q, _) => sent.Add(((FetchExpression)q).Query))
+            .ReturnsAsync(() => pages.Dequeue());
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(
+            "<fetch page='4' paging-cookie='old'><entity name='account'><attribute name='name' /></entity></fetch>");
+
+        Assert.Equal(3, result.Count);
+        Assert.Equal(2, sent.Count);
+        Assert.All(sent, xml => Assert.DoesNotContain("paging-cookie", xml));
+        Assert.Contains("page=\"1\"", sent[0]);
+        Assert.Contains("page=\"2\"", sent[1]);
     }
 
     [Fact]
