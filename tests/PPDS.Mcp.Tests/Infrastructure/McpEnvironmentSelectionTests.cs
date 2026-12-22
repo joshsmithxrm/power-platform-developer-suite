@@ -222,6 +222,125 @@ public sealed class McpEnvironmentSelectionTests
         (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
     }
 
+    private static async Task<(string Code, string Message)> ErrorOf(Func<Task> call)
+    {
+        var ex = (await call.Should().ThrowAsync<McpException>()).Which;
+        using var payload = System.Text.Json.JsonDocument.Parse(ex.Message);
+        return (payload.RootElement.GetProperty("errorCode").GetString()!, payload.RootElement.GetProperty("userMessage").GetString()!);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EnvironmentThatIsNotAllowed_IsRefusedWithWhatToDo(bool someAllowed)
+    {
+        using var fixture = new Fixture();
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = someAllowed ? [Next] : [] });
+
+        var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync("https://blocked.example.test"));
+
+        code.Should().Be("Operation.NotSupported");
+        message.Should().Contain("may not switch to 'https://blocked.example.test'").And.Contain("--allowed-env https://blocked.example.test");
+        message.Should().Contain(someAllowed ? $"It may switch to: {Next}." : "started without --allowed-env");
+        fixture.DirectCalls.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(AuthMethod.CertificateStore)]
+    [InlineData(AuthMethod.CertificateFile)]
+    [InlineData(AuthMethod.ClientSecret)]
+    [InlineData(AuthMethod.ManagedIdentity)]
+    public async Task List_WithAProfileThatCannotList_SaysWhyAndWhatIsAllowed(AuthMethod method)
+    {
+        using var fixture = new Fixture();
+        fixture.Profile.AuthMethod = method;
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var (code, message) = await ErrorOf(() => new EnvListTool(context).ExecuteAsync());
+
+        code.Should().Be("Operation.NotSupported");
+        message.Should().Contain($"signs in with {method}").And.Contain($"The session uses {Initial}.").And.Contain($"It may switch to: {Next}.");
+        fixture.Credentials.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task NameLookup_WithASignInThatCannotLookUp_AsksForTheUrl()
+    {
+        using var fixture = new Fixture();
+        fixture.Profile.AuthMethod = AuthMethod.ManagedIdentity;
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync("Next QA"));
+
+        code.Should().Be("Operation.NotSupported");
+        message.Should().Contain("Give ppds_env_select the full URL").And.Contain(Next);
+    }
+
+    [Theory]
+    [InlineData("Auth.BapApiForbidden", "not registered as a Power Platform management application")]
+    [InlineData("Auth.BapApiUnauthorized", "did not accept its sign-in")]
+    [InlineData("Auth.BapApiTimeout", "did not answer in time")]
+    [InlineData("Auth.BapApiError", "could not be read")]
+    public async Task NameLookupThatFailed_SaysWhy_WithoutTheServersText(string failure, string reason)
+    {
+        using var fixture = new Fixture();
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var error = context.LookupFailed(new AuthenticationException("SENTINEL server text", failure));
+
+        error.ErrorCode.Should().Be("Connection.DiscoveryFailed");
+        error.UserMessage.Should().Contain(reason).And.Contain("Give ppds_env_select the full URL").And.NotContain("SENTINEL");
+        fixture.Log.Messages.Should().ContainSingle().Which.Should().Contain("SENTINEL server text");
+    }
+
+    [Theory]
+    [InlineData("Auth.InteractiveSignInBlocked")]
+    [InlineData("Auth.TokenCacheUnavailable")]
+    [InlineData("Auth.WrongAccount")]
+    public async Task SignInThatWasRefused_KeepsItsCodeAndMessage(string refusal)
+    {
+        using var fixture = new Fixture { DirectFailure = "Run 'ppds auth create' to sign in again.", DirectFailureCode = refusal };
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync(Next));
+
+        code.Should().Be(refusal);
+        message.Should().Be("Run 'ppds auth create' to sign in again.");
+        fixture.Log.Messages.Should().BeEmpty();
+        (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
+    }
+
+    [Theory]
+    [InlineData(AuthMethod.InteractiveBrowser, true)]
+    [InlineData(AuthMethod.CertificateStore, false)]
+    public async Task UnknownName_SuggestsTheListOnlyToAProfileThatCanList(AuthMethod method, bool suggested)
+    {
+        using var fixture = new Fixture();
+        fixture.Profile.AuthMethod = method;
+        fixture.Discovered = [new() { FriendlyName = "Next QA", UniqueName = "next-qa", ApiUrl = Next }];
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync("zzz"));
+
+        code.Should().Be("Connection.EnvironmentNotFound");
+        message.Contains("ppds_env_list", StringComparison.Ordinal).Should().Be(suggested);
+        message.Should().Contain($"Next QA ({Next})");
+    }
+
+    [Fact]
+    public async Task ConnectionThatFailed_SaysSo_WithoutTheServersText()
+    {
+        using var fixture = new Fixture { DirectFailure = "SENTINEL server text; ClientSecret=hidden-value;" };
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync(Next));
+
+        code.Should().Be("Connection.Failed");
+        message.Should().Contain($"Could not connect to '{Next}'").And.Contain("has access").And.NotContain("SENTINEL");
+        fixture.Log.Messages.Should().ContainSingle().Which.Should().Contain("SENTINEL server text").And.NotContain("hidden-value");
+        (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "ppds-env-selection-" + Guid.NewGuid().ToString("N"));
@@ -235,6 +354,9 @@ public sealed class McpEnvironmentSelectionTests
         public AuthProfile? ObservedProfile { get; private set; }
         public string? ObservedUrl { get; private set; }
         public string? ReturnedUrl { get; set; }
+        public string? DirectFailure { get; init; }
+        public string? DirectFailureCode { get; init; }
+        public RecordingLoggerFactory Log { get; } = new();
         public Action? DuringDirectResolution { get; set; }
         public Action? DuringDiscovery { get; set; }
 
@@ -248,7 +370,7 @@ public sealed class McpEnvironmentSelectionTests
         public async Task<McpToolContext> CreateAsync(McpSessionOptions? options = null)
         {
             await Store.SaveAsync(Collection);
-            var context = new McpToolContext(Store, Credentials.Object, options ?? new())
+            var context = new McpToolContext(Store, Credentials.Object, options ?? new(), Log)
             {
                 DirectEnvironmentResolver = (profile, url, _) =>
                 {
@@ -256,6 +378,8 @@ public sealed class McpEnvironmentSelectionTests
                     ObservedProfile = profile;
                     ObservedUrl = url;
                     DuringDirectResolution?.Invoke();
+                    if (DirectFailure is not null)
+                        return Task.FromResult(EnvironmentResolutionResult.Failed(DirectFailure, DirectFailureCode));
                     return Task.FromResult(EnvironmentResolutionResult.Succeeded(new ProfileEnvironment { Url = ReturnedUrl ?? url }, ResolutionMethod.DirectConnection));
                 },
                 EnvironmentDiscovery = (_, _) =>

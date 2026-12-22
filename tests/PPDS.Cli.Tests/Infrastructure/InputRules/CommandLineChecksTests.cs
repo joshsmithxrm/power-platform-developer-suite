@@ -301,7 +301,7 @@ public sealed class CommandLineChecksTests
 
     [Theory]
     [InlineData("query sql x --output-format JSON")]
-    [InlineData("metadata column create --solution s --entity account --name new_x --display-name X --type choice")]
+    [InlineData("metadata attribute create --solution s --entity account --name new_x --display-name X --type choice")]
     public void EnumMemberName_IsAcceptedInAnyCase(string line) => Assert.Null(Refuse(line.Split(' ')).Exit);
 
     [Fact]

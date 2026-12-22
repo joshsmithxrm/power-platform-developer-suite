@@ -8,6 +8,7 @@ using PPDS.Auth.Pooling;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Services;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.DependencyInjection;
@@ -33,7 +34,8 @@ public sealed partial class McpToolContext : IDisposable
     private AuthProfile? _lockedProfile;
     private string? _currentEnvironmentUrl;
     private EnvironmentInfo? _currentEnvironment;
-    private string? _startupError;
+    // Why the session has no profile: every tool that needs one reports it.
+    private (string Code, string Message)? _startupError;
     private bool _initialized;
     private readonly string _sessionId = Guid.NewGuid().ToString("N");
     // A protocol-test seam: production always creates the real provider from captured connection sources.
@@ -70,24 +72,29 @@ public sealed partial class McpToolContext : IDisposable
     /// <summary>
     /// Validates whether switching to the given environment URL is allowed.
     /// </summary>
-    /// <exception cref="InvalidOperationException">If the environment is not in the allowlist.</exception>
+    /// <exception cref="PpdsException">If the environment is not in the allowlist.</exception>
     public void ValidateEnvironmentSwitch(string environmentUrl)
     {
         if (!_sessionOptions.IsEnvironmentAllowed(environmentUrl))
         {
-            var msg = _sessionOptions.AllowedEnvironments.Count == 0
-                ? "Environment switching is disabled for this MCP session. The session is locked to the initial environment."
-                : $"Environment '{environmentUrl}' is not in the allowed list. Allowed: {string.Join(", ", _sessionOptions.AllowedEnvironments)}";
-            throw new InvalidOperationException(msg);
+            throw new PpdsException(ErrorCodes.Operation.NotSupported,
+                $"This session may not switch to '{environmentUrl}'; nothing was changed. {DescribeAllowedEnvironments()} " +
+                $"To allow it, the person who set up this server adds --allowed-env {environmentUrl} to its arguments and restarts it.");
         }
     }
+
+    /// <summary>Says which environments ppds_env_select accepts besides the one the session started with.</summary>
+    internal string DescribeAllowedEnvironments()
+        => _sessionOptions.AllowedEnvironments.Count == 0
+            ? "The server was started without --allowed-env, so the session stays on the environment it started with."
+            : $"It may switch to: {string.Join(", ", _sessionOptions.AllowedEnvironments)}. Give ppds_env_select the full URL.";
 
     /// <summary>
     /// Gets the active authentication profile.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The active profile.</returns>
-    /// <exception cref="InvalidOperationException">Thrown if no profile is active.</exception>
+    /// <exception cref="PpdsException">Thrown if the session started without a profile.</exception>
     public async Task<AuthProfile> GetActiveProfileAsync(CancellationToken cancellationToken = default)
     {
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
@@ -95,7 +102,7 @@ public sealed partial class McpToolContext : IDisposable
         try
         {
             if (_lockedProfile is null)
-                throw new InvalidOperationException(_startupError ?? "No active profile configured at session startup.");
+                throw NoProfile();
             return CaptureProfile();
         }
         finally { _lockGate.Release(); }
@@ -117,7 +124,7 @@ public sealed partial class McpToolContext : IDisposable
             {
                 // The profiles file cannot be read (#2001): the server still starts, and every tool reports this
                 // message (which names the file and says what to do), as for a missing profile.
-                _startupError = ex.Message;
+                FailStartup(ex.ErrorCode, ex.Message);
                 _initialized = true;
                 return;
             }
@@ -125,10 +132,12 @@ public sealed partial class McpToolContext : IDisposable
             var profile = _sessionOptions.Profile is not null
                 ? collection.GetByNameOrIndex(_sessionOptions.Profile)
                 : collection.ActiveProfile;
-            if (profile is null)
-                _startupError = _sessionOptions.Profile is not null
-                    ? $"Profile '{_sessionOptions.Profile}' given with --profile was not found at session startup. Run 'ppds auth list' to see profiles, then restart this MCP server with a listed name or index."
-                    : "No active profile configured at session startup. Run 'ppds auth create', then restart this MCP server.";
+            if (profile is null && _sessionOptions.Profile is not null)
+                FailStartup(ErrorCodes.Auth.ProfileNotFound,
+                    $"Profile '{_sessionOptions.Profile}' given with --profile was not found at session startup. Run 'ppds auth list' to see profiles, then restart this MCP server with a listed name or index.");
+            else if (profile is null)
+                FailStartup(ErrorCodes.Auth.NoActiveProfile,
+                    "No active profile configured at session startup. Run 'ppds auth create', then restart this MCP server.");
             else
             {
                 _lockedProfile = CloneProfile(profile);
@@ -144,6 +153,16 @@ public sealed partial class McpToolContext : IDisposable
         }
         finally { _lockGate.Release(); }
     }
+
+    // Logged once, at start-up: the person who set up the server sees it before any tool is called.
+    private void FailStartup(string code, string message)
+    {
+        _startupError = (code, message);
+        _loggerFactory.CreateLogger<McpToolContext>().LogError("{StartupError}", message);
+    }
+
+    private PpdsException NoProfile()
+        => new(_startupError!.Value.Code, _startupError.Value.Message);
 
     private static AuthProfile CloneProfile(AuthProfile profile)
         => JsonSerializer.Deserialize<AuthProfile>(JsonSerializer.Serialize(profile))!;
@@ -167,7 +186,7 @@ public sealed partial class McpToolContext : IDisposable
         await _lockGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_lockedProfile is null) throw new InvalidOperationException(_startupError);
+            if (_lockedProfile is null) throw NoProfile();
             if (!string.Equals(target, _currentEnvironmentUrl, StringComparison.Ordinal))
                 ValidateEnvironmentSwitch(target);
             _currentEnvironmentUrl = target;
@@ -184,9 +203,9 @@ public sealed partial class McpToolContext : IDisposable
         await _lockGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_lockedProfile is null) throw new InvalidOperationException(_startupError);
-            var url = _currentEnvironmentUrl ?? throw new InvalidOperationException(
-                "No environment selected at session startup. Select an allowed environment or restart with --environment.");
+            if (_lockedProfile is null) throw NoProfile();
+            var url = _currentEnvironmentUrl ?? throw new PpdsException(ErrorCodes.Connection.EnvironmentNotFound,
+                "No environment selected at session startup. Select an allowed environment with ppds_env_select, or restart this MCP server with --environment.");
             return (CaptureProfile(), url);
         }
         finally { _lockGate.Release(); }
@@ -204,7 +223,7 @@ public sealed partial class McpToolContext : IDisposable
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A service provider configured for the active profile's environment.</returns>
-    /// <exception cref="InvalidOperationException">
+    /// <exception cref="PpdsException">
     /// Thrown if no profile is active or no environment is selected.
     /// </exception>
     /// <remarks>

@@ -12,14 +12,23 @@ public sealed class ForceOptionTests
 {
     private static readonly RootCommand Root = Program.CreateRootCommand(includeInternal: true);
 
+    // The whole text, so that a description that promises more than this fails.
+    private static readonly string[] Descriptions =
+    [
+        "Skip confirmation prompt",
+        "Skip confirmation prompt (required for non-interactive execution)",
+        "Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs. " +
+            "Nothing is compared with an earlier --dry-run: for that, use --reviewed instead."
+    ];
+
     [Fact]
     public void Force_OnlySkipsTheConfirmation()
     {
         var found = Commands(Root)
             .SelectMany(command => command.Options.Where(option => option.Name == "--force").Select(option => (command, option))).ToList();
 
-        Assert.True(found.Count >= 15, $"only {found.Count} found");
-        var other = found.Where(f => f.option.Description?.StartsWith("Skip confirmation prompt", StringComparison.Ordinal) != true)
+        Assert.True(found.Count >= 13, $"only {found.Count} found");
+        var other = found.Where(f => !Descriptions.Contains(f.option.Description, StringComparer.Ordinal))
             .Select(f => $"{f.command.Name}: {f.option.Description}").ToList();
         Assert.True(other.Count == 0, "Give an option that does more than skip the confirmation its own name:\n" + string.Join('\n', other));
     }

@@ -292,11 +292,7 @@ public static class EntityCommand
     }
 
     // -------------------------------------------------------------------------
-    // Table authoring subcommands (ported from TableCommandGroup)
-    // CreateCreateCommand / CreateUpdateCommand / CreateDeleteCommand are public
-    // so the deprecated TableCommandGroup shim can call them.
-    // ExecuteCreateAsync / ExecuteUpdateAsync / ExecuteDeleteAsync are internal
-    // so the deprecated shim can delegate to them.
+    // Table authoring subcommands
     // -------------------------------------------------------------------------
 
     /// <summary>Creates the 'entity create' subcommand.</summary>

@@ -15,6 +15,10 @@ A command line that still has one of these is refused before it connects. The me
 | Command | Old | What to do |
 |---|---|---|
 | `ppds` | `interactive` | The terminal UI was removed, and `ppds` alone now prints the help. Use PPDS for VS Code, or `ppds query` in a terminal. |
+| `ppds` | `plugintraces` | Use `plugin-traces`, which works the same. |
+| `ppds` | `environmentvariables` | Use `environment-variables`, which works the same. |
+| `ppds` | `connectionreferences` | Use `connection-references`, which works the same. |
+| `ppds` | `importjobs` | Use `import-jobs`, which works the same. |
 | `ppds api request` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
 | `ppds custom-apis unregister` | `--force` | Use `--cascade` to delete its request parameters and response properties as well. `-f` is now short for `--output-format`. |
 | `ppds data-sources unregister` | `--force` | Use `--cascade` to delete its data providers as well. |
@@ -22,6 +26,10 @@ A command line that still has one of these is refused before it connects. The me
 | `ppds data load` | `--force` | Use `--skip-unmapped`, which works the same: columns that match no column of the table are left out. |
 | `ppds data update` | `--limit` | Use `--max-affected`, which works the same: if more records match, nothing is updated. |
 | `ppds forms` | `reorder-fields` | Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field. |
+| `ppds metadata` | `table` | Use `metadata entity`, which has the same subcommands and options. |
+| `ppds metadata` | `column` | Use `metadata attribute`, which has the same subcommands. In `metadata attribute create`, `--choice` names the global choice to use. |
+| `ppds metadata` | `choice` | Use `metadata optionset`, which has the same subcommands. In `metadata optionset update-option`, `--new-label` is the new label, and `--label` finds the option by its present label. |
+| `ppds metadata attribute create` | `--option-set-name` | Use `--choice`, which works the same. |
 | `ppds model-driven-app add-copilot` | `--force` | Use `--ignore-eligibility` to add the Copilot to an app that is reported as unsupported. |
 | `ppds model-driven-app add-copilot` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
 | `ppds model-driven-app add-table` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |

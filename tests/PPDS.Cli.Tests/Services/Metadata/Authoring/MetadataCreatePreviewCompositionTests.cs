@@ -121,7 +121,7 @@ public sealed class MetadataCreatePreviewCompositionTests(ITestOutputHelper outp
     private static List<string> Arguments(string route, string scenario)
     {
         var args = route == "global"
-            ? new List<string> { "choice", "create", "--name", "new_Choice", "--display-name", "Choice" }
+            ? new List<string> { "optionset", "create", "--name", "new_Choice", "--display-name", "Choice" }
             : new List<string> { "attribute", "create", "--entity", "new_table", "--name", "new_Choice", "--display-name", "Choice", "--type", route == "nonchoice" ? "String" : route == "choices" ? "Choices" : "Choice" };
         args.AddRange(["--solution", "SyntheticSolution", "--dry-run"]);
         if (route == "global-reference") args.AddRange(["--choice", "new_Existing"]);

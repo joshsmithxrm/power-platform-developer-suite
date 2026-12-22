@@ -140,7 +140,7 @@ public sealed class GlobalChoiceNameResolutionTests
     [Fact]
     public async Task ChoiceDelete_MissingName_IsReportedAsNotFound_WithoutListingOrDeleting()
     {
-        // #1759: the service delete (RPC metadata/deleteGlobalChoice) takes an exact name and never resolves case variants
+        // #1759: the service delete takes an exact name and never resolves case variants
         // (#1535), so "absent" means this exact name is absent. It reports not-found like the CLI, which previews first,
         // and still lists no catalog and sends no delete.
         using var f = new GlobalChoiceServerFake();

@@ -113,117 +113,6 @@ public partial class RpcMethodHandler
         }, cancellationToken);
     }
 
-    /// <summary>
-    /// Registers a new data provider with plugin operation bindings.
-    /// Maps to: ppds data-providers register --json
-    /// </summary>
-    [JsonRpcMethod("dataProviders/register")]
-    public async Task<DataProvidersRegisterResponse> DataProvidersRegisterAsync(
-        string name,
-        string dataSourceId,
-        string? retrievePlugin = null,
-        string? retrieveMultiplePlugin = null,
-        string? createPlugin = null,
-        string? updatePlugin = null,
-        string? deletePlugin = null,
-        string? environmentUrl = null,
-        string? profileName = null,
-        string? confirmEnvironment = null,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
-        var dataSourceGuid = ReadRecordId(dataSourceId, nameof(dataSourceId));
-
-        var retrieveGuid = ReadOptionalRecordId(retrievePlugin, "retrievePlugin");
-        var retrieveMultipleGuid = ReadOptionalRecordId(retrieveMultiplePlugin, "retrieveMultiplePlugin");
-        var createGuid = ReadOptionalRecordId(createPlugin, "createPlugin");
-        var updateGuid = ReadOptionalRecordId(updatePlugin, "updatePlugin");
-        var deleteGuid = ReadOptionalRecordId(deletePlugin, "deletePlugin");
-
-        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
-        {
-            var service = sp.GetRequiredService<IDataProviderService>();
-            var newId = await service.RegisterDataProviderAsync(
-                new DataProviderRegistration(
-                    name,
-                    dataSourceGuid,
-                    retrieveGuid,
-                    retrieveMultipleGuid,
-                    createGuid,
-                    updateGuid,
-                    deleteGuid),
-                ct);
-
-            return new DataProvidersRegisterResponse { Id = newId.ToString() };
-        }, cancellationToken);
-    }
-
-    /// <summary>
-    /// Updates plugin bindings on an existing data provider.
-    /// Maps to: ppds data-providers update --json
-    /// </summary>
-    [JsonRpcMethod("dataProviders/update")]
-    public async Task<DataProvidersUpdateResponse> DataProvidersUpdateAsync(
-        string id,
-        string? retrievePlugin = null,
-        string? retrieveMultiplePlugin = null,
-        string? createPlugin = null,
-        string? updatePlugin = null,
-        string? deletePlugin = null,
-        string? environmentUrl = null,
-        string? profileName = null,
-        string? confirmEnvironment = null,
-        CancellationToken cancellationToken = default)
-    {
-        var providerId = ReadRecordId(id, nameof(id));
-
-        var retrieveGuid = ReadOptionalRecordId(retrievePlugin, "retrievePlugin");
-        var retrieveMultipleGuid = ReadOptionalRecordId(retrieveMultiplePlugin, "retrieveMultiplePlugin");
-        var createGuid = ReadOptionalRecordId(createPlugin, "createPlugin");
-        var updateGuid = ReadOptionalRecordId(updatePlugin, "updatePlugin");
-        var deleteGuid = ReadOptionalRecordId(deletePlugin, "deletePlugin");
-
-        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
-        {
-            var service = sp.GetRequiredService<IDataProviderService>();
-            await service.UpdateDataProviderAsync(
-                providerId,
-                new DataProviderUpdateRequest(
-                    retrieveGuid,
-                    retrieveMultipleGuid,
-                    createGuid,
-                    updateGuid,
-                    deleteGuid),
-                ct);
-
-            return new DataProvidersUpdateResponse { Success = true };
-        }, cancellationToken);
-    }
-
-    /// <summary>
-    /// Unregisters a data provider.
-    /// Maps to: ppds data-providers unregister --json
-    /// </summary>
-    [JsonRpcMethod("dataProviders/unregister")]
-    public async Task<DataProvidersUnregisterResponse> DataProvidersUnregisterAsync(
-        string id,
-        string? environmentUrl = null,
-        string? profileName = null,
-        string? confirmEnvironment = null,
-        CancellationToken cancellationToken = default)
-    {
-        var providerId = ReadRecordId(id, nameof(id));
-
-        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
-        {
-            var service = sp.GetRequiredService<IDataProviderService>();
-            await service.UnregisterDataProviderAsync(providerId, ct);
-
-            return new DataProvidersUnregisterResponse { Success = true };
-        }, cancellationToken);
-    }
-
     private static DataProviderDto MapDataProviderToDto(DataProviderInfo p) =>
         new()
         {
@@ -290,72 +179,6 @@ public partial class RpcMethodHandler
         }, cancellationToken);
     }
 
-    /// <summary>
-    /// Registers a new data source entity.
-    /// Maps to: ppds data-sources register --json
-    /// </summary>
-    [JsonRpcMethod("dataSources/register")]
-    public async Task<DataSourcesRegisterResponse> DataSourcesRegisterAsync(
-        string name,
-        string? environmentUrl = null,
-        string? profileName = null,
-        string? confirmEnvironment = null,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
-
-        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
-        {
-            var service = sp.GetRequiredService<IDataProviderService>();
-            var newId = await service.RegisterDataSourceAsync(
-                new DataSourceRegistration(name),
-                ct);
-
-            return new DataSourcesRegisterResponse { Id = newId.ToString() };
-        }, cancellationToken);
-    }
-
-    /// <summary>
-    /// Rejects updates — entitydatasource has no mutable attributes.
-    /// The logical name is assigned at creation time and cannot be changed.
-    /// </summary>
-    [JsonRpcMethod("dataSources/update")]
-    public Task<DataSourcesUpdateResponse> DataSourcesUpdateAsync(
-        string id,
-        string? environmentUrl = null,
-        string? profileName = null,
-        CancellationToken cancellationToken = default)
-    {
-        throw new RpcException(
-            ErrorCodes.Validation.InvalidArguments,
-            "Data sources have no mutable attributes. To rename, unregister and re-register.");
-    }
-
-    /// <summary>
-    /// Unregisters a data source and cascade-deletes all child data providers.
-    /// Maps to: ppds data-sources unregister --json
-    /// </summary>
-    [JsonRpcMethod("dataSources/unregister")]
-    public async Task<DataSourcesUnregisterResponse> DataSourcesUnregisterAsync(
-        string id,
-        bool force = false,
-        string? environmentUrl = null,
-        string? profileName = null,
-        string? confirmEnvironment = null,
-        CancellationToken cancellationToken = default)
-    {
-        var sourceId = ReadRecordId(id, nameof(id));
-
-        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
-        {
-            var service = sp.GetRequiredService<IDataProviderService>();
-            await PassOnPpdsErrorsAsync(() => service.UnregisterDataSourceAsync(sourceId, force, ct));
-
-            return new DataSourcesUnregisterResponse { Success = true };
-        }, cancellationToken);
-    }
-
     private static DataSourceDto MapDataSourceToDto(DataSourceInfo s) =>
         new()
         {
@@ -414,24 +237,6 @@ public class DataProviderDto
     public bool IsManaged { get; set; }
 }
 
-public class DataProvidersRegisterResponse
-{
-    [JsonPropertyName("id")]
-    public string Id { get; set; } = "";
-}
-
-public class DataProvidersUpdateResponse
-{
-    [JsonPropertyName("success")]
-    public bool Success { get; set; }
-}
-
-public class DataProvidersUnregisterResponse
-{
-    [JsonPropertyName("success")]
-    public bool Success { get; set; }
-}
-
 // ── Data Sources DTOs ─────────────────────────────────────────────────────────
 
 public class DataSourcesListResponse
@@ -453,22 +258,4 @@ public class DataSourceDto
 
     [JsonPropertyName("name")]
     public string Name { get; set; } = "";
-}
-
-public class DataSourcesRegisterResponse
-{
-    [JsonPropertyName("id")]
-    public string Id { get; set; } = "";
-}
-
-public class DataSourcesUpdateResponse
-{
-    [JsonPropertyName("success")]
-    public bool Success { get; set; }
-}
-
-public class DataSourcesUnregisterResponse
-{
-    [JsonPropertyName("success")]
-    public bool Success { get; set; }
 }
