@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Linux, `NativeCredentialStore` finds, removes and clears a secret in the plain-text file also when it is opened without `allowCleartextFallback` (#2490). It looked only in libsecret. Storing a secret again without that option deletes the plain-text copy. The constructor no longer sets `GCM_CREDENTIAL_STORE` for the process.
 - `ProfileStore` refuses to change a profiles file that a newer PPDS version wrote, with `ProfilesFileException`. It can still read the file. Before, a save dropped every field this version does not know and marked the file as its own version.
 - **Breaking:** `ProfileCollection.GetByNameOrIndex("[2] name")` returns profile 2 only if it has that name. It ignored the name before (#2156).
 - `PowerPlatformTokenProvider` accepts managed identity, GitHub and Azure DevOps federation, and user name with password (#2363). It refused them, so SQL queries and API requests did not work with such profiles.

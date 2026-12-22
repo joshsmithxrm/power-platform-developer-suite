@@ -15,7 +15,8 @@ the same application share one secret, and renaming a profile does not lose it.
 
 **Plain text is only for Linux, and only on request.** Build servers often have no libsecret. The user
 must ask for the plain-text fallback when creating the profile. It is never chosen automatically
-because libsecret is missing.
+because libsecret is missing. Later commands don't ask again: they look in the plain-text file first and
+then in libsecret. A secret saved again without the option moves to libsecret.
 
 **The credential store code is a copy, on purpose.** `Internal/CredentialStore` holds a small part of
 Microsoft's git-credential-manager, under the MIT licence. The ready-made package around the same

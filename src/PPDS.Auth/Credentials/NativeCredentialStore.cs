@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using PPDS.Auth.Internal.CredentialStore;
+using PPDS.Auth.Internal.CredentialStore.Linux;
 
 namespace PPDS.Auth.Credentials;
 
@@ -18,7 +19,11 @@ namespace PPDS.Auth.Credentials;
 /// git-credential-manager (see <c>src/PPDS.Auth/Internal/CredentialStore/</c>):
 /// - Windows: Windows Credential Manager (DPAPI with CurrentUser scope)
 /// - macOS: Keychain Services
-/// - Linux: libsecret (GNOME Keyring/KWallet), with optional plaintext fallback for CI/CD
+/// - Linux: libsecret (GNOME Keyring/KWallet), or a plaintext file when the caller asks for it
+/// </para>
+/// <para>
+/// On Linux, the choice of the plaintext file is made once, when a secret is stored. Every store
+/// finds, removes and clears such a secret, whether or not it was opened with that choice (#2490).
 /// </para>
 /// <para>
 /// Credentials are stored as individual entries keyed by applicationId.
@@ -50,18 +55,18 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    private readonly ICredentialStore _store;
+    private readonly ICredentialStore _secureStore;
+    private readonly ICredentialStore? _plaintextStore; // Linux only
     private readonly bool _allowCleartextFallback;
 
     /// <summary>
     /// Creates a new native credential store using the default settings.
     /// </summary>
     /// <param name="allowCleartextFallback">
-    /// On Linux, <c>true</c> stores secrets in a plaintext file instead of libsecret. This flag
-    /// alone is enough: the constructor sets <c>GCM_CREDENTIAL_STORE=plaintext</c> for the
-    /// process itself. Plaintext is never chosen because libsecret is missing. Has no effect
-    /// on Windows or macOS, where secure storage is always available. This is intended for
-    /// CI/CD environments without a keyring.
+    /// On Linux, <c>true</c> stores new secrets in a plaintext file instead of libsecret. Plaintext
+    /// is never chosen because libsecret is missing. A secret that was stored this way is found
+    /// without the flag. Has no effect on Windows or macOS, where secure storage is always
+    /// available. This is intended for CI/CD environments without a keyring.
     /// </param>
     public NativeCredentialStore(bool allowCleartextFallback = false)
         : this(allowCleartextFallback, null)
@@ -69,45 +74,32 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
     }
 
     /// <summary>
-    /// Creates a new native credential store with an optional custom credential store.
+    /// Creates a new native credential store with optional custom backends.
     /// </summary>
     /// <param name="allowCleartextFallback">
-    /// On Linux, if true, uses plaintext file storage instead of libsecret.
+    /// On Linux, if true, stores new secrets in the plaintext file instead of libsecret.
     /// </param>
-    /// <param name="store">
-    /// Optional credential store for testing. If null, creates appropriate OS-native store.
+    /// <param name="secureStore">
+    /// Optional secure backend for testing. If null, creates the backends of this OS.
     /// </param>
-    internal NativeCredentialStore(bool allowCleartextFallback, ICredentialStore? store)
+    /// <param name="plaintextStore">
+    /// Optional plaintext backend for testing. Ignored when <paramref name="secureStore"/> is null.
+    /// </param>
+    internal NativeCredentialStore(
+        bool allowCleartextFallback, ICredentialStore? secureStore, ICredentialStore? plaintextStore = null)
     {
         _allowCleartextFallback = allowCleartextFallback;
 
-        if (store != null)
+        if (secureStore != null)
         {
-            _store = store;
+            _secureStore = secureStore;
+            _plaintextStore = plaintextStore;
         }
         else
         {
-            // Configure credential store backend based on platform
-            ConfigureCredentialStoreBackend(allowCleartextFallback);
-            _store = CredentialManager.Create(ServiceName, allowCleartextFallback);
+            _secureStore = CredentialManager.Create(ServiceName);
+            _plaintextStore = PlatformUtils.IsLinux() ? new PlaintextCredentialStore(ServiceName) : null;
         }
-    }
-
-    /// <summary>
-    /// Configures the vendored credential store backend (Linux plaintext fallback) via
-    /// environment variable. Name <c>GCM_CREDENTIAL_STORE</c> preserved for compatibility
-    /// with any ops runbook that already sets it.
-    /// </summary>
-    private static void ConfigureCredentialStoreBackend(bool allowCleartextFallback)
-    {
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && allowCleartextFallback)
-        {
-            // CI/CD mode: use plaintext store when libsecret unavailable
-            // This matches PAC CLI behavior for headless environments
-            Environment.SetEnvironmentVariable("GCM_CREDENTIAL_STORE", "plaintext");
-        }
-        // Windows and macOS use their native stores by default (DPAPI, Keychain)
-        // Linux without fallback uses libsecret by default
     }
 
     /// <inheritdoc />
@@ -125,8 +117,15 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
         var key = credential.ApplicationId.ToLowerInvariant();
         var json = SerializeCredential(credential);
 
-        WrapStoreCall(() => _store.AddOrUpdate(ServiceName, key, json), "store");
-        AddToManifest(key);
+        var target = _allowCleartextFallback && _plaintextStore != null ? _plaintextStore : _secureStore;
+        WrapStoreCall(() => target.AddOrUpdate(ServiceName, key, json), "store");
+        AddToManifest(target, key);
+
+        // The plaintext copy is read first, so an older one would hide the secret just stored.
+        if (_plaintextStore != null && target != _plaintextStore)
+        {
+            RemoveFrom(_plaintextStore, key);
+        }
 
         return Task.CompletedTask;
     }
@@ -138,7 +137,7 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
             return Task.FromResult<StoredCredential?>(null);
 
         var key = applicationId.ToLowerInvariant();
-        var cred = WrapStoreCall(() => _store.Get(ServiceName, key), "read");
+        var cred = Find(key);
 
         if (cred == null)
             return Task.FromResult<StoredCredential?>(null);
@@ -153,27 +152,38 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
             return Task.FromResult(false);
 
         var key = applicationId.ToLowerInvariant();
-        var removed = WrapStoreCall(() => _store.Remove(ServiceName, key), "remove");
+        var removedPlaintext = _plaintextStore != null && RemoveFrom(_plaintextStore, key);
 
-        if (removed)
+        // A store opened with the plaintext choice takes back only what it stored itself, such as after
+        // a failed sign-in. An earlier secret in the keyring stays.
+        if (removedPlaintext && _allowCleartextFallback)
+            return Task.FromResult(true);
+
+        var removedSecure = false;
+        try
         {
-            RemoveFromManifest(key);
+            removedSecure = RemoveFrom(_secureStore, key);
+        }
+        catch (Exception ex) when (removedPlaintext && IsStoreUnavailable(ex))
+        {
+            LogSkippedSecureStore(ex);
         }
 
-        return Task.FromResult(removed);
+        return Task.FromResult(removedPlaintext || removedSecure);
     }
 
     /// <inheritdoc />
     public Task ClearAsync(CancellationToken cancellationToken = default)
     {
-        var manifest = GetManifest();
-        foreach (var key in manifest)
+        var clearedPlaintext = _plaintextStore != null && Clear(_plaintextStore);
+        try
         {
-            WrapStoreCall(() => _store.Remove(ServiceName, key), "remove");
+            Clear(_secureStore);
         }
-
-        // Clear the manifest itself
-        WrapStoreCall(() => _store.Remove(ServiceName, ManifestKey), "remove");
+        catch (Exception ex) when (clearedPlaintext && IsStoreUnavailable(ex))
+        {
+            LogSkippedSecureStore(ex);
+        }
 
         return Task.CompletedTask;
     }
@@ -185,15 +195,61 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
             return Task.FromResult(false);
 
         var key = applicationId.ToLowerInvariant();
-        return Task.FromResult(WrapStoreCall(() => _store.Get(ServiceName, key), "read") != null);
+        return Task.FromResult(Find(key) != null);
     }
 
     /// <summary>
-    /// Gets the list of all stored applicationIds from the manifest.
+    /// Finds a stored entry. The plaintext store goes first: an entry is there only because the user
+    /// chose it, and then there is often no keyring to ask.
     /// </summary>
-    private List<string> GetManifest()
+    private ICredential? Find(string key)
+        => _plaintextStore?.Get(ServiceName, key) ?? WrapStoreCall(() => _secureStore.Get(ServiceName, key), "read");
+
+    /// <summary>
+    /// Removes an entry from one store and its manifest. Returns whether it was there.
+    /// </summary>
+    private static bool RemoveFrom(ICredentialStore store, string key)
     {
-        var cred = WrapStoreCall(() => _store.Get(ServiceName, ManifestKey), "read");
+        var removed = WrapStoreCall(() => store.Remove(ServiceName, key), "remove");
+        if (removed)
+        {
+            RemoveFromManifest(store, key);
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Removes every entry of one store, and its manifest. Returns whether there was any.
+    /// </summary>
+    private static bool Clear(ICredentialStore store)
+    {
+        var removedAny = false;
+        foreach (var key in GetManifest(store))
+        {
+            removedAny |= WrapStoreCall(() => store.Remove(ServiceName, key), "remove");
+        }
+
+        WrapStoreCall(() => store.Remove(ServiceName, ManifestKey), "remove");
+        return removedAny;
+    }
+
+    /// <summary>
+    /// Whether the secure store failed as a whole: it reported an error, or libsecret is not installed.
+    /// A user of the plaintext store has no keyring, so this must not undo a removal that worked.
+    /// </summary>
+    private static bool IsStoreUnavailable(Exception ex) => ex is AuthenticationException or DllNotFoundException;
+
+    private static void LogSkippedSecureStore(Exception ex)
+        => AuthDebugLog.WriteLine(
+            $"Removed the plaintext credentials. The keyring could not be checked for others: {SensitiveValueRedactor.Redact(ex.Message)}");
+
+    /// <summary>
+    /// Gets the list of all applicationIds in the manifest of one store.
+    /// </summary>
+    private static List<string> GetManifest(ICredentialStore store)
+    {
+        var cred = WrapStoreCall(() => store.Get(ServiceName, ManifestKey), "read");
         if (cred == null)
             return new List<string>();
 
@@ -209,37 +265,37 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
     }
 
     /// <summary>
-    /// Adds an applicationId to the manifest.
+    /// Adds an applicationId to the manifest of one store.
     /// </summary>
-    private void AddToManifest(string key)
+    private static void AddToManifest(ICredentialStore store, string key)
     {
-        var manifest = GetManifest();
+        var manifest = GetManifest(store);
         if (!manifest.Contains(key))
         {
             manifest.Add(key);
             WrapStoreCall(
-                () => _store.AddOrUpdate(ServiceName, ManifestKey, JsonSerializer.Serialize(manifest, JsonOptions)),
+                () => store.AddOrUpdate(ServiceName, ManifestKey, JsonSerializer.Serialize(manifest, JsonOptions)),
                 "store");
         }
     }
 
     /// <summary>
-    /// Removes an applicationId from the manifest.
+    /// Removes an applicationId from the manifest of one store.
     /// </summary>
-    private void RemoveFromManifest(string key)
+    private static void RemoveFromManifest(ICredentialStore store, string key)
     {
-        var manifest = GetManifest();
+        var manifest = GetManifest(store);
         if (manifest.Remove(key))
         {
             if (manifest.Count > 0)
             {
                 WrapStoreCall(
-                    () => _store.AddOrUpdate(ServiceName, ManifestKey, JsonSerializer.Serialize(manifest, JsonOptions)),
+                    () => store.AddOrUpdate(ServiceName, ManifestKey, JsonSerializer.Serialize(manifest, JsonOptions)),
                     "store");
             }
             else
             {
-                WrapStoreCall(() => _store.Remove(ServiceName, ManifestKey), "remove");
+                WrapStoreCall(() => store.Remove(ServiceName, ManifestKey), "remove");
             }
         }
     }

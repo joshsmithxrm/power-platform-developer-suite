@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Linux, a profile created with `auth create --accept-cleartext-caching` works in later commands, the daemon and the MCP server (#2490). They looked for its secret only in the keyring, so the profile could not be used on a machine without one. `auth delete` and `auth clear` failed there too and left the secret in the plain-text file; now they delete it.
 - After a conflict, `webresources push` gives advice that works (#2473). It said to pull into the same folder, but a pull keeps the files you edited, so the next push was refused again. Now it says to pull into a second folder, put your edits there and push that one. `webresources pull` names the files it skipped and why; it gave only their number.
 - `plugins deploy` says which plug-in type, step or image Dataverse refused, and why. It said only "Plugin deployment operation failed". The error code is then `External.DataverseRefused` or `External.MissingPrivilege`; the exit code is unchanged.
 - When Dataverse refuses a plug-in step, the secure configuration that PPDS had just created for it is deleted again. It stayed in the environment, where no step used it and nobody saw it. If it cannot be deleted, the JSON output of `plugins deploy` lists it.
