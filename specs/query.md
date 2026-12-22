@@ -69,7 +69,7 @@ Text that does not parse is refused with `Query.ParseError` and its position. Wh
 - `TOP`, or `OFFSET … FETCH` for a `UNION` or a `SELECT` in parentheses. Without an `ORDER BY`, a limited `UNION` is ordered by its first column;
 - a larger plain number in the statement's own `TOP` or `FETCH` is lowered. `PERCENT`, `WITH TIES`, a limit that is not a plain number, and a limit inside parentheses that are ordered outside are left alone, and the rows are read up to the limit.
 
-**No pages.** The endpoint has none. A result cut by the limit reports `moreRecords`; to read further, raise the limit or use `ORDER BY` with `OFFSET` and `FETCH`. The total count is given only when every row was read.
+**No pages.** The endpoint has none. A result cut by the limit reports `moreRecords`, and every text, CSV and export route says so in words; to read further, raise the limit or use `ORDER BY` with `OFFSET` and `FETCH`. The total count is given only when every row was read.
 
 **Stopping a query.** PPDS does not cancel a query to enforce a limit. After some queries were cancelled part-way, the endpoint refused or held the next connection for up to 29 seconds; after others it answered at once (#1799). When the user cancels, PPDS returns at once and asks the server to stop. Dataverse ends any query after five minutes.
 

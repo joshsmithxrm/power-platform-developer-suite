@@ -140,7 +140,7 @@ public static class SqlCommand
                     writer.WriteSuccess(queryResult.Result);
                     break;
                 case OutputFormat.Csv:
-                    QueryResultFormatter.WriteCsvOutput(queryResult.Result);
+                    QueryResultFormatter.WriteCsvOutput(queryResult.Result, RowLimitHint);
                     break;
                 default:
                     QueryResultFormatter.WriteTableOutput(
@@ -149,12 +149,6 @@ public static class SqlCommand
                         fetchXml: null,
                         pagingHint: RowLimitHint);
                     break;
-            }
-
-            // CSV holds only rows, so say on the error stream that more were left out.
-            if (globalOptions.OutputFormat == OutputFormat.Csv && queryResult.Result.MoreRecords)
-            {
-                Console.Error.WriteLine(RowLimitHint);
             }
 
             return ExitCodes.Success;

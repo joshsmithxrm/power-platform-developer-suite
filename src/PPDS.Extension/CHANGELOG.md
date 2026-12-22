@@ -39,8 +39,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Data Explorer: a `TOP` or `DISTINCT` you typed is no longer removed before the query is sent. It used to be dropped whenever Top N and DISTINCT were not switched on in the menu, so the query returned other rows than asked for. Top N now replaces only the number, and keeps a typed `DISTINCT` (#2301).
-- Exporting a query says when the 100,000-row limit left rows out.
+- Data Explorer: a `TOP` or `DISTINCT` you typed is no longer removed before the query is sent. It used to be dropped whenever Top N and DISTINCT were not switched on in the menu, so the query returned other rows than asked for. Top N now replaces only the number, and keeps a typed `DISTINCT`. Where Top N or DISTINCT would not cover the whole result, as in a `UNION`, the query is not sent and the panel says why (#2301).
+- Exporting a query says when the 100,000-row limit left rows out, and exporting a notebook cell says when the query has more rows than the cell returned.
 - **PPDS: Test Connection** uses a FetchXML query, so it also works where the SQL endpoint is switched off.
 - The Connection References and Environment Variables panels list what the chosen solution contains. Before, choosing a solution always gave an empty list, and Connection References opened empty. **Sync Deployment Settings** removed every entry from an existing file and reported success; it now keeps the values of everything still in the solution, including typed entries for secret variables, and refuses a file that has nothing in common with the solution instead of emptying it. If you synced a file from either panel, check it against source control. After an environment change, both panels offer that environment's solutions (#2295).
 - The Solutions panel loads again. The daemon refused every request it sent, with "Unable to find method 'solutions/list/4'" (#2284).

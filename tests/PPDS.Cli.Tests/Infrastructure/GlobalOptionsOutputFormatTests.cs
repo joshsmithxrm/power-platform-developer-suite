@@ -336,6 +336,47 @@ public class GlobalOptionsOutputFormatTests
         Assert.Equal("name,total", csv.TrimEnd('\r', '\n'));
     }
 
+    // ---- A cut result is never silent: CSV holds only rows, so stderr says so (#2301) ----
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WriteCsvOutput_SaysOnStderrThatRowsWereLeftOut(bool moreRecords)
+    {
+        var result = new QueryResult
+        {
+            EntityLogicalName = "account",
+            Columns = [new QueryColumn { LogicalName = "name" }],
+            Records = [new Dictionary<string, QueryValue> { ["name"] = QueryValue.Simple("Contoso") }],
+            Count = 1,
+            MoreRecords = moreRecords
+        };
+
+        foreach (var (write, hint) in new (Action, string)[]
+        {
+            (() => QueryResultFormatter.WriteCsvOutput(result), QueryResultFormatter.MoreRecordsHint),
+            (() => QueryResultFormatter.WriteCsvOutput(result, SqlCommand.RowLimitHint), SqlCommand.RowLimitHint),
+            (() => FetchCommand.WriteCsvOutput(result), QueryResultFormatter.MoreRecordsHint)
+        })
+        {
+            var original = Console.Error;
+            using var stderr = new StringWriter();
+            string csv;
+            Console.SetError(stderr);
+            try
+            {
+                csv = CaptureStdout(write);
+            }
+            finally
+            {
+                Console.SetError(original);
+            }
+
+            Assert.Equal(moreRecords ? hint : "", stderr.ToString().Trim());
+            Assert.Equal(["name", "Contoso"], csv.Split([(char)13, (char)10], StringSplitOptions.RemoveEmptyEntries));
+        }
+    }
+
     private static QueryResult EmptyResultWithColumns() => new()
     {
         EntityLogicalName = "account",

@@ -270,9 +270,16 @@ function updateSelectionVisuals(): void {
     updateCopyHint();
 }
 
-/** The editor text to run; Top N and DISTINCT apply to SQL only. */
-function textToRun(text: string): string {
-    return currentLanguage === 'xml' ? text : applyQueryModifiers(text, { topN, distinct: useDistinct });
+/** Runs the editor's text; Top N and DISTINCT apply to SQL only, and the reason shows when they cannot. */
+function runEditorText(): void {
+    const text = editor ? editor.getValue().trim() : '';
+    if (!text) return;
+    const query = currentLanguage === 'xml' ? { sql: text } : applyQueryModifiers(text, { topN, distinct: useDistinct });
+    if ('problem' in query) {
+        showError(query.problem);
+        return;
+    }
+    vscode.postMessage({ command: 'executeQuery', sql: query.sql, language: currentLanguage });
 }
 
 // ── Language auto-detection ──
@@ -401,10 +408,7 @@ if (editor) editor.addAction({
     id: 'ppds.executeQuery',
     label: 'Execute Query',
     keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
-    run: () => {
-        const sql = editor.getValue().trim();
-        if (sql) vscode.postMessage({ command: 'executeQuery', sql: textToRun(sql), language: currentLanguage });
-    },
+    run: runEditorText,
 });
 
 // ── Completion provider bridge ──
@@ -470,10 +474,7 @@ if (typeof monaco !== 'undefined') {
 }
 
 // ── Button handlers ──
-executeBtn.addEventListener('click', () => {
-    const sql = editor ? editor.getValue().trim() : '';
-    if (sql) vscode.postMessage({ command: 'executeQuery', sql: textToRun(sql), language: currentLanguage });
-});
+executeBtn.addEventListener('click', runEditorText);
 historyBtn.addEventListener('click', () => {
     vscode.postMessage({ command: 'showHistory' });
 });

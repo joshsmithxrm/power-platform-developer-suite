@@ -116,7 +116,7 @@ public static class ExecuteCommand
                     writer.WriteSuccess(queryResult.Result);
                     break;
                 case Commands.OutputFormat.Csv:
-                    QueryResultFormatter.WriteCsvOutput(queryResult.Result);
+                    QueryResultFormatter.WriteCsvOutput(queryResult.Result, SqlCommand.RowLimitHint);
                     break;
                 default:
                     QueryResultFormatter.WriteTableOutput(

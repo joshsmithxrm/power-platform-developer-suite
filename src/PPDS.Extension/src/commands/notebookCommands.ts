@@ -184,7 +184,7 @@ export async function exportCellResults(
 
     if (uri) {
         await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(content));
-        vscode.window.showInformationMessage(`Exported ${results.records.length} rows${executed ? ` from ${executed.context.environmentUrl}` : ''} to ${uri.fsPath}`);
+        vscode.window.showInformationMessage(`Exported ${results.records.length} rows${executed ? ` from ${executed.context.environmentUrl}` : ''} to ${uri.fsPath}${results.moreRecords ? '. The query has more rows than this cell returned.' : ''}`);
     }
 }
 

@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking: `query sql` returns at most 5,000 rows** unless you give `--top` or the statement has its own `TOP` or `FETCH` (#2301). A result that was cut says so, also with `-f csv`. A `--top` smaller than the statement's own limit now applies. SQL needs the Dataverse SQL (TDS) endpoint: when it is switched off for the environment, or your account lacks the privilege, the message says what to change. FetchXML queries need neither.
+- **Breaking: `query sql` returns at most 5,000 rows** unless you give `--top` or the statement has its own `TOP` or `FETCH` (#2301). A result that was cut says so, also with `-f csv`; `query fetch` and `query history execute` now do the same with `-f csv`. A `--top` smaller than the statement's own limit now applies. SQL needs the Dataverse SQL (TDS) endpoint: when it is switched off for the environment, or your account lacks the privilege, the message says what to change. FetchXML queries need neither.
 - SQL results keep both columns when two have the same name (the second becomes `name_2`), show decimals exactly, and wait up to five minutes (#1799). `OPENQUERY`, `OPENROWSET`, `OPENDATASOURCE` and `NEXT VALUE FOR` are refused, because they can do more than read. A statement Dataverse refuses is `Query.ExecutionFailed` with Dataverse's reason.
 - `query/export` stops SQL at 100,000 rows, as it does FetchXML, and says in `moreRecords` whether rows were left out.
 
