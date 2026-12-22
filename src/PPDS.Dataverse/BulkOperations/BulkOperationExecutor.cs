@@ -140,6 +140,7 @@ namespace PPDS.Dataverse.BulkOperations
             var stopwatch = Stopwatch.StartNew();
             var batches = Batch(entityList, GetEffectiveBatchSize(options)).ToList();
             var tracker = new ProgressTracker(entityList.Count);
+            var run = new BatchRun(options);
 
             // Determine parallelism: user override or pool's DOP-based recommendation
             var parallelism = options.MaxParallelBatches ?? _connectionPool.GetTotalRecommendedParallelism();
@@ -158,7 +159,8 @@ namespace PPDS.Dataverse.BulkOperations
                 // Sequential execution for single batch or when parallelism unavailable
                 result = await ExecuteBatchesSequentiallyAsync(
                     batches,
-                    (batch, ct) => ExecuteCreateMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, ct),
+                    (batch, ct) => ExecuteCreateMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, run, ct),
+                    run,
                     tracker,
                     progress,
                     cancellationToken);
@@ -168,7 +170,8 @@ namespace PPDS.Dataverse.BulkOperations
                 // Pool-managed parallel execution - pool semaphore limits concurrency
                 result = await ExecuteBatchesParallelAsync(
                     batches,
-                    (batch, ct) => ExecuteCreateMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, ct),
+                    (batch, ct) => ExecuteCreateMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, run, ct),
+                    run,
                     tracker,
                     progress,
                     cancellationToken);
@@ -206,6 +209,7 @@ namespace PPDS.Dataverse.BulkOperations
             var stopwatch = Stopwatch.StartNew();
             var batches = Batch(entityList, GetEffectiveBatchSize(options)).ToList();
             var tracker = new ProgressTracker(entityList.Count);
+            var run = new BatchRun(options);
 
             // Determine parallelism: user override or pool's DOP-based recommendation
             var parallelism = options.MaxParallelBatches ?? _connectionPool.GetTotalRecommendedParallelism();
@@ -224,7 +228,8 @@ namespace PPDS.Dataverse.BulkOperations
                 // Sequential execution for single batch or when parallelism unavailable
                 result = await ExecuteBatchesSequentiallyAsync(
                     batches,
-                    (batch, ct) => ExecuteUpdateMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, ct),
+                    (batch, ct) => ExecuteUpdateMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, run, ct),
+                    run,
                     tracker,
                     progress,
                     cancellationToken);
@@ -234,7 +239,8 @@ namespace PPDS.Dataverse.BulkOperations
                 // Pool-managed parallel execution - pool semaphore limits concurrency
                 result = await ExecuteBatchesParallelAsync(
                     batches,
-                    (batch, ct) => ExecuteUpdateMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, ct),
+                    (batch, ct) => ExecuteUpdateMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, run, ct),
+                    run,
                     tracker,
                     progress,
                     cancellationToken);
@@ -272,6 +278,7 @@ namespace PPDS.Dataverse.BulkOperations
             var stopwatch = Stopwatch.StartNew();
             var batches = Batch(entityList, GetEffectiveBatchSize(options)).ToList();
             var tracker = new ProgressTracker(entityList.Count);
+            var run = new BatchRun(options);
 
             // Determine parallelism: user override or pool's DOP-based recommendation
             var parallelism = options.MaxParallelBatches ?? _connectionPool.GetTotalRecommendedParallelism();
@@ -290,7 +297,8 @@ namespace PPDS.Dataverse.BulkOperations
                 // Sequential execution for single batch or when parallelism unavailable
                 result = await ExecuteBatchesSequentiallyAsync(
                     batches,
-                    (batch, ct) => ExecuteUpsertMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, ct),
+                    (batch, ct) => ExecuteUpsertMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, run, ct),
+                    run,
                     tracker,
                     progress,
                     cancellationToken);
@@ -300,7 +308,8 @@ namespace PPDS.Dataverse.BulkOperations
                 // Pool-managed parallel execution - pool semaphore limits concurrency
                 result = await ExecuteBatchesParallelAsync(
                     batches,
-                    (batch, ct) => ExecuteUpsertMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, ct),
+                    (batch, ct) => ExecuteUpsertMultipleBatchAsync(entityLogicalName, batch, options, clientOptions, progress, run, ct),
+                    run,
                     tracker,
                     progress,
                     cancellationToken);
@@ -338,11 +347,12 @@ namespace PPDS.Dataverse.BulkOperations
             var stopwatch = Stopwatch.StartNew();
             var batches = Batch(idList, GetEffectiveBatchSize(options)).ToList();
             var tracker = new ProgressTracker(idList.Count);
+            var run = new BatchRun(options);
 
             // Select the appropriate batch execution function based on table type
             Func<List<Guid>, CancellationToken, Task<BulkOperationResult>> executeBatch = options.ElasticTable
-                ? (batch, ct) => ExecuteElasticDeleteBatchAsync(entityLogicalName, batch, options, clientOptions, ct)
-                : (batch, ct) => ExecuteStandardDeleteBatchAsync(entityLogicalName, batch, options, clientOptions, ct);
+                ? (batch, ct) => ExecuteElasticDeleteBatchAsync(entityLogicalName, batch, options, clientOptions, run, ct)
+                : (batch, ct) => ExecuteStandardDeleteBatchAsync(entityLogicalName, batch, options, clientOptions, run, ct);
 
             // Determine parallelism: user override or pool's DOP-based recommendation
             var parallelism = options.MaxParallelBatches ?? _connectionPool.GetTotalRecommendedParallelism();
@@ -359,12 +369,12 @@ namespace PPDS.Dataverse.BulkOperations
             if (batches.Count <= 1 || parallelism <= 1)
             {
                 // Sequential execution for single batch or when parallelism unavailable
-                result = await ExecuteBatchesSequentiallyAsync(batches, executeBatch, tracker, progress, cancellationToken);
+                result = await ExecuteBatchesSequentiallyAsync(batches, executeBatch, run, tracker, progress, cancellationToken);
             }
             else
             {
                 // Pool-managed parallel execution - pool semaphore limits concurrency
-                result = await ExecuteBatchesParallelAsync(batches, executeBatch, tracker, progress, cancellationToken);
+                result = await ExecuteBatchesParallelAsync(batches, executeBatch, run, tracker, progress, cancellationToken);
             }
 
             stopwatch.Stop();
@@ -593,6 +603,7 @@ namespace PPDS.Dataverse.BulkOperations
             BulkOperationOptions options,
             DataverseClientOptions? clientOptions,
             IProgress<ProgressSnapshot>? progress,
+            BatchRun run,
             Func<IPooledClient, List<T>, CancellationToken, Task<BulkOperationResult>> executeBatch,
             CancellationToken cancellationToken,
             Action<FaultException<OrganizationServiceFault>>? refused = null)
@@ -610,6 +621,7 @@ namespace PPDS.Dataverse.BulkOperations
             var deadlockAttempts = 0;
             var poolExhaustionAttempts = 0;
             var maxRetries = _options.Pool.MaxConnectionRetries;
+            var mayHaveRun = false;
 
             // Loop indefinitely for service protection errors - only CancellationToken stops us.
             // Other transient errors (auth, connection, TVP, deadlock) have finite retry limits.
@@ -618,6 +630,8 @@ namespace PPDS.Dataverse.BulkOperations
                 IPooledClient? client = null;
                 string connectionName = "unknown";
                 var dispatched = false;
+
+                if (run.Stopped && !mayHaveRun) return NotSent();
 
                 try
                 {
@@ -655,6 +669,9 @@ namespace PPDS.Dataverse.BulkOperations
                         client = await GetClientWithRetryAsync(clientOptions, cancellationToken);
                         connectionName = client.ConnectionName;
                     }
+
+                    // Another batch can have failed while this one waited for its connection.
+                    if (run.Stopped && !mayHaveRun) return NotSent();
 
                     // Only this attempt can distinguish preflight from a dispatched write.
                     cancellationToken.ThrowIfCancellationRequested();
@@ -765,6 +782,7 @@ namespace PPDS.Dataverse.BulkOperations
                 catch (Exception ex) when (IsBulkInfrastructureRaceConditionError(ex))
                 {
                     infraRaceAttempts++;
+                    mayHaveRun |= dispatched;
 
                     // Exponential backoff: 500ms, 1s, 2s - against this category's own counter
                     var delay = TimeSpan.FromMilliseconds(500 * Math.Pow(2, infraRaceAttempts - 1));
@@ -790,6 +808,7 @@ namespace PPDS.Dataverse.BulkOperations
                 catch (Exception ex) when (IsDeadlockError(ex))
                 {
                     deadlockAttempts++;
+                    mayHaveRun |= dispatched;
 
                     // Exponential backoff: 500ms, 1s, 2s - against this category's own counter
                     var delay = TimeSpan.FromMilliseconds(500 * Math.Pow(2, deadlockAttempts - 1));
@@ -902,6 +921,25 @@ namespace PPDS.Dataverse.BulkOperations
 
             // Unreachable: loop only exits via return (success/failure result),
             // throw (non-retryable error), or cancellation (throws OperationCanceledException)
+
+            BulkOperationResult NotSent() => new() { NotAttemptedCount = batch.Count };
+        }
+
+        /// <summary>
+        /// What the batches of one call share: with <see cref="BulkOperationOptions.ContinueOnError"/> off, no batch is sent
+        /// after one has failed, was left unconfirmed or did not run to its end. Batches already sent finish (#2103).
+        /// </summary>
+        private sealed class BatchRun(BulkOperationOptions options)
+        {
+            private readonly bool _stopOnFailure = !options.ContinueOnError;
+            private volatile bool _stopped;
+
+            public bool Stopped => _stopped;
+
+            public void Record(BulkOperationResult result)
+            {
+                if (_stopOnFailure && !result.IsSuccess) _stopped = true;
+            }
         }
 
         /// <summary>
@@ -922,13 +960,14 @@ namespace PPDS.Dataverse.BulkOperations
             BulkOperationOptions options,
             DataverseClientOptions? clientOptions,
             IProgress<ProgressSnapshot>? progress,
+            BatchRun run,
             Func<IPooledClient, List<Entity>, CancellationToken, Task<BulkOperationResult>> executeBatch,
             Func<Entity, OrganizationRequest> singleWrite,
             CancellationToken cancellationToken)
         {
             FaultException<OrganizationServiceFault>? refusal = null;
             var result = await ExecuteBatchWithThrottleHandlingAsync(
-                operationName, entityLogicalName, batch, options, clientOptions, progress, executeBatch, cancellationToken,
+                operationName, entityLogicalName, batch, options, clientOptions, progress, run, executeBatch, cancellationToken,
                 fault => refusal = fault);
             if (refusal == null)
             {
@@ -943,7 +982,7 @@ namespace PPDS.Dataverse.BulkOperations
                     "{Operation} batch refused, nothing of it was written. Sending its records one at a time. Entity: {Entity}, BatchSize: {BatchSize}. {Error}",
                     operationName, entityLogicalName, batch.Count, FormatCleanFaultMessage(refusal));
                 return await ExecuteBatchWithThrottleHandlingAsync(
-                    operationName + " (single writes)", entityLogicalName, batch, options, clientOptions, progress,
+                    operationName + " (single writes)", entityLogicalName, batch, options, clientOptions, progress, run,
                     (client, records, ct) => ExecuteSingleWritesCoreAsync(client, records, options, singleWrite, ct),
                     cancellationToken);
             }
@@ -1005,24 +1044,9 @@ namespace PPDS.Dataverse.BulkOperations
                 request.Requests.Add(write);
             }
 
-            ExecuteMultipleResponse response;
-            try
-            {
-                response = (ExecuteMultipleResponse)await client.ExecuteAsync(request, cancellationToken);
-            }
-            catch (Exception ex) when (ServerAnswer(ex) is { } known && !TryGetThrottleInfo(known, out _, out _))
-            {
-                var answered = ServerAnswer(ex)!;
-                var answer = answered is FaultException<OrganizationServiceFault> fault ? FormatCleanFaultMessage(fault) : answered.Message;
-                _logger.LogError(
-                    "The single writes of a refused batch failed as a whole, so it is not known which were applied. BatchSize: {BatchSize}. {Error}",
-                    records.Count, answer);
-                return new BulkOperationResult
-                {
-                    FailureCount = records.Count,
-                    Errors = records.Select((record, index) => UnconfirmedWrite(index, record.Id, answer)).ToList()
-                };
-            }
+            var (response, unconfirmed) = await SendSeparateWritesAsync(
+                client, request, records.Select(record => record.Id).ToList(), cancellationToken);
+            if (response == null) return unconfirmed!;
 
             var answers = response.Responses.ToDictionary(answer => answer.RequestIndex);
 
@@ -1059,6 +1083,33 @@ namespace PPDS.Dataverse.BulkOperations
                 CreatedCount = created,
                 UpdatedCount = updated
             };
+        }
+
+        /// <summary>
+        /// Sends writes that Dataverse runs one by one, each in its own transaction. When the server fails the request as a
+        /// whole, some of them may have been applied: then there is no response, but a result with all of them as unconfirmed,
+        /// so that no caller retries them. Only a throttled request is left to the caller's retry.
+        /// </summary>
+        private async Task<(ExecuteMultipleResponse? Response, BulkOperationResult? Unconfirmed)> SendSeparateWritesAsync(
+            IPooledClient client, ExecuteMultipleRequest request, IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return ((ExecuteMultipleResponse)await client.ExecuteAsync(request, cancellationToken), null);
+            }
+            catch (Exception ex) when (ServerAnswer(ex) is { } known && !TryGetThrottleInfo(known, out _, out _))
+            {
+                var answered = ServerAnswer(ex)!;
+                var answer = answered is FaultException<OrganizationServiceFault> fault ? FormatCleanFaultMessage(fault) : answered.Message;
+                _logger.LogError(
+                    "A request with separate writes failed as a whole, so it is not known which were applied. BatchSize: {BatchSize}. {Error}",
+                    ids.Count, answer);
+                return (null, new BulkOperationResult
+                {
+                    FailureCount = ids.Count,
+                    Errors = ids.Select((id, index) => UnconfirmedWrite(index, id, answer)).ToList()
+                });
+            }
         }
 
         /// <summary>The server's fault, also when the pooled client handed it on as a sign-in failure; null for any other exception.</summary>
@@ -1110,6 +1161,7 @@ namespace PPDS.Dataverse.BulkOperations
             BulkOperationOptions options,
             DataverseClientOptions? clientOptions,
             IProgress<ProgressSnapshot>? progress,
+            BatchRun run,
             CancellationToken cancellationToken)
         {
             return ExecuteBatchOrItsRecordsAsync(
@@ -1119,6 +1171,7 @@ namespace PPDS.Dataverse.BulkOperations
                 options,
                 clientOptions,
                 progress,
+                run,
                 (client, b, ct) => ExecuteCreateMultipleCoreAsync(client, entityLogicalName, b, options, ct),
                 record => new CreateRequest { Target = record },
                 cancellationToken);
@@ -1175,6 +1228,7 @@ namespace PPDS.Dataverse.BulkOperations
             BulkOperationOptions options,
             DataverseClientOptions? clientOptions,
             IProgress<ProgressSnapshot>? progress,
+            BatchRun run,
             CancellationToken cancellationToken)
         {
             return ExecuteBatchOrItsRecordsAsync(
@@ -1184,6 +1238,7 @@ namespace PPDS.Dataverse.BulkOperations
                 options,
                 clientOptions,
                 progress,
+                run,
                 (client, b, ct) => ExecuteUpdateMultipleCoreAsync(client, entityLogicalName, b, options, ct),
                 record => new UpdateRequest { Target = record },
                 cancellationToken);
@@ -1239,6 +1294,7 @@ namespace PPDS.Dataverse.BulkOperations
             BulkOperationOptions options,
             DataverseClientOptions? clientOptions,
             IProgress<ProgressSnapshot>? progress,
+            BatchRun run,
             CancellationToken cancellationToken)
         {
             return ExecuteBatchOrItsRecordsAsync(
@@ -1248,6 +1304,7 @@ namespace PPDS.Dataverse.BulkOperations
                 options,
                 clientOptions,
                 progress,
+                run,
                 (client, b, ct) => ExecuteUpsertMultipleCoreAsync(client, entityLogicalName, b, options, ct),
                 record => new UpsertRequest { Target = record },
                 cancellationToken);
@@ -1324,6 +1381,7 @@ namespace PPDS.Dataverse.BulkOperations
             List<Guid> batch,
             BulkOperationOptions options,
             DataverseClientOptions? clientOptions,
+            BatchRun run,
             CancellationToken cancellationToken)
         {
             return ExecuteBatchWithThrottleHandlingAsync(
@@ -1333,6 +1391,7 @@ namespace PPDS.Dataverse.BulkOperations
                 options,
                 clientOptions,
                 progress: null,
+                run,
                 (client, b, ct) => ExecuteElasticDeleteCoreAsync(client, entityLogicalName, b, options, ct),
                 cancellationToken);
         }
@@ -1389,6 +1448,7 @@ namespace PPDS.Dataverse.BulkOperations
             List<Guid> batch,
             BulkOperationOptions options,
             DataverseClientOptions? clientOptions,
+            BatchRun run,
             CancellationToken cancellationToken)
         {
             return ExecuteBatchWithThrottleHandlingAsync(
@@ -1398,6 +1458,7 @@ namespace PPDS.Dataverse.BulkOperations
                 options,
                 clientOptions,
                 progress: null,
+                run,
                 (client, b, ct) => ExecuteStandardDeleteCoreAsync(client, entityLogicalName, b, options, ct),
                 cancellationToken);
         }
@@ -1433,9 +1494,8 @@ namespace PPDS.Dataverse.BulkOperations
                 executeMultiple.Requests.Add(deleteRequest);
             }
 
-            // Note: ExecuteMultiple can also throw service protection errors
-            // These will propagate to the wrapper for retry
-            var response = (ExecuteMultipleResponse)await client.ExecuteAsync(executeMultiple, cancellationToken);
+            var (response, unconfirmed) = await SendSeparateWritesAsync(client, executeMultiple, batch, cancellationToken);
+            if (response == null) return unconfirmed!;
 
             var errors = new List<BulkOperationError>();
             var successCount = 0;
@@ -1680,6 +1740,7 @@ namespace PPDS.Dataverse.BulkOperations
         private async Task<BulkOperationResult> ExecuteBatchesParallelAsync<T>(
             List<List<T>> batches,
             Func<List<T>, CancellationToken, Task<BulkOperationResult>> executeBatch,
+            BatchRun run,
             ProgressTracker tracker,
             IProgress<ProgressSnapshot>? progress,
             CancellationToken cancellationToken)
@@ -1724,6 +1785,7 @@ namespace PPDS.Dataverse.BulkOperations
                     await using var slot = await _connectionPool.BatchCoordinator.AcquireAsync(ct);
 
                     var batchResult = await executeBatch(batch, ct);
+                    run.Record(batchResult);
 
                     // Aggregate results (thread-safe)
                     Interlocked.Add(ref successCount, batchResult.SuccessCount);
@@ -1795,6 +1857,7 @@ namespace PPDS.Dataverse.BulkOperations
         private async Task<BulkOperationResult> ExecuteBatchesSequentiallyAsync<T>(
             IReadOnlyList<List<T>> batches,
             Func<List<T>, CancellationToken, Task<BulkOperationResult>> executeBatch,
+            BatchRun run,
             ProgressTracker tracker,
             IProgress<ProgressSnapshot>? progress,
             CancellationToken cancellationToken)
@@ -1815,6 +1878,7 @@ namespace PPDS.Dataverse.BulkOperations
                 try
                 {
                     batchResult = await executeBatch(batch, cancellationToken).ConfigureAwait(false);
+                    run.Record(batchResult);
                 }
                 catch
                 {

@@ -73,6 +73,9 @@ internal sealed class FakeBulkDataverse
     /// </summary>
     public Func<OrganizationRequest, int, Task>? BeforeAnswer { get; set; }
 
+    /// <summary>Runs after a request was applied and before its answer arrives; may throw, so that the answer is lost.</summary>
+    public Action<OrganizationRequest>? BeforeReply { get; set; }
+
     /// <summary>Simulates client release after its last request, including one that failed.</summary>
     public Func<OrganizationRequest?, ValueTask>? OnClientRelease { get; set; }
 
@@ -202,7 +205,9 @@ internal sealed class FakeBulkDataverse
     {
         try
         {
-            return await AnswerAsync(request);
+            var answer = await AnswerAsync(request);
+            BeforeReply?.Invoke(request);
+            return answer;
         }
         catch (Exception ex) when (AuthenticationErrorDetector.IsAuthenticationFailure(ex))
         {
