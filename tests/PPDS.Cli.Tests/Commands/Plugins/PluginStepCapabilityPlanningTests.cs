@@ -159,7 +159,7 @@ public sealed class PluginStepCapabilityPlanningTests
                         }
                     }
                     """, ReferencesSdk: true));
-            File.WriteAllBytes(Path.Combine(directory, "second.dll"), [0x4d, 0x5a]);
+            File.WriteAllBytes(Path.Combine(directory, "second.dll"), PluginPackageTestFixture.CreateAssembly("CapabilitySecond"));
             var configPath = Path.Combine(directory, "registrations.json");
             File.WriteAllText(configPath, """
                 {"version":"2.0","assemblies":[
