@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -284,7 +283,15 @@ namespace PPDS.Migration.Formats
                 return null;
             }
 
-            return int.TryParse(value, out var result) ? result : null;
+            // Read independently of the machine's culture (#1943); a value in another form is not used, as before.
+            try
+            {
+                return CmtValueFormat.ParseInt32(value!);
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
         }
 
         private static DateTime? ParseDateTime(string? value)
@@ -294,7 +301,16 @@ namespace PPDS.Migration.Formats
                 return null;
             }
 
-            return DateTime.TryParse(value, out var result) ? result : null;
+            // The archive's date and time format with its zone, independent of the machine's culture (#1943);
+            // a timestamp in another form is not used, as before.
+            try
+            {
+                return CmtValueFormat.ParseDateTime(value!);
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
         }
 
         // Settings whose misreading changes what is written (#2081). A value is read in any case with surrounding
@@ -357,12 +373,8 @@ namespace PPDS.Migration.Formats
                 return null;
             }
 
-            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code))
-            {
-                return code;
-            }
-
-            throw SchemaAttributeException.UnreadableValue(entityName, null, "etc", value!, ObjectTypeCodeValues);
+            return ParseInt(value!.Trim())
+                ?? throw SchemaAttributeException.UnreadableValue(entityName, null, "etc", value!, ObjectTypeCodeValues);
         }
 
         private static DateMode ParseDateMode(string? value, string entityName, string fieldName)
