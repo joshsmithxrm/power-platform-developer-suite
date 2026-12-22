@@ -28,6 +28,7 @@ public sealed class PluginAssemblyUpdateByIdTests
     private readonly List<Entity> _assemblies = [];
     private readonly List<QueryExpression> _queries = [];
     private readonly List<Entity> _updates = [];
+    private readonly List<Entity> _solutions = [];
     private Entity? _otherRecord;
     private readonly PluginRegistrationService _service;
 
@@ -41,6 +42,7 @@ public sealed class PluginAssemblyUpdateByIdTests
             {
                 var expression = (QueryExpression)query;
                 _queries.Add(expression);
+                if (expression.EntityName == Solution.EntityLogicalName) return new EntityCollection(_solutions);
                 Assert.Equal(PluginAssembly.EntityLogicalName, expression.EntityName);
                 var id = (Guid)expression.Criteria.Conditions
                     .Single(c => c.AttributeName == PluginAssembly.Fields.PluginAssemblyId).Values[0];
@@ -151,6 +153,23 @@ public sealed class PluginAssemblyUpdateByIdTests
             _service.UpdateAssemblyContentAsync(selected, [1, 2, 3]));
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        Assert.Empty(_updates);
+    }
+
+    // GH #2362: the content was replaced first, and only adding the assembly to the solution failed.
+    [Theory]
+    [InlineData(false, ErrorCodes.Solution.NotFound)]
+    [InlineData(true, ErrorCodes.Validation.InvalidValue)]
+    public async Task UpdateAssemblyContentAsync_MissingOrManagedSolution_IsRefusedAndWritesNothing(bool managed, string code)
+    {
+        var selected = AddAssembly(ThisAssemblyName);
+        if (managed) _solutions.Add(new Solution { Id = Guid.NewGuid(), [Solution.Fields.IsManaged] = true });
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() =>
+            _service.UpdateAssemblyContentAsync(selected, ThisAssemblyBytes, "contoso"));
+
+        Assert.Equal(code, error.ErrorCode);
+        Assert.Contains("'contoso'", error.UserMessage);
         Assert.Empty(_updates);
     }
 

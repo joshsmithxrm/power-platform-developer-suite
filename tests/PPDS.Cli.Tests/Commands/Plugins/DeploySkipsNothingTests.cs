@@ -129,14 +129,16 @@ public sealed class DeploySkipsNothingTests : IDisposable
 
     // GH #2362
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SolutionThatDoesNotExist_IsRefusedBeforeTheFirstWrite(bool dryRun)
+    [InlineData(false, "missing", null)]
+    [InlineData(true, "missing", null)]
+    [InlineData(false, "contoso", "missing")]
+    [InlineData(true, "contoso", "missing")]
+    public async Task SolutionThatDoesNotExist_IsRefusedBeforeTheFirstWrite(bool dryRun, string configured, string? solutionOverride)
     {
         _registration.Setup(s => s.RequireUnmanagedSolutionAsync("missing", It.IsAny<CancellationToken>()))
             .ThrowsAsync(new PpdsException(ErrorCodes.Solution.NotFound, "Solution 'missing' was not found."));
 
-        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [AssemblyWithApi("missing")] }, dryRun);
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [AssemblyWithApi(configured)] }, dryRun, solutionOverride);
 
         Assert.NotEqual(ExitCodes.Success, exit);
         Assert.Equal(ErrorCodes.Solution.NotFound, ErrorCode(output));
