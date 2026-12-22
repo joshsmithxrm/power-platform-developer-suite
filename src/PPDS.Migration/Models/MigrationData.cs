@@ -36,7 +36,8 @@ namespace PPDS.Migration.Models
             = new Dictionary<string, IReadOnlyList<FileColumnData>>();
 
         /// <summary>
-        /// Gets or sets the export timestamp.
+        /// Gets or sets the export timestamp in UTC, or <c>default</c> when it is not known. An import moves dates with a
+        /// relative <see cref="DateMode"/> by the time since then, and refuses to start when it needs it and has none.
         /// </summary>
         public DateTime ExportedAt { get; set; }
 
