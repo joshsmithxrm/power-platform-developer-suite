@@ -7,6 +7,7 @@ using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
+using PPDS.Cli.Services;
 using PPDS.Cli.Services.Plugins;
 
 namespace PPDS.Cli.Commands.Plugins;
@@ -65,22 +66,26 @@ public static class RegisterCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAssemblyAsync(
+    internal static async Task<int> ExecuteAssemblyAsync(
         FileInfo assemblyFile,
         string? profile,
         string? environment,
         string? solution,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
             var assemblyName = Path.GetFileNameWithoutExtension(assemblyFile.Name);
             var assemblyBytes = await File.ReadAllBytesAsync(assemblyFile.FullName, cancellationToken);
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -246,10 +251,10 @@ public static class RegisterCommand
 
     private static Command CreateTypeCommand()
     {
-        var assemblyArgument = new Argument<string>("assembly")
+        var assemblyArgument = RecordIdValues.IdOrName(new Argument<string>("assembly")
         {
-            Description = "Assembly name containing the plugin type"
-        };
+            Description = "Assembly name or GUID containing the plugin type"
+        });
 
         var typenameOption = new Option<string>("--typename")
         {
@@ -283,20 +288,24 @@ public static class RegisterCommand
         return command;
     }
 
-    private static async Task<int> ExecuteTypeAsync(
+    internal static async Task<int> ExecuteTypeAsync(
         string assemblyName,
         string typeName,
         string? profile,
         string? environment,
         string? solution,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -314,8 +323,10 @@ public static class RegisterCommand
                 Console.Error.WriteLine($"Registering type: {typeName}");
             }
 
-            // Find the assembly
-            var assembly = await registrationService.GetAssemblyByNameAsync(assemblyName, cancellationToken);
+            // Find the assembly by id, or by a name that matches exactly one assembly (GH #2018).
+            var assembly = RecordIdText.TryParse(assemblyName, out var assemblyId)
+                ? await registrationService.GetAssemblyByIdAsync(assemblyId, cancellationToken)
+                : await registrationService.GetAssemblyByNameAsync(assemblyName, cancellationToken);
             if (assembly == null)
             {
                 writer.WriteError(new StructuredError(
@@ -365,10 +376,10 @@ public static class RegisterCommand
 
     private static Command CreateStepCommand()
     {
-        var typeArgument = new Argument<string>("type")
+        var typeArgument = RecordIdValues.IdOrName(new Argument<string>("type")
         {
-            Description = "Plugin type name (fully qualified)"
-        };
+            Description = "Plugin type name (fully qualified) or GUID, or a service endpoint name or GUID for a serviceEndpoint handler"
+        });
 
         var messageOption = new Option<string>("--message")
         {
@@ -465,7 +476,7 @@ public static class RegisterCommand
         return command;
     }
 
-    private static async Task<int> ExecuteStepAsync(
+    internal static async Task<int> ExecuteStepAsync(
         string typeName,
         string message,
         string entity,
@@ -481,12 +492,24 @@ public static class RegisterCommand
         string? solution,
         GlobalOptionValues globalOptions,
         string[]? resetFields,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
+            var isEndpoint = string.Equals(eventHandlerType, "serviceEndpoint", StringComparison.OrdinalIgnoreCase);
+            if (!isEndpoint && !string.Equals(eventHandlerType, "pluginType", StringComparison.OrdinalIgnoreCase))
+            {
+                writer.WriteError(new StructuredError(
+                    ErrorCodes.Validation.InvalidValue,
+                    $"Unknown event handler type '{eventHandlerType}'. Use pluginType or serviceEndpoint.",
+                    Target: "--event-handler-type"));
+                return ExitCodes.InvalidArguments;
+            }
+
             // Normalize mode
             var normalizedMode = mode.ToLowerInvariant() switch
             {
@@ -498,7 +521,9 @@ public static class RegisterCommand
             // Auto-generate step name if not specified
             var stepName = name ?? $"{typeName}: {message} of {entity}";
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -516,16 +541,35 @@ public static class RegisterCommand
                 Console.Error.WriteLine($"Registering step: {stepName}");
             }
 
-            // Find the plugin type
-            var pluginType = await registrationService.GetPluginTypeByNameAsync(typeName, cancellationToken);
-            if (pluginType == null)
+            var isId = RecordIdText.TryParse(typeName, out var id);
+            Guid? handlerId;
+            string? handlerName;
+            if (isEndpoint)
+            {
+                var endpoints = serviceProvider.GetRequiredService<IServiceEndpointService>();
+                var endpoint = isId
+                    ? await endpoints.GetByIdAsync(id, cancellationToken)
+                    : await endpoints.GetByNameAsync(typeName, cancellationToken);
+                handlerId = endpoint?.Id;
+                handlerName = endpoint?.Name;
+            }
+            else
+            {
+                var pluginType = await registrationService.GetPluginTypeByNameOrIdAsync(typeName, cancellationToken);
+                handlerId = pluginType?.Id;
+                handlerName = pluginType?.TypeName;
+            }
+            if (handlerId is null)
             {
                 writer.WriteError(new StructuredError(
                     ErrorCodes.Operation.NotFound,
-                    $"Plugin type not found: {typeName}",
+                    $"{(isEndpoint ? "Service endpoint" : "Plugin type")} not found: {typeName}",
                     Target: typeName));
                 return ExitCodes.NotFoundError;
             }
+
+            if (name is null && isId)
+                stepName = $"{handlerName}: {message} of {entity}";
 
             // Get message ID
             var messageId = await registrationService.GetSdkMessageIdAsync(message, cancellationToken);
@@ -569,7 +613,7 @@ public static class RegisterCommand
             stepConfig.ExecutionOrder = rank;
             stepConfig.PreserveLegacyPlaceholders();
             stepConfig.ResetFields = resetFields?.ToList() ?? [];
-            var stepId = await registrationService.UpsertStepAsync(pluginType.Id, eventHandlerType, stepConfig, messageId.Value, filterId, solution, cancellationToken: cancellationToken);
+            var stepId = await registrationService.UpsertStepAsync(handlerId.Value, eventHandlerType, stepConfig, messageId.Value, filterId, solution, cancellationToken: cancellationToken);
 
             var result = new RegisterStepResult
             {

@@ -76,7 +76,7 @@ namespace PPDS.Migration.Progress
         /// <inheritdoc />
         public void Complete(MigrationResult result)
         {
-            var unconfirmed = result.Errors?.Count(error => error.IsUnconfirmed) ?? 0;
+            var unconfirmed = result.UnconfirmedCount;
             var output = new
             {
                 phase = "complete",
@@ -87,6 +87,10 @@ namespace PPDS.Migration.Progress
                 failureCount = result.FailureCount,
                 unconfirmedCount = unconfirmed > 0 ? (int?)unconfirmed : null,
                 guidance = unconfirmed > 0 ? "Verify unconfirmed writes in the target before retrying." : null,
+                recordsUnconfirmed = result.RecordsUnconfirmed,
+                deferredUpdatesUnconfirmed = result.DeferredUpdatesUnconfirmed,
+                notAttemptedCount = result.NotAttemptedCount,
+                deferredUpdatesNotAttempted = result.DeferredUpdatesNotAttempted,
                 unresolvedLookupFailures = result.UnresolvedLookupFailures,
                 unresolvedLookupsSkipped = result.UnresolvedLookupsSkipped,
                 rps = Math.Round(result.RecordsPerSecond, 1),

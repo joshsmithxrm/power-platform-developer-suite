@@ -158,6 +158,23 @@ public class BulkOperationExecutorErrorIndexTests
     }
 
     [Fact]
+    public async Task DeleteAcquisitionFailure_KeepsCompletedBatchesAndCountsUnsentRows()
+    {
+        var fake = new FakeBulkDataverse();
+        await FailSecondBatchAcquisition(fake);
+
+        var result = await fake.CreateExecutor().DeleteMultipleAsync(
+            Entity, Enumerable.Range(0, 6).Select(IdFor).ToList(), Options(parallel: false, elastic: false));
+
+        result.SuccessCount.Should().Be(4);
+        result.FailureCount.Should().Be(2);
+        result.NotAttemptedCount.Should().Be(0);
+        result.Errors.Select(error => error.Index).Should().Equal(2, 3);
+        result.Errors.Should().OnlyContain(error => !error.IsUnconfirmed);
+        fake.DeletedIds.Should().Equal(IdFor(0), IdFor(1), IdFor(4), IdFor(5));
+    }
+
+    [Fact]
     public async Task AcquisitionFailure_WithPartialResults_ReportsCompletedBatchAndRethrows()
     {
         var fake = new FakeBulkDataverse();

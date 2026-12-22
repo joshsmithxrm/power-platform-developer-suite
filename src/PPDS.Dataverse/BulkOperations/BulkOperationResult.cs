@@ -20,6 +20,19 @@ namespace PPDS.Dataverse.BulkOperations
         public int FailureCount { get; init; }
 
         /// <summary>
+        /// Gets the number of records known not to have run, including the tail of a standard
+        /// delete batch stopped at the first fault. Dispatched writes without confirmation
+        /// are included in <see cref="FailureCount"/> and marked <see cref="BulkOperationError.IsUnconfirmed"/>.
+        /// </summary>
+        public int NotAttemptedCount { get; init; }
+
+        /// <summary>
+        /// Gets whether caller cancellation interrupted a batch. An SDK timeout alone is not
+        /// caller cancellation. Completed results remain valid when cancellation arrives later.
+        /// </summary>
+        public bool WasCancelled { get; init; }
+
+        /// <summary>
         /// Gets the errors that occurred during the operation.
         /// </summary>
         public IReadOnlyList<BulkOperationError> Errors { get; init; } = Array.Empty<BulkOperationError>();
@@ -30,12 +43,13 @@ namespace PPDS.Dataverse.BulkOperations
         public TimeSpan Duration { get; init; }
 
         /// <summary>
-        /// Gets a value indicating whether all operations succeeded.
+        /// Gets a value indicating whether all operations succeeded: none failed and none were left unexecuted
+        /// (<see cref="NotAttemptedCount"/>).
         /// </summary>
-        public bool IsSuccess => FailureCount == 0;
+        public bool IsSuccess => FailureCount == 0 && NotAttemptedCount == 0;
 
         /// <summary>
-        /// Gets the total number of operations attempted, including unconfirmed entity writes.
+        /// Gets the total number of operations attempted, including unconfirmed writes.
         /// </summary>
         public int TotalCount => SuccessCount + FailureCount;
 

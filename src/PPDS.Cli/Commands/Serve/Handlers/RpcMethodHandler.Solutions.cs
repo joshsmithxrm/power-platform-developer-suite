@@ -64,6 +64,7 @@ public partial class RpcMethodHandler
     /// </summary>
     /// <param name="filter">Optional filter by solution unique name or friendly name.</param>
     /// <param name="includeManaged">Include managed solutions in the list (default: false).</param>
+    /// <param name="includeInternal">Include solutions that Dataverse marks as not visible (default: false).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>List of solutions matching the filter criteria.</returns>
     [JsonRpcMethod("solutions/list")]
@@ -72,12 +73,13 @@ public partial class RpcMethodHandler
         bool includeManaged = false,
         string? environmentUrl = null,
         string? profileName = null,
+        bool includeInternal = false,
         CancellationToken cancellationToken = default)
     {
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var solutionService = sp.GetRequiredService<ISolutionService>();
-            var result = await solutionService.ListAsync(filter, includeManaged, cancellationToken: ct);
+            var result = await solutionService.ListAsync(filter, includeManaged, includeInternal, ct);
 
             return new SolutionsListResponse
             {
