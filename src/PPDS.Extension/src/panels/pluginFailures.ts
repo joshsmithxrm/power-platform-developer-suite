@@ -5,7 +5,7 @@ const HAS_CHILDREN_CODES = new Set(['Plugin.HasChildren', 'ServiceEndpoint.HasDe
 
 /** The panel's wording for that refusal, by node type: the daemon's own message tells CLI users to use --force. */
 const HAS_CHILDREN_REASONS: Readonly<Record<string, string>> = {
-    package: 'it still contains plug-in assemblies, which the panel does not delete with it.',
+    package: 'steps are registered on its plug-in types. Unregister those steps first.',
     assembly: 'steps are registered on its plug-in types. Unregister those steps first.',
     type: 'steps are registered on it. Unregister those steps first.',
     step: 'it has images. Unregister those images first.',
@@ -21,9 +21,13 @@ const GUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 
 /** The daemon's structured code for a refusal, when it sent one. */
 function errorCode(error: unknown): string | undefined {
+    return errorDatum(error, 'code');
+}
+
+function errorDatum(error: unknown, key: 'code' | 'target'): string | undefined {
     const data: unknown = typeof error === 'object' && error !== null ? (error as { data?: unknown }).data : undefined;
-    const code = typeof data === 'object' && data !== null ? (data as { code?: unknown }).code : undefined;
-    return typeof code === 'string' ? code : undefined;
+    const value = typeof data === 'object' && data !== null ? (data as Record<string, unknown>)[key] : undefined;
+    return typeof value === 'string' ? value : undefined;
 }
 
 /**
@@ -48,6 +52,14 @@ export function unregisterFailure(nodeType: string, error: unknown, packageName:
     const code = errorCode(error);
     const hasChildren = HAS_CHILDREN_REASONS[nodeType];
     if (code !== undefined && hasChildren !== undefined && HAS_CHILDREN_CODES.has(code)) return hasChildren;
+    if (code === 'Plugin.HasHiddenSteps') {
+        return `a hidden step is in the way: ${errorDatum(error, 'target') ?? 'its name is not known'}. `
+            + 'Dataverse makes such a step for each custom API. Unregister that custom API first.';
+    }
+    if (code === 'Plugin.InUse') {
+        return `something else still uses it${nodeType === 'type' ? '' : ' or one of its plug-in types'}, for example a data provider. `
+            + 'Nothing was deleted. Remove or change that first.';
+    }
     if (code !== undefined && NOT_FOUND_CODES.has(code)) return 'it no longer exists in this environment. Refresh the tree.';
     if (code === 'Operation.NotSupported' && nodeType === 'assembly') {
         const pkg = packageName ? `plug-in package "${packageName}"` : 'a plug-in package';
