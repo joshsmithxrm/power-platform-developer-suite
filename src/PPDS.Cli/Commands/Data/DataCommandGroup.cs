@@ -9,6 +9,12 @@ namespace PPDS.Cli.Commands.Data;
 public static class DataCommandGroup
 {
     /// <summary>
+    /// Test seam for the typed confirmation of <c>data delete</c> and <c>data update</c>: whether stdin is redirected.
+    /// Production always uses <see cref="Console.IsInputRedirected"/>.
+    /// </summary>
+    internal static Func<bool> IsInputRedirected { get; set; } = () => Console.IsInputRedirected;
+
+    /// <summary>
     /// Profile option for specifying which authentication profile(s) to use.
     /// Supports comma-separated names for pooling: --profile app1,app2,app3
     /// </summary>
