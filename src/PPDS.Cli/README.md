@@ -338,7 +338,7 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures
+- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written
 - `--force` - Skip unmatched columns (when auto-mapping is incomplete)
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
@@ -415,7 +415,7 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures
+- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
