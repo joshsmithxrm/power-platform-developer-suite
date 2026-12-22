@@ -47,7 +47,7 @@ afterEach(() => {
 
 const WRITES = [
     'pluginsRegisterStep', 'pluginsUpdateStep', 'pluginsRegisterImage', 'pluginsUpdateImage', 'pluginsRegisterNewAssembly', 'pluginsRegisterAssembly',
-    'pluginsRegisterPackage', 'serviceEndpointsRegister', 'serviceEndpointsUpdate',
+    'pluginsRegisterNewPackage', 'pluginsRegisterPackage', 'serviceEndpointsRegister', 'serviceEndpointsUpdate',
 ] as const;
 
 function open(answer: 'confirm' | 'dismiss' = 'confirm') {
@@ -58,8 +58,10 @@ function open(answer: 'confirm' | 'dismiss' = 'confirm') {
         pluginsMessages: vi.fn().mockResolvedValue({ messages: ['Create', 'Update'] }),
         metadataEntities: vi.fn().mockResolvedValue({ entities: [{ logicalName: 'account', displayName: 'Account' }, { logicalName: 'new_x', displayName: '' }] }),
         pluginsEntityAttributes: vi.fn().mockResolvedValue({ attributes: [{ logicalName: 'name', displayName: 'Account Name' }, { logicalName: 'fax', displayName: 'fax' }] }),
+        pluginsResolveNewPackage: vi.fn().mockResolvedValue({ registeredName: 'dev_C' }),
+        solutionsList: vi.fn().mockResolvedValue({ solutions: [{ uniqueName: 'Core', friendlyName: 'Contoso Core' }] }),
         pluginsGet: vi.fn(async (type: string): Promise<object> => ({ [type]: { id: ID, name: `Contoso ${type}` } })),
-        ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID, unclassifiedTypeNames: [] })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
+        ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID, unclassifiedTypeNames: [], pluginTypeCount: 1 })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
     };
     const panel: any = PluginsPanel.show({} as vscode.Uri, daemon as unknown as DaemonClient, TARGET.environmentUrl, 'Dev');
     panel.profileName = TARGET.profileName;
@@ -99,6 +101,10 @@ const CASES: [string, PluginWrite, string, unknown[], string][] = [
     ['registers an assembly for the first time',
         { command: 'registerAssembly', fileName: 'C.dll', content: 'TVqQ' }, 'Register the assembly in "C.dll", with every plug-in class in it?',
         ['pluginsRegisterNewAssembly', 'TVqQ', ...TO], NEW_ID],
+    ['registers a package for the first time, under the name the question shows',
+        { command: 'registerPackage', fileName: 'C.nupkg', content: 'UEsD', solutionName: 'Core' },
+        'Register "C.nupkg" in solution "Core" under the permanent name "dev_C"?',
+        ['pluginsRegisterNewPackage', 'UEsD', 'Core', 'dev_C', ...TO], NEW_ID],
     ['uploads an assembly to the selected record',
         { command: 'updateAssemblyContent', id: ID, fileName: 'C.dll', content: 'TVqQ' }, 'Upload "C.dll" as the new content of assembly "Contoso assembly"?',
         ['pluginsRegisterAssembly', { id: ID }, 'TVqQ', undefined, ...TO], NEW_ID],
@@ -147,6 +153,7 @@ describe('the Plugins panel\'s writes', () => {
         expect(sent()).toEqual([]);
         expect(ask).not.toHaveBeenCalled();
         expect(daemon.pluginsGet).not.toHaveBeenCalled();
+        expect(daemon.pluginsResolveNewPackage).not.toHaveBeenCalled();
         expect(posted()).toEqual(Array(3).fill({
             command: 'formResult', requestId: 7, ok: false,
             message: 'The panel has moved to another environment or profile. Nothing was changed. Close this form and open it again.',
@@ -191,6 +198,31 @@ describe('the Plugins panel\'s writes', () => {
         daemon.pluginsRegisterNewAssembly.mockResolvedValue({ id: NEW_ID, unclassifiedTypeNames: ['C.One', 'C.Two'] });
         await save({ command: 'registerAssembly', fileName: 'C.dll', content: 'TVqQ' });
         expect(ask.mock.calls.at(-1)).toEqual([expect.stringContaining('registered without these classes: C.One, C.Two.')]);
+        expect(posted().at(-1)).toMatchObject({ command: 'treeLoaded', selectNodeId: NEW_ID });
+    });
+
+    const NEW_PACKAGE = { command: 'registerPackage', fileName: 'C.nupkg', content: 'UEsD', solutionName: 'Core' } as const;
+
+    it('asks nothing and sends nothing when the package is already registered', async () => {
+        const { save, sent, ask, daemon, posted } = open();
+        daemon.pluginsResolveNewPackage.mockRejectedValue(new Error('Package \'C\' is already registered as \'dev_C\'.'));
+        await save(NEW_PACKAGE);
+        expect(daemon.pluginsResolveNewPackage.mock.calls).toEqual([['UEsD', 'Core', ...TO]]);
+        expect(ask).not.toHaveBeenCalled();
+        expect(sent()).toEqual([]);
+        expect(posted()).toEqual([{ command: 'formResult', requestId: 7, ok: false, message: 'Package \'C\' is already registered as \'dev_C\'.' }]);
+    });
+
+    it.each([
+        ['has no plug-in types', { pluginTypeCount: 0 }, 'Package "dev_C" is registered, but it has no plug-in types'],
+        ['was created but not read back', { pluginTypeCount: null, readBackProblem: `Package ${ID} differs.` },
+            'Package "dev_C" was created, but it could not be checked afterwards: Package differs.'],
+    ])('says when a new package %s, and still shows it', async (_what, response, notice) => {
+        const { save, daemon, ask, posted } = open();
+        daemon.pluginsRegisterNewPackage.mockResolvedValue({ id: NEW_ID, ...response });
+        await save(NEW_PACKAGE);
+        expect(ask.mock.calls.at(-1)).toEqual([expect.stringContaining(notice)]);
+        expect(posted()[0]).toMatchObject({ command: 'formResult', ok: true });
         expect(posted().at(-1)).toMatchObject({ command: 'treeLoaded', selectNodeId: NEW_ID });
     });
 
@@ -254,6 +286,10 @@ describe('what the pickers offer', () => {
         const tables = await ask({ list: 'tables' });
         expect(tables.daemon.metadataEntities.mock.calls).toEqual([[TARGET.environmentUrl, false, TARGET.profileName]]);
         expect(tables.answers[0].choices).toEqual([{ value: 'account', label: 'Account' }, { value: 'new_x' }]);
+
+        const solutions = await ask({ list: 'solutions' });
+        expect(solutions.daemon.solutionsList.mock.calls).toEqual([[undefined, false, TARGET.environmentUrl, undefined, TARGET.profileName]]);
+        expect(solutions.answers[0].choices).toEqual([{ value: 'Core', label: 'Contoso Core' }]);
 
         const columns = await ask({ list: 'columns', table: 'account' });
         expect(columns.daemon.pluginsEntityAttributes.mock.calls).toEqual([['account', ...TO]]);

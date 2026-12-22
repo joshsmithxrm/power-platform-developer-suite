@@ -126,6 +126,10 @@ interface PluginsToggleStepResponse { id: string; enabled: boolean }
 interface PluginsRegisterResponse { id: string }
 /** `unclassifiedTypeNames`: classes left out because their base class is in an assembly that is not in the file. */
 interface PluginsRegisterNewAssemblyResponse extends PluginsRegisterResponse { unclassifiedTypeNames: string[] }
+/** The name a new package would get. It cannot be changed later. */
+interface PluginsResolveNewPackageResponse { registeredName: string }
+/** `readBackProblem`: why the package could not be read back, and so not counted. It was created all the same. */
+interface PluginsRegisterNewPackageResponse extends PluginsRegisterResponse { pluginTypeCount?: number | null; readBackProblem?: string | null }
 interface PluginsUpdateResponse { success: boolean }
 interface PluginsUnregisterResponse { entityName: string; entityType: string; totalDeleted: number }
 interface PluginsDownloadResponse { content: string; fileName: string }
@@ -1741,6 +1745,26 @@ export class DaemonClient implements vscode.Disposable {
         if (profileName !== undefined) params.profileName = profileName;
         this.log.info('Calling plugins/registerNewAssembly...');
         return await this.connection!.sendRequest<PluginsRegisterNewAssemblyResponse>('plugins/registerNewAssembly', params);
+    }
+
+    /** Works out the name a package would be registered with for the first time. Writes nothing; one that is registered is refused. */
+    async pluginsResolveNewPackage(content: string, solutionName: string, environmentUrl?: string, profileName?: string): Promise<PluginsResolveNewPackageResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = { content, solutionName };
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info('Calling plugins/resolveNewPackage...');
+        return await this.connection!.sendRequest<PluginsResolveNewPackageResponse>('plugins/resolveNewPackage', params);
+    }
+
+    /** Registers a package for the first time, under the name `pluginsResolveNewPackage` gave. One that is registered is refused. */
+    async pluginsRegisterNewPackage(content: string, solutionName: string, registeredName: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterNewPackageResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = { content, solutionName, registeredName };
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info('Calling plugins/registerNewPackage...');
+        return await this.connection!.sendRequest<PluginsRegisterNewPackageResponse>('plugins/registerNewPackage', params);
     }
 
     async pluginsRegisterPackage(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {

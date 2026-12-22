@@ -248,6 +248,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             case 'registerImage':
             case 'updateImage':
             case 'registerAssembly':
+            case 'registerPackage':
             case 'updateAssemblyContent':
             case 'updatePackageContent':
             case 'registerServiceEndpoint':
@@ -358,6 +359,9 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             case 'tables':
                 return (await this.daemon.metadataEntities(environmentUrl, false, profileName)).entities
                     .map(table => named(table.logicalName, table.displayName));
+            case 'solutions':
+                return (await this.daemon.solutionsList(undefined, false, environmentUrl, undefined, profileName)).solutions
+                    .map(solution => named(solution.uniqueName, solution.friendlyName));
             case 'columns':
                 return (await this.daemon.pluginsEntityAttributes(query.table, environmentUrl, profileName)).attributes
                     .map(column => named(column.logicalName, column.displayName));

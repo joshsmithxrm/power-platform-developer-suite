@@ -190,6 +190,76 @@ public sealed class PluginPackageIdentityTests
     }
 
     [Fact]
+    public async Task RegisterNew_CreatesThePackageInTheSolution_AndCountsItsTypes()
+    {
+        var bytes = Package();
+        Assert.Equal("ppds_Example.Plugin", (await _service.ResolveNewPackageAsync(bytes, "TestSolution")).RegisteredName);
+        Assert.Empty(_writes);
+
+        var registered = await _service.RegisterNewPackageAsync(bytes, "TestSolution", "ppds_Example.Plugin");
+
+        var write = Assert.IsType<CreateRequest>(Assert.Single(_writes));
+        Assert.Equal("ppds_Example.Plugin", write.Target.GetAttributeValue<string>("uniquename"));
+        Assert.Equal("TestSolution", write.Parameters["SolutionUniqueName"]);
+        Assert.Equal(new NewPackageRegistration(write.Target.Id, 0, null), registered);
+    }
+
+    // plugins/registerPackage would have replaced the content of each of these.
+    [Theory]
+    [InlineData("ppds_Example.Plugin", false)]
+    [InlineData("Example.Plugin", false)]
+    [InlineData("ppds_Example.Plugin", true)]
+    public async Task RegisterNew_NeverUpdatesAPackageThatIsRegistered(string uniqueName, bool managed)
+    {
+        AddPackage(uniqueName, uniqueName, Package(), managed);
+        var bytes = Package(version: "2.0.0");
+
+        foreach (var call in new Func<Task>[]
+            { () => _service.ResolveNewPackageAsync(bytes, "TestSolution"), () => _service.RegisterNewPackageAsync(bytes, "TestSolution", "ppds_Example.Plugin") })
+        {
+            var error = await Assert.ThrowsAsync<PpdsException>(call);
+            Assert.Equal(ErrorCodes.Operation.Duplicate, error.ErrorCode);
+            Assert.Contains($"already registered as '{uniqueName}'", error.UserMessage);
+        }
+        Assert.Empty(_writes);
+    }
+
+    [Fact]
+    public async Task RegisterNew_UploadsNothing_WhenTheNameIsNotTheConfirmedOne()
+    {
+        var bytes = Package();
+        var confirmed = (await _service.ResolveNewPackageAsync(bytes, "TestSolution")).RegisteredName;
+        _prefix = "other";
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _service.RegisterNewPackageAsync(bytes, "TestSolution", confirmed));
+
+        Assert.Equal(ErrorCodes.Plugin.PackageIdentityChanged, error.ErrorCode);
+        Assert.Contains("'other_Example.Plugin', not 'ppds_Example.Plugin'", error.UserMessage);
+        Assert.Empty(_writes);
+    }
+
+    [Fact]
+    public async Task RegisterNew_ReportsAPackageThatWasCreatedButNotReadBack()
+    {
+        _applyWrites = false; // Dataverse acknowledges the create, and the package is not there.
+
+        var registered = await _service.RegisterNewPackageAsync(Package(), "TestSolution", "ppds_Example.Plugin");
+
+        Assert.Single(_writes);
+        Assert.NotEqual(Guid.Empty, registered.Id);
+        Assert.Null(registered.PluginTypeCount);
+        Assert.False(string.IsNullOrWhiteSpace(registered.ReadBackProblem));
+    }
+
+    [Fact]
+    public async Task RegisterNew_NeedsASolution()
+    {
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _service.ResolveNewPackageAsync(Package(), " "));
+        Assert.Equal(ErrorCodes.Validation.RequiredField, error.ErrorCode);
+        Assert.Empty(_queries);
+    }
+
+    [Fact]
     public async Task CanonicalAndLegacyMatches_RefuseCompetingIdsBeforeDownload()
     {
         var bytes = Package();

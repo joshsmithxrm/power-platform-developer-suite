@@ -6,6 +6,7 @@
 import type { DaemonClient } from '../daemonClient.js';
 import type { PluginsRegisterImageParams, PluginsRegisterStepParams, PluginsUpdateImageParams, PluginsUpdateStepParams } from '../types.js';
 
+import { writeFailure } from './pluginFailures.js';
 import { assertNever } from './webview/shared/assert-never.js';
 import type {
     EndpointChanges, EndpointRegistration, ImageChanges, ImageRegistration, PluginDetailTarget, PluginWrite,
@@ -121,6 +122,28 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 send: async ({ environmentUrl, profileName }): Promise<string | { nodeId: string; notice: string }> => {
                     const { id, unclassifiedTypeNames } = await daemon.pluginsRegisterNewAssembly(content, environmentUrl, profileName);
                     return unclassifiedTypeNames.length === 0 ? id : { nodeId: id, notice: leftOut(fileName, unclassifiedTypeNames) };
+                },
+            };
+        }
+        case 'registerPackage': {
+            const { fileName, content, solutionName } = write;
+            // Asked for first, because the person has to see the name before they confirm it.
+            const { registeredName } = await daemon.pluginsResolveNewPackage(content, solutionName, target.environmentUrl, target.profileName);
+            return {
+                question: `Register "${fileName}" in solution "${solutionName}" under the permanent name "${registeredName}"?`,
+                confirmLabel: 'Register',
+                progress: `Registering package ${registeredName}...`,
+                send: async ({ environmentUrl, profileName }): Promise<string | { nodeId: string; notice: string }> => {
+                    const { id, pluginTypeCount, readBackProblem } =
+                        await daemon.pluginsRegisterNewPackage(content, solutionName, registeredName, environmentUrl, profileName);
+                    if (readBackProblem) {
+                        return { nodeId: id, notice: `Package "${registeredName}" was created, but it could not be checked afterwards: ${writeFailure(readBackProblem)}` };
+                    }
+                    return pluginTypeCount !== 0 ? id : {
+                        nodeId: id,
+                        notice: `Package "${registeredName}" is registered, but it has no plug-in types, so no step can be registered on it. `
+                            + 'Check that the .nupkg file contains the plug-in assembly.',
+                    };
                 },
             };
         }

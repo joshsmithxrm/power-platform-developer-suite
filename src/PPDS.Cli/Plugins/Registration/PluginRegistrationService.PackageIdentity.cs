@@ -170,7 +170,7 @@ public sealed partial class PluginRegistrationService
 
     private async Task<PluginPackageResolution> ResolvePackageIdentityAsync(string artifactId, string artifactVersion,
         string artifactHash, string? solutionName, string? existingSelector, CancellationToken cancellationToken,
-        IProgressReporter? progress, bool isCleanupLookup = false)
+        IProgressReporter? progress, bool isCleanupLookup = false, bool createOnly = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         progress?.ReportPhase("Resolving plugin package identity", artifactId);
@@ -238,6 +238,9 @@ public sealed partial class PluginRegistrationService
             return NewResolution(canonical, canonical, null, null);
         }
 
+        if (createOnly)
+            throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                $"Package '{artifactId}' is already registered as '{selected.UniqueName ?? selected.Name}'. Nothing was uploaded. To replace its content, update that package.");
         if (selected.Id == Guid.Empty)
             throw new PpdsException(ErrorCodes.Plugin.PackageIdentityMismatch, "The selected package has no valid record identity.");
         var current = await GetPackageByIdAsync(selected.Id, cancellationToken)
