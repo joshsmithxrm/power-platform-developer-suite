@@ -190,6 +190,13 @@ public sealed class CertificateFileCredentialProvider : ICredentialProvider
         return Task.FromResult(client);
     }
 
+    /// <summary>Returns the certificate from the file. This provider disposes it.</summary>
+    internal X509Certificate2 GetCertificate()
+    {
+        LoadCertificate();
+        return _certificate!;
+    }
+
     /// <summary>
     /// Loads the certificate from the file.
     /// </summary>

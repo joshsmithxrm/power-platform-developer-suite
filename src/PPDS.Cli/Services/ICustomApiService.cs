@@ -94,6 +94,15 @@ public interface ICustomApiService
         string? pluginTypeName,
         string? assemblyName,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Adds a Custom API, its request parameters and its response properties to an unmanaged solution. What is
+    /// already in the solution stays there.
+    /// </summary>
+    /// <param name="id">The Custom API ID.</param>
+    /// <param name="solutionName">The solution unique name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task AddToSolutionAsync(Guid id, string solutionName, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -239,7 +248,7 @@ public record CustomApiUpdateRequest(
 /// Parameters for registering a request parameter or response property.
 /// </summary>
 /// <param name="UniqueName">Unique parameter name.</param>
-/// <param name="DisplayName">Display name.</param>
+/// <param name="DisplayName">Optional display name; the name when it is omitted, and the unique name when that is omitted too.</param>
 /// <param name="Name">Optional locale-independent name.</param>
 /// <param name="Description">Optional description.</param>
 /// <param name="Type">
@@ -251,7 +260,7 @@ public record CustomApiUpdateRequest(
 /// <param name="Direction">Direction: "Request" or "Response".</param>
 public record CustomApiParameterRegistration(
     string UniqueName,
-    string DisplayName,
+    string? DisplayName,
     string? Name,
     string? Description,
     string Type,

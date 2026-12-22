@@ -56,11 +56,9 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
         envDisplayName?: string,
         fsp?: WebResourceFileSystemProvider,
         profileName?: string,
-    ): WebResourcesPanel {
+    ): WebResourcesPanel | undefined {
         if (WebResourcesPanel.instances.length >= WebResourcesPanel.MAX_PANELS) {
-            const oldest = WebResourcesPanel.instances[0];
-            oldest.panel?.reveal();
-            return oldest;
+            return WebResourcesPanel.showOpenPanel(WebResourcesPanel.instances, envUrl, envDisplayName, profileName);
         }
         const panel = new WebResourcesPanel(extensionUri, daemon, context, envUrl, envDisplayName, fsp, profileName);
         return panel;

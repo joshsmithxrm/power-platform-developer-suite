@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Xrm.Sdk;
 
 namespace PPDS.Cli.Services.Data;
 
@@ -76,6 +77,22 @@ public interface IDataQueryService
         string whereFilter,
         int? limit,
         IReadOnlyCollection<Guid> confirmed,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads the current values that <paramref name="updates"/> would replace, so that a person can judge the update before
+    /// it is written. One record is read at a time: pass a small sample.
+    /// </summary>
+    /// <param name="entity">Logical name of the entity.</param>
+    /// <param name="updates">The records to preview, each with the values to write.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>One preview for each record, in the same order.</returns>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// Thrown with <c>Query.ExecutionFailed</c> when the current values cannot be read.
+    /// </exception>
+    Task<IReadOnlyList<UpdatePreviewRecord>> PreviewUpdateAsync(
+        string entity,
+        IReadOnlyList<Entity> updates,
         CancellationToken cancellationToken = default);
 
     /// <summary>

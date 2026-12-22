@@ -8,24 +8,14 @@ Build and Test use read-only checkout credentials. Path filters also read pull r
 Both status jobs have empty permissions. Full verification grants read access per job.
 Its callers delegate the scopes listed below. No job in these workflows persists checkout credentials.
 
-The reusable docs-smoke caller must grant `contents: read`; a called workflow
-cannot elevate its caller's permissions.
+No workflow runs live integration tests or holds Dataverse credentials.
 
-Integration is held: its only trigger is input-free manual dispatch, and its
-single refusal job has `permissions: {}`. It checks out nothing, declares no
-environment or credentials, and exits unsuccessfully with no live tests run.
-There is no Integration OIDC exception or skipped-as-passed aggregate. This
-workflow hold does not revoke credentials, historical runs or other refs, and
-does not change Build/Test protection or certify live acceptance.
-
-## Adopting the Integration hold
+## Retargeting a pull request
 
 A PR base change is the `edited` activity. Build/Test use the default
 `pull_request` activities, so retargeting alone may not create their checks.
 Inspect the actual merge source and required checks after targeting main; use a
-separately reviewed safe synchronization when needed. Never substitute a
-historical Integration rerun or an absent/skipped Integration check for live
-acceptance.
+separately reviewed safe synchronization when needed.
 
 ## Intentional elevated scopes
 

@@ -63,7 +63,7 @@ jobs:
         with:
           dotnet-version: |
             8.0.428
-            10.0.115
+            10.0.116
 
       - name: Publish self-contained binary
         run: |

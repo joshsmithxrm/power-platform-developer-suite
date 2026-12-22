@@ -43,10 +43,10 @@ public sealed class DeploySkipsNothingTests : IDisposable
         _registration.Setup(s => s.GetAssemblyByNameAsync(Name, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PluginAssemblyInfo { Id = AssemblyId, Name = Name });
         _registration.Setup(s => s.ListTypesForAssemblyAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        _registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyId, Handler, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(HandlerId);
-        _registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyId, ApiHandler, It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(ApiHandlerId);
+        _registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyId, Handler, It.IsAny<CancellationToken>())).ReturnsAsync(HandlerId);
+        _registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyId, ApiHandler, It.IsAny<CancellationToken>())).ReturnsAsync(ApiHandlerId);
         _customApis.Setup(s => s.RegisterAsync(It.IsAny<CustomApiRegistration>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Guid.NewGuid());
+            .ReturnsAsync(ApiId);
     }
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
@@ -86,7 +86,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
 
     // A type that only handles a Custom API has no step, so it is not among the file's types.
     [Fact]
-    public async Task NestedApi_RegistersItsTypeInTheSameSolution()
+    public async Task NestedApi_RegistersItsType()
     {
         var assembly = Assembly();
         assembly.Solution = "contoso";
@@ -95,8 +95,53 @@ public sealed class DeploySkipsNothingTests : IDisposable
         var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [assembly] }, dryRun: false);
 
         Assert.True(exit == ExitCodes.Success, output);
-        _registration.Verify(s => s.UpsertPluginTypeAsync(AssemblyId, ApiHandler, "contoso", It.IsAny<CancellationToken>()), Times.Once);
+        _registration.Verify(s => s.UpsertPluginTypeAsync(AssemblyId, ApiHandler, It.IsAny<CancellationToken>()), Times.Once);
         VerifyRegistered(ApiHandlerId, Times.Once());
+    }
+
+    // GH #2361: also when the Custom API is unchanged, because an earlier deployment may have left it out.
+    [Theory]
+    [InlineData(false, null, "contoso")]
+    [InlineData(true, null, "contoso")]
+    [InlineData(false, "override", "override")]
+    public async Task NestedApi_IsAddedToTheSolution(bool exists, string? solutionOverride, string expected)
+    {
+        var (exit, output) = exists
+            ? await DeployExistingAsync(ApiWithParameters(), dryRun: false, solution: "contoso")
+            : await DeployAsync(new PluginRegistrationConfig { Assemblies = [AssemblyWithApi("contoso")] }, dryRun: false, solutionOverride);
+
+        Assert.True(exit == ExitCodes.Success, output);
+        _customApis.Verify(s => s.AddToSolutionAsync(ApiId, expected, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(exists ? ["AddToSolutionAsync"] : ["RegisterAsync", "AddToSolutionAsync"], CustomApiWrites());
+    }
+
+    [Fact]
+    public async Task RootApi_IsAddedToTheSolutionOfTheCommand()
+    {
+        _registration.Setup(s => s.GetPluginTypeByNameAsync(ApiHandler, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginTypeInfo { Id = ApiHandlerId, TypeName = ApiHandler });
+
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { CustomApis = [Api(ApiHandler)] }, dryRun: false, "override");
+
+        Assert.True(exit == ExitCodes.Success, output);
+        _customApis.Verify(s => s.AddToSolutionAsync(ApiId, "override", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // GH #2362
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SolutionThatDoesNotExist_IsRefusedBeforeTheFirstWrite(bool dryRun)
+    {
+        _registration.Setup(s => s.RequireUnmanagedSolutionAsync("missing", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PpdsException(ErrorCodes.Solution.NotFound, "Solution 'missing' was not found."));
+
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [AssemblyWithApi("missing")] }, dryRun);
+
+        Assert.NotEqual(ExitCodes.Success, exit);
+        Assert.Equal(ErrorCodes.Solution.NotFound, ErrorCode(output));
+        Assert.Contains("'missing'", output.Replace("\\u0027", "'"));
+        VerifyNoWrites();
     }
 
     [Fact]
@@ -275,6 +320,19 @@ public sealed class DeploySkipsNothingTests : IDisposable
         Assert.Contains("remove-parameter contoso_Api Value --direction output", output);
     }
 
+    // The file does not give a display name, so one that was changed in Dataverse stays.
+    [Fact]
+    public async Task OmittedParameterDisplayName_IsNotOverwritten()
+    {
+        var (exit, output) = await DeployExistingAsync(ApiWithParameters(), dryRun: false, stored => stored with
+        {
+            RequestParameters = [stored.RequestParameters[0] with { DisplayName = "Changed in Dataverse" }]
+        });
+
+        Assert.True(exit == ExitCodes.Success, output);
+        Assert.Empty(CustomApiWrites());
+    }
+
     // The service reads a type back as its name, so a number in the file must not look like a change.
     [Fact]
     public async Task TypeGivenAsItsNumber_IsUnchanged()
@@ -334,7 +392,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
         VerifyNoWrites();
     }
 
-    private Task<(int Exit, string Output)> DeployExistingAsync(CustomApiConfig api, bool dryRun, Func<CustomApiInfo, CustomApiInfo>? change = null)
+    private Task<(int Exit, string Output)> DeployExistingAsync(CustomApiConfig api, bool dryRun, Func<CustomApiInfo, CustomApiInfo>? change = null, string? solution = null)
     {
         var stored = new CustomApiInfo
         {
@@ -346,6 +404,7 @@ public sealed class DeploySkipsNothingTests : IDisposable
         _registration.Setup(s => s.GetPluginTypeByNameAsync(ApiHandler, AssemblyId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PluginTypeInfo { Id = ApiHandlerId, TypeName = ApiHandler });
         var assembly = Assembly();
+        assembly.Solution = solution;
         assembly.CustomApis = [api];
         return DeployAsync(new PluginRegistrationConfig { Assemblies = [assembly] }, dryRun);
     }
@@ -353,6 +412,14 @@ public sealed class DeploySkipsNothingTests : IDisposable
     private IEnumerable<string> CustomApiWrites() => _customApis.Invocations.Select(call => call.Method.Name).Where(name => name != "GetAsync");
 
     private static PluginAssemblyConfig Assembly() => new() { Name = Name, Type = "Assembly", Path = "plugins.dll" };
+
+    private static PluginAssemblyConfig AssemblyWithApi(string solution)
+    {
+        var assembly = Assembly();
+        assembly.Solution = solution;
+        assembly.CustomApis = [Api(ApiHandler)];
+        return assembly;
+    }
 
     private static CustomApiConfig Api(string typeName) => new() { UniqueName = "contoso_Api", DisplayName = "Api", PluginTypeName = typeName };
 
@@ -383,12 +450,12 @@ public sealed class DeploySkipsNothingTests : IDisposable
         Assert.DoesNotContain(_registration.Invocations, call => call.Method.Name.StartsWith("Upsert", StringComparison.Ordinal));
     }
 
-    private async Task<(int Exit, string Output)> DeployAsync(PluginRegistrationConfig config, bool dryRun)
+    private async Task<(int Exit, string Output)> DeployAsync(PluginRegistrationConfig config, bool dryRun, string? solutionOverride = null)
     {
         var path = Path.Combine(_directory, "registrations.json");
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(config));
         using var output = new StringWriter();
-        var exit = await DeployCommand.ExecuteAsync(new FileInfo(path), null, null, null, clean: false, dryRun,
+        var exit = await DeployCommand.ExecuteAsync(new FileInfo(path), null, null, solutionOverride, clean: false, dryRun,
             new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
             _ =>
             {

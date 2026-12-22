@@ -291,7 +291,7 @@ a provider directly (as shown above) is simpler.
 ## Verify connection
 
 Run `ppds auth who` to show the active profile, identity, token status, and
-environment.
+environment. Add `--profile <name>` to show another profile.
 
 ```bash
 ppds auth who

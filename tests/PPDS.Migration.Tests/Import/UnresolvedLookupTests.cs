@@ -12,6 +12,7 @@ using PPDS.Migration.Import;
 using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
+using PPDS.Migration.Tests.Analysis;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Import;
@@ -34,6 +35,7 @@ public class UnresolvedLookupTests
     private readonly List<Entity> _deferredWrites = new();
     private readonly Mock<IPluginStepManager> _plugins = new();
     private readonly TieredImporter _sut;
+    private Action<string>? _beforeFirstWrite;
 
     // Source data: A -> B (both accounts), B -> X (X is a lead whose write gets no usable answer), C has no parent.
     // A lookup to X stays unresolved: this import tried to write X and cannot confirm it.
@@ -333,7 +335,9 @@ public class UnresolvedLookupTests
     {
         if (earlierFailure) FailEntityPhaseWriteOf(_c);
         var failedRows = earlierFailure ? 2 : 1;
-        var loggedLines = failedRows + (continueOnError ? 0 : 1);
+        // An import that already stopped at the earlier failure reports the waiting row without a second stop.
+        var stops = continueOnError || earlierFailure ? 0 : 1;
+        var loggedLines = failedRows + stops;
         var dir = Directory.CreateTempSubdirectory();
         try
         {
@@ -359,11 +363,13 @@ public class UnresolvedLookupTests
             Assert.Equal(loggedLines, lines.Length);
             Assert.Contains(lines, line => line.Contains(_b.ToString()));
             if (earlierFailure) Assert.Contains(lines, line => line.Contains(_c.ToString()));
-            Assert.Equal(continueOnError ? 0 : 1, lines.Count(line => line.Contains(UnresolvedLookupException.ErrorPattern)));
+            Assert.Equal(stops, lines.Count(line => line.Contains(UnresolvedLookupException.ErrorPattern)));
 
             using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path + ".summary.json"));
             Assert.Equal(failedRows, summary.RootElement.GetProperty("recordsFailed").GetInt32());
-            Assert.EndsWith($"Failed: {failedRows}, Unconfirmed: 1 (verify before retrying)", File.ReadLines(path + ".progress.log").Last());
+            // Without ContinueOnError an earlier failure means that the lead table is not started.
+            var leadRow = earlierFailure && !continueOnError ? "Not attempted: 1" : "Unconfirmed: 1 (verify before retrying)";
+            Assert.EndsWith($"Failed: {failedRows}, {leadRow}", File.ReadLines(path + ".progress.log").Last());
         }
         finally
         {
@@ -546,9 +552,33 @@ public class UnresolvedLookupTests
                 }
             }
         };
+        // Without ContinueOnError a table in a later tier would not start at all after the rejected team. A table that is
+        // being written at the same time has started: it prepares its rows here once the rejection is known.
+        var together = !continueOnError;
+        using var accountStarted = new ManualResetEventSlim();
+        using var teamRejected = new ManualResetEventSlim();
+        if (together)
+        {
+            _beforeFirstWrite = table =>
+            {
+                if (table == "team") accountStarted.Wait(TimeSpan.FromMinutes(5)).Should().BeTrue();
+            };
+            _schemaValidator
+                .Setup(v => v.ShouldIncludeField(
+                    "name", It.IsAny<ImportMode>(),
+                    It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny))
+                .Returns(() =>
+                {
+                    accountStarted.Set();
+                    return teamRejected.Wait(TimeSpan.FromMinutes(5));
+                });
+        }
+
         var plan = new ExecutionPlan
         {
-            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new[] { "team" } }, new() { TierNumber = 1, Entities = new[] { "account" } } },
+            Tiers = together
+                ? new List<ImportTier> { new() { TierNumber = 0, Entities = new[] { "team", "account" } } }
+                : new List<ImportTier> { new() { TierNumber = 0, Entities = new[] { "team" } }, new() { TierNumber = 1, Entities = new[] { "account" } } },
             DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
         };
 
@@ -582,7 +612,11 @@ public class UnresolvedLookupTests
             progress.Setup(p => p.Complete(It.IsAny<MigrationResult>()))
                 .Callback<MigrationResult>(outcome => { console.Complete(outcome); json.Complete(outcome); });
             Console.SetError(consoleText);
-            options.ErrorCallback = report.LogError;
+            options.ErrorCallback = error =>
+            {
+                report.LogError(error);
+                if (error.RecordId == _missing) teamRejected.Set();
+            };
             options.OutputManager = report;
             result = await _sut.ImportAsync(data, plan, options, progress.Object);
             await report.WriteSummaryAsync(result, null, null);
@@ -629,6 +663,39 @@ public class UnresolvedLookupTests
         result.Success.Should().BeFalse();
         result.Errors.Should().ContainSingle(e => e.RecordId == _b).Subject.Message.Should().Contain("new_teamid");
         _deferredWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task UnattributedFailureInOneGroupOfATable_MakesTheTableUncertain()
+    {
+        // B needs A in its first write, so the table is written in two groups. The failure in the second names no row.
+        _schemaValidator
+            .Setup(v => v.LoadTargetFieldMetadataAsync(
+                It.IsAny<IEnumerable<string>>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FieldMetadataCollection(new Dictionary<string, Dictionary<string, FieldValidity>>
+            {
+                ["account"] = new() { ["parentaccountid"] = new FieldValidity(true, true) { IsSystemRequired = true } }
+            }));
+        FailEntityPhaseWriteOf(_b, withRecordId: false);
+        var data = new MigrationData
+        {
+            Schema = CyclePlanTests.Schema(CyclePlanTests.Table("account", ("parentaccountid", "lookup", "account"))),
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["account"] = new Entity[]
+                {
+                    new("account", _b) { ["parentaccountid"] = new EntityReference("account", _a) },
+                    new("account", _a) { ["name"] = "A" }
+                }
+            }
+        };
+
+        var result = await _sut.ImportAsync(data, CreateChainPlan(), new ImportOptions { RespectDisablePluginsSetting = false });
+
+        _phase1Writes.Select(row => row.Id).Should().Equal(_a);
+        var table = result.EntityResults.Should().ContainSingle().Which;
+        (table.SuccessCount, table.FailureCount, table.UnconfirmedCount).Should().Be((1, 1, 0));
+        table.OutcomeUncertain.Should().BeTrue();
     }
 
     [Theory]
@@ -944,6 +1011,7 @@ public class UnresolvedLookupTests
                 IProgress<ProgressSnapshot>? _, CancellationToken _) =>
             {
                 var batch = entities.ToList();
+                _beforeFirstWrite?.Invoke(batch[0].LogicalName);
                 if (batch[0].LogicalName == "lead") return NoUsableAnswer();
                 var errors = batch
                     .Select((e, i) => (e, i))

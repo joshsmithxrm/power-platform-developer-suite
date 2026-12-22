@@ -12,6 +12,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
+using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Pooling;
 
 namespace PPDS.Cli.Services.Data;
@@ -55,7 +56,7 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         var options = new ColumnValueOptions
         {
-            CurrencyPlaces = await CurrencyPlaces.ReadIfNeededAsync(
+            CurrencyPlaces = await CurrencyPlacesReader.ReadIfNeededAsync(
                 _pool, pairs.Select(p => (columns.GetValueOrDefault(p.Field), Enumerable.Repeat(p.Value, 1))), cancellationToken).ConfigureAwait(false),
             RecordCurrency = pairs
                 .Where(p => string.Equals(p.Field, CurrencyPlaces.RecordCurrencyColumn, StringComparison.OrdinalIgnoreCase))
@@ -214,7 +215,7 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
 
         ThrowIfAny(problems);
 
-        var currencyPlaces = await CurrencyPlaces.ReadIfNeededAsync(
+        var currencyPlaces = await CurrencyPlacesReader.ReadIfNeededAsync(
             _pool, targets.Select((t, j) => (t, table.Rows.Select(r => r[j]))), cancellationToken).ConfigureAwait(false);
         var currencyIndex = Array.FindIndex(targets, t => t?.LogicalName == CurrencyPlaces.RecordCurrencyColumn);
         var entities = new List<Entity>();

@@ -11,6 +11,9 @@ import { nodeLabel, unregisterFailure, writeFailure } from './pluginFailures.js'
 import { assemblyNodeId, buildPluginTree } from './pluginTreeData.js';
 import { planWrite, type WritePlan } from './pluginWrites.js';
 import type {
+    Choice,
+    ChoiceQuery,
+    ChoiceRequest,
     PluginDetailTarget,
     PluginRecord,
     PluginsPanelHostToWebview,
@@ -68,11 +71,9 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         return PluginsPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, environmentUrl?: string, environmentDisplayName?: string, profileName?: string): PluginsPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, environmentUrl?: string, environmentDisplayName?: string, profileName?: string): PluginsPanel | undefined {
         if (PluginsPanel.instances.length >= PluginsPanel.MAX_PANELS) {
-            const oldest = PluginsPanel.instances[0];
-            oldest.panel?.reveal();
-            return oldest;
+            return PluginsPanel.showOpenPanel(PluginsPanel.instances, environmentUrl, environmentDisplayName, profileName);
         }
         const panel = new PluginsPanel(extensionUri, daemon, environmentUrl, environmentDisplayName, profileName);
         return panel;
@@ -237,11 +238,15 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             case 'updateStep':
             case 'registerImage':
             case 'updateImage':
+            case 'registerAssembly':
             case 'updateAssemblyContent':
             case 'updatePackageContent':
             case 'registerServiceEndpoint':
             case 'updateServiceEndpoint':
                 await this.handleWrite(message);
+                break;
+            case 'loadChoices':
+                await this.loadChoices(message);
                 break;
             case 'requestEnvironmentList':
                 await this.handleEnvironmentPickerClick(this.daemon, this.panelId, PluginsPanel.instances.length > 1);
@@ -323,6 +328,32 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
             this.postMessage({ command: 'detailError', nodeId, message: `Failed to load detail: ${msg}` });
+        }
+    }
+
+    /** Answers a form's picker. A list comes only from where the form's own data was read. */
+    private async loadChoices({ requestId, target, query }: ChoiceRequest): Promise<void> {
+        try {
+            if (!sameTarget(target, this.currentTarget())) throw new Error('The panel has moved to another environment or profile.');
+            this.postMessage({ command: 'choicesLoaded', requestId, choices: await this.readChoices(query, target) });
+        } catch (error) {
+            this.postMessage({ command: 'choicesLoaded', requestId, error: error instanceof Error ? error.message : String(error) });
+        }
+    }
+
+    private async readChoices(query: ChoiceQuery, { environmentUrl, profileName }: PluginDetailTarget): Promise<Choice[]> {
+        const named = (value: string, label: string): Choice => label && label !== value ? { value, label } : { value };
+        switch (query.list) {
+            case 'messages':
+                return (await this.daemon.pluginsMessages(environmentUrl, profileName)).messages.map(value => ({ value }));
+            case 'tables':
+                return (await this.daemon.metadataEntities(environmentUrl, false, profileName)).entities
+                    .map(table => named(table.logicalName, table.displayName));
+            case 'columns':
+                return (await this.daemon.pluginsEntityAttributes(query.table, environmentUrl, profileName)).attributes
+                    .map(column => named(column.logicalName, column.displayName));
+            default:
+                return assertNever(query);
         }
     }
 
@@ -483,9 +514,9 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             return;
         }
 
-        let nodeId: string;
+        let written: Awaited<ReturnType<WritePlan['send']>>;
         try {
-            nodeId = await vscode.window.withProgress(
+            written = await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: plan.progress },
                 () => plan.send(target),
             );
@@ -496,6 +527,8 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             return;
         }
         this.postMessage({ command: 'formResult', requestId, ok: true, settledSeq: this.nextSeq() });
+        const { nodeId, notice } = typeof written === 'string' ? { nodeId: written, notice: undefined } : written;
+        if (notice) void vscode.window.showWarningMessage(notice);
         if (this.isStillAt(target, plan.question.replace(/\?$/, ''))) await this.loadTree(nodeId);
     }
 

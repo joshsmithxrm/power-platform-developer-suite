@@ -1,14 +1,9 @@
 /**
  * Shared grouping utility for solution components.
  *
- * Mirrors `PPDS.Cli.Services.SolutionComponentGrouper` on the C# side — both
- * surfaces (TUI `SolutionsScreen` and Extension `SolutionsPanel`) must agree
- * on grouping and sort semantics.
- *
  * Contract:
  *   1. Group by `componentTypeName` (exact match, no case-folding).
- *   2. Sort groups alphabetically by type name (current-locale `localeCompare`,
- *      matching the C# default `OrderBy` culture-sensitive comparer).
+ *   2. Sort groups alphabetically by type name (current-locale `localeCompare`).
  *   3. Preserve component order within each group as received from the caller.
  */
 

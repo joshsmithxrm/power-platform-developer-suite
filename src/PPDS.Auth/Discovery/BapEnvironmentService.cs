@@ -109,16 +109,15 @@ public sealed class BapEnvironmentService : IEnvironmentDiscoveryService, IDispo
         {
             case AuthMethod.ClientSecret:
             {
-                string? clientSecret = null;
-                if (credentialStore != null && profile.ApplicationId != null)
+                // The environment variable goes first, as it does for connections and tokens.
+                var clientSecret = CredentialProviderFactory.GetSpnSecretFromEnvironment();
+                if (string.IsNullOrWhiteSpace(clientSecret) && credentialStore != null && profile.ApplicationId != null)
                 {
                     var stored = await credentialStore.GetAsync(profile.ApplicationId, cancellationToken).ConfigureAwait(false);
                     clientSecret = stored?.ClientSecret;
                 }
 
-                clientSecret ??= CredentialProviderFactory.GetSpnSecretFromEnvironment();
-
-                if (string.IsNullOrEmpty(clientSecret))
+                if (string.IsNullOrWhiteSpace(clientSecret))
                 {
                     throw new AuthenticationException(
                         "Client secret not found. Store the secret or set PPDS_SPN_SECRET.",

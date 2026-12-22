@@ -36,12 +36,6 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- Reference the smoke tool so AC-30 can invoke the built smoke.dll
-       without a separate dotnet run/build step. -->
-  <ItemGroup>
-    <ProjectReference Include="..\..\scripts\docs-gen\smoke\smoke.csproj" />
-  </ItemGroup>
-
   <!-- The mdx-fixture directory holds package.json + parse.mjs used at test
        time. We copy them to the output directory and install node_modules on
        demand inside the test (so CI without network can Skip the MDX test).
@@ -52,7 +46,7 @@
     <None Include="mdx-fixture\parse.mjs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- Ship fixture trees (dryrun + smoke scenarios) to bin/ so tests can
+  <!-- Ship the dryrun fixture tree to bin/ so tests can
        invoke the real shell scripts against an immutable snapshot. -->
   <ItemGroup>
     <None Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />

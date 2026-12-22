@@ -611,7 +611,7 @@ public sealed class PluginRoundTripConvergenceTests
                 .ReturnsAsync([new PluginTypeInfo { Id = _typeId, TypeName = TypeName, AssemblyId = _assemblyId }]);
             _service.Setup(s => s.UpsertAssemblyAsync(AssemblyName, It.IsAny<byte[]>(), null, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => { Writes++; return _assemblyId; });
-            _service.Setup(s => s.UpsertPluginTypeAsync(_assemblyId, TypeName, null, It.IsAny<CancellationToken>()))
+            _service.Setup(s => s.UpsertPluginTypeAsync(_assemblyId, TypeName, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => { Writes++; return _typeId; });
             _service.Setup(s => s.GetSdkMessageIdAsync("Update", It.IsAny<CancellationToken>())).ReturnsAsync(_messageId);
             _service.Setup(s => s.GetSdkMessageFilterIdAsync(_messageId, "account", null, It.IsAny<CancellationToken>())).ReturnsAsync(_filterId);

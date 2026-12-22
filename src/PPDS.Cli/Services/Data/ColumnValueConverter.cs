@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.Infrastructure.InputRules;
+using PPDS.Dataverse.Metadata;
 
 namespace PPDS.Cli.Services.Data;
 
@@ -205,38 +206,23 @@ public static class ColumnValueConverter
 
     private static ColumnValueResult ConvertMoney(string text, MoneyAttributeMetadata? column, ColumnValueOptions? options)
     {
-        // PrecisionSource 0: the column's own Precision governs; 1: the organization's pricing precision; 2: the precision
-        // of the record's currency. Dataverse rounds to it and reports success, so more places are refused.
+        // Dataverse rounds an amount with more places than the column keeps and reports success, so it is refused.
         var places = options?.CurrencyPlaces;
-        var currencyKnown = false;
-        var given = 0;
-        if (options?.RecordCurrency is { } currency && places != null)
-        {
-            currencyKnown = places.ByCurrency.TryGetValue(currency, out given);
-        }
-
-        var source = column?.PrecisionSource;
-        if (source == 2 && places != null && options?.RecordCurrency != null && !currencyKnown)
+        var fromCurrency = column?.PrecisionSource == 2;
+        if (fromCurrency && places != null && options?.RecordCurrency is { } given && !places.ByCurrency.ContainsKey(given))
         {
             return ColumnValueResult.Refuse(
                 $"The currency given for the record in {CurrencyPlaces.RecordCurrencyColumn} is not one of this environment, so how many decimal places the amount keeps is not known.");
         }
 
-        var kept = source switch
-        {
-            0 => column!.Precision ?? MaxMoneyPlaces,
-            1 => places?.Organization,
-            2 => currencyKnown ? given : places?.Fewest,
-            _ => null
-        };
-
-        var read = ReadDecimal(text, Math.Min(kept ?? MaxMoneyPlaces, MaxMoneyPlaces), "A currency column");
+        var kept = CurrencyPlaces.KeptBy(column, places, options?.RecordCurrency);
+        var read = ReadDecimal(text, kept ?? CurrencyPlaces.Most, "A currency column");
         if (read.Refusal != null)
         {
             // The fewest places count only because the record's currency is not known: say how to give it, when a currency
             // of the organization would hold the value.
-            var another = source == 2 && !currencyKnown && kept is { } fewest && places!.ByCurrency.Values.Max() is var most
-                && most > fewest && ReadDecimal(text, Math.Min(most, MaxMoneyPlaces), "A currency column").Refusal == null;
+            var another = fromCurrency && options?.RecordCurrency == null && kept != null && places!.ByCurrency.Values.Max() is var most
+                && most > kept && ReadDecimal(text, Math.Min(most, CurrencyPlaces.Most), "A currency column").Refusal == null;
             return ColumnValueResult.Refuse(another
                 ? $"{read.Refusal} The record's currency decides how many it keeps. It is not given here, so the fewest of any currency count. " +
                   $"It can be given in {CurrencyPlaces.RecordCurrencyColumn}, but that also sets the record's currency: for an existing record, give the one it already has."
@@ -308,9 +294,6 @@ public static class ColumnValueConverter
     private static string Lower(string what) => char.ToLowerInvariant(what[0]) + what[1..];
 
     private const int MaxDigits = 28;
-
-    /// <summary>The most places a currency value is sent with, whatever its precision says.</summary>
-    private const int MaxMoneyPlaces = 4;
 
     /// <summary>
     /// The significant digits (no leading or trailing zeros, <c>"0"</c> for zero), with the sign, and the power of ten of

@@ -38,11 +38,9 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         return PluginTracesPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): PluginTracesPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): PluginTracesPanel | undefined {
         if (PluginTracesPanel.instances.length >= PluginTracesPanel.MAX_PANELS) {
-            const oldest = PluginTracesPanel.instances[0];
-            oldest.panel?.reveal();
-            return oldest;
+            return PluginTracesPanel.showOpenPanel(PluginTracesPanel.instances, envUrl, envDisplayName, profileName);
         }
         const panel = new PluginTracesPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;

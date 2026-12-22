@@ -260,6 +260,39 @@ public class CustomApiServiceTests
         Assert.Equal(id, result!.Id);
     }
 
+    // GH #2361: each environment numbers these component types itself.
+    [Fact]
+    public async Task AddToSolutionAsync_AddsTheApiAndItsParametersWithTheirOwnTypes()
+    {
+        Guid apiId = Guid.NewGuid(), inputId = Guid.NewGuid(), outputId = Guid.NewGuid();
+        static Entity Definition(string table, int type) => new("solutioncomponentdefinition", Guid.NewGuid())
+        {
+            ["primaryentityname"] = table, ["solutioncomponenttype"] = type
+        };
+        _mockClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) => new EntityCollection(((QueryExpression)query).EntityName switch
+            {
+                "customapi" => [BuildApiEntity(apiId, "MyApi", "My API")],
+                "customapirequestparameter" => [BuildRequestParamEntity(inputId, apiId, "Input", "Input", 10)],
+                "customapiresponseproperty" => [new Entity("customapiresponseproperty", outputId)
+                {
+                    ["uniquename"] = "Output", ["type"] = new OptionSetValue(10), ["customapiid"] = new EntityReference("customapi", apiId)
+                }],
+                _ => [Definition("customapiresponseproperty", 503), Definition("customapi", 501), Definition("customapirequestparameter", 502)]
+            }));
+
+        await _sut.AddToSolutionAsync(apiId, "contoso");
+
+        var added = _mockPluginRegistrationService.Invocations.Select(call => (call.Method.Name, call.Arguments[0], call.Arguments[1], call.Arguments[2]));
+        Assert.Equal(
+        [
+            ("AddToSolutionAsync", (object)apiId, (object)501, (object)"contoso"),
+            ("AddToSolutionAsync", inputId, 502, "contoso"),
+            ("AddToSolutionAsync", outputId, 503, "contoso")
+        ], added);
+    }
+
     [Fact]
     public async Task GetAsync_IncludesRequestParameters()
     {
@@ -395,6 +428,40 @@ public class CustomApiServiceTests
 
         var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.RegisterAsync(reg));
         Assert.Equal(ErrorCodes.CustomApi.NameInUse, ex.ErrorCode);
+    }
+
+    // GH #2285: Dataverse refuses a create without the columns its metadata marks as required. The caller's
+    // gaps are filled, and a value it gives is kept.
+    [Theory]
+    [InlineData(null, null, null, "ppds_Api", "ppds_Api", "ppds_Api")]
+    [InlineData("Name", null, null, "Name", "Name", "Name")]
+    [InlineData(null, "My API", null, "ppds_Api", "My API", "My API")]
+    [InlineData("Name", "My API", "Does it", "Name", "My API", "Does it")]
+    public async Task Create_SendsEveryColumnDataverseRequires(
+        string? name, string? displayName, string? description, string sentName, string sentDisplayName, string sentDescription)
+    {
+        var created = new List<Entity>();
+        _mockClient.Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((entity, _) => created.Add(entity)).ReturnsAsync(Guid.NewGuid());
+        _retrieveMultipleResult = new EntityCollection();
+        CustomApiParameterRegistration Parameter(string direction) =>
+            new("ppds_Api", displayName!, name, description, "String", null, false, direction);
+
+        await _sut.RegisterAsync(new CustomApiRegistration("ppds_Api", displayName!, name, description, Guid.NewGuid(),
+            null, null, false, false, null, null, [Parameter("Request"), Parameter("Response")]));
+
+        Assert.Equal([CustomAPI.EntityLogicalName, CustomAPIRequestParameter.EntityLogicalName, CustomAPIResponseProperty.EntityLogicalName],
+            created.Select(entity => entity.LogicalName));
+        Assert.All(created, entity =>
+        {
+            Assert.Equal("ppds_Api", entity["uniquename"]);
+            Assert.Equal(sentName, entity["name"]);
+            Assert.Equal(sentDisplayName, entity["displayname"]);
+            Assert.Equal(sentDescription, entity["description"]);
+        });
+        Assert.All(new[] { "bindingtype", "isfunction", "allowedcustomprocessingsteptype" }, column => Assert.True(created[0].Contains(column), column));
+        Assert.All(created.Skip(1), entity => Assert.True(entity.Contains("type")));
+        Assert.True(created[1].Contains("isoptional"));
     }
 
     [Fact]

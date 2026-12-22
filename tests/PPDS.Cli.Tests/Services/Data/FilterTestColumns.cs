@@ -7,7 +7,7 @@ namespace PPDS.Cli.Tests.Services.Data;
 /// <summary>Column metadata for the filter tests: an account-like table with one column of each kind.</summary>
 internal static class FilterTestColumns
 {
-    private static AttributeMetadataDto Column(string name, string type, Action<AttributeMetadataDtoBuilder>? set = null)
+    internal static AttributeMetadataDto Column(string name, string type, Action<AttributeMetadataDtoBuilder>? set = null)
     {
         var builder = new AttributeMetadataDtoBuilder(name, type);
         set?.Invoke(builder);
@@ -72,6 +72,8 @@ internal static class FilterTestColumns
         public List<string>? Targets { get; set; }
         public string? AttributeOf { get; set; }
         public bool IsSecured { get; set; }
+        public bool IsValidForRead { get; set; } = true;
+        public List<OptionValueDto>? Options { get; set; }
 
         public AttributeMetadataDto Build() => new()
         {
@@ -87,6 +89,8 @@ internal static class FilterTestColumns
             Targets = Targets,
             AttributeOf = AttributeOf,
             IsSecured = IsSecured,
+            IsValidForRead = IsValidForRead,
+            Options = Options,
         };
     }
 }

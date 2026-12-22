@@ -33,7 +33,7 @@ public sealed class MetadataCreateRelationshipCascadeTests : IDisposable
             ActiveProfileIndex = 1,
             Profiles = [new AuthProfile { Index = 1, Name = "fixture", Environment = new() { Url = "https://fixture.example.test" } }]
         });
-        using var context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, store,
+        using var context = new McpToolContext(store,
             new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = false })
         {
             ServiceProviderFactory = (_, _, _, _) => new ServiceCollection()
