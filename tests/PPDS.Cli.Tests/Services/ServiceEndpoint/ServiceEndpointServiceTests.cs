@@ -379,9 +379,124 @@ public class ServiceEndpointServiceTests
             Times.Once);
     }
 
+    // GH #2239: an unknown value used to be stored as Queue, WebhookKey, Json or None and reported as success.
+    [Theory]
+    [InlineData("Quue", "SASKey", null, null, "contract type", "Queue, Topic, EventHub, OneWay, TwoWay, Rest")]
+    [InlineData("Webhook", "SASKey", null, null, "contract type", "Queue, Topic")]
+    [InlineData("8", "SASKey", null, null, "contract type", "Queue, Topic")]
+    [InlineData("99", "SASKey", null, null, "contract type", "Queue, Topic")]
+    [InlineData("Queue", "SASKeys", null, null, "Service Bus authentication type", "SASKey, SASToken")]
+    [InlineData("Queue", "", null, null, "Service Bus authentication type", "SASKey, SASToken")]
+    [InlineData("Queue", "WebhookKey", null, null, "Service Bus authentication type", "SASKey, SASToken")]
+    [InlineData("Queue", "4", null, null, "Service Bus authentication type", "SASKey, SASToken")]
+    [InlineData("Queue", "SASKey", "XML", null, "message format", "BinaryXML, Json, TextXML")]
+    [InlineData("Queue", "SASKey", "0", null, "message format", "BinaryXML, Json, TextXML")]
+    [InlineData("Queue", "SASKey", null, "User", "user claim", "None, UserId")]
+    public async Task RegisterServiceBusAsync_UnknownValue_IsRefusedBeforeAnyRequest(
+        string contract, string authType, string? messageFormat, string? userClaim, string setting, string accepted)
+    {
+        var reg = new ServiceBusRegistration("New", "sb://test.servicebus.windows.net", "path", contract, authType,
+            SasKeyName: "Root", SasKey: new string('A', 44), MessageFormat: messageFormat, UserClaim: userClaim);
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.RegisterServiceBusAsync(reg));
+
+        Assert.Equal(ErrorCodes.ServiceEndpoint.ValidationFailed, ex.ErrorCode);
+        Assert.Contains($"not a valid {setting}.", ex.Message);
+        Assert.Contains(accepted, ex.Message);
+        Assert.Empty(_mockClient.Invocations);
+    }
+
+    [Theory]
+    [InlineData("webhook-key")]
+    [InlineData("SASKey")]
+    [InlineData("2")]
+    [InlineData("7")]
+    public async Task RegisterWebhookAsync_UnknownOrServiceBusAuthType_IsRefusedBeforeAnyRequest(string authType)
+    {
+        var ex = await Assert.ThrowsAsync<PpdsException>(() =>
+            _sut.RegisterWebhookAsync(new WebhookRegistration("New", "https://example.com/hook", authType, "secret")));
+
+        Assert.Equal(ErrorCodes.ServiceEndpoint.ValidationFailed, ex.ErrorCode);
+        Assert.Contains("WebhookKey, HttpHeader, HttpQueryString", ex.Message);
+        Assert.Empty(_mockClient.Invocations);
+    }
+
+    // GH #2270: Dataverse refuses contract 2 and asks for the persistent queue contract, 6.
+    [Theory]
+    [InlineData("queue", "saskey", "textxml", "userid", 6, 2, 3, 2)]
+    [InlineData("Topic", "3", "1", "3", 5, 3, 1, 3)]
+    [InlineData("EventHub", "7", "Json", "None", 7, 7, 2, 1)]
+    public async Task RegisterServiceBusAsync_WritesTheValuesAsked(string contract, string authType, string messageFormat, string userClaim,
+        int expectedContract, int expectedAuth, int expectedFormat, int expectedClaim)
+    {
+        Entity? created = null;
+        _mockClient.Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((e, _) => created = e).ReturnsAsync(Guid.NewGuid());
+
+        await _sut.RegisterServiceBusAsync(new ServiceBusRegistration("New", "sb://test.servicebus.windows.net", "path", contract, authType,
+            SasKeyName: "Root", SasKey: new string('A', 44), MessageFormat: messageFormat, UserClaim: userClaim));
+
+        Assert.Equal(expectedContract, created!.GetAttributeValue<OptionSetValue>("contract").Value);
+        Assert.Equal(expectedAuth, created.GetAttributeValue<OptionSetValue>("authtype").Value);
+        Assert.Equal(expectedFormat, created.GetAttributeValue<OptionSetValue>("messageformat").Value);
+        Assert.Equal(expectedClaim, created.GetAttributeValue<OptionSetValue>("userclaim").Value);
+    }
+
+    [Theory]
+    [InlineData(2, "Queue")]
+    [InlineData(6, "Queue")]
+    [InlineData(9, "9")]
+    public async Task GetByIdAsync_ShowsBothQueueContractsAsQueue_AndAnUnknownOneAsItsNumber(int stored, string shown)
+    {
+        var id = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection { Entities = { Endpoint(id, stored, 42) } };
+
+        var info = await _sut.GetByIdAsync(id);
+
+        Assert.Equal(shown, info!.ContractType);
+        Assert.Equal("42", info.AuthType);
+    }
+
+    private static Entity Endpoint(Guid id, int contract, int authType) =>
+        new(global::PPDS.Dataverse.Generated.ServiceEndpoint.EntityLogicalName, id)
+        {
+            ["name"] = "Existing",
+            ["contract"] = new OptionSetValue(contract),
+            ["authtype"] = new OptionSetValue(authType)
+        };
+
     #endregion
 
     #region UpdateAsync
+
+    [Theory]
+    [InlineData((int)serviceendpoint_contract.Webhook, "Webhook", "WebhookKey, HttpHeader, HttpQueryString")]
+    [InlineData((int)serviceendpoint_contract.Webhook, "SASKey", "WebhookKey, HttpHeader, HttpQueryString")]
+    [InlineData((int)serviceendpoint_contract.Topic, "HttpHeader", "SASKey, SASToken")]
+    [InlineData((int)serviceendpoint_contract.Topic, "", "SASKey, SASToken")]
+    public async Task UpdateAsync_AuthTypeThatIsUnknownOrDoesNotFitTheEndpoint_WritesNothing(int contract, string authType, string accepted)
+    {
+        var id = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection { Entities = { Endpoint(id, contract, 2) } };
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() =>
+            _sut.UpdateAsync(id, new ServiceEndpointUpdateRequest(Name: "Renamed", AuthType: authType)));
+
+        Assert.Equal(ErrorCodes.ServiceEndpoint.ValidationFailed, ex.ErrorCode);
+        Assert.Contains(accepted, ex.Message);
+        Assert.Null(_updatedEntity);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_AuthTypeInAnyLetterCase_IsWritten()
+    {
+        var id = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection { Entities = { Endpoint(id, (int)serviceendpoint_contract.Webhook, 4) } };
+
+        await _sut.UpdateAsync(id, new ServiceEndpointUpdateRequest(AuthType: "httpheader"));
+
+        Assert.Equal(5, _updatedEntity!.GetAttributeValue<OptionSetValue>("authtype").Value);
+    }
 
     [Fact]
     public async Task UpdateAsync_ThrowsNotFound_WhenEndpointDoesNotExist()
