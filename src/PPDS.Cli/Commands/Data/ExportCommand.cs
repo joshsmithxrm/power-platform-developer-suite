@@ -215,6 +215,10 @@ public static class ExportCommand
             progressReporter.Error(new OperationCanceledException(), "Export cancelled by user.");
             return ExitCodes.Failure;
         }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
+        }
         catch (SchemaAttributeException ex)
         {
             // The schema holds a setting PPDS cannot read; nothing was exported (#2081)

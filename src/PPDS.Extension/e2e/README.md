@@ -123,6 +123,13 @@ seen in the real window that has no issue is recorded as a `[dml-e2e][finding]` 
 the only such line comes from case 3b's fallback branch, which records where VS Code placed the
 review prompt at a narrow window width (see above); it does not report a product defect.
 
+## Panel tests
+
+`panels.spec.ts` opens each of the nine panels in the real window, with the same stand-in daemon, and checks that
+the panel shows the environment the extension sends it. It then posts a message to the panel from the VS Code
+window's own page, which has another origin, and checks that the panel ignores it. One more test checks a table
+cell's tooltip. VS Code in the browser and remote windows are not covered.
+
 ## Native notebook host tests
 
 Run `npm run test:notebook-host` for the current stable VS Code host. Set

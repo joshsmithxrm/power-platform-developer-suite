@@ -31,10 +31,10 @@ public static class ConsoleHeader
     /// <param name="connectionInfo">The resolved connection information.</param>
     public static void WriteConnectedAs(ResolvedConnectionInfo connectionInfo)
     {
-        var identity = GetIdentityDisplay(connectionInfo.Profile);
+        var identity = DescribeIdentity(connectionInfo);
         Console.Error.WriteLine($"Connected as {identity}");
 
-        var envDisplay = connectionInfo.EnvironmentDisplayName ?? connectionInfo.EnvironmentUrl;
+        var envDisplay = DescribeTarget(connectionInfo);
         if (!string.IsNullOrEmpty(envDisplay))
         {
             Console.Error.WriteLine($"Connected to... {envDisplay}");
@@ -48,15 +48,31 @@ public static class ConsoleHeader
     /// <param name="connectionInfo">The resolved connection information.</param>
     public static void WriteConnectedAsLabeled(string label, ResolvedConnectionInfo connectionInfo)
     {
-        var identity = GetIdentityDisplay(connectionInfo.Profile);
+        var identity = DescribeIdentity(connectionInfo);
         Console.Error.WriteLine($"{label}: Connected as {identity}");
 
-        var envDisplay = connectionInfo.EnvironmentDisplayName ?? connectionInfo.EnvironmentUrl;
+        var envDisplay = DescribeTarget(connectionInfo);
         if (!string.IsNullOrEmpty(envDisplay))
         {
             Console.Error.WriteLine($"{new string(' ', label.Length + 2)}Connected to... {envDisplay}");
         }
     }
+
+    private static string DescribeTarget(ResolvedConnectionInfo connection)
+    {
+        var label = connection.EnvironmentDisplayName;
+        if (connection.PoolProfiles.Count == 0)
+            return label ?? connection.EnvironmentUrl;
+
+        return string.IsNullOrWhiteSpace(label) || label == connection.EnvironmentUrl
+            ? connection.EnvironmentUrl
+            : $"{label} ({connection.EnvironmentUrl})";
+    }
+
+    private static string DescribeIdentity(ResolvedConnectionInfo connection) =>
+        connection.PoolProfiles.Count > 1
+            ? $"pool [{string.Join(", ", connection.PoolProfiles.Select(GetIdentityDisplay))}]"
+            : GetIdentityDisplay(connection.Profile);
 
     /// <summary>
     /// Gets the display identity for a profile.

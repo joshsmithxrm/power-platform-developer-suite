@@ -206,7 +206,7 @@ public class PluginRegistrationServiceTests
         _createResult = expectedId;
 
         // Act
-        var result = await _sut.UpsertAssemblyAsync("TestAssembly", new byte[] { 1, 2, 3 });
+        var result = await _sut.UpsertAssemblyAsync("TestAssembly", PluginPackageTestFixture.CreateAssembly("TestAssembly"));
 
         // Assert
         Assert.Equal(expectedId, result);
@@ -230,7 +230,7 @@ public class PluginRegistrationServiceTests
         _retrieveMultipleResult = entities;
 
         // Act
-        var result = await _sut.UpsertAssemblyAsync("TestAssembly", new byte[] { 1, 2, 3 });
+        var result = await _sut.UpsertAssemblyAsync("TestAssembly", PluginPackageTestFixture.CreateAssembly("TestAssembly"));
 
         // Assert
         Assert.Equal(existingId, result);
@@ -1501,7 +1501,7 @@ public class PluginRegistrationServiceTests
         };
 
         // Act
-        await _sut.UpsertStepAsync(pluginTypeId, "pluginType", stepConfig, messageId, filterId);
+        await _sut.UpsertStepAsync(pluginTypeId, "pluginType", stepConfig, messageId, filterId, identity: new StepIdentityResolution(existingStepId));
 
         // Assert
         var setStateRequest = _executedRequests.OfType<SetStateRequest>().FirstOrDefault();
@@ -1542,7 +1542,7 @@ public class PluginRegistrationServiceTests
         };
 
         // Act
-        await _sut.UpsertStepAsync(pluginTypeId, "pluginType", stepConfig, messageId, filterId);
+        await _sut.UpsertStepAsync(pluginTypeId, "pluginType", stepConfig, messageId, filterId, identity: new StepIdentityResolution(existingStepId));
 
         // Assert
         var setStateRequest = _executedRequests.OfType<SetStateRequest>().FirstOrDefault();
@@ -1583,7 +1583,7 @@ public class PluginRegistrationServiceTests
         };
 
         // Act
-        await _sut.UpsertStepAsync(pluginTypeId, "pluginType", stepConfig, messageId, filterId);
+        await _sut.UpsertStepAsync(pluginTypeId, "pluginType", stepConfig, messageId, filterId, identity: new StepIdentityResolution(existingStepId));
 
         // Assert - No SetStateRequest when state already matches
         var setStateRequest = _executedRequests.OfType<SetStateRequest>().FirstOrDefault();
@@ -2127,7 +2127,7 @@ public class PluginRegistrationServiceTests
         };
 
         // Act
-        await _sut.UpsertStepAsync(pluginTypeId, "pluginType", stepConfig, messageId, filterId);
+        await _sut.UpsertStepAsync(pluginTypeId, "pluginType", stepConfig, messageId, filterId, identity: new StepIdentityResolution(existingStepId));
 
         // Assert - secure config entity was updated (not created)
         _mockPooledClient.Verify(s => s.CreateAsync(
@@ -2181,7 +2181,7 @@ public class PluginRegistrationServiceTests
         };
 
         // Act
-        await _sut.UpsertStepAsync(pluginTypeId, "pluginType", stepConfig, messageId, filterId);
+        await _sut.UpsertStepAsync(pluginTypeId, "pluginType", stepConfig, messageId, filterId, identity: new StepIdentityResolution(existingStepId));
 
         // Assert - secure config entity was created
         var secureConfigEntity = createdEntities.FirstOrDefault(e => e.LogicalName == "sdkmessageprocessingstepsecureconfig");
@@ -2226,6 +2226,25 @@ public class PluginRegistrationServiceTests
         _mockPooledClient.Verify(s => s.UpdateAsync(It.Is<Entity>(e => e.Id == exactId &&
             e.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Name) == "PreImage"), It.IsAny<CancellationToken>()), Times.Once);
         _mockPooledClient.Verify(s => s.UpdateAsync(It.Is<Entity>(e => e.Id == otherId), It.IsAny<CancellationToken>()), Times.Never);
+        _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // GH #2267: registering an image used to change the one that had the name. Dataverse ignores case, so PPDS does too.
+    [Theory]
+    [InlineData("PreImage")]
+    [InlineData("PREIMAGE")]
+    public async Task UpsertImageAsync_CreateOnly_RefusesATakenNameAndWritesNothing(string stored)
+    {
+        var existingId = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection([StoredImage(existingId, stored, DateTime.UtcNow)]);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _sut.UpsertImageAsync(Guid.NewGuid(),
+            new PluginImageConfig { Name = "PreImage", ImageType = "PostImage" }, "Update", createOnly: true));
+
+        Assert.Equal(ErrorCodes.Operation.Duplicate, error.ErrorCode);
+        Assert.Contains($"'{stored}'", error.UserMessage);
+        Assert.Contains(existingId.ToString(), error.UserMessage);
+        _mockPooledClient.Verify(s => s.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
         _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

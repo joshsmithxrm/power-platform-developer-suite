@@ -67,7 +67,7 @@ public static class ServiceRegistration
             var connection = sp.GetService<ResolvedConnectionInfo>();
             return connection is null
                 ? new EnvironmentConfirmationContext("", "", "")
-                : EnvironmentConfirmationContext.FromProfile(connection.Profile, connection.EnvironmentUrl);
+                : connection.CreateConfirmationContext();
         });
         services.TryAddSingleton<IEnvironmentConfirmationService, EnvironmentConfirmationService>();
 
@@ -242,7 +242,7 @@ public static class ServiceRegistration
                 tokenProvider = PowerPlatformTokenProvider.FromProfile(profile);
             }
 
-            return new RawWebApiService(tokenProvider, new HttpClient(), logger);
+            return new RawWebApiService(sp.GetRequiredService<IShakedownGuard>(), tokenProvider, new HttpClient(), logger);
         });
 
         // Update check service — singleton, manages its own cache file
@@ -327,6 +327,7 @@ public static class ServiceRegistration
         services.AddSingleton<SitemapXmlValidator>(sp =>
             new SitemapXmlValidator(sp.GetRequiredService<SitemapSchemaResources>()));
         services.AddTransient<IModelDrivenAppService>(sp => new ModelDrivenAppService(
+            sp.GetRequiredService<IShakedownGuard>(),
             sp.GetRequiredService<IDataverseConnectionPool>(),
             sp.GetRequiredService<ICachedMetadataProvider>(),
             sp.GetRequiredService<SitemapXmlValidator>(),

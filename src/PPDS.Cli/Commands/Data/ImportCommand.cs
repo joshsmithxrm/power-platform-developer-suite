@@ -5,6 +5,7 @@ using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Security;
@@ -216,7 +217,7 @@ public static class ImportCommand
     {
         Description = "Omit unresolved optional lookups and report each omission. Required lookups still fail. " +
             "Immediate lookups use user mappings first, then confirmed writes. An attempted but unconfirmed write leaves the lookup unresolved. " +
-            "Other immediate lookups keep their source ID. Deferred lookups need confirmed writes for both rows.",
+            "Other lookups are sent with their source ID, including to records outside the data, and Dataverse accepts or rejects them.",
         DefaultValueFactory = _ => false
     };
 
@@ -462,6 +463,8 @@ public static class ImportCommand
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken);
 
+            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.import");
+
             if (outputFormat != OutputFormat.Json)
             {
                 var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
@@ -553,6 +556,10 @@ public static class ImportCommand
                     executionContext,
                     cancellationToken);
             }
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
         }
         catch (SchemaAttributeException ex)
         {

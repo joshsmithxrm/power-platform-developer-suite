@@ -182,7 +182,7 @@ public sealed class ResolvedPackageOrchestrationTests
                         }
                     }
                     """, ReferencesSdk: true));
-            File.WriteAllBytes(Path.Combine(directory, "earlier.dll"), [0x4d, 0x5a]);
+            File.WriteAllBytes(Path.Combine(directory, "earlier.dll"), PluginPackageTestFixture.CreateAssembly("EarlierAssembly"));
             var configPath = Path.Combine(directory, "registrations.json");
             File.WriteAllText(configPath, """
                 {"version":"2.0","assemblies":[

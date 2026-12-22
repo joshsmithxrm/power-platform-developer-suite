@@ -97,7 +97,12 @@ def pathext_hides_exit_codes(pwsh, tmp_path_factory):
 
     Tests that need that condition skip when a newer PowerShell stops exhibiting it; the inspector is
     then still correct, and an unrelated change must not be blocked by a PowerShell quirk.
+
+    They run only with PPDS_REQUIRE_WINDOWS_TOOLS=1: PowerShell starts the tool on its own, which opens a
+    terminal window on a desktop.
     """
+    if not REQUIRED:
+        pytest.skip('opens terminal windows; set PPDS_REQUIRE_WINDOWS_TOOLS=1 to run it')
     probe = tmp_path_factory.mktemp('probe') / 'probe.ps1'
     probe.write_text("$global:LASTEXITCODE = $null\n& (Join-Path $env:SystemRoot 'System32\\cmd.exe') /c exit 3\n"
                      "'code=[' + $LASTEXITCODE + ']'\n")

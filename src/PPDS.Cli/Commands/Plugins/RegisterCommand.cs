@@ -418,7 +418,7 @@ public static class RegisterCommand
 
         var nameOption = new Option<string?>("--name")
         {
-            Description = "Step display name (auto-generated if not specified). A step with the given name is updated; if a generated name is already taken, the command stops without writing"
+            Description = "Step display name (auto-generated if not specified). If the plug-in type already has a step with that name, the command stops without writing"
         };
 
         var secureConfigOption = new Option<string?>("--secure-config")
@@ -432,7 +432,6 @@ public static class RegisterCommand
             DefaultValueFactory = _ => "pluginType"
         };
 
-        var resetFieldsOption = new Option<string[]>("--reset-fields") { Description = "Explicit nonsecret field resets", Arity = ArgumentArity.OneOrMore, AllowMultipleArgumentsPerToken = true };
         var command = new Command("step", "Register a processing step for a plugin type")
         {
             typeArgument,
@@ -444,7 +443,6 @@ public static class RegisterCommand
             filteringAttributesOption,
             nameOption,
             secureConfigOption,
-            resetFieldsOption,
             eventHandlerTypeOption,
             PluginsCommandGroup.ProfileOption,
             PluginsCommandGroup.EnvironmentOption,
@@ -470,7 +468,7 @@ public static class RegisterCommand
             var solution = parseResult.GetValue(PluginsCommandGroup.SolutionOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteStepAsync(typeName, message, entity, stage, mode, rank, filteringAttributes, name, secureConfig, eventHandlerType, profile, environment, solution, globalOptions, parseResult.GetValue(resetFieldsOption), cancellationToken);
+            return await ExecuteStepAsync(typeName, message, entity, stage, mode, rank, filteringAttributes, name, secureConfig, eventHandlerType, profile, environment, solution, globalOptions, cancellationToken);
         });
 
         return command;
@@ -491,7 +489,6 @@ public static class RegisterCommand
         string? environment,
         string? solution,
         GlobalOptionValues globalOptions,
-        string[]? resetFields,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
         IOutputWriter? outputWriter = null)
@@ -603,7 +600,6 @@ public static class RegisterCommand
             var stepConfig = new PluginStepConfig
             {
                 Name = stepName,
-                NameIsGenerated = nameIsGenerated,
                 Message = message,
                 Entity = entity,
                 Stage = stage,
@@ -614,7 +610,6 @@ public static class RegisterCommand
             stepConfig.Mode = normalizedMode;
             stepConfig.ExecutionOrder = rank;
             stepConfig.PreserveLegacyPlaceholders();
-            stepConfig.ResetFields = resetFields?.ToList() ?? [];
             var stepId = await registrationService.UpsertStepAsync(handlerId.Value, eventHandlerType, stepConfig, messageId.Value, filterId, solution, cancellationToken: cancellationToken);
 
             var result = new RegisterStepResult
@@ -667,7 +662,7 @@ public static class RegisterCommand
 
         var nameOption = new Option<string>("--name")
         {
-            Description = "Image name",
+            Description = "Image name. If the step already has an image with that name, the command stops without writing",
             Required = true
         };
 
@@ -682,17 +677,14 @@ public static class RegisterCommand
             Description = "Comma-separated list of attributes to include (all if not specified)"
         };
 
-        var resetFieldsOption = new Option<string[]>("--reset-fields") { Description = "Explicit image field resets (attributes, description)", Arity = ArgumentArity.OneOrMore, AllowMultipleArgumentsPerToken = true };
         var command = new Command("image", "Register an image for a processing step")
         {
             stepArgument,
             nameOption,
             typeOption,
             attributesOption,
-            resetFieldsOption,
             PluginsCommandGroup.ProfileOption,
-            PluginsCommandGroup.EnvironmentOption,
-            PluginsCommandGroup.SolutionOption
+            PluginsCommandGroup.EnvironmentOption
         };
 
         GlobalOptions.AddToCommand(command);
@@ -705,14 +697,22 @@ public static class RegisterCommand
             var attributes = parseResult.GetValue(attributesOption);
             var profile = parseResult.GetValue(PluginsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginsCommandGroup.EnvironmentOption);
-            var solution = parseResult.GetValue(PluginsCommandGroup.SolutionOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteImageAsync(stepName, name, type, attributes, profile, environment, solution, globalOptions, parseResult.GetValue(resetFieldsOption), cancellationToken);
+            return await ExecuteImageAsync(stepName, name, type, attributes, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
     }
+
+    /// <summary>The configuration's name for an image type given as pre, post or both; anything else is returned as it is.</summary>
+    internal static string? NormalizeImageType(string? imageType) => imageType?.ToLowerInvariant() switch
+    {
+        "pre" => "PreImage",
+        "post" => "PostImage",
+        "both" => "Both",
+        _ => imageType
+    };
 
     internal static async Task<int> ExecuteImageAsync(
         string stepName,
@@ -721,9 +721,7 @@ public static class RegisterCommand
         string? attributes,
         string? profile,
         string? environment,
-        string? solution,
         GlobalOptionValues globalOptions,
-        string[]? resetFields,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
         IOutputWriter? outputWriter = null)
@@ -733,13 +731,7 @@ public static class RegisterCommand
         try
         {
             // Normalize image type
-            var normalizedImageType = imageType.ToLowerInvariant() switch
-            {
-                "pre" => "PreImage",
-                "post" => "PostImage",
-                "both" => "Both",
-                _ => imageType
-            };
+            var normalizedImageType = NormalizeImageType(imageType)!;
 
             await using var serviceProvider = serviceProviderFactory is not null
                 ? await serviceProviderFactory(cancellationToken)
@@ -781,8 +773,7 @@ public static class RegisterCommand
             };
 
             imageConfig.PreserveLegacyPlaceholders();
-            imageConfig.ResetFields = resetFields?.ToList() ?? [];
-            var imageId = await registrationService.UpsertImageAsync(step.Id, imageConfig, step.Message, cancellationToken);
+            var imageId = await registrationService.UpsertImageAsync(step.Id, imageConfig, step.Message, createOnly: true, cancellationToken);
 
             var result = new RegisterImageResult
             {

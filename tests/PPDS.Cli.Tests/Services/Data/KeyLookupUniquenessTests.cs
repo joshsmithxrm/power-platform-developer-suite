@@ -48,7 +48,9 @@ public class KeyLookupUniquenessTests
                 _requests.Add(r);
                 if (_metadataFailure != null) throw _metadataFailure;
                 var metadata = new EntityMetadata { LogicalName = "account" };
-                typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Keys))!.SetValue(metadata, _keys);
+                // As Dataverse does: the keys come only with the columns (#1770).
+                if (((RetrieveEntityRequest)r).EntityFilters.HasFlag(EntityFilters.Attributes))
+                    typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Keys))!.SetValue(metadata, _keys);
                 return Task.FromResult<OrganizationResponse>(new RetrieveEntityResponse
                 {
                     Results = new ParameterCollection { ["EntityMetadata"] = metadata }
