@@ -73,6 +73,8 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Operation.PartialFailure` | Batch partially failed — report exact counts; never claim full success. |
 | `Operation.InProgress` | Conflicting operation already running — wait, don't double-submit. |
 | `Plugin.HasChildren` | Unregistering something with children — remove children first (message lists them). |
+| `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--force` does not help. |
+| `Plugin.InUse` | Something else, such as a data provider, uses the plug-in type; nothing was deleted — remove or change that first. |
 | `Solution.ImportFailed` | Check `ppds importjobs list` / `ppds importjobs get` for the job detail. |
 | `WebResource.Conflict` | Server copy changed since pull — re-pull, merge, then push. |
 | `View.ManagedComponentNotEditable` | Managed component — edits belong in the source (unmanaged) environment. |

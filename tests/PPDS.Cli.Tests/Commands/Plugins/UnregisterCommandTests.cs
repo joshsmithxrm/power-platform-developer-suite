@@ -1,6 +1,13 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using PPDS.Cli.Commands;
 using PPDS.Cli.Commands.Plugins;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
+using PPDS.Cli.Plugins.Registration;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Plugins;
@@ -12,6 +19,31 @@ public class UnregisterCommandTests
     public UnregisterCommandTests()
     {
         _command = UnregisterCommand.Create();
+    }
+
+    // A script can tell "something is in the way" from a failure by the exit code.
+    [Theory]
+    [InlineData(ErrorCodes.Plugin.HasChildren, ExitCodes.PreconditionFailed)]
+    [InlineData(ErrorCodes.Plugin.HasHiddenSteps, ExitCodes.PreconditionFailed)]
+    [InlineData(ErrorCodes.Plugin.InUse, ExitCodes.PreconditionFailed)]
+    [InlineData(ErrorCodes.Plugin.NotFound, ExitCodes.NotFoundError)]
+    [InlineData(ErrorCodes.Operation.NotSupported, ExitCodes.Failure)]
+    public async Task ExecuteAsync_ExitCodeFollowsTheRefusal(string code, int expected)
+    {
+        var id = Guid.NewGuid();
+        var service = new Mock<IPluginRegistrationService>();
+        service.Setup(s => s.GetPluginTypeByNameOrIdAsync(id.ToString(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginTypeInfo { Id = id, TypeName = "Contoso.Plugin" });
+        service.Setup(s => s.UnregisterPluginTypeAsync(id, false, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new UnregisterException("Refused.", "Contoso.Plugin", "Type", code));
+        using var output = new StringWriter();
+
+        var exit = await UnregisterCommand.ExecuteAsync("type", id.ToString(), force: false, null, null,
+            new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
+            _ => Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()), new JsonOutputWriter(output));
+
+        Assert.Equal(expected, exit);
+        Assert.Contains($"\"{code}\"", output.ToString());
     }
 
     #region Command Structure Tests

@@ -8,6 +8,12 @@ description: Model Context Protocol server for AI assistant integration
 
 The [Model Context Protocol](https://modelcontextprotocol.io) is an open standard that lets AI assistants call external tools through a uniform JSON-RPC interface. `PPDS.Mcp` is a stdio-based MCP server that exposes Power Platform and Dataverse operations as MCP tools, so assistants like Claude Code and Cursor can query metadata, run FetchXML or SQL, inspect plugin traces, and edit schema against your environments using the same authentication and services as the PPDS CLI.
 
+:::warning[Plug-in trace deletion in PPDS.Mcp 1.x]
+
+In PPDS.Mcp 1.2.2 and earlier, `ppds_plugin_traces_delete` can delete more plug-in traces than the call asks for, in some cases every trace in the environment. Start the server with `--read-only`, or turn the tool off in your MCP client. Read the [notice](../releases/trace-deletion-1x.md).
+
+:::
+
 ## Installation
 
 Install the server as a global .NET tool:

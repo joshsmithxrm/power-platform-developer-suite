@@ -76,8 +76,8 @@ public sealed class ConnectionReferencesAnalyzeTool : McpToolBase
         }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not ArgumentException)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
     }
 }

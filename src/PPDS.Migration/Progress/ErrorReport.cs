@@ -122,9 +122,19 @@ namespace PPDS.Migration.Progress
         public int SuccessCount { get; set; }
 
         /// <summary>
-        /// Gets or sets the number of failed records.
+        /// Gets or sets the number of records with a failure, each counted once:
+        /// <see cref="RecordsFailed"/> plus <see cref="RecordsIncomplete"/>.
         /// </summary>
         public int FailureCount { get; set; }
+
+        /// <summary>Records whose own write was rejected.</summary>
+        public int RecordsFailed { get; set; }
+
+        /// <summary>
+        /// Records that were written, and are counted in <see cref="RecordsImported"/>, but missed a deferred lookup,
+        /// file upload, state or status change or duplicate rule publication.
+        /// </summary>
+        public int? RecordsIncomplete { get; set; }
 
         /// <summary>
         /// Gets or sets writes known not to have run, excluded from the attempted total.
@@ -186,7 +196,7 @@ namespace PPDS.Migration.Progress
         public int TotalRecords { get; set; }
 
         /// <summary>
-        /// Gets or sets the failure count for this entity.
+        /// Gets or sets the number of records of this entity with a failure, each counted once.
         /// </summary>
         public int FailureCount { get; set; }
 
@@ -201,6 +211,11 @@ namespace PPDS.Migration.Progress
     /// </summary>
     public class DetailedError
     {
+        /// <summary>
+        /// Gets or sets the import phase that failed, by the name of its <see cref="MigrationPhase"/>.
+        /// </summary>
+        public string Phase { get; set; } = string.Empty;
+
         /// <summary>
         /// Gets or sets the entity logical name.
         /// </summary>

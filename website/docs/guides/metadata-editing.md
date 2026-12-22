@@ -104,6 +104,18 @@ Sitemap edits preserve translated labels. Prefer stable area/group IDs across
 languages; ambiguous labels require disambiguation. Use app mutations'
 `--publish` only when ready to publish that specific app.
 
+### Repair an app that cannot be imported
+
+An import fails with "The SiteMapName in the AppModuleSiteMap is null or empty"
+when the app's navigation has no name. CLI versions before 2.0 created such
+navigation with `add-table`. In the environment that has the app, save its
+navigation again with CLI 2.0 or later, and then export the solution again:
+
+```text
+ppds model-driven-app sitemap --app <app> --raw --unpublished --profile <profile> --environment <environment-url> > navigation.xml
+ppds model-driven-app set-sitemap-xml --app <app> --xml navigation.xml --publish --profile <profile> --environment <environment-url>
+```
+
 ## Preserve Timeline configuration
 
 CLI 1.4.2's FormXML schema accepts the standard Timeline parameter

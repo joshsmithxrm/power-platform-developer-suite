@@ -226,45 +226,54 @@ namespace PPDS.Migration.Import
             }
 
             // Pass 2: write the deferred lookups.
-            for (var group = 0; group < pending.Count; group++)
+            outcomes.Planned = pending.Sum(item => item.Updates.Count);
+            try
             {
-                var (entityName, fieldList, updates, sourceIds) = pending[group];
-                _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
-                    updates.Count, entityName, fieldList);
-
-                // Report initial progress
-                context.Progress.Report(new ProgressEventArgs
+                for (var group = 0; group < pending.Count; group++)
                 {
-                    Phase = MigrationPhase.ProcessingDeferredFields,
-                    Entity = entityName,
-                    Field = fieldList,
-                    Current = 0,
-                    Total = updates.Count,
-                    Message = $"Updating deferred fields: {fieldList}"
-                });
+                    var (entityName, fieldList, updates, sourceIds) = pending[group];
+                    _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
+                        updates.Count, entityName, fieldList);
 
-                var result = await ExecuteUpdatesAsync(
-                    entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
-
-                if (result.WasCancelled)
-                    throw new OperationCanceledException(cancellationToken);
-
-                var unconfirmed = result.Errors.Count(error => error.IsUnconfirmed);
-                if (unconfirmed > 0 || result.NotAttemptedCount > 0)
-                {
+                    // Report initial progress
                     context.Progress.Report(new ProgressEventArgs
                     {
                         Phase = MigrationPhase.ProcessingDeferredFields,
                         Entity = entityName,
-                        Message = $"{result.NotAttemptedCount:N0} deferred lookup update(s) not attempted. " +
-                                  $"{unconfirmed:N0} unconfirmed. Verify unconfirmed updates before retrying."
+                        Field = fieldList,
+                        Current = 0,
+                        Total = updates.Count,
+                        Message = $"Updating deferred fields: {fieldList}"
                     });
+
+                    var result = await ExecuteUpdatesAsync(
+                        entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
+
+                    if (result.WasCancelled)
+                        throw new OperationCanceledException(cancellationToken);
+
+                    var unconfirmed = result.Errors.Count(error => error.IsUnconfirmed);
+                    if (unconfirmed > 0 || result.NotAttemptedCount > 0)
+                    {
+                        context.Progress.Report(new ProgressEventArgs
+                        {
+                            Phase = MigrationPhase.ProcessingDeferredFields,
+                            Entity = entityName,
+                            Message = $"{result.NotAttemptedCount:N0} deferred lookup update(s) not attempted. " +
+                                      $"{unconfirmed:N0} unconfirmed. Verify unconfirmed updates before retrying."
+                        });
+                    }
+                    if (!result.IsSuccess && !context.Options.ContinueOnError)
+                    {
+                        outcomes.AddNotAttempted(pending.Skip(group + 1).Sum(item => item.Updates.Count));
+                        break;
+                    }
                 }
-                if (!result.IsSuccess && !context.Options.ContinueOnError)
-                {
-                    outcomes.AddNotAttempted(pending.Skip(group + 1).Sum(item => item.Updates.Count));
-                    break;
-                }
+            }
+            catch
+            {
+                outcomes.Stop();
+                throw;
             }
 
             stopwatch.Stop();
@@ -335,8 +344,11 @@ namespace PPDS.Migration.Import
             // A bulk call's outcomes are confirmed when it returns. The fallback counts each of its own
             // updates as it settles, and its result is never passed here, so nothing is counted twice.
             var offset = 0;
+            var returnedCalls = 0;
+            var oneByOne = false;
             void CaptureBulkResult(BulkOperationResult returned)
             {
+                returnedCalls++;
                 outcomes.AddUpdated(returned.SuccessCount);
                 outcomes.AddNotAttempted(returned.NotAttemptedCount);
                 var unconfirmed = 0;
@@ -366,14 +378,25 @@ namespace PPDS.Migration.Import
                     BulkOperationType.Update,
                     bulkOptions,
                     null, // clientOptions
-                    (_, recs) => ExecuteIndividualUpdatesAsync(
-                        entityName, recs.ToList(), sourceIds, fieldList, context, outcomes, cancellationToken),
+                    (_, recs) =>
+                    {
+                        oneByOne = true;
+                        return ExecuteIndividualUpdatesAsync(
+                            entityName, recs.ToList(), sourceIds, fieldList, context, outcomes, cancellationToken);
+                    },
                     progressAdapter,
                     bulkResultReturned: CaptureBulkResult,
                     cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (offset != 0 && !IsInterruption(context, ex))
+            catch (Exception ex)
             {
+                // The probe is the first call. An executor that stops with an exception publishes what it sent, and
+                // that is then the second one. Without it, nobody knows how far the call got.
+                if (!oneByOne && returnedCalls < 2)
+                    outcomes.AddUnknown(updates.Count - returnedCalls);
+                if (offset == 0 || IsInterruption(context, ex))
+                    throw;
+
                 // The probe settled. A later exception is a run diagnostic, not a second row rejection.
                 // Preserve all observed batches and let the caller see the original exception.
                 outcomes.MarkStop(ex, cleanupDiagnostic: true);
@@ -438,6 +461,10 @@ namespace PPDS.Migration.Import
                         });
                     }
 
+                    // The report failed while the request was out, so its answer is not known either.
+                    else if (client != null && IsInterruption(context, ex))
+                        outcomes.AddUnknown(1);
+
                     if (IsInterruption(context, ex))
                         interruption = ExceptionDispatchInfo.Capture(ex);
                     else if (!unconfirmed)
@@ -488,29 +515,24 @@ namespace PPDS.Migration.Import
                         Message = ConnectionStringRedactor.RedactExceptionMessage(rejection.Message)
                     });
 
-                    // A strict stop reports the rejection itself.
-                    if (context.Options.ContinueOnError)
-                    {
-                        outcomes.AddRejection(entityName, sourceIds[i],
-                            (rejection as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail?.ErrorCode,
-                            rejection.Message);
-                    }
-                    else
+                    outcomes.AddRejection(entityName, sourceIds[i],
+                        (rejection as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail?.ErrorCode,
+                        rejection.Message);
+                    if (!context.Options.ContinueOnError)
                     {
                         // A strict rejection is the primary outcome and stops the phase, once, even when the
                         // release then threw a cancellation or this import's own report failure (#2218). That
                         // secondary interruption is logged, not thrown. The rejection is marked so the importer
-                        // keeps the confirmed counts the interruption would have kept; it is still one failed
-                        // record, so it is not a cleanup diagnostic. Without such a release interruption the
-                        // strict stop is unchanged (#1945) and nothing is marked.
+                        // keeps the confirmed counts and the row recorded above (#1945). It is still one failed
+                        // record, so it is not a cleanup diagnostic.
                         if (interruption != null)
                         {
                             _logger?.LogDebug(interruption.SourceException,
                                 "Releasing the client for {Entity} record {RecordId} was interrupted after its update failed",
                                 entityName, updates[i].Id);
-                            outcomes.MarkStop(rejection, cleanupDiagnostic: false);
                         }
 
+                        outcomes.MarkStop(rejection, cleanupDiagnostic: false);
                         ExceptionDispatchInfo.Throw(rejection);
                     }
                 }

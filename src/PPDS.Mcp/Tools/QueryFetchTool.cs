@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Xml;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
 using PPDS.Cli.Services.Query;
@@ -64,10 +65,18 @@ public sealed class QueryFetchTool : McpToolBase
             McpToolErrorHelper.ThrowStructuredError(ex);
             throw; // unreachable — ThrowStructuredError always throws
         }
+        catch (Exception ex) when (ex is XmlException
+            || ex is ArgumentException { ParamName: nameof(fetchXml) } && !string.IsNullOrWhiteSpace(fetchXml))
+        {
+            // Not sent: the text is not XML, or it has no usable fetch and entity element.
+            McpToolErrorHelper.ThrowStructuredError(new PpdsException(ErrorCodes.Query.InvalidFetchXml,
+                ex is XmlException ? $"Invalid FetchXML: {ex.Message}" : ex.Message.Replace($" (Parameter '{nameof(fetchXml)}')", ""), ex));
+            throw; // unreachable — ThrowStructuredError always throws
+        }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not ArgumentException)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
     }
 }

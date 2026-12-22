@@ -123,7 +123,7 @@ public class RoleService : IRoleService
 
             return MapToRoleInfo(role);
         }
-        catch (Exception ex) when (ex.Message.Contains("does not exist"))
+        catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
         {
             return null;
         }

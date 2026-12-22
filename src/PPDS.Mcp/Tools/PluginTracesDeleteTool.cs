@@ -55,7 +55,7 @@ public sealed class PluginTracesDeleteTool : McpToolBase
         string[]? ids = null,
         [Description("Delete traces created more than this many days ago (a whole number from 1 to 36500; the cut-off is now in UTC less the days). Use for bulk cleanup.")]
         int? olderThanDays = null,
-        [Description("Delete traces of this plugin type: the whole class name with its namespace (e.g., 'Contoso.Plugins.AccountCreate'), not a part of it")]
+        [Description("Delete traces of this plugin type: the whole class name with its namespace (e.g., 'Contoso.Plugins.AccountCreate'), not a part of it. It covers the class in every assembly and version; to choose one, give the whole type text that ppds_plugin_traces_list shows.")]
         string? typeName = null,
         [Description("Delete traces of this message: the whole name (e.g., 'Create', 'Update')")]
         string? messageName = null,

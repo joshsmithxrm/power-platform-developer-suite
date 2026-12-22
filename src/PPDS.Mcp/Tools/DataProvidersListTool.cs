@@ -73,8 +73,8 @@ public sealed class DataProvidersListTool : McpToolBase
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
     }
 

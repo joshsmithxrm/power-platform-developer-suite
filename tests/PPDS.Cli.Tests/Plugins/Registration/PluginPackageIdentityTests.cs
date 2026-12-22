@@ -311,6 +311,24 @@ public sealed class PluginPackageIdentityTests
         Assert.Empty(_writes);
     }
 
+    [Fact]
+    public async Task SelectedPackageErrors_NameThePackageAndNeverItsRecordId()
+    {
+        var id = AddPackage("Friendly", "ppds_Example.Plugin", Package("Other.Artifact"));
+        var unknown = Guid.NewGuid();
+
+        var mismatch = await Assert.ThrowsAsync<PpdsException>(() => _service.ResolvePackageAsync(Package(), null, id.ToString()));
+        var missing = await Assert.ThrowsAsync<PpdsException>(() => _service.ResolvePackageAsync(Package(), null, unknown.ToString()));
+        var missingName = await Assert.ThrowsAsync<PpdsException>(() => _service.ResolvePackageAsync(Package(), null, "No.Such"));
+
+        Assert.Contains("'Friendly' contains artifact 'Other.Artifact'", mismatch.UserMessage);
+        Assert.DoesNotContain(id.ToString(), mismatch.UserMessage);
+        Assert.Equal(ErrorCodes.Plugin.NotFound, missing.ErrorCode);
+        Assert.DoesNotContain(unknown.ToString(), missing.UserMessage);
+        Assert.Contains("'No.Such' was not found", missingName.UserMessage);
+        Assert.Empty(_writes);
+    }
+
     [Theory]
     [InlineData("missing")]
     [InlineData("managed")]

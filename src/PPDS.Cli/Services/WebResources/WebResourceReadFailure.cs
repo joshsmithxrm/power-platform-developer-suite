@@ -21,36 +21,11 @@ namespace PPDS.Cli.Services.WebResources;
 internal static class WebResourceReadFailure
 {
     /// <summary>
-    /// Dataverse's language-independent "object does not exist" fault code (ObjectDoesNotExist, 0x80040217), which a
-    /// retrieve of a record id that does not exist returns.
-    /// </summary>
-    internal const int ObjectDoesNotExistErrorCode = unchecked((int)0x80040217);
-
-    /// <summary>
     /// Dataverse's "missing privilege" fault code (PrivilegeDenied, 0x80040220), for example "Principal user is
     /// missing prvReadWebResource privilege". The shared <see cref="AuthenticationErrorDetector"/> does not list it,
     /// so the pooled client passes it on as a plain fault.
     /// </summary>
     internal const int PrivilegeDeniedErrorCode = unchecked((int)0x80040220);
-
-    /// <summary>Only the resource request itself can establish absence.</summary>
-    internal static bool IsDoesNotExist(Exception ex)
-        => ReadCause(ex) is FaultException<OrganizationServiceFault> { Detail.ErrorCode: ObjectDoesNotExistErrorCode };
-
-    // A neutral SDK wrapper may hide the actual response. A timeout, cancellation,
-    // connection failure or already classified error is itself an outcome, even if
-    // its exception history includes an older "does not exist" fault.
-    private static Exception ReadCause(Exception ex)
-    {
-        while (ex.InnerException is { } inner &&
-               (ex.GetType() == typeof(Exception) || ex.GetType() == typeof(InvalidOperationException) ||
-                ex is System.Reflection.TargetInvocationException or AggregateException { InnerExceptions.Count: 1 }))
-        {
-            ex = inner;
-        }
-
-        return ex;
-    }
 
     private static bool IsTooManyRequests(Exception ex)
         => ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests }
@@ -64,7 +39,7 @@ internal static class WebResourceReadFailure
     /// <param name="cancellationToken">The caller's token: a cancellation it requested stays a cancellation.</param>
     internal static Exception? Translate(Exception ex, string what, CancellationToken cancellationToken)
     {
-        var cause = ReadCause(ex);
+        var cause = MissingRecord.Cause(ex);
         switch (cause)
         {
             case PpdsException:

@@ -547,10 +547,10 @@ public interface IPluginRegistrationService
     Task<UnregisterResult> UnregisterAssemblyAsync(Guid assemblyId, bool force = false, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Unregisters a plugin package and optionally all its assemblies, types, steps, and images.
+    /// Unregisters a plugin package with its assemblies and types, and optionally their steps and images.
     /// </summary>
     /// <param name="packageId">The package ID.</param>
-    /// <param name="force">If true, cascade delete all child entities. If false, fails when assemblies exist.</param>
+    /// <param name="force">If true, also deletes steps and images. If false, fails when types with steps exist, before anything is deleted.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result containing counts of deleted entities.</returns>
     Task<UnregisterResult> UnregisterPackageAsync(Guid packageId, bool force = false, CancellationToken cancellationToken = default);

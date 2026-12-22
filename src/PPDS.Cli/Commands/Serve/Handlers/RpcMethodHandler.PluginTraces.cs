@@ -190,7 +190,7 @@ public partial class RpcMethodHandler
             if (filter != null)
             {
                 deleteFilter = MapTraceFilterForDelete(filter);
-                PluginTraceDeleteFilter.EnsureRestricts(deleteFilter, DateTime.UtcNow);
+                PluginTraceDeleteFilter.EnsureRestricts(deleteFilter, DateTime.UtcNow, "filter.");
             }
         }
         catch (PpdsException ex)
