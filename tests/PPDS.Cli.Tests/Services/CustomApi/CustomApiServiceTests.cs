@@ -401,6 +401,7 @@ public class CustomApiServiceTests
     // gaps are filled, and a value it gives is kept.
     [Theory]
     [InlineData(null, null, null, "ppds_Api", "ppds_Api", "ppds_Api")]
+    [InlineData("Name", null, null, "Name", "Name", "Name")]
     [InlineData(null, "My API", null, "ppds_Api", "My API", "My API")]
     [InlineData("Name", "My API", "Does it", "Name", "My API", "Does it")]
     public async Task Create_SendsEveryColumnDataverseRequires(

@@ -239,7 +239,7 @@ public record CustomApiUpdateRequest(
 /// Parameters for registering a request parameter or response property.
 /// </summary>
 /// <param name="UniqueName">Unique parameter name.</param>
-/// <param name="DisplayName">Optional display name; the unique name when it is omitted.</param>
+/// <param name="DisplayName">Optional display name; the name when it is omitted, and the unique name when that is omitted too.</param>
 /// <param name="Name">Optional locale-independent name.</param>
 /// <param name="Description">Optional description.</param>
 /// <param name="Type">

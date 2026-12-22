@@ -659,14 +659,15 @@ public sealed class CustomApiService : ICustomApiService
 
     /// <summary>
     /// Sets the texts Dataverse requires on a new Custom API, request parameter or response property; all three
-    /// tables use the same column names. The name and display name default to the unique name, the description to
-    /// the display name (GH #2285).
+    /// tables use the same column names. The name defaults to the unique name, the display name to the name and the
+    /// description to the display name (GH #2285).
     /// </summary>
     private static void SetNames(Entity entity, string uniqueName, string? name, string? displayName, string? description)
     {
-        displayName = string.IsNullOrWhiteSpace(displayName) ? uniqueName : displayName;
+        name = string.IsNullOrWhiteSpace(name) ? uniqueName : name;
+        displayName = string.IsNullOrWhiteSpace(displayName) ? name : displayName;
         entity[CustomAPI.Fields.UniqueName] = uniqueName;
-        entity[CustomAPI.Fields.Name] = string.IsNullOrWhiteSpace(name) ? uniqueName : name;
+        entity[CustomAPI.Fields.Name] = name;
         entity[CustomAPI.Fields.DisplayName] = displayName;
         entity[CustomAPI.Fields.Description] = string.IsNullOrWhiteSpace(description) ? displayName : description;
     }
