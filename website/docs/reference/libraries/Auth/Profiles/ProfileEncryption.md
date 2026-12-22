@@ -48,16 +48,6 @@ Checks if a value is encrypted (has the ENCRYPTED: or CLEARTEXT: prefix).
 - Returns: True if the value carries one of the known prefixes.
 
 
-### Properties
-
-#### AllowCleartext
-
-`bool AllowCleartext { get; set; }`
-
-Process-wide override that, when set to true, allows cleartext
-persistence on non-Windows platforms. Primarily used by tests.
-
-
 ### Fields
 
 #### AllowCleartextEnvVar
