@@ -30,6 +30,7 @@ namespace PPDS.Cli.Tests.Commands.Data;
 public sealed class LoadNotAttemptedOutputTests : IDisposable
 {
     private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
+    private EnvironmentType? _type = EnvironmentType.Development;
     private readonly string _csvPath = Path.Combine(Path.GetTempPath(), $"ppds-load-noanswer-{Guid.NewGuid():N}.csv");
 
     public LoadNotAttemptedOutputTests() =>
@@ -54,6 +55,36 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         Assert.NotEqual(ExitCodes.Success, exit);
         Assert.Contains("'data.load' refused: shakedown session is active", stdout + stderr);
         Assert.Empty(fake.DescribeWriteRequests());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AProtectedEnvironment_NeedsItsAddress_AndADryRunSaysSo(bool json)
+    {
+        _type = null;
+        var fake = Fake(1);
+
+        var (preview, previewOut, previewError) = await RunAsync(fake, 1, json, CancellationToken.None, "--dry-run");
+        var (refused, refusedOut, refusedError) = await RunAsync(fake, 1, json, CancellationToken.None);
+
+        Assert.Equal(ExitCodes.Success, preview);
+        if (json)
+        {
+            using var output = JsonDocument.Parse(previewOut);
+            Assert.True(output.RootElement.GetProperty("environment").GetProperty("needsConfirmation").GetBoolean());
+        }
+        else
+        {
+            Assert.Contains($"add --confirm-env {TestEnvironmentConfirmation.Url}", previewError);
+        }
+
+        Assert.Equal(ExitCodes.ConfirmationRequired, refused);
+        Assert.Contains($"--confirm-env {TestEnvironmentConfirmation.Url}", refusedOut + refusedError);
+        Assert.Empty(fake.DescribeWriteRequests());
+
+        await RunAsync(fake, 1, json, CancellationToken.None, "--confirm-env", TestEnvironmentConfirmation.Url);
+        Assert.NotEmpty(fake.DescribeWriteRequests());
     }
 
     [Theory]
@@ -301,7 +332,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         FakeBulkDataverse fake, int parallelism, bool json, CancellationToken cancellationToken, params string[] options)
     {
         Task<ServiceProvider> Provider(string? profile, string? environment, CancellationToken ct) =>
-            Task.FromResult(new ServiceCollection()
+            Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation(_type)
                 .AddSingleton(fake.Pool.Object)
                 .AddSingleton(_shakedown)
                 .AddSingleton<IBulkOperationExecutor>(fake.CreateExecutor(maxParallelBatches: parallelism))

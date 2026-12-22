@@ -31,6 +31,8 @@ public sealed class ImportCommandOutcomeTests : IDisposable
     private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
     private ImportOptions? _importOptions;
     private bool _failOnClose;
+    private EnvironmentType? _sourceType = EnvironmentType.Development;
+    private EnvironmentType? _targetType = EnvironmentType.Development;
 
     public enum Scenario
     {
@@ -127,6 +129,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             });
 
         var services = new ServiceCollection();
+        services.AddEnvironmentConfirmation();
         services.AddSingleton<IDataverseConnectionPool>(_ => pool.Object);
         services.AddSingleton(importer.Object);
         services.AddSingleton(_shakedown);
@@ -438,6 +441,30 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         Assert.NotEqual(0, exit);
         Assert.Contains("refused: shakedown session is active", stdout);
         Assert.False(imported);
+    }
+
+    [Fact]
+    public async Task ACopy_NeedsOnlyItsTargetConfirmed()
+    {
+        var imports = 0;
+        ImportResult Import(IProgressReporter _)
+        {
+            imports++;
+            return new ImportResult { Success = true };
+        }
+
+        (_sourceType, _targetType) = (EnvironmentType.Production, EnvironmentType.Development);
+        Assert.Equal(0, (await InvokeCopyAsync(json: false, Import)).Exit);
+        Assert.Equal(1, imports);
+
+        (_sourceType, _targetType) = (EnvironmentType.Development, null);
+        var (refused, output) = await InvokeCopyAsync(json: false, Import);
+        Assert.Equal(11, refused);
+        Assert.Contains($"--confirm-env {TestEnvironmentConfirmation.Url}", output);
+        Assert.Equal(1, imports);
+
+        Assert.Equal(0, (await InvokeCopyAsync(json: false, Import, "--confirm-env", TestEnvironmentConfirmation.Url)).Exit);
+        Assert.Equal(2, imports);
     }
 
     [Fact]
@@ -797,15 +824,17 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                 return Task.FromResult(finish(progress));
             });
 
-        ServiceProvider Provider<T>(T instance, string url, Func<string, string?>? tableTypes) where T : class =>
-            new ServiceCollection().AddSingleton(instance)
+        ServiceProvider Provider<T>(T instance, string url, EnvironmentType? type, Func<string, string?>? tableTypes) where T : class =>
+            new ServiceCollection().AddEnvironmentConfirmation(type).AddSingleton(instance)
                 .AddSingleton(_ => new Mock<IDataverseConnectionPool>().AnswerTableTypes(tableTypes).Object).AddSingleton<IShakedownGuard>(_ => _failOnClose ? new FailsOnClose() : _shakedown).AddSingleton(new ResolvedConnectionInfo
             {
                 Profile = new AuthProfile(), EnvironmentUrl = url
             }).BuildServiceProvider();
 
         const string source = "https://source.invalid", target = "https://target.invalid";
-        var parsed = CopyCommand.Create(() => Provider(exporter.Object, source, _sourceTableTypes), () => Provider(importer.Object, target, _targetTableTypes))
+        var parsed = CopyCommand.Create(
+                () => Provider(exporter.Object, source, _sourceType, _sourceTableTypes),
+                () => Provider(importer.Object, target, _targetType, _targetTableTypes))
             .Parse(["--schema", schemaPath, "--temp-dir", _directory.FullName, "--source-env", source,
                 "--target-env", target, "--output-format", json ? "json" : "text", .. options]);
         Assert.Empty(parsed.Errors);
@@ -867,6 +896,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             });
 
         var services = new ServiceCollection();
+        services.AddEnvironmentConfirmation();
         services.AddSingleton<IDataverseConnectionPool>(_ => pool.Object);
         services.AddSingleton(importer.Object);
         services.AddSingleton(_shakedown);
