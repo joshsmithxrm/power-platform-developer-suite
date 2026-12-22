@@ -20,7 +20,7 @@ public interface IConnectionReferenceService
     /// <summary>
     /// Lists connection references.
     /// </summary>
-    /// <param name="solutionName">Optional solution filter (unique name).</param>
+    /// <param name="solutionName">Optional solution filter: a unique name, or an id. A solution that does not exist is refused.</param>
     /// <param name="unboundOnly">If true, only return connection references without a bound connection.</param>
     /// <param name="includeInactive">If true, include inactive connection references (default: false, active only).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -65,7 +65,7 @@ public interface IConnectionReferenceService
     /// Analyzes flow-connection reference relationships within a solution.
     /// Detects orphaned flows (referencing missing CRs) and orphaned CRs (not used by any flow).
     /// </summary>
-    /// <param name="solutionName">Optional solution filter (unique name).</param>
+    /// <param name="solutionName">Optional solution filter: a unique name, or an id. A solution that does not exist is refused.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>List of relationships including orphan detection.</returns>
     Task<FlowConnectionAnalysis> AnalyzeAsync(
