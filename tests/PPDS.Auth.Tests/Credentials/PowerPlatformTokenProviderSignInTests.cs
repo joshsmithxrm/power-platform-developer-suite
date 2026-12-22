@@ -1,12 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
 using System.Reflection;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Azure.Core;
+using Azure.Core.Pipeline;
 using Azure.Identity;
 using FluentAssertions;
 using Moq;
 using PPDS.Auth.Credentials;
+using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
 using Xunit;
 
@@ -114,6 +120,52 @@ public sealed class PowerPlatformTokenProviderSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task AzureDevOps_NamesTheMissingServiceConnection()
+    {
+        Environment.SetEnvironmentVariable("SYSTEM_OIDCREQUESTURI", "https://fixture.example.test/oidc");
+        Environment.SetEnvironmentVariable("SYSTEM_ACCESSTOKEN", "fixture-access-token");
+
+        using var provider = await PowerPlatformTokenProvider.FromProfileAsync(Profile(AuthMethod.AzureDevOpsFederated), Store());
+        var act = () => provider.GetTokenForResourceAsync(Resource);
+
+        await act.Should().ThrowAsync<AuthenticationException>().WithMessage("AZURESUBSCRIPTION_SERVICE_CONNECTION_ID is not set*");
+    }
+
+    /// <summary>Azure.Identity's own message ends at "authentication failed:", so this runs the real library.</summary>
+    [Fact]
+    public async Task ARefusedClientSecret_SaysWhy()
+    {
+        using var client = new HttpClient(new RefusingSignInServer());
+        var credential = new ClientSecretCredential("11111111-1111-1111-1111-111111111111", "app-id", "wrong-secret", new ClientSecretCredentialOptions
+        {
+            DisableInstanceDiscovery = true,
+            Transport = new HttpClientTransport(client),
+            Retry = { MaxRetries = 0 }
+        });
+        using var provider = new PowerPlatformTokenProvider(Profile(AuthMethod.ClientSecret), null, () => credential);
+
+        var failure = (await FluentActions.Awaiting(() => provider.GetTokenForResourceAsync(Resource)).Should().ThrowAsync<AuthenticationException>()).Which;
+
+        failure.Message.Should().EndWith("authentication failed: AADSTS7000215: Invalid client secret provided.").And.NotContain("wrong-secret");
+    }
+
+    private sealed class RefusingSignInServer : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            const string tenant = "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111";
+            var isDiscovery = request.RequestUri!.AbsolutePath.EndsWith("openid-configuration", StringComparison.Ordinal);
+            var body = isDiscovery
+                ? $$"""{"issuer":"{{tenant}}/v2.0","authorization_endpoint":"{{tenant}}/oauth2/v2.0/authorize","token_endpoint":"{{tenant}}/oauth2/v2.0/token"}"""
+                : """{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret provided."}""";
+            return Task.FromResult(new HttpResponseMessage(isDiscovery ? HttpStatusCode.OK : HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
+    [Fact]
     public async Task UsernamePassword_ReadsThePasswordByUserName()
     {
         using var provider = await PowerPlatformTokenProvider.FromProfileAsync(Profile(AuthMethod.UsernamePassword), Store());
@@ -141,6 +193,44 @@ public sealed class PowerPlatformTokenProviderSignInTests : IDisposable
 
         using var given = await PowerPlatformTokenProvider.FromProfileAsync(profile, Store(), "given-secret");
         SecretOf(given).Should().Be("given-secret");
+    }
+
+    [Fact]
+    public async Task UserNameWithPassword_SignsInAgain_OnlyForAnotherResourceOrAnExpiringToken()
+    {
+        var signIns = new List<string>();
+        var minutesLeft = 60;
+        var credential = new UsernamePasswordCredentialProvider.PasswordCredential((scopes, _) =>
+        {
+            signIns.Add(scopes[0]);
+            return Task.FromResult(new AccessToken($"token-{signIns.Count}", DateTimeOffset.UtcNow.AddMinutes(minutesLeft)));
+        });
+
+        (await TokenFor("a")).Should().Be("token-1");
+        (await TokenFor("a")).Should().Be("token-1");
+        minutesLeft = 4;
+        (await TokenFor("b")).Should().Be("token-2", "a token is only good for its own resource");
+        (await TokenFor("b")).Should().Be("token-3", "the last one was about to expire");
+        signIns.Should().Equal("a", "b", "b");
+
+        async Task<string> TokenFor(string scope) =>
+            (await credential.GetTokenAsync(new TokenRequestContext([scope]), CancellationToken.None)).Token;
+    }
+
+    /// <summary>Discovery and the connection that follows it must sign in with the same secret.</summary>
+    [Fact]
+    public async Task EnvironmentDiscovery_AlsoTakesTheEnvironmentVariableBeforeTheStore()
+    {
+        var store = new Mock<ISecureCredentialStore>();
+        store.Setup(s => s.GetAsync("app-id", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoredCredential { ApplicationId = "app-id", ClientSecret = "stored-secret" });
+
+        using (await BapEnvironmentService.FromProfileAsync(Profile(AuthMethod.ClientSecret), store.Object))
+            store.Verify(s => s.GetAsync("app-id", It.IsAny<CancellationToken>()), Times.Once);
+
+        Environment.SetEnvironmentVariable(CredentialProviderFactory.SpnSecretEnvVar, "variable-secret");
+        using (await BapEnvironmentService.FromProfileAsync(Profile(AuthMethod.ClientSecret), store.Object))
+            store.Verify(s => s.GetAsync("app-id", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private static object? SecretOf(PowerPlatformTokenProvider provider) => typeof(PowerPlatformTokenProvider)

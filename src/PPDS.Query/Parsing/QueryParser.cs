@@ -20,14 +20,13 @@ namespace PPDS.Query.Parsing
         /// <param name="sql">The SQL text to parse.</param>
         /// <returns>The parsed AST fragment.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="sql"/> is null.</exception>
-        /// <exception cref="QueryParseException">The SQL text contains syntax errors.</exception>
+        /// <exception cref="QueryParseException">The SQL text contains syntax errors, or cannot be read to its end.</exception>
         public TSqlFragment Parse(string sql)
         {
             if (sql is null)
                 throw new ArgumentNullException(nameof(sql));
 
-            using var reader = new StringReader(sql);
-            var fragment = _parser.Parse(reader, out IList<ParseError> errors);
+            var fragment = ParseWhole(sql, out var errors);
 
             if (errors.Count > 0)
                 throw new QueryParseException(errors, sql);
@@ -48,8 +47,7 @@ namespace PPDS.Query.Parsing
             if (sql is null)
                 throw new ArgumentNullException(nameof(sql));
 
-            using var reader = new StringReader(sql);
-            fragment = _parser.Parse(reader, out errors);
+            fragment = ParseWhole(sql, out errors);
 
             if (errors.Count > 0)
             {
@@ -103,6 +101,17 @@ namespace PPDS.Query.Parsing
         public Type GetStatementType(string sql)
         {
             return ParseStatement(sql).GetType();
+        }
+
+        /// <summary>Parses the text. Text that the parser left unread is an error like any other.</summary>
+        private TSqlFragment ParseWhole(string sql, out IList<ParseError> errors)
+        {
+            using var reader = new StringReader(sql);
+            var fragment = _parser.Parse(reader, out errors);
+            if (errors.Count == 0 && UnreadText.Find(sql, fragment?.ScriptTokenStream) is { } unread)
+                errors = new List<ParseError> { unread };
+
+            return fragment!;
         }
 
         private static IReadOnlyList<TSqlStatement> GetStatements(TSqlFragment fragment)

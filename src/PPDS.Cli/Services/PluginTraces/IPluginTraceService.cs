@@ -82,6 +82,8 @@ public interface IPluginTraceService
     /// restrict which traces match (no value, only empty, whitespace or wildcard text, an end date at or
     /// near now) is refused with a <see cref="PPDS.Cli.Infrastructure.Errors.PpdsValidationException"/> before anything is read;
     /// deleting every trace is <see cref="DeleteAllAsync"/>. See <see cref="PluginTraceDeleteFilter"/>.
+    /// Unlike a list, the type, message and table names match whole; for the type, that is the class name with its
+    /// namespace, or all the text Dataverse stores.
     /// </summary>
     /// <param name="filter">Filter criteria for traces to delete; its dates must be UTC.</param>
     /// <param name="progress">Progress callback reporting count of deleted traces.</param>
@@ -254,13 +256,13 @@ public sealed record PluginTraceDetail : PluginTraceInfo
 /// </summary>
 public sealed record PluginTraceFilter
 {
-    /// <summary>Gets or sets the plugin type name filter (contains).</summary>
+    /// <summary>Gets or sets the plugin type name filter (contains; whole name in a delete).</summary>
     public string? TypeName { get; init; }
 
-    /// <summary>Gets or sets the message name filter.</summary>
+    /// <summary>Gets or sets the message name filter (contains; whole name in a delete).</summary>
     public string? MessageName { get; init; }
 
-    /// <summary>Gets or sets the primary entity filter (contains).</summary>
+    /// <summary>Gets or sets the primary entity filter (contains; whole name in a delete).</summary>
     public string? PrimaryEntity { get; init; }
 
     /// <summary>Gets or sets the execution mode filter.</summary>
