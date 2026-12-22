@@ -102,7 +102,7 @@ describe('Service Bus forms', () => {
 
 it('opens a form only for the kinds of endpoint the panel has one for', () => {
     const form = (contractType: string) =>
-        serviceEndpointForm({ id: 'x', name: 'n', contractType, isWebhook: contractType === 'Webhook', authType: 'SASKey', isManaged: false } as ServiceEndpointDetail);
+        serviceEndpointForm({ id: 'x', name: 'n', contractType, isWebhook: contractType === 'Webhook', authType: 'SASKey', isManaged: false });
     expect(['Webhook', 'Queue', 'Topic', 'EventHub'].map(c => form(c)?.kind)).toEqual(['webhook', 'queue', 'topic', 'eventhub']);
     expect(['OneWay', 'TwoWay', 'Rest'].map(form)).toEqual([undefined, undefined, undefined]);
 });
