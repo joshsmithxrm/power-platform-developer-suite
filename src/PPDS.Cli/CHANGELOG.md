@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Daemon: `solutions/list` accepts `includeInternal` (default false), which the VS Code Solutions panel sends. It refused the whole request before (#2284).
 - Plug-in trace deletes by filter refuse a filter that cannot restrict the selection. The daemon also rejects unknown, repeated, blank or invalid filter fields before connecting, and validates targeted record IDs before dispatch. Use a restrictive filter or the explicit CLI delete-all command (#1939, #1823).
 
 ## [1.5.0] - Unreleased
