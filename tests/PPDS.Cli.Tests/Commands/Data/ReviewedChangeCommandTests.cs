@@ -364,6 +364,23 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         _written.Should().HaveCount(6);
     }
 
+    // The code counts as the confirmation before it is compared, so the comparison has to stop a code from elsewhere.
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task ACodeOfAnotherEnvironment_DoesNotOpenAProtectedOne(string verb)
+    {
+        var code = await CodeAsync(verb);
+        _type = EnvironmentType.Production;
+        _fake.OrganizationId = Guid.NewGuid();
+
+        var (exit, _, stderr) = await RunAsync(verb, null, "--reviewed", code);
+
+        exit.Should().Be(ExitCodes.InvalidArguments);
+        stderr.Should().Contain("The review code is for another change");
+        _written.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData("update")]
     [InlineData("delete")]
