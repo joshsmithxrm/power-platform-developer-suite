@@ -48,13 +48,16 @@ it('keeps read-only mode and an isolated store, and drops what would choose anot
 
 it('fails a panel that shows an error, reports one, or never finishes loading', async () => {
     const hiddenBanner = { text: '', visible: false }; // The Query panel's page always holds one.
-    const page = (loading, shown = []) => ({ locator: selector => selector.startsWith('.error-state')
+    const wait = (stuck, inner) => ({ ...inner, waitFor: async () => { if (stuck) throw new Error('timeout'); } });
+    const page = (statusLoading, shown = [], listLoading = false) => ({ locator: selector => selector.startsWith('.error-state')
         ? { allTextContents: async () => [hiddenBanner, ...shown.map(text => ({ text, visible: true }))]
             .filter(e => e.visible || !selector.endsWith(':visible')).map(e => e.text) }
-        : { filter: () => ({ waitFor: async () => { if (loading) throw new Error('timeout'); } }), textContent: async () => 'Loading...' } });
+        : { first: () => wait(selector.startsWith('.loading-state') && listLoading), filter: () => wait(statusLoading),
+            textContent: async () => 'Loading...' } });
     const quiet = { dialogs: [{ kind: 'information', message: 'Done' }] };
     await waitUntilLoaded(page(false), quiet, []);
     await expect(waitUntilLoaded(page(true), quiet, [])).rejects.toThrow('still loading');
+    await expect(waitUntilLoaded(page(false, [], true), quiet, [])).rejects.toThrow('still loading');
     await expect(waitUntilLoaded(page(false, ['Refused']), quiet, [])).rejects.toThrow('Refused');
     await expect(waitUntilLoaded(page(false), { dialogs: [{ kind: 'error', message: 'Failed' }] }, [])).rejects.toThrow('Failed');
     await expect(waitUntilLoaded(page(false), quiet, ['Script error'])).rejects.toThrow('Script error');

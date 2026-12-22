@@ -44,6 +44,8 @@ export async function waitUntilLoaded(page, vscode, errors, timeout = 120_000) {
     const status = page.locator('#status-text');
     try {
         await status.filter({ hasNotText: /loading/i }).waitFor({ timeout });
+        // The Metadata Browser's status changes when its choices arrive, while its tables are still loading.
+        await page.locator('.loading-state:visible').first().waitFor({ state: 'hidden', timeout });
     } catch {
         throw new Error(`The panel is still loading after ${timeout / 1000} seconds: ${await status.textContent()}`);
     }
