@@ -159,10 +159,14 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
             this.solutionFilter ? { environmentUrl: this.environmentUrl, solutionId: this.solutionFilter } : null);
     }
 
-    protected override async onEnvironmentChanged(): Promise<void> {
-        // Reset solution filter on environment change
+    protected override showLoading(): void {
+        // The chosen solution belongs to the previous environment.
         this.solutionFilter = null;
         this.rememberSolution();
+        super.showLoading();
+    }
+
+    protected override async onEnvironmentChanged(): Promise<void> {
         void this.loadSolutionList();
         await this.loadEnvironmentVariables();
     }
@@ -305,7 +309,9 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
     }
 
     private async syncDeploymentSettings(): Promise<void> {
-        if (!this.solutionFilter) {
+        // The user can pick another environment before the file is chosen. The sync is for the one it was started on.
+        const { solutionFilter, environmentUrl, profileName } = this;
+        if (!solutionFilter) {
             vscode.window.showWarningMessage('Please select a solution before syncing deployment settings.');
             return;
         }
@@ -333,10 +339,10 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
                     const tokenDisposable = progressToken.onCancellationRequested(() => cts.cancel());
                     try {
                         return await this.daemon.environmentVariablesSyncDeploymentSettings(
-                            this.solutionFilter!,
+                            solutionFilter,
                             uri.fsPath,
-                            this.environmentUrl,
-                            this.profileName,
+                            environmentUrl,
+                            profileName,
                             cts.token,
                         );
                     } finally {

@@ -167,6 +167,14 @@ test('Environment Variables closes the details and the edit form', async ({ page
     });
 });
 
+test('Environment Variables keeps Sync ready when there is nothing to sync', async ({ page }) => {
+    const panel = await open(page, 'EnvironmentVariablesPanel');
+    await page.locator('#sync-btn').click();
+    await expect.poll(() => panel.state.dialogs.map(dialog => dialog.message)).toEqual(['Please select a solution before syncing deployment settings.']);
+    await expect(page.locator('#sync-btn')).toBeEnabled();
+    await expect(page.locator('#sync-btn')).toHaveText('Sync Settings');
+});
+
 test('Plugin Traces deletes and exports nothing of the previous environment', async ({ page }) => {
     const panel = await open(page, 'PluginTracesPanel');
     await expect(page.locator('#trace-level-indicator')).toHaveText('Exception');

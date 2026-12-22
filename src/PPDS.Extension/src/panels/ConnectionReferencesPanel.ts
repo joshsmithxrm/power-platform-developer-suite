@@ -169,9 +169,13 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
         await this.loadConnectionReferences();
     }
 
-    protected override async onEnvironmentChanged(): Promise<void> {
-        // Reset solution filter to default on environment change (CR-09)
+    protected override showLoading(): void {
+        // The chosen solution belongs to the previous environment. The default one has the same id everywhere (CR-09).
         this.solutionFilter = DEFAULT_SOLUTION_ID;
+        super.showLoading();
+    }
+
+    protected override async onEnvironmentChanged(): Promise<void> {
         void this.loadSolutionList();
         await this.loadConnectionReferences();
     }
@@ -318,7 +322,9 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     }
 
     private async syncDeploymentSettings(): Promise<void> {
-        if (!this.solutionFilter) {
+        // The user can pick another environment before the file is chosen. The sync is for the one it was started on.
+        const { solutionFilter, environmentUrl, profileName } = this;
+        if (!solutionFilter) {
             vscode.window.showWarningMessage('Please select a solution before syncing deployment settings.');
             return;
         }
@@ -346,10 +352,10 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                     const tokenDisposable = progressToken.onCancellationRequested(() => cts.cancel());
                     try {
                         return await this.daemon.environmentVariablesSyncDeploymentSettings(
-                            this.solutionFilter!,
+                            solutionFilter,
                             uri.fsPath,
-                            this.environmentUrl,
-                            this.profileName,
+                            environmentUrl,
+                            profileName,
                             cts.token,
                         );
                     } finally {

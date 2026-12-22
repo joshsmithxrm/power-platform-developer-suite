@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { window } from 'vscode';
 import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../../daemonClient.js';
+import { ConnectionReferencesPanel } from '../../panels/ConnectionReferencesPanel.js';
+import { EnvironmentVariablesPanel } from '../../panels/EnvironmentVariablesPanel.js';
 import { ImportJobsPanel } from '../../panels/ImportJobsPanel.js';
 import { PluginsPanel } from '../../panels/PluginsPanel.js';
 import { QueryPanel } from '../../panels/QueryPanel.js';
@@ -15,10 +18,13 @@ import type { WebResourceFileSystemProvider } from '../../providers/WebResourceF
 const host = vi.hoisted(() => ({ panels: [] as any[] }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
+    ProgressLocation: { Notification: 15 },
+    CancellationTokenSource: class { token = { isCancellationRequested: false }; cancel = vi.fn(); dispose = vi.fn(); },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/'), parse: (value: string) => value },
     env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
     window: {
-        showInformationMessage: vi.fn(), showWarningMessage: vi.fn(), showErrorMessage: vi.fn(),
+        showInformationMessage: vi.fn(), showWarningMessage: vi.fn(), showErrorMessage: vi.fn(), showSaveDialog: vi.fn(),
+        withProgress: (_options: unknown, task: (...args: unknown[]) => unknown) => task({}, { onCancellationRequested: () => ({ dispose: vi.fn() }) }),
         createWebviewPanel: vi.fn(() => {
             const panel = {
                 reveal: vi.fn(), dispose: vi.fn(), title: '', onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
@@ -37,6 +43,8 @@ vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: 
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 vi.mock('../../commands/queryHistoryCommand.js', () => ({ showQueryHistory: vi.fn() }));
 
+const FILE = { fsPath: 'f' } as vscode.Uri;
+const DEFAULT_SOLUTION = 'fd140aaf-4df4-11dd-bd17-0019b9312238';
 const A = 'https://a.crm.dynamics.com';
 const C = 'https://c.crm.dynamics.com';
 const PICK = { profileName: 'q', url: C, displayName: 'Env C', type: null };
@@ -71,6 +79,9 @@ function fakeDaemon() {
         dataProvidersList: vi.fn(async () => ({ dataProviders: [], dataSources: [] })),
         solutionsList: vi.fn(async () => ({ solutions: [] })),
         webResourcesList: vi.fn(async () => ({ resources: [], totalCount: 0 })),
+        environmentVariablesList: vi.fn(async () => ({ variables: [], totalCount: 0 })),
+        connectionReferencesList: vi.fn(async () => ({ references: [], totalCount: 0 })),
+        environmentVariablesSyncDeploymentSettings: vi.fn(async () => ({ filePath: 'f', environmentVariables: {}, connectionReferences: {} })),
         querySql: vi.fn(async () => ({ success: true, columns: [], records: [], count: 0, moreRecords: false, pagingCookie: null, executionTimeMs: 1 })),
     };
     return { daemon, hold };
@@ -83,6 +94,8 @@ const fsp = { registerEnvironment: vi.fn(), openWebResource: vi.fn(), onDidSaveW
 const query = (daemon: DaemonClient) => QueryPanel.show(uri, daemon, undefined, A, 'Env A');
 const importJobs = (daemon: DaemonClient) => ImportJobsPanel.show(uri, daemon, A, 'Env A');
 const plugins = (daemon: DaemonClient) => PluginsPanel.show(uri, daemon, A, 'Env A');
+const variables = (daemon: DaemonClient) => EnvironmentVariablesPanel.show(uri, daemon, context, A, 'Env A');
+const references = (daemon: DaemonClient) => ConnectionReferencesPanel.show(uri, daemon, A, 'Env A');
 const webResources = (daemon: DaemonClient) => WebResourcesPanel.show(uri, daemon, context, A, 'Env A', fsp as unknown as WebResourceFileSystemProvider);
 
 const opened: { dispose(): void }[] = [];
@@ -154,6 +167,34 @@ describe('a pick is shown before the daemon has answered (#2123)', () => {
         expect(tree.posted().at(-1)).toEqual({ command: 'loading', target: { environmentUrl: C, profileName: 'q' } });
         tree.release();
         await pickingInTree;
+    });
+
+    it.each<[string, (daemon: DaemonClient) => unknown, string | null]>([
+        ['Environment Variables', variables, null],
+        ['Connection References', references, DEFAULT_SOLUTION],
+    ])('%s syncs no solution of the previous environment in the new one', async (_name, show, solutionOfC) => {
+        const { panel, daemon, pick, release } = await started(show, 'envList');
+        const sent = daemon.environmentVariablesSyncDeploymentSettings;
+        await panel.handleMessage({ command: 'filterBySolution', solutionId: 'solution-of-a' });
+
+        // Started on A, but the file is chosen after the pick: still A and its solution.
+        let choose!: (file: vscode.Uri) => void;
+        vi.mocked(window.showSaveDialog).mockReturnValueOnce(new Promise(resolve => { choose = resolve; }));
+        const syncing = panel.handleMessage({ command: 'syncDeploymentSettings' });
+        const picking = pick();
+        await settle();
+        choose(FILE);
+        await syncing;
+        expect(sent.mock.calls).toEqual([['solution-of-a', 'f', A, 'p', expect.anything()]]);
+
+        // Started while the daemon still owes the answer about C.
+        sent.mockClear();
+        vi.mocked(window.showSaveDialog).mockResolvedValueOnce(FILE);
+        await panel.handleMessage({ command: 'syncDeploymentSettings' });
+        expect(sent.mock.calls).toEqual(solutionOfC === null ? [] : [[solutionOfC, 'f', C, 'q', expect.anything()]]);
+
+        release();
+        await picking;
     });
 
     it('opens no web resource under the id of the previous environment', async () => {
