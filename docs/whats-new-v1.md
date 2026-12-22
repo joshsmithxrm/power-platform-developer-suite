@@ -2,7 +2,7 @@
 
 **Power Platform Developer Suite** (PPDS) is a multi-surface developer toolkit for Microsoft Power Platform and Dataverse. One codebase ships as a CLI, TUI, VS Code extension, Model Context Protocol (MCP) server, and a set of reusable .NET libraries — so you can move between your terminal, editor, and AI assistant without giving up a single feature. v1.0.0 is the first public, stable release.
 
-This document is a feature inventory for first-time readers. If you are tracking deltas from the beta releases, each package has its own `CHANGELOG.md`.
+This document is a feature inventory for first-time readers. If you are tracking deltas from the beta releases, see the [changelog](../CHANGELOG.md).
 
 ---
 
@@ -160,6 +160,5 @@ Use GitHub to report bugs or request features:
 
 ## Further reading
 
-- Per-package release notes — see the `CHANGELOG.md` in each `src/PPDS.*` directory.
-- Root changelog index — [`CHANGELOG.md`](../CHANGELOG.md).
+- Release notes — [`CHANGELOG.md`](../CHANGELOG.md), which also links the changelogs of the extension and PPDS.Plugins.
 - Contributing — [`CONTRIBUTING.md`](../CONTRIBUTING.md).

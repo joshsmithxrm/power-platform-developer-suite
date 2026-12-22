@@ -5,7 +5,7 @@ description: Commands, options and MCP tools that PPDS 2.0 removed or renamed, a
 
 # Upgrade to PPDS 2.0
 
-PPDS 2.0 is unreleased. This page lists the commands and options that the CLI removes or renames, the tools that the MCP server removes, and what changes for new plug-in registration files. The changelogs of the [CLI](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Cli/CHANGELOG.md) and the [MCP server](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Mcp/CHANGELOG.md) have every other change.
+PPDS 2.0 is unreleased. This page lists the commands and options that the CLI removes or renames, the tools that the MCP server removes, and what changes for new plug-in registration files. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md) has every other change.
 
 ## Removed and renamed commands and options
 

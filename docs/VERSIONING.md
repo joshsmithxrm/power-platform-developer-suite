@@ -45,13 +45,13 @@ Versions follow Semantic Versioning 2.0.0, applied to the contract in section 2.
 
 3.3 Only a major removes or changes something in the contract.
 
-Rules 3.1 to 3.3 are applied to every pull request: its description carries the required "Breaking" line, a pull request that is breaking carries the `breaking-change` label, and whoever prepares a release looks for that label before choosing the version.
+Rules 3.1 to 3.3 are applied to every pull request: its description carries the required "Breaking" line, a pull request that is breaking carries the `breaking-change` label, and whoever prepares a release looks for that label before choosing the version. In the changelog of the shared version, an entry that starts with "Breaking" can only be in the section of a new major version. An entry that ships earlier under 3.4 or 3.5 names that rule, as "docs/VERSIONING.md 3.4". The Changelog Check and the Python tests check this, and a `v` tag that does not follow it is not published.
 
 3.4 A data-safety fix is the exception to 3.1 to 3.3. A change that stops PPDS writing wrong data, changing rows the statement did not select, writing to the wrong environment, or returning a silently wrong result may ship in any release, even when it refuses something that was accepted before. It always comes with an advisory (section 6).
 
 Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved profiles, such as keeping an unreadable `profiles.json` unchanged when all profiles are cleared. They are a data-safety fix and need an advisory at release ([maintainer decision](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2001#issuecomment-7651924258)).
 
-3.5 Raising a floor (dropping a target framework, raising the minimum VS Code version or the minimum C library version) is a breaking change, with one exception: a target framework that its vendor no longer supports may be dropped in a minor release, if the release before it announced the drop. Adding a target framework is a minor change. PPDS.Auth, PPDS.Dataverse, PPDS.Migration, PPDS.Cli and PPDS.Mcp keep net8.0 and net9.0 beside net10.0 in PPDS 2.0 and drop them in a later release under this rule ([maintainer decision](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1739#issuecomment-7020932723): "Keep in 2.0; drop later").
+3.5 Raising a floor (dropping a target framework, raising the minimum VS Code version or the minimum C library version) is a breaking change, with one exception: a target framework that its vendor no longer supports may be dropped in a minor release, if the release before it announced the drop. Adding a target framework is a minor change. PPDS.Dataverse, PPDS.Migration, PPDS.Cli and PPDS.Mcp keep net8.0 and net9.0 beside net10.0 in PPDS 2.0 and drop them in a later release under this rule ([maintainer decision](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1739#issuecomment-7020932723): "Keep in 2.0; drop later").
 
 3.6 Exit codes and error codes are append-only within a major. Changing which code a command returns for an existing outcome is a breaking change, unless it moves a user error out of the internal-error code.
 
@@ -107,7 +107,7 @@ The rules above are the policy. The checks below are not built yet; until one is
 
 | Rule | Not built yet | Issue |
 |---|---|---|
-| 3.1 to 3.3 | The Changelog Check reads the "Breaking" statement and the `breaking-change` label, but no check compares the label with the version of a release; the [runbook](maintainers/runbooks/release.md#1-prepare) has the search for it. The Changelog Check is not a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
+| 3.1 to 3.3 | The version of a release is checked against the entries that the shared changelog marks as breaking, not against the `breaking-change` label; the [runbook](maintainers/runbooks/release.md#1-prepare) has the search for it. The versions of the extension and PPDS.Plugins are not checked. The Changelog Check, which compares the "Breaking" statement, the label and the entry, is not a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
 | 3.6 | The values of the exit codes are pinned by a test; the table of the codes each command returns, and the test that checks it, are not built | [#1672](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1672) |
 | 3.7 | The frozen example files catch a change only to the values they contain, and no check compares the registration or mapping schema with the schema of the previous CLI release or refuses an edit to a frozen file | None yet |
 | 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |

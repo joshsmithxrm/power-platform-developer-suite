@@ -8,12 +8,12 @@ using Xunit;
 public class ChangelogTests
 {
     private const string UnreleasedHeader = "## [Unreleased]";
-    private const string ReleasedHeader = "## [1.0.0]";
+    private const string ReleasedHeader = "## [PPDS.Dataverse 1.0.0]";
 
     [Fact]
     public void Dataverse_Changelog_DocumentsRelocatedServicesInReleasedSection()
     {
-        var path = Path.Combine(PathHelpers.RepoRoot(), "src", "PPDS.Dataverse", "CHANGELOG.md");
+        var path = Path.Combine(PathHelpers.RepoRoot(), "CHANGELOG.md");
         Assert.True(File.Exists(path), $"CHANGELOG not found: {path}");
         var changelog = File.ReadAllText(path);
 

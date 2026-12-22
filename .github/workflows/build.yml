@@ -42,7 +42,7 @@ jobs:
               - '!src/PPDS.Extension/**'
               - '!tests/**/*.py'
             test_inputs:
-              - '{src/PPDS.Extension/src/daemonProtocol.ts,src/PPDS.Dataverse/CHANGELOG.md,tests/**/[Ff]ixtures/**}'
+              - '{src/PPDS.Extension/src/daemonProtocol.ts,CHANGELOG.md,tests/**/[Ff]ixtures/**}'
             extension:
               - '{src/PPDS.Extension/**,.nvmrc,package*.json,.github/workflows/build.yml}'
 

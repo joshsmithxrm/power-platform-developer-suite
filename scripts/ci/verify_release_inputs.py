@@ -274,8 +274,16 @@ def verify_vsix(path: Path, tag: str, cli_version: str, target: str, source: str
             raise Error("VSIX bundled CLI bytes differ from validated build output")
 
 
+# GitHub refuses a release body of more than 125,000 characters. The rest is for the marker that the body ends with.
+MAX_NOTES = 120_000
+
+
 def changelog_notes(text: str, version: str) -> str:
-    """Return the notes of a version. A release candidate without a section of its own uses the one of its version."""
+    """Return the notes of a version. A release candidate without a section of its own uses the one of its version.
+
+    A section that is too long for a GitHub release gives its introduction, the number of changes of each package and
+    a link to the whole section.
+    """
     headings = list(re.finditer(r"^## \[([^\]\r\n]+)\][^\r\n]*$", text, re.MULTILINE))
     matches = [index for index, heading in enumerate(headings) if heading.group(1) == version]
     if not matches and "-" in version:
@@ -289,7 +297,25 @@ def changelog_notes(text: str, version: str) -> str:
     notes = re.split(r"(?m)^\[[^\]]+\]:", notes)[0].strip()
     if not notes or not re.search(r"(?m)^[-*] \S", notes):
         raise Error("Release CHANGELOG section has no release notes")
+    if len(notes) > MAX_NOTES:
+        notes = short_notes(notes, headings[index].group(0))
     return notes + "\n"
+
+
+def short_notes(notes: str, heading: str) -> str:
+    intro, *parts = re.split(r"(?m)^### ", notes)
+    counts = []
+    for part in parts:
+        entries = re.findall(r"(?m)^[-*] .*$", part)
+        breaking = sum(1 for entry in entries if re.match(r"[-*] \*\*Breaking\b", entry))
+        counts.append(f"- {part.splitlines()[0].strip()}: {len(entries)} changes, {breaking} of them breaking")
+    # The anchor GitHub gives the heading. cli_release_plan points the link at the released commit.
+    anchor = re.sub(r"[^\w\- ]", "", heading.removeprefix("## ").strip().lower()).replace(" ", "-")
+    link = f"https://github.com/{public.REPOSITORY}/blob/main/CHANGELOG.md#{anchor}"
+    short = "\n".join([intro.strip(), "", f"The full list is too long for this page. [Read it in the changelog]({link}):", "", *counts]).strip()
+    if len(short) > MAX_NOTES:
+        raise Error("The introduction of the CHANGELOG section is too long for a GitHub release")
+    return short
 
 
 def cli_release_plan(pages: Any, tag: str, sha: str, run_id: str, notes: str, directory: Path, *, require_complete: bool = False) -> dict:

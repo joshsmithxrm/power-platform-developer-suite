@@ -23,7 +23,13 @@ var services = new ServiceCollection();
 
 services.AddDataverseConnectionPool(options =>
 {
-    options.Connections.Add(new DataverseConnection("Target", connectionString));
+    options.Connections.Add(new DataverseConnection("Target")
+    {
+        Url = "https://yourorg.crm.dynamics.com",
+        TenantId = "<tenant-id>",
+        ClientId = "<app-id>",
+        ClientSecret = Environment.GetEnvironmentVariable("DATAVERSE_SECRET")
+    });
 });
 
 services.AddDataverseMigration(options =>

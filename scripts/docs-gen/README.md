@@ -58,12 +58,12 @@ Each generator writes diagnostics to stderr and a deterministic file list to std
 The ordinary `--assemblies` command reflects one directory with
 the default package list, and it does not establish coverage of every target
 framework. The existing `docs-release.yml` builds CLI/MCP at net10.0; its ordinary
-library output alone is not the four-library, ten-framework stable handoff.
+library output alone is not the three-library stable handoff.
 The workflow's activation and publishing behavior are unchanged by this route.
 
 For a complete refresh, prepare a schema-1 input manifest using
 [`library-coverage-manifest.example.json`](library-coverage-manifest.example.json).
-Supply all ten pairs: Auth, Dataverse and Migration at net8.0/net9.0/net10.0,
+Supply all seven pairs: Dataverse and Migration at net8.0/net9.0/net10.0,
 and Plugins at net462. Each entry names its package, TFM, relative DLL path,
 actual DLL SHA-256 and adjacent XML-doc SHA-256. Replace every example hash;
 examples are not execution evidence. Preserve the source/package provenance and
