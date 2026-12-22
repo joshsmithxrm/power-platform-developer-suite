@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Breaking:** `ppds_connection_references_list` and `ppds_environment_variables_list` refuse a solution that does not exist with `Operation.NotFound`, instead of returning an empty list. `solutionId` accepts a unique name or an id (#2295).
+
 ## [1.3.0] - Unreleased
 
 ### Added
