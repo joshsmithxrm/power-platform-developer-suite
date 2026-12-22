@@ -101,7 +101,7 @@ ppds forms list --entity account
 
 | Need | Use instead |
 |------|-------------|
-| The data inside the tables | ppds-query (reads/DML), ppds-data (bulk) |
+| The data inside the tables | ppds-query (reads), ppds-data (changes) |
 | Ship schema changes to another environment | ppds-solutions-alm |
 | Web resource files referenced by forms | ppds-webresources |
 | Auth, environment selection, error codes | ppds-core |
