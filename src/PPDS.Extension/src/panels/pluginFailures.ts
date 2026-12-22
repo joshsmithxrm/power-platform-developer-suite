@@ -1,9 +1,9 @@
 /** How the Plugins panel words a failure the daemon reports. */
 
-/** Daemon error codes for an unregister refused because the record still has children (`force` is false). */
+/** Daemon error codes for an unregister refused because the record still has children, which the panel never deletes with it. */
 const HAS_CHILDREN_CODES = new Set(['Plugin.HasChildren', 'ServiceEndpoint.HasDependents', 'CustomApi.HasDependents']);
 
-/** The panel's wording for that refusal, by node type: the daemon's own message tells CLI users to use --force. */
+/** The panel's wording for that refusal, by node type: the daemon's own message names an option of the CLI. */
 const HAS_CHILDREN_REASONS: Readonly<Record<string, string>> = {
     package: 'steps are registered on its plug-in types. Unregister those steps first.',
     assembly: 'steps are registered on its plug-in types. Unregister those steps first.',
@@ -44,7 +44,7 @@ export function writeFailure(error: unknown): string {
 
 /**
  * Why an unregister failed, in the panel's words. Refusals the panel knows are worded by their
- * code: the daemon's messages are written for the CLI and carry record ids and `ppds ... --force`
+ * code: the daemon's messages are written for the CLI and carry record ids and `ppds`
  * command lines. Any other message is shown as it is, unless it holds an id; then a generic
  * sentence with the code is shown instead.
  */

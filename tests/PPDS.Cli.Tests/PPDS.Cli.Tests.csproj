@@ -67,6 +67,7 @@
     <Compile Include="..\Shared\HangBackstop.cs" Link="Shared\HangBackstop.cs" />
     <!-- In-process Dataverse stand-in behind the real bulk executor (#1946). -->
     <Compile Include="..\Shared\FakeBulkDataverse.cs" Link="Shared\FakeBulkDataverse.cs" />
+    <Compile Include="..\Shared\TableTypes.cs" Link="Shared\TableTypes.cs" />
   </ItemGroup>
 
 </Project>

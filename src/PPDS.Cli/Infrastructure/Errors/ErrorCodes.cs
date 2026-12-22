@@ -463,10 +463,10 @@ public static class ErrorCodes
         /// <summary>Entity has child components that must be removed first.</summary>
         public const string HasChildren = "Plugin.HasChildren";
 
-        /// <summary>A hidden step, usually the one Dataverse makes for a Custom API, is in the way of an unregister. --force does not help.</summary>
+        /// <summary>A hidden step, usually the one Dataverse makes for a Custom API, is in the way of an unregister. --cascade does not help.</summary>
         public const string HasHiddenSteps = "Plugin.HasHiddenSteps";
 
-        /// <summary>Something else, for example a data provider or a workflow, uses the record to unregister or one of its plugin types. Nothing was deleted, and --force does not help.</summary>
+        /// <summary>Something else, for example a data provider or a workflow, uses the record to unregister or one of its plugin types. Nothing was deleted, and --cascade does not help.</summary>
         public const string InUse = "Plugin.InUse";
 
         /// <summary>Specified user for impersonation was not found.</summary>
@@ -541,7 +541,7 @@ public static class ErrorCodes
         /// <summary>Input validation failed (binding type, bound entity, parameter type, etc.).</summary>
         public const string ValidationFailed = "CustomApi.ValidationFailed";
 
-        /// <summary>Custom API has parameters/properties that must be removed first (use --force to cascade).</summary>
+        /// <summary>Custom API has parameters/properties that must be removed first (use --cascade).</summary>
         public const string HasDependents = "CustomApi.HasDependents";
 
         /// <summary>Parameter or response property not found by ID.</summary>

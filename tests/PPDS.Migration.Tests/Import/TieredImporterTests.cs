@@ -12,6 +12,7 @@ using PPDS.Migration.Import;
 using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Import;
@@ -3489,6 +3490,7 @@ public class TieredImporterTests
 
         // Set up pool statistics to avoid null reference
         _connectionPool.Setup(p => p.Statistics).Returns(new PoolStatistics());
+        _connectionPool.AnswerTableTypes();
 
         _prober = new BulkOperationProber(_bulkExecutor.Object);
         _deferredFieldProcessor = new DeferredFieldProcessor(_connectionPool.Object, _prober);
@@ -4467,7 +4469,7 @@ public class TieredImporterTests
         Assert.Contains("useCurrentUser", error.Message);
         Assert.Empty(_pluginStepManager.Invocations);
         Assert.Empty(_bulkExecutor.Invocations);
-        Assert.Empty(_connectionPool.Invocations);
+        Assert.All(_connectionPool.Invocations, call => Assert.IsType<RetrieveMetadataChangesRequest>(call.Arguments[0]));
     }
 
     [Theory]

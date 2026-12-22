@@ -274,8 +274,8 @@ describe('plugin tree context-menu commands', () => {
         ['assembly', ASM_ID, 'Plugin.HasChildren', 'assembly "S": steps are registered on its plug-in types. Unregister those steps first.'],
         ['serviceEndpoint', `serviceendpoint:${SE_ID}`, 'ServiceEndpoint.HasDependents', 'service endpoint "S": steps are registered on it. Unregister those steps first.'],
         ['customApi', `customapi:${API_ID}`, 'CustomApi.HasDependents', 'custom API "S": it has request parameters or response properties, which the panel does not delete with it.'],
-    ])('words a has-children refusal of a %s by its code, without the CLI\'s --force advice', async (nodeType, nodeId, code, expected) => {
-        const rejected = vi.fn().mockRejectedValue(refusal(code, 'Cannot unregister. Use --force to cascade delete.'));
+    ])('words a has-children refusal of a %s by its code, without the CLI\'s --cascade advice', async (nodeType, nodeId, code, expected) => {
+        const rejected = vi.fn().mockRejectedValue(refusal(code, 'Cannot unregister. Use --cascade to cascade delete.'));
         const daemon = fakeDaemon({ pluginsUnregister: rejected, serviceEndpointsUnregister: rejected, customApisUnregister: rejected });
         const panel = openPanel(daemon);
         confirmWith('Unregister');
@@ -283,7 +283,7 @@ describe('plugin tree context-menu commands', () => {
         await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
 
         expect(posted()).toContainEqual({ command: 'actionError', message: `Failed to unregister ${expected}` });
-        expect(JSON.stringify(posted())).not.toContain('--force');
+        expect(JSON.stringify(posted())).not.toContain('--cascade');
     });
 
     it.each([['package', PKG_ID], ['assembly', ASM_ID], ['type', STEP_ID]])('names the custom API whose hidden step is in the way of a %s', async (nodeType, nodeId) => {
@@ -301,7 +301,7 @@ describe('plugin tree context-menu commands', () => {
     });
 
     it.each([['package', PKG_ID, 'one of its plug-in types'], ['type', STEP_ID, 'it']])('names the data provider that uses a %s', async (nodeType, nodeId, used) => {
-        const error = Object.assign(new Error('Try \'ppds data-providers unregister\'. --force does not help.'), { data: { code: 'Plugin.InUse', target: '"Contoso data" uses Contoso.Plugin' } });
+        const error = Object.assign(new Error('Try \'ppds data-providers unregister\'. --cascade does not help.'), { data: { code: 'Plugin.InUse', target: '"Contoso data" uses Contoso.Plugin' } });
         const panel = openPanel(fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(error) }));
         confirmWith('Unregister');
 
@@ -343,7 +343,7 @@ describe('plugin tree context-menu commands', () => {
     });
 
     const packageOwned = `Cannot unregister assembly: Contoso.Plugins. Assembly is owned by plugin package ${PKG_ID}. `
-        + `Unregister the owning package instead: ppds plugins unregister package ${PKG_ID} --force.`;
+        + `Unregister the owning package instead: ppds plugins unregister package ${PKG_ID} --cascade.`;
 
     it('words an assembly-in-a-package refusal with the package name from the tree, without an id or a CLI line', async () => {
         const daemon = fakeDaemon({
@@ -406,7 +406,7 @@ describe('plugin tree context-menu commands', () => {
         const messages: Array<[string, string]> = [
             ['Plugin.NotFound', `Step with ID ${STEP_ID} not found.`],
             ['Operation.NotSupported', packageOwned],
-            ['Plugin.HasChildren', `Cannot unregister step ${STEP_ID}. Use --force to cascade delete all images.`],
+            ['Plugin.HasChildren', `Cannot unregister step ${STEP_ID}. Use --cascade to cascade delete all images.`],
             ['ServiceEndpoint.NotFound', `Service endpoint with ID '${SE_ID}' was not found.`],
             ['CustomApi.NotFound', `Custom API with ID '${API_ID}' was not found.`],
             ['Operation.Internal', `Internal error in CustomApisUnregisterAsync. CorrelationId: ${API_ID}.`],

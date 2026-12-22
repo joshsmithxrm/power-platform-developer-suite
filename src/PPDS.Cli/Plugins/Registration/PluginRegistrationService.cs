@@ -1840,6 +1840,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 ? new EntityReference(SystemUser.EntityLogicalName, impersonatingUserId.Value) : null;
 
         var mutations = new PluginMutationJournal();
+        Guid? newSecureConfigId = null;
         try
         {
             Guid stepId;
@@ -1867,8 +1868,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                         // Create new secure config entity and link to step
                         var secureConfigEntity = new Entity(SecureConfigEntityName);
                         secureConfigEntity["secureconfig"] = stepConfig.SecureConfiguration;
-                        var newSecureConfigId = await mutations.RunAsync(SecureConfigEntityName, "create", "secureConfiguration", null, () => CreateAsync(secureConfigEntity, client, cancellationToken), cancellationToken);
-                        entity.SdkMessageProcessingStepSecureConfigId = new EntityReference(SecureConfigEntityName, newSecureConfigId);
+                        newSecureConfigId = await mutations.RunAsync(SecureConfigEntityName, "create", "secureConfiguration", null, () => CreateAsync(secureConfigEntity, client, cancellationToken), cancellationToken);
+                        entity.SdkMessageProcessingStepSecureConfigId = new EntityReference(SecureConfigEntityName, newSecureConfigId.Value);
                     }
                 }
 
@@ -1897,8 +1898,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 {
                     var secureConfigEntity = new Entity(SecureConfigEntityName);
                     secureConfigEntity["secureconfig"] = stepConfig.SecureConfiguration;
-                    var secureConfigId = await mutations.RunAsync(SecureConfigEntityName, "create", "secureConfiguration", null, () => CreateAsync(secureConfigEntity, client, cancellationToken), cancellationToken);
-                    entity.SdkMessageProcessingStepSecureConfigId = new EntityReference(SecureConfigEntityName, secureConfigId);
+                    newSecureConfigId = await mutations.RunAsync(SecureConfigEntityName, "create", "secureConfiguration", null, () => CreateAsync(secureConfigEntity, client, cancellationToken), cancellationToken);
+                    entity.SdkMessageProcessingStepSecureConfigId = new EntityReference(SecureConfigEntityName, newSecureConfigId.Value);
                 }
 
                 stepId = await CreateStepAsync(entity, solutionName, client, cancellationToken, mutations);
@@ -1914,6 +1915,22 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         }
         catch (Exception ex)
         {
+            // Dataverse refused the step, so nothing uses the secure configuration just created for it, and nobody
+            // would find the secret there. After any other failure the step may exist and use it.
+            if (newSecureConfigId is { } unused && DataverseRefusal.Find(ex) is not null
+                && !mutations.Outcomes.Any(o => o.Phase == "row" && o.Outcome == "acknowledged"))
+            {
+                try
+                {
+                    await mutations.RunAsync(SecureConfigEntityName, "delete", "secureConfiguration", unused,
+                        () => DeleteAsync(SecureConfigEntityName, unused, client, cancellationToken), cancellationToken);
+                }
+                catch (Exception cleanup)
+                {
+                    // The refusal is what the caller has to see. The outcomes list the row that may be left.
+                    _logger.LogWarning(cleanup, "The secure configuration {SecureConfigId} of a refused step was not deleted", unused);
+                }
+            }
             mutations.Attach(ex);
             throw;
         }
@@ -1955,7 +1972,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        // Dataverse string conditions are case-insensitive by default (PluginImageNames), so several rows can match.
+        // Dataverse ignores case, accents and trailing spaces here (PluginImageNames), so several rows can match.
         // Choose independently of server order: the exact-case row, otherwise the earliest created, then the lowest
         // ID. The update writes the configured name, so a case-only difference converges.
         var existing = results.Entities
@@ -1964,6 +1981,12 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             .ThenBy(e => e.GetAttributeValue<DateTime?>(SdkMessageProcessingStepImage.Fields.CreatedOn) ?? DateTime.MaxValue)
             .ThenBy(e => e.Id)
             .FirstOrDefault();
+        var storedName = existing?.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Name);
+        // Dataverse equates names that PluginImageNames keeps apart. The row can be another configured image.
+        if (!createOnly && storedName != null && !PluginImageNames.Same(storedName, imageConfig.Name))
+            throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                $"Dataverse treats the image name '{imageConfig.Name}' as the same as '{storedName}', which this step already has. " +
+                "The image was not written. Give the images names that differ in more than accents or similar letters.");
         // Registering never changes an existing image (GH #2267).
         if (createOnly && existing != null)
             throw new PpdsException(ErrorCodes.Operation.Duplicate,
@@ -2537,7 +2560,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         if (images.Count > 0 && !force)
         {
             throw new UnregisterException(
-                $"Cannot unregister step: {step.Name}. Step has {images.Count} image(s). Use --force to cascade delete all images.",
+                $"Cannot unregister step: {step.Name}. Step has {images.Count} image(s). Use --cascade to cascade delete all images.",
                 step.Name,
                 "Step",
                 ErrorCodes.Plugin.HasChildren,
@@ -2604,7 +2627,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         if (steps.Count > 0 && !force)
         {
             throw new UnregisterException(
-                $"Cannot unregister plugin type: {pluginType.TypeName}. Type has {steps.Count} active step(s). Use --force to cascade delete all steps and images.",
+                $"Cannot unregister plugin type: {pluginType.TypeName}. Type has {steps.Count} active step(s). Use --cascade to cascade delete all steps and images.",
                 pluginType.TypeName,
                 "Type",
                 ErrorCodes.Plugin.HasChildren,
@@ -2672,7 +2695,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             if (uses.Count > 0)
                 throw new UnregisterException(
                     $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. A data provider still uses {(entityType == "Type" ? "it" : "one of its plugin types")}: {string.Join(", ", uses)}. " +
-                    "Nothing was deleted. Remove that data provider with 'ppds data-providers unregister', or give it another type, then try again. --force does not help.",
+                    "Nothing was deleted. Remove that data provider with 'ppds data-providers unregister', or give it another type, then try again. --cascade does not help.",
                     entityName, entityType, ErrorCodes.Plugin.InUse)
                 {
                     InTheWay = string.Join(", ", uses)
@@ -2692,7 +2715,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         if (others > 0)
             throw new UnregisterException(
                 $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. {others} other component(s) still use it, for example a workflow that runs one of its activities. " +
-                "Nothing was deleted. Remove or change them first, then try again. --force does not help.",
+                "Nothing was deleted. Remove or change them first, then try again. --cascade does not help.",
                 entityName, entityType, ErrorCodes.Plugin.InUse);
     }
 
@@ -2727,7 +2750,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         {
             throw new UnregisterException(
                 $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. Something else still uses it, for example a workflow that runs one of its activities. " +
-                "Nothing was deleted. Remove or change that first, then try again. --force does not help.",
+                "Nothing was deleted. Remove or change that first, then try again. --cascade does not help.",
                 entityName,
                 entityType,
                 ErrorCodes.Plugin.InUse);
@@ -2807,7 +2830,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         if (totalSteps > 0 && !force)
         {
             throw new UnregisterException(
-                $"Cannot unregister assembly: {assembly.Name}. Assembly has {types.Count} plugin type(s) with {totalSteps} active step(s). Use --force to cascade delete all children.",
+                $"Cannot unregister assembly: {assembly.Name}. Assembly has {types.Count} plugin type(s) with {totalSteps} active step(s). Use --cascade to cascade delete all children.",
                 assembly.Name,
                 "Assembly",
                 ErrorCodes.Plugin.HasChildren,
@@ -2875,11 +2898,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         // A hidden step in any assembly must stop this before the first assembly loses its types.
         var steps = await ListStepsToUnregisterAsync("Package", package.Name, types, cancellationToken);
 
-        // A package always brings its assemblies and their types, so only steps, which someone added, need --force.
+        // A package always brings its assemblies and their types, so only steps, which someone added, need --cascade.
         if (steps.Count > 0 && !force)
         {
             throw new UnregisterException(
-                $"Cannot unregister package: {package.Name}. Package has {assemblies.Count} assembly(ies) with {types.Count} plugin type(s) and {steps.Count} active step(s). Use --force to cascade delete all children.",
+                $"Cannot unregister package: {package.Name}. Package has {assemblies.Count} assembly(ies) with {types.Count} plugin type(s) and {steps.Count} active step(s). Use --cascade to cascade delete all children.",
                 package.Name,
                 "Package",
                 ErrorCodes.Plugin.HasChildren,

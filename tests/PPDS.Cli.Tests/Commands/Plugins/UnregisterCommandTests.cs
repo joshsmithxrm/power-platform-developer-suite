@@ -39,7 +39,7 @@ public class UnregisterCommandTests
             .ThrowsAsync(new UnregisterException("Refused.", "Contoso.Plugin", "Type", code));
         using var output = new StringWriter();
 
-        var exit = await UnregisterCommand.ExecuteAsync("type", id.ToString(), force: false, null, null,
+        var exit = await UnregisterCommand.ExecuteAsync("type", id.ToString(), cascade: false, null, null,
             new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
             _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()), new JsonOutputWriter(output));
 
@@ -76,12 +76,11 @@ public class UnregisterCommandTests
     }
 
     [Fact]
-    public void Create_HasOptionalForceOption()
+    public void Create_HasOptionalCascadeOption()
     {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--force");
+        var option = _command.Options.FirstOrDefault(o => o.Name == "--cascade");
         Assert.NotNull(option);
         Assert.False(option.Required);
-        Assert.Contains("-f", option.Aliases);
     }
 
     [Fact]
@@ -133,16 +132,9 @@ public class UnregisterCommandTests
     }
 
     [Fact]
-    public void Parse_WithForceOption_Succeeds()
+    public void Parse_WithCascadeOption_Succeeds()
     {
-        var result = _command.Parse("assembly MyPlugin --force");
-        Assert.Empty(result.Errors);
-    }
-
-    [Fact]
-    public void Parse_WithForceShortAlias_Succeeds()
-    {
-        var result = _command.Parse("assembly MyPlugin -f");
+        var result = _command.Parse("assembly MyPlugin --cascade");
         Assert.Empty(result.Errors);
     }
 
@@ -186,7 +178,7 @@ public class UnregisterCommandTests
     {
         var result = _command.Parse(
             "assembly MyPlugin " +
-            "--force " +
+            "--cascade " +
             "--profile dev " +
             "--environment https://org.crm.dynamics.com " +
             "--output-format Json");

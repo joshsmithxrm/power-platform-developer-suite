@@ -292,7 +292,7 @@ public sealed class CustomApiService : ICustomApiService
             throw new PpdsException(
                 ErrorCodes.CustomApi.HasDependents,
                 $"Custom API '{existing.UniqueName}' has {allDependents.Count} parameter(s)/property(ies). " +
-                "Use --force to cascade delete.");
+                "Use --cascade to delete them as well.");
         }
 
         if (allDependents.Count > 0)

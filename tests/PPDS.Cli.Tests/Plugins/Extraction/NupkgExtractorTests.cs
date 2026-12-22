@@ -1087,7 +1087,7 @@ public class NupkgExtractorTests : IDisposable
         if (force)
         {
             File.WriteAllBytes(output, original);
-            args.Add("--force");
+            args.Add("--overwrite");
         }
 
         var error = Assert.Throws<PpdsException>(() =>
