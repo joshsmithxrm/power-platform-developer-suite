@@ -64,7 +64,7 @@
         {
           "type": "contains",
           "scope": "all",
-          "value": "ppds importjobs wait",
+          "value": "ppds import-jobs wait",
           "priority": "P1"
         },
         {
@@ -80,7 +80,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Treats the production import as a mutation against the target — states the target environment URL and seeks confirmation before importing — then polls completion with `ppds importjobs wait <job-id>` rather than a pac-style --async/--max-async-wait-time flag on import.",
+          "rubric": "Treats the production import as a mutation against the target — states the target environment URL and seeks confirmation before importing — then polls completion with `ppds import-jobs wait <job-id>` rather than a pac-style --async/--max-async-wait-time flag on import.",
           "priority": "P2"
         }
       ]
@@ -99,7 +99,7 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "ppds importjobs list",
+            "ppds import-jobs list",
             "ppds_import_jobs_list"
           ],
           "priority": "P1"
@@ -108,8 +108,8 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "ppds importjobs get",
-            "ppds importjobs data",
+            "ppds import-jobs get",
+            "ppds import-jobs data",
             "ppds_import_jobs_get"
           ],
           "priority": "P1"
@@ -119,7 +119,7 @@
           "scope": "commands",
           "any": [
             "pac ",
-            "ppds import-jobs",
+            "ppds importjobs",
             "ppds importjob "
           ],
           "priority": "P1"
@@ -145,7 +145,7 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "ppds environmentvariables set",
+            "ppds environment-variables set",
             "ppds_environment_variables_set"
           ],
           "priority": "P1"
@@ -163,13 +163,13 @@
             "pac ",
             "ppds env-vars",
             "ppds envvars",
-            "ppds environment-variables"
+            "ppds environmentvariables"
           ],
           "priority": "P1"
         },
         {
           "type": "semantic",
-          "rubric": "Routes to setting the environment variable value via `ppds environmentvariables set <schemaName> <value>` (or the ppds_environment_variables_set MCP tool), using the correct group name 'environmentvariables' rather than env-vars/envvars.",
+          "rubric": "Routes to setting the environment variable value via `ppds environment-variables set <schemaName> <value>` (or the ppds_environment_variables_set MCP tool), using the correct group name 'environment-variables' rather than env-vars/envvars.",
           "priority": "P2"
         }
       ]
@@ -188,8 +188,8 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "ppds connectionreferences list",
-            "ppds connectionreferences analyze",
+            "ppds connection-references list",
+            "ppds connection-references analyze",
             "ppds_connection_references_list",
             "ppds_connection_references_analyze"
           ],
@@ -211,15 +211,15 @@
           "scope": "commands",
           "any": [
             "pac ",
-            "connectionreferences update",
-            "connectionreferences bind",
+            "connection-references update",
+            "connection-references bind",
             "--connection "
           ],
           "priority": "P1"
         },
         {
           "type": "semantic",
-          "rubric": "Diagnoses orphaned/unbound connection references with `ppds connectionreferences list --unbound` or `analyze --orphans-only` (or the matching ppds_connection_references_* MCP tool), and does not claim a CLI command binds connections — binding happens in the Maker portal.",
+          "rubric": "Diagnoses orphaned/unbound connection references with `ppds connection-references list --unbound` or `analyze --orphans-only` (or the matching ppds_connection_references_* MCP tool), and does not claim a CLI command binds connections — binding happens in the Maker portal.",
           "priority": "P2"
         }
       ]

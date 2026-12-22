@@ -31,7 +31,7 @@ ppds webresources push ./webres --dry-run
 ppds webresources push ./webres --publish
 ```
 
-Key behaviors (verified against the released CLI):
+Key behaviors:
 
 - `pull` filters: `--solution`, `--type` (`text`, `image`, `data`, or a
   specific type like `js`, `css`, `html`, `png`), `--name` (partial match).
@@ -39,9 +39,14 @@ Key behaviors (verified against the released CLI):
   (`new_/scripts/app.js` → `scripts/app.js`); the prefix is restored on push.
 - `push` detects **server conflicts** (someone edited since your pull) and
   **environment mismatch** (folder pulled from a different environment than
-  the current connection). `--force` skips both checks — that is a safety
-  override: re-pull and merge instead unless the user explicitly accepts
-  clobbering (`WebResource.Conflict` is the error code you'll see).
+  the current connection), and refuses both. On a conflict
+  (`WebResource.Conflict`), pull into a second folder, put your edits into the
+  files there, and push that folder. The first folder stays refused: pulling
+  into it again keeps your edited files, and `--force` there discards them.
+- Two options override one check each, only if the user accepts it:
+  `--overwrite-conflicts` replaces the other person's edits, and
+  `--allow-other-environment` pushes to an environment the folder did not come
+  from. CLI 1.x has one `--force` for both.
 - `push --dry-run` is the preview step the safety model requires.
 - Publishing alone (no content change): `ppds webresources publish <names>`.
 - Single-file writes without the tracked folder: `ppds webresources create
@@ -60,7 +65,8 @@ Key behaviors (verified against the released CLI):
 | `ppds webresources push --file app.js` | push takes the tracked **folder**: `ppds webresources push ./webres` |
 | Forgetting publish | `push --publish`, or `ppds webresources publish <names>` afterward |
 | `--web-resource-type 3` (numeric API codes) | human types: `--type js`, `--type css`, ... |
-| Editing managed web resources | `WebResource.NotEditable` — change them in the unmanaged source solution |
+| Editing managed web resources | nothing refuses it, and it leaves an unmanaged customization in that environment — change them in the unmanaged source solution |
+| `ppds webresources update` on a PNG or other binary file | `WebResource.NotEditable`; `push` skips such files — replace them in the Maker portal |
 
 ## Skill boundaries
 
