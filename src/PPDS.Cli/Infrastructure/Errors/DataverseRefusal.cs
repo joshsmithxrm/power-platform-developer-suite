@@ -14,6 +14,8 @@ namespace PPDS.Cli.Infrastructure.Errors;
 internal static partial class DataverseRefusal
 {
     private const int MaxReasonLength = 2000;
+    /// <summary>How much of the text is searched. More than is shown, because leaving out ids and a stack trace shortens it.</summary>
+    private const int MaxSearchedLength = 10_000;
     private const int MaxNamedComponents = 5;
     private const int PrivilegeDenied = unchecked((int)0x80040220);
 
@@ -34,26 +36,30 @@ internal static partial class DataverseRefusal
     /// would not help.
     /// </summary>
     internal static string Code(FaultException<OrganizationServiceFault> fault)
-        => fault.Detail?.ErrorCode == PrivilegeDenied || MissingPrivilege().IsMatch(fault.Message)
+        => fault.Detail?.ErrorCode == PrivilegeDenied || MissingPrivilege().IsMatch(Searched(fault))
             ? ErrorCodes.External.MissingPrivilege
             : ErrorCodes.External.DataverseRefused;
 
     /// <summary>Why Dataverse refused. A missing privilege is named without the ids Dataverse puts around it.</summary>
     internal static string Reason(FaultException<OrganizationServiceFault> fault)
     {
-        if (MissingPrivilege().Match(fault.Message) is { Success: true } missing)
+        var text = Searched(fault);
+        if (MissingPrivilege().Match(text) is { Success: true } missing)
         {
             var table = missing.Groups["table"] is { Success: true } named ? $" for the table '{named.Value}'" : "";
             return $"The signed-in user is missing the Dataverse privilege {missing.Groups["privilege"].Value}{table}. " +
                 "An administrator can add it to one of the user's security roles.";
         }
 
-        if (string.IsNullOrWhiteSpace(fault.Message))
+        if (string.IsNullOrWhiteSpace(text))
             return $"Dataverse refused the request and gave no reason (error 0x{fault.Detail?.ErrorCode ?? 0:X8}).";
 
-        var text = RecordId().Replace(ConnectionStringRedactor.RedactExceptionMessage(StackTrace().Replace(fault.Message, "")), "(id)");
+        text = RecordId().Replace(ConnectionStringRedactor.RedactExceptionMessage(StackTrace().Replace(text, "")), "(id)");
         return "Dataverse refused the request: " + (text.Length > MaxReasonLength ? text[..MaxReasonLength] + " (cut off)" : text);
     }
+
+    private static string Searched(FaultException<OrganizationServiceFault> fault)
+        => fault.Message is { Length: > MaxSearchedLength } text ? text[..MaxSearchedLength] : fault.Message ?? string.Empty;
 
     /// <summary>
     /// The message of a PPDS refusal, followed by what it leaves out: the names of the components that block a
@@ -83,7 +89,7 @@ internal static partial class DataverseRefusal
     private static partial Regex MissingPrivilege();
 
     // Dataverse can add the stack trace of its own code to the text, for example for a table name that exists.
-    [GeneratedRegex(@"\r?\n\s*at [^\s(]+\(.*", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    [GeneratedRegex(@"\r?\n[ \t]*at [^\s(]+\(.*", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex StackTrace();
 
     [GeneratedRegex(@"\{?\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b\}?|\b[0-9a-f]{32}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

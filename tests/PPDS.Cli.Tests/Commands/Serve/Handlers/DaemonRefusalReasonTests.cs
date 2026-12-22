@@ -94,6 +94,26 @@ public class DaemonRefusalReasonTests
         Assert.True(thrown.Message.Length < 2100);
     }
 
+    // A plug-in can write any text. The first search took 24 seconds on 125,000 line breaks.
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    [InlineData("\n ")]
+    [InlineData("\n   at ")]
+    [InlineData(" is missing prvReadThing privilege")]
+    [InlineData("for entity 'x")]
+    [InlineData("0123abcd-")]
+    public async Task ALongText_IsReadQuickly(string repeated)
+    {
+        var fault = Fault("Refused." + string.Concat(Enumerable.Repeat(repeated, 250_000)));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        await Refuse(fault);
+        await Refuse(new PpdsException(ErrorCodes.Operation.NotFound, "Not found.", fault));
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"It took {watch.Elapsed}.");
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("  ")]

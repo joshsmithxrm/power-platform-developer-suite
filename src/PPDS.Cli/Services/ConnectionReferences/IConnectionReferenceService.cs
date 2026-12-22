@@ -83,7 +83,7 @@ public interface IConnectionReferenceService
     /// <returns>The updated connection reference info.</returns>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
     /// Thrown when the connection reference does not exist (ErrorCode = Operation.NotFound)
-    /// or the update fails (ErrorCode = External.ServiceUnavailable).
+    /// or Dataverse refuses the update (ErrorCode = External.ServiceUnavailable). Any other failure is thrown as it is.
     /// </exception>
     Task<ConnectionReferenceInfo> BindAsync(
         string logicalName,
