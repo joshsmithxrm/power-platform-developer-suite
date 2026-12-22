@@ -50,14 +50,19 @@ public static class UpdateTrack
     /// version; a newer pre-release alone is not offered. On the pre-release track it targets the
     /// highest newer version of either kind, which is what <c>dotnet tool update --prerelease</c> installs.</para>
     /// <para><see cref="UpdateChannel.Stable"/> and <see cref="UpdateChannel.PreRelease"/> switch
-    /// track explicitly and target the latest version of that kind whenever any update exists.</para>
+    /// track explicitly whenever any update exists: to the latest stable version, or to the highest
+    /// version of either kind.</para>
     /// </remarks>
     public static UpdateTarget? SelectTarget(UpdateCheckResult result, UpdateChannel channel)
     {
         ArgumentNullException.ThrowIfNull(result);
 
         if (channel == UpdateChannel.PreRelease)
-            return result.UpdateAvailable ? new UpdateTarget(true, result.LatestPreReleaseVersion) : null;
+        {
+            return result.UpdateAvailable
+                ? new UpdateTarget(true, Highest(result.LatestStableVersion, result.LatestPreReleaseVersion))
+                : null;
+        }
 
         // Stable, and any value outside the enum (as before this decision was shared).
         if (channel != UpdateChannel.Current)

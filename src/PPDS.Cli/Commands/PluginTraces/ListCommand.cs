@@ -411,10 +411,10 @@ public static class ListCommand
         }
     }
 
-    private static void WriteTextOutput(List<PluginTraceInfo> traces)
+    internal static void WriteTextOutput(List<PluginTraceInfo> traces)
     {
-        Console.WriteLine($"{"Type",-35} {"Message",-12} {"Entity",-20} {"Mode",-6} {"Duration",-10} {"Status",-6} {"Created",-20}");
-        Console.WriteLine(new string('-', 115));
+        Console.WriteLine($"{"Id",-36} {"Type",-35} {"Message",-12} {"Entity",-20} {"Mode",-6} {"Duration",-10} {"Status",-6} {"Created",-20}");
+        Console.WriteLine(new string('-', 152));
 
         foreach (var trace in traces)
         {
@@ -426,7 +426,7 @@ public static class ListCommand
             var status = trace.HasException ? "Error" : "OK";
             var created = trace.CreatedOn.ToString("g");
 
-            Console.WriteLine($"{type,-35} {message,-12} {entity,-20} {mode,-6} {duration,-10} {status,-6} {created,-20}");
+            Console.WriteLine($"{trace.Id,-36} {type,-35} {message,-12} {entity,-20} {mode,-6} {duration,-10} {status,-6} {created,-20}");
         }
 
         Console.WriteLine();

@@ -119,9 +119,10 @@ internal sealed class PluginTraceTableFake
             }
 
             var expression = (QueryExpression)query;
-            if (expression.Criteria.Filters.Count > 0 || expression.Criteria.FilterOperator != LogicalOperator.And)
+            if (expression.Criteria.FilterOperator != LogicalOperator.And ||
+                expression.Criteria.Filters.Any(f => f.FilterOperator != LogicalOperator.Or || f.Filters.Count > 0))
             {
-                throw new NotSupportedException("nested or OR filters");
+                throw new NotSupportedException("a filter other than AND with one level of OR");
             }
 
             var conditions = expression.Criteria.Conditions.ToList();
@@ -129,6 +130,7 @@ internal sealed class PluginTraceTableFake
             var top = expression.TopCount ?? int.MaxValue;
             var matches = _rows.Values
                 .Where(r => conditions.All(c => Matches(r, c)))
+                .Where(r => expression.Criteria.Filters.All(f => f.Conditions.Any(c => Matches(r, c))))
                 .Take(top)
                 .Select(r => new Entity("plugintracelog", r.Id) { ["createdon"] = r.CreatedOnUtc, ["typename"] = r.TypeName })
                 .ToList();
@@ -147,6 +149,8 @@ internal sealed class PluginTraceTableFake
         ("performanceexecutionduration", ConditionOperator.GreaterEqual) => row.DurationMs >= (int)c.Values[0],
         ("exceptiondetails", ConditionOperator.NotNull) => row.ExceptionDetails != null,
         ("exceptiondetails", ConditionOperator.Null) => row.ExceptionDetails == null,
+        ("exceptiondetails", ConditionOperator.Equal) => row.ExceptionDetails == (string)c.Values[0],
+        ("exceptiondetails", ConditionOperator.NotEqual) => row.ExceptionDetails != (string)c.Values[0],
         ("correlationid", ConditionOperator.Equal) => row.CorrelationId == (Guid)c.Values[0],
         _ => throw new NotSupportedException($"{c.AttributeName} {c.Operator}"),
     };

@@ -23,13 +23,16 @@ public class PluginTraceDeleteFilterGuardTests
     internal static readonly DateTime Now = new(2026, 11, 25, 5, 38, 27, DateTimeKind.Utc);
     internal static readonly Guid Correlation = new("7d5b0f7e-0d5c-4bb1-9a7e-0c7f1f9d2a11");
 
-    /// <summary>Four traces: two Contoso, two Fabrikam; two synchronous, two asynchronous.</summary>
+    /// <summary>
+    /// Four traces: two Contoso, two Fabrikam; two synchronous, two asynchronous. Of the two without an exception,
+    /// one has null and one the empty string that Dataverse stores (#2364).
+    /// </summary>
     internal static FakeTraceRow[] FourTraces() =>
     [
         new("Contoso.Plugins.AccountCreate", Now.AddHours(-2), "Create", "account", Mode: 0, DurationMs: 50),
         new("Contoso.Plugins.ContactUpdate", Now.AddHours(-1), "Update", "contact", Mode: 1, DurationMs: 500,
             ExceptionDetails: "boom", CorrelationId: Correlation),
-        new("Fabrikam.Audit", Now.AddMinutes(-30), "Create", "account", Mode: 0, DurationMs: 5),
+        new("Fabrikam.Audit", Now.AddMinutes(-30), "Create", "account", Mode: 0, DurationMs: 5, ExceptionDetails: ""),
         new("Fabrikam.Sync", Now.AddDays(-10), "Delete", "lead", Mode: 1, ExceptionDetails: "err"),
     ];
 

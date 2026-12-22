@@ -518,10 +518,11 @@ public class PluginTraceService : IPluginTraceService
 
             if (filter.HasException.HasValue)
             {
+                // Dataverse stores an empty string, not null, for a successful run. Same rule as BuildListQuery.
                 if (filter.HasException.Value)
-                    conditions.Append("<condition attribute=\"exceptiondetails\" operator=\"not-null\" />");
+                    conditions.Append("<condition attribute=\"exceptiondetails\" operator=\"not-null\" /><condition attribute=\"exceptiondetails\" operator=\"ne\" value=\"\" />");
                 else
-                    conditions.Append("<condition attribute=\"exceptiondetails\" operator=\"null\" />");
+                    conditions.Append("<filter type=\"or\"><condition attribute=\"exceptiondetails\" operator=\"null\" /><condition attribute=\"exceptiondetails\" operator=\"eq\" value=\"\" /></filter>");
             }
 
             if (filter.CorrelationId.HasValue)
@@ -629,13 +630,17 @@ public class PluginTraceService : IPluginTraceService
 
         if (filter.HasException.HasValue)
         {
+            // Dataverse stores an empty string, not null, for a successful run. Same rule as BuildCountFetchXml.
             if (filter.HasException.Value)
             {
                 query.Criteria.AddCondition(PluginTraceLog.Fields.ExceptionDetails, ConditionOperator.NotNull);
+                query.Criteria.AddCondition(PluginTraceLog.Fields.ExceptionDetails, ConditionOperator.NotEqual, string.Empty);
             }
             else
             {
-                query.Criteria.AddCondition(PluginTraceLog.Fields.ExceptionDetails, ConditionOperator.Null);
+                var succeeded = query.Criteria.AddFilter(LogicalOperator.Or);
+                succeeded.AddCondition(PluginTraceLog.Fields.ExceptionDetails, ConditionOperator.Null);
+                succeeded.AddCondition(PluginTraceLog.Fields.ExceptionDetails, ConditionOperator.Equal, string.Empty);
             }
         }
 
@@ -670,7 +675,7 @@ public class PluginTraceService : IPluginTraceService
             PluginTraceLog.Fields.Depth,
             PluginTraceLog.Fields.CreatedOn,
             PluginTraceLog.Fields.PerformanceExecutionDuration,
-            PluginTraceLog.Fields.ExceptionDetails, // Only check if non-null for HasException
+            PluginTraceLog.Fields.ExceptionDetails, // Only read for HasException
             PluginTraceLog.Fields.CorrelationId,
             PluginTraceLog.Fields.RequestId,
             PluginTraceLog.Fields.PluginStepId);

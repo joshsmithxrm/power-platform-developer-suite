@@ -205,7 +205,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
         {
             [Guid.NewGuid()] = ("Contoso.Plugins.AccountCreate", null),
             [Guid.NewGuid()] = ("Contoso.Plugins.ContactUpdate", "boom"),
-            [Guid.NewGuid()] = ("Fabrikam.Audit", null),
+            [Guid.NewGuid()] = ("Fabrikam.Audit", ""), // what Dataverse stores for a successful run (#2364)
             [Guid.NewGuid()] = ("Fabrikam.Sync", "err"),
         };
         private readonly Mock<IPooledClient> _client = new(MockBehavior.Loose);
@@ -273,6 +273,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
                 "^" + System.Text.RegularExpressions.Regex.Escape((string)c.Values[0]).Replace("%", ".*").Replace("_", ".") + "$",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase),
             ("exceptiondetails", ConditionOperator.NotNull) => row.Exception != null,
+            ("exceptiondetails", ConditionOperator.NotEqual) => row.Exception != (string)c.Values[0],
             _ => throw new NotSupportedException($"{c.AttributeName} {c.Operator}"),
         };
     }
