@@ -355,9 +355,9 @@ export abstract class WebviewPanelBase<
                 envColor: this.environmentColor,
             } as unknown as TOutgoing);
             if (this.hasTarget) {
-                const loading = this.onInitialized();
+                // First, so that the panel's own requests are the latest ones.
                 for (const passOn of this._early.splice(0)) passOn();
-                await loading;
+                await this.onInitialized();
             } else {
                 this.postMessage({ command: 'error', message: 'No environment is selected for the active profile. Choose an environment in this panel.' } as unknown as TOutgoing);
             }

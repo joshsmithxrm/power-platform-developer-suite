@@ -179,6 +179,23 @@ describe.each([
     });
 });
 
+describe('Web Resources with a remembered solution that this environment does not have', () => {
+    it('loads the list without it, as the filter shows', async () => {
+        authList.mockResolvedValue(LIST);
+        const remembered = { globalState: {
+            get: (key: string, fallback: unknown) => key === 'ppds.webResources.solutionId' ? 'elsewhere' : fallback, update: vi.fn(),
+        } } as unknown as vscode.ExtensionContext;
+        opened.push(WebResourcesPanel.show(uri, daemon, remembered)!);
+        for (const message of sentOnLoad('web-resources-panel')) host.panels[0].receive(message);
+        await flush();
+        await flush();
+
+        const lists = requests.filter(([name]) => name === 'webResourcesList').map(([, args]) => args[0]);
+        expect(lists).toEqual([undefined]);
+        expect(host.panels[0].webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: 'filterState', solutionId: null }));
+    });
+});
+
 describe('Data Explorer without a known profile', () => {
     it('completes nothing, because the daemon would read the active profile\'s environment', async () => {
         authList.mockRejectedValue(new Error('not reachable'));
