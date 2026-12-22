@@ -24,7 +24,7 @@ import { DetailPane } from './plugins/detail-pane.js';
 import { PluginForms, type FormDefinition } from './plugins/plugin-forms.js';
 import { buildRegisterMenu } from './plugins/register-menu.js';
 import { TreePane } from './plugins/tree-pane.js';
-import { binaryUpdateForm, registerAssemblyForm } from './plugins/binary-form.js';
+import { binaryUpdateForm, registerAssemblyForm, registerPackageForm } from './plugins/binary-form.js';
 import { registerServiceBusForm, registerWebhookForm, updateEndpointForm } from './plugins/endpoint-forms.js';
 import { registerImageForm, updateImageForm } from './plugins/image-form.js';
 import { registerStepForm, updateStepForm } from './plugins/step-form.js';
@@ -150,6 +150,7 @@ function openRegisterForm(action: RegisterAction, node: PluginTreeNode | undefin
     if (!treeTarget || !registerActionApplies(action, node, treeTarget)) return;
     switch (action) {
         case 'assembly': return forms.show(registerAssemblyForm(treeTarget));
+        case 'package': return forms.show(registerPackageForm(treeTarget, loadFrom(treeTarget)));
         case 'webhook': return forms.show(registerWebhookForm(treeTarget));
         case 'serviceEndpoint': return forms.show(registerServiceBusForm(treeTarget));
     }

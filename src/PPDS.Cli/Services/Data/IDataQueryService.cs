@@ -80,20 +80,43 @@ public interface IDataQueryService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Reads the current values that <paramref name="updates"/> would replace, so that a person can judge the update before
-    /// it is written. One record is read at a time: pass a small sample.
+    /// Reads every record of <paramref name="change"/> as it is now, so that a person can judge the change before it is
+    /// made, and gives the review code that stands for the change and these records.
     /// </summary>
-    /// <param name="entity">Logical name of the entity.</param>
-    /// <param name="updates">The records to preview, each with the values to write.</param>
+    /// <param name="change">The change to preview.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>One preview for each record, in the same order.</returns>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
-    /// Thrown with <c>Query.ExecutionFailed</c> when the current values cannot be read.
+    /// Thrown with <c>Query.ExecutionFailed</c> when the records cannot be read.
     /// </exception>
-    Task<IReadOnlyList<UpdatePreviewRecord>> PreviewUpdateAsync(
-        string entity,
-        IReadOnlyList<Entity> updates,
-        CancellationToken cancellationToken = default);
+    Task<DataChangePreview> PreviewChangeAsync(DataChange change, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads the records of <paramref name="preview"/> again and refuses if one of them was written or deleted since. A
+    /// command calls it after the person confirmed the preview and before it writes. A record written between this check
+    /// and the command's own write is not noticed.
+    /// </summary>
+    /// <param name="preview">The preview that was confirmed.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="RecordsChangedException">Thrown when a record differs. It names them.</exception>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// Thrown with <c>Query.ExecutionFailed</c> when the records cannot be read.
+    /// </exception>
+    Task EnsureUnchangedAsync(DataChangePreview preview, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads the records of <paramref name="change"/> and refuses unless <paramref name="reviewCode"/> is the code of a
+    /// preview of the same change, and the records are still as they were in that preview. A record written between this
+    /// check and the command's own write is not noticed.
+    /// </summary>
+    /// <param name="change">The change about to be made.</param>
+    /// <param name="reviewCode">The code the preview gave.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="RecordsChangedException">Thrown when a record differs. It names them.</exception>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// Thrown with <c>Validation.InvalidValue</c> when the code is not one, or is for another change, and with
+    /// <c>Query.ExecutionFailed</c> when the records cannot be read.
+    /// </exception>
+    Task EnsureReviewedAsync(DataChange change, string reviewCode, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Fetches a batch of record IDs for the truncate loop (primary-key column only, no filter).
