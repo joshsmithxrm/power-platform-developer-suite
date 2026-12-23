@@ -201,13 +201,12 @@ public static class FetchCommand
 
         if (file != null)
         {
-            return await File.ReadAllTextAsync(file.FullName, cancellationToken);
+            return await TextFile.ReadAsync(file.FullName, cancellationToken);
         }
 
         if (stdin)
         {
-            using var reader = new StreamReader(Console.OpenStandardInput());
-            return await reader.ReadToEndAsync(cancellationToken);
+            return await TextFile.ReadStandardInputAsync(cancellationToken);
         }
 
         throw new PpdsException(ErrorCodes.Validation.RequiredField, "No FetchXML source provided.");

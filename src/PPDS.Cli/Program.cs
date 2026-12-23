@@ -54,6 +54,8 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        RedirectedOutput.UseUtf8();
+
         // Seed the ambient correlation-id scope before any command runs. Every log line emitted
         // by the CLI, RPC handlers invoked in-process, and Dataverse services will pick this up
         // via CorrelationIdScope.Current. The scope lives for the process lifetime; RPC calls

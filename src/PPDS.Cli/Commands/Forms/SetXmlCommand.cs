@@ -110,7 +110,7 @@ public static class SetXmlCommand
                 throw new PpdsException(ErrorCodes.Validation.FileNotFound, $"File not found: {xmlPath}");
             }
 
-            var xml = await File.ReadAllTextAsync(xmlPath, cancellationToken);
+            var xml = await TextFile.ReadAsync(xmlPath, cancellationToken);
 
             await using var serviceProvider = providerFactory is null
                 ? await ProfileServiceFactory.CreateFromProfilesAsync(

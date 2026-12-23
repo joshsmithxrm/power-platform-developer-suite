@@ -249,7 +249,7 @@ public static class ApiRequestCommand
         if (!File.Exists(bodyFile))
             return (null, $"Body file not found: '{bodyFile}'", ExitCodes.NotFoundError);
 
-        var fileBody = await File.ReadAllTextAsync(bodyFile, cancellationToken);
+        var fileBody = await TextFile.ReadAsync(bodyFile, cancellationToken);
         return (fileBody, null, ExitCodes.Success);
     }
 

@@ -111,7 +111,12 @@ public static class SetFilterCommand
                 string fileContent;
                 try
                 {
-                    fileContent = await File.ReadAllTextAsync(filterFile, cancellationToken);
+                    fileContent = await TextFile.ReadAsync(filterFile, cancellationToken);
+                }
+                catch (PpdsException ex)
+                {
+                    writer.WriteError(ExceptionMapper.Map(ex));
+                    return ExceptionMapper.ToExitCode(ex);
                 }
                 catch (Exception ex)
                 {
