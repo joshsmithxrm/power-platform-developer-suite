@@ -151,6 +151,8 @@
 *REMOVED*PPDS.Migration.Import.ImportContext.StateTransitions.get -> PPDS.Migration.Import.StateTransitionCollection!
 *REMOVED*PPDS.Migration.Import.ImportContext.TargetEntityTypeCodes.get -> System.Collections.Generic.Dictionary<string!, int>?
 *REMOVED*PPDS.Migration.Import.ImportContext.TargetEntityTypeCodes.set -> void
+*REMOVED*PPDS.Migration.Import.ImportOptions.ResolveExternalLookups.get -> bool
+*REMOVED*PPDS.Migration.Import.ImportOptions.ResolveExternalLookups.set -> void
 *REMOVED*PPDS.Migration.Import.PhaseResult
 *REMOVED*PPDS.Migration.Import.PhaseResult.Duration.get -> System.TimeSpan
 *REMOVED*PPDS.Migration.Import.PhaseResult.Duration.init -> void
@@ -462,7 +464,6 @@ const PPDS.Migration.Formats.ArchiveValueFormatException.Code = "Validation.Arch
 const PPDS.Migration.Formats.SchemaAttributeException.Code = "Validation.SchemaAttributeInvalid" -> string!
 const PPDS.Migration.Progress.ImportWarningCodes.LaterPhasesSkipped = "LATER_PHASES_SKIPPED" -> string!
 const PPDS.Migration.Progress.ImportWarningCodes.ReferencesNotSent = "REFERENCES_NOT_SENT" -> string!
-const PPDS.Migration.Progress.ImportWarningCodes.ResolveExternalLookupsNotSupported = "RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED" -> string!
 const PPDS.Migration.Progress.ImportWarningCodes.SourceSkipped = "LINK_SOURCE_SKIPPED" -> string!
 const PPDS.Migration.Progress.ImportWarningCodes.TablesNotStarted = "TABLES_NOT_STARTED" -> string!
 const PPDS.Migration.Progress.ImportWarningCodes.TeamReferenceNotImported = "TEAM_REFERENCE_NOT_IMPORTED" -> string!

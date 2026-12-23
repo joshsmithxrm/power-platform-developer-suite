@@ -57,8 +57,6 @@ written. Guessing would leave lookups that point at nothing or at the wrong reco
 lists each as a warning. A required lookup is never skipped.
 
 **Records outside the import keep their source ID.** The importer does not search the target by name.
-`EntityReferenceMapper` has code for that, but the importer does not call it, and `--resolve-lookups`
-warns that it has no effect ([#2060](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2060)).
 A lookup to a user is the exception: the user mapping replaces it.
 
 ## Bulk requests

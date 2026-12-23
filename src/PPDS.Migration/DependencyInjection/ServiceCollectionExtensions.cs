@@ -100,7 +100,6 @@ namespace PPDS.Migration.DependencyInjection
 
             // Import - Components
             services.AddTransient<StateTransitionProcessor>();
-            services.AddTransient<EntityReferenceMapper>();
             services.AddTransient<FileColumnTransferHelper>();
             services.AddTransient<FileColumnProcessor>();
 

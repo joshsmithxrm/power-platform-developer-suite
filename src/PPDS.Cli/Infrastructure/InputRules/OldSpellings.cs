@@ -34,6 +34,7 @@ internal static class OldSpellings
         new("custom-apis unregister", ["--force"], "Use `--cascade` to delete its request parameters and response properties as well. `-f` is now short for `--output-format`."),
         new("data-sources unregister", ["--force"], "Use `--cascade` to delete its data providers as well."),
         new("data delete", ["--limit"], "Use `--max-affected`, which works the same: if more records match, nothing is deleted."),
+        new("data import", ["--resolve-lookups"], "Leave it out: it never had an effect. A lookup to a record outside the file is sent as before."),
         new("data load", ["--force"], "Use `--skip-unmapped`, which works the same: columns that match no column of the table are left out."),
         new("data update", ["--limit"], "Use `--max-affected`, which works the same: if more records match, nothing is updated."),
         new("forms", ["reorder-fields"],

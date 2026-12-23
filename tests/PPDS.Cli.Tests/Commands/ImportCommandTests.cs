@@ -500,34 +500,12 @@ public class ImportCommandTests : IDisposable
         // #1709: an unresolved lookup fails the record unless --skip-unresolved-lookups is passed.
         var option = Assert.IsType<Option<bool>>(
             _command.Options.FirstOrDefault(o => o.Name == "--skip-unresolved-lookups"));
-        Assert.DoesNotContain("requires --resolve-lookups", option.Description);
 
         var withoutFlag = _command.Parse($"-d \"{_tempDataFile}\"");
         Assert.Empty(withoutFlag.Errors);
         Assert.False(withoutFlag.GetValue(option));
 
         var withFlag = _command.Parse($"-d \"{_tempDataFile}\" --skip-unresolved-lookups");
-        Assert.Empty(withFlag.Errors);
-        Assert.True(withFlag.GetValue(option));
-    }
-
-    [Fact]
-    public void ResolveLookups_HelpSaysItHasNoEffect_AndNoLongerPromisesResolution()
-    {
-        // #2060: the importer never resolves a lookup through the target, so the help must not promise it.
-        var option = Assert.IsType<Option<bool>>(
-            _command.Options.FirstOrDefault(o => o.Name == "--resolve-lookups"));
-        Assert.Contains("Currently has no effect", option.Description);
-        Assert.Contains("not resolved by name", option.Description);
-        Assert.Contains("handled by the other import rules exactly as if this option were not set", option.Description);
-        Assert.Contains("reports a warning", option.Description);
-        // Filtering, mapping or deferral can change what is sent, so the help must not promise the source ID.
-        Assert.DoesNotContain("source ID", option.Description);
-        Assert.DoesNotContain("name-based query", option.Description);
-        Assert.DoesNotContain("Enable external lookup resolution", option.Description);
-
-        // Still accepted, so existing scripts keep parsing.
-        var withFlag = _command.Parse($"-d \"{_tempDataFile}\" --resolve-lookups");
         Assert.Empty(withFlag.Errors);
         Assert.True(withFlag.GetValue(option));
     }

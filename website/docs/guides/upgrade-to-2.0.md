@@ -23,6 +23,7 @@ A command line that still has one of these is refused before it connects. The me
 | `ppds custom-apis unregister` | `--force` | Use `--cascade` to delete its request parameters and response properties as well. `-f` is now short for `--output-format`. |
 | `ppds data-sources unregister` | `--force` | Use `--cascade` to delete its data providers as well. |
 | `ppds data delete` | `--limit` | Use `--max-affected`, which works the same: if more records match, nothing is deleted. |
+| `ppds data import` | `--resolve-lookups` | Leave it out: it never had an effect. A lookup to a record outside the file is sent as before. |
 | `ppds data load` | `--force` | Use `--skip-unmapped`, which works the same: columns that match no column of the table are left out. |
 | `ppds data update` | `--limit` | Use `--max-affected`, which works the same: if more records match, nothing is updated. |
 | `ppds forms` | `reorder-fields` | Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field. |
