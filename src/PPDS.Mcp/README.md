@@ -10,7 +10,7 @@ dotnet tool install -g PPDS.Mcp
 
 ## Quick Start - Claude Code
 
-Add the following to your Claude Code MCP settings (`.claude/settings.json` or global settings):
+Add the following to `.mcp.json` in your project, or to `~/.claude.json` to have the server in every project:
 
 ```json
 {
