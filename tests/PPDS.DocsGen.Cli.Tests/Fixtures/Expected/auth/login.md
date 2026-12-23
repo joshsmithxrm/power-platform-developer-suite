@@ -7,7 +7,7 @@ Sign in to the fixture service.
 ## Usage
 
 ```
-ppds auth login [options]
+ppds auth login <username> [options]
 ```
 
 ## Arguments

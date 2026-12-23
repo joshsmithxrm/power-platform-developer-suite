@@ -7,7 +7,7 @@ Select the active environment by name or URL.
 ## Usage
 
 ```
-ppds env select [options]
+ppds env select <target> [options]
 ```
 
 ## Arguments

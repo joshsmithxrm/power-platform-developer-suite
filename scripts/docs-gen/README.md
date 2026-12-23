@@ -6,7 +6,7 @@ Documentation generators for the PPDS platform. Reflect over product source and 
 
 | Tool | Input | Output | Test project |
 |---|---|---|---|
-| [`cli-reflect/`](./cli-reflect/) | `PPDS.Cli.dll` | `docs/reference/cli/{group}/{command}.md` | `tests/PPDS.DocsGen.Cli.Tests/` |
+| [`cli-reflect/`](./cli-reflect/) | `PPDS.Cli.dll` | `docs/reference/cli/{group}/{command}.md`, and `{command}/{subcommand}.md` below it | `tests/PPDS.DocsGen.Cli.Tests/` |
 | [`libs-reflect/`](./libs-reflect/) | Library DLLs + .xml doc files | `docs/reference/libraries/{package}/{namespace}/{type}.md` | `tests/PPDS.DocsGen.Libs.Tests/` |
 | [`mcp-reflect/`](./mcp-reflect/) | `PPDS.Mcp.dll` | `docs/reference/mcp/tools/{tool}.md` | `tests/PPDS.DocsGen.Mcp.Tests/` |
 | [`ext-reflect/`](./ext-reflect/) (Node) | `src/PPDS.Extension/package.json` | `docs/reference/extension/{commands,configuration,views}.md` | `tests/PPDS.DocsGen.Extension.Tests/` |
