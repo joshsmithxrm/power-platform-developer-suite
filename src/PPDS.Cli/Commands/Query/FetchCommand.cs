@@ -51,6 +51,7 @@ public static class FetchCommand
         };
 
         GlobalOptions.AddToCommand(command, supportsCsv: true);
+        var outputOption = OutputFile.AddTo(command, "CSV", "--output-format Csv", result => result.GetValue(GlobalOptions.CsvCapableOutputFormat) == OutputFormat.Csv);
 
         // Validate that exactly one input source is provided
         command.Validators.Add(result =>
@@ -84,13 +85,14 @@ public static class FetchCommand
             var page = parseResult.GetValue(QueryCommandGroup.PageOption);
             var pagingCookie = parseResult.GetValue(QueryCommandGroup.PagingCookieOption);
             var count = parseResult.GetValue(QueryCommandGroup.CountOption);
+            var output = parseResult.GetValue(outputOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
             return await ExecuteAsync(
                 fetchXml, file, stdin,
                 profile, environment,
                 top, page, pagingCookie, count,
-                globalOptions, cancellationToken, connect);
+                output, globalOptions, cancellationToken, connect);
         });
 
         return command;
@@ -106,6 +108,7 @@ public static class FetchCommand
         int? page,
         string? pagingCookie,
         bool count,
+        string? output,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task<ServiceProvider>>? connect)
@@ -114,6 +117,8 @@ public static class FetchCommand
 
         try
         {
+            OutputFile.EnsureNew(output);
+
             // Get the FetchXML from the appropriate source
             var query = await GetFetchXmlAsync(fetchXml, file, stdin, cancellationToken);
 
@@ -156,7 +161,8 @@ public static class FetchCommand
                     writer.WriteSuccess(result);
                     break;
                 case OutputFormat.Csv:
-                    QueryResultFormatter.WriteCsvOutput(result, IsTheRequestedPart(result, query, page, pagingCookie));
+                    await QueryResultFormatter.WriteCsvOutputAsync(
+                        result, IsTheRequestedPart(result, query, page, pagingCookie), pagingHint: null, output, writer, cancellationToken);
                     break;
                 default:
                     QueryResultFormatter.WriteTableOutput(result, globalOptions.Verbose);
