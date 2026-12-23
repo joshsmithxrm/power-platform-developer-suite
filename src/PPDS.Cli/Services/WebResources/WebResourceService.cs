@@ -30,6 +30,7 @@ public class WebResourceService : IWebResourceService
     private readonly ILogger<WebResourceService> _logger;
 
     // Text type codes for the textOnly filter
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly int[] TextTypes = [1, 2, 3, 4, 9, 11, 12];
 
     // Standard columns for list queries (metadata only, no content)
@@ -400,7 +401,20 @@ public class WebResourceService : IWebResourceService
         string? decodedContent;
         if (entity.Attributes.TryGetValue(WebResource.Fields.Content, out var raw) && raw is string base64Content)
         {
-            decodedContent = Encoding.UTF8.GetString(Convert.FromBase64String(base64Content));
+            var bytes = Convert.FromBase64String(base64Content);
+            try
+            {
+                decodedContent = (WebResourceInfo.IsBinaryType(webResourceType) ? Encoding.UTF8 : StrictUtf8).GetString(bytes);
+            }
+            catch (DecoderFallbackException)
+            {
+                // Decoded leniently, the damaged characters would be shown, saved and pushed back as replacement characters (#2534).
+                throw new PpdsException(ErrorCodes.WebResource.NotEditable,
+                    $"Cannot read {what}: it is not valid UTF-8 text, and its special characters would be lost. " +
+                    (published
+                        ? "Publish a version saved as UTF-8, for example with 'ppds webresources update --publish'."
+                        : "Replace it with a file saved as UTF-8, for example with 'ppds webresources update'."));
+            }
         }
         else if (WebResourceInfo.IsBinaryType(webResourceType))
         {

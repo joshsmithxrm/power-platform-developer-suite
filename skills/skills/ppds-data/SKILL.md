@@ -105,11 +105,11 @@ select the records with a query instead, as below.
 ## Correct records that a query selects
 
 Use this when a join or a subquery decides which records are wrong.
-`--reviewed` needs CLI 2.0; check `ppds data update --help`.
+`--reviewed` and `--output` need CLI 2.0; check `ppds data update --help`.
 
 ```bash
-# 1. Select the ids and the new values. For a delete, select only the ids.
-ppds query sql "SELECT c.contactid, 'Former customer' AS jobtitle FROM contact c JOIN account a ON c.parentcustomerid = a.accountid WHERE a.statecode = 1" --output-format Csv > fix.csv
+# 1. Ids and new values (for a delete, only ids). Add: --output fix.csv. Not >, which damages ö and € in PowerShell.
+ppds query sql "SELECT c.contactid, 'Former customer' AS jobtitle FROM contact c JOIN account a ON c.parentcustomerid = a.accountid WHERE a.statecode = 1" --output-format Csv
 # 2. Preview: every record with its current and new value, and a reviewCode
 ppds data update --entity contact --file fix.csv --dry-run --output-format Json
 ```

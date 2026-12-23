@@ -197,6 +197,23 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         VerifyNoWrite();
     }
 
+    /// <summary>#2534: the file held replacement characters and the pull reported success.</summary>
+    [Fact]
+    public async Task Pull_DraftThatIsNotUtf8_IsAnError_AndCreatesNoLocalFile()
+    {
+        var draft = Draft(string.Empty);
+        ((Entity)draft.Results["Entity"])[WebResource.Fields.Content] = Convert.ToBase64String(System.Text.Encoding.Latin1.GetBytes("alert('Größe');"));
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(draft);
+
+        var result = await _sync.PullAsync(PullOpts(), null);
+
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(Name, error.Name);
+        Assert.Contains("not valid UTF-8 text", error.Error);
+        Assert.Empty(result.Pulled);
+        Assert.False(File.Exists(LocalFile));
+    }
+
     [Fact]
     public async Task Pull_EmptyText_IsPulledAsAnEmptyFile()
     {

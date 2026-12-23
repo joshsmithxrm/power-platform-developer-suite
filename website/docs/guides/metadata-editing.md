@@ -26,13 +26,16 @@ Views are `savedquery` records (Web API collection `savedqueries`); forms are
 their managed properties allow it. `View.ManagedComponentNotEditable` means
 the platform rejected that write. Save the original draft before an edit.
 
-In PowerShell, set the encoding before you save output to a file. Without it,
-characters such as `ö` and `€` can be damaged, and a file that you store again
-would put the damaged text in Dataverse. cmd and Git Bash need no setting.
+Save it with `--output`, not with `>`. PowerShell can damage characters such as
+`ö` and `€` when you use `>`, and a file that you store again would put the
+damaged text in Dataverse. `--output` is right in every shell, and it does not
+replace a file that exists:
 
-```powershell
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+```text
+ppds forms get --entity account --form <form-id> --unpublished --raw --output original-form.xml --profile <profile> --environment <environment-url>
 ```
+
+`ppds views get` and `ppds model-driven-app sitemap` take the same options.
 
 ## Keep visible columns and query projections aligned
 
@@ -117,11 +120,10 @@ languages; ambiguous labels require disambiguation. Use app mutations'
 An import fails with "The SiteMapName in the AppModuleSiteMap is null or empty"
 when the app's navigation has no name. CLI versions before 2.0 created such
 navigation with `add-table`. In the environment that has the app, save its
-navigation again with CLI 2.0 or later, and then export the solution again.
-In PowerShell, first [set the encoding](#select-and-inspect-the-target):
+navigation again with CLI 2.0 or later, and then export the solution again:
 
 ```text
-ppds model-driven-app sitemap --app <app> --raw --unpublished --profile <profile> --environment <environment-url> > navigation.xml
+ppds model-driven-app sitemap --app <app> --raw --unpublished --output navigation.xml --profile <profile> --environment <environment-url>
 ppds model-driven-app set-sitemap-xml --app <app> --xml navigation.xml --publish --profile <profile> --environment <environment-url>
 ```
 

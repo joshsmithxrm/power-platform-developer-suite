@@ -169,7 +169,14 @@ A command line that still uses the old meaning is refused before it connects, al
 
 On Windows, output that you save or pipe is now UTF-8 without a byte order mark. Before, it used the old code page of the console. A character that this code page lacks, such as `€`, was lost: it became `?`. The console window looks the same as before, and Linux and macOS do not change.
 
-**In PowerShell, set this once in a session before you save, pipe or capture text or CSV from `ppds`:**
+**To save output to a file, use `--output <file>`.** It is right in every shell and needs no setting:
+
+- `forms get --raw`, `views get --raw` and `model-driven-app sitemap --raw`
+- `query sql -f csv` and `query fetch -f csv`
+
+It does not replace a file that exists.
+
+**If you use `>`, a pipe or a variable in PowerShell, set this once in a session first:**
 
 ```powershell
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
@@ -181,14 +188,17 @@ Without it, PowerShell still reads the output in the old code page. `Größe` th
 |---|---|---|
 | `ppds ... > file` | Needs the setting | Right without it from 7.4 |
 | `ppds ... \| Set-Content file` | Needs the setting and `Set-Content -Encoding utf8` | Needs the setting |
-| Another pipe | Needs the setting | Needs the setting |
+| `ppds ... \| <another program>` | Needs the setting and `$OutputEncoding = [Text.UTF8Encoding]::new()` | Right without it from 7.4 |
+| `ppds ... \| <a PowerShell command>` | Needs the setting | Needs the setting |
 | `$text = ppds ...` | Needs the setting | Needs the setting |
 
 To have it in every session, put the line in your PowerShell profile (`$PROFILE`). It applies to every program that you start from PowerShell. `ppds` does not change this setting for you, because it would stay changed after the command has ended.
 
-JSON output (`-f json`) is right without the setting, because it writes these characters as `\u` escapes. In cmd and Git Bash there is nothing to set.
+JSON output (`-f json`) is also right without the setting, because it writes these characters as `\u` escapes. In cmd and Git Bash there is nothing to set.
 
 **A text file that is not valid UTF-8 is refused**, with exit code 3. This applies to files that a command stores, sends or runs, such as those for `forms set-xml`, `model-driven-app set-sitemap-xml`, `views set-fetchxml`, `api request --body-file`, `query sql --file` and `plugins deploy --config`. `webresources push` then sends nothing and names the files. Before, each damaged character was replaced without a message. Save such a file as UTF-8. A UTF-16 file with a byte order mark, such as one that `>` writes in Windows PowerShell 5.1, is still read.
+
+Without `$OutputEncoding = [Text.UTF8Encoding]::new()`, Windows PowerShell 5.1 replaces `ö` and `€` with `?` when it pipes text into a program, so `ppds` cannot notice it. Set it, or use `--file` instead of `--stdin`.
 
 ## JSON output in one format
 
@@ -286,6 +296,18 @@ Every error code has the form `Category.Name`. These are the ones that changed:
 
 The names in the error report of `data import`, such as `MISSING_USER`, and the codes of its warnings are not error codes. They stay as they are.
 
+## Web resources that are not stored as UTF-8
+
+A script or page can be stored in Dataverse in an old Windows encoding. Version 1 read it as UTF-8 and replaced each special character with `�`, without a message. `webresources get`, `webresources pull` and the extension now refuse to read it and say why.
+
+**A folder that you pulled with version 1 can already hold such damaged text.** Dataverse still has the original as long as nobody pushed the file. If you changed the file, `webresources push` refuses it. To repair it:
+
+1. Search the files of the folder for `�`.
+2. Put the right characters back. Take them from your source control, or look at the web resource in Power Apps: `ppds webresources url <name>` prints the link.
+3. Save the file as UTF-8 and run `ppds webresources push <folder>`. Then publish it, or add `--publish`.
+
+A script can also contain `�` on purpose. It is pushed as before if the text in Dataverse is valid UTF-8.
+
 ## Owners in an import with a user mapping
 
 This is about records whose owner is not in the file of `--user-mapping`. You don't need to change the file.
@@ -325,6 +347,8 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 | The command line is not complete, for example without a required option | 1 | 3 |
 | An environment name fits more than one environment, or an environment URL is not valid | 4 | 3 |
 | `webresources push` or `webresources pull` found a folder of another environment | 4 | 3 |
+| `webresources get` read a script that is not stored as UTF-8. It saved the script with damaged characters; now it refuses it | 0 | 3 |
+| `webresources pull` found such a script. It names the script and pulls the others | 0 | 1 |
 | A file you named does not exist: `solutions import`, `deployment-settings validate`, `model-driven-app set-sitemap-xml`, `webresources push` | 3 | 6 |
 | A `metadata` command got a value or a set of options that it cannot use | 8 | 3 |
 | A `metadata` command got a table or an option that does not exist | 8 | 6 |

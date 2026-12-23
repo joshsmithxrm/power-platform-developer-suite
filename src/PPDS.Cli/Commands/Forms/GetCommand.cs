@@ -51,6 +51,7 @@ public static class GetCommand
             FormsCommandGroup.EnvironmentOption
         };
 
+        var outputOption = OutputFile.AddTo(command, "FormXML", "--raw", result => result.GetValue(rawOption));
         GlobalOptions.AddToCommand(command);
 
         command.SetAction(async (parseResult, cancellationToken) =>
@@ -59,11 +60,12 @@ public static class GetCommand
             var form = parseResult.GetValue(formOption)!;
             var unpublished = parseResult.GetValue(unpublishedOption);
             var raw = parseResult.GetValue(rawOption);
+            var output = parseResult.GetValue(outputOption);
             var profile = parseResult.GetValue(FormsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(FormsCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(entity, form, unpublished, raw, profile, environment, globalOptions, cancellationToken, providerFactory);
+            return await ExecuteAsync(entity, form, unpublished, raw, output, profile, environment, globalOptions, cancellationToken, providerFactory);
         });
 
         return command;
@@ -74,6 +76,7 @@ public static class GetCommand
         string form,
         bool unpublished,
         bool raw,
+        string? output,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -84,6 +87,8 @@ public static class GetCommand
 
         try
         {
+            OutputFile.EnsureNew(output);
+
             await using var serviceProvider = providerFactory is null
                 ? await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
@@ -116,7 +121,11 @@ public static class GetCommand
                 return ExitCodes.NotFoundError;
             }
 
-            if (raw)
+            if (output is not null)
+            {
+                await OutputFile.WriteAsync(output, formDetail.FormXml, writer, cancellationToken);
+            }
+            else if (raw)
             {
                 Console.Write(formDetail.FormXml);
             }
