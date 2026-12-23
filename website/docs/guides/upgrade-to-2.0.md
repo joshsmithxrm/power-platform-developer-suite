@@ -260,6 +260,19 @@ Every error code has the form `Category.Name`. These are the ones that changed:
 
 The names in the error report of `data import`, such as `MISSING_USER`, and the codes of its warnings are not error codes. They stay as they are.
 
+## Owners in an import with a user mapping
+
+This is about records whose owner is not in the file of `--user-mapping`. You don't need to change the file.
+
+| Command | Before | Now |
+|---|---|---|
+| `data import` | Every such record went to the user who ran the import, also when it already existed | A new record belongs to the user who runs the import. An existing record keeps its owner |
+| `data copy` | The owner of the source was sent, and the record failed if the target had no such user | The same as `data import` |
+
+Both commands now say how many records came with such an owner. To give existing records a new owner, map the old owner in the file, or set `defaultUserId`. With `useCurrentUserAsDefault="false"` the owner of the source is sent.
+
+If you ran `data import --user-mapping` over existing records with PPDS 1.x, check who owns them.
+
 ## Exit codes that match the error
 
 In PPDS 1.x two commands could end with different exit codes for the same error, and many ended with 2 whatever had happened. In 2.0 the error code decides the exit code. [Exit codes and error codes](/docs/reference/exit-codes) lists all of them. A script that only tests for 0 needs no change, with one exception: `data schema` exited 0 when it left out a table, and exits 1 now.

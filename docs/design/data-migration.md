@@ -73,6 +73,15 @@ By default the import runs as the signed-in user. With `--impersonate-owners`, e
 its mapped owner in the target. That needs a user mapping, because user IDs differ between
 environments.
 
+**A missing mapping never changes who owns an existing record.** With a user mapping, an owner who is not in
+it is left out of the write, unless the file names a default user or sets `useCurrentUserAsDefault="false"`.
+Dataverse then gives a new record to the user that writes it, and an existing record keeps its owner. An
+upsert does not know beforehand which of the two a record is, so leaving the owner out is the only way to get
+both right in one request. With several profiles, the user that writes a new record is any of them. In other user
+columns `data import` enters the importing user. `data copy` sends the source user, because that rule covers only
+owners. The import counts both kinds in the warning `USER_MAPPING_FALLBACK`
+([#2061](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2061)).
+
 Impersonation is a setting of the client, not of a request. The importer therefore groups records by
 owner and gets a pooled client for each group with `CallerId` set. The pool clears it when the client
 returns. Small groups mean smaller batches, so this is slower. Records without a mapped owner are

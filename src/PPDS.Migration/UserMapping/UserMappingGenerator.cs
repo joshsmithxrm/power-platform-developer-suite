@@ -202,7 +202,7 @@ namespace PPDS.Migration.UserMapping
                     result.IdentityConflicts.Count > 0
                         ? new XComment($" Not mapped: {result.NotMappedCount} source users, including {result.IdentityConflicts.Count} identity conflicts ({result.AmbiguousIdentityConflictCount} also ambiguous). Map these conflicts explicitly or acknowledge fallback to the importing user. ")
                         : result.NotMappedCount > 0
-                            ? new XComment($" Not mapped: {result.NotMappedCount} source users; with useCurrentUserAsDefault=\"true\" their records are assigned to the user who runs the import ")
+                            ? new XComment($" Not mapped: {result.NotMappedCount} source users; with useCurrentUserAsDefault=\"true\" their new records belong to the user who runs the import, and existing records keep their owner ")
                             : null,
                     result.IdentityConflicts.Count > 0
                         ? new XComment(" Keep every identityConflict entry. Add a mapping for its sourceId or set useCurrentUser=\"true\" on the entry. Older importers ignore these entries. Use this version or later. Regenerate older mapping files. ")

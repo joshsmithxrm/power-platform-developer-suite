@@ -4520,9 +4520,17 @@ public class TieredImporterTests
         var result = await _sut.ImportAsync(data, CreateSingleTierPlan("account"), options);
 
         Assert.Equal(1, result.RecordsImported);
-        var actual = Assert.IsType<EntityReference>(captured!["ownerid"]);
-        Assert.Equal(logicalName, actual.LogicalName);
-        Assert.Equal(choice switch { "explicit" => target, "team" => source, _ => current }, actual.Id);
+        if (choice == "unrelated")
+        {
+            // An owner without a mapping or a conflict decision is not sent (#2061).
+            Assert.False(captured!.Contains("ownerid"));
+        }
+        else
+        {
+            var actual = Assert.IsType<EntityReference>(captured!["ownerid"]);
+            Assert.Equal(logicalName, actual.LogicalName);
+            Assert.Equal(choice switch { "explicit" => target, "team" => source, _ => current }, actual.Id);
+        }
         Assert.Equal(choice == "copy" ? other : current, ((EntityReference)captured["new_user"]).Id);
         _connectionPool.Verify(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
             It.IsAny<CancellationToken>()), choice is "copy" or "acknowledged" ? Times.Once() : Times.Never());
@@ -4695,7 +4703,7 @@ public class TieredImporterTests
     }
 
     [Fact]
-    public async Task RemapEntityReference_UsesCurrentUserFallback_WhenNoExplicitMapping()
+    public async Task RemapEntityReference_LeavesTheOwnerOut_WhenNoExplicitMapping()
     {
         // Arrange
         var sourceUserId = Guid.NewGuid();
@@ -4753,10 +4761,8 @@ public class TieredImporterTests
         // Assert
         result.RecordsImported.Should().Be(1);
         capturedEntity.Should().NotBeNull();
-        var ownerRef = capturedEntity!["ownerid"] as EntityReference
-            ?? throw new InvalidOperationException("ownerid should be an EntityReference");
-        ownerRef.Id.Should().Be(currentUserId, "should fall back to current user when no explicit mapping exists");
-        ownerRef.LogicalName.Should().Be("systemuser");
+        capturedEntity!.Contains("ownerid").Should().BeFalse(
+            "Dataverse gives a new record to the caller, and an existing record keeps its owner (#2061)");
     }
 
     #endregion

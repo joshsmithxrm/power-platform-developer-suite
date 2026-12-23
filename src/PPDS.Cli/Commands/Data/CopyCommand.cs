@@ -112,7 +112,7 @@ public static class CopyCommand
 
         var userMappingOption = new Option<FileInfo?>("--user-mapping")
         {
-            Description = "Path to user mapping XML file for remapping user references"
+            Description = "Path to user mapping XML file for remapping user references. An owner who is not in the file: a new record belongs to the user who runs the copy, and an existing record keeps its owner. The copy says how many records this affects. useCurrentUserAsDefault=\"false\" in the file sends such owners unchanged. Any other user who is not in the file is sent unchanged"
         };
         userMappingOption.Validators.Add(result =>
         {

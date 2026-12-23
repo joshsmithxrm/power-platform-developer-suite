@@ -95,7 +95,7 @@ internal sealed class LookupSchedule
                 token.ThrowIfCancellationRequested();
                 foreach (var (field, parent) in RequiredLinks(row, fields))
                 {
-                    if (IsMappedUser(parent, orDefault: true)) continue;
+                    if (LeavesOwnerOut(field, parent) || IsMappedUser(parent, orDefault: true)) continue;
                     var from = new Row(table.ToLowerInvariant(), row.Id);
                     var to = new Row(parent.LogicalName.ToLowerInvariant(), parent.Id);
                     if (from.Table != to.Table && _order[to.Table] >= _order[from.Table])
@@ -158,7 +158,7 @@ internal sealed class LookupSchedule
                 foreach (var (field, lookup) in RequiredLinks(row, required))
                 {
                     var parent = new Row(lookup.LogicalName.ToLowerInvariant(), lookup.Id);
-                    if (IsMappedUser(lookup, orDefault: true) || !remaining.ContainsKey(parent)) continue;
+                    if (LeavesOwnerOut(field, lookup) || IsMappedUser(lookup, orDefault: true) || !remaining.ContainsKey(parent)) continue;
                     links.TryAdd(source, (parent, $"{table}.{field}"));
                     break;
                 }
@@ -204,7 +204,7 @@ internal sealed class LookupSchedule
     /// never changes during an import.
     /// </summary>
     internal bool Defers(string table, string field, EntityReference target) =>
-        !IsRequired(table, field) && IsScheduled(target) && !IsMappedUser(target, orDefault: false) &&
+        !IsRequired(table, field) && IsScheduled(target) && !LeavesOwnerOut(field, target) && !IsMappedUser(target, orDefault: false) &&
         _order.TryGetValue(table, out var own) && _order[target.LogicalName] >= own;
 
     /// <summary>
@@ -232,6 +232,20 @@ internal sealed class LookupSchedule
     /// <summary>The reference to send for a record this import did not try to write.</summary>
     internal EntityReference ForUnwritten(EntityReference target) =>
         _mapUser(target) ?? new EntityReference(target.LogicalName, target.Id);
+
+    /// <summary>
+    /// True for an owner who is not in the user mapping, when the importing user is the default. No write carries that
+    /// owner: Dataverse gives a new record to the user that writes it, and an existing record keeps its owner (#2061).
+    /// </summary>
+    internal bool LeavesOwnerOut(string field, EntityReference target) =>
+        field.Equals("ownerid", StringComparison.OrdinalIgnoreCase) &&
+        target.LogicalName.Equals(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase) &&
+        _context.Options.UserMappings?.FallsBackToImporter(target.Id) == true;
+
+    /// <summary>True when the importing user is sent in place of this user.</summary>
+    internal bool SendsImporter(EntityReference target) =>
+        target.LogicalName.Equals(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase) &&
+        _context.Options.CurrentUserId.HasValue && _context.Options.UserMappings?.FallsBackToImporter(target.Id) == true;
 
     // A user's own mapping always applies. The default user stands in only for a user this import does not write.
     private bool IsMappedUser(EntityReference target, bool orDefault) =>
