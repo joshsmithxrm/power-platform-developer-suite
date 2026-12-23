@@ -28,6 +28,8 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   `ppds import-jobs wait` and `ppds schema compare` mean with each exit code.
 - The core skill no longer tells an agent to retry a write after a lost connection.
   It says how to see what a failed command had already done.
+- `ppds plugins deploy` exits 12 when Dataverse did not confirm a write, and always
+  gives the code of a failed assembly.
 - The skills describe CLI 2.0: managed imports that keep customizations,
   `import-jobs wait` failing with the import, the two options that replace
   `webresources push --force`, `--confirm-env` for every write, exit

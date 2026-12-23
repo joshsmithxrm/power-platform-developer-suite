@@ -69,6 +69,122 @@ public sealed class DeploySkipsNothingTests : IDisposable
         Assert.Equal(ExitCodes.Failure, exit);
         Assert.Contains("Dataverse has no message named", output);
         Assert.Contains("Updaet", output);
+        Assert.Equal([ErrorCodes.Operation.NotFound], AssemblyErrorCodes(output));
+    }
+
+    [Fact]
+    public async Task StepForATableWithoutTheMessage_HasAnErrorCode()
+    {
+        _registration.Setup(s => s.GetSdkMessageIdAsync("Create", It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+        var assembly = Assembly();
+        assembly.Types = [new PluginTypeConfig
+        {
+            TypeName = Handler,
+            Steps = [new PluginStepConfig { Name = "Misspelled", Message = "Create", Entity = "acount", Stage = "PostOperation", Mode = "Synchronous" }]
+        }];
+
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [assembly] }, dryRun: false);
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal([ErrorCodes.Plugin.MessageFilterNotFound], AssemblyErrorCodes(output));
+    }
+
+    public static TheoryData<Exception, string, int> FailedWrites => new()
+    {
+        // The pooled client sets this on a write that Dataverse did not answer.
+        { new TimeoutException("secret") { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } }, ErrorCodes.Operation.WriteNotConfirmed, ExitCodes.Incomplete },
+        { new TaskCanceledException("secret") { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } }, ErrorCodes.Operation.WriteNotConfirmed, ExitCodes.Incomplete },
+        { new PpdsException(ErrorCodes.Plugin.SetStateFailed, "Not done.", new TimeoutException("secret") { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } }),
+            ErrorCodes.Operation.WriteNotConfirmed, ExitCodes.Incomplete },
+        { new PpdsException(ErrorCodes.Plugin.VerificationFailed, "Not read back."), ErrorCodes.Plugin.VerificationFailed, ExitCodes.Incomplete },
+        // Not sent, or failed before the write.
+        { new System.Net.Http.HttpRequestException("secret"), ErrorCodes.Connection.Failed, ExitCodes.Failure },
+        { new TaskCanceledException("secret", new TimeoutException()), ErrorCodes.Connection.Timeout, ExitCodes.Failure },
+        { new PpdsException(ErrorCodes.Plugin.UserNotFound, "No such user."), ErrorCodes.Plugin.UserNotFound, ExitCodes.Failure },
+        { new InvalidOperationException("secret"), ErrorCodes.Operation.Internal, ExitCodes.Failure },
+    };
+
+    [Theory]
+    [MemberData(nameof(FailedWrites), DisableDiscoveryEnumeration = true)]
+    public async Task FailedAssembly_AlwaysHasAnErrorCode(Exception failure, string code, int expectedExit)
+    {
+        _registration.Setup(s => s.UpsertAssemblyAsync(Name, It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [Assembly()] }, dryRun: false);
+
+        Assert.Equal([code], AssemblyErrorCodes(output));
+        Assert.Equal(expectedExit, exit);
+        Assert.DoesNotContain("secret", output);
+        Assert.Equal(code == ErrorCodes.Operation.WriteNotConfirmed, output.Contains("may have been made", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnansweredWriteAndAnotherFailure_ExitWithIncomplete(bool unansweredFirst)
+    {
+        const string other = "Contoso.Other";
+        File.WriteAllBytes(Path.Combine(_directory, "other.dll"), PluginPackageTestFixture.CreateAssembly(other));
+        _registration.Setup(s => s.UpsertAssemblyAsync(Name, It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } });
+        _registration.Setup(s => s.UpsertAssemblyAsync(other, It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PpdsException(ErrorCodes.External.DataverseRefused, "Refused."));
+        PluginAssemblyConfig[] assemblies = [Assembly(), new() { Name = other, Type = "Assembly", Path = "other.dll" }];
+
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [.. unansweredFirst ? assemblies : assemblies.Reverse()] }, dryRun: false);
+
+        Assert.Equal(ExitCodes.Incomplete, exit);
+        string[] codes = [ErrorCodes.Operation.WriteNotConfirmed, ErrorCodes.External.DataverseRefused];
+        Assert.Equal(unansweredFirst ? codes : codes.Reverse(), AssemblyErrorCodes(output));
+    }
+
+    // The Custom API's own error is the top-level one, and the exit code still says to look at the environment first.
+    [Theory]
+    [InlineData(true, ErrorCodes.Connection.Failed, ExitCodes.Incomplete)]
+    [InlineData(false, ErrorCodes.Connection.Failed, ExitCodes.ConnectionError)]
+    [InlineData(true, ErrorCodes.CustomApi.PluginTypeNotFound, ExitCodes.Incomplete)]
+    [InlineData(false, ErrorCodes.CustomApi.PluginTypeNotFound, ExitCodes.NotFoundError)]
+    public async Task RootApiThatFailsAfterAnAssembly_KeepsTheUnansweredWrite(bool unanswered, string apiCode, int expectedExit)
+    {
+        var failure = new System.Net.Http.HttpRequestException("secret");
+        if (unanswered) failure.Data[ExceptionMapper.WriteNotAnsweredKey] = true;
+        _registration.Setup(s => s.UpsertAssemblyAsync(Name, It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        // Registered when the file is checked. In the second case it is gone when the Custom API's turn comes.
+        var type = new PluginTypeInfo { Id = ApiHandlerId, TypeName = ApiHandler };
+        _registration.SetupSequence(s => s.GetPluginTypeByNameAsync(ApiHandler, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(type).ReturnsAsync(apiCode == ErrorCodes.CustomApi.PluginTypeNotFound ? null : type);
+        _customApis.Setup(s => s.RegisterAsync(It.IsAny<CustomApiRegistration>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.Net.Http.HttpRequestException("secret"));
+
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [Assembly()], CustomApis = [Api(ApiHandler)] }, dryRun: false);
+
+        Assert.Equal(apiCode, ErrorCode(output));
+        Assert.Equal([unanswered ? ErrorCodes.Operation.WriteNotConfirmed : ErrorCodes.Connection.Failed], AssemblyErrorCodes(output));
+        Assert.Equal(expectedExit, exit);
+    }
+
+    // The write carries the mark of an unanswered one, but the user is who ended it.
+    [Theory]
+    [InlineData(false, ExitCodes.Failure)]
+    [InlineData(true, ExitCodes.Incomplete)]
+    public async Task StoppedDuringAWrite_IsCancelled(bool afterAnUnansweredWrite, int expectedExit)
+    {
+        const string earlier = "Contoso.Earlier";
+        File.WriteAllBytes(Path.Combine(_directory, "earlier.dll"), PluginPackageTestFixture.CreateAssembly(earlier));
+        _registration.Setup(s => s.UpsertAssemblyAsync(earlier, It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } });
+        using var stop = new CancellationTokenSource();
+        _registration.Setup(s => s.UpsertAssemblyAsync(Name, It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback(stop.Cancel)
+            .ThrowsAsync(new TaskCanceledException { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } });
+        List<PluginAssemblyConfig> assemblies = [Assembly()];
+        if (afterAnUnansweredWrite) assemblies.Insert(0, new() { Name = earlier, Type = "Assembly", Path = "earlier.dll" });
+
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = assemblies }, dryRun: false, cancellationToken: stop.Token);
+
+        Assert.Equal(ErrorCodes.Operation.Cancelled, ErrorCode(output));
+        Assert.Equal(ErrorCodes.Operation.Cancelled, AssemblyErrorCodes(output).Last());
+        Assert.Equal(expectedExit, exit);
     }
 
     [Theory]
@@ -442,6 +558,13 @@ public sealed class DeploySkipsNothingTests : IDisposable
 
     private static CustomApiConfig Api(string typeName) => new() { UniqueName = "contoso_Api", DisplayName = "Api", PluginTypeName = typeName };
 
+    private static IEnumerable<string?> AssemblyErrorCodes(string output)
+    {
+        using var json = JsonDocument.Parse(output);
+        return json.RootElement.GetProperty("data").EnumerateArray()
+            .Select(assembly => assembly.TryGetProperty("errorCode", out var code) ? code.GetString() : null).ToList();
+    }
+
     private static string? ErrorCode(string output)
     {
         using var json = JsonDocument.Parse(output);
@@ -469,13 +592,14 @@ public sealed class DeploySkipsNothingTests : IDisposable
         Assert.DoesNotContain(_registration.Invocations, call => call.Method.Name.StartsWith("Upsert", StringComparison.Ordinal));
     }
 
-    private async Task<(int Exit, string Output)> DeployAsync(PluginRegistrationConfig config, bool dryRun, string? solutionOverride = null)
+    private async Task<(int Exit, string Output)> DeployAsync(PluginRegistrationConfig config, bool dryRun, string? solutionOverride = null,
+        CancellationToken cancellationToken = default)
     {
         var path = Path.Combine(_directory, "registrations.json");
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(config));
         using var output = new StringWriter();
         var exit = await DeployCommand.ExecuteAsync(new FileInfo(path), null, null, solutionOverride, clean: false, dryRun,
-            new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
+            new GlobalOptionValues { OutputFormat = OutputFormat.Json }, cancellationToken,
             _ =>
             {
                 _connected = true;

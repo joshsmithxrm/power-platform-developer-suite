@@ -245,7 +245,7 @@ internal static class PluginImagePruningService
         }
         catch (OperationCanceledException ex)
         {
-            result.Status = "cancelled";
+            result.Status = ExceptionMapper.WasCancelled(ex, ct) ? "cancelled" : "failed";
             Retain(ex);
             throw;
         }

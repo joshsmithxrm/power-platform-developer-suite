@@ -310,13 +310,16 @@ public static class DeployCommand
                 if (results.Any(r => !r.Success)) WriteRetainedOutcomes(results);
             }
 
-            return results.Any(r => !r.Success) ? ExitCodes.Failure : verification?.ExitCode ?? ExitCodes.Success;
+            if (results.Any(r => !r.Success))
+                return FailureExitCode(results, ExitCodes.Failure);
+            return verification?.ExitCode ?? ExitCodes.Success;
         }
-        catch (OperationCanceledException ex)
+        catch (OperationCanceledException ex) when (ExceptionMapper.WasCancelled(ex, cancellationToken))
         {
             if (GetInterruptedResult(ex) is { } interrupted && !results.Contains(interrupted)) results.Add(interrupted);
             if (PluginImagePruningService.InterruptedResult(ex) is { } cleanup)
                 foreach (var result in results) AttachImageCleanup(result, cleanup);
+            foreach (var result in results.Where(r => !r.Success)) result.ErrorCode ??= ErrorCodes.Operation.Cancelled;
             if (!globalOptions.IsJsonMode) WriteRetainedOutcomes(results);
             writer.WriteResult(new CommandResult<List<DeploymentResult>>
             {
@@ -324,7 +327,7 @@ public static class DeployCommand
                 Error = new StructuredError(ErrorCodes.Operation.Cancelled,
                     "Deployment cancelled. Acknowledged and unknown registration effects are retained; no rollback was attempted.")
             });
-            return ExitCodes.Failure;
+            return FailureExitCode(results, ExitCodes.Failure);
         }
         catch (Exception ex)
         {
@@ -332,11 +335,19 @@ public static class DeployCommand
                 foreach (var result in results) AttachImageCleanup(result, cleanup);
             if (!globalOptions.IsJsonMode) WriteRetainedOutcomes(results);
             var error = ExceptionMapper.Map(ex, context: "deploying plugins", debug: globalOptions.Debug);
+            foreach (var result in results.Where(r => !r.Success)) result.ErrorCode ??= error.Code;
             if (results.Count == 0) writer.WriteError(error);
             else writer.WriteResult(new CommandResult<List<DeploymentResult>> { Success = false, Data = results, Error = error });
-            return ExceptionMapper.ToExitCode(ex);
+            return FailureExitCode(results, ExceptionMapper.ToExitCode(ex));
         }
     }
+
+    /// <summary>
+    /// The exit code of a failed deployment: 12 when a write for one of the assemblies is not confirmed, whatever else
+    /// failed, because the environment has to be looked at first; otherwise <paramref name="other"/>.
+    /// </summary>
+    private static int FailureExitCode(IEnumerable<DeploymentResult> results, int other)
+        => results.Any(r => r.ErrorCode is { } code && ErrorExitCodes.Of(code) == ExitCodes.Incomplete) ? ExitCodes.Incomplete : other;
 
     /// <summary>
     /// Resolves and buffers every configured deployment artifact as one local, fail-closed phase.
@@ -494,6 +505,7 @@ public static class DeployCommand
         // What is being written, to name it when Dataverse refuses it.
         string? writing = null;
         var stepErrors = new List<string>();
+        string? stepErrorCode = null;
         var legacyInputs = new List<LegacyPreservationInput>();
 
         try
@@ -738,6 +750,7 @@ public static class DeployCommand
                     {
                         var messageError = $"Step '{stepName}' was not deployed: Dataverse has no message named '{stepConfig.Message}'.";
                         stepErrors.Add(messageError);
+                        stepErrorCode ??= ErrorCodes.Operation.NotFound;
                         if (!globalOptions.IsJsonMode)
                             Console.Error.WriteLine($"    [Error] {messageError}");
                         continue;
@@ -764,6 +777,7 @@ public static class DeployCommand
                             PluginRegistrationService.DescribeMissingMessageFilter(
                                 stepConfig.Message, stepConfig.Entity, stepConfig.SecondaryEntity);
                         stepErrors.Add(stepError);
+                        stepErrorCode ??= ErrorCodes.Plugin.MessageFilterNotFound;
 
                         if (!globalOptions.IsJsonMode)
                             Console.Error.WriteLine($"    [Error] {stepError}");
@@ -914,6 +928,7 @@ public static class DeployCommand
             {
                 result.Success = false;
                 result.Error = string.Join("; ", stepErrors);
+                result.ErrorCode = stepErrorCode;
             }
             if (clean && imagePruningPlan is not null && !deferImagePruning && result.Success)
             {
@@ -923,7 +938,7 @@ public static class DeployCommand
             }
             cancellationToken.ThrowIfCancellationRequested();
         }
-        catch (OperationCanceledException ex)
+        catch (OperationCanceledException ex) when (ExceptionMapper.WasCancelled(ex, cancellationToken))
         {
             if (PluginImagePruningService.InterruptedResult(ex) is { } cleanup) AttachImageCleanup(result, cleanup);
             RetainFailedOutcomes(result, calls, ex);
@@ -937,22 +952,26 @@ public static class DeployCommand
         {
             if (PluginImagePruningService.InterruptedResult(ex) is { } cleanup) AttachImageCleanup(result, cleanup);
             RetainFailedOutcomes(result, calls, ex);
-            // Only Dataverse's own answer goes into the message; an unexpected error's text can hold anything.
-            var refusal = DataverseRefusal.Find(ex);
-            var failure = ex is PpdsException known ? DataverseRefusal.Message(known)
-                : refusal is not null ? $"{(writing is null ? "" : $"{writing}: ")}{DataverseRefusal.Reason(refusal)}"
-                : "Plugin deployment operation failed; see retained acknowledged and unknown effects.";
-            result.Error = string.Join("; ", stepErrors.Append(failure));
+            string failure;
             if (ex is PpdsException ppdsException)
             {
-                result.ErrorCode = ppdsException.ErrorCode;
-                if (ppdsException.Context?.TryGetValue("recoveryGuidance", out var recovery) == true)
+                // Says so when the write behind it was not answered.
+                var known = ExceptionMapper.ForClient(ppdsException);
+                failure = DataverseRefusal.Message(known);
+                result.ErrorCode = known.ErrorCode;
+                if (known.Context?.TryGetValue("recoveryGuidance", out var recovery) == true)
                     result.RecoveryGuidance = recovery?.ToString();
             }
-            else if (refusal is not null)
+            else
             {
-                result.ErrorCode = DataverseRefusal.Code(refusal);
+                // Only Dataverse's own answer goes into the message; an unexpected error's text can hold anything.
+                (string Code, string? Reason) error = DataverseRefusal.Find(ex) is { } refusal ? (DataverseRefusal.Code(refusal), DataverseRefusal.Reason(refusal))
+                    : ExceptionMapper.ForClient(ex) is { } shown ? shown : (ErrorCodes.Operation.Internal, null);
+                failure = error.Reason is null ? "Plugin deployment operation failed; see retained acknowledged and unknown effects."
+                    : $"{(writing is null ? "" : $"{writing}: ")}{error.Reason}";
+                result.ErrorCode = error.Code;
             }
+            result.Error = string.Join("; ", stepErrors.Append(failure));
 
             if (!globalOptions.IsJsonMode)
             {

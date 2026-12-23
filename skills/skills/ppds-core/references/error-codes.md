@@ -44,10 +44,13 @@ the user, and repeat only what is missing:
   after a lost connection or sign-in (exit code 4 or 5) and after a cancelled run
   (exit code 2). `ppds data load` without `--key` creates every row, so running the
   whole file again makes duplicates of the rows that are already there.
-- **`ppds plugins deploy`:** exit code 2 without an `error` in the envelope means
-  that an assembly failed, and a part of it can be registered. `data[].error` has
-  the reason; `data[].errorCode` can be missing. `data[].outcomes` lists each write
-  as `acknowledged` or `unknown`. Run `ppds plugins diff` before you deploy again.
+- **`ppds plugins deploy`:** exit code 2 or 12 without an `error` in the envelope
+  means that an assembly failed, and a part of it can be registered. With 12,
+  Dataverse did not confirm a write (`Operation.WriteNotConfirmed`), so it may have
+  been made, or the check after the deployment could not be completed. An `error`
+  next to 12 can be about a later part of the file, such as a Custom API. `data[].error`
+  has the reason and `data[].errorCode` the code. `data[].outcomes` lists each write as
+  `acknowledged` or `unknown`. Run `ppds plugins diff` before you deploy again.
 - **`ppds api request`:** a POST, PATCH, PUT or DELETE that was answered with status
   408 or 5xx, such as 504, may have been carried out, although the exit code is 1.
   Look at the environment before you send it again.
