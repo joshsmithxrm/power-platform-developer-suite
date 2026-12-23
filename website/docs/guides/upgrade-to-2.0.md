@@ -366,8 +366,9 @@ Every error code has the form `Category.Name`. These are the ones that changed:
 | `UNCONFIRMED_WRITE` | `Data.WriteUnconfirmed` |
 | `USE_RELATIONSHIP_FOR_LOOKUP` | `MetadataAuthoring.UseRelationshipForLookup` |
 | `WRITE_NOT_CONFIRMED` | `MetadataAuthoring.WriteNotConfirmed` |
+| A number from Dataverse in `data update` and `data delete`, such as `-2147220969` | `Data.RowRefused`, or `Data.WriteUnconfirmed` when `isUnconfirmed` is true |
 
-The names in the error report of `data import`, such as `MISSING_USER`, and the codes of its warnings are not error codes. They stay as they are.
+The names in the error report of `data import`, such as `MISSING_USER`, and the codes of its warnings are not error codes. They stay as they are. `errorCode` in the file of `--error-report` is Dataverse's own number, as before.
 
 ## Web resources that are not stored as UTF-8
 
