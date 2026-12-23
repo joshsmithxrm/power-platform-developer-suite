@@ -281,6 +281,7 @@ public sealed class DaemonShownProfileTests : IDisposable
         {
             case "authmethod": return "DeviceCode";
             case "columntype": return "String";
+            case "datetimebehavior": return "DateOnly";
             case "level": return "Off";
             case "content": return "AAAA";
             // Optional, and refused beside another argument or with a value of another form.
