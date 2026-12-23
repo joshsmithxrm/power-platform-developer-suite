@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.1.1] - Unreleased
+## [3.1.1] - 2026-12-24
 
-Will be the first published 3.1.x version. 3.1.0 was tagged but never published to NuGet, so this release also carries the 3.1.0 changes listed below. Upgrading from 3.0.1 gets both.
+The first published 3.1.x version. 3.1.0 was tagged but never published to NuGet, so this release also carries the 3.1.0 changes listed below. Upgrading from 3.0.1 gets both.
 
 ### Changed
 
@@ -106,7 +106,8 @@ Promotes the `2.1.0-beta.1` annotation surface to stable, aligned with the broad
 - Full XML documentation
 - Comprehensive unit test suite
 
-[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.0...HEAD
+[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.1...HEAD
+[3.1.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.0...Plugins-v3.1.1
 [3.1.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.0.1...Plugins-v3.1.0
 [3.0.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.0.0...Plugins-v3.0.1
 [3.0.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v2.0.0...Plugins-v3.0.0

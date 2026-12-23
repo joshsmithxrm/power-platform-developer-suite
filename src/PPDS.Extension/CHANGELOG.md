@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-24
 
-Version 1.9.0 is the pre-release of 2.0.0: it has the same changes, and is only on the Marketplace's pre-release channel. Version 1.8.0 was prepared but never released.
+Version 1.9.0 was the pre-release of 2.0.0. Version 1.8.0 was prepared but never released.
 
 ### Added
 
@@ -316,8 +316,8 @@ Complete ground-up rebuild of the extension. The new architecture uses a thin VS
 
 _Last stable release of the legacy architecture. See [archived repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/archived) for full history._
 
-[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.9.0...HEAD
-[2.0.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.3...Extension-v1.9.0
+[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v2.0.0...HEAD
+[2.0.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.3...Extension-v2.0.0
 [1.6.3]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.2...Extension-v1.6.3
 [1.6.2]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.1...Extension-v1.6.2
 [1.6.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.0...Extension-v1.6.1

@@ -13,13 +13,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-24
 
 From this version the CLI, the MCP server, PPDS.Dataverse and PPDS.Migration are released together with one version. The changes are those since CLI 1.4.3, MCP server 1.2.2, PPDS.Dataverse 1.3.2 and PPDS.Migration 1.2.2.
 
-PPDS for VS Code 2.0.0 (its pre-release is 1.9.0) and PPDS.Plugins 3.1.1 belong to this release. They have their own numbers and changelogs.
+PPDS for VS Code 2.0.0 and PPDS.Plugins 3.1.1 belong to this release. They have their own numbers and changelogs.
 
 **Read before upgrading:** the [upgrade guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/upgrade-to-2.0.md) lists the commands, options and MCP tools that were removed or renamed, with what to use instead. In the changelog, an entry that starts with "Breaking" can need a change on your side.
+
+**Faults in 1.x that 2.0 fixes.** There is no fixed 1.x version. They affect CLI 1.4.3, MCP server 1.2.2 and VS Code extension 1.6.3, and earlier versions:
+
+- SQL can return or change the wrong rows. This affects PPDS.Query 1.0.2 and earlier too. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/data-correctness-1x.md).
+- Deleting plug-in traces can delete more or other traces than you chose. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/trace-deletion-1x.md).
+- A `profiles.json` that PPDS cannot read, for example after a mistake in an edit, is deleted with every profile in it. One PPDS program can also undo the profile or environment that you selected in another, so a later command can run against the previous environment. While you use 1.x, keep a copy of the file and name the environment in each command with `--environment`. 2.0 keeps the file and says what is wrong with it (#1828, #2001).
 
 PPDS.Auth and PPDS.Query are no longer published. The [PPDS.Auth changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Auth/CHANGELOG.md) says what changed in signing in and in saved profiles.
 

@@ -5,7 +5,7 @@ description: How to update to PPDS 2.0 and go back, what your scripts must chang
 
 # Upgrade to PPDS 2.0
 
-PPDS 2.0 is unreleased. This page says how to update and go back, which writes need a confirmation and which commands give another result. It lists the commands and options that the CLI removes or renames, the tools that the MCP server removes, what changes for new plug-in registration files, and which types the .NET libraries no longer have. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md) has every other change.
+This page says how to update and go back, which writes need a confirmation and which commands give another result. It lists the commands and options that the CLI removes or renames, the tools that the MCP server removes, what changes for new plug-in registration files, and which types the .NET libraries no longer have. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md) has every other change.
 
 ## Update, and go back if you need to
 
@@ -13,7 +13,7 @@ PPDS 2.0 is unreleased. This page says how to update and go back, which writes n
 dotnet tool update --global PPDS.Cli
 ```
 
-For the MCP server, use `PPDS.Mcp` instead. Until 2.0 is released, add `--prerelease` to get the release candidate. On Linux and macOS, do not use `ppds version --update` in 1.x: the script it starts has a fault, so nothing is updated, and the command does not tell you.
+For the MCP server, use `PPDS.Mcp` instead. On Linux and macOS, do not use `ppds version --update` in 1.x: the script it starts has a fault, so nothing is updated, and the command does not tell you.
 
 Your profiles, saved secrets, query history and the labels, types and colors of your environments stay. A profile that signs in through the browser or with a device code may ask you to sign in again.
 
@@ -461,7 +461,7 @@ The `ppds` file for Linux on the GitHub release page needs glibc 2.27 or later. 
 
 This is for programs that use the packages PPDS.Dataverse or PPDS.Migration. PPDS.Plugins has not changed. The packages PPDS.Auth and PPDS.Query [are not published any more](/docs/reference/libraries).
 
-In PPDS 1.x most types were public only because the CLI used them. In 2.0 a type is public when a program needs it to use the library. Until 2.0 is released, the [library reference](/docs/reference/libraries) describes 1.x. If your program no longer compiles, look here.
+In PPDS 1.x most types were public only because the CLI used them. In 2.0 a type is public when a program needs it to use the library. The [library reference](/docs/reference/libraries) describes 2.0. If your program no longer compiles, look here.
 
 PPDS.Migration 2.0 needs exactly the PPDS.Dataverse version of the same release. If your project names both packages, update both together.
 
