@@ -129,6 +129,32 @@ public class TruncateCommandOutputTests
     }
 
     [Fact]
+    public async Task RefusedRecords_AreExplainedInTheResult()
+    {
+        var id = Guid.NewGuid();
+        var errors = Enumerable.Range(0, 120).Select(i => new PPDS.Dataverse.BulkOperations.BulkOperationError
+        {
+            Index = i, RecordId = i == 0 ? id : Guid.NewGuid(), Message = "It has open orders."
+        }).ToList();
+
+        var (exit, output) = await Run(120, new DataTruncateResult
+        {
+            FailedCount = 120, FailedIds = errors.Select(e => e.RecordId!.Value).ToList(), Errors = errors, RemainingCount = 120, Passes = 1,
+            StopReason = DataTruncateStopReason.Completed
+        });
+
+        Assert.Equal(1, exit);
+        var error = output.GetProperty("error");
+        Assert.Equal("Operation.PartialFailure", error.GetProperty("code").GetString());
+        Assert.Contains("First error: It has open orders.", error.GetProperty("message").GetString());
+        var data = output.GetProperty("data");
+        Assert.Equal(100, data.GetProperty("errors").GetArrayLength());
+        Assert.Equal(20, data.GetProperty("errorsOmitted").GetInt32());
+        Assert.Equal(id, data.GetProperty("errors")[0].GetProperty("recordId").GetGuid());
+        Assert.Equal("It has open orders.", data.GetProperty("errors")[0].GetProperty("message").GetString());
+    }
+
+    [Fact]
     public async Task TableEmptied_ExitZero_SuccessTrue()
     {
         var (exit, output) = await Run(5, new DataTruncateResult
@@ -142,16 +168,24 @@ public class TruncateCommandOutputTests
         Assert.Equal(0, output.GetProperty("data").GetProperty("failedIdsOmitted").GetInt32());
     }
 
-    [Fact]
-    public async Task Interrupted_ExitTwo_KeepsTheCountsOfWhatWasDeleted()
+    [Theory]
+    [InlineData(ErrorCodes.Query.ExecutionFailed, 0, 2)]
+    [InlineData(ErrorCodes.Connection.Failed, 0, 4)]
+    [InlineData(ErrorCodes.Auth.Expired, 0, 5)]
+    [InlineData(ErrorCodes.Operation.WriteNotConfirmed, 0, 12)]
+    [InlineData(ErrorCodes.Connection.Failed, 1, 12)]
+    [InlineData(ErrorCodes.Validation.InvalidValue, 0, 2)]
+    public async Task Interrupted_EndsWithTheCodeOfWhatStoppedIt_AndKeepsTheCounts(string code, int unconfirmed, int expected)
     {
         var (exit, output) = await Run(10, new DataTruncateResult
         {
             DeletedCount = 4, Passes = 2, RemainingCount = 6, StopReason = DataTruncateStopReason.Interrupted,
-            InterruptionCode = ErrorCodes.Query.ExecutionFailed
+            InterruptionCode = code, UnconfirmedCount = unconfirmed
         });
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(expected, exit);
+        // Exit code 3 would say that nothing was changed.
+        Assert.Equal(unconfirmed > 0 ? "Data.WriteUnconfirmed" : code == ErrorCodes.Validation.InvalidValue ? "Operation.Internal" : code, output.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal(4, output.GetProperty("data").GetProperty("deletedCount").GetInt32());
         Assert.Equal("Interrupted", output.GetProperty("data").GetProperty("stopReason").GetString());
     }

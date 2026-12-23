@@ -41,7 +41,6 @@ public class ExitCodeContractTests
         ("data", "Data", ["Data", "Query"],
         [
             .. Records("data import"), .. Records("data copy"), .. Records("data load"), .. Records("data update"), .. Records("data delete"), .. Records("data truncate"),
-            .. BrokenOff("data import"), .. BrokenOff("data copy"), .. BrokenOff("data truncate"),
             ("data users", 1, "the mapping was made, and some source users have no user in the target or more than one"),
         ]),
         ("data-providers", "DataProviders", ["DataProvider"], []),
@@ -96,9 +95,6 @@ public class ExitCodeContractTests
 
     private static (string, int, string)[] Records(string path) =>
         [(path, 1, "some of the records failed, or the first failure stopped it"), (path, 12, "Dataverse did not answer for some of the records")];
-
-    private static (string, int, string)[] BrokenOff(string path) =>
-        [(path, 2, "something other than a record stopped it after it began to write, such as a lost connection; the counts say what was written")];
 
     private static (string, int, string)[] FlowState(string path) =>
         [(path, 1, "some of the flows were changed and some were not"), (path, 12, "the new state of a flow could not be seen")];
@@ -158,8 +154,7 @@ public class ExitCodeContractTests
         var fixedCode = new Regex(@"\n(?<indent> *)catch \(Exception ex\)\n\k<indent>\{(?:(?!\n\k<indent>\}|\breturn\b)[\s\S])*?return ExitCodes\.Failure;");
         var files = CommandSources().Where(file => fixedCode.IsMatch(file.Text)).Select(file => file.Name).ToList();
 
-        // After an import that returned, records are written, and most exit codes would say that nothing was.
-        Assert.Equal(["Data/CopyCommand.cs"], files);
+        Assert.Empty(files);
     }
 
     [Fact]

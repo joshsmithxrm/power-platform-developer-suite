@@ -155,6 +155,66 @@ public class SchemaCommandProgressTests
             Times.Never);
     }
 
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(2, 6)]
+    public async Task The_result_says_what_was_read_and_what_was_not(int missing, int expected)
+    {
+        var generator = new Mock<ISchemaGenerator>();
+        generator.Setup(g => g.GenerateAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<SchemaGeneratorOptions>(), It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MigrationSchema { Entities = missing == 2 ? [] : [new EntitySchema { LogicalName = "account", Fields = [new FieldSchema { LogicalName = "name" }] }] });
+        await using var provider = new ServiceCollection().AddSingleton(generator.Object).AddSingleton(Mock.Of<ICmtSchemaWriter>()).BuildServiceProvider();
+        var reporter = new RecordingReporter();
+        using var stdout = new StringWriter();
+
+        var exit = await SchemaCommand.GenerateAndWriteAsync(provider, ["Account", "nosuchtable"], Output, new SchemaGeneratorOptions(),
+            new JsonOutputWriter(stdout), reporter, CancellationToken.None);
+
+        exit.Should().Be(expected);
+        using var result = System.Text.Json.JsonDocument.Parse(stdout.ToString());
+        if (missing == 2)
+        {
+            result.RootElement.GetProperty("error").GetProperty("code").GetString().Should().Be("Operation.NotFound");
+            return;
+        }
+
+        var data = result.RootElement.GetProperty("data");
+        data.GetProperty("outputPath").GetString().Should().Be(Output.FullName);
+        data.GetProperty("entityCount").GetInt32().Should().Be(1);
+        data.GetProperty("fieldCount").GetInt32().Should().Be(1);
+        data.GetProperty("entitiesNotRead").EnumerateArray().Select(e => e.GetString()).Should().Equal("nosuchtable");
+        reporter.Messages.Should().ContainSingle(m => m.StartsWith("Warning: 1 of 2 entities", StringComparison.Ordinal));
+    }
+
+    // Not "not found": nothing is known about the table, and a schema without it would look complete.
+    [Fact]
+    public async Task A_connection_lost_while_a_table_is_read_writes_no_schema()
+    {
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((OrganizationRequest request, CancellationToken _) =>
+            {
+                var name = ((RetrieveEntityRequest)request).LogicalName;
+                if (name == "contact") return Task.FromException<OrganizationResponse>(new HttpRequestException("lost"));
+                var response = new RetrieveEntityResponse();
+                response.Results["EntityMetadata"] = new EntityMetadata { LogicalName = name };
+                return Task.FromResult<OrganizationResponse>(response);
+            });
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(It.IsAny<PPDS.Dataverse.Client.DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+        var writer = new Mock<ICmtSchemaWriter>();
+        await using var provider = new ServiceCollection().AddSingleton<ISchemaGenerator>(new DataverseSchemaGenerator(pool.Object))
+            .AddSingleton(writer.Object).BuildServiceProvider();
+
+        var act = () => SchemaCommand.GenerateAndWriteAsync(provider, ["account", "contact"], Output, new SchemaGeneratorOptions(),
+            Mock.Of<IOutputWriter>(), new RecordingReporter(), CancellationToken.None);
+
+        var failure = (await act.Should().ThrowAsync<HttpRequestException>()).Which;
+        ExceptionMapper.ToExitCode(failure).Should().Be(4);
+        writer.VerifyNoOtherCalls();
+    }
+
     private static AttributeMetadataDto Column(string name, string type) => new()
     {
         LogicalName = name, DisplayName = name, SchemaName = name, AttributeType = type,
