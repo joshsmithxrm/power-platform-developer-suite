@@ -46,6 +46,9 @@ Key behaviors:
   `--overwrite-conflicts` replaces the other person's edits, and
   `--allow-other-environment` pushes to an environment the folder did not come
   from. CLI 1.x has one `--force` for both.
+- `push` exits 12 when Dataverse did not answer an upload or the publish: the message
+  names the web resources that may have changed. Look at them in the environment
+  before you push again.
 - `push --dry-run` is the preview step the safety model requires.
 - Publishing alone (no content change): `ppds webresources publish <names>`.
 - Single-file writes without the tracked folder: `ppds webresources create
