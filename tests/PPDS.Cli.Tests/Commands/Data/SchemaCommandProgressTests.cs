@@ -155,6 +155,37 @@ public class SchemaCommandProgressTests
             Times.Never);
     }
 
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(2, 6)]
+    public async Task The_result_says_what_was_read_and_what_was_not(int missing, int expected)
+    {
+        var generator = new Mock<ISchemaGenerator>();
+        generator.Setup(g => g.GenerateAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<SchemaGeneratorOptions>(), It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MigrationSchema { Entities = missing == 2 ? [] : [new EntitySchema { LogicalName = "account", Fields = [new FieldSchema { LogicalName = "name" }] }] });
+        await using var provider = new ServiceCollection().AddSingleton(generator.Object).AddSingleton(Mock.Of<ICmtSchemaWriter>()).BuildServiceProvider();
+        var reporter = new RecordingReporter();
+        using var stdout = new StringWriter();
+
+        var exit = await SchemaCommand.GenerateAndWriteAsync(provider, ["Account", "nosuchtable"], Output, new SchemaGeneratorOptions(),
+            new JsonOutputWriter(stdout), reporter, CancellationToken.None);
+
+        exit.Should().Be(expected);
+        using var result = System.Text.Json.JsonDocument.Parse(stdout.ToString());
+        if (missing == 2)
+        {
+            result.RootElement.GetProperty("error").GetProperty("code").GetString().Should().Be("Operation.NotFound");
+            return;
+        }
+
+        var data = result.RootElement.GetProperty("data");
+        data.GetProperty("outputPath").GetString().Should().Be(Output.FullName);
+        data.GetProperty("entityCount").GetInt32().Should().Be(1);
+        data.GetProperty("fieldCount").GetInt32().Should().Be(1);
+        data.GetProperty("entitiesNotRead").EnumerateArray().Select(e => e.GetString()).Should().Equal("nosuchtable");
+        reporter.Messages.Should().ContainSingle(m => m.StartsWith("Warning: 1 of 2 entities", StringComparison.Ordinal));
+    }
+
     private static AttributeMetadataDto Column(string name, string type) => new()
     {
         LogicalName = name, DisplayName = name, SchemaName = name, AttributeType = type,

@@ -275,23 +275,13 @@ public static class SchemaCommand
             return await GenerateAndWriteAsync(
                 serviceProvider, entities, output, options, outputWriter, progressReporter, cancellationToken);
         }
-        catch (OperationCanceledException)
-        {
-            progressReporter.Error(new OperationCanceledException(), "Schema generation cancelled by user.");
-            return ExitCodes.Failure;
-        }
         catch (ProfileBindingException ex)
         {
             return ex.WriteTo(outputWriter);
         }
         catch (Exception ex)
         {
-            progressReporter.Error(ex, "Schema generation failed");
-            if (debug)
-            {
-                Console.Error.WriteLine(ex.StackTrace);
-            }
-            return ExceptionMapper.ToExitCode(ex);
+            return DataCommandFailure.Report(ex, "Schema generation", progressReporter, outputFormat, debug, cancellationToken);
         }
     }
 
@@ -334,13 +324,25 @@ public static class SchemaCommand
         if (schema.Entities.Count == 0)
         {
             var failedEntities = string.Join(", ", entities);
-            progressReporter.Error(
-                new PpdsException(ErrorCodes.Operation.NotFound, $"No valid entities found: {failedEntities}"),
-                $"None of the specified entities could be found or accessed: {failedEntities}");
-            return ExitCodes.NotFoundError;
+            var notFound = new PpdsException(ErrorCodes.Operation.NotFound, $"No valid entities found: {failedEntities}");
+            progressReporter.Error(notFound, $"None of the specified entities could be found or accessed: {failedEntities}");
+            if (outputWriter.IsJsonMode)
+                outputWriter.WriteError(ExceptionMapper.Map(notFound));
+            return ExceptionMapper.ToExitCode(notFound);
         }
 
         await schemaWriter.WriteAsync(schema, output.FullName, cancellationToken);
+
+        // The generator leaves out a table that it cannot read.
+        var notRead = entities.Except(schema.Entities.Select(e => e.LogicalName), StringComparer.OrdinalIgnoreCase).ToList();
+        if (notRead.Count > 0)
+        {
+            progressReporter.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Analyzing,
+                Message = $"Warning: {notRead.Count} of {entities.Count} entities could not be found or accessed and are not in the schema: {string.Join(", ", notRead)}"
+            });
+        }
 
         var totalFields = schema.Entities.Sum(e => e.Fields.Count);
         var totalRelationships = schema.Entities.Sum(e => e.Relationships.Count);
@@ -359,6 +361,18 @@ public static class SchemaCommand
             Phase = MigrationPhase.Complete,
             Message = $"Output: {output.FullName} ({schema.Entities.Count} entities, {totalFields} fields, {totalRelationships} relationships)"
         });
+
+        if (outputWriter.IsJsonMode)
+        {
+            outputWriter.WriteSuccess(new
+            {
+                OutputPath = output.FullName,
+                EntityCount = schema.Entities.Count,
+                FieldCount = totalFields,
+                RelationshipCount = totalRelationships,
+                EntitiesNotRead = notRead
+            });
+        }
 
         return ExitCodes.Success;
     }

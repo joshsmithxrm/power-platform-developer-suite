@@ -338,6 +338,33 @@ public class DataTruncateServiceTests
         TruncateCommand.DescribeStop(result).Should().NotContain("unavailable");
     }
 
+    [Theory]
+    [InlineData(false, "Operation.WriteNotConfirmed", 12)]
+    [InlineData(true, "Connection.Failed", 4)]
+    public async Task ADeleteThatIsBrokenOff_HasTheCodeOfWhatStoppedIt(bool connectionLost, string code, int expected)
+    {
+        var table = new FakeTable().Add(6);
+        table.AfterDelete = n =>
+        {
+            if (n < 2) return;
+            // A timeout surfaces as a cancellation that nobody asked for. A lost connection says what was done before it.
+            throw connectionLost
+                ? new PPDS.Dataverse.Security.DataverseConnectionException("lost")
+                {
+                    PartialResult = new BulkOperationResult { SuccessCount = 1, FailureCount = 0, NotAttemptedCount = 1, Errors = [] }
+                }
+                : new TaskCanceledException();
+        };
+
+        var result = await Truncate(table);
+
+        result.StopReason.Should().Be(DataTruncateStopReason.Interrupted);
+        result.InterruptionCode.Should().Be(code);
+        result.DeletedCount.Should().Be(connectionLost ? 3 : 2);
+        result.NotAttemptedCount.Should().Be(connectionLost ? 1 : 0);
+        TruncateCommand.ToExitCode(result).Should().Be(expected);
+    }
+
     [Fact]
     public async Task ReadFailsBeforeAnyPass_Throws()
     {

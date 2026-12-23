@@ -209,6 +209,23 @@ public static class CopyCommand
         return true;
     }
 
+    /// <summary>
+    /// The export is only the first half of a copy, so in JSON its end is progress, not a second "complete" event that
+    /// says success before anything is written.
+    /// </summary>
+    private sealed class ExportPhaseProgress(IProgressReporter progress) : IProgressReporter
+    {
+        public string OperationName { get => progress.OperationName; set => progress.OperationName = value; }
+        public void Report(ProgressEventArgs args) => progress.Report(args);
+        public void Complete(MigrationResult result) => progress.Report(new ProgressEventArgs
+        {
+            Phase = MigrationPhase.Exporting,
+            Message = $"Export finished: {result.SuccessCount} record(s) read from the source."
+        });
+        public void Error(Exception exception, string? context = null) => progress.Error(exception, context);
+        public void Reset() => progress.Reset();
+    }
+
     private static async Task<int> ExecuteAsync(
         string? sourceProfileName,
         string? targetProfileName,
@@ -235,16 +252,20 @@ public static class CopyCommand
         CancellationToken cancellationToken)
     {
         string? tempDataFile = null;
+        var importStarted = false;
         var importReturned = false;
+        Exception? failure = null;
+        ExportResult? exportResult = null;
         var progressReporter = ServiceFactory.CreateProgressReporter(outputFormat, "Copy");
+        // Holds the last event of the import back until the connections are closed.
+        var reports = new ImportCommand.ReportCompletion(progressReporter, "Copy");
 
         try
         {
             var tempDirectory = tempDir?.FullName ?? Path.GetTempPath();
             if (!Directory.Exists(tempDirectory))
             {
-                progressReporter.Error(new DirectoryNotFoundException($"Temporary directory does not exist: {tempDirectory}"), null);
-                return ExitCodes.InvalidArguments;
+                throw new DirectoryNotFoundException($"Temporary directory does not exist: {tempDirectory}");
             }
 
             // Refuse a schema setting PPDS cannot read before signing in to either environment (#2081)
@@ -298,16 +319,91 @@ public static class CopyCommand
             // Set operation name for export phase
             progressReporter.OperationName = "Export";
 
-            var exportResult = await exporter.ExportAsync(
+            exportResult = await exporter.ExportAsync(
                 schema.FullName,
                 tempDataFile,
                 exportOptions,
-                progressReporter,
+                outputFormat == OutputFormat.Json ? new ExportPhaseProgress(progressReporter) : progressReporter,
                 cancellationToken);
 
-            if (!PrepareImportPhase(exportResult, progressReporter, cancellationToken))
-                return ExitCodes.Failure;
+            if (PrepareImportPhase(exportResult, progressReporter, cancellationToken))
+                await ImportAsync(targetProvider);
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
+        finally
+        {
+            // Clean up temp file
+            if (tempDataFile != null && File.Exists(tempDataFile))
+            {
+                try
+                {
+                    // Do not emit a second completion event after the import result.
+                    File.Delete(tempDataFile);
+                }
+                catch
+                {
+                    // Ignore cleanup errors
+                }
+            }
+        }
 
+        if (exportResult is { Success: false })
+        {
+            // The exporter has reported each table it could not read.
+            var notRead = ExportCommand.BuildFailure(exportResult, outputPath: null);
+            ExportCommand.WriteFailure(notRead, outputFormat, Console.Out);
+            return ErrorExitCodes.Of(notRead.Error!.Code);
+        }
+
+        // The reporter clears its result when it publishes the last event.
+        var outcome = new ImportOutcome(outputFormat, debug) { Exported = exportResult, Result = reports.Result, Stop = reports.Stop };
+
+        if (failure is null)
+        {
+            reports.Publish();
+            if (outputFormat != OutputFormat.Json)
+            {
+                ImportCommand.WriteUnresolvedLookupWarnings(outcome.Result!);
+                DataWriteOutcome.WriteRefusedBatches(
+                    outcome.Result!.Errors.Select(e => (e.RefusedBatch, $"{e.EntityLogicalName} {e.RecordId}")), continueOnError, hasBatchSize: false);
+            }
+
+            return outcome.Write();
+        }
+
+        // The importer returns or reports its counts for every failure after it started to write, so without them
+        // nothing was written. Only a cancelled import may have written something without saying so.
+        if (!importStarted || (failure is not OperationCanceledException && !importReturned && !reports.HasOutcome))
+        {
+            return SchemaAttributeRefusal.Report(
+                DataCommandFailure.Name(failure, "Copy", cancellationToken), outputFormat, debug, ImportCommand.NothingWritten);
+        }
+
+        if (failure is OperationCanceledException && !importReturned)
+        {
+            var byUser = cancellationToken.IsCancellationRequested;
+            ImportCommand.ReportCancellation(progressReporter, reportsRequested: false,
+                outcome: reports.Result == null ? "" : reports.DescribeOutcome(cancelled: true), byUser: byUser, operation: "Copy");
+            return outcome.WriteCancelled("Copy", byUser, failure);
+        }
+
+        progressReporter.Error(failure, $"{(reports.Result == null ? "" : reports.DescribeOutcome())}Copy failed. Check the target before retrying.");
+        if (debug && outputFormat != OutputFormat.Json)
+            Console.Error.WriteLine(failure.StackTrace);
+        // After the import returned, only closing the connections can fail.
+        return importReturned
+            ? outcome.WriteCleanupFailure("Copy", failure)
+            : outcome.Write(ImportOutcome.CodeOf(failure), $"{failure.Message} Check the target before you try again.", failure);
+
+        async Task ImportAsync(ServiceProvider targetProvider)
+        {
             if (outputFormat != OutputFormat.Json)
             {
                 var targetConnectionInfo = targetProvider.GetRequiredService<ResolvedConnectionInfo>();
@@ -357,66 +453,13 @@ public static class CopyCommand
                 UserMappings = userMappings
             };
 
-            var importResult = await importer.ImportAsync(
+            importStarted = true;
+            reports.Result = await importer.ImportAsync(
                 tempDataFile,
                 importOptions,
-                progressReporter,
+                reports,
                 cancellationToken);
             importReturned = true;
-
-            if (outputFormat != OutputFormat.Json)
-            {
-                ImportCommand.WriteUnresolvedLookupWarnings(importResult);
-                DataWriteOutcome.WriteRefusedBatches(
-                    importResult.Errors.Select(e => (e.RefusedBatch, $"{e.EntityLogicalName} {e.RecordId}")), continueOnError, hasBatchSize: false);
-            }
-
-            return ImportCommand.ToExitCode(importResult);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            progressReporter.Error(ImportCommand.EndedWithoutAnswer(),
-                "Copy stopped, not by the user. Some writes may have committed. Check the target before retrying.");
-            return ExitCodes.Incomplete;
-        }
-        catch (OperationCanceledException)
-        {
-            progressReporter.Error(new OperationCanceledException(), "Copy cancelled by user.");
-            return ExitCodes.Failure;
-        }
-        catch (ProfileBindingException ex)
-        {
-            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
-        }
-        catch (Exception ex) when (!importReturned)
-        {
-            // The importer returns its counts for every failure after it started to write, so nothing was written.
-            return SchemaAttributeRefusal.Report(ex, outputFormat, debug, ImportCommand.NothingWritten);
-        }
-        catch (Exception ex)
-        {
-            progressReporter.Error(ex, "Copy failed");
-            if (debug)
-            {
-                Console.Error.WriteLine(ex.StackTrace);
-            }
-            return ExitCodes.Failure;
-        }
-        finally
-        {
-            // Clean up temp file
-            if (tempDataFile != null && File.Exists(tempDataFile))
-            {
-                try
-                {
-                    // Do not emit a second completion event after the import result.
-                    File.Delete(tempDataFile);
-                }
-                catch
-                {
-                    // Ignore cleanup errors
-                }
-            }
         }
     }
 }

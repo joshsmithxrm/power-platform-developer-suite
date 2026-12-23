@@ -1477,7 +1477,8 @@ namespace PPDS.Migration.Import
             var immediateStop = ex is ImportFailureException && exceptionError.Pattern == UnresolvedLookupException.ErrorPattern;
             var reported = ex is ImportFailureException || (stoppedDuringWrites && result.RecordsUnconfirmed > 0)
                 ? new ImportFailureException(exceptionError, result.Errors.Count(e => e.IsUnconfirmed),
-                    immediateStop ? result.StoppedWriteFailureCount : null, immediateStop ? result.RecordsNotAttempted : null)
+                    immediateStop ? result.StoppedWriteFailureCount : null, immediateStop ? result.RecordsNotAttempted : null,
+                    cause: ex is ImportFailureException ? ex.InnerException : ex)
                 : rejection != null
                     ? new ImportFailureException(rejection, result.Errors.Count(e => e.IsUnconfirmed),
                         message: $"{rejection.EntityLogicalName} {rejection.RecordId}: {rejection.Message}", cause: ex)
@@ -2111,7 +2112,7 @@ namespace PPDS.Migration.Import
                     {
                         PreserveRowErrors();
                         if (release is OperationCanceledException && cancellationToken.IsCancellationRequested) throw;
-                        throw new ImportFailureException(diagnostic);
+                        throw new ImportFailureException(diagnostic, cause: release);
                     }
 
                     // Retain the primary exception (including cancellation) while surfacing cleanup separately.

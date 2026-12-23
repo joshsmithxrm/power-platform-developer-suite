@@ -8,6 +8,7 @@ using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Tests.TestHelpers;
@@ -178,6 +179,8 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             _ => 2
         }, exit);
         AssertFiles(paths, scenario, report);
+        if (json) AssertOneResult(result, exit);
+        else Assert.Empty(result);
 
         var completed = !cleanupFails && scenario is Scenario.Success or Scenario.Rejected;
         var text = output.ToString();
@@ -767,6 +770,230 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         Assert.DoesNotContain("Nothing was written", output);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefusedRecords_AreCountedAndExplainedInTheResult(bool copy)
+    {
+        var refused = Guid.NewGuid();
+        ImportResult Finish(IProgressReporter progress)
+        {
+            var errors = Enumerable.Range(0, 150).Select(i => new MigrationError
+            {
+                EntityLogicalName = "account", RecordIndex = i, RecordId = i == 0 ? refused : Guid.NewGuid(), ErrorCode = -2147220891,
+                Phase = MigrationPhase.Importing, Message = "Region is required"
+            }).Reverse().ToArray();
+            progress.Complete(new MigrationResult { Success = false, SuccessCount = 50, FailureCount = 150, Errors = errors });
+            return new ImportResult
+            {
+                Success = false, SourceRecordCount = 200, RecordsImported = 50, Errors = errors,
+                EntityResults = [new EntityImportResult
+                {
+                    EntityLogicalName = "account", RecordCount = 200, SuccessCount = 50, CreatedCount = 20, UpdatedCount = 30, FailureCount = 150
+                }]
+            };
+        }
+
+        var reportBase = Path.Combine(_directory.FullName, "report");
+        await using var paths = new ImportOutputManager(reportBase);
+        var (exit, _) = copy
+            ? await InvokeCopyAsync(true, Finish)
+            : await InvokeAsync(reportBase, true, true, false, (_, progress, _) => Finish(progress));
+
+        Assert.Equal(1, exit);
+        var error = _result.GetProperty("error");
+        Assert.Equal("Operation.PartialFailure", error.GetProperty("code").GetString());
+        Assert.Contains("150 of 200 record(s) failed", error.GetProperty("message").GetString());
+        Assert.Contains("First error: Region is required.", error.GetProperty("message").GetString());
+        var data = _result.GetProperty("data");
+        Assert.Equal(50, data.GetProperty("recordsImported").GetInt32());
+        Assert.Equal(150, data.GetProperty("recordsFailed").GetInt32());
+        Assert.Equal((20, 30), (data.GetProperty("createdCount").GetInt32(), data.GetProperty("updatedCount").GetInt32()));
+        Assert.Equal(150, Assert.Single(data.GetProperty("entities").EnumerateArray()).GetProperty("failedCount").GetInt32());
+        // The list is cut and says so.
+        Assert.Equal(100, data.GetProperty("errors").GetArrayLength());
+        Assert.Equal(50, data.GetProperty("errorsOmitted").GetInt32());
+        var first = data.GetProperty("errors")[0];
+        Assert.Equal(refused, first.GetProperty("recordId").GetGuid());
+        Assert.Equal("Region is required", first.GetProperty("message").GetString());
+        Assert.Equal("Data.RowRefused", first.GetProperty("errorCode").GetString());
+        if (copy)
+        {
+            Assert.Equal(2, data.GetProperty("recordsExported").GetInt32());
+            Assert.False(data.TryGetProperty("errorReport", out _));
+        }
+        else
+        {
+            var report = data.GetProperty("errorReport");
+            Assert.Equal(paths.ErrorsPath, report.GetProperty("errorsPath").GetString());
+            Assert.Equal(paths.SummaryPath, report.GetProperty("summaryPath").GetString());
+        }
+    }
+
+    public static TheoryData<bool, bool, Exception, string, int> Stops()
+    {
+        var data = new TheoryData<bool, bool, Exception, string, int>();
+        foreach (var copy in new[] { false, true })
+        foreach (var rowFailed in new[] { false, true })
+        {
+            Exception Lost() => new PPDS.Dataverse.Security.DataverseConnectionException("The connection was lost.");
+            data.Add(copy, rowFailed, Lost(), "Connection.Failed", 4);
+            data.Add(copy, rowFailed, new ImportFailureException(new MigrationError { Message = "Client release failed" }, cause: Lost()), "Connection.Failed", 4);
+            var unanswered = new TimeoutException("No answer.");
+            unanswered.Data[ExceptionMapper.WriteNotAnsweredKey] = true;
+            data.Add(copy, rowFailed, unanswered, "Operation.WriteNotConfirmed", 12);
+            // Exit code 3 says that nothing was changed, which is not true after the first write.
+            if (!rowFailed) data.Add(copy, rowFailed, new ArgumentException("Not a valid value."), "Operation.Internal", 2);
+            data.Add(copy, rowFailed, new InvalidOperationException("Something else."), rowFailed ? "Operation.PartialFailure" : "Operation.Internal", rowFailed ? 1 : 2);
+        }
+        return data;
+    }
+
+    // The importer returns after a stop. The result has what stopped it and the counts until then.
+    [Theory]
+    [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
+    public async Task AnImportThatStopped_EndsWithTheCodeOfWhatStoppedIt(bool copy, bool rowFailed, Exception stop, string code, int expected)
+    {
+        ImportResult Finish(IProgressReporter progress)
+        {
+            progress.Error(stop, "Import failed");
+            return new ImportResult
+            {
+                Success = false, SourceRecordCount = 5, RecordsImported = 3, RecordsNotAttempted = 1,
+                Errors = [new MigrationError { Message = stop.Message }],
+                EntityResults = [new EntityImportResult { EntityLogicalName = "account", RecordCount = 5, SuccessCount = 3, FailureCount = rowFailed ? 1 : 0 }]
+            };
+        }
+
+        var (exit, stderr) = copy
+            ? await InvokeCopyAsync(true, Finish)
+            : await InvokeAsync(Path.Combine(_directory.FullName, "report"), false, true, false, (_, progress, _) => Finish(progress));
+
+        Assert.Equal(expected, exit);
+        Terminal(stderr, true, "error");
+        Assert.Equal(code, _result.GetProperty("error").GetProperty("code").GetString());
+        Assert.Contains(stop.Message, _result.GetProperty("error").GetProperty("message").GetString());
+        var data = _result.GetProperty("data");
+        Assert.Equal(3, data.GetProperty("recordsImported").GetInt32());
+        Assert.Equal(1, data.GetProperty("recordsNotAttempted").GetInt32());
+        // What stopped the import is the error of the result, not of a record.
+        Assert.Empty(data.GetProperty("errors").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWriteWithoutAnAnswer_DecidesTheExitCode_WhateverElseFailed(bool copy)
+    {
+        _failOnClose = copy;
+        ImportResult Finish(IProgressReporter progress)
+        {
+            progress.Complete(new MigrationResult { Success = false, RecordsUnconfirmed = 1 });
+            return new ImportResult { Success = false, RecordsImported = 1, RecordsUnconfirmed = 1, RelationshipsFailed = 1 };
+        }
+
+        var (exit, _) = copy
+            ? await InvokeCopyAsync(true, Finish)
+            : await InvokeAsync(Path.Combine(_directory.FullName, "report"), false, true, cleanupFails: true, (_, progress, _) => Finish(progress));
+
+        Assert.Equal(12, exit);
+        Assert.Equal("Data.WriteUnconfirmed", _result.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(1, _result.GetProperty("data").GetProperty("recordsUnconfirmed").GetInt32());
+    }
+
+    [Fact]
+    public async Task ACopyThatFails_NeverSaysSuccessBefore()
+    {
+        var (_, stderr) = await InvokeCopyAsync(true, progress =>
+        {
+            progress.Complete(new MigrationResult { Success = false, FailureCount = 1 });
+            return new ImportResult { Success = false, EntityResults = [new EntityImportResult { FailureCount = 1 }] };
+        });
+
+        var events = ParseEvents(stderr);
+        Assert.DoesNotContain(events, e => e.TryGetProperty("success", out var success) && success.GetBoolean());
+        Assert.Contains(events, e => e.TryGetProperty("message", out var message) && message.GetString() == "Export finished: 2 record(s) read from the source.");
+        Terminal(stderr, true, "complete");
+    }
+
+    [Fact]
+    public async Task ACopyWhoseConnectionsCannotBeClosed_NeverSaysSuccess()
+    {
+        _failOnClose = true;
+
+        var (exit, stderr) = await InvokeCopyAsync(true, progress =>
+        {
+            progress.Complete(new MigrationResult { Success = true, SuccessCount = 1 });
+            return new ImportResult { Success = true, RecordsImported = 1 };
+        });
+
+        Assert.Equal(2, exit);
+        Terminal(stderr, true, "error");
+        Assert.Equal(1, _result.GetProperty("data").GetProperty("recordsImported").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACopyWhoseSourceCannotBeRead_NamesTheTables(bool json)
+    {
+        _export = progress =>
+        {
+            progress.Error(new InvalidOperationException("account.revenue refused"), "Export failed");
+            return new ExportResult
+            {
+                Success = false, Errors = [new MigrationError { EntityLogicalName = "account", Message = "account.revenue refused" }]
+            };
+        };
+
+        var (exit, stderr) = await InvokeCopyAsync(json, _ => throw new InvalidOperationException("Unexpected import"));
+
+        Assert.Equal(2, exit);
+        Terminal(stderr, json, "error");
+        if (!json) return;
+        var error = _result.GetProperty("error");
+        Assert.Equal("Data.ExportFailed", error.GetProperty("code").GetString());
+        Assert.Contains("Nothing was written to the target environment.", error.GetProperty("message").GetString());
+        Assert.DoesNotContain("ppds-copy-", _result.GetRawText());
+        Assert.Equal("account", Assert.Single(_result.GetProperty("results").EnumerateArray()).GetProperty("name").GetString());
+    }
+
+    // Before the import nothing can have been written, whoever ended the command.
+    [Theory]
+    [CombinatorialFlags]
+    public async Task ACopyThatEndsDuringTheExport_SaysThatNothingWasWritten(bool byUser, bool json)
+    {
+        _export = _ =>
+        {
+            if (byUser) _copyCancellation.Cancel();
+            throw new TaskCanceledException();
+        };
+
+        var (exit, stderr, stdout) = await WithStdoutAsync(() => InvokeCopyAsync(json, _ => throw new InvalidOperationException("Unexpected import")));
+
+        Assert.Equal(byUser ? 2 : 4, exit);
+        var said = json ? stdout : stderr;
+        Assert.Contains(byUser ? "Operation.Cancelled" : "Connection.Timeout", said);
+        Assert.Contains(byUser ? "Copy cancelled by user." : "ended without an answer", said);
+        Assert.Contains("Nothing was written to the target environment.", said);
+    }
+
+    [Fact]
+    public async Task ACancelledCopy_KeepsItsCounts()
+    {
+        var (exit, stderr) = await InvokeCopyAsync(true, progress =>
+        {
+            ((IProgress<ImportResult>)progress).Report(new ImportResult { RecordsImported = 7 });
+            _copyCancellation.Cancel();
+            throw new OperationCanceledException();
+        });
+
+        Assert.Equal(2, exit);
+        Assert.Contains("Copy cancelled by user.", Terminal(stderr, true, "error"));
+        Assert.Equal("Operation.Cancelled", _result.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(7, _result.GetProperty("data").GetProperty("recordsImported").GetInt32());
+    }
+
     private static async Task<(int Exit, string Stderr, string Stdout)> WithStdoutAsync(Func<Task<(int Exit, string Output)>> run)
     {
         var original = Console.Out;
@@ -800,6 +1027,28 @@ public sealed class ImportCommandOutcomeTests : IDisposable
     private Func<string, string?>? _sourceTableTypes;
     private Func<string, string?>? _targetTableTypes;
     private bool _exported;
+    private Func<IProgressReporter, ExportResult>? _export;
+    private readonly CancellationTokenSource _copyCancellation = new();
+
+    // The result that the last run with JSON output wrote to stdout.
+    private JsonElement _result;
+
+    // With JSON output, stdout has one envelope and nothing else, and its error code decides the exit code (#2507).
+    private static JsonElement AssertOneResult(string stdout, int exit)
+    {
+        var line = Assert.Single(stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        var result = JsonSerializer.Deserialize<JsonElement>(line);
+        Assert.Equal("2.0", result.GetProperty("version").GetString());
+        Assert.Equal(exit == 0, result.GetProperty("success").GetBoolean());
+        Assert.Equal(exit != 0, result.TryGetProperty("error", out var error));
+        if (exit != 0)
+        {
+            var code = error.GetProperty("code").GetString()!;
+            Assert.True(ErrorExitCodes.All.ContainsKey(code), code);
+            Assert.Equal(ErrorExitCodes.Of(code), exit);
+        }
+        return result;
+    }
 
     private async Task<(int Exit, string Output)> InvokeCopyAsync(bool json, Func<IProgressReporter, ImportResult> finish, params string[] options)
     {
@@ -808,11 +1057,14 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         var exporter = new Mock<IExporter>(MockBehavior.Strict);
         exporter.Setup(e => e.ExportAsync(schemaPath, It.IsAny<string>(), It.IsAny<ExportOptions>(),
                 It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
-            .Returns((string _, string path, ExportOptions _, IProgressReporter _, CancellationToken _) =>
+            .Returns((string _, string path, ExportOptions _, IProgressReporter progress, CancellationToken _) =>
             {
                 _exported = true;
+                if (_export is not null) return Task.FromResult(_export(progress));
                 File.WriteAllText(path, "synthetic payload");
-                return Task.FromResult(new ExportResult { Success = true });
+                // As the exporter does: its own success, before the copy has written anything.
+                progress.Complete(new MigrationResult { Success = true, SuccessCount = 2 });
+                return Task.FromResult(new ExportResult { Success = true, EntitiesExported = 1, RecordsExported = 2 });
             });
         var importer = new Mock<IImporter>(MockBehavior.Strict);
         importer.Setup(i => i.ImportAsync(It.IsAny<string>(), It.IsAny<ImportOptions>(),
@@ -839,18 +1091,24 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                 "--target-env", target, "--output-format", json ? "json" : "text", .. options]);
         Assert.Empty(parsed.Errors);
         using var output = new StringWriter();
-        var stderr = Console.Error;
+        using var result = new StringWriter();
+        var (stdout, stderr) = (Console.Out, Console.Error);
+        int exit;
         try
         {
+            Console.SetOut(result);
             Console.SetError(output);
-            var exit = await parsed.InvokeAsync();
-            Assert.Empty(Directory.GetFiles(_directory.FullName, "ppds-copy-*.zip"));
-            return (exit, output.ToString());
+            exit = await parsed.InvokeAsync(cancellationToken: _copyCancellation.Token);
         }
         finally
         {
+            Console.SetOut(stdout);
             Console.SetError(stderr);
         }
+        stdout.Write(result);
+        Assert.Empty(Directory.GetFiles(_directory.FullName, "ppds-copy-*.zip"));
+        if (json) _result = AssertOneResult(result.ToString(), exit);
+        return (exit, output.ToString());
     }
 
     // The command reads the archive's schema before it connects, so the archive needs one it can read.
@@ -914,17 +1172,22 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         Assert.Empty(parsed.Errors);
 
         using var output = new StringWriter();
-        var stderr = Console.Error;
+        using var result = new StringWriter();
+        var (stdout, stderr) = (Console.Out, Console.Error);
         int exit;
         try
         {
+            Console.SetOut(result);
             Console.SetError(output);
             exit = await parsed.InvokeAsync(cancellationToken: cancellation.Token);
         }
         finally
         {
+            Console.SetOut(stdout);
             Console.SetError(stderr);
         }
+        stdout.Write(result);
+        if (json) _result = AssertOneResult(result.ToString(), exit);
 
         // A shakedown refuses the import before a connection is opened, so there is none to close.
         pool.Verify(p => p.DisposeAsync(), _shakedown is InactiveFakeShakedownGuard ? Times.Once() : Times.Never());
@@ -1007,5 +1270,9 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             Assert.Equal("late", File.ReadAllText(paths.SummaryPath));
     }
 
-    public void Dispose() => _directory.Delete(recursive: true);
+    public void Dispose()
+    {
+        _copyCancellation.Dispose();
+        _directory.Delete(recursive: true);
+    }
 }

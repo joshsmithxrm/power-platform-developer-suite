@@ -13,6 +13,7 @@ using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
 using DataverseProgressSnapshot = PPDS.Dataverse.Progress.ProgressSnapshot;
 
 namespace PPDS.Cli.Services.Data;
@@ -134,8 +135,7 @@ public sealed record DataTruncateResult
     public TimeSpan Duration { get; init; }
 
     /// <summary>
-    /// For <see cref="DataTruncateStopReason.Interrupted"/>: the error code of the failure (a <c>PpdsException</c>'s
-    /// code, or the exception's type name), never its message.
+    /// For <see cref="DataTruncateStopReason.Interrupted"/>: the error code of the failure, never its message.
     /// </summary>
     public string? InterruptionCode { get; init; }
 
@@ -210,6 +210,32 @@ public sealed class DataTruncateService : IDataTruncateService
         string? pagingCookie = null;
         DataTruncateStopReason reason;
         string? interruptionCode = null;
+        var deleting = false;
+        var lastBatch = new List<Guid>();
+
+        int Account(BulkOperationResult result)
+        {
+            deleted += result.SuccessCount;
+            var unknown = result.Errors.Count(e => e.IsUnconfirmed);
+            unconfirmed += unknown;
+            failedCount += result.FailureCount - unknown;
+            notAttempted += result.NotAttemptedCount;
+            errors.AddRange(result.Errors);
+            foreach (var error in result.Errors)
+            {
+                var id = error.RecordId ??
+                         (error.Index >= 0 && error.Index < lastBatch.Count ? lastBatch[error.Index] : (Guid?)null);
+                if (error.IsUnconfirmed)
+                {
+                    if (id is { } unknownId) unconfirmedIds.Add(unknownId);
+                }
+                else if (id is { } failedId && failed.Add(failedId))
+                {
+                    failedIds.Add(failedId);
+                }
+            }
+            return unknown;
+        }
 
         try
         {
@@ -245,6 +271,8 @@ public sealed class DataTruncateService : IDataTruncateService
                             RecordsPerSecond = snapshot.InstantRatePerSecond
                         }));
 
+                    lastBatch = batch;
+                    deleting = true;
                     var result = await _bulkExecutor.DeleteMultipleAsync(
                         entity,
                         batch,
@@ -258,25 +286,8 @@ public sealed class DataTruncateService : IDataTruncateService
                         progress: batchProgress,
                         cancellationToken: cancellationToken);
 
-                    deleted += result.SuccessCount;
-                    var unknown = result.Errors.Count(e => e.IsUnconfirmed);
-                    unconfirmed += unknown;
-                    failedCount += result.FailureCount - unknown;
-                    notAttempted += result.NotAttemptedCount;
-                    errors.AddRange(result.Errors);
-                    foreach (var error in result.Errors)
-                    {
-                        var id = error.RecordId ??
-                                 (error.Index >= 0 && error.Index < batch.Count ? batch[error.Index] : (Guid?)null);
-                        if (error.IsUnconfirmed)
-                        {
-                            if (id is { } unknownId) unconfirmedIds.Add(unknownId);
-                        }
-                        else if (id is { } failedId && failed.Add(failedId))
-                        {
-                            failedIds.Add(failedId);
-                        }
-                    }
+                    deleting = false;
+                    var unknown = Account(result);
 
                     _logger.LogDebug(
                         "Truncate pass {Pass} of {Entity}: {Deleted} deleted, {Failed} failed, {NotAttempted} not attempted, {Unconfirmed} unconfirmed",
@@ -321,16 +332,23 @@ public sealed class DataTruncateService : IDataTruncateService
                 pagingCookie = read.PagingCookie;
             }
         }
-        catch (OperationCanceledException) when (passes > 0)
+        catch (OperationCanceledException) when (passes > 0 && cancellationToken.IsCancellationRequested)
         {
             // Records were already deleted: report them rather than lose the counts.
             reason = DataTruncateStopReason.Cancelled;
         }
         catch (Exception ex) when (passes > 0)
         {
+            // A lost connection says what the last pass did before it (#2395).
+            if (deleting && ex is DataverseConnectionException { PartialResult: { } done })
+                Account(done);
+
             _logger.LogError(ex, "Truncate of {Entity} failed after {Passes} passes", entity, passes);
             reason = DataTruncateStopReason.Interrupted;
-            interruptionCode = ex is PpdsException ppds ? ppds.ErrorCode : ex.GetType().Name;
+            // A cancellation that nobody asked for is a request without an answer. If it was a delete, it may have run.
+            interruptionCode = ex is OperationCanceledException
+                ? deleting ? ErrorCodes.Operation.WriteNotConfirmed : ErrorCodes.Connection.Timeout
+                : ExceptionMapper.Map(ex).Code;
         }
 
         int? remaining = null;
