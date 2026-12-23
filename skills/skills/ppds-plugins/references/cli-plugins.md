@@ -1,9 +1,9 @@
 # `ppds plugins` — command and flag reference
 
-<!-- GENERATED from `ppds ... --help` output, CLI version 1.4.2. -->
+<!-- GENERATED from `ppds ... --help` output, CLI version 2.0.0-rc.1. -->
 <!-- Do not edit by hand. Regenerate: python tools/capture_cli_help.py && python tools/generate_flag_tables.py -->
 
-Captured verbatim from PPDS CLI **1.4.2**. On another version, the command's own `--help` decides.
+Captured verbatim from PPDS CLI **2.0.0-rc.1**. On another version, the command's own `--help` decides.
 
 ## `ppds plugins`
 
@@ -19,12 +19,12 @@ Options:
 
 Commands:
   extract                         Extract plugin step/image attributes from an assembly (.dll) or plugin package (.nupkg) to JSON configuration. Works against Dataverse-supported .NET Framework plugin assemblies and net462/net471/net48 plugin package assets regardless of how the CLI is packaged (single-file, self-contained, or framework-dependent).
-  deploy                          Deploy plugin registrations to environment
+  deploy                          Deploy plugin registrations to environment. The registration file "version" selects the contract: missing or 1.0 preserves omitted optional step/image properties on update (diff compares an omitted step filteringAttributes or image attributes against none, as 1.4.2 did, and does not compare the others; to have deploy clear a field, remove it from the step or image and list it in resetFields); 2.0 resets omitted optional properties to PPDS defaults and re-reads the result with diff after a real deploy (verification drift exits 1; verification that could not be completed exits 12; a failed deploy exits with its own non-zero code, see the exit code table in the CLI README). secureConfiguration is write-only under both versions: written when supplied, preserved when omitted, never read back or compared, and it cannot be cleared by omitting it (supplying "" writes an empty value).
   register                        Register plugin components: assembly, package, type, step, image
-  diff                            Compare configuration against environment state
+  diff                            Compare managed registration fields against environment state. Under a missing or 1.0 registration version, step filteringAttributes and image attributes are always compared, an unset value as none (as in PPDS 1.4.2), so a stored value the file does not set is drift (exit 1); other omitted optional properties are not compared and are listed in a notice. Exit codes: 0 match, 1 drift, 12 incomplete (the comparison could not be completed; the result is unknown); other failures exit with their own non-zero code (see the exit code table in the CLI README).
   list                            List registered plugins in the environment
   get <type> <name-or-id>         Get details for a specific plugin entity
-  clean                           Remove orphaned registrations not in configuration
+  clean                           Remove registrations that are not in the configuration. Version 1.0/missing: delete orphaned steps and now-empty unconfigured types. Version 2.0: delete only owned images not listed on configured steps (every configured step needs an explicit images list); steps and types are never deleted, and orphaned steps stay drift (deploy verification exits 1) until removed with 'ppds plugins unregister step <step-id>' (add --cascade if it has images). Secure configuration of configured steps is never read or changed; version 1.0 removes an orphaned step's secure configuration record together with that step.
   download                        Download plugin assembly or package binary from Dataverse
   update                          Update existing plugin registrations
   unregister <type> <name-or-id>  Unregister plugin entities from Dataverse
@@ -36,67 +36,70 @@ Commands:
 
 ```text
 Description:
-  Remove orphaned registrations not in configuration
+  Remove registrations that are not in the configuration. Version 1.0/missing: delete orphaned steps and now-empty unconfigured types. Version 2.0: delete only owned images not listed on configured steps (every configured step needs an explicit images list); steps and types are never deleted, and orphaned steps stay drift (deploy verification exits 1) until removed with 'ppds plugins unregister step <step-id>' (add --cascade if it has images). Secure configuration of configured steps is never read or changed; version 1.0 removes an orphaned step's secure configuration record together with that step.
 
 Usage:
   ppds plugins clean [options]
 
 Options:
-  -c, --config <config>              [Required] Path to registrations.json
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  --dry-run                          Preview deletions without applying
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --config <config>                      [Required] Path to registrations.json
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  --dry-run                              Preview deletions without applying
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins deploy`
 
 ```text
 Description:
-  Deploy plugin registrations to environment
+  Deploy plugin registrations to environment. The registration file "version" selects the contract: missing or 1.0 preserves omitted optional step/image properties on update (diff compares an omitted step filteringAttributes or image attributes against none, as 1.4.2 did, and does not compare the others; to have deploy clear a field, remove it from the step or image and list it in resetFields); 2.0 resets omitted optional properties to PPDS defaults and re-reads the result with diff after a real deploy (verification drift exits 1; verification that could not be completed exits 12; a failed deploy exits with its own non-zero code, see the exit code table in the CLI README). secureConfiguration is write-only under both versions: written when supplied, preserved when omitted, never read back or compared, and it cannot be cleared by omitting it (supplying "" writes an empty value).
 
 Usage:
   ppds plugins deploy [options]
 
 Options:
-  -c, --config <config>              [Required] Path to registrations.json
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -s, --solution <solution>          Solution unique name. Overrides value in configuration file.
-  --clean                            Also remove orphaned registrations not in config
-  --dry-run                          Preview changes without applying
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --config <config>                      [Required] Path to registrations.json
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -s, --solution <solution>              Solution unique name. Overrides value in configuration file.
+  --clean                                Version 1.0/missing: delete orphaned steps. Version 2.0: delete only owned images not listed on configured steps; orphaned steps are kept and reported as drift (exit 1) until removed with 'ppds plugins unregister step <step-id>' (add --cascade if it has images)
+  --dry-run                              Preview changes without applying
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins diff`
 
 ```text
 Description:
-  Compare configuration against environment state
+  Compare managed registration fields against environment state. Under a missing or 1.0 registration version, step filteringAttributes and image attributes are always compared, an unset value as none (as in PPDS 1.4.2), so a stored value the file does not set is drift (exit 1); other omitted optional properties are not compared and are listed in a notice. Exit codes: 0 match, 1 drift, 12 incomplete (the comparison could not be completed; the result is unknown); other failures exit with their own non-zero code (see the exit code table in the CLI README).
 
 Usage:
   ppds plugins diff [options]
 
 Options:
-  -c, --config <config>              [Required] Path to registrations.json
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --config <config>                      [Required] Path to registrations.json
+  --include-hidden                       Include hidden registration steps in this read-only comparison
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins disable`
@@ -112,14 +115,15 @@ Arguments:
   <step-name-or-id>  Step name or GUID to disable
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins download`
@@ -152,14 +156,15 @@ Arguments:
   <step-name-or-id>  Step name or GUID to enable
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins extract`
@@ -172,17 +177,19 @@ Usage:
   ppds plugins extract [options]
 
 Options:
-  -i, --input <input>                [Required] Path to assembly (.dll) or plugin package (.nupkg)
-  -o, --output <output>              Output file path (default: registrations.json in input directory)
-  -s, --solution <solution>          Solution unique name to add components to
-  -f, --force                        Overwrite existing file without merging
-  --reference-dir <reference-dir>    Additional directory to search for referenced assemblies (repeatable). Use when a plugin's dependencies live outside the input assembly's own folder.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --input <input>                                [Required] Path to assembly (.dll) or plugin package (.nupkg)
+  -o, --output <output>                          Output file path (default: registrations.json in input directory)
+  -s, --solution <solution>                      Solution unique name to add components to
+  --overwrite                                    Replace an existing file instead of merging into it
+  --stdout                                       Print the configuration instead of writing the file. It is what would be written, so it is merged with an existing file unless --overwrite is given
+  --reference-dir <reference-dir>                Additional directory to search for referenced assemblies (repeatable). Use when a plugin's dependencies live outside the input assembly's own folder.
+  --registration-version <registration-version>  Registration contract: 1.0 (legacy: deploy preserves omitted optional properties) or 2.0 (deploy resets omitted optional properties to PPDS defaults; extraction does not inherit earlier file overrides); an existing file keeps its version unless you give this option, and a new file gets 2.0. secureConfiguration is never written to the output; it is write-only (never read back or compared), and under either version deploy preserves it when omitted, so it cannot be cleared by omission
+  -q, --quiet                                    Show only warnings and errors
+  -v, --verbose                                  Show detailed output including debug messages
+  --debug                                        Show trace-level diagnostic output
+  --correlation-id <correlation-id>              Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>                Output format [default: Text]
+  -?, -h, --help                                 Show help and usage information
 ```
 
 ## `ppds plugins get`
@@ -199,14 +206,14 @@ Arguments:
   <name-or-id>  Entity name or GUID
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins list`
@@ -219,19 +226,19 @@ Usage:
   ppds plugins list [options]
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -a, --assembly <assembly>          Filter by assembly name (classic DLL plugins)
-  -pkg, --package <package>          Filter by package name or unique name (NuGet plugin packages)
-  --include-hidden                   Include hidden steps (excluded by default)
-  --include-microsoft                Include Microsoft.* assemblies (excluded by default, except Microsoft.Crm.ServiceBus)
-  --all                              Show all plugins (equivalent to --include-hidden --include-microsoft)
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -a, --assembly <assembly>              Filter by assembly name (classic DLL plugins)
+  -pkg, --package <package>              Filter by package name or unique name (NuGet plugin packages)
+  --include-hidden                       Include hidden steps (excluded by default)
+  --include-microsoft                    Include Microsoft.* assemblies (excluded by default, except Microsoft.Crm.ServiceBus)
+  --all                                  Show all plugins (equivalent to --include-hidden --include-microsoft)
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins register`
@@ -268,15 +275,16 @@ Arguments:
   <name-or-id>  Name or GUID of the entity to unregister
 
 Options:
-  -f, --force                        Force cascade delete of all child entities
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --cascade                              Also delete everything registered under it: types, steps and images
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins update`
@@ -295,7 +303,7 @@ Commands:
   assembly <name> <path>  Update assembly content with new DLL
   package <name> <path>   Update package content with new nupkg
   step <name-or-id>       Update step properties
-  image <name-or-id>      Update image attributes
+  image <name-or-id>      Update image properties
 ```
 
 ## `ppds plugins download assembly`
@@ -311,16 +319,16 @@ Arguments:
   <name-or-id>  Assembly name or GUID
 
 Options:
-  -o, --output <output>              [Required] Output file path or directory
-  -f, --force                        Overwrite existing file
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -o, --output <output>                  [Required] Output file path or directory
+  --overwrite                            Replace the file if it exists
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins download package`
@@ -336,16 +344,16 @@ Arguments:
   <name-or-id>  Package name, unique name, or GUID
 
 Options:
-  -o, --output <output>              [Required] Output file path or directory
-  -f, --force                        Overwrite existing file
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -o, --output <output>                  [Required] Output file path or directory
+  --overwrite                            Replace the file if it exists
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins register assembly`
@@ -361,15 +369,16 @@ Arguments:
   <path>  Path to the plugin assembly DLL file
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -s, --solution <solution>          Solution unique name. Overrides value in configuration file.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -s, --solution <solution>              Solution unique name. Overrides value in configuration file.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins register image`
@@ -382,21 +391,21 @@ Usage:
   ppds plugins register image <step> [options]
 
 Arguments:
-  <step>  Step name to attach the image to
+  <step>  Step name or GUID to attach the image to
 
 Options:
-  --name <name>                      [Required] Image name
-  --type <type>                      [Required] Image type: pre, post, or both
-  --attributes <attributes>          Comma-separated list of attributes to include (all if not specified)
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -s, --solution <solution>          Solution unique name. Overrides value in configuration file.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --name <name>                          [Required] Image name. If the step already has an image with that name, the command stops without writing
+  --type <type>                          [Required] Image type: pre, post, or both
+  --attributes <attributes>              Comma-separated list of attributes to include (all if not specified)
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins register package`
@@ -412,15 +421,16 @@ Arguments:
   <path>  Path to the plugin package (.nupkg) file
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -s, --solution <solution>          Solution unique name. Overrides value in configuration file.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -s, --solution <solution>              Solution unique name. Overrides value in configuration file.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins register step`
@@ -433,7 +443,7 @@ Usage:
   ppds plugins register step <type> [options]
 
 Arguments:
-  <type>  Plugin type name (fully qualified)
+  <type>  Plugin type name (fully qualified) or GUID, or a service endpoint name or GUID for a serviceEndpoint handler
 
 Options:
   --message <message>                            [Required] SDK message name (Create, Update, Delete, etc.)
@@ -442,11 +452,12 @@ Options:
   --mode <mode>                                  Execution mode: Sync or Async [default: Sync]
   --rank <rank>                                  Execution order (1-999999) [default: 1]
   --filtering-attributes <filtering-attributes>  Comma-separated list of attributes that trigger this step (for Update message)
-  --name <name>                                  Step display name (auto-generated if not specified)
+  --name <name>                                  Step display name (auto-generated if not specified). If the plug-in type already has a step with that name, the command stops without writing
   --secure-config <secure-config>                Secure configuration string (write-only, not stored in source control)
   --event-handler-type <event-handler-type>      Event handler type: pluginType or serviceEndpoint [default: pluginType]
   -p, --profile <profile>                        Authentication profile name
-  -env, --environment <environment>              Override the environment URL. Takes precedence over profile's bound environment.
+  --confirm-env <confirm-env>                    Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>          Override the environment URL. Takes precedence over profile's bound environment.
   -s, --solution <solution>                      Solution unique name. Overrides value in configuration file.
   -q, --quiet                                    Show only warnings and errors
   -v, --verbose                                  Show detailed output including debug messages
@@ -466,19 +477,19 @@ Usage:
   ppds plugins register type <assembly> [options]
 
 Arguments:
-  <assembly>  Assembly name containing the plugin type
+  <assembly>  Assembly name or GUID containing the plugin type
 
 Options:
-  --typename <typename>              [Required] Fully qualified type name (namespace.classname)
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -s, --solution <solution>          Solution unique name. Overrides value in configuration file.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --typename <typename>                  [Required] Fully qualified type name (namespace.classname)
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins update assembly`
@@ -495,22 +506,23 @@ Arguments:
   <path>  Path to the assembly DLL
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -s, --solution <solution>          Solution unique name. Overrides value in configuration file.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -s, --solution <solution>              Solution unique name. Overrides value in configuration file.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins update image`
 
 ```text
 Description:
-  Update image attributes
+  Update image properties
 
 Usage:
   ppds plugins update image <name-or-id> [options]
@@ -519,16 +531,19 @@ Arguments:
   <name-or-id>  Image name or GUID
 
 Options:
-  --attributes <attributes>          Comma-separated list of attributes to include in the image
-  --name <name>                      New name for the image
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --attributes <attributes>              Comma-separated list of attributes to include in the image
+  --name <name>                          New name for the image
+  --type <type>                          Image type: pre, post, or both
+  --reset-fields <reset-fields>          Fields to clear or return to their default (attributes, description)
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins update package`
@@ -545,15 +560,16 @@ Arguments:
   <path>  Path to the .nupkg file
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -s, --solution <solution>          Solution unique name. Overrides value in configuration file.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -s, --solution <solution>              Solution unique name. Overrides value in configuration file.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds plugins update step`
@@ -577,8 +593,10 @@ Options:
   --can-be-bypassed                              Whether this step can be bypassed via BypassBusinessLogicExecution
   --can-use-readonly                             Whether this step can use a read-only database connection
   --invocation-source <invocation-source>        Pipeline invocation source: Parent or Child
+  --reset-fields <reset-fields>                  Fields to clear or return to their default, by configuration name, for example filteringAttributes
   -p, --profile <profile>                        Authentication profile name
-  -env, --environment <environment>              Override the environment URL. Takes precedence over profile's bound environment.
+  --confirm-env <confirm-env>                    Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>          Override the environment URL. Takes precedence over profile's bound environment.
   -q, --quiet                                    Show only warnings and errors
   -v, --verbose                                  Show detailed output including debug messages
   --debug                                        Show trace-level diagnostic output

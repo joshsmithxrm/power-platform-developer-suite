@@ -9,7 +9,6 @@ Options:
 
 Commands:
   fetch <fetchxml>  Execute a FetchXML query against Dataverse
-  sql <sql>         Execute a SQL query against Dataverse (transpiled to FetchXML)
-  explain <sql>     Show the execution plan for a SQL query
+  sql <sql>         Run one read-only SQL SELECT, which Dataverse executes itself
   history           Manage SQL query history: list, get, execute, delete, clear
 

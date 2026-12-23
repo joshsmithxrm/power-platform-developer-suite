@@ -5,20 +5,22 @@ Usage:
   ppds data copy [options]
 
 Options:
-  -s, --schema <schema>                   [Required] Path to schema.xml file
+  --schema <schema>                       [Required] Path to schema.xml file
   -sp, --source-profile <source-profile>  Authentication profile for source environment (defaults to active profile)
   -tp, --target-profile <target-profile>  Authentication profile(s) for target environment - comma-separated for parallel imports (defaults to active profile)
   -se, --source-env <source-env>          [Required] Source environment - accepts URL, friendly name, unique name, or ID
   -te, --target-env <target-env>          [Required] Target environment - accepts URL, friendly name, unique name, or ID
+  --confirm-env <confirm-env>             Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
   --temp-dir <temp-dir>                   Temporary directory for intermediate data file (default: system temp)
-  --parallel <parallel>                   Maximum concurrent entity exports (only applies when schema contains multiple entities) [default: 64]
+  --parallel <parallel>                   Maximum concurrent entity exports (only applies when schema contains multiple entities) [default: 16]
   --batch-size <batch-size>               Records per API request (all records are exported; this controls request size) [default: 5000]
   --bypass-plugins <all|async|sync>       Bypass custom plugin execution on target: sync, async, or all (requires prvBypassCustomBusinessLogic privilege)
   --bypass-flows                          Bypass Power Automate flow triggers on target (no special privilege required)
   --skip-missing-columns                  Skip columns that exist in source but not in target environment (prevents schema mismatch errors)
-  --continue-on-error                     Continue import on individual record failures
+  --continue-on-error                     Go on with the other records when a record fails. By default the command stops at the first error: no further rows are sent to any table, and requests already sent finish
   --strip-owner-fields                    Strip ownership fields (ownerid, createdby, modifiedby) allowing Dataverse to assign current user
-  -u, --user-mapping <user-mapping>       Path to user mapping XML file for remapping user references
+  --skip-unresolved-lookups               Omit unresolved optional lookups and report each omission. Required lookups still fail. Immediate lookups use user mappings first, then confirmed writes. An attempted but unconfirmed write leaves the lookup unresolved. Other lookups are sent with their source ID, including to records outside the data, and Dataverse accepts or rejects them.
+  --user-mapping <user-mapping>           Path to user mapping XML file for remapping user references. An owner who is not in the file: a new record belongs to the user who runs the copy, and an existing record keeps its owner. The copy says how many records this affects. useCurrentUserAsDefault="false" in the file sends such owners unchanged. Any other user who is not in the file is sent unchanged
   -f, --output-format <Text|Json>         Output format [default: Text]
   -v, --verbose                           Enable verbose logging output
   --debug                                 Enable diagnostic logging output

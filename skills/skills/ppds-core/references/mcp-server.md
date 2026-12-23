@@ -12,10 +12,9 @@ plug-ins or solutions. For changes, use the CLI.
 | `ppds_plugin_traces_list`, `ppds_plugin_traces_get`, `ppds_plugin_traces_timeline` | Plug-in traces |
 | `ppds_solutions_list`, `ppds_solutions_components` | Solutions and what is in them |
 
-[mcp-tools.md](mcp-tools.md) was captured from the published server 1.2.2, which has
-more tools, and some of them write. If the host offers a tool that is not in the
-table above, the server is older than 2.0: do not write with it, and tell the user
-to update.
+[mcp-tools.md](mcp-tools.md) has the description of each tool. If the host offers
+a `ppds_` tool that is not in the table above, the server is older than 2.0, and some
+of its tools write: do not write with it, and tell the user to update.
 
 ## Install
 

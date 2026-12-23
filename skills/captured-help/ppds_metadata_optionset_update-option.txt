@@ -2,25 +2,23 @@ Description:
   Update an existing option value in an option set
 
 Usage:
-  ppds metadata optionset [<name>] update-option [options]
-
-Arguments:
-  <name>  The option set name (e.g., 'new_customstatus')
+  ppds metadata optionset update-option [options]
 
 Options:
-  -s, --solution <solution>          [Required] Solution unique name containing the option set
-  --name <name>                      [Required] Name of the option set
-  --value <value>                    Target option by value (mutually exclusive with --label)
-  --label <label>                    Target option by current label (mutually exclusive with --value)
-  --new-label <new-label>            New label to apply
-  --color <color>                    New hex color (e.g. #FF0000)
-  --dry-run                          Validate only, do not persist changes
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -s, --solution <solution>              [Required] Solution unique name containing the option set
+  --name <name>                          [Required] Name of the option set
+  --value <value>                        Target option by value (mutually exclusive with --label)
+  --label <label>                        Target option by current label (mutually exclusive with --value)
+  --new-label <new-label>                New label to apply (in the organization's base language)
+  --color <color>                        New hex color (e.g. #FF0000)
+  --dry-run                              Validate target option existence only. Dependencies and server feasibility are not checked. No changes persisted.
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

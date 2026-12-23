@@ -1,9 +1,9 @@
 # `ppds env` — command and flag reference
 
-<!-- GENERATED from `ppds ... --help` output, CLI version 1.4.2. -->
+<!-- GENERATED from `ppds ... --help` output, CLI version 2.0.0-rc.1. -->
 <!-- Do not edit by hand. Regenerate: python tools/capture_cli_help.py && python tools/generate_flag_tables.py -->
 
-Captured verbatim from PPDS CLI **1.4.2**. On another version, the command's own `--help` decides.
+Captured verbatim from PPDS CLI **2.0.0-rc.1**. On another version, the command's own `--help` decides.
 
 ## `ppds env`
 
@@ -38,13 +38,14 @@ Arguments:
   <url>  Environment URL to configure
 
 Options:
-  -l, --label <label>                                                                                                 Short display label for status bar and tabs
-  -t, --type <Development|Production|Sandbox|Test|Trial|Unknown>                                                      Environment type (Production, Sandbox, Development, Test, Trial)
-  -c, --color <Blue|BrightBlue|BrightCyan|BrightGreen|BrightRed|BrightYellow|Brown|Cyan|Gray|Green|Red|White|Yellow>  Status bar color. Valid values: Red, Green, Yellow, Cyan, Blue, Gray, Brown, BrightRed, BrightGreen, BrightYellow, BrightCyan, BrightBlue, White
-  -s, --show                                                                                                          Show current configuration for the environment
-  --list                                                                                                              List all configured environments
-  --remove                                                                                                            Remove configuration for the environment
-  -?, -h, --help                                                                                                      Show help and usage information
+  -l, --label <label>                                                                                             Short display label for status bar and tabs
+  -t, --type <Production|Sandbox|Development|Test|Trial>                                                          Environment type (Production, Sandbox, Development, Test, Trial)
+  --color <Blue|BrightBlue|BrightCyan|BrightGreen|BrightRed|BrightYellow|Brown|Cyan|Gray|Green|Red|White|Yellow>  Status bar color. Valid values: Red, Green, Yellow, Cyan, Blue, Gray, Brown, BrightRed, BrightGreen, BrightYellow, BrightCyan, BrightBlue, White
+  --show                                                                                                          Show current configuration for the environment
+  --list                                                                                                          List all configured environments
+  --remove                                                                                                        Remove configuration for the environment
+  --confirm-lower-protection <confirm-lower-protection>                                                           Acknowledge, for a non-interactive run, a --type change or a --remove that lowers this environment's write protection (for example Production to Development). The value must be the environment URL being configured.
+  -?, -h, --help                                                                                                  Show help and usage information
 ```
 
 ## `ppds env list`
@@ -72,8 +73,8 @@ Usage:
   ppds env select [options]
 
 Options:
-  -env, --environment <environment>  [Required] Default environment (ID, url, unique name, or partial name)
-  -?, -h, --help                     Show help and usage information
+  -e, -env, --environment <environment>  [Required] Default environment, named exactly: URL, unique name, display name or ID
+  -?, -h, --help                         Show help and usage information
 ```
 
 ## `ppds env type`
@@ -89,10 +90,10 @@ Arguments:
   <Development|Production|Sandbox|Test|Trial|Unknown>  Type name (Production, Sandbox, Development, Test, Trial)
 
 Options:
-  -c, --color <Blue|BrightBlue|BrightCyan|BrightGreen|BrightRed|BrightYellow|Brown|Cyan|Gray|Green|Red|White|Yellow>  Default color for this type
-  --remove                                                                                                            Remove this custom type definition
-  --list                                                                                                              List all type definitions (built-in + custom)
-  -?, -h, --help                                                                                                      Show help and usage information
+  --color <Blue|BrightBlue|BrightCyan|BrightGreen|BrightRed|BrightYellow|Brown|Cyan|Gray|Green|Red|White|Yellow>  Default color for this type
+  --remove                                                                                                        Remove this custom type definition
+  --list                                                                                                          List all type definitions (built-in + custom)
+  -?, -h, --help                                                                                                  Show help and usage information
 ```
 
 ## `ppds env who`
@@ -105,8 +106,9 @@ Usage:
   ppds env who [options]
 
 Options:
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -env, --environment <environment>  Environment to query (ID, URL, unique name, or partial name). Uses profile default if not specified.
-  -?, -h, --help                     Show help and usage information
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -p, --profile <profile>                Authentication profile name. Uses the active profile if not specified.
+  -e, -env, --environment <environment>  Environment to query, named exactly: URL, unique name, display name or ID. Uses profile default if not specified.
+  -?, -h, --help                         Show help and usage information
 ```
 

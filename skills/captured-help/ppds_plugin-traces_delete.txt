@@ -8,17 +8,18 @@ Arguments:
   <trace-id>  The plugin trace ID to delete
 
 Options:
-  --ids <ids>                        Comma-separated list of trace IDs to delete
-  --older-than <older-than>          Delete traces older than this duration (e.g., 7d, 24h, 30m)
-  --all                              Delete ALL plugin traces (requires --force)
-  --dry-run                          Preview count without deleting
-  --force                            Skip confirmation prompt
-  -p, --profile <profile>            Authentication profile name
-  -e, --environment <environment>    Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --ids <ids>                            Comma-separated list of trace IDs to delete (commas only, no spaces)
+  --older-than <older-than>              Delete traces created before now minus this age, with now read from this machine's clock in UTC: a whole number from 1 followed by d, h or m (7d, 24h, 30m); nothing else is accepted. Shows the cut-off and the count, then asks to confirm unless --force
+  --all                                  Delete ALL plugin traces (requires --force)
+  --dry-run                              Preview count without deleting
+  --force                                Skip confirmation prompt
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 
