@@ -197,7 +197,7 @@ runtime 10.0.16, which fixes the denial-of-service advisories
 updating a user's installed runtime does not update their bundled runtime.
 Earlier artifact results using 10.0.15 or older do not qualify the rebuilt candidates.
 
-The Linux native ABI floor changes from glibc 2.23 to2.27. VS Code already requires
+The Linux native ABI floor changes from glibc 2.23 to 2.27. That is a breaking change, so it ships in 2.0.0. VS Code already requires
 2.28. An ABI-compatible system is not necessarily a supported distro. The current
 Microsoft 8/10 Windows/macOS support rows match; do not present macOS14's absence
 as a new migration-only drop. Debian12 differs between those tables, with an

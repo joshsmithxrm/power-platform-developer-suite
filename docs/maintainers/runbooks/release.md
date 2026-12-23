@@ -31,16 +31,31 @@ contents, hands over one command at a time, and verifies its result with read-on
 4. A stable release with a new major or minor version cannot proceed without a security review in
    `docs/qa/security-review-<scope>.md` that covers the changes since the last stable release. Patches and pre-releases are
    exempt.
+5. A stable release with a new major version cannot proceed until its demonstrations have passed on the published release
+   candidate, against a development environment. The release tracker lists them. Record there, for each one, the
+   candidate's version, the date, the result and a link to the evidence.
+
+### Release candidates
+
+A candidate of the shared version is `v2.0.0-rc.1`, and one of PPDS.Plugins is `Plugins-v3.1.1-rc.1`. The extension has no
+suffix, so its candidate is an odd minor version below the stable one, such as `Extension-v1.9.0` for 2.0.0, on the same
+commit as the `v*` candidate. Its changes stay in the section of the stable version. If a candidate fails, the next one
+raises the numbers: `-rc.2`, and `Extension-v1.9.1` if the extension is part of it.
+
+The extension's version is in the commit. So when the extension is released too, the stable release needs one more pull
+request after the last candidate, and its own Full verification run. That pull request changes only version numbers,
+dates, changelogs and documents. Anything else needs a new candidate.
 
 ## 2. Open the release pull request
 
 - In the root `CHANGELOG.md`, which the four packages share, and in those of the extension and PPDS.Plugins if they are
   released, replace `Unreleased` in `## [X.Y.Z] - Unreleased` with the date. Check that each entry says what changed for
   the user and that the pull requests it names exist.
-- **Set the date before any release candidate that may become the release.** The stable tag goes on the commit of the last
-  candidate that passed, and `v<X.Y.Z>` is refused on a commit where its section has no date. The date may differ from the
-  day of the release by a few days: the commit that passed is the one that is released, so another day needs no new
-  candidate. A candidate needs no section of its own, because its notes are taken from the section of its version.
+- **Set the date before any release candidate that may become the release**, which is only possible without an extension
+  release ([above](#release-candidates)). The stable tag then goes on the commit of the last candidate that passed, and
+  `v<X.Y.Z>` is refused on a commit where its section has no date. The date may differ from the day of the release by a
+  few days: the commit that passed is the one that is released, so another day needs no new candidate. A candidate needs
+  no section of its own, because its notes are taken from the section of its version.
 - While the section has a date, the Changelog Check accepts no new entry in it. If the candidate fails, the pull request
   with the fix sets the section back to `Unreleased`. Set the date again before the next candidate.
 - Run `python scripts/ci/check_changelog_entry.py --tag v<X.Y.Z>`, with the number of the stable version also when a
@@ -128,6 +143,9 @@ one from the changelog section:
 ```bash
 gh release create <tag> --title "<name> X.Y.Z" --notes-file <notes.md> --verify-tag --latest=false
 ```
+
+For a candidate, such as `Plugins-v3.1.1-rc.1` or `Extension-v1.9.0`, add `--prerelease`. Without it, GitHub shows the candidate
+as a stable release.
 
 The docs site is released separately: see [docs-release.md](docs-release.md).
 
