@@ -1,6 +1,7 @@
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Dataverse.Security;
 
 namespace PPDS.Cli.Services.Environment;
 
@@ -141,7 +142,7 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
         var asks = _typeReader is not null && !WriteProtectionResolver.HasSavedChoice(config);
         if (asks)
         {
-            reported = await ReadReportedAsync(cancellationToken).ConfigureAwait(false);
+            reported = await ReadReportedAsync(target, cancellationToken).ConfigureAwait(false);
             // The user may have saved the type under another address of the same environment. It wins there too.
             if (reported is not null && await ReadConfigAsync(target, () => _configuration.FindSavedChoiceAsync(
                     [target, .. reported.Addresses], cancellationToken)).ConfigureAwait(false) is { } other)
@@ -158,11 +159,22 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
             IsTypeSaved: config?.Type is not null);
     }
 
-    private async Task<ReportedEnvironment?> ReadReportedAsync(CancellationToken cancellationToken)
+    private async Task<ReportedEnvironment?> ReadReportedAsync(string target, CancellationToken cancellationToken)
     {
         if (_reported is { } known && System.Environment.TickCount64 - known.At < ReportedTypeLifetime.TotalMilliseconds)
             return known.Environment;
-        var environment = await _typeReader!.ReadAsync(cancellationToken).ConfigureAwait(false);
+        ReportedEnvironment? environment;
+        try
+        {
+            environment = await _typeReader!.ReadAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DataverseConnectionException ex) when (ExceptionMapper.Map(ex).Code == ErrorCodes.Connection.Failed)
+        {
+            // Asking to confirm the address would lead nowhere: it may be the address that is wrong (#2551).
+            throw new PpdsException(ErrorCodes.Connection.Failed,
+                $"Could not connect to '{target}'. Check the address and that the profile can sign in there.", ex);
+        }
+
         _reported = new Reported(environment, System.Environment.TickCount64);
         return environment;
     }
