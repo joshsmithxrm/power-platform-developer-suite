@@ -12,7 +12,8 @@ namespace PPDS.Migration.Schema
     public interface ISchemaGenerator
     {
         /// <summary>
-        /// Generates a migration schema for the specified entities.
+        /// Generates a migration schema for the specified entities. An entity that does not exist, or that the user is not
+        /// allowed to read, is left out and named in <see cref="MigrationSchema.EntitiesNotRead"/>. Any other failure is thrown.
         /// </summary>
         /// <param name="entityLogicalNames">The logical names of entities to include.</param>
         /// <param name="options">Schema generation options.</param>

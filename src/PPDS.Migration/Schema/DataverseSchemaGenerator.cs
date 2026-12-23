@@ -20,6 +20,9 @@ namespace PPDS.Migration.Schema
     /// </summary>
     internal class DataverseSchemaGenerator : ISchemaGenerator
     {
+        private const int ObjectDoesNotExist = unchecked((int)0x80040217);
+        private const int PrivilegeDenied = unchecked((int)0x80040220);
+
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ILogger<DataverseSchemaGenerator>? _logger;
 
@@ -102,6 +105,7 @@ namespace PPDS.Migration.Schema
                 .ConfigureAwait(false);
 
             var entitySchemas = new List<EntitySchema>();
+            var notRead = new List<EntityNotRead>();
             var entitySet = new HashSet<string>(entityNames, StringComparer.OrdinalIgnoreCase);
 
             foreach (var entityName in entityNames)
@@ -116,7 +120,7 @@ namespace PPDS.Migration.Schema
                 });
 
                 var entitySchema = await GenerateEntitySchemaAsync(
-                    client, entityName, entitySet, options, progress, cancellationToken).ConfigureAwait(false);
+                    client, entityName, entitySet, options, progress, notRead, cancellationToken).ConfigureAwait(false);
 
                 if (entitySchema != null)
                 {
@@ -135,7 +139,8 @@ namespace PPDS.Migration.Schema
             {
                 Version = "1.0",
                 GeneratedAt = DateTime.UtcNow,
-                Entities = entitySchemas
+                Entities = entitySchemas,
+                EntitiesNotRead = notRead
             };
         }
 
@@ -145,6 +150,7 @@ namespace PPDS.Migration.Schema
             HashSet<string> includedEntities,
             SchemaGeneratorOptions options,
             IProgressReporter progress,
+            List<EntityNotRead> notRead,
             CancellationToken cancellationToken)
         {
             _logger?.LogDebug("Retrieving metadata for entity {Entity}", entityName);
@@ -162,21 +168,18 @@ namespace PPDS.Migration.Schema
                 response = (RetrieveEntityResponse)await client.ExecuteAsync(request, cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (FaultException ex)
+            // Any other failure, such as a lost connection, says nothing about the table. It ends the generation, because a
+            // schema without the table would look complete (#2507).
+            catch (FaultException<OrganizationServiceFault> ex) when (ex.Detail?.ErrorCode is ObjectDoesNotExist or PrivilegeDenied)
             {
                 _logger?.LogWarning(ex, "Dataverse fault retrieving metadata for entity {Entity}: {Message}",
                     entityName, ex.Message);
-                return null;
-            }
-            catch (TimeoutException ex)
-            {
-                _logger?.LogWarning(ex, "Timeout retrieving metadata for entity {Entity}", entityName);
-                return null;
-            }
-            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException)
-            {
-                _logger?.LogWarning(ex, "Network error retrieving metadata for entity {Entity}: {Message}",
-                    entityName, ex.Message);
+                notRead.Add(new EntityNotRead
+                {
+                    LogicalName = entityName,
+                    DoesNotExist = ex.Detail.ErrorCode == ObjectDoesNotExist,
+                    Error = ex
+                });
                 return null;
             }
 

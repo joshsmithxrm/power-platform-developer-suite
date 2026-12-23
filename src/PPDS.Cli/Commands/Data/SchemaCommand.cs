@@ -6,6 +6,7 @@ using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.Metadata;
 using PPDS.Migration.Formats;
+using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using PPDS.Migration.Schema;
 
@@ -275,23 +276,13 @@ public static class SchemaCommand
             return await GenerateAndWriteAsync(
                 serviceProvider, entities, output, options, outputWriter, progressReporter, cancellationToken);
         }
-        catch (OperationCanceledException)
-        {
-            progressReporter.Error(new OperationCanceledException(), "Schema generation cancelled by user.");
-            return ExitCodes.Failure;
-        }
         catch (ProfileBindingException ex)
         {
             return ex.WriteTo(outputWriter);
         }
         catch (Exception ex)
         {
-            progressReporter.Error(ex, "Schema generation failed");
-            if (debug)
-            {
-                Console.Error.WriteLine(ex.StackTrace);
-            }
-            return ExceptionMapper.ToExitCode(ex);
+            return DataCommandFailure.Report(ex, "Schema generation", progressReporter, outputFormat, debug, cancellationToken);
         }
     }
 
@@ -330,36 +321,80 @@ public static class SchemaCommand
         var schema = await generator.GenerateAsync(
             entities, options, progressReporter, cancellationToken);
 
-        // Fail if no entities were successfully processed
+        // The generator leaves out a table that does not exist or that the user may not read.
+        var notRead = schema.EntitiesNotRead.DistinctBy(e => e.LogicalName, StringComparer.OrdinalIgnoreCase).Select(Describe).ToList();
+        var reasons = string.Join(" ", notRead.Select(e => $"{e.Entity}: {e.Message}"));
+
         if (schema.Entities.Count == 0)
         {
-            var failedEntities = string.Join(", ", entities);
-            progressReporter.Error(
-                new PpdsException(ErrorCodes.Operation.NotFound, $"No valid entities found: {failedEntities}"),
-                $"None of the specified entities could be found or accessed: {failedEntities}");
-            return ExitCodes.NotFoundError;
+            var code = notRead.Any(e => e.ErrorCode != ErrorCodes.Operation.NotFound) ? ErrorCodes.External.MissingPrivilege : ErrorCodes.Operation.NotFound;
+            var none = new PpdsException(code, $"No schema was written, because none of the tables could be read. {reasons}".TrimEnd());
+            progressReporter.Error(none, "Schema generation failed");
+            return Finish(new SchemaResult { EntitiesNotRead = notRead }, StructuredError.Create(code, none.UserMessage));
         }
 
         await schemaWriter.WriteAsync(schema, output.FullName, cancellationToken);
 
-        var totalFields = schema.Entities.Sum(e => e.Fields.Count);
-        var totalRelationships = schema.Entities.Sum(e => e.Relationships.Count);
+        var asked = schema.Entities.Count + notRead.Count;
+        var leftOut = notRead.Count == 0 ? null : $"{notRead.Count} of {asked} tables are not in the schema. {reasons}";
+        if (leftOut != null)
+        {
+            progressReporter.Report(new ProgressEventArgs { Phase = MigrationPhase.Analyzing, Message = $"Warning: {leftOut}" });
+        }
+
+        var result = new SchemaResult
+        {
+            OutputPath = output.FullName,
+            EntityCount = schema.Entities.Count,
+            FieldCount = schema.Entities.Sum(e => e.Fields.Count),
+            RelationshipCount = schema.Entities.Sum(e => e.Relationships.Count),
+            EntitiesNotRead = notRead
+        };
 
         progressReporter.Complete(new MigrationResult
         {
-            Success = true,
-            RecordsProcessed = schema.Entities.Count,
+            Success = leftOut == null,
+            RecordsProcessed = asked,
             SuccessCount = schema.Entities.Count,
-            FailureCount = 0,
+            FailureCount = notRead.Count,
             Duration = TimeSpan.Zero
         });
 
-        progressReporter.Report(new ProgressEventArgs
+        if (!outputWriter.IsJsonMode)
         {
-            Phase = MigrationPhase.Complete,
-            Message = $"Output: {output.FullName} ({schema.Entities.Count} entities, {totalFields} fields, {totalRelationships} relationships)"
-        });
+            progressReporter.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Complete,
+                Message = $"Output: {output.FullName} ({result.EntityCount} entities, {result.FieldCount} fields, {result.RelationshipCount} relationships)"
+            });
+        }
 
-        return ExitCodes.Success;
+        // A migration with this schema would leave the tables out too, so a script must be able to stop here.
+        return Finish(result, leftOut == null ? null : StructuredError.Create(ErrorCodes.Operation.PartialFailure, $"The schema was written, but {leftOut}"));
+
+        int Finish(SchemaResult data, StructuredError? error)
+        {
+            if (outputWriter.IsJsonMode)
+                outputWriter.WriteResult(new CommandResult<SchemaResult> { Success = error == null, Data = data, Error = error });
+            else if (error != null)
+                Console.Error.WriteLine($"  Code: {error.Code}");
+            return error == null ? ExitCodes.Success : ErrorExitCodes.Of(error.Code);
+        }
+    }
+
+    private static TableNotRead Describe(EntityNotRead entity) => entity.DoesNotExist
+        ? new TableNotRead(entity.LogicalName, ErrorCodes.Operation.NotFound, "No table has this name.")
+        : new TableNotRead(entity.LogicalName, ErrorCodes.External.MissingPrivilege,
+            DataverseRefusal.Find(entity.Error) is { } refusal ? DataverseRefusal.Text(refusal) : "You are not allowed to read this table.");
+
+    private sealed record TableNotRead(string Entity, string ErrorCode, string Message);
+
+    private sealed class SchemaResult
+    {
+        public string? OutputPath { get; init; }
+        public int EntityCount { get; init; }
+        public int FieldCount { get; init; }
+        public int RelationshipCount { get; init; }
+        public IReadOnlyList<TableNotRead> EntitiesNotRead { get; init; } = [];
     }
 }

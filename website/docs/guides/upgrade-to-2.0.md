@@ -180,6 +180,10 @@ These commands wrote their fields without the envelope. **Read them from `data` 
 - `auth list`, `auth who`, `env list` and `env who`
 - `environment-variables export` without `--output`
 
+These commands wrote their result as progress lines to stderr, and nothing to stdout. **Read it from stdout now:**
+
+- `data schema`, `data export`, `data import` and `data copy`
+
 `success` and `error` stay at the top. For example, `ppds data delete ... -f json | jq .deletedCount` becomes `jq .data.deletedCount`.
 
 Also different on these commands:
@@ -189,6 +193,33 @@ Also different on these commands:
 - `env who` reports an error as `error.code` and `error.message`. `error` was a text.
 - When `data load` refuses a mapping file, or cannot match all columns, the columns and versions are in `data`, not in `error`. `refused` is gone: `error.code` says why.
 - A run that is cancelled or fails before it starts also writes the envelope. Some wrote nothing to stdout.
+- `data truncate` has an `error` whenever records remain, and `data.errors` says why each was refused.
+
+### The result of `data import` and `data copy`
+
+`data` has the counts for a success and for every failure after the first write, and `error.code` says how the run ended:
+
+```json
+{
+  "version": "2.0",
+  "success": false,
+  "data": {
+    "sourceRecordCount": 2,
+    "recordsImported": 1,
+    "recordsFailed": 1,
+    "errors": [
+      { "entity": "account", "recordId": "...", "phase": "Importing", "isUnconfirmed": false, "errorCode": "Data.RowRefused", "message": "Region is required" }
+    ],
+    "errorsOmitted": 0,
+    "errorReport": { "errorsPath": "run-001.errors.jsonl", "progressPath": "run-001.progress.log", "summaryPath": "run-001.summary.json" }
+  },
+  "error": { "code": "Operation.PartialFailure", "message": "Not everything was written: 1 of 2 record(s) failed. First error: Region is required." }
+}
+```
+
+This example leaves some counts out. `errors` lists at most 100 records, and `errorsOmitted` counts the rest. `data import --error-report` writes all of them to a file, and `errorReport` names it.
+
+The progress lines on stderr stay, one JSON object on each line. `data copy` wrote two lines with `"phase": "complete"`, and the first said `"success": true` before anything was written. Now only the end of the copy has one.
 
 ### Error codes
 
@@ -231,7 +262,7 @@ The names in the error report of `data import`, such as `MISSING_USER`, and the 
 
 ## Exit codes that match the error
 
-In PPDS 1.x two commands could end with different exit codes for the same error, and many ended with 2 whatever had happened. In 2.0 the error code decides the exit code. [Exit codes and error codes](/docs/reference/exit-codes) lists all of them. A script that only tests for 0 needs no change.
+In PPDS 1.x two commands could end with different exit codes for the same error, and many ended with 2 whatever had happened. In 2.0 the error code decides the exit code. [Exit codes and error codes](/docs/reference/exit-codes) lists all of them. A script that only tests for 0 needs no change, with one exception: `data schema` exited 0 when it left out a table, and exits 1 now.
 
 | What happened | Before | Now |
 |---|---|---|
@@ -242,8 +273,12 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 | Dataverse did not answer a change of a table, column or choice in time | 4 | 12 |
 | `api request` sent a POST, PATCH, PUT or DELETE and Dataverse did not answer | 3 | 12 |
 | `api request` could not sign in, or could not reach Dataverse | 3 | 5 or 4 |
-| `data load`, `data update` or `data delete` was stopped by a lost sign-in or connection, and Dataverse answered every write that was sent | 2 | 5 or 4 |
-| `data copy` or `data import` was broken off, not by you, after records may have been written | 2 | 12 |
+| `data load`, `data update`, `data delete`, `data truncate`, `data import` or `data copy` was stopped by a lost sign-in or connection after it began to write, and Dataverse answered every write that was sent | 2 | 5 or 4 |
+| `data copy`, `data import` or `data truncate` was broken off, not by you, after records may have been written | 2 | 12 |
+| `data truncate` lost the sign-in or connection before it deleted anything | 2 | 5 or 4 |
+| `data schema` lost the connection, got no answer or was cancelled while it read a table | 2, or 0 without the table | 4, or 2 when you cancelled it |
+| `data schema` wrote the schema without a table that does not exist or that you may not read | 0 | 1 |
+| `data copy` got a `--temp-dir` that does not exist | 3 | 6 |
 | An `auth` or `env` command failed | 2 | The exit code of the error: 3, 4, 5, 6 or 10 |
 | `data export`, `data schema`, `data load` or `data copy` failed before it wrote anything | 2 | The exit code of the error |
 | A profile or an environment does not exist | 2, 4 or 5 | 6 |

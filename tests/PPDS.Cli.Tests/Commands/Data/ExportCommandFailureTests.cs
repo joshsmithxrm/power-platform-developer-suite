@@ -119,6 +119,69 @@ public sealed class ExportCommandFailureTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [Fact]
+    public async Task ASuccessfulExport_WritesItsCountsToStdout()
+    {
+        var directory = Directory.CreateTempSubdirectory("ppds-export-");
+        var output = Path.Combine(directory.FullName, "export.zip");
+        try
+        {
+            var (code, stdout, _) = await ExportAsync(output, OutputFormat.Json, failAccount: false, bounded: false);
+
+            Assert.Equal(0, code);
+            using var result = JsonDocument.Parse(stdout);
+            Assert.True(result.RootElement.GetProperty("success").GetBoolean());
+            var data = result.RootElement.GetProperty("data");
+            Assert.Equal(output, data.GetProperty("outputPath").GetString());
+            Assert.Equal(2, data.GetProperty("entitiesExported").GetInt32());
+            Assert.Equal(2, data.GetProperty("recordsExported").GetInt32());
+            Assert.Equal(["account", "contact"], data.GetProperty("entities").EnumerateArray().Select(e => e.GetProperty("entity").GetString()));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(OutputFormat.Json, true)]
+    [InlineData(OutputFormat.Json, false)]
+    [InlineData(OutputFormat.Text, false)]
+    public void AnErrorThatStopsTheCommand_IsTheResult_WithItsCode(OutputFormat format, bool byUser)
+    {
+        using var cancellation = new CancellationTokenSource();
+        if (byUser) cancellation.Cancel();
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var (previousOut, previousError) = (Console.Out, Console.Error);
+        int exit;
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            exit = DataCommandFailure.Report(new TaskCanceledException(), "Export",
+                ServiceFactory.CreateProgressReporter(format, "Export"), format, debug: false, cancellation.Token);
+        }
+        finally
+        {
+            Console.SetOut(previousOut);
+            Console.SetError(previousError);
+        }
+
+        // A cancellation that nobody asked for is a request without an answer.
+        var code = byUser ? "Operation.Cancelled" : "Connection.Timeout";
+        Assert.Equal(byUser ? 2 : 4, exit);
+        if (format == OutputFormat.Json)
+        {
+            using var result = JsonDocument.Parse(stdout.ToString());
+            Assert.Equal(code, result.RootElement.GetProperty("error").GetProperty("code").GetString());
+            using var line = JsonDocument.Parse(stderr.ToString());
+            Assert.Equal("error", line.RootElement.GetProperty("phase").GetString());
+        }
+        else
+        {
+            Assert.Empty(stdout.ToString());
+            Assert.Contains($"  Code: {code}", stderr.ToString());
+        }
+    }
+
     private sealed class FailingProgress(IProgressReporter inner) : IProgressReporter
     {
         public bool Triggered { get; private set; }
