@@ -456,8 +456,11 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
         {
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
-                $"The columns of table '{entity}' could not be read, so the values cannot be checked against their types. Nothing was updated.",
+            var code = ExceptionMapper.CodeOfFailedRead(ex);
+            throw new PpdsException(code,
+                code == ErrorCodes.Query.ExecutionFailed
+                    ? $"The columns of table '{entity}' could not be read, so the values cannot be checked against their types. Nothing was updated."
+                    : $"The columns of table '{entity}' could not be read: {ex.Message.TrimEnd('.')}. Nothing was updated.",
                 ex);
         }
     }

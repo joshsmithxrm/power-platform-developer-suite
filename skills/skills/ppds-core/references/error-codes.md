@@ -135,7 +135,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Operation.SelectionChanged` | The records of a `data update` or `data delete` changed after the preview; nothing was written — preview again and show the user the new preview, never retry with `--force`. |
 | `Data.NoRecords`, `Data.LimitExceeded` | The file or filter gives no records, or more than `--max-affected`; nothing was written — check the selection, and raise the limit only if the user expects that many. |
 | `Data.MappingIncomplete`, `Data.MappingInvalid` | `ppds data load` could not match every column, or refused the mapping file; nothing was written — see exit codes 7 and 8. |
-| `Data.RowRefused` | In the list of errors of `ppds data load`, `import`, `copy` or `truncate`: Dataverse refused this record; the message gives its reason. |
+| `Data.RowRefused` | In the list of errors of `ppds data load`, `update`, `delete`, `import`, `copy` or `truncate`: Dataverse refused this record; the message gives its reason. |
 | `Data.WriteUnconfirmed` | Dataverse did not answer for this record, so it may have been written or deleted — look at the record before you send it again. Also the `error.code` of `ppds data import`, `copy` and `truncate` when that happened to any record or lookup; after a cancel the code is `Operation.Cancelled`, and only the counts say it. |
 | `Plugin.HasChildren` | Unregistering something with children (the message lists them) — remove them first, or add `--cascade` if the user agrees that they go too. |
 | `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--cascade` does not help. |

@@ -33,6 +33,13 @@ internal static class DataWriteOutcome
         : ExitCodes.PartialSuccess;
 
     /// <summary>
+    /// The error code of a record that was not written (#2550). Dataverse's own number is not one: every code a command
+    /// reports has the form <c>Category.Name</c>. The message has Dataverse's reason.
+    /// </summary>
+    internal static string CodeOf(BulkOperationError error) =>
+        error.IsUnconfirmed ? ErrorCodes.Data.WriteUnconfirmed : ErrorCodes.Data.RowRefused;
+
+    /// <summary>
     /// Reports a run that something other than a record stopped, such as a lost sign-in: what was written until then, in
     /// the names of the command's own result, and the error (#2395).
     /// </summary>
@@ -58,7 +65,7 @@ internal static class DataWriteOutcome
                     RowNumber = load ? e.Index + 1 : (int?)null,
                     e.RecordId,
                     e.IsUnconfirmed,
-                    ErrorCode = !load ? e.ErrorCode.ToString() : e.IsUnconfirmed ? ErrorCodes.Data.WriteUnconfirmed : ErrorCodes.Data.RowRefused,
+                    ErrorCode = CodeOf(e),
                     e.Message,
                     e.RefusedBatch
                 })
