@@ -175,21 +175,21 @@ ppds env who
 ppds env config https://myorg.crm.dynamics.com --label "Contoso Dev" --color Green
 ```
 
-The saved type decides whether writes to the environment need a confirmation: Production, and an environment with no saved type, are protected.
+The saved type decides whether writes to the environment need a confirmation: Production is protected. If you saved no type, PPDS asks the environment itself when a command is about to write. A sandbox, developer or trial environment then needs no confirmation. Production, the default environment, Dataverse for Teams, a type that PPDS does not know and an environment that does not answer are protected. A type that you saved always wins, also when a command names the environment by another of its addresses, such as `https://myorg.api.crm.dynamics.com`. So save `--type Production` for a sandbox that you want protected.
 
 #### Confirming a protected environment
 
-Every command that writes to Dataverse writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects; only an environment that you gave by name is looked up first, which signs in. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+Every command that writes to Dataverse writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects, with two exceptions that sign in first: an environment that you gave by name is looked up, and one without a saved type is asked for its type. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
 
 `data copy` needs only its target confirmed. For `data update` and `data delete`, `--reviewed` with the code of a dry run confirms the environment too: the dry run shows the address and its protection next to the code, and the code is valid only there.
 
-A build machine normally has no saved types, so a pipeline needs the option for every environment:
+A build machine normally has no saved types, so a pipeline needs the option for production. It does no harm for other environments, so the same step can serve all of them:
 
 ```bash
 ppds solutions import ./out/MySolution.zip --environment "$PPDS_ENVIRONMENT_URL" --confirm-env "$PPDS_ENVIRONMENT_URL"
 ```
 
-For an environment that is not Production, the job can save the type once instead. Later steps that use the same configuration folder then need no confirmation:
+If an environment that you do not want protected reports another type, such as the default environment, the job can save the type once instead. Later steps that use the same configuration folder then need no confirmation:
 
 ```bash
 ppds env config "$PPDS_ENVIRONMENT_URL" --type Test --confirm-lower-protection "$PPDS_ENVIRONMENT_URL"
@@ -197,7 +197,7 @@ ppds env config "$PPDS_ENVIRONMENT_URL" --type Test --confirm-lower-protection "
 
 #### Lowering an environment's protection
 
-A `--type` change that lowers that protection, for example Production to Development, is itself protected: an interactive run asks you to type the environment URL, and a non-interactive run needs `--confirm-lower-protection <url>`; without it nothing is saved and the command exits 11, as it does for every refusal of such a change (a wrong or mistyped address, or a cancel at the prompt). The MCP server never lowers protection, and the VS Code extension asks in a modal. The acknowledgement stops a refused script or agent from lowering protection blindly; it does not stop a local process that deliberately passes it, on the CLI or over the daemon. The check before the prompt and the save are separate reads of `environments.json`; the save checks the entry it replaces, under a lock every PPDS process on the same machine takes (it does not hold on a network share that does not enforce it, across machines that sync the folder, or with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING` set), so when another process changed the environment in between the stricter result wins.
+A `--type` change that lowers that protection, for example Production to Development, is itself protected: an interactive run asks you to type the environment URL, and a non-interactive run needs `--confirm-lower-protection <url>`; without it nothing is saved and the command exits 11, as it does for every refusal of such a change (a wrong or mistyped address, or a cancel at the prompt). The same goes for `--remove` when the saved entry protects the environment, because the type that the environment reports decides from then on. The MCP server never lowers protection, and the VS Code extension asks in a modal. The acknowledgement stops a refused script or agent from lowering protection blindly; it does not stop a local process that deliberately passes it, on the CLI or over the daemon. The check before the prompt and the save are separate reads of `environments.json`; the save checks the entry it replaces, under a lock every PPDS process on the same machine takes (it does not hold on a network share that does not enforce it, across machines that sync the folder, or with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING` set), so when another process changed the environment in between the stricter result wins.
 
 ### `ppds data`
 

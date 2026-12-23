@@ -69,7 +69,7 @@ Multiple attributes can be applied to the same class for plugins that handle mul
 - **Source-controlled.** Registration configuration lives in C#, versioned alongside the plugin logic it describes.
 - **Reviewable.** Changes to registrations show up in pull request diffs — no out-of-band configuration drift.
 - **Deterministic deployments.** The same assembly deploys identically across dev, test, and prod environments.
-- **CI-friendly.** `ppds plugins deploy` runs headless with a service principal; no interactive UI required. From CLI 2.0.0, add `--confirm-env <url>` when the environment is Production or has no saved type, as on a build machine.
+- **CI-friendly.** `ppds plugins deploy` runs headless with a service principal; no interactive UI required. From CLI 2.0.0, add `--confirm-env <url>` when the environment is Production.
 - **Diff-aware.** `ppds plugins diff` shows exactly what will change before you deploy.
 
 ## Related CLI Commands

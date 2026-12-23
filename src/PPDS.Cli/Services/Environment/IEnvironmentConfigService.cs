@@ -14,6 +14,14 @@ public interface IEnvironmentConfigService
     Task<EnvironmentConfig?> GetConfigAsync(string url, CancellationToken ct = default);
 
     /// <summary>
+    /// Finds the type or protection that the user saved for an environment under any of its addresses. Only the host
+    /// counts, so an entry whose address has a path is found too. When several entries match, the one that protects most
+    /// is returned; null when none has a type or protection.
+    /// </summary>
+    /// <param name="addresses">Addresses that belong to the same environment.</param>
+    Task<EnvironmentConfig?> FindSavedChoiceAsync(IEnumerable<string> addresses, CancellationToken ct = default);
+
+    /// <summary>
     /// Gets all configured environments.
     /// </summary>
     Task<IReadOnlyList<EnvironmentConfig>> GetAllConfigsAsync(CancellationToken ct = default);
@@ -38,10 +46,18 @@ public interface IEnvironmentConfigService
     Task<ProtectionChangeAssessment> AssessConfigChangeAsync(string url, EnvironmentType? type, CancellationToken ct = default);
 
     /// <summary>
-    /// Removes configuration for a specific environment. Never lowers protection: every writer treats
-    /// an environment without saved configuration as Production.
+    /// Removes configuration for a specific environment. Removing a saved type or protection that protects the
+    /// environment is refused without a confirmation, like a change that lowers it: from then on the type that
+    /// Dataverse reports decides.
     /// </summary>
-    Task<bool> RemoveConfigAsync(string url, CancellationToken ct = default);
+    /// <param name="confirmLowerProtection">As for <see cref="SaveConfigAsync"/>.</param>
+    Task<bool> RemoveConfigAsync(string url, string? confirmLowerProtection = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Reports whether removing the environment's configuration would lower its write protection, so a surface can ask
+    /// before calling <see cref="RemoveConfigAsync"/>. Removes nothing.
+    /// </summary>
+    Task<ProtectionChangeAssessment> AssessConfigRemovalAsync(string url, CancellationToken ct = default);
 
     /// <summary>
     /// Adds or updates a type definition with a default color.

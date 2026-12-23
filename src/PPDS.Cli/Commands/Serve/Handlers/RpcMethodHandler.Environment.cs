@@ -345,8 +345,8 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Records, for each discovered environment, the profile that sees it and the type discovery reported.
-    /// It never saves a type, so it creates entries without one, which every writer treats as Production
-    /// (#1829); before, SQL DML treated them as Development.
+    /// It never saves a type, so these entries do not decide whether a write needs a confirmation (#1829): the
+    /// environment is asked for its type then, because the one recorded here can be out of date.
     /// </summary>
     internal static async Task TagDiscoveredEnvironmentsAsync(
         EnvironmentConfigStore configStore,
@@ -450,9 +450,15 @@ public partial class RpcMethodHandler
     /// Removes a configured environment from environments.json.
     /// Maps to: ppds env config remove --environment "url"
     /// </summary>
+    /// <remarks>
+    /// Removing a type or protection that protects the environment fails with
+    /// <c>Environment.ProtectionLoweringConfirmationRequired</c> unless <paramref name="confirmLowerProtection"/> names
+    /// the environment, as in <c>env/config/set</c>.
+    /// </remarks>
     [JsonRpcMethod("env/config/remove")]
     public async Task<EnvConfigRemoveResponse> EnvConfigRemoveAsync(
         string environmentUrl,
+        string? confirmLowerProtection = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(environmentUrl))
@@ -467,7 +473,7 @@ public partial class RpcMethodHandler
         bool removed;
         try
         {
-            removed = await configService.RemoveConfigAsync(environmentUrl, cancellationToken);
+            removed = await configService.RemoveConfigAsync(environmentUrl, confirmLowerProtection, cancellationToken);
         }
         catch (EnvironmentConfigFileException ex)
         {

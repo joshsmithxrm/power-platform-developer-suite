@@ -29,12 +29,14 @@ public sealed class ProtectionLoweringPolicy
 /// <param name="NewType">The saved type after the change (null: none).</param>
 /// <param name="Lowering">How the change weakens protection; null when it keeps or raises it.</param>
 /// <param name="DiscoveredTypeWarning">Set when the new type is less protected than the type discovery reported.</param>
+/// <param name="RemovesEntry">Whether the change removes the saved entry instead of changing its type.</param>
 public sealed record ProtectionChangeAssessment(
     string EnvironmentUrl,
     EnvironmentType? CurrentType,
     EnvironmentType? NewType,
     ProtectionLowering? Lowering,
-    string? DiscoveredTypeWarning)
+    string? DiscoveredTypeWarning,
+    bool RemovesEntry = false)
 {
     /// <summary>True when the change weakens protection.</summary>
     public bool LowersProtection => Lowering is not null;
@@ -42,6 +44,10 @@ public sealed record ProtectionChangeAssessment(
     /// <summary>One sentence (two with a discovery warning) saying what the change lowers, for prompts and errors.</summary>
     public string Describe()
     {
+        if (RemovesEntry && Lowering is { } removed)
+            return $"Removing the configuration of '{EnvironmentUrl}' removes the {removed.From} protection that it sets. " +
+                "From then on the type that Dataverse reports decides, and a sandbox, developer or trial environment is not protected.";
+
         var change = NewType == CurrentType
             ? $"Saving configuration for '{EnvironmentUrl}'"
             : $"Changing the type of '{EnvironmentUrl}' from {CurrentType?.ToString() ?? "(none)"} to {NewType?.ToString() ?? "(none)"}";

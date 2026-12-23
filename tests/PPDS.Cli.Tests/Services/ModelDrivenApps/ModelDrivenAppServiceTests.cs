@@ -1882,7 +1882,7 @@ public class ModelDrivenAppServiceTests
 
     [Theory]
     [InlineData(EnvironmentType.Production, "")]
-    [InlineData(EnvironmentType.Unknown, " This environment has no saved type, so it is treated as Production.")]
+    [InlineData(EnvironmentType.Unknown, " A saved type Unknown is treated as Production.")]
     [Trait("Category", "Unit")]
     public async Task AddTable_ProductionWithoutConfirm_ThrowsWriteBlocked(EnvironmentType type, string reason)
     {

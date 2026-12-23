@@ -9,13 +9,16 @@ namespace PPDS.Cli.Services.Environment;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every writer uses one rule: an explicit per-environment protection value wins; otherwise the saved
-/// type decides, and an environment with no saved type (no entry, an entry without a type, or type
-/// Unknown) is Production. Every CLI command and daemon request that writes reads it
-/// through <see cref="IEnvironmentConfirmationService"/>.
+/// Every writer uses one rule: an explicit per-environment protection value wins, then the saved type, under whichever
+/// address of the environment it is saved. With neither,
+/// the type that the environment itself reports decides (<see cref="IEnvironmentTypeReader"/>): a sandbox, developer or
+/// trial environment is not protected, and anything else, or no answer, is Production. The type that discovery saved and
+/// the words in the address never decide. Every CLI command and daemon request that writes reads it through
+/// <see cref="IEnvironmentConfirmationService"/>.
 /// </para>
 /// <para>
-/// Saving an entry without a type changes nothing (#1829); recording a weaker type is a lowering.
+/// Saving an entry without a type changes nothing (#1829). Recording a weaker type is a lowering, and so is removing a
+/// saved type or protection that protects the environment, because the reported type decides from then on.
 /// </para>
 /// </remarks>
 public static class WriteProtectionResolver
@@ -39,21 +42,45 @@ public static class WriteProtectionResolver
     }
 
     /// <summary>
-    /// The protection that every write reads: <see cref="Resolve"/> of the saved type (Unknown when there is no entry
-    /// or no type) and the protection set for the environment.
+    /// The protection that every write reads: <see cref="Resolve"/> of the saved type and the protection set for the
+    /// environment, or of <paramref name="reported"/> when neither is saved.
     /// </summary>
-    public static ProtectionLevel ResolveForConfirmation(EnvironmentConfig? config)
-        => Resolve(config?.Type ?? EnvironmentType.Unknown, config?.Protection);
+    /// <param name="config">The saved entry; null when there is none.</param>
+    /// <param name="reported">The type the environment reports; Unknown when it was not asked or did not answer.</param>
+    public static ProtectionLevel ResolveForConfirmation(
+        EnvironmentConfig? config, EnvironmentType reported = EnvironmentType.Unknown)
+        => Resolve(config?.Type ?? reported, config?.Protection);
 
     /// <summary>
-    /// The sentence a refusal ends with when only the missing type makes the environment Production; empty otherwise.
-    /// It names no command that changes the type: a caller refused for a missing confirmation must not be shown how
-    /// to switch the protection off (#1829).
+    /// Whether the user saved a type or a protection. If so, it decides, and the environment is not asked. A saved
+    /// type Unknown counts: it keeps the environment protected whatever it reports.
     /// </summary>
-    internal static string ExplainMissingType(EnvironmentConfig? config)
-        => (config?.Type ?? EnvironmentType.Unknown) == EnvironmentType.Unknown && config?.Protection is null
-            ? " This environment has no saved type, so it is treated as Production."
-            : string.Empty;
+    internal static bool HasSavedChoice(EnvironmentConfig? config) => config?.Type is not null || config?.Protection is not null;
+
+    /// <summary>
+    /// The sentence a refusal ends with when the environment is Production although no saved type or protection says so;
+    /// empty otherwise. It names no command that changes the type: a caller refused for a missing confirmation must not
+    /// be shown how to switch the protection off (#1829).
+    /// </summary>
+    /// <param name="config">The saved entry; null when there is none.</param>
+    /// <param name="asked">Whether the environment was asked for its type.</param>
+    /// <param name="reported">What it answered; null when the type could not be read.</param>
+    internal static string ExplainMissingType(EnvironmentConfig? config, bool asked = false, string? reported = null)
+    {
+        if (config?.Protection is not null || config?.Type is not (null or EnvironmentType.Unknown))
+            return string.Empty;
+        if (config?.Type is not null)
+            return " A saved type Unknown is treated as Production.";
+        if (reported is null)
+            return " This environment has no saved type, so it is treated as Production."
+                + (asked ? " Its type could not be read from Dataverse." : string.Empty);
+        return EnvironmentConfigService.ParseDiscoveryType(reported) switch
+        {
+            EnvironmentType.Production => " This environment has no saved type, so the type that Dataverse reports counts.",
+            EnvironmentType.Unknown => $" This environment has no saved type. Dataverse reports {reported}, which is treated as Production.",
+            _ => string.Empty
+        };
+    }
 
     /// <summary>
     /// Describes how the change from <paramref name="before"/> to <paramref name="after"/> weakens the
@@ -63,13 +90,14 @@ public static class WriteProtectionResolver
     /// <param name="before">The saved entry before the change; null when there is none.</param>
     /// <param name="after">The entry the change would save; null when it removes the entry.</param>
     /// <remarks>
-    /// Creating an entry without a type and removing an entry never lower protection: no entry, an entry
-    /// without a type and type Unknown are all Production.
+    /// Creating an entry without a type never lowers protection: with no entry, the same reported type decides.
+    /// Removing a saved choice that protects the environment counts as a lowering to Development, because that is what
+    /// follows if the environment reports a sandbox. It is not asked here: these changes work without a connection.
     /// </remarks>
     public static ProtectionLowering? FindLowering(EnvironmentConfig? before, EnvironmentConfig? after)
     {
         var from = ResolveForConfirmation(before);
-        var to = ResolveForConfirmation(after);
+        var to = HasSavedChoice(before) && !HasSavedChoice(after) ? ProtectionLevel.Development : ResolveForConfirmation(after);
 
         // ProtectionLevel is declared weakest first: Development < Test < Production.
         return to < from ? new ProtectionLowering(from, to) : null;

@@ -25,7 +25,8 @@ public sealed class EnvironmentConfig
     /// <summary>
     /// User-configured environment type override.
     /// Drives protection levels and default color theming.
-    /// Null means auto-detect from DiscoveredType or URL heuristics.
+    /// Null means that DiscoveredType or the address decides what is shown, and the type that the environment itself
+    /// reports decides whether it is protected.
     /// </summary>
     [JsonPropertyName("type")]
     [JsonConverter(typeof(DefinedEnumNameConverter<EnvironmentType>))]
@@ -33,7 +34,8 @@ public sealed class EnvironmentConfig
 
     /// <summary>
     /// Raw environment type from the Discovery API (e.g., "Sandbox", "Developer", "Production").
-    /// Stored separately from user Type override. Not user-editable.
+    /// Stored separately from user Type override. Not user-editable. It can be out of date, so it never decides whether
+    /// a write needs a confirmation.
     /// </summary>
     [JsonPropertyName("discovered_type")]
     public string? DiscoveredType { get; set; }

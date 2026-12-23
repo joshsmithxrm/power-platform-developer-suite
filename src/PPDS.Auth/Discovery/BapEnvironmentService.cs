@@ -351,7 +351,7 @@ public sealed class BapEnvironmentService : IEnvironmentDiscoveryService, IDispo
         {
             "Production" => 0,
             "Sandbox" => 5,
-            "Developer" => 6,
+            "Developer" => 13,
             "Trial" => 11,
             "Default" => -1,
             _ => -2

@@ -40,16 +40,37 @@ export async function saveEnvironmentConfig(
     params: Omit<EnvConfigSetParams, 'confirmLowerProtection'>,
     confirm: (serverMessage: string) => Promise<boolean> = confirmLowerProtection,
 ): Promise<'saved' | 'cancelled'> {
+    return await askWhenLowering(confirmLowerProtection => daemonClient.envConfigSet(
+        confirmLowerProtection ? { ...params, confirmLowerProtection } : params), params.environmentUrl, confirm)
+        ? 'saved' : 'cancelled';
+}
+
+/**
+ * Removes the saved configuration. Asks like {@link saveEnvironmentConfig} when that removes a type that protects the
+ * environment. Resolves false when the user cancels.
+ */
+export async function removeEnvironmentConfig(
+    daemonClient: Pick<DaemonClient, 'envConfigRemove'>,
+    environmentUrl: string,
+    confirm: (serverMessage: string) => Promise<boolean> = confirmLowerProtection,
+): Promise<boolean> {
+    return askWhenLowering(confirmed => daemonClient.envConfigRemove(environmentUrl, confirmed), environmentUrl, confirm);
+}
+
+/** Sends a change, and sends it again with the acknowledgement when the daemon wants one and the user agrees. */
+async function askWhenLowering(
+    send: (confirmLowerProtection?: string) => Promise<unknown>,
+    environmentUrl: string,
+    confirm: (serverMessage: string) => Promise<boolean>,
+): Promise<boolean> {
     try {
-        await daemonClient.envConfigSet(params);
-        return 'saved';
+        await send();
     } catch (error) {
         if (!isProtectionLoweringConfirmationRequired(error)) throw error;
-        const message = error instanceof Error ? error.message : String(error);
-        if (!await confirm(message)) return 'cancelled';
-        await daemonClient.envConfigSet({ ...params, confirmLowerProtection: params.environmentUrl });
-        return 'saved';
+        if (!await confirm(error instanceof Error ? error.message : String(error))) return false;
+        await send(environmentUrl);
     }
+    return true;
 }
 
 /**
