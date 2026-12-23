@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.0.0] - Unreleased
 
-Version 1.9.0 is the pre-release of 2.0.0: it has the same changes, and is only on the Marketplace's pre-release channel. Version 1.8.0 was prepared but never released.
+Versions 1.9.0 and 1.9.1 are the pre-releases of 2.0.0: they have the same changes, and are only on the Marketplace's pre-release channel. Version 1.8.0 was prepared but never released.
 
 ### Added
 
