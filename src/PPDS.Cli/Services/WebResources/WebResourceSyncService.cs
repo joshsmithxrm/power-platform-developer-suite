@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Dataverse.Models;
 
 namespace PPDS.Cli.Services.WebResources;
 
@@ -53,10 +54,18 @@ public class WebResourceSyncService : IWebResourceSyncService
         var existingTracking = await ReadPullTrackingAsync(options.Folder, options.EnvironmentUrl, cancellationToken);
 
         progress?.ReportStatus("Listing web resources...");
-        var listResult = await _webResourceService.ListAsync(
-            solutionId: options.SolutionId,
-            textOnly: false,
-            cancellationToken: cancellationToken);
+        ListResult<WebResourceInfo> listResult;
+        try
+        {
+            listResult = await _webResourceService.ListAsync(
+                solutionId: options.SolutionId,
+                textOnly: false,
+                cancellationToken: cancellationToken);
+        }
+        catch (Exception ex) when (WebResourceReadFailure.Translate(ex, "the list of web resources", cancellationToken) is { } failure)
+        {
+            throw failure;
+        }
 
         var totalServerCount = listResult.TotalCount;
         var resources = (IEnumerable<WebResourceInfo>)listResult.Items;
