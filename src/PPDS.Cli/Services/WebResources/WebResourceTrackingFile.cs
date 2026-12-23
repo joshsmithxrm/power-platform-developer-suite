@@ -180,7 +180,7 @@ public sealed record TrackedResource(
 
     /// <summary>
     /// A push to the recorded environment that was sent (or may have been sent) but whose result has not yet been
-    /// confirmed by reading the draft back. Null when there is none. While set, <see cref="Hash"/> and
+    /// confirmed by reading the draft back, or that was to be published and is not. Null when there is none. While set, <see cref="Hash"/> and
     /// <see cref="ModifiedOn"/> stay at the last verified baseline, and the next push reconciles the entry with the
     /// server before it uploads anything for this resource.
     /// </summary>
@@ -193,4 +193,11 @@ public sealed record TrackedResource(
 /// </summary>
 /// <param name="FileHash">SHA256 of the local file bytes that were read and sent (local change detection).</param>
 /// <param name="ContentHash">SHA256 of the UTF-8 encoding of the text that was sent (compared with the server draft).</param>
-public sealed record PendingWrite(string FileHash, string ContentHash);
+/// <param name="Publish">
+/// The push was to publish the text too. The entry then stays pending until that is done, also when the draft is known
+/// to hold the text: a settled entry counts as unchanged, and no later push would publish it (#2098).
+/// </param>
+public sealed record PendingWrite(
+    string FileHash,
+    string ContentHash,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Publish = false);

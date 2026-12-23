@@ -1051,7 +1051,8 @@ public class WebResourceSyncServiceTests : IDisposable
         next.Pushed.Should().BeEmpty();
         next.Errors.Should().BeEmpty();
         _fake.UpdateContentCallCount.Should().Be(1);
-        (await TrackedAppAsync()).Pending.Should().BeNull();
+        // On the server, but still to be published.
+        (await TrackedAppAsync()).Should().Match<TrackedResource>(t => t.Pending!.Publish && t.Hash == HashOf("v2-local"));
     }
 
     /// <summary>An upload that did not land leaves the draft at the baseline's modified time; the retry uploads normally.</summary>
@@ -1163,6 +1164,9 @@ public class WebResourceSyncServiceTests : IDisposable
         _fake.OnPublish = () => throw Unavailable();
         (await _service.PushAsync(PushOpts(publish: true), null)).Errors.Should().ContainSingle(e => e.Name == "(publish)");
         _fake.OnPublish = null;
+        // Neither does a push without --publish, or a pull.
+        (await _service.PushAsync(PushOpts(), null)).Skipped.Should().ContainSingle(s => s.Name == App && s.Reason == "unchanged, publish still pending");
+        (await _service.PullAsync(PullOpts(), null)).Pulled.Should().ContainSingle(p => p.Name == App);
         var next = await _service.PushAsync(PushOpts(publish: true), null);
 
         next.Errors.Should().BeEmpty();
@@ -1175,6 +1179,34 @@ public class WebResourceSyncServiceTests : IDisposable
         // Now it is done: nothing is published a second time.
         (await _service.PushAsync(PushOpts(publish: true), null)).PublishedCount.Should().Be(0);
         _fake.PublishCalls.Should().HaveCount(2);
+
+        // The publish changed the modified time, which is no change by somebody else.
+        await File.WriteAllTextAsync(AppPath, "v3-local");
+        var edited = await _service.PushAsync(PushOpts(publish: true), null);
+        edited.Conflicts.Should().BeEmpty();
+        edited.PublishedCount.Should().Be(1);
+        _fake.GetContent(App).Should().Be("v3-local");
+    }
+
+    [Fact]
+    public async Task Push_EditedAfterAFailedPublish_IsUploadedWithoutPublish_AndPublishedByTheNextPushThatPublishes()
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        _fake.OnPublish = () => throw Unavailable();
+        await _service.PushAsync(PushOpts(publish: true), null);
+        _fake.OnPublish = null;
+        await File.WriteAllTextAsync(AppPath, "v3-local");
+
+        var upload = await _service.PushAsync(PushOpts(), null);
+        var publish = await _service.PushAsync(PushOpts(publish: true), null);
+
+        upload.Pushed.Should().ContainSingle(p => p.Name == App);
+        upload.PublishedCount.Should().Be(0);
+        publish.Pushed.Should().BeEmpty();
+        publish.PublishedCount.Should().Be(1);
+        (await TrackedAppAsync()).Should().Match<TrackedResource>(t => t.Pending == null && t.Hash == HashOf("v3-local"));
     }
 
     // ─── "Did not land" needs the baseline's text as well as its time ──────────
@@ -1567,6 +1599,8 @@ internal sealed class FakeWebResourceService : IWebResourceService
         PublishCalls.Add(ids.ToList());
         OnPublish?.Invoke();
         cancellationToken.ThrowIfCancellationRequested();
+        // As Dataverse does: publishing changes the modified time of the draft too.
+        foreach (var id in ids) _byName[_idToName[id]].ModifiedOn = _byName[_idToName[id]].ModifiedOn.AddSeconds(35);
         return Task.FromResult(ids.Count);
     }
 
