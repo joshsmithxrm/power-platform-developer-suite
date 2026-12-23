@@ -128,6 +128,24 @@ public class TruncateCommandOutputTests
         Assert.Equal("Completed", output.GetProperty("data").GetProperty("stopReason").GetString());
     }
 
+    /// <summary>The text named Dataverse's number instead of the error code that the JSON has (#2550).</summary>
+    [Fact]
+    public async Task RefusedRecords_HaveTheirErrorCodeInTheText_OncePerReason()
+    {
+        PPDS.Dataverse.BulkOperations.BulkOperationError Error(int number, string message, bool unconfirmed = false) =>
+            new() { RecordId = Guid.NewGuid(), ErrorCode = number, Message = message, IsUnconfirmed = unconfirmed };
+
+        var (_, _, stderr) = await RunAs(3, new DataTruncateResult
+        {
+            FailedCount = 2, UnconfirmedCount = 1, RemainingCount = 3, Passes = 1, StopReason = DataTruncateStopReason.Completed,
+            Errors = [Error(-2147220969, "Does Not Exist"), Error(-2147220891, "It has open orders."), Error(-1, "No answer.", unconfirmed: true)]
+        }, json: false);
+
+        Assert.Equal(2, stderr.Split("  Data.RowRefused: 1 occurrence(s)").Length - 1);
+        Assert.Contains("  Data.WriteUnconfirmed: 1 occurrence(s)", stderr);
+        Assert.DoesNotContain("-21472", stderr);
+    }
+
     [Fact]
     public async Task RefusedRecords_AreExplainedInTheResult()
     {
