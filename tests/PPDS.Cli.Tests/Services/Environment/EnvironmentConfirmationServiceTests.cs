@@ -144,6 +144,23 @@ public sealed class EnvironmentConfirmationServiceTests
             " This environment has no saved type, so it is treated as Production. Its type could not be read from Dataverse.");
     }
 
+    /// <summary>To confirm an address that cannot be reached leads nowhere (#2551).</summary>
+    [Fact]
+    public async Task WithNoSavedType_AnEnvironmentThatCannotBeReached_IsAFailedConnection_AndStaysRefused()
+    {
+        var reader = new Mock<IEnvironmentTypeReader>();
+        reader.Setup(r => r.ReadAsync(It.IsAny<CancellationToken>())).ThrowsAsync(
+            new PPDS.Dataverse.Security.DataverseConnectionException("profile", "Failed to create seed after 3 attempts", new InvalidOperationException()));
+        var (service, _) = Create(type: null, reader: reader.Object);
+
+        var failure = (await FluentActions.Awaiting(() => service.EnsureConfirmedAsync("write")).Should().ThrowAsync<PpdsException>()).Which;
+
+        failure.ErrorCode.Should().Be(ErrorCodes.Connection.Failed);
+        ExceptionMapper.ToExitCode(failure).Should().Be(ExitCodes.ConnectionError);
+        failure.Message.Should().StartWith($"Could not connect to '{Target}'. Check the address").And.NotContain("--confirm-env");
+        await FluentActions.Awaiting(() => service.EnsureConfirmedAsync("write")).Should().ThrowAsync<PpdsException>();
+    }
+
     /// <summary>What the user saved wins, also where Dataverse would say something weaker, and nothing is asked.</summary>
     [Theory]
     [InlineData(EnvironmentType.Production, null, true)]

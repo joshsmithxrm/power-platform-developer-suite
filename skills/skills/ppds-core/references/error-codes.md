@@ -101,7 +101,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Auth.InsufficientPermissions` | The identity lacks Dataverse privileges — needs admin action, not a retry. |
 | `Auth.CertificateError` | Certificate file missing or invalid. |
 | `Connection.Throttled` | Dataverse service-protection 429 — back off and retry later (a write: only what is missing); reduce parallelism; do not hammer. |
-| `Connection.Timeout`, `Connection.Failed` | Transient or network, or a wrong address. If the message says "Check the address", the command stopped before it wrote anything: compare the address with the one the user gave, and do not add `--confirm-env`. Otherwise one retry is reasonable for a command that only reads. Never simply repeat a write: a part of it can be done, see [Before you repeat a command that writes](#before-you-repeat-a-command-that-writes). |
+| `Connection.Timeout`, `Connection.Failed` | Transient or network, or a wrong address. If the message says "Check the address", or that nothing was changed, updated, deleted or written, the command stopped before it wrote anything: compare the address with the one the user gave, and do not add `--confirm-env` for this. Otherwise one retry is reasonable for a command that only reads. Never simply repeat a write: a part of it can be done, see [Before you repeat a command that writes](#before-you-repeat-a-command-that-writes). |
 | `Connection.EnvironmentNotFound` | Environment name/URL didn't resolve — `ppds env list --filter <text>`. |
 | `Connection.AmbiguousEnvironment` | The name matches several environments — use the full URL. |
 

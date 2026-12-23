@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk.Organization;
 using PPDS.Auth.Discovery;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
 
 namespace PPDS.Cli.Services.Environment;
 
@@ -21,8 +22,8 @@ public sealed record ReportedEnvironment(string Type, IReadOnlyList<string> Addr
 public interface IEnvironmentTypeReader
 {
     /// <summary>
-    /// The type and addresses of the environment, or null when they could not be read. A refused sign-in is thrown: the
-    /// write that asks could not sign in either.
+    /// The type and addresses of the environment, or null when they could not be read. A refused sign-in
+    /// and a connection that could not be made are thrown: the write that asks would end the same way.
     /// </summary>
     Task<ReportedEnvironment?> ReadAsync(CancellationToken cancellationToken = default);
 }
@@ -65,7 +66,8 @@ internal sealed class DataverseEnvironmentTypeReader : IEnvironmentTypeReader
                 new DiscoveredEnvironment { OrganizationType = (int)organization.OrganizationType }.EnvironmentType,
                 [.. endpoints.Values]);
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ExceptionMapper.FindSignInRefusal(ex) is null)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+            && ex is not DataverseConnectionException && ExceptionMapper.FindSignInRefusal(ex) is null)
         {
             // Not knowing is an answer: the caller treats the environment as Production.
             _logger?.LogDebug(ex, "Could not read the type of the environment");

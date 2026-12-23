@@ -50,7 +50,7 @@ public interface IDataQueryService
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
     /// Thrown with <c>Validation.FilterNotSupported</c> (or another code of <see cref="DataFilter.Translate"/>) and with
     /// <c>Query.FilterMetadataUnavailable</c> before any record is read, or <c>Query.ExecutionFailed</c> when the
-    /// Dataverse call fails or the pages are inconsistent.
+    /// Dataverse call fails or the pages are inconsistent. A connection or sign-in that failed keeps its own code.
     /// </exception>
     Task<IReadOnlyList<Guid>> QueryIdsByFilterAsync(
         string entity,
