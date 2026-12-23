@@ -8,6 +8,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Services.Environment;
@@ -110,6 +111,16 @@ public sealed class EnvironmentTypeReaderTests
             new AuthenticationException("sign in again", ErrorCodes.Auth.InteractiveSignInBlocked)));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => reader.ReadAsync());
+    }
+
+    /// <summary>As the pool throws it for an address that does not exist (#2551).</summary>
+    [Fact]
+    public async Task AFailedConnection_IsReportedAsItIs()
+    {
+        _pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DataverseConnectionException("profile", "Failed to create seed after 3 attempts", new InvalidOperationException()));
+
+        await Assert.ThrowsAsync<DataverseConnectionException>(() => Reader().ReadAsync());
     }
 
     [Fact]

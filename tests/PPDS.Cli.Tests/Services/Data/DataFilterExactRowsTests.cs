@@ -329,7 +329,7 @@ public class DataFilterExactRowsTests
     public async Task MetadataForATableThatDoesNotExist_IsARefusal_AndKeepsTheCause()
     {
         var fake = new FakeFetchXmlDataverse("nosuchtable");
-        var cause = new TimeoutException("metadata timed out");
+        var cause = new InvalidOperationException("no such table");
         var metadata = new Mock<ICachedMetadataProvider>();
         metadata.Setup(m => m.GetAttributesAsync("nosuchtable", It.IsAny<CancellationToken>())).ThrowsAsync(cause);
 

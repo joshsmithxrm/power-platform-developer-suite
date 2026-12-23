@@ -111,7 +111,7 @@ public static class FilterTranspiler
     /// <exception cref="PpdsException">
     /// A filter names a column the table does not have, or a value does not suit its date and time or number column
     /// (<see cref="ErrorCodes.Validation.InvalidValue"/>); or the table's columns could not be read
-    /// (<see cref="ErrorCodes.Query.ExecutionFailed"/>).
+    /// (<see cref="ErrorCodes.Query.ExecutionFailed"/>, or the code of a connection or sign-in that failed).
     /// </exception>
     public static async Task CheckColumnsAsync(
         IMetadataQueryService metadata,
@@ -132,7 +132,7 @@ public static class FilterTranspiler
             catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
             {
                 throw new PpdsException(
-                    ErrorCodes.Query.ExecutionFailed,
+                    ExceptionMapper.CodeOfFailedRead(ex),
                     $"The columns of '{entityName}' could not be read, so its --filter cannot be checked: {ex.Message} " +
                     "No record was read and the schema file was not written.",
                     ex);
