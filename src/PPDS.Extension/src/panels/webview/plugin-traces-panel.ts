@@ -25,6 +25,7 @@ installErrorHandler((msg) => vscode.postMessage(msg));
 const tablePane = document.getElementById('table-pane') as HTMLElement;
 const detailPane = document.getElementById('detail-pane') as HTMLElement;
 const statusText = document.getElementById('status-text') as HTMLElement;
+const requestError = document.getElementById('request-error') as HTMLElement;
 const refreshBtn = document.getElementById('refresh-btn') as HTMLElement;
 const deleteBtn = document.getElementById('delete-btn') as HTMLElement;
 const traceLevelBtn = document.getElementById('trace-level-btn') as HTMLElement;
@@ -148,6 +149,7 @@ const table = new DataTable<PluginTraceViewDto>({
     getRowId: (item) => item.id,
     onRowClick: (item) => {
         selectedTraceId = item.id;
+        showRequestError(null);
         vscode.postMessage({ command: 'selectTrace', id: item.id });
     },
     defaultSortKey: 'createdOn',
@@ -172,8 +174,8 @@ const table = new DataTable<PluginTraceViewDto>({
 /** Selects a trace from the timeline in the list, so that "Delete selected" acts on the row that is highlighted. */
 function selectTraceRow(traceId: string): void {
     selectedTraceId = traceId;
-    table.select(traceId);
-    tablePane.querySelector('.data-table-row.selected')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    showRequestError(null);
+    table.select(traceId, true);
 }
 
 /** Apply client-side search filter and re-render the table. */
@@ -930,6 +932,18 @@ if (filterResizeHandle) {
     });
 }
 
+/** Shows above the list that something other than the list failed. */
+function showRequestError(message: string | null): void {
+    requestError.innerHTML = message === null ? '' : '<div class="error-state">' + escapeHtml(message) + '</div>';
+}
+
+/** Replaces the list, and with it the rows and the selection: what is not on the page cannot be deleted or searched. */
+function showInPlaceOfTraces(html: string): void {
+    currentTraces = null;
+    table.forget();
+    tablePane.innerHTML = html;
+}
+
 // ── Environment change ──────────────────────────────────────────────
 /** Drops everything the page holds of the previous environment, so that no trace selected there is deleted here. */
 function forgetEnvironment(): void {
@@ -1050,18 +1064,25 @@ onHostMessage<PluginTracesPanelHostToWebview>(msg => {
 
         case 'loading':
             if (msg.environmentChanged) forgetEnvironment();
-            // Nothing that is not on the page can be deleted, or come back through the search box.
-            currentTraces = null;
-            table.forget();
-            tablePane.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading plugin traces...</div></div>';
+            showRequestError(null);
+            showInPlaceOfTraces('<div class="loading-state"><div class="spinner"></div><div>Loading plugin traces...</div></div>');
             statusText.textContent = 'Loading...';
             break;
 
         case 'error':
             (refreshBtn as HTMLButtonElement).disabled = false;
             refreshBtn.textContent = 'Refresh';
-            tablePane.innerHTML = '<div class="error-state">' + escapeHtml(msg.message) + '</div>';
+            showInPlaceOfTraces('<div class="error-state">' + escapeHtml(msg.message) + '</div>');
             statusText.textContent = 'Error';
+            break;
+
+        case 'requestFailed':
+            showRequestError(msg.message);
+            if (msg.closeDetail) {
+                // Otherwise the details of another trace would stay beside the one that is highlighted.
+                detailPane.classList.remove('visible');
+                currentDetail = null;
+            }
             break;
 
         case 'daemonReconnected':

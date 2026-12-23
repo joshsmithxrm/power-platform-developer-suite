@@ -16,6 +16,7 @@ import type {
     TimelineNodeViewDto,
 } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
+import { formatDateTime } from './webview/shared/format-date.js';
 import { convertAdvancedQuery } from './pluginTracesQuery.js';
 
 export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebviewToHost, PluginTracesPanelHostToWebview> {
@@ -260,7 +261,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to load trace detail: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to load trace detail: ${msg}`, closeDetail: true });
         }
     }
 
@@ -286,13 +287,23 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to load timeline: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to load timeline: ${msg}` });
         }
+    }
+
+    /** Names a trace as the list shows it, so that the user can tell which one a question is about. */
+    private describeTrace(id: string): string {
+        const trace = this.lastLoadedTraces.find(t => t.id === id);
+        if (!trace) return `the trace with ID ${id}`;
+        const step = [trace.messageName, trace.primaryEntity].filter(Boolean).join(' of ');
+        // Dataverse stores "Namespace.Class, Assembly, Version=...".
+        return `the trace of ${trace.typeName.split(',')[0]}${step && ` (${step})`} from ${formatDateTime(trace.createdOn)}`;
     }
 
     private async confirmAndDeleteByIds(ids: string[]): Promise<void> {
         const target = this.writeTarget();
-        if (!await askToWrite(this.daemon, target, `Delete ${ids.length} trace(s)?`, 'Delete')) return;
+        const question = ids.length === 1 ? `Delete ${this.describeTrace(ids[0])}?` : `Delete ${ids.length} traces?`;
+        if (!await askToWrite(this.daemon, target, question, 'Delete')) return;
 
         try {
             const result = await this.daemon.pluginTracesDelete(ids, undefined, target.environmentUrl, target.profileName, target.environmentUrl);
@@ -302,7 +313,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to delete traces: ${msg}`, true)) return;
-            this.postMessage({ command: 'error', message: `Failed to delete traces: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to delete traces: ${msg}` });
         }
     }
 
@@ -318,7 +329,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to delete traces: ${msg}`, true)) return;
-            this.postMessage({ command: 'error', message: `Failed to delete traces: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to delete traces: ${msg}` });
         }
     }
 
@@ -331,7 +342,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to load trace level: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to load trace level: ${msg}` });
         }
     }
 
@@ -352,7 +363,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to set trace level: ${msg}`, true)) return;
-            this.postMessage({ command: 'error', message: `Failed to set trace level: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to set trace level: ${msg}` });
         }
     }
 
@@ -523,6 +534,8 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     </div>
     <div id="filter-panel-resize" class="filter-panel-resize-handle"></div>
 </div>
+
+<div id="request-error" role="alert"></div>
 
 <!-- 6a: Side-by-side layout -->
 <div class="content">

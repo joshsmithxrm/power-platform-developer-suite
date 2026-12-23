@@ -245,6 +245,8 @@ export type PluginTracesPanelHostToWebview =
     | { command: 'traceLevelLoaded'; level: string; levelValue: number }
     | { command: 'deleteComplete'; deletedCount: number }
     | { command: 'selectTraceById'; id: string }
+    /** Something other than the list failed, so the list stays. `closeDetail`: the details of the chosen trace are missing. */
+    | { command: 'requestFailed'; message: string; closeDetail?: boolean }
     | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
