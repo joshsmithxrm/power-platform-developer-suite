@@ -23,6 +23,8 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   the two cases without an envelope: a mistyped command line, and `ppds api request`.
 - `ppds data schema` can leave out tables and exits 1 then. The data skill says to
   look at which ones before exporting.
+- CLI 2.0 writes to a sandbox, developer or trial environment without a saved type
+  and does not ask. The core skill still tells an agent to get the user's approval.
 - The core skill explains more error codes of CLI 2.0, such as
   `Operation.WriteNotConfirmed`, `Operation.Timeout` and
   `MetadataAuthoring.DependencyConflict`. The skills say what
