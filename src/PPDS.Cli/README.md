@@ -1173,6 +1173,8 @@ Query history (`history/`), log files (`*.log`) and update-check state are kept 
 
 Set `PPDS_CONFIG_DIR` to a folder to keep profiles, query history, logs and update-check state there instead, for example to isolate a second configuration or a test run. The self-update lock (`update.lock`) always stays in `~/.ppds`, since every configuration shares the one installed tool.
 
+The folder does not isolate what the operating system keeps for your user account: saved client secrets and passwords, and the sign-in tokens in the macOS Keychain or a Linux keyring. `ppds auth clear` removes them for every configuration, also when it runs with an empty `PPDS_CONFIG_DIR`.
+
 ---
 
 ## Related

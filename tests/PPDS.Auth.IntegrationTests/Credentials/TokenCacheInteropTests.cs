@@ -84,7 +84,7 @@ public sealed class TokenCacheInteropTests : IDisposable
         if (OperatingSystem.IsWindows())
             return; // a file in the test's own configuration folder
 
-        Skip.IfNot(Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true", "It would remove the user's own sign-ins.");
+        Skip.IfNot(Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted", "It would remove the user's own sign-ins.");
         Skip.If(OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("PPDS_TEST_LIBSECRET") != "1", "No keyring.");
     }
 }

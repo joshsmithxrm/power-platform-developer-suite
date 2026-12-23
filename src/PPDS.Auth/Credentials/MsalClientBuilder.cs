@@ -338,7 +338,8 @@ internal static class MsalClientBuilder
             var store = OperatingSystem.IsMacOS() ? "Keychain" : "keyring";
             throw new AuthenticationException(
                 $"The {store} could not be cleared, so saved sign-in tokens may still be in it. " +
-                $"Unlock the {store} and run 'ppds auth clear' again. ({ex.GetBaseException().Message})",
+                $"If you never signed in with a {store} on this computer, there is nothing left to do. " +
+                $"Otherwise, unlock it and run 'ppds auth clear' again. ({ex.GetBaseException().Message})",
                 "Auth.TokenCacheUnavailable", ex);
         }
     }

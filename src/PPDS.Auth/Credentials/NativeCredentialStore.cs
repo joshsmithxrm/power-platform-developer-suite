@@ -187,9 +187,9 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
         {
             Clear(_secureStore);
         }
-        catch (DllNotFoundException) when (clearedPlaintext)
+        catch (DllNotFoundException) when (_plaintextStore != null)
         {
-            // Without libsecret there is no keyring that could hold other secrets.
+            // Linux without libsecret: there is no keyring that could hold other secrets.
         }
         catch (AuthenticationException ex) when (clearedPlaintext)
         {
