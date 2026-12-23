@@ -15,7 +15,7 @@
       "Bash(git tag -d:*)",
       "PowerShell(git tag -d:*)",
       "Bash(git tag -fa:*)",
-      "PowerShell(git tag -fa:*)",
+      "PowerShell(git tag -fa:*)"
     ]
   }
 }
