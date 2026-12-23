@@ -116,7 +116,7 @@ These rules are not style; agents must follow them.
   show stderr to humans.
 - Machine-readable: `--output-format Json`, spelled out (before CLI 2.0, `-f` can be `--file`).
   It changes only the output: a command still writes its files and still asks.
-  The result is in `data` (`ppds data import`, `copy`, `export`, `schema`: on stderr). Before CLI 2.0, `auth`, `env` and `data` commands had no envelope.
+  The result is in `data`. Before CLI 2.0, `auth`, `env` and `data` commands had no envelope.
 - Quiet/verbose: `-q` warnings+errors only; `-v` debug; `--debug` trace.
 - With JSON output, a failure is a JSON envelope on stdout with an
   `error.code` like `Connection.Throttled`; a mistyped command line gives only

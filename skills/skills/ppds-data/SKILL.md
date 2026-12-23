@@ -20,7 +20,7 @@ finds records, and the commands here change them.
 ## The migration loop
 
 ```bash
-# 1. Generate a migration schema (which entities + columns travel)
+# 1. Generate the schema. Exit code 1: it lacks tables. Tell the user which (JSON: data.entitiesNotRead) before step 3
 ppds data schema --entities account,contact --environment <source-url> --output ./schema.xml
 
 # 2. Understand dependency order / lookups before moving anything
