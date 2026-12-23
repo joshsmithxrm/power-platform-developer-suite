@@ -107,7 +107,8 @@ These rules are not style; agents must follow them.
 
 5. **Never bypass a refusal.** Exit code 9 (Forbidden), exit code 11
    (ConfirmationRequired), `Safety.ShakedownActive` —
-   these are answers, not obstacles. Surface them to the user.
+   these are answers, not obstacles. Surface them to the user. Exit code 12 means
+   that a write may have been made: look at the environment before you repeat it.
 
 ## Reading PPDS output
 
@@ -115,11 +116,12 @@ These rules are not style; agents must follow them.
   show stderr to humans.
 - Machine-readable: `--output-format Json`, spelled out (before CLI 2.0, `-f` can be `--file`).
   It changes only the output: a command still writes its files and still asks.
-  The result is in `data`. Before CLI 2.0, `auth`, `env` and `data` commands had no envelope.
+  The result is in `data` (`ppds data import`, `copy`, `export`, `schema`: on stderr). Before CLI 2.0, `auth`, `env` and `data` commands had no envelope.
 - Quiet/verbose: `-q` warnings+errors only; `-v` debug; `--debug` trace.
 - With JSON output, a failure is a JSON envelope on stdout with an
-  `error.code` like `Connection.Throttled`. Exit codes 0–12 and per-code
-  agent actions: [references/error-codes.md](references/error-codes.md).
+  `error.code` like `Connection.Throttled`; a mistyped command line gives only
+  text and exit code 3. Test the exit code before you parse. Exit codes 0–12 and
+  per-code agent actions: [references/error-codes.md](references/error-codes.md).
 
 ## Common mistakes (do not invent these)
 
