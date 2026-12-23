@@ -1,3 +1,4 @@
+using System.ServiceModel;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -51,6 +52,58 @@ public class DataverseSchemaGeneratorTests
             new SchemaGeneratorOptions { ExcludeAttributes = new[] { "new_photo", "new_to" } });
 
         messages.Should().NotContain(m => m.StartsWith("Warning"));
+    }
+
+    private static FaultException<OrganizationServiceFault> Fault(int code) => new(new OrganizationServiceFault { ErrorCode = code, Message = "refused" }, "refused");
+
+    [Theory]
+    [InlineData(unchecked((int)0x80040217))] // the table does not exist
+    [InlineData(unchecked((int)0x80040220))] // the user may not read it
+    public async Task ATableThatDataverseRefuses_IsLeftOut(int code)
+    {
+        var schema = await GenerateTwoAsync(Fault(code));
+
+        schema.Entities.Select(e => e.LogicalName).Should().Equal("account");
+    }
+
+    public static TheoryData<Exception> NotAboutTheTable() => new()
+    {
+        new HttpRequestException("The connection was lost."),
+        new TimeoutException(),
+        new TaskCanceledException(),
+        Fault(unchecked((int)0x80072322)), // too many requests
+        Fault(unchecked((int)0x80044151)), // the database did not answer in time
+        new FaultException("something else"),
+    };
+
+    // A schema without the table would look complete, and so would the migration made with it (#2507).
+    [Theory]
+    [MemberData(nameof(NotAboutTheTable), DisableDiscoveryEnumeration = true)]
+    public async Task AFailureThatSaysNothingAboutTheTable_EndsTheGeneration(Exception failure)
+    {
+        var act = () => GenerateTwoAsync(failure);
+
+        (await act.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure);
+    }
+
+    /// <summary>Generates the schema of <c>account</c>, which can be read, and <c>new_test</c>, which fails.</summary>
+    private static async Task<MigrationSchema> GenerateTwoAsync(Exception failure)
+    {
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((OrganizationRequest request, CancellationToken _) =>
+            {
+                var name = ((RetrieveEntityRequest)request).LogicalName;
+                if (name == "new_test") return Task.FromException<OrganizationResponse>(failure);
+                var response = new RetrieveEntityResponse();
+                response.Results["EntityMetadata"] = new EntityMetadata { LogicalName = name };
+                return Task.FromResult<OrganizationResponse>(response);
+            });
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+
+        return await new DataverseSchemaGenerator(pool.Object).GenerateAsync(new[] { "account", "new_test" });
     }
 
     private static async Task<(MigrationSchema Schema, List<string> Messages)> GenerateAsync(SchemaGeneratorOptions options)

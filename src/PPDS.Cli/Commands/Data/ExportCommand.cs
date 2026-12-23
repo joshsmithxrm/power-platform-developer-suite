@@ -210,16 +210,6 @@ public static class ExportCommand
             return await RunExportStageAsync(exporter, schema.FullName, output.FullName, exportOptions,
                 progressReporter, outputFormat, cancellationToken);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            progressReporter.Error(ImportCommand.EndedWithoutAnswer(), "Export stopped, not by the user.");
-            return ExitCodes.ConnectionError;
-        }
-        catch (OperationCanceledException)
-        {
-            progressReporter.Error(new OperationCanceledException(), "Export cancelled by user.");
-            return ExitCodes.Failure;
-        }
         catch (ProfileBindingException ex)
         {
             return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
@@ -231,12 +221,7 @@ public static class ExportCommand
         }
         catch (Exception ex)
         {
-            progressReporter.Error(ex, "Export failed");
-            if (debug)
-            {
-                Console.Error.WriteLine(ex.StackTrace);
-            }
-            return ExceptionMapper.ToExitCode(ex);
+            return DataCommandFailure.Report(ex, "Export", progressReporter, outputFormat, debug, cancellationToken);
         }
     }
 
@@ -245,11 +230,29 @@ public static class ExportCommand
         IProgressReporter progress, OutputFormat outputFormat, CancellationToken cancellationToken)
     {
         var result = await exporter.ExportAsync(schemaPath, outputPath, options, progress, cancellationToken);
-        if (result.Success)
-            return ExitCodes.Success;
+        if (!result.Success)
+        {
+            var failure = BuildFailure(result, outputPath);
+            WriteFailure(failure, outputFormat, Console.Out);
+            return ErrorExitCodes.Of(failure.Error!.Code);
+        }
 
-        WriteFailure(BuildFailure(result, outputPath), outputFormat, Console.Out);
-        return ExitCodes.Failure;
+        if (outputFormat == OutputFormat.Json)
+        {
+            new JsonOutputWriter().WriteSuccess(new
+            {
+                OutputPath = result.OutputPath ?? outputPath,
+                result.EntitiesExported,
+                result.RecordsExported,
+                DurationMs = result.Duration.TotalMilliseconds,
+                Entities = result.EntityResults.OrderBy(e => e.EntityLogicalName, StringComparer.Ordinal)
+                    .Select(e => new { Entity = e.EntityLogicalName, e.RecordCount }),
+                Warnings = result.Warnings.Take(ImportOutcome.MaxListed).Select(warning => new DataWarning(warning)),
+                WarningsOmitted = Math.Max(0, result.Warnings.Count - ImportOutcome.MaxListed)
+            });
+        }
+
+        return ExitCodes.Success;
     }
 
     /// <summary>The item name for a failure that belongs to no table (for example, the file could not be written).</summary>
@@ -259,7 +262,9 @@ public static class ExportCommand
     /// Describes a failed export as a <see cref="ErrorCodes.Data.ExportFailed"/> error with one item for each failed table
     /// (or other part of the export) that failed. The exporter writes no file when it fails (#2087).
     /// </summary>
-    internal static CommandResult<object?> BuildFailure(ExportResult result, string outputPath)
+    /// <param name="result">What the exporter returned.</param>
+    /// <param name="outputPath">The file the user asked for, or null in a copy, which exports to a file of its own.</param>
+    internal static CommandResult<object?> BuildFailure(ExportResult result, string? outputPath)
     {
         var failures = result.Errors
             .GroupBy(e => string.IsNullOrEmpty(e.EntityLogicalName) ? null : e.EntityLogicalName, StringComparer.OrdinalIgnoreCase)
@@ -278,7 +283,9 @@ public static class ExportCommand
         var cause = tables.Count > 0
             ? $"{tables.Count} table(s) could not be read completely: {string.Join(", ", tables)}."
             : failures.Count > 0 ? failures[0].Error!.Message : "The export failed.";
-        var message = $"Export failed; no file was written to {outputPath}. Any existing file at that path was left unchanged. {cause}";
+        var message = outputPath is null
+            ? $"The source could not be read. {ImportCommand.NothingWritten} {cause}"
+            : $"Export failed; no file was written to {outputPath}. Any existing file at that path was left unchanged. {cause}";
 
         return new CommandResult<object?>
         {

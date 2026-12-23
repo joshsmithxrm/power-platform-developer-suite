@@ -42,6 +42,8 @@ public class DataTruncateServiceTests
         public bool RepeatTheCookieReadWith { get; set; }
         public bool FailCounts { get; set; }
         public int? ThrowOnRead { get; set; }
+        public Func<Exception> ReadFailure { get; set; } = () => new InvalidOperationException("the service is unavailable");
+        public Func<Exception>? CountFailure { get; set; }
         public Action<int>? AfterDelete { get; set; }
         public int Deletes { get; private set; }
 
@@ -60,6 +62,7 @@ public class DataTruncateServiceTests
         {
             if (queryBase is FetchExpression)
             {
+                if (CountFailure is not null) throw CountFailure();
                 if (FailCounts) throw new InvalidOperationException("aggregate limit exceeded");
                 // The aggregate count.
                 var counted = new Entity("account") { ["count"] = new AliasedValue("account", PrimaryId, Rows.Count) };
@@ -69,7 +72,7 @@ public class DataTruncateServiceTests
             var query = (QueryExpression)queryBase;
             if (Reads.Count > 10_000) throw new InvalidOperationException("truncate did not end");
             Reads.Add(query);
-            if (ThrowOnRead == Reads.Count) throw new InvalidOperationException("the service is unavailable");
+            if (ThrowOnRead == Reads.Count) throw ReadFailure();
             if (EmptyPagesClaimMore && Reads.Count > 1)
             {
                 return new EntityCollection { MoreRecords = true, PagingCookie = "cookie-" + Reads.Count };
@@ -281,6 +284,77 @@ public class DataTruncateServiceTests
         result.RemainingCount.Should().BeNull();
         result.IsSuccess.Should().BeFalse();
         TruncateCommand.ToExitCode(result).Should().Be(ExitCodes.PartialSuccess);
+        TruncateCommand.DescribeStop(result).Should().Contain("could not be counted").And.NotContain("records remain");
+    }
+
+    // A count that gets no answer must not cost the counts of what was deleted.
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 12)]
+    public async Task ACountThatTimesOut_KeepsWhatTheRunDid(bool deleteTimesOutToo, int expected)
+    {
+        var table = new FakeTable { CountFailure = () => new TaskCanceledException() }.Add(4);
+        table.AfterDelete = n => { if (deleteTimesOutToo && n == 2) throw new TaskCanceledException(); };
+
+        var result = await Truncate(table);
+
+        result.DeletedCount.Should().Be(deleteTimesOutToo ? 2 : 4);
+        result.UnconfirmedCount.Should().Be(deleteTimesOutToo ? 2 : 0);
+        result.UnconfirmedIds.Should().HaveCount(deleteTimesOutToo ? 2 : 0);
+        result.RemainingCount.Should().BeNull();
+        TruncateCommand.ToExitCode(result).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task CancelledDuringTheLastCount_KeepsWhatWasDeleted()
+    {
+        using var cts = new CancellationTokenSource();
+        var table = new FakeTable().Add(4);
+        table.CountFailure = () =>
+        {
+            cts.Cancel();
+            return new OperationCanceledException(cts.Token);
+        };
+
+        var result = await Truncate(table, cancellationToken: cts.Token);
+
+        result.StopReason.Should().Be(DataTruncateStopReason.Cancelled);
+        result.DeletedCount.Should().Be(4);
+        TruncateCommand.CodeOf(result).Should().Be("Operation.Cancelled");
+    }
+
+    public static TheoryData<Exception, string, int> LostWhileReading() => new()
+    {
+        { new PPDS.Dataverse.Security.DataverseConnectionException("lost"), "Connection.Failed", 4 },
+        { new PPDS.Dataverse.Resilience.DataverseAuthenticationException("expired", requiresReauthentication: true), "Auth.Expired", 5 },
+        { new TimeoutException("no answer"), "Connection.Timeout", 4 },
+        { new TaskCanceledException(), "Connection.Timeout", 4 },
+    };
+
+    [Theory]
+    [MemberData(nameof(LostWhileReading), DisableDiscoveryEnumeration = true)]
+    public async Task AConnectionLostWhileReadingTheNextPage_HasItsOwnCode(Exception failure, string code, int expected)
+    {
+        var table = new FakeTable { ThrowOnRead = 2, ReadFailure = () => failure }.Add(6);
+
+        var result = await Truncate(table);
+
+        result.StopReason.Should().Be(DataTruncateStopReason.Interrupted);
+        result.DeletedCount.Should().Be(2);
+        result.InterruptionCode.Should().Be(code);
+        TruncateCommand.ToExitCode(result).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task AConnectionLostBeforeAnyPass_HasItsOwnCode()
+    {
+        Exception Lost() => new PPDS.Dataverse.Security.DataverseConnectionException("lost");
+
+        var read = () => Truncate(new FakeTable { ThrowOnRead = 1, ReadFailure = Lost }.Add(2));
+        var count = () => CreateService(new FakeTable { CountFailure = Lost }.Add(2)).CountRecordsAsync("account");
+
+        (await read.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be("Connection.Failed");
+        (await count.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be("Connection.Failed");
     }
 
     [Fact]
@@ -336,6 +410,35 @@ public class DataTruncateServiceTests
         result.RemainingCount.Should().Be(4);
         TruncateCommand.ToExitCode(result).Should().Be(ExitCodes.Failure);
         TruncateCommand.DescribeStop(result).Should().NotContain("unavailable");
+    }
+
+    [Theory]
+    [InlineData(false, "Operation.WriteNotConfirmed", 12)]
+    [InlineData(true, "Connection.Failed", 4)]
+    public async Task ADeleteThatIsBrokenOff_HasTheCodeOfWhatStoppedIt(bool connectionLost, string code, int expected)
+    {
+        var table = new FakeTable().Add(6);
+        table.AfterDelete = n =>
+        {
+            if (n < 2) return;
+            // A timeout surfaces as a cancellation that nobody asked for. A lost connection says what was done before it.
+            throw connectionLost
+                ? new PPDS.Dataverse.Security.DataverseConnectionException("lost")
+                {
+                    PartialResult = new BulkOperationResult { SuccessCount = 1, FailureCount = 0, NotAttemptedCount = 1, Errors = [] }
+                }
+                : new TaskCanceledException();
+        };
+
+        var result = await Truncate(table);
+
+        result.StopReason.Should().Be(DataTruncateStopReason.Interrupted);
+        result.InterruptionCode.Should().Be(code);
+        result.DeletedCount.Should().Be(connectionLost ? 3 : 2);
+        result.NotAttemptedCount.Should().Be(connectionLost ? 1 : 0);
+        // Nobody knows what the delete without an answer did, so its records are in no other count.
+        result.UnconfirmedCount.Should().Be(connectionLost ? 0 : 2);
+        TruncateCommand.ToExitCode(result).Should().Be(expected);
     }
 
     [Fact]
