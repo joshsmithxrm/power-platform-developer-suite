@@ -24,6 +24,11 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
         public WindowsOnlyTheoryAttribute() => Skip = OperatingSystem.IsWindows() ? null : "Needs the Windows credential store.";
     }
 
+    private sealed class WindowsOnlyFactAttribute : FactAttribute
+    {
+        public WindowsOnlyFactAttribute() => Skip = OperatingSystem.IsWindows() ? null : "Needs the Windows credential store.";
+    }
+
     private readonly DirectoryInfo _config = Directory.CreateTempSubdirectory("ppds-api-type-");
     private readonly Dictionary<string, string?> _original = new();
     private readonly TextWriter _originalError = Console.Error;
@@ -53,12 +58,34 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
     }
 
     [WindowsOnlyTheory]
-    [InlineData(null, null, true)]
-    [InlineData(EnvironmentType.Unknown, null, false)]
-    [InlineData(EnvironmentType.Production, null, false)]
-    [InlineData(EnvironmentType.Development, ProtectionLevel.Production, false)]
-    [InlineData(EnvironmentType.Unknown, ProtectionLevel.Production, false)]
-    public async Task ARefusedWrite_SaysWhenOnlyTheMissingTypeMakesItProduction(EnvironmentType? type, ProtectionLevel? protection, bool explained)
+    [InlineData(EnvironmentType.Unknown, null)]
+    [InlineData(EnvironmentType.Production, null)]
+    [InlineData(EnvironmentType.Development, ProtectionLevel.Production)]
+    [InlineData(EnvironmentType.Unknown, ProtectionLevel.Production)]
+    public async Task ARefusedWrite_DoesNotBlameAMissingType_WhenOneIsSaved(EnvironmentType? type, ProtectionLevel? protection)
+    {
+        var exit = await PostAsync(type, protection);
+
+        Assert.True(exit == ExitCodes.ConfirmationRequired, $"Exit code {exit}: {_error}");
+        Assert.Contains($"--confirm-env {Url}", _error.ToString());
+        Assert.DoesNotContain("This environment has no saved type, so it is treated as Production.", _error.ToString());
+
+        // A caller refused for a missing confirmation is not shown how to lower the protection (#1829).
+        Assert.DoesNotContain("env config", _error.ToString());
+    }
+
+    /// <summary>The type is read from Dataverse then, and this profile cannot connect (#2551).</summary>
+    [WindowsOnlyFact]
+    public async Task AWriteWithNoSavedType_ThatCannotConnect_IsAFailedConnection()
+    {
+        var exit = await PostAsync(type: null, protection: null);
+
+        Assert.True(exit == ExitCodes.ConnectionError, $"Exit code {exit}: {_error}");
+        Assert.Contains($"Could not connect to '{Url}'. Check the address", _error.ToString());
+        Assert.DoesNotContain("--confirm-env", _error.ToString());
+    }
+
+    private async Task<int> PostAsync(EnvironmentType? type, ProtectionLevel? protection)
     {
         var profiles = new ProfileCollection();
         profiles.Add(new AuthProfile
@@ -79,15 +106,8 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
             });
         }
 
-        var exit = await new RootCommand { ApiRequestCommand.Create() }
+        return await new RootCommand { ApiRequestCommand.Create() }
             .Parse(["request", "--path", "/api/data/v9.2/accounts", "--method", "POST", "--body", "{}"]).InvokeAsync();
-
-        Assert.True(exit == ExitCodes.ConfirmationRequired, $"Exit code {exit}: {_error}");
-        Assert.Contains($"--confirm-env {Url}", _error.ToString());
-        Assert.Equal(explained, _error.ToString().Contains("This environment has no saved type, so it is treated as Production."));
-
-        // A caller refused for a missing confirmation is not shown how to lower the protection (#1829).
-        Assert.DoesNotContain("env config", _error.ToString());
     }
 
     [Theory]

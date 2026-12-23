@@ -53,6 +53,8 @@ The option does no harm where it is not needed, so one pipeline can use it for e
 | No saved type, and Dataverse reports a sandbox, developer or trial environment | No |
 | No saved type, and Dataverse reports anything else or does not answer | Yes |
 
+Without a saved type, a command that cannot connect to the environment writes nothing and exits 4, so check the address.
+
 A build machine normally has no saved types, so there the type that Dataverse reports decides. A `protection` in `environments.json` goes before the type.
 
 **What happens without the option:**
@@ -366,8 +368,9 @@ Every error code has the form `Category.Name`. These are the ones that changed:
 | `UNCONFIRMED_WRITE` | `Data.WriteUnconfirmed` |
 | `USE_RELATIONSHIP_FOR_LOOKUP` | `MetadataAuthoring.UseRelationshipForLookup` |
 | `WRITE_NOT_CONFIRMED` | `MetadataAuthoring.WriteNotConfirmed` |
+| A number from Dataverse in `data update` and `data delete`, such as `-2147220969` | `Data.RowRefused`, or `Data.WriteUnconfirmed` when `isUnconfirmed` is true |
 
-The names in the error report of `data import`, such as `MISSING_USER`, and the codes of its warnings are not error codes. They stay as they are.
+The names in the error report of `data import`, such as `MISSING_USER`, and the codes of its warnings are not error codes. They stay as they are. `errorCode` in the file of `--error-report` is Dataverse's own number, as before.
 
 ## Web resources that are not stored as UTF-8
 
@@ -415,6 +418,7 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 | `data schema` wrote the schema without a table that does not exist or that you may not read | 0 | 1 |
 | `data copy` got a `--temp-dir` that does not exist | 3 | 6 |
 | An `auth` or `env` command failed | 2 | The exit code of the error: 3, 4, 5, 6 or 10 |
+| `data update` or `data delete` could not sign in, or could not reach Dataverse, before it wrote anything | 2 | 5 or 4 |
 | `data export`, `data schema`, `data load` or `data copy` failed before it wrote anything | 2 | The exit code of the error |
 | A profile or an environment does not exist | 2, 4 or 5 | 6 |
 | The command line is not complete, for example without a required option | 1 | 3 |

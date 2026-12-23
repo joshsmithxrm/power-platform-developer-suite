@@ -96,7 +96,7 @@ public sealed class DataQueryService : IDataQueryService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to resolve alternate key for entity {Entity}", entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex),
                 $"Failed to resolve alternate key for '{entity}': {ex.Message}", ex);
         }
     }
@@ -200,7 +200,7 @@ public sealed class DataQueryService : IDataQueryService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to query IDs for entity {Entity}", filter.EntityName);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex),
                 $"Failed to query records for '{filter.EntityName}': {ex.Message}", ex);
         }
     }
@@ -220,9 +220,12 @@ public sealed class DataQueryService : IDataQueryService
         {
             // Never fall back to a filter without types: refuse.
             _logger.LogError(ex, "Failed to read the column metadata of entity {Entity}", entity);
-            throw new PpdsException(ErrorCodes.Query.FilterMetadataUnavailable,
-                $"The columns of '{entity}' could not be read (does the table exist?), so the filter's values cannot be " +
-                "checked against their column types. Nothing was read or changed.", ex);
+            var code = ExceptionMapper.CodeOfFailedRead(ex, ErrorCodes.Query.FilterMetadataUnavailable);
+            throw new PpdsException(code,
+                code == ErrorCodes.Query.FilterMetadataUnavailable
+                    ? $"The columns of '{entity}' could not be read (does the table exist?), so the filter's values cannot be " +
+                      "checked against their column types. Nothing was read or changed."
+                    : $"The columns of '{entity}' could not be read: {ex.Message.TrimEnd('.')}. Nothing was read or changed.", ex);
         }
 
         if (columns is null || columns.Count == 0)
@@ -261,7 +264,7 @@ public sealed class DataQueryService : IDataQueryService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Failed to read the current records of entity {Entity}", change.Entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex),
                 $"The current values of the records in '{change.Entity}' could not be read, so there is no preview of the change: " +
                 $"{ex.Message} Nothing was changed.", ex);
         }
@@ -307,7 +310,7 @@ public sealed class DataQueryService : IDataQueryService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Failed to read the records of entity {Entity} again", change.Entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex),
                 $"The records in '{change.Entity}' could not be read again, so it is not known whether they changed after the preview: " +
                 $"{ex.Message} Nothing was changed.", ex);
         }
@@ -425,7 +428,7 @@ public sealed class DataQueryService : IDataQueryService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to fetch batch IDs for entity {Entity}", entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex),
                 $"Failed to fetch records for '{entity}': {ex.Message}", ex);
         }
     }
@@ -468,7 +471,7 @@ public sealed class DataQueryService : IDataQueryService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to count records for entity {Entity}", entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex),
                 $"Failed to count records for '{entity}': {ex.Message}", ex);
         }
     }

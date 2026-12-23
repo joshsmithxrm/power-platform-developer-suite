@@ -372,6 +372,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             Assert.Equal(4 - unconfirmed, root.GetProperty("data").GetProperty("notAttemptedCount").GetInt32());
             Assert.Contains("could not be renewed", root.GetProperty("error").GetProperty("message").GetString());
             Assert.Equal(ErrorCodes.Auth.Expired, root.GetProperty("error").GetProperty("code").GetString());
+            Assert.All(root.GetProperty("data").GetProperty("errors").EnumerateArray(), e => Assert.Equal("Data.WriteUnconfirmed", e.GetProperty("errorCode").GetString()));
         }
         else
         {
@@ -380,6 +381,45 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             Assert.Contains(delete ? "Deleted: 2" : "Updated: 2", stderr);
             Assert.Contains("Not attempted: 4", stderr);
         }
+    }
+
+    /// <summary>Both reported Dataverse's number, such as -2147220891, instead of an error code (#2550).</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ARefusedRecord_AndAnUnansweredWrite_HaveAnErrorCode(bool delete, bool unanswered)
+    {
+        var ids = Ids(2);
+        SetUpFilter(ids);
+        if (unanswered)
+        {
+            _fake.BeforeAnswer = (request, _) => request is Microsoft.Xrm.Sdk.Messages.RetrieveEntityRequest
+                ? Task.CompletedTask
+                : Task.FromException(new TaskCanceledException("simulated request timeout"));
+        }
+        else
+        {
+            _fake.FailingIds.UnionWith(ids);
+            _fake.FailingNames.Add("x");
+        }
+
+        Task<(int Exit, string Stdout, string Stderr)> Run(bool json) => delete
+            ? RunDeleteAsync(ids, json, "--continue-on-error")
+            : RunUpdateAsync(json, CancellationToken.None, "--continue-on-error");
+
+        var (exit, stdout, _) = await Run(json: true);
+        var (_, _, text) = await Run(json: false);
+
+        var code = unanswered ? "Data.WriteUnconfirmed" : "Data.RowRefused";
+        Assert.Equal(unanswered ? ExitCodes.Incomplete : ExitCodes.PartialSuccess, exit);
+        using var output = JsonDocument.Parse(stdout);
+        var errors = output.RootElement.GetProperty("data").GetProperty("errors").EnumerateArray().ToList();
+        Assert.Equal(2, errors.Count);
+        Assert.All(errors, e => Assert.Equal(code, e.GetProperty("errorCode").GetString()));
+        Assert.Contains($"  {code}: 2 occurrence(s)", text);
+        Assert.DoesNotContain("-2147220891", stdout + text);
     }
 
     private void CancelOnAttempt(int attempt, CancellationTokenSource cts) =>

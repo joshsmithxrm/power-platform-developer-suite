@@ -574,7 +574,7 @@ public static class UpdateCommand
                     {
                         RecordId = e.RecordId,
                         IsUnconfirmed = e.IsUnconfirmed,
-                        ErrorCode = e.ErrorCode.ToString(),
+                        ErrorCode = DataWriteOutcome.CodeOf(e),
                         Message = e.Message,
                         RefusedBatch = e.RefusedBatch
                     }).ToList()
@@ -708,14 +708,14 @@ public static class UpdateCommand
             Console.Error.WriteLine();
             Console.Error.WriteLine("Errors:");
 
-            // Group errors by error code
+            // By Dataverse's number too, so that each reason is shown
             var groupedErrors = result.Errors
-                .GroupBy(e => e.ErrorCode)
+                .GroupBy(e => (Code: DataWriteOutcome.CodeOf(e), e.ErrorCode))
                 .OrderByDescending(g => g.Count());
 
             foreach (var group in groupedErrors.Take(5))
             {
-                Console.Error.WriteLine($"  {group.Key}: {group.Count()} occurrence(s)");
+                Console.Error.WriteLine($"  {group.Key.Code}: {group.Count()} occurrence(s)");
                 foreach (var error in group.Take(3))
                 {
                     Console.Error.WriteLine($"    [{error.RecordId}] {error.Message}");
