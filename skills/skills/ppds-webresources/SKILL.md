@@ -46,6 +46,20 @@ Key behaviors:
   `--overwrite-conflicts` replaces the other person's edits, and
   `--allow-other-environment` pushes to an environment the folder did not come
   from. CLI 1.x has one `--force` for both.
+- `push` exits 12 when Dataverse did not answer an upload or the publish: the message
+  names the web resources that may have changed. Look at them in the environment
+  before you push again.
+- Text must be UTF-8. `push` sends nothing if a changed file is not, and names every
+  such file. Convert it from its old encoding, usually Windows-1252, and check the
+  special characters. Never read it as UTF-8 and save it again: each special
+  character becomes `�`, and `push` accepts the file then.
+- If the web resource itself is stored in an old encoding, `get` refuses it, and
+  `pull` names it, pulls the others and exits 1. To repair it, get the user's
+  approval, run `ppds webresources update` with a correctly converted file, and
+  publish: `get` reads the published version and refuses it until then.
+- CLI 1.x damages these characters without a message, so a folder pulled with it can
+  already contain `�`. Take the characters from the original; do not guess or
+  delete them.
 - `push --dry-run` is the preview step the safety model requires.
 - Publishing alone (no content change): `ppds webresources publish <names>`.
 - Single-file writes without the tracked folder: `ppds webresources create
@@ -66,7 +80,7 @@ Key behaviors:
 | Forgetting publish | `push --publish`, or `ppds webresources publish <names>` afterward |
 | `--web-resource-type 3` (numeric API codes) | human types: `--type js`, `--type css`, ... |
 | Editing managed web resources | nothing refuses it, and it leaves an unmanaged customization in that environment — change them in the unmanaged source solution |
-| `ppds webresources update` on a PNG or other binary file | `WebResource.NotEditable`; `push` skips such files — replace them in the Maker portal |
+| `ppds webresources get` or `push` for a PNG or other binary file | `get` refuses it (`WebResource.NotEditable`) and `push` skips it. To replace one: `ppds webresources update <name> <file>`, then `ppds webresources publish <name>` |
 
 ## Skill boundaries
 

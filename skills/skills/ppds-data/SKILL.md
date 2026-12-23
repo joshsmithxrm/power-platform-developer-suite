@@ -47,20 +47,20 @@ Import facts worth knowing (all real flags, see reference):
 - `--bypass-plugins <sync|async|all>` (needs `prvBypassCustomBusinessLogic`)
   and `--bypass-flows` — for clean reference-data loads; leave off otherwise.
 - `--skip-unresolved-lookups` leaves out optional lookups it cannot resolve and
-  reports each one. `--resolve-lookups` has no effect.
+  reports each one. A lookup to a record outside the data is sent with its source ID.
 - `import` and `copy` refuse elastic tables (exit code 3, nothing written). To go
   on without such a table, set `importMode="skip"` on it.
-- `--skip-missing-columns`, `--strip-owner-fields`, `--impersonate-owners`
-  (needs `--user-mapping`).
-- The commands that write stop at the first error; `--continue-on-error` goes
-  on with the other records. Without it, one refused record fails its whole
-  batch in `import`, `copy`, `load` and `update`, so the failed count can be
-  higher than the number of bad records. `delete` and `truncate` stop at that
-  record; the ones before it are already deleted.
+- `--user-mapping`: if its file lacks an owner, a new record goes to the user who runs
+  the command, and an existing one keeps its owner (CLI 1.x `import` takes it over).
+- Also `--skip-missing-columns`, `--strip-owner-fields`; with a mapping `--impersonate-owners`.
+- The commands that write stop at the first error; `--continue-on-error` goes on.
+  Without it, one refused record fails its whole batch in `import`, `copy`, `load`
+  and `update`, so more can fail than the bad records. `delete` and `truncate` stop
+  at that record; the ones before it are already deleted.
 - `--error-report <path>` streams per-record failures to `.errors.jsonl`. Give
   each run a new path: existing reports are never overwritten.
-- Exit code 1 means records failed; report "X of Y". Exit code 12 means a write
-  got no answer: check the target before retrying.
+- Tell the user the warnings. Exit code 1 means records failed: report "X of Y". Exit
+  code 12 means a write got no answer: check the target before retrying.
 - Export format: `--format Cmt` (default, CMT-compatible) or `Json`.
 - Throughput: multiple app-user profiles multiply API quota. `import` and
   `export` take `--profile app1,app2,app3`; `copy` takes `--target-profile app1,app2`
