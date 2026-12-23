@@ -16,8 +16,6 @@
       "PowerShell(git tag -d:*)",
       "Bash(git tag -fa:*)",
       "PowerShell(git tag -fa:*)",
-      "Bash(gh release create:*)",
-      "PowerShell(gh release create:*)"
     ]
   }
 }
