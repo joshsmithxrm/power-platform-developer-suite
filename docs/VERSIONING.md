@@ -101,7 +101,7 @@ A type is public when a person who builds on the library needs it: the documents
 
 9.1 For an exception, identify the rule that permits it and show how the change meets its conditions. Where a maintainer decision is required, verify the specific approval and preserve its evidence. Include user impact and migration steps in public release information. Keep private communications out of public records.
 
-9.2 Every release tag and every publication needs the maintainer's explicit approval, given for that release and naming its tags. After that, an agent session may push exactly those tags, with the maintainer's account for that step only. An approval does not carry over to another version, tag or commit, and nothing is tagged or published because a check passed or a milestone is finished. Hiding or deprecating a published package needs an approval of its own.
+9.2 Every release tag and every publication needs the maintainer's explicit approval, given for that release. The request names the tags and their commit, and the approval covers only those. After that, an agent session may push exactly those tags, with the maintainer's account for that step only. It may also re-run failed publishing jobs and create the GitHub releases of that release when the request named both, as the [runbook](maintainers/runbooks/release.md#who-does-what) describes. An approval does not carry over to another version, tag or commit, and nothing is tagged or published because a check passed or a milestone is finished. Hiding or deprecating a published package needs an approval of its own.
 
 ## Not yet enforced
 

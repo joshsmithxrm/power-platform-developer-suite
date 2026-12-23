@@ -10,12 +10,18 @@ extension on the same commit. PPDS.Plugins has its own tag and is released only 
 
 **Every tag and every publication needs the maintainer's explicit approval, given for that release**
 ([VERSIONING.md](../../VERSIONING.md#9-decisions-in-documents), rule 9.2). Whoever prepares the release, a person or an
-agent, asks for it once, and names the tags, what each one publishes and what cannot be undone. No tag is pushed before
-the approval and before Full verification has passed on the commit.
+agent, asks for it once. The request names:
 
-With the approval, an agent may do the rest of that release: push the approved tags, re-run the failed jobs of their
-workflows and create their GitHub releases. It uses the maintainer's account only to push the tags, and `ppds-agent` for
-everything else. It checks the result of each step before the next one, and stops and reports when something fails.
+- the tags and their commit
+- what each tag publishes, and what cannot be undone
+- the GitHub releases that go with them, and that failed publishing jobs may be run again, if an agent is to do that too
+
+The approval covers only what the request names. No tag is pushed before the approval and before Full verification has
+passed on the commit.
+
+With the approval, an agent may push those tags on that commit, and do the last point if the request named it. It uses the
+maintainer's account only to push the tags, and `ppds-agent` for everything else. It checks the result of each step before
+the next one, and stops and reports when something fails.
 
 Not covered by the approval: another tag, version or commit, and hiding or deprecating a package. Each needs its own.
 
