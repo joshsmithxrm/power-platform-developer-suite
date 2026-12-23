@@ -8,10 +8,22 @@ extension on the same commit. PPDS.Plugins has its own tag and is released only 
 
 ## Who does what
 
-**The maintainer creates and pushes every tag and makes every publication**
-([VERSIONING.md](../../VERSIONING.md#9-decisions-in-documents), rule 9.2). That includes GitHub releases, re-runs of a
-publishing workflow, and hiding or deprecating a package. Whoever prepares the release, a person or an agent, checks the
-contents, hands over one command at a time, and verifies its result with read-only checks before the next one.
+**Every tag and every publication needs the maintainer's explicit approval, given for that release**
+([VERSIONING.md](../../VERSIONING.md#9-decisions-in-documents), rule 9.2). Whoever prepares the release, a person or an
+agent, asks for it once. The request names:
+
+- the tags and their commit
+- what each tag publishes, and what cannot be undone
+- the GitHub releases that go with them, and that failed publishing jobs may be run again, if an agent is to do that too
+
+The approval covers only what the request names. No tag is pushed before the approval and before Full verification has
+passed on the commit.
+
+With the approval, an agent may push those tags on that commit, and do the last point if the request named it. It uses the
+maintainer's account only to push the tags, and `ppds-agent` for everything else. It checks the result of each step before
+the next one, and stops and reports when something fails.
+
+Not covered by the approval: another tag, version or commit, and hiding or deprecating a package. Each needs its own.
 
 ## 1. Prepare
 
@@ -98,7 +110,7 @@ The order is `Plugins-v*` if PPDS.Plugins is released, then `v*`, then `Extensio
 workflows have finished, and only then push the next. GitHub starts no workflow when more than three tags are pushed at
 once.
 
-**The maintainer runs** this block once per tag, with the three values filled in. It stops before it creates the tag when
+Run this block once per approved tag, with the three values filled in. It stops before it creates the tag when
 the commit is not on `main`, the tag exists, or the changelog of that commit does not fit a `v*` tag. If a step fails, look
 at why before running it again, and never force anything.
 
@@ -137,8 +149,8 @@ gh run list --commit <release-commit-full-sha> --json status,conclusion,workflow
 Then look at what no workflow can judge: the notes on the GitHub release, and the extension's page on the Marketplace.
 Install the extension once and connect.
 
-`release-cli.yml` creates the GitHub release for the `v*` tag. For the extension and PPDS.Plugins the maintainer creates
-one from the changelog section:
+`release-cli.yml` creates the GitHub release for the `v*` tag. For the extension and PPDS.Plugins, create one
+from the changelog section:
 
 ```bash
 gh release create <tag> --title "<name> X.Y.Z" --notes-file <notes.md> --verify-tag --latest=false
@@ -164,7 +176,7 @@ maintainer chooses the next version, and breaking changes need another new major
 without it.
 
 **An upload failed or stopped halfway.** Do not push the tag again. Find the cause first: a failed sign-in points at the
-trusted publishing policy on nuget.org or on the Marketplace. Then the maintainer re-runs only the failed jobs, within 30
+trusted publishing policy on nuget.org or on the Marketplace. Then re-run only the failed jobs, within 30
 days. They upload the same files and complete what is missing:
 
 ```bash

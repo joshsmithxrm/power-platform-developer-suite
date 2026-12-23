@@ -48,8 +48,10 @@ def test_the_next_version_section_is_opened():
     assert "Open the next version" in RUNBOOK and "`## [X.Y.Z] - Unreleased`" in RUNBOOK
 
 
-def test_the_maintainer_pushes_the_tags_and_a_stopped_upload_is_continued():
-    assert "The maintainer creates and pushes every tag and makes every publication" in RUNBOOK
+def test_a_release_needs_the_maintainers_approval_and_a_stopped_upload_is_continued():
+    assert "Every tag and every publication needs the maintainer's explicit approval, given for that release" in RUNBOOK
+    assert "- the tags and their commit" in RUNBOOK and "The approval covers only what the request names" in RUNBOOK
+    assert "No tag is pushed before the approval and before Full verification has\npassed on the commit" in RUNBOOK
     assert "gh run rerun <run-id> --failed" in RUNBOOK
 
 

@@ -83,8 +83,6 @@ Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved p
 
 6.2 The maintainer marks the affected NuGet versions deprecated. Versions are never unlisted.
 
-6.3 The extension shows a one-time notice after it updates across such a fix.
-
 ## 7. Support
 
 7.1 The current major of each package receives fixes. Earlier majors receive none; their users are directed to the advisory and the current major.
@@ -103,7 +101,7 @@ A type is public when a person who builds on the library needs it: the documents
 
 9.1 For an exception, identify the rule that permits it and show how the change meets its conditions. Where a maintainer decision is required, verify the specific approval and preserve its evidence. Include user impact and migration steps in public release information. Keep private communications out of public records.
 
-9.2 The maintainer creates and pushes every tag and makes every publication. Neither automation nor an agent session tags, publishes, unpublishes or deprecates; a session prepares the commands and verifies the result.
+9.2 Every release tag and every publication needs the maintainer's explicit approval, given for that release. The request names the tags and their commit, and the approval covers only those. After that, an agent session may push exactly those tags, with the maintainer's account for that step only. It may also re-run failed publishing jobs and create the GitHub releases of that release when the request named both, as the [runbook](maintainers/runbooks/release.md#who-does-what) describes. An approval does not carry over to another version, tag or commit, and nothing is tagged or published because a check passed or a milestone is finished. Hiding or deprecating a published package needs an approval of its own.
 
 ## Not yet enforced
 
@@ -113,6 +111,5 @@ The rules above are the policy. The checks below are not built yet; until one is
 |---|---|---|
 | 3.1 to 3.3 | The version of a release is checked against the entries that the shared changelog marks as breaking, not against the `breaking-change` label; the [runbook](maintainers/runbooks/release.md#1-prepare) has the search for it. The versions of the extension and PPDS.Plugins are not checked. The Changelog Check, which compares the "Breaking" statement, the label and the entry, is not a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
 | 3.7 | The frozen example files catch a change only to the values they contain, and no check compares the registration or mapping schema with the schema of the previous CLI release or refuses an edit to a frozen file | None yet |
-| 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |
 | 7.2 | The security policy states no targets for releasing a merged fix, and nothing opens the check-in issue | [#1791](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1791) |
 | 8.2 | Nothing rolls the baseline over when a stable version is tagged. The [runbook](maintainers/runbooks/docs-release.md#separate-product-baseline-review) has the steps | None yet |
