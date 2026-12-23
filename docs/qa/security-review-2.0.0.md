@@ -68,7 +68,7 @@ Read: `src/PPDS.Cli/Services/Environment/`, `src/PPDS.Cli/Services/WebApi/`.
 ### Daemon
 
 - It talks only to the program that started it, over standard input and output. It opens no network port.
-- Every method that writes to Dataverse goes through the same confirmation before it connects.
+- Every method that writes to Dataverse goes through the same confirmation before it writes.
 - Protocol tracing is off, because secrets pass through the protocol. An unexpected error reaches the client as a general message with an identifier.
 
 Read: `src/PPDS.Cli/Commands/Serve/`.
@@ -93,7 +93,7 @@ Read: `src/PPDS.Mcp/`.
 
 ### SQL
 
-- PPDS parses the statement and accepts exactly one `SELECT`. It refuses statements that write or that reach another server.
+- PPDS parses the statement and accepts exactly one `SELECT`. It refuses statements that write and the functions that run a query elsewhere.
 - The connection to Dataverse is encrypted and the server certificate is checked.
 
 This replaces the 1.x SQL engine, which is the subject of the published advisory [GHSA-h89r-wgvv-63vm](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories/GHSA-h89r-wgvv-63vm).
@@ -141,7 +141,7 @@ All on 2026-12-23, on Windows for local runs. The dependency checks, the MCP ser
 These are public already and are accepted for 2.0.0:
 
 - **CSV and spreadsheets.** PPDS does not change exported values that a spreadsheet could read as a formula. Check a CSV file from data you don't trust before you open it in one. This is INFO-1 of the 1.3.0 review.
-- **Certificate files on Windows.** Signing in with a certificate file can leave a copy of the key in the user's Windows key store. #2401 fixes this and is not merged.
+- **Certificate files on Windows.** PPDS copies a certificate file to the Windows key and certificate stores to use it. #2401 changes this and is not merged.
 - **Secrets on the command line.** A secret given as an option can end up in the shell history. SECURITY.md describes the alternative.
 - **Unsigned programs.** The native CLI programs have checksums but no code-signing certificate.
 
