@@ -137,6 +137,41 @@ public sealed class EnvConfigLowerProtectionTests : IDisposable
         _error.ToString().Should().NotContain("WARNING");
     }
 
+    [Theory]
+    [InlineData(false, null, "", false)]
+    [InlineData(false, "https://other.crm.dynamics.com", "", false)]
+    [InlineData(false, Url, "", true)]
+    [InlineData(true, null, "\n", false)]
+    [InlineData(true, null, Url + "\n", true)]
+    public async Task Remove_OfASavedProductionType_NeedsTheConfirmation(
+        bool interactive, string? acknowledgement, string input, bool removed)
+    {
+        await _store.SaveConfigAsync(Url, type: EnvironmentType.Production);
+
+        var exit = await RemoveAsync(acknowledgement, interactive, input);
+
+        exit.Should().Be(removed ? ExitCodes.Success : ExitCodes.ConfirmationRequired);
+        ((await _store.GetConfigAsync(Url)) is null).Should().Be(removed);
+    }
+
+    [Fact]
+    public async Task Remove_OfAnEntryThatDoesNotProtect_AsksNothing()
+    {
+        await _store.SaveConfigAsync(Url, type: EnvironmentType.Development);
+
+        (await RemoveAsync(acknowledgement: null, interactive: true, input: "")).Should().Be(ExitCodes.Success);
+
+        (await _store.GetConfigAsync(Url)).Should().BeNull();
+        _error.ToString().Should().NotContain("WARNING");
+    }
+
+    private async Task<int> RemoveAsync(string? acknowledgement, bool interactive, string input)
+    {
+        using var reader = new StringReader(input);
+        return await EnvCommandGroup.ExecuteConfigRemoveAsync(
+            _service, Url, acknowledgement, interactive, reader, _error, CancellationToken.None);
+    }
+
     private async Task<int> RunAsync(
         EnvironmentType? type, string? acknowledgement, bool interactive, string input, string? label = null)
     {

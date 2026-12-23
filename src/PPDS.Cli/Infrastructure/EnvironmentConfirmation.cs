@@ -27,13 +27,14 @@ internal static class EnvironmentConfirmation
     /// <summary>The option every command that writes takes. <see cref="GlobalOptions.GetValues"/> reads it.</summary>
     public static readonly Option<string?> Option = new("--confirm-env")
     {
-        Description = "Confirm writing to this environment, by its full URL. Needed when it is saved as Production or has no saved type"
+        Description = "Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production"
     };
 
     /// <summary>
     /// Returns once the target may be written to, for the rest of this command. Call it right after the services are
-    /// built and before any of them is asked for: nothing has signed in then. A preview does not need it. The output
-    /// format makes no difference (#1707): the question is on standard error.
+    /// built and before any of them is asked for: nothing has signed in then. Only an environment without a saved type
+    /// that is not confirmed is connected to first, to read its type. A preview does not need it. The output format
+    /// makes no difference (#1707): the question is on standard error.
     /// </summary>
     /// <param name="services">The services of the connection that will write.</param>
     /// <param name="operation">The operation as errors name it, for example <c>solutions.import</c>.</param>
@@ -82,7 +83,7 @@ internal static class EnvironmentConfirmation
 
 /// <summary>The environment of a preview.</summary>
 /// <param name="Url">The address the command resolved.</param>
-/// <param name="Type">The saved type; Unknown when none is saved.</param>
+/// <param name="Type">The saved type, or else the one Dataverse reports; Unknown when neither is known.</param>
 /// <param name="Protection">The protection that follows from it.</param>
 /// <param name="NeedsConfirmation">Whether the run that writes needs the address confirmed.</param>
 internal sealed record PreviewedEnvironment(string Url, string Type, string Protection, bool NeedsConfirmation)

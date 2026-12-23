@@ -602,6 +602,25 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         (await configs.GetConfigAsync(DevUrl)).Should().NotBeNull();
     }
 
+    /// <summary>
+    /// Without its saved type, Dataverse decides how the environment is protected. Deleting a profile must not undo that
+    /// the user protected the environment.
+    /// </summary>
+    [Fact]
+    public async Task Delete_KeepsTheEnvironmentConfig_WhenItsSavedTypeProtectsTheEnvironment()
+    {
+        await SeedDevAsync();
+        using var store = new ProfileStore(_path);
+        using var configs = new EnvironmentConfigStore(ConfigPath);
+        await configs.SaveConfigAsync(DevUrl, type: EnvironmentType.Production);
+        var service = ServiceWithFakes(store, new Mock<ISecureCredentialStore>(), configs);
+
+        await service.DeleteProfileAsync("dev");
+
+        FileState().All.Select(p => p.Name).Should().Equal("keeper");
+        (await configs.GetConfigAsync(DevUrl))!.Type.Should().Be(EnvironmentType.Production);
+    }
+
     /// <summary>The profiles the deleting process had read still show another use of the environment, but the saved ones do not.</summary>
     [Fact]
     public async Task Delete_RemovesTheEnvironmentConfig_WhenNoSavedProfileUsesItAnyMore()

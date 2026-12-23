@@ -38,6 +38,9 @@ public sealed class WritingCommandConfirmationTests : IDisposable
         Environment.SetEnvironmentVariable("PPDS_ENVIRONMENT_URL", Url);
         Environment.SetEnvironmentVariable("PPDS_CLOUD", null);
         EnvironmentConfirmation.CanAsk = () => false;
+        // With no saved type, PPDS signs in to ask the environment for it.
+        File.WriteAllText(Path.Combine(_folder.FullName, "environments.json"),
+            $$"""{"version":1,"environments":[{"url":"{{Url}}","type":"Production"}]}""");
         File.WriteAllText(Path.Combine(_folder.FullName, "sample.xml"), "<fetch><entity name='account'/></fetch>");
         File.WriteAllText(Path.Combine(_folder.FullName, "registrations.json"), """{"version":"1.0","assemblies":[{"name":"PPDS.Cli.Tests","type":"Assembly","path":"sample.dll","types":[]}]}""");
         File.Copy(typeof(WritingCommandConfirmationTests).Assembly.Location, Path.Combine(_folder.FullName, "sample.dll"));
@@ -150,7 +153,7 @@ public sealed class WritingCommandConfirmationTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Writers))]
-    public async Task AWrite_ToAnEnvironmentWithNoSavedType_IsRefusedWithExit11BeforeItSignsIn(string path)
+    public async Task AWrite_ToAnEnvironmentSavedAsProduction_IsRefusedWithExit11BeforeItSignsIn(string path)
     {
         var command = WriteCommandGuardCoverageTests.Find(Root, path);
         var args = path.Split(' ').ToList();
@@ -170,6 +173,7 @@ public sealed class WritingCommandConfirmationTests : IDisposable
 
         Assert.True(exitCode == ExitCodes.ConfirmationRequired, $"exit {exitCode} from: {string.Join(' ', args)}\n{errors}");
         Assert.Contains($"--confirm-env {Url}", errors.ToString());
+        Assert.Contains("(saved type: Production, protection: Production)", errors.ToString());
         Assert.Empty(output.ToString());
         // The address cannot be reached, so a command that connected first would have logged that.
         Assert.DoesNotContain("Seed creation failed", errors.ToString());

@@ -1,5 +1,7 @@
 using System.Reflection;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Xrm.Sdk.Organization;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
@@ -7,6 +9,8 @@ using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Pooling;
 using StreamJsonRpc;
 using Xunit;
 
@@ -55,6 +59,9 @@ public sealed class DaemonWriteConfirmationTests : IDisposable
     private EnvironmentType? _savedType = EnvironmentType.Production;
     private int _connected;
 
+    /// <summary>What the first connection gives, where the daemon asks the environment for its type.</summary>
+    private ServiceProvider? _environment;
+
     public DaemonWriteConfirmationTests()
     {
         _profiles = new ProfileStore(Path.Combine(_directory, "profiles.json"));
@@ -64,8 +71,9 @@ public sealed class DaemonWriteConfirmationTests : IDisposable
         var pools = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
         pools.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(
                 It.IsAny<AuthProfile>(), Url, It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
-            .Callback(() => _connected++)
-            .ThrowsAsync(new LetThrough());
+            .Returns(() => ++_connected == 1 && _environment is { } answers
+                ? Task.FromResult<IServiceProvider>(answers)
+                : Task.FromException<IServiceProvider>(new LetThrough()));
         _daemon = new RpcMethodHandler(pools.Object, _services);
     }
 
@@ -87,7 +95,7 @@ public sealed class DaemonWriteConfirmationTests : IDisposable
     [MemberData(nameof(Writes))]
     public async Task AWriteToAProtectedEnvironment_IsRefusedBeforeConnecting_UnlessItConfirmsTheEnvironment(string request, bool byId)
     {
-        foreach (var type in new EnvironmentType?[] { EnvironmentType.Production, EnvironmentType.Unknown, null })
+        foreach (var type in new EnvironmentType?[] { EnvironmentType.Production, EnvironmentType.Unknown })
         {
             _savedType = type;
 
@@ -123,6 +131,60 @@ public sealed class DaemonWriteConfirmationTests : IDisposable
 
         await Assert.ThrowsAsync<LetThrough>(() => CallAsync(request, byId));
         Assert.Equal(1, _connected);
+    }
+
+    /// <summary>
+    /// With no saved type, the environment is asked. A sandbox is let through; anything else, and an environment that
+    /// does not answer, is refused before the request itself starts.
+    /// </summary>
+    [Theory]
+    [InlineData(OrganizationType.CustomerTest, null)]
+    [InlineData(OrganizationType.Developer, null)]
+    [InlineData(OrganizationType.Customer, "Production")]
+    [InlineData(null, "")]
+    public async Task AWriteToAnEnvironmentWithNoSavedType_GoesByTheTypeThatDataverseReports(OrganizationType? reported, string? refusedAs)
+    {
+        _savedType = null;
+        _environment = Answering(reported);
+
+        var write = () => CallAsync("webResources/publishAll", byId: false);
+
+        if (refusedAs is null)
+        {
+            // Past the check: the second connection is the one that the write itself takes.
+            await Assert.ThrowsAsync<LetThrough>(write);
+            Assert.Equal(2, _connected);
+            return;
+        }
+
+        var refusal = await Assert.ThrowsAsync<RpcException>(write);
+        Assert.Equal(EnvironmentConfirmationErrorCodes.Required, refusal.StructuredErrorCode);
+        var asked = Assert.IsType<RpcErrorData>(refusal.ErrorData).ProtectedEnvironment!;
+        Assert.Equal((Url, refusedAs.Length == 0 ? null : refusedAs), (asked.Url, asked.Type));
+        Assert.Equal(1, _connected);
+
+        // Confirmed, it is not asked: the one connection is the write's.
+        _connected = 0;
+        _environment = null;
+        await Assert.ThrowsAsync<LetThrough>(() => CallAsync("webResources/publishAll", byId: false, Url));
+        Assert.Equal(1, _connected);
+    }
+
+    private static ServiceProvider Answering(OrganizationType? type)
+    {
+        var client = new Mock<IPooledClient>();
+        var answer = client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveCurrentOrganizationRequest>(), It.IsAny<CancellationToken>()));
+        if (type is null)
+            answer.ThrowsAsync(new TimeoutException());
+        else
+            answer.ReturnsAsync(new RetrieveCurrentOrganizationResponse
+            {
+                Results = { ["Detail"] = new OrganizationDetail { OrganizationType = type.Value } },
+            });
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+        return new ServiceCollection().AddSingleton(pool.Object).BuildServiceProvider();
     }
 
     [Fact]

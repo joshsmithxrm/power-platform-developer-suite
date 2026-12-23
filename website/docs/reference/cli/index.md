@@ -141,7 +141,7 @@ ppds solutions list --filter contoso
 ppds solutions export ContosoCore --managed --output ./dist/ContosoCore_managed.zip
 ppds solutions import ./dist/ContosoCore_managed.zip --overwrite
 
-# From 2.0.0, Production or an environment without a saved type also needs its address
+# From 2.0.0, a Production environment also needs its address
 ppds solutions import ./dist/ContosoCore_managed.zip --confirm-env https://contoso.crm.dynamics.com
 ```
 

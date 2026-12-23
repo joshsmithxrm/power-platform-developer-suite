@@ -75,17 +75,24 @@ The tests for these rules are `daemonHandshake.test.ts` and `daemonTransportClos
 
 ## A confirmation is not a security boundary
 
-An environment is protected when it is saved as Production or has no saved type. Every daemon request
-that writes to one is refused with `Environment.ConfirmationRequired`, before the daemon connects,
-unless its `confirmEnvironment` is the environment's address. Nothing is remembered: each request
-confirms for itself. The refusal's `protectedEnvironment` has the address and the saved type, so that
-the extension can ask. It asks once for each environment and profile in a window; deleting and
+An environment is protected when it is saved as Production. With no saved type or protection, the
+environment itself is asked for its type (`RetrieveCurrentOrganization`), and it is protected unless it
+reports a sandbox, developer or trial environment. No answer means protected. The type that discovery
+recorded in `environments.json` does not count, because an administrator can turn a sandbox into
+production later, and neither do words in the address.
+
+Every daemon request that writes to a protected environment is refused with
+`Environment.ConfirmationRequired` unless its `confirmEnvironment` is the environment's address. That
+happens before the daemon connects, except to ask for a missing type. Nothing is remembered: each request
+confirms for itself. The refusal's `protectedEnvironment` has the address and the type that decided, saved
+or reported, so that the extension can ask. It asks once for each environment and profile in a window; deleting and
 publishing ask every time, and so do the writes of the Plugins panel (`confirmedWrite.ts`). Every
-question shows the saved type, not the type in the panel, which may come from discovery or the address.
+question shows that type, not the type in the panel, which may come from discovery or the address.
 
 On the command line, every command that writes checks this
 ([#1704](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1704)). A change that
-lowers an environment's protection always needs a confirmation that names the environment. This
+lowers an environment's protection always needs a confirmation that names the environment, and so does
+removing a saved type that protects it. This
 stops a script or an agent from lowering protection blindly: that refusal never prints a ready-made
 command, and piped or empty input does not count. It does not stop a local
 process that sends the confirmation on purpose, over the daemon's stdio or on the command line. Such

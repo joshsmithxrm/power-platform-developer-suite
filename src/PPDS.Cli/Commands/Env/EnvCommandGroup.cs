@@ -560,7 +560,7 @@ public static class EnvCommandGroup
 
         var confirmLowerProtectionOption = new Option<string?>(ConfirmLowerProtectionOptionName)
         {
-            Description = "Acknowledge, for a non-interactive run, a --type change that lowers this environment's write protection " +
+            Description = "Acknowledge, for a non-interactive run, a --type change or a --remove that lowers this environment's write protection " +
                 "(for example Production to Development). The value must be the environment URL being configured."
         };
 
@@ -617,7 +617,8 @@ public static class EnvCommandGroup
                 return await ExecuteConfigShowAsync(service, url, cancellationToken);
 
             if (remove)
-                return await ExecuteConfigRemoveAsync(service, url, cancellationToken);
+                return await ExecuteConfigRemoveAsync(service, url, confirmLowerProtection,
+                    interactive: !IsInputRedirected(), Console.In, Console.Error, cancellationToken);
 
             if (label == null && type == null && color == null)
                 return await ExecuteConfigShowAsync(service, url, cancellationToken);
@@ -676,22 +677,9 @@ public static class EnvCommandGroup
         if (type is not null)
         {
             assessment = await service.AssessConfigChangeAsync(url, type, ct);
-            if (assessment.LowersProtection && confirmation is null && interactive)
-            {
-                error.WriteLine($"WARNING: {assessment.Describe()}");
-                error.WriteLine("Writes to this environment would then run without the confirmation they need now.");
-                error.Write($"Type the environment URL ({url}) to confirm, or press Enter to cancel: ");
-                var answer = input.ReadLine()?.Trim();
-                if (string.IsNullOrEmpty(answer))
-                {
-                    // Same exit code as an unconfirmed lowering: the requested change was not made.
-                    error.WriteLine("Cancelled. No change was saved.");
-                    return ExitCodes.ConfirmationRequired;
-                }
-
-                // The service compares the typed URL with the environment and refuses a mismatch.
-                confirmation = answer;
-            }
+            if (assessment.LowersProtection && confirmation is null && interactive
+                && (confirmation = AskToLower(assessment, url, input, error)) is null)
+                return ExitCodes.ConfirmationRequired;
         }
 
         EnvironmentConfig config;
@@ -699,20 +687,9 @@ public static class EnvCommandGroup
         {
             config = await service.SaveConfigAsync(url, label, type, color, confirmLowerProtection: confirmation, ct: ct);
         }
-        catch (PpdsException ex) when (ex.ErrorCode is EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired
-            or EnvironmentConfirmationErrorCodes.ProtectionLoweringRefused
-            or EnvironmentConfirmationErrorCodes.TargetMismatch
-            or EnvironmentConfirmationErrorCodes.InvalidUrl)
+        catch (PpdsException ex) when (IsLoweringRefusal(ex))
         {
-            // Every refusal of a lowering exits 11 (ConfirmationRequired), like a cancel at the prompt:
-            // a missing acknowledgement, one naming another environment, one that is not an address,
-            // and a mistyped address at the prompt. Only the lowering check raises these codes here.
-            error.WriteLine($"Error: {ex.UserMessage}");
-            // Names the option but not a ready-made command with the address filled in: whoever acknowledges
-            // the change should have read why it was refused (#1829).
-            if (ex.ErrorCode == EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired)
-                error.WriteLine($"Run the command in an interactive terminal to confirm, or acknowledge the change with {ConfirmLowerProtectionOptionName} followed by the environment URL.");
-            return ExitCodes.ConfirmationRequired;
+            return ReportLoweringRefusal(ex, error);
         }
 
         Console.ForegroundColor = ConsoleColor.Green;
@@ -723,6 +700,44 @@ public static class EnvCommandGroup
 
         WriteConfigDetails(config);
         return ExitCodes.Success;
+    }
+
+    /// <summary>Asks for the environment's address before a change that lowers its protection; null when cancelled.</summary>
+    private static string? AskToLower(ProtectionChangeAssessment assessment, string url, TextReader input, TextWriter error)
+    {
+        error.WriteLine($"WARNING: {assessment.Describe()}");
+        if (!assessment.RemovesEntry)
+            error.WriteLine("Writes to this environment would then run without the confirmation they need now.");
+        error.Write($"Type the environment URL ({url}) to confirm, or press Enter to cancel: ");
+        var answer = input.ReadLine()?.Trim();
+        // The service compares the typed URL with the environment and refuses a mismatch.
+        if (!string.IsNullOrEmpty(answer))
+            return answer;
+
+        // The caller exits as for an unconfirmed lowering: the requested change was not made.
+        error.WriteLine("Cancelled. No change was saved.");
+        return null;
+    }
+
+    /// <summary>
+    /// Every refusal of a lowering exits 11 (ConfirmationRequired), like a cancel at the prompt: a missing
+    /// acknowledgement, one naming another environment, one that is not an address, and a mistyped address at the
+    /// prompt. Only the lowering check raises these codes in <c>env config</c>.
+    /// </summary>
+    private static bool IsLoweringRefusal(PpdsException ex)
+        => ex.ErrorCode is EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired
+            or EnvironmentConfirmationErrorCodes.ProtectionLoweringRefused
+            or EnvironmentConfirmationErrorCodes.TargetMismatch
+            or EnvironmentConfirmationErrorCodes.InvalidUrl;
+
+    private static int ReportLoweringRefusal(PpdsException ex, TextWriter error)
+    {
+        error.WriteLine($"Error: {ex.UserMessage}");
+        // Names the option but not a ready-made command with the address filled in: whoever acknowledges
+        // the change should have read why it was refused (#1829).
+        if (ex.ErrorCode == EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired)
+            error.WriteLine($"Run the command in an interactive terminal to confirm, or acknowledge the change with {ConfirmLowerProtectionOptionName} followed by the environment URL.");
+        return ExitCodes.ConfirmationRequired;
     }
 
     private static async Task<int> ExecuteConfigShowAsync(
@@ -740,19 +755,36 @@ public static class EnvCommandGroup
         return ExitCodes.Success;
     }
 
-    private static async Task<int> ExecuteConfigRemoveAsync(
-        IEnvironmentConfigService service, string url, CancellationToken ct)
+    /// <summary>Removes the configuration. Like <see cref="ExecuteConfigSetAsync"/>, it asks when that lowers write protection.</summary>
+    internal static async Task<int> ExecuteConfigRemoveAsync(
+        IEnvironmentConfigService service, string url, string? confirmLowerProtection,
+        bool interactive, TextReader input, TextWriter error, CancellationToken ct)
     {
-        var removed = await service.RemoveConfigAsync(url, ct);
+        var confirmation = confirmLowerProtection;
+        var assessment = await service.AssessConfigRemovalAsync(url, ct);
+        if (assessment.LowersProtection && confirmation is null && interactive
+            && (confirmation = AskToLower(assessment, url, input, error)) is null)
+            return ExitCodes.ConfirmationRequired;
+
+        bool removed;
+        try
+        {
+            removed = await service.RemoveConfigAsync(url, confirmation, ct);
+        }
+        catch (PpdsException ex) when (IsLoweringRefusal(ex))
+        {
+            return ReportLoweringRefusal(ex, error);
+        }
+
         if (removed)
         {
             Console.ForegroundColor = ConsoleColor.Green;
-            Console.Error.WriteLine($"Configuration removed for: {url}");
+            error.WriteLine($"Configuration removed for: {url}");
             Console.ResetColor();
         }
         else
         {
-            Console.Error.WriteLine($"No configuration found for: {url}");
+            error.WriteLine($"No configuration found for: {url}");
         }
         return ExitCodes.Success;
     }

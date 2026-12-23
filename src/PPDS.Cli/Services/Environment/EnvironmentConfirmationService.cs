@@ -35,6 +35,13 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
     private readonly IShakedownGuard _shakedown;
     private readonly IEnvironmentConfigService _configuration;
     private readonly EnvironmentAcknowledgementStore _acknowledgements;
+    private readonly IEnvironmentTypeReader? _typeReader;
+
+    // One command or request checks several times. The daemon keeps its services as long as the editor is open, so an
+    // answer, also a failed one, must not count for longer.
+    private static readonly TimeSpan ReportedTypeLifetime = TimeSpan.FromMinutes(1);
+    private sealed record Reported(string? Type, long At);
+    private volatile Reported? _reported;
 
     public IEnvironmentConfirmationContext Context { get; }
 
@@ -42,8 +49,10 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
         IShakedownGuard shakedown,
         IEnvironmentConfirmationContext context,
         IEnvironmentConfigService configuration,
-        EnvironmentAcknowledgementStore acknowledgements)
+        EnvironmentAcknowledgementStore acknowledgements,
+        IEnvironmentTypeReader? typeReader = null)
     {
+        _typeReader = typeReader;
         _shakedown = shakedown ?? throw new ArgumentNullException(nameof(shakedown));
         Context = context ?? throw new ArgumentNullException(nameof(context));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
@@ -78,26 +87,33 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
             throw new PpdsException(EnvironmentConfirmationErrorCodes.TargetMismatch,
                 $"The acknowledgement does not match the resolved target '{target}'. No write was performed.");
 
-        var state = await ReadProtectionAsync(target, cancellationToken).ConfigureAwait(false);
-        var policy = $"{state.Type}|{state.Protection}";
+        // A confirmed environment is not asked for its type: the answer would change nothing.
+        var config = await ReadConfigAsync(target, cancellationToken).ConfigureAwait(false);
+        var policy = $"{config?.Type}|{config?.Protection}";
         var key = $"{Context.SessionId}\n{Context.ProfileIdentity}\n{target}";
-        var acknowledged = _acknowledgements.Check(key, policy, supplied);
-        if (state.NeedsConfirmation && !acknowledged)
+        if (_acknowledgements.Check(key, policy, supplied))
+            return;
+
+        var state = await ResolveProtectionAsync(target, config, cancellationToken).ConfigureAwait(false);
+        if (state.NeedsConfirmation)
             throw new PpdsException(EnvironmentConfirmationErrorCodes.Required,
                 $"Confirm '{operation}' against '{target}' {state.Describe()} " +
                 $"with --confirm-env {target} or confirmEnvironment before writing.{state.MissingTypeNote}");
     }
 
     /// <inheritdoc />
-    public Task<EnvironmentWriteProtection> GetProtectionAsync(CancellationToken cancellationToken = default)
-        => ReadProtectionAsync(NormalizeUrl(Context.EnvironmentUrl), cancellationToken);
-
-    private async Task<EnvironmentWriteProtection> ReadProtectionAsync(string target, CancellationToken cancellationToken)
+    public async Task<EnvironmentWriteProtection> GetProtectionAsync(CancellationToken cancellationToken = default)
     {
-        EnvironmentConfig? config;
+        var target = NormalizeUrl(Context.EnvironmentUrl);
+        var config = await ReadConfigAsync(target, cancellationToken).ConfigureAwait(false);
+        return await ResolveProtectionAsync(target, config, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<EnvironmentConfig?> ReadConfigAsync(string target, CancellationToken cancellationToken)
+    {
         try
         {
-            config = await _configuration.GetConfigAsync(target, cancellationToken).ConfigureAwait(false);
+            return await _configuration.GetConfigAsync(target, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -112,10 +128,26 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
             throw new PpdsException(EnvironmentConfirmationErrorCodes.PolicyUnavailable,
                 $"Could not resolve write protection for '{target}'. No write was performed.", ex);
         }
+    }
 
-        var type = config?.Type ?? EnvironmentType.Unknown;
-        return new EnvironmentWriteProtection(target, type, WriteProtectionResolver.Resolve(type, config?.Protection),
-            WriteProtectionResolver.ExplainMissingType(config));
+    private async Task<EnvironmentWriteProtection> ResolveProtectionAsync(
+        string target, EnvironmentConfig? config, CancellationToken cancellationToken)
+    {
+        var asks = _typeReader is not null && !WriteProtectionResolver.HasSavedChoice(config);
+        var reported = asks ? await ReadReportedTypeAsync(cancellationToken).ConfigureAwait(false) : null;
+        var reportedType = EnvironmentConfigService.ParseDiscoveryType(reported);
+        return new EnvironmentWriteProtection(target, config?.Type ?? reportedType,
+            WriteProtectionResolver.ResolveForConfirmation(config, reportedType),
+            WriteProtectionResolver.ExplainMissingType(config, asks, reported), reported);
+    }
+
+    private async Task<string?> ReadReportedTypeAsync(CancellationToken cancellationToken)
+    {
+        if (_reported is { } known && System.Environment.TickCount64 - known.At < ReportedTypeLifetime.TotalMilliseconds)
+            return known.Type;
+        var type = await _typeReader!.ReadAsync(cancellationToken).ConfigureAwait(false);
+        _reported = new Reported(type, System.Environment.TickCount64);
+        return type;
     }
 
     /// <summary>Canonicalizes only harmless URL variations, without fuzzy environment matching.</summary>

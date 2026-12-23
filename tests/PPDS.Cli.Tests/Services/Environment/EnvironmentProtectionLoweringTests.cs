@@ -294,10 +294,10 @@ public sealed class EnvironmentProtectionLoweringTests : IDisposable
     }
 
     [Theory]
-    [InlineData(Before.TypeProduction)]
     [InlineData(Before.EntryWithoutType)]
+    [InlineData(Before.TypeDevelopment)]
     [InlineData(Before.DevelopmentWithExplicitDevelopmentProtection)]
-    public async Task Remove_NeverLowersProtection_EvenOnTheMcpServer(Before before)
+    public async Task Remove_OfAnEntryThatDoesNotProtect_NeedsNoConfirmation_EvenOnTheMcpServer(Before before)
     {
         await ArrangeAsync(before);
         var stored = await _store.GetConfigAsync(Url);
@@ -305,6 +305,33 @@ public sealed class EnvironmentProtectionLoweringTests : IDisposable
 
         WriteProtectionResolver.FindLowering(stored, after: null).Should().BeNull();
         (await service.RemoveConfigAsync(Url)).Should().BeTrue();
+        (await _store.GetConfigAsync(Url)).Should().BeNull();
+    }
+
+    /// <summary>
+    /// Without the entry, Dataverse decides, and it can report a sandbox. So the removal of a saved choice that protects
+    /// is a lowering like any other.
+    /// </summary>
+    [Theory]
+    [InlineData(Before.TypeProduction)]
+    [InlineData(Before.TypeUnknown)]
+    [InlineData(Before.ProductionWithExplicitProductionProtection)]
+    public async Task Remove_OfAnEntryThatProtects_NeedsTheConfirmation(Before before)
+    {
+        await ArrangeAsync(before);
+        var snapshot = Snapshot();
+        var service = new EnvironmentConfigService(_store);
+
+        (await service.AssessConfigRemovalAsync(Url)).LowersProtection.Should().BeTrue();
+        var refusal = (await FluentActions.Awaiting(() => service.RemoveConfigAsync(Url)).Should().ThrowAsync<PpdsException>()).Which;
+        refusal.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired);
+        (await FluentActions.Awaiting(() => service.RemoveConfigAsync(Url, "https://other.crm.dynamics.com")).Should().ThrowAsync<PpdsException>())
+            .Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.TargetMismatch);
+        (await FluentActions.Awaiting(() => new EnvironmentConfigService(_store, ProtectionLoweringPolicy.Refuse).RemoveConfigAsync(Url, Url))
+            .Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.ProtectionLoweringRefused);
+        Snapshot().Should().Be(snapshot, "a refused removal must not write the store");
+
+        (await service.RemoveConfigAsync(Url, Url)).Should().BeTrue();
         (await _store.GetConfigAsync(Url)).Should().BeNull();
     }
 

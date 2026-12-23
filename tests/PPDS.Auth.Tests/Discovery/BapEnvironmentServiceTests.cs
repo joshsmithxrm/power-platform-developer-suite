@@ -140,7 +140,7 @@ public class BapEnvironmentServiceTests
     [Theory]
     [InlineData("Production", 0)]
     [InlineData("Sandbox", 5)]
-    [InlineData("Developer", 6)]
+    [InlineData("Developer", 13)]
     [InlineData("Trial", 11)]
     [InlineData("Default", -1)]
     public async Task DiscoverEnvironments_MapsEnvironmentSku(string sku, int expectedOrgType)

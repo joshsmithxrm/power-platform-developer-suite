@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Auth.Profiles;
@@ -188,7 +189,9 @@ public sealed class ViewConfirmationCoverageTests
         {
             Assert.Equal(EnvironmentConfirmationErrorCodes.Required,
                 (await Assert.ThrowsAsync<PpdsException>(() => Write(view, "clear-sort"))).ErrorCode);
-            fixture.Pool.Verify(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()), Times.Never);
+            // With no saved type, the one connection is to ask the environment for its type.
+            fixture.Pool.Verify(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()),
+                Times.Exactly(type is null ? 1 : 0));
             Assert.Empty(fixture.Mutations);
         }
         config.Verify(c => c.GetConfigAsync(Target, It.IsAny<CancellationToken>()), Times.AtLeastOnce);
@@ -280,6 +283,8 @@ public sealed class ViewConfirmationCoverageTests
                 {
                     if (request is RetrieveUnpublishedMultipleRequest)
                         return new RetrieveUnpublishedMultipleResponse { Results = new() { ["EntityCollection"] = new EntityCollection([state]) } };
+                    if (request is RetrieveCurrentOrganizationRequest)
+                        return new RetrieveCurrentOrganizationResponse { Results = new() { ["Detail"] = new OrganizationDetail { OrganizationType = OrganizationType.Customer } } };
                     Mutations.Add(request is AddSolutionComponentRequest ? "solution" : "publish");
                     Assert.True(request is AddSolutionComponentRequest or PublishXmlRequest);
                     return new OrganizationResponse();

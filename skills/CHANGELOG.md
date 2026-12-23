@@ -30,7 +30,7 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   It says how to see what a failed command had already done.
 - The skills describe CLI 2.0: managed imports that keep customizations,
   `import-jobs wait` failing with the import, the two options that replace
-  `webresources push --force`, `--confirm-env` for every write, exit
+  `webresources push --force`, `--confirm-env` for writes to a protected environment, exit
   code 12, new error codes, and the sign-in variables for CI jobs. The generated
   flag tables still show the published 1.4.2.
 - The MCP server only reads, with 15 tools, as in 2.0. The skills name only those

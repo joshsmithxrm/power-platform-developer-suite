@@ -6,7 +6,7 @@ import type { ProfileInfo } from './types.js';
 import { type EnvironmentTreeItem, ProfileTreeDataProvider, ProfileTreeItem, getProfileId } from './views/profileTreeView.js';
 import { ToolsTreeDataProvider } from './views/toolsTreeView.js';
 import { registerProfileCommands } from './commands/profileCommands.js';
-import { registerEnvironmentConfigCommand } from './commands/environmentConfigCommand.js';
+import { registerEnvironmentConfigCommand, removeEnvironmentConfig } from './commands/environmentConfigCommand.js';
 import { registerDefaultEnvironmentCommands } from './commands/defaultEnvironmentCommands.js';
 import { registerBrowserCommands } from './commands/browserCommands.js';
 import { registerEnvironmentDetailsCommand } from './commands/environmentDetailsCommand.js';
@@ -398,7 +398,7 @@ export function activate(context: vscode.ExtensionContext): void {
             );
             if (confirm !== 'Remove') return;
             try {
-                await client.envConfigRemove(item.envUrl);
+                if (!await removeEnvironmentConfig(client, item.envUrl)) return;
                 profileTreeProvider.refresh();
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);

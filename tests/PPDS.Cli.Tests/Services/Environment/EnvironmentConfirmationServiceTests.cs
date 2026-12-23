@@ -15,7 +15,8 @@ public sealed class EnvironmentConfirmationServiceTests
     private static (EnvironmentConfirmationService Service, Mock<IEnvironmentConfigService> Configuration) Create(
         EnvironmentType? type = EnvironmentType.Production, ProtectionLevel? protection = null,
         bool readOnly = false, EnvironmentAcknowledgementStore? store = null,
-        string session = "session", string identity = "identity", string target = Target)
+        string session = "session", string identity = "identity", string target = Target,
+        IEnvironmentTypeReader? reader = null)
     {
         var config = new Mock<IEnvironmentConfigService>();
         config.Setup(x => x.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -23,7 +24,7 @@ public sealed class EnvironmentConfirmationServiceTests
         return (new EnvironmentConfirmationService(
             new InactiveFakeShakedownGuard(),
             new EnvironmentConfirmationContext(session, identity, target, readOnly), config.Object,
-            store ?? new EnvironmentAcknowledgementStore()), config);
+            store ?? new EnvironmentAcknowledgementStore(), reader), config);
     }
 
     [Fact]
@@ -77,7 +78,8 @@ public sealed class EnvironmentConfirmationServiceTests
         ex.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
         var shownType = type ?? EnvironmentType.Unknown;
         var shownProtection = protection ?? ProtectionLevel.Production;
-        var original = $"Confirm 'write' against '{Target}' (type: {shownType}, protection: {shownProtection}) " +
+        var source = shownType == EnvironmentType.Unknown ? "type" : "saved type";
+        var original = $"Confirm 'write' against '{Target}' ({source}: {shownType}, protection: {shownProtection}) " +
                        $"with --confirm-env {Target} or confirmEnvironment before writing.";
         ex.Message.Should().StartWith(original);
         if (guidance)
@@ -86,6 +88,118 @@ public sealed class EnvironmentConfirmationServiceTests
 
         // A caller refused for a missing confirmation is never shown how to lower the protection (#1829).
         ex.Message.Should().NotContain("env config").And.NotContain("--type");
+    }
+
+    private static Mock<IEnvironmentTypeReader> Reports(string? type)
+    {
+        var reader = new Mock<IEnvironmentTypeReader>();
+        reader.Setup(r => r.ReadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(type);
+        return reader;
+    }
+
+    [Theory]
+    [InlineData("Sandbox")]
+    [InlineData("Developer")]
+    [InlineData("Trial")]
+    public async Task WithNoSavedType_AnEnvironmentThatReportsANonProductionType_NeedsNoConfirmation(string reported)
+    {
+        var (service, _) = Create(type: null, reader: Reports(reported).Object);
+
+        await service.EnsureConfirmedAsync("write");
+
+        var protection = await service.GetProtectionAsync();
+        protection.NeedsConfirmation.Should().BeFalse();
+        protection.Describe().Should().Be($"(type from Dataverse: {reported}, protection: Development)");
+    }
+
+    [Theory]
+    [InlineData("Production", "so the type that Dataverse reports counts.")]
+    [InlineData("Default", "Dataverse reports Default, which is treated as Production.")]
+    [InlineData("Teams", "Dataverse reports Teams, which is treated as Production.")]
+    [InlineData("Preview", "Dataverse reports Preview, which is treated as Production.")]
+    [InlineData("SomethingNew", "Dataverse reports SomethingNew, which is treated as Production.")]
+    public async Task WithNoSavedType_AnyOtherReportedType_StaysProduction_AndTheRefusalSaysWhereItCameFrom(string reported, string reason)
+    {
+        var (service, _) = Create(type: null, reader: Reports(reported).Object);
+
+        var refusal = (await FluentActions.Awaiting(() => service.EnsureConfirmedAsync("write")).Should().ThrowAsync<PpdsException>()).Which;
+
+        refusal.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
+        refusal.Message.Should().Contain($"(type from Dataverse: {reported}, protection: Production)");
+        refusal.Message.Should().Contain(" This environment has no saved type").And.EndWith(reason);
+    }
+
+    [Fact]
+    public async Task WithNoSavedType_ATypeThatCannotBeRead_StaysProduction_AndTheRefusalSaysSo()
+    {
+        var (service, _) = Create(type: null, reader: Reports(null).Object);
+
+        var refusal = (await FluentActions.Awaiting(() => service.EnsureConfirmedAsync("write")).Should().ThrowAsync<PpdsException>()).Which;
+
+        refusal.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
+        refusal.Message.Should().EndWith(
+            " This environment has no saved type, so it is treated as Production. Its type could not be read from Dataverse.");
+    }
+
+    /// <summary>What the user saved wins, also where Dataverse would say something weaker, and nothing is asked.</summary>
+    [Theory]
+    [InlineData(EnvironmentType.Production, null, true)]
+    [InlineData(EnvironmentType.Unknown, null, true)]
+    [InlineData(null, ProtectionLevel.Production, true)]
+    [InlineData(null, ProtectionLevel.Test, true)]
+    [InlineData(EnvironmentType.Development, null, false)]
+    public async Task ASavedTypeOrProtection_Wins_AndTheEnvironmentIsNotAsked(EnvironmentType? type, ProtectionLevel? protection, bool refused)
+    {
+        var reader = Reports(refused ? "Sandbox" : "Production");
+        var (service, configuration) = Create(reader: reader.Object);
+        configuration.Setup(x => x.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EnvironmentConfig { Url = Target, Type = type, Protection = protection });
+
+        var write = () => service.EnsureConfirmedAsync("write");
+
+        if (refused)
+            (await write.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
+        else
+            await write.Should().NotThrowAsync();
+        reader.Verify(r => r.ReadAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>Neither the type that discovery left in the file nor a word in the address lowers the protection.</summary>
+    [Fact]
+    public async Task ADiscoveredTypeAndTheAddress_DoNotLowerTheProtection()
+    {
+        const string target = "https://contoso-dev-sandbox.crm.dynamics.com";
+        var (service, configuration) = Create(target: target, reader: Reports("Production").Object);
+        configuration.Setup(x => x.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EnvironmentConfig { Url = target, DiscoveredType = "Sandbox" });
+
+        (await FluentActions.Awaiting(() => service.EnsureConfirmedAsync("write")).Should().ThrowAsync<PpdsException>())
+            .Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
+    }
+
+    [Fact]
+    public async Task AConfirmedEnvironment_IsNotAskedForItsType()
+    {
+        var reader = Reports("Production");
+        var (service, _) = Create(type: null, reader: reader.Object);
+
+        await service.EnsureConfirmedAsync("write", Target);
+        await service.EnsureConfirmedAsync("second write");
+
+        reader.Verify(r => r.ReadAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SeveralChecksOfOneCommand_AskTheEnvironmentOnce()
+    {
+        var reader = Reports("Sandbox");
+        var (service, _) = Create(type: null, reader: reader.Object);
+
+        await service.EnsureConfirmedAsync("write");
+        await service.EnsureConfirmedAsync("second write");
+        await service.GetProtectionAsync();
+
+        reader.Verify(r => r.ReadAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

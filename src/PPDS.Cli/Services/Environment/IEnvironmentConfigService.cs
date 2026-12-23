@@ -38,10 +38,18 @@ public interface IEnvironmentConfigService
     Task<ProtectionChangeAssessment> AssessConfigChangeAsync(string url, EnvironmentType? type, CancellationToken ct = default);
 
     /// <summary>
-    /// Removes configuration for a specific environment. Never lowers protection: every writer treats
-    /// an environment without saved configuration as Production.
+    /// Removes configuration for a specific environment. Removing a saved type or protection that protects the
+    /// environment is refused without a confirmation, like a change that lowers it: from then on the type that
+    /// Dataverse reports decides.
     /// </summary>
-    Task<bool> RemoveConfigAsync(string url, CancellationToken ct = default);
+    /// <param name="confirmLowerProtection">As for <see cref="SaveConfigAsync"/>.</param>
+    Task<bool> RemoveConfigAsync(string url, string? confirmLowerProtection = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Reports whether removing the environment's configuration would lower its write protection, so a surface can ask
+    /// before calling <see cref="RemoveConfigAsync"/>. Removes nothing.
+    /// </summary>
+    Task<ProtectionChangeAssessment> AssessConfigRemovalAsync(string url, CancellationToken ct = default);
 
     /// <summary>
     /// Adds or updates a type definition with a default color.
