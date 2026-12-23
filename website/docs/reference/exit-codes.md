@@ -8,6 +8,8 @@ sidebar_position: 6
 
 A command that fails says why with an error code, such as `Plugin.HasChildren`, and ends with an exit code. The error code decides the exit code, so a script can test either one. With `--output-format Json` the error code is `error.code` in the output. In text output it is shown only for some errors, so use JSON to read it.
 
+`plugins deploy` is an exception: it exits 12 when a write was not confirmed, also when `error.code` is about something that failed later. Test the exit code there, or read the `errorCode` of each assembly in `data`.
+
 This page describes PPDS 2.0. Within a major version, an error code keeps its exit code.
 
 ## What an exit code means
