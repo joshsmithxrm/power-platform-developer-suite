@@ -25,7 +25,7 @@ PPDS for VS Code 2.0.0 and PPDS.Plugins 3.1.1 belong to this release. They have 
 
 - SQL can return or change the wrong rows. This affects PPDS.Query 1.0.2 and earlier too. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/data-correctness-1x.md).
 - Deleting plug-in traces can delete more or other traces than you chose. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/trace-deletion-1x.md).
-- A `profiles.json` that PPDS cannot read, for example after a mistake in an edit, is deleted with every profile in it. One PPDS program can also undo the profile or environment that you selected in another, so a later command can run against the previous environment. While you use 1.x, keep a copy of the file and name the environment in each command with `--environment`. 2.0 keeps the file and says what is wrong with it (#1828, #2001).
+- A `profiles.json` that PPDS cannot read is deleted with every profile in it, and one PPDS program can undo the environment that you selected in another. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/saved-profiles-1x.md).
 
 PPDS.Auth and PPDS.Query are no longer published. The [PPDS.Auth changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Auth/CHANGELOG.md) says what changed in signing in and in saved profiles.
 

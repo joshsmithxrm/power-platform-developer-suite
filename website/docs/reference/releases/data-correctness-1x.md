@@ -6,7 +6,9 @@ sidebar_position: 1
 
 # Data-correctness notice: SQL in PPDS 1.x
 
-**Affected:** PPDS CLI 1.4.3 and earlier, the VS Code extension 1.6.3 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. PPDS 2.0 fixes this. There is no fixed 1.x version.
+> **Fixed in 2.0.0.** Update PPDS CLI, PPDS for VS Code and PPDS.Mcp to 2.0.0 or later. PPDS.Query is no longer published and has no fixed version. Read the [upgrade guide](../../guides/upgrade-to-2.0.md) before you update.
+
+**Affected:** PPDS CLI 1.4.3 and earlier, the VS Code extension 1.6.3 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. There is no fixed 1.x version.
 
 ## What is wrong
 
@@ -40,4 +42,6 @@ The full list is in [#1608](https://github.com/joshsmithxrm/power-platform-devel
 
 ## The fix
 
-PPDS 2.0 replaced the SQL engine. SQL is read-only and is run by Dataverse itself, and SQL writes are refused. PPDS 1.x will not receive a fix.
+PPDS 2.0 replaced the SQL engine. SQL is read-only and is run by Dataverse itself, and SQL writes are refused. To change records, use [`ppds data update`](../cli/data/update.md), [`ppds data delete`](../cli/data/delete.md) or [`ppds data load`](../cli/data/load.md). PPDS 1.x will not receive a fix.
+
+Updating does not repair records that a 1.x statement changed: see [What to do](#what-to-do), step 3.

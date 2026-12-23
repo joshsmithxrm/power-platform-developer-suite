@@ -6,9 +6,11 @@ sidebar_position: 2
 
 # Notice: plug-in trace deletion in PPDS.Mcp 1.x
 
+> **Fixed in 2.0.0.** Update PPDS.Mcp, PPDS CLI and PPDS for VS Code to 2.0.0 or later. Read the [upgrade guide](../../guides/upgrade-to-2.0.md) before you update. If you stay on 1.x, follow the steps below.
+
 **If you use PPDS.Mcp 1.2.2 or earlier, start it with `--read-only`, or turn off `ppds_plugin_traces_delete` in your MCP client.** This tool can delete more plug-in traces than the call asks for, in some cases every trace in the environment. It does not ask for confirmation.
 
-**Affected:** the MCP server, PPDS.Mcp 1.0.0-beta.2 through 1.2.2. PPDS 2.0 fixes this. There is no fixed 1.x version. The PPDS CLI and the VS Code extension can also delete other traces than you asked for: see [deleting by age](#deleting-by-age-in-the-cli-and-the-extension) and ["Delete selected"](#delete-selected-in-the-extension).
+**Affected:** the MCP server, PPDS.Mcp 1.0.0-beta.2 through 1.2.2. There is no fixed 1.x version. The PPDS CLI and the VS Code extension can also delete other traces than you asked for: see [deleting by age](#deleting-by-age-in-the-cli-and-the-extension) and ["Delete selected"](#delete-selected-in-the-extension).
 
 ## What to do
 
