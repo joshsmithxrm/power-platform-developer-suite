@@ -213,6 +213,7 @@ await qaImporter.ImportAsync("data.zip", importOptions);
 ServiceProvider CreateProvider(string url)
 {
     var services = new ServiceCollection();
+    services.AddLogging();
     services.AddDataverseConnectionPool(options =>
     {
         options.Connections.Add(new DataverseConnection("Primary")
@@ -276,9 +277,9 @@ Console.WriteLine(connection); // "DataverseConnection { Name = Primary, Url = h
 
 ### Blocking Interactive Sign-In (Test Hosts)
 
-Set the AppContext switch `PPDS.BlockInteractiveSignIn` to block interactive sign-in in a host. Scripts can set `PPDS_NO_INTERACTIVE_SIGN_IN=1` to apply the same block to child processes. Both libraries check before browser, device code and SDK OAuth prompts. Silent and service-principal sign-in remain available.
+Set the AppContext switch `PPDS.BlockInteractiveSignIn` to block interactive sign-in in a host. Scripts can set `PPDS_NO_INTERACTIVE_SIGN_IN=1` to apply the same block to child processes. PPDS.Dataverse then refuses a connection with the `AuthType` `OAuth`, because the Dataverse SDK can open a sign-in prompt for it. Every other `AuthType` works as before. A `ServiceClient` that you create yourself is not checked.
 
-PPDS.Auth raises an `AuthenticationException` with code `Auth.InteractiveSignInBlocked`. PPDS.Dataverse raises an `InvalidOperationException` for a blocked SDK prompt. A connection source may wrap the exception, and environment resolution returns a failed result.
+The connection pool raises a `DataverseConnectionException` for a refused connection, usually when the pool is created. Its inner exception is an `InvalidOperationException` that names the switch or variable.
 
 ```xml
 <ItemGroup>

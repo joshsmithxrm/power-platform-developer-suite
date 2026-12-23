@@ -10,7 +10,7 @@ A command that fails says why with an error code, such as `Plugin.HasChildren`, 
 
 `plugins deploy` is an exception: it exits 12 when a write was not confirmed, also when `error.code` is about something that failed later. Test the exit code there, or read the `errorCode` of each assembly in `data`.
 
-This page describes PPDS 2.0. Within a major version, an error code keeps its exit code.
+This page describes PPDS 2.0, which is unreleased. Version 1.x can end with other exit codes. Within a major version, an error code keeps its exit code.
 
 ## What an exit code means
 

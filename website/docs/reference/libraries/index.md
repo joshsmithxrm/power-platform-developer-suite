@@ -59,6 +59,7 @@ using PPDS.Dataverse.DependencyInjection;
 using PPDS.Dataverse.Pooling;
 
 var services = new ServiceCollection();
+services.AddLogging();
 services.AddDataverseConnectionPool(options =>
 {
     options.Connections.Add(new DataverseConnection("Primary")
@@ -121,6 +122,7 @@ using PPDS.Migration.Export;
 using PPDS.Migration.Import;
 
 var services = new ServiceCollection();
+services.AddLogging();
 services.AddDataverseConnectionPool(options =>
 {
     options.Connections.Add(new DataverseConnection("Primary")
