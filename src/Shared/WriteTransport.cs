@@ -15,6 +15,12 @@ namespace PPDS.Internal;
 /// <summary>Classifies transport failures after dispatch, when resending could repeat a write.</summary>
 internal static class WriteTransport
 {
+    /// <summary>Whether a request may have reached the server although no answer came back.</summary>
+    /// <remarks>
+    /// Do not use this for a request without a body, such as a DELETE, on a reused connection. When the server closes that
+    /// connection, HttpClient itself sends the request again on a new one and reports only the failure of the second attempt,
+    /// so a request that arrived can look like one that was not sent. SOAP writes always have a body.
+    /// </remarks>
     internal static bool IsUnconfirmed(Exception error)
     {
         // Without a token the request is not sent, whatever the token request itself failed with.
