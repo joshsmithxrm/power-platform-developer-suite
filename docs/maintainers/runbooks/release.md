@@ -108,9 +108,6 @@ Run this block once per approved tag, with the three values filled in. It stops 
 the commit is not on `main`, the tag exists, or the changelog of that commit does not fit a `v*` tag. If a step fails, look
 at why before running it again, and never force anything.
 
-Only the maintainer's account may create tags. An agent that is signed in as `ppds-agent` through `GH_CONFIG_DIR` starts the
-push line, and nothing else, with `env -u GH_CONFIG_DIR`.
-
 ```bash
 (
   approved_url='<verified-PPDS-origin-url>'
