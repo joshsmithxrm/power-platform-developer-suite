@@ -92,5 +92,7 @@ A merge into `skills/` does not publish the package. Users get the commit that
 
 1. Merge the new version into `main`. Without a new version number, existing users
    keep the old skills.
-2. With separate approval, put the commit of that merge into `sha` in a pull request of
-   its own. Merging it publishes the package.
+2. With separate approval, put the commit of that merge on `main` into `sha`, in a pull
+   request of its own. Do not use a commit of the branch: a squash merge leaves it behind.
+   `tests/ci/test_skills_catalog.py` checks that the commit is on `main` and has a new
+   version. Merging the pull request publishes the package.
