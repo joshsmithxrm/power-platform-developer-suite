@@ -118,15 +118,17 @@ public static class QueryResultFormatter
     }
 
     /// <summary>
-    /// Writes query results as CSV to stdout. CSV holds only rows and cannot say that more were left out. When the caller
+    /// Writes query results as CSV to stdout, or to <paramref name="target"/>. CSV holds only rows and cannot say that more were left out. When the caller
     /// asked for a part, stderr says so; otherwise the result is refused before anything is written.
     /// </summary>
     /// <param name="result">The query result to output as CSV.</param>
     /// <param name="partRequested">Whether these are the rows, or the page, that the caller asked for.</param>
     /// <param name="pagingHint">What to say when rows were left out.</param>
+    /// <param name="target">Where the rows go instead of stdout.</param>
     /// <exception cref="PpdsException"><c>Query.ResultIncomplete</c>: rows were left out that the caller did not limit.</exception>
-    public static void WriteCsvOutput(QueryResult result, bool partRequested, string? pagingHint = null)
+    public static void WriteCsvOutput(QueryResult result, bool partRequested, string? pagingHint = null, TextWriter? target = null)
     {
+        target ??= Console.Out;
         EnsureCsvComplete(result, partRequested, pagingHint);
 
         // Nothing to emit without a schema. When columns are known the header is
@@ -139,7 +141,7 @@ public static class QueryResultFormatter
 
         // Header row (emitted even when there are no records)
         var headers = result.Columns.Select(c => EscapeCsvField(c.EffectiveName));
-        Console.WriteLine(string.Join(",", headers));
+        target.WriteLine(string.Join(",", headers));
 
         // Data rows
         foreach (var record in result.Records)
@@ -153,13 +155,31 @@ public static class QueryResultFormatter
                 }
                 return "";
             });
-            Console.WriteLine(string.Join(",", values));
+            target.WriteLine(string.Join(",", values));
         }
 
         if (result.MoreRecords)
         {
             Console.Error.WriteLine(pagingHint ?? PagingHint(result));
         }
+    }
+
+    /// <summary>
+    /// As <see cref="WriteCsvOutput"/>, to the new file <paramref name="outputPath"/> when there is one. A result that is
+    /// refused leaves no file.
+    /// </summary>
+    internal static async Task WriteCsvOutputAsync(
+        QueryResult result, bool partRequested, string? pagingHint, string? outputPath, IOutputWriter writer, CancellationToken cancellationToken)
+    {
+        if (outputPath is null)
+        {
+            WriteCsvOutput(result, partRequested, pagingHint);
+            return;
+        }
+
+        using var csv = new StringWriter();
+        WriteCsvOutput(result, partRequested, pagingHint, csv);
+        await OutputFile.WriteAsync(outputPath, csv.ToString(), writer, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Refuses a result that was cut without the caller having asked for that part.</summary>

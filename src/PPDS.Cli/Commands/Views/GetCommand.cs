@@ -42,6 +42,7 @@ public static class GetCommand
             rawOption,
         };
 
+        var outputOption = OutputFile.AddTo(command, "FetchXML", "--raw", result => result.GetValue(rawOption));
         GlobalOptions.AddToCommand(command);
 
         command.SetAction(async (parseResult, cancellationToken) =>
@@ -52,11 +53,14 @@ public static class GetCommand
             var viewName = parseResult.GetValue(viewOption)!;
             var unpublished = parseResult.GetValue(unpublishedOption);
             var raw = parseResult.GetValue(rawOption);
+            var output = parseResult.GetValue(outputOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
             var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
             try
             {
+                OutputFile.EnsureNew(output);
+
                 await using var sp = await ProfileServiceFactory.CreateFromProfilesAsync(
                     profile, environment,
                     globalOptions.Verbose, globalOptions.Debug,
@@ -72,7 +76,11 @@ public static class GetCommand
                 var service = sp.GetRequiredService<IViewService>();
                 var detail = await service.GetAsync(entity, viewName, unpublished, cancellationToken: cancellationToken);
 
-                if (raw)
+                if (output is not null)
+                {
+                    await OutputFile.WriteAsync(output, detail.FetchXml, writer, cancellationToken);
+                }
+                else if (raw)
                 {
                     Console.Write(detail.FetchXml);
                 }
