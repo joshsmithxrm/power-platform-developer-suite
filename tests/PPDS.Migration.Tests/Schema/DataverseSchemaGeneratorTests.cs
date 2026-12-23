@@ -59,11 +59,15 @@ public class DataverseSchemaGeneratorTests
     [Theory]
     [InlineData(unchecked((int)0x80040217))] // the table does not exist
     [InlineData(unchecked((int)0x80040220))] // the user may not read it
-    public async Task ATableThatDataverseRefuses_IsLeftOut(int code)
+    public async Task ATableThatDataverseRefuses_IsLeftOut_AndNamed(int code)
     {
         var schema = await GenerateTwoAsync(Fault(code));
 
         schema.Entities.Select(e => e.LogicalName).Should().Equal("account");
+        var left = schema.EntitiesNotRead.Should().ContainSingle().Which;
+        left.LogicalName.Should().Be("new_test");
+        left.DoesNotExist.Should().Be(code == unchecked((int)0x80040217));
+        left.Error.Should().BeOfType<FaultException<OrganizationServiceFault>>();
     }
 
     public static TheoryData<Exception> NotAboutTheTable() => new()

@@ -467,3 +467,13 @@ const PPDS.Migration.Progress.ImportWarningCodes.SourceSkipped = "LINK_SOURCE_SK
 const PPDS.Migration.Progress.ImportWarningCodes.TablesNotStarted = "TABLES_NOT_STARTED" -> string!
 const PPDS.Migration.Progress.ImportWarningCodes.TeamReferenceNotImported = "TEAM_REFERENCE_NOT_IMPORTED" -> string!
 const PPDS.Migration.Progress.ImportWarningCodes.UnresolvedLookupSkipped = "UNRESOLVED_LOOKUP_SKIPPED" -> string!
+PPDS.Migration.Models.EntityNotRead
+PPDS.Migration.Models.EntityNotRead.DoesNotExist.get -> bool
+PPDS.Migration.Models.EntityNotRead.DoesNotExist.set -> void
+PPDS.Migration.Models.EntityNotRead.EntityNotRead() -> void
+PPDS.Migration.Models.EntityNotRead.Error.get -> System.Exception?
+PPDS.Migration.Models.EntityNotRead.Error.set -> void
+PPDS.Migration.Models.EntityNotRead.LogicalName.get -> string!
+PPDS.Migration.Models.EntityNotRead.LogicalName.set -> void
+PPDS.Migration.Models.MigrationSchema.EntitiesNotRead.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.EntityNotRead!>!
+PPDS.Migration.Models.MigrationSchema.EntitiesNotRead.set -> void
