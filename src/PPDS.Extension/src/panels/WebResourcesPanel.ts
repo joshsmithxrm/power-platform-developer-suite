@@ -360,14 +360,11 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
 
     private async openWebResource(id: string, name: string, webResourceType: number): Promise<void> {
         if (this.fsp && this.environmentId && this.environmentUrl) {
-            await this.fsp.openWebResource(
-                this.environmentId,
-                this.environmentUrl,
-                id,
-                name,
-                webResourceType,
-                this.profileName,
-            );
+            // Fixed here: the panel can move to another environment while the user signs in again.
+            const { fsp, environmentId, environmentUrl, profileName } = this;
+            await this.openInEditor(
+                () => fsp.openWebResource(environmentId, environmentUrl, id, name, webResourceType, profileName),
+                name, profileName);
         } else if (this.environmentId) {
             // Fallback: open in Maker Portal when FSP is not available
             const baseUrl = buildMakerUrl(this.environmentId);
@@ -377,6 +374,19 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
             vscode.window.showInformationMessage(
                 `Cannot open "${name}" \u2014 environment ID not available.`
             );
+        }
+    }
+
+    /** Opens a web resource and says why when it cannot be read (#2097). */
+    private async openInEditor(open: () => Promise<void>, name: string, profileName: string | undefined, isRetry = false): Promise<void> {
+        try {
+            await open();
+        } catch (error) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.openInEditor(open, name, profileName, true), profileName)) {
+                return;
+            }
+            const msg = error instanceof Error ? error.message : String(error);
+            void vscode.window.showErrorMessage(`Could not open "${name}": ${msg}`);
         }
     }
 

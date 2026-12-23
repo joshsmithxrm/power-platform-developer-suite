@@ -7,13 +7,13 @@ import type { DaemonClient } from '../daemonClient.js';
  * Structured error codes from the daemon RPC layer.
  * These mirror ErrorCodes in PPDS.Cli.Infrastructure.Errors.ErrorCodes (C#).
  * The daemon sends errors as RpcErrorData in the ResponseError.data property.
+ * Auth.InsufficientPermissions is left out: signing in again does not give a missing permission.
  */
 const AUTH_ERROR_CODES = new Set([
     'Auth.NoActiveProfile',
     'Auth.ProfileNotFound',
     'Auth.Expired',
     'Auth.InvalidCredentials',
-    'Auth.InsufficientPermissions',
     'Auth.CertificateError',
 ]);
 

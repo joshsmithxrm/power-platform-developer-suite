@@ -41,15 +41,21 @@ export function optionalText(result: WebResourceGetResult, filename: string): st
     return result.resource.content;
 }
 
-export function requireText(result: WebResourceGetResult, uri: vscode.Uri, filename: string): string {
+/** Why a web resource without a draft cannot be opened. */
+export function notFoundText(filename: string): string {
+    return `"${filename}" no longer exists in this environment. Refresh the list of web resources.`;
+}
+
+/** The text; `missing` is the reason shown when there is none. Given an address instead, VS Code would show that (#2097). */
+export function requireText(result: WebResourceGetResult, missing: string, filename: string): string {
     const text = optionalText(result, filename);
-    if (text === undefined) throw vscode.FileSystemError.FileNotFound(uri);
+    if (text === undefined) throw vscode.FileSystemError.FileNotFound(missing);
     return text;
 }
 
 /** As requireText, and the server's modifiedOn must also be present (needed for conflict detection). */
-export function requireEditable(result: WebResourceGetResult, uri: vscode.Uri, filename: string): EditableContent {
-    const text = requireText(result, uri, filename);
+export function requireEditable(result: WebResourceGetResult, filename: string): EditableContent {
+    const text = requireText(result, notFoundText(filename), filename);
     const modifiedOn = result?.resource?.modifiedOn;
     if (typeof modifiedOn !== 'string' || modifiedOn === '') {
         throw vscode.FileSystemError.Unavailable(

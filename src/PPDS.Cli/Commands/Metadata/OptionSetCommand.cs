@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -1411,12 +1412,13 @@ public static class OptionSetCommand
         return result.ToArray();
     }
 
+    /// <summary>Reads the values of <c>--order</c>. An entry that is not a whole number is refused, never left out.</summary>
     internal static int[] ParseOrder(string raw)
-    {
-        return raw.Split(',')
-            .Select(s => s.Trim())
-            .Where(s => int.TryParse(s, out _))
-            .Select(int.Parse)
+        => raw.Split(',').Select(entry => entry.Trim()).Select(entry =>
+            int.TryParse(entry, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value)
+                ? value
+                : throw new PpdsException(ErrorCodes.Validation.InvalidValue, entry.Length == 0
+                    ? "--order has an empty entry. Give the option values separated by commas, such as 1,3,2,4. Nothing was changed."
+                    : $"--order has the entry '{entry}', which is not a whole number. Give the option values separated by commas, such as 1,3,2,4. Nothing was changed."))
             .ToArray();
-    }
 }

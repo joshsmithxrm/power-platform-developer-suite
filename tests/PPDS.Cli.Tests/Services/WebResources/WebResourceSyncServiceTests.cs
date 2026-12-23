@@ -1051,7 +1051,8 @@ public class WebResourceSyncServiceTests : IDisposable
         next.Pushed.Should().BeEmpty();
         next.Errors.Should().BeEmpty();
         _fake.UpdateContentCallCount.Should().Be(1);
-        (await TrackedAppAsync()).Pending.Should().BeNull();
+        // On the server, but still to be published.
+        (await TrackedAppAsync()).Should().Match<TrackedResource>(t => t.Pending!.Publish && t.Hash == HashOf("v2-local"));
     }
 
     /// <summary>An upload that did not land leaves the draft at the baseline's modified time; the retry uploads normally.</summary>
@@ -1078,6 +1079,134 @@ public class WebResourceSyncServiceTests : IDisposable
         retry.Conflicts.Should().BeEmpty();
         _fake.GetContent(App).Should().Be("v2-local");
         (await TrackedAppAsync()).Should().Match<TrackedResource>(t => t.Pending == null && t.Hash == HashOf("v2-local"));
+    }
+
+    /// <summary>GH #2098: a request that gets no answer in time ends as a cancelled task, which stopped the whole push.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_OneUploadTimesOut_TheOtherIsPushedPublishedAndRecorded(bool sent)
+    {
+        const string other = "new_/scripts/other.js";
+        _fake.AddText(App, "v1");
+        _fake.AddText(other, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "other.js"), "v2-other");
+        var timeout = new TaskCanceledException();
+        // The pooled client sets this on a write that was sent and not answered.
+        if (sent) timeout.Data[ExceptionMapper.WriteNotAnsweredKey] = true;
+        _fake.UpdateFault = name => name == App ? timeout : null;
+
+        var result = await _service.PushAsync(PushOpts(publish: true), null);
+
+        result.Pushed.Should().ContainSingle(p => p.Name == other);
+        result.PublishedCount.Should().Be(1);
+        _fake.PublishCalls.Should().ContainSingle().Which.Should().Equal(_fake.IdOf(other));
+        var error = result.Errors.Should().ContainSingle(e => e.Name == App).Which;
+        error.NotAnswered.Should().Be(sent);
+        error.Error.Contains("may have been made", StringComparison.Ordinal).Should().Be(sent);
+        var tracked = (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources;
+        tracked[other].Should().Match<TrackedResource>(t => t.Pending == null && t.Hash == HashOf("v2-other"));
+        tracked[App].Should().Match<TrackedResource>(t => t.Pending != null && t.Hash == HashOf("v1"));
+    }
+
+    [Fact]
+    public async Task Push_StoppedDuringAnUpload_Stops()
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        using var stop = new CancellationTokenSource();
+        _fake.UpdateFault = _ =>
+        {
+            stop.Cancel();
+            return new TaskCanceledException { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } };
+        };
+
+        var act = () => _service.PushAsync(PushOpts(publish: true), null, stop.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _fake.PublishCalls.Should().BeEmpty();
+        (await TrackedAppAsync()).Pending.Should().NotBeNull();
+    }
+
+    /// <summary>Review of #2517: the next push took a file that had arrived for unchanged, and nothing ever published it.</summary>
+    [Theory]
+    [InlineData("answer lost")]
+    [InlineData("stopped")]
+    [InlineData("publish failed")]
+    public async Task Push_AfterAnUploadThatWasNotPublished_TheNextPushWithPublishPublishesIt(string first)
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        using var stop = new CancellationTokenSource();
+        if (first == "publish failed") _fake.OnPublish = () => throw Unavailable();
+        else _fake.AfterUpdate = _ =>
+        {
+            if (first == "stopped") stop.Cancel();
+            throw new TaskCanceledException { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } };
+        };
+        try
+        {
+            var result = await _service.PushAsync(PushOpts(publish: true), null, stop.Token);
+            result.PublishedCount.Should().Be(0);
+            result.Errors.Should().ContainSingle();
+            if (first == "publish failed") result.Errors[0].Error.Should().Contain(App).And.Contain("next push with --publish");
+        }
+        catch (OperationCanceledException) when (first == "stopped") { }
+        _fake.GetContent(App).Should().Be("v2-local");
+        _fake.AfterUpdate = null;
+
+        // A publish that fails must not make the file count as done.
+        _fake.PublishCalls.Clear();
+        _fake.OnPublish = () => throw Unavailable();
+        (await _service.PushAsync(PushOpts(publish: true), null)).Errors.Should().ContainSingle(e => e.Name == "(publish)");
+        _fake.OnPublish = null;
+        // Neither does a push without --publish, or a pull.
+        (await _service.PushAsync(PushOpts(), null)).Skipped.Should().ContainSingle(s => s.Name == App && s.Reason == "unchanged, publish still pending");
+        (await _service.PullAsync(PullOpts(), null)).Pulled.Should().ContainSingle(p => p.Name == App);
+        var next = await _service.PushAsync(PushOpts(publish: true), null);
+
+        next.Errors.Should().BeEmpty();
+        next.Pushed.Should().BeEmpty();
+        next.PublishedCount.Should().Be(1);
+        _fake.PublishCalls.Should().HaveCount(2).And.AllSatisfy(ids => ids.Should().Equal(_fake.IdOf(App)));
+        _fake.UpdateContentCallCount.Should().Be(1);
+        (await TrackedAppAsync()).Should().Match<TrackedResource>(t => t.Pending == null && t.Hash == HashOf("v2-local"));
+
+        // Now it is done: nothing is published a second time.
+        (await _service.PushAsync(PushOpts(publish: true), null)).PublishedCount.Should().Be(0);
+        _fake.PublishCalls.Should().HaveCount(2);
+
+        // The publish changed the modified time, which is no change by somebody else.
+        await File.WriteAllTextAsync(AppPath, "v3-local");
+        var edited = await _service.PushAsync(PushOpts(publish: true), null);
+        edited.Conflicts.Should().BeEmpty();
+        edited.PublishedCount.Should().Be(1);
+        _fake.GetContent(App).Should().Be("v3-local");
+    }
+
+    [Fact]
+    public async Task Push_EditedAfterAFailedPublish_IsUploadedWithoutPublish_AndPublishedByTheNextPushThatPublishes()
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        _fake.OnPublish = () => throw Unavailable();
+        await _service.PushAsync(PushOpts(publish: true), null);
+        _fake.OnPublish = null;
+        await File.WriteAllTextAsync(AppPath, "v3-local");
+
+        var upload = await _service.PushAsync(PushOpts(), null);
+        var publish = await _service.PushAsync(PushOpts(publish: true), null);
+
+        upload.Pushed.Should().ContainSingle(p => p.Name == App);
+        upload.PublishedCount.Should().Be(0);
+        publish.Pushed.Should().BeEmpty();
+        publish.PublishedCount.Should().Be(1);
+        (await TrackedAppAsync()).Should().Match<TrackedResource>(t => t.Pending == null && t.Hash == HashOf("v3-local"));
     }
 
     // ─── "Did not land" needs the baseline's text as well as its time ──────────
@@ -1470,6 +1599,8 @@ internal sealed class FakeWebResourceService : IWebResourceService
         PublishCalls.Add(ids.ToList());
         OnPublish?.Invoke();
         cancellationToken.ThrowIfCancellationRequested();
+        // As Dataverse does: publishing changes the modified time of the draft too.
+        foreach (var id in ids) _byName[_idToName[id]].ModifiedOn = _byName[_idToName[id]].ModifiedOn.AddSeconds(35);
         return Task.FromResult(ids.Count);
     }
 

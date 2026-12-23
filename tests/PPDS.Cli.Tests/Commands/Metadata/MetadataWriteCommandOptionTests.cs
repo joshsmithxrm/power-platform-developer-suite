@@ -1,5 +1,6 @@
 using PPDS.Cli.Commands.Metadata;
 using PPDS.Cli.Commands.Metadata.Attribute;
+using PPDS.Cli.Infrastructure.Errors;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Metadata;
@@ -77,4 +78,22 @@ public sealed class MetadataWriteCommandOptionTests
     [InlineData("1,3,2,4", new[] { 1, 3, 2, 4 })]
     [InlineData(" 1 , 3 , 2 ", new[] { 1, 3, 2 })]
     public void Order_IsReadAsTyped(string raw, int[] expected) => Assert.Equal(expected, OptionSetCommand.ParseOrder(raw));
+
+    // GH #2514: such an entry was left out, and the rest was sent as the order.
+    [Theory]
+    [InlineData("1,3,2x,4", "'2x'")]
+    [InlineData("1,1.5,2", "'1.5'")]
+    [InlineData("1,99999999999", "'99999999999'")]
+    [InlineData("abc", "'abc'")]
+    [InlineData("1,,3", "empty entry")]
+    [InlineData("1,3,", "empty entry")]
+    [InlineData("", "empty entry")]
+    public void Order_WithAnEntryThatIsNotANumber_IsRefused(string raw, string named)
+    {
+        var error = Assert.Throws<PpdsException>(() => OptionSetCommand.ParseOrder(raw));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        Assert.Equal(ExitCodes.InvalidArguments, ExceptionMapper.ToExitCode(error));
+        Assert.Contains(named, error.UserMessage);
+    }
 }
