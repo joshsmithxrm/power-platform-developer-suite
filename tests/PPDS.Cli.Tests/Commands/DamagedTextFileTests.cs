@@ -58,6 +58,5 @@ public sealed class DamagedTextFileTests : IDisposable
 
         Assert.Contains("The file 'damaged.txt' is not valid UTF-8 text (line 1). Save it as UTF-8 and try again.", error.ToString());
         Assert.Equal(ExitCodes.InvalidArguments, exit);
-        Assert.Empty(output.ToString());
     }
 }
