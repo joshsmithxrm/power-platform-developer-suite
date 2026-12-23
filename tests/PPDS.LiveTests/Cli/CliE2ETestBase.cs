@@ -398,8 +398,8 @@ public abstract class CliE2ETestBase : IAsyncLifetime
     /// </summary>
     public virtual async Task InitializeAsync()
     {
-        // The configured environment is a test environment. Without a saved type it would count as Production, and every
-        // command that writes would need --confirm-env (#1015).
+        // The configured environment is a test environment. Without a saved type, every command that writes
+        // would ask it for its type, and need --confirm-env if that is not a sandbox, developer or trial type (#1015).
         if (string.IsNullOrWhiteSpace(Configuration.DataverseUrl))
             return;
         using var store = new EnvironmentConfigStore(Path.Combine(IsolatedConfigDir, "environments.json"));
