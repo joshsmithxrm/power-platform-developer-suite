@@ -187,10 +187,11 @@ PPDS.Auth.FreshType
 
             File.WriteAllText(
                 Path.Combine(dataverseDir, "PublicAPI.Shipped.txt"),
-                "#nullable enable\nPPDS.Dataverse.AlreadyShipped\n");
+                "#nullable enable\nPPDS.Dataverse.AlreadyShipped\nPPDS.Dataverse.Gone() -> void\nPPDS.Dataverse.Gone() -> void!\n");
             File.WriteAllText(
                 Path.Combine(dataverseDir, "PublicAPI.Unshipped.txt"),
                 "#nullable enable\n"
+                + "*REMOVED*PPDS.Dataverse.Gone() -> void\n"
                 + "PPDS.Dataverse.NewBeta\n"
                 + "PPDS.Dataverse.NewAlpha\n"
                 + "PPDS.Dataverse.NewGamma\n");
@@ -224,6 +225,8 @@ PPDS.Auth.FreshType
             dvShipped.Should().Contain("PPDS.Dataverse.NewAlpha");
             dvShipped.Should().Contain("PPDS.Dataverse.NewBeta");
             dvShipped.Should().Contain("PPDS.Dataverse.NewGamma");
+            // Only the entry that is marked as removed goes, and so does the mark.
+            dvShipped.Where(l => l.Contains("Gone")).Should().Equal("PPDS.Dataverse.Gone() -> void!");
 
             // Sorted: each occurrence index is strictly increasing in the
             // LC_ALL=C (ordinal) order.

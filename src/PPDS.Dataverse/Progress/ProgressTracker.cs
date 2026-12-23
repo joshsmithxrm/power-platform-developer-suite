@@ -37,7 +37,7 @@ namespace PPDS.Dataverse.Progress
     /// }
     /// </code>
     /// </example>
-    public sealed class ProgressTracker
+    internal sealed class ProgressTracker
     {
         private readonly Stopwatch _stopwatch;
         private readonly long _totalCount;

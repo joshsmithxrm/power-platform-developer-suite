@@ -7,7 +7,7 @@ namespace PPDS.Migration.Progress
     /// <summary>
     /// Comprehensive error report for import operations.
     /// </summary>
-    public class ImportErrorReport
+    internal class ImportErrorReport
     {
         /// <summary>
         /// Gets or sets the schema version of this report.
@@ -109,7 +109,7 @@ namespace PPDS.Migration.Progress
     /// <summary>
     /// Summary statistics for an import operation.
     /// </summary>
-    public class ImportErrorSummary
+    internal class ImportErrorSummary
     {
         /// <summary>
         /// Gets or sets the total number of records attempted.
@@ -183,7 +183,7 @@ namespace PPDS.Migration.Progress
     /// <summary>
     /// Per-entity error summary.
     /// </summary>
-    public class EntityErrorSummary
+    internal class EntityErrorSummary
     {
         /// <summary>
         /// Gets or sets the entity logical name.
@@ -209,7 +209,7 @@ namespace PPDS.Migration.Progress
     /// <summary>
     /// Detailed error information for a single record.
     /// </summary>
-    public class DetailedError
+    internal class DetailedError
     {
         /// <summary>
         /// Gets or sets the import phase that failed, by the name of its <see cref="MigrationPhase"/>.
@@ -277,7 +277,7 @@ namespace PPDS.Migration.Progress
     /// Manifest of failed records for retry operations.
     /// Can be used as input filter for subsequent import.
     /// </summary>
-    public class RetryManifest
+    internal class RetryManifest
     {
         /// <summary>
         /// Gets or sets the schema version of this manifest.

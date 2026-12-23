@@ -28,7 +28,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// Checks import intent without side effects. Only <see cref="EnsureNoElasticTablesAsync"/> needs a connection.
     /// </summary>
-    public static class ImportPlanGuard
+    internal static class ImportPlanGuard
     {
         /// <summary>Only the three write modes can be applied to an entire import.</summary>
         public static void ValidateMode(ImportMode mode)

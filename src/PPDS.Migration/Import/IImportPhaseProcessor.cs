@@ -7,7 +7,7 @@ namespace PPDS.Migration.Import
     /// Processes a phase of the import pipeline.
     /// Each phase operates on the shared <see cref="ImportContext"/> and returns a <see cref="PhaseResult"/>.
     /// </summary>
-    public interface IImportPhaseProcessor
+    internal interface IImportPhaseProcessor
     {
         /// <summary>
         /// Gets the name of this phase for logging and progress reporting.

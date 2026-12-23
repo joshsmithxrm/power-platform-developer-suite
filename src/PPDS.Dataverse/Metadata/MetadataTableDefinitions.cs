@@ -8,7 +8,7 @@ namespace PPDS.Dataverse.Metadata;
 /// Each table maps to a Dataverse metadata API endpoint and exposes
 /// a fixed set of columns that can be queried via SQL.
 /// </summary>
-public static class MetadataTableDefinitions
+internal static class MetadataTableDefinitions
 {
     /// <summary>Known metadata virtual table names and their available columns.</summary>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> Tables =

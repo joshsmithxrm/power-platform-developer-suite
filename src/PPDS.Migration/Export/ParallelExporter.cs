@@ -29,7 +29,7 @@ namespace PPDS.Migration.Export
     /// <summary>
     /// Parallel exporter for Dataverse data.
     /// </summary>
-    public class ParallelExporter : IExporter
+    internal class ParallelExporter : IExporter
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ICmtSchemaReader _schemaReader;

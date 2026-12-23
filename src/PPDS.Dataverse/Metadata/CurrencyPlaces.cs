@@ -16,7 +16,7 @@ namespace PPDS.Dataverse.Metadata
     /// </summary>
     /// <param name="Organization">The organization's pricing precision, or null when the organization does not say.</param>
     /// <param name="ByCurrency">The precision of each currency of the organization, also of inactive ones, which records may still have.</param>
-    public sealed record CurrencyPlaces(int? Organization, IReadOnlyDictionary<Guid, int> ByCurrency)
+    internal sealed record CurrencyPlaces(int? Organization, IReadOnlyDictionary<Guid, int> ByCurrency)
     {
         /// <summary>The column that holds a record's currency, in every table with currency columns.</summary>
         public const string RecordCurrencyColumn = "transactioncurrencyid";

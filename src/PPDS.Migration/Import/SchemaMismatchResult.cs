@@ -8,7 +8,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// Result of schema mismatch detection between exported data and target environment.
     /// </summary>
-    public class SchemaMismatchResult
+    internal class SchemaMismatchResult
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="SchemaMismatchResult"/> class.

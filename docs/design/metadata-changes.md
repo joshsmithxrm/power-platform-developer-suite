@@ -85,7 +85,7 @@ must agree.
 **A local choice must say that it is local.** The SDK does not set `IsGlobal` for a choice defined
 inside a column, and Dataverse then rejects the column. The code sets `IsGlobal = false` itself.
 
-**One place picks option values.** [`OptionValueDeriver`](../../src/PPDS.Dataverse/Metadata/Authoring/OptionValueDeriver.cs)
+**One place picks option values.** [`OptionValueDeriver`](../../src/PPDS.Cli/Dataverse/Metadata/Authoring/OptionValueDeriver.cs)
 is used for status reasons and for options of a local choice. A value you give is used, and refused if
 it is taken. Otherwise the first free value from the publisher's prefix times 10,000 is used. A second
 copy of this rule would sooner or later give different numbers.

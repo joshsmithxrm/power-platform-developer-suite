@@ -22,7 +22,7 @@ namespace PPDS.Migration.Formats
     /// a warning is emitted and binaries are skipped. Round-tripping file columns is out of scope
     /// for v1; use CMT format if file data must round-trip.
     /// </remarks>
-    public class JsonDataWriter : IJsonDataWriter
+    internal class JsonDataWriter : IJsonDataWriter
     {
         /// <summary>
         /// Current JSON export format version. Bump on breaking schema changes.

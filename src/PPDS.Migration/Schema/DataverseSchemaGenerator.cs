@@ -18,7 +18,7 @@ namespace PPDS.Migration.Schema
     /// <summary>
     /// Generates migration schemas from Dataverse metadata.
     /// </summary>
-    public class DataverseSchemaGenerator : ISchemaGenerator
+    internal class DataverseSchemaGenerator : ISchemaGenerator
     {
         private const int ObjectDoesNotExist = unchecked((int)0x80040217);
         private const int PrivilegeDenied = unchecked((int)0x80040220);

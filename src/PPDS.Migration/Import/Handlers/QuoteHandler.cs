@@ -8,7 +8,7 @@ namespace PPDS.Migration.Import.Handlers
     /// Handles state transitions for quote records.
     /// Won quotes use WinQuote; closed quotes use CloseQuote.
     /// </summary>
-    public class QuoteHandler : IRecordTransformer, IStateTransitionHandler
+    internal class QuoteHandler : IRecordTransformer, IStateTransitionHandler
     {
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)

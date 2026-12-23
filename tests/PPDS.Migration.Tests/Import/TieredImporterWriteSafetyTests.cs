@@ -187,12 +187,12 @@ public class TieredImporterWriteSafetyTests
     }
 
     [Theory]
-    [InlineData(ImportMode.Create, BulkOperationType.Create)]
-    [InlineData(ImportMode.Update, BulkOperationType.Update)]
-    [InlineData(ImportMode.Upsert, BulkOperationType.Upsert)]
-    public void ToBulkOperationType_MapsEachWritingMode(ImportMode mode, BulkOperationType expected)
+    [InlineData(ImportMode.Create, nameof(BulkOperationType.Create))]
+    [InlineData(ImportMode.Update, nameof(BulkOperationType.Update))]
+    [InlineData(ImportMode.Upsert, nameof(BulkOperationType.Upsert))]
+    public void ToBulkOperationType_MapsEachWritingMode(ImportMode mode, string expected)
     {
-        TieredImporter.ToBulkOperationType(mode).Should().Be(expected);
+        TieredImporter.ToBulkOperationType(mode).ToString().Should().Be(expected);
     }
 
     [Theory]

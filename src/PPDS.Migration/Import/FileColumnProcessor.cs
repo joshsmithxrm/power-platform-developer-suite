@@ -17,7 +17,7 @@ namespace PPDS.Migration.Import
     /// Uploads binary file data to Dataverse via chunked transfer (4MB blocks).
     /// This runs as Phase 4.5, after M2M relationships and before state transitions are finalized.
     /// </summary>
-    public class FileColumnProcessor : IImportPhaseProcessor
+    internal class FileColumnProcessor : IImportPhaseProcessor
     {
         private readonly FileColumnTransferHelper _transferHelper;
         private readonly ILogger<FileColumnProcessor>? _logger;

@@ -1,0 +1,139 @@
+#nullable enable
+PPDS.Plugins.ApiBindingType
+PPDS.Plugins.ApiBindingType.Entity = 1 -> PPDS.Plugins.ApiBindingType
+PPDS.Plugins.ApiBindingType.EntityCollection = 2 -> PPDS.Plugins.ApiBindingType
+PPDS.Plugins.ApiBindingType.Global = 0 -> PPDS.Plugins.ApiBindingType
+PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.Boolean = 0 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.DateTime = 1 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.Decimal = 2 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.Entity = 3 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.EntityCollection = 4 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.EntityReference = 5 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.Float = 6 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.Guid = 12 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.Integer = 7 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.Money = 8 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.Picklist = 9 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.String = 10 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiParameterType.StringArray = 11 -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.ApiProcessingStepType
+PPDS.Plugins.ApiProcessingStepType.AsyncOnly = 1 -> PPDS.Plugins.ApiProcessingStepType
+PPDS.Plugins.ApiProcessingStepType.None = 0 -> PPDS.Plugins.ApiProcessingStepType
+PPDS.Plugins.ApiProcessingStepType.SyncAndAsync = 2 -> PPDS.Plugins.ApiProcessingStepType
+PPDS.Plugins.CustomApiAttribute
+PPDS.Plugins.CustomApiAttribute.AllowedProcessingStepType.get -> PPDS.Plugins.ApiProcessingStepType
+PPDS.Plugins.CustomApiAttribute.AllowedProcessingStepType.set -> void
+PPDS.Plugins.CustomApiAttribute.BindingType.get -> PPDS.Plugins.ApiBindingType
+PPDS.Plugins.CustomApiAttribute.BindingType.set -> void
+PPDS.Plugins.CustomApiAttribute.BoundEntity.get -> string?
+PPDS.Plugins.CustomApiAttribute.BoundEntity.set -> void
+PPDS.Plugins.CustomApiAttribute.CustomApiAttribute() -> void
+PPDS.Plugins.CustomApiAttribute.Description.get -> string?
+PPDS.Plugins.CustomApiAttribute.Description.set -> void
+PPDS.Plugins.CustomApiAttribute.DisplayName.get -> string!
+PPDS.Plugins.CustomApiAttribute.DisplayName.set -> void
+PPDS.Plugins.CustomApiAttribute.ExecutePrivilegeName.get -> string?
+PPDS.Plugins.CustomApiAttribute.ExecutePrivilegeName.set -> void
+PPDS.Plugins.CustomApiAttribute.IsFunction.get -> bool
+PPDS.Plugins.CustomApiAttribute.IsFunction.set -> void
+PPDS.Plugins.CustomApiAttribute.IsPrivate.get -> bool
+PPDS.Plugins.CustomApiAttribute.IsPrivate.set -> void
+PPDS.Plugins.CustomApiAttribute.Name.get -> string?
+PPDS.Plugins.CustomApiAttribute.Name.set -> void
+PPDS.Plugins.CustomApiAttribute.UniqueName.get -> string!
+PPDS.Plugins.CustomApiAttribute.UniqueName.set -> void
+PPDS.Plugins.CustomApiParameterAttribute
+PPDS.Plugins.CustomApiParameterAttribute.CustomApiParameterAttribute() -> void
+PPDS.Plugins.CustomApiParameterAttribute.Description.get -> string?
+PPDS.Plugins.CustomApiParameterAttribute.Description.set -> void
+PPDS.Plugins.CustomApiParameterAttribute.Direction.get -> PPDS.Plugins.ParameterDirection
+PPDS.Plugins.CustomApiParameterAttribute.Direction.set -> void
+PPDS.Plugins.CustomApiParameterAttribute.DisplayName.get -> string?
+PPDS.Plugins.CustomApiParameterAttribute.DisplayName.set -> void
+PPDS.Plugins.CustomApiParameterAttribute.IsOptional.get -> bool
+PPDS.Plugins.CustomApiParameterAttribute.IsOptional.set -> void
+PPDS.Plugins.CustomApiParameterAttribute.LogicalEntityName.get -> string?
+PPDS.Plugins.CustomApiParameterAttribute.LogicalEntityName.set -> void
+PPDS.Plugins.CustomApiParameterAttribute.Name.get -> string!
+PPDS.Plugins.CustomApiParameterAttribute.Name.set -> void
+PPDS.Plugins.CustomApiParameterAttribute.Type.get -> PPDS.Plugins.ApiParameterType
+PPDS.Plugins.CustomApiParameterAttribute.Type.set -> void
+PPDS.Plugins.CustomApiParameterAttribute.UniqueName.get -> string?
+PPDS.Plugins.CustomApiParameterAttribute.UniqueName.set -> void
+PPDS.Plugins.ParameterDirection
+PPDS.Plugins.ParameterDirection.Input = 0 -> PPDS.Plugins.ParameterDirection
+PPDS.Plugins.ParameterDirection.Output = 1 -> PPDS.Plugins.ParameterDirection
+PPDS.Plugins.PluginDeployment
+PPDS.Plugins.PluginDeployment.Both = 2 -> PPDS.Plugins.PluginDeployment
+PPDS.Plugins.PluginDeployment.Offline = 1 -> PPDS.Plugins.PluginDeployment
+PPDS.Plugins.PluginDeployment.ServerOnly = 0 -> PPDS.Plugins.PluginDeployment
+PPDS.Plugins.PluginImageAttribute
+PPDS.Plugins.PluginImageAttribute.Attributes.get -> string?
+PPDS.Plugins.PluginImageAttribute.Attributes.set -> void
+PPDS.Plugins.PluginImageAttribute.Description.get -> string?
+PPDS.Plugins.PluginImageAttribute.Description.set -> void
+PPDS.Plugins.PluginImageAttribute.EntityAlias.get -> string?
+PPDS.Plugins.PluginImageAttribute.EntityAlias.set -> void
+PPDS.Plugins.PluginImageAttribute.ImageType.get -> PPDS.Plugins.PluginImageType
+PPDS.Plugins.PluginImageAttribute.ImageType.set -> void
+PPDS.Plugins.PluginImageAttribute.MessagePropertyName.get -> string?
+PPDS.Plugins.PluginImageAttribute.MessagePropertyName.set -> void
+PPDS.Plugins.PluginImageAttribute.Name.get -> string!
+PPDS.Plugins.PluginImageAttribute.Name.set -> void
+PPDS.Plugins.PluginImageAttribute.PluginImageAttribute() -> void
+PPDS.Plugins.PluginImageAttribute.PluginImageAttribute(PPDS.Plugins.PluginImageType imageType, string! name) -> void
+PPDS.Plugins.PluginImageAttribute.PluginImageAttribute(PPDS.Plugins.PluginImageType imageType, string! name, string! attributes) -> void
+PPDS.Plugins.PluginImageAttribute.StepId.get -> string?
+PPDS.Plugins.PluginImageAttribute.StepId.set -> void
+PPDS.Plugins.PluginImageType
+PPDS.Plugins.PluginImageType.Both = 2 -> PPDS.Plugins.PluginImageType
+PPDS.Plugins.PluginImageType.PostImage = 1 -> PPDS.Plugins.PluginImageType
+PPDS.Plugins.PluginImageType.PreImage = 0 -> PPDS.Plugins.PluginImageType
+PPDS.Plugins.PluginInvocationSource
+PPDS.Plugins.PluginInvocationSource.Child = 1 -> PPDS.Plugins.PluginInvocationSource
+PPDS.Plugins.PluginInvocationSource.Parent = 0 -> PPDS.Plugins.PluginInvocationSource
+PPDS.Plugins.PluginMode
+PPDS.Plugins.PluginMode.Asynchronous = 1 -> PPDS.Plugins.PluginMode
+PPDS.Plugins.PluginMode.Synchronous = 0 -> PPDS.Plugins.PluginMode
+PPDS.Plugins.PluginStage
+PPDS.Plugins.PluginStage.PostOperation = 40 -> PPDS.Plugins.PluginStage
+PPDS.Plugins.PluginStage.PreOperation = 20 -> PPDS.Plugins.PluginStage
+PPDS.Plugins.PluginStage.PreValidation = 10 -> PPDS.Plugins.PluginStage
+PPDS.Plugins.PluginStepAttribute
+PPDS.Plugins.PluginStepAttribute.AsyncAutoDelete.get -> bool
+PPDS.Plugins.PluginStepAttribute.AsyncAutoDelete.set -> void
+PPDS.Plugins.PluginStepAttribute.CanBeBypassed.get -> bool
+PPDS.Plugins.PluginStepAttribute.CanBeBypassed.set -> void
+PPDS.Plugins.PluginStepAttribute.CanUseReadOnlyConnection.get -> bool
+PPDS.Plugins.PluginStepAttribute.CanUseReadOnlyConnection.set -> void
+PPDS.Plugins.PluginStepAttribute.Deployment.get -> PPDS.Plugins.PluginDeployment
+PPDS.Plugins.PluginStepAttribute.Deployment.set -> void
+PPDS.Plugins.PluginStepAttribute.Description.get -> string?
+PPDS.Plugins.PluginStepAttribute.Description.set -> void
+PPDS.Plugins.PluginStepAttribute.EntityLogicalName.get -> string!
+PPDS.Plugins.PluginStepAttribute.EntityLogicalName.set -> void
+PPDS.Plugins.PluginStepAttribute.ExecutionOrder.get -> int
+PPDS.Plugins.PluginStepAttribute.ExecutionOrder.set -> void
+PPDS.Plugins.PluginStepAttribute.FilteringAttributes.get -> string?
+PPDS.Plugins.PluginStepAttribute.FilteringAttributes.set -> void
+PPDS.Plugins.PluginStepAttribute.InvocationSource.get -> PPDS.Plugins.PluginInvocationSource
+PPDS.Plugins.PluginStepAttribute.InvocationSource.set -> void
+PPDS.Plugins.PluginStepAttribute.Message.get -> string!
+PPDS.Plugins.PluginStepAttribute.Message.set -> void
+PPDS.Plugins.PluginStepAttribute.Mode.get -> PPDS.Plugins.PluginMode
+PPDS.Plugins.PluginStepAttribute.Mode.set -> void
+PPDS.Plugins.PluginStepAttribute.Name.get -> string?
+PPDS.Plugins.PluginStepAttribute.Name.set -> void
+PPDS.Plugins.PluginStepAttribute.PluginStepAttribute() -> void
+PPDS.Plugins.PluginStepAttribute.PluginStepAttribute(string! message, string! entityLogicalName, PPDS.Plugins.PluginStage stage) -> void
+PPDS.Plugins.PluginStepAttribute.RunAsUser.get -> string?
+PPDS.Plugins.PluginStepAttribute.RunAsUser.set -> void
+PPDS.Plugins.PluginStepAttribute.SecondaryEntityLogicalName.get -> string?
+PPDS.Plugins.PluginStepAttribute.SecondaryEntityLogicalName.set -> void
+PPDS.Plugins.PluginStepAttribute.Stage.get -> PPDS.Plugins.PluginStage
+PPDS.Plugins.PluginStepAttribute.Stage.set -> void
+PPDS.Plugins.PluginStepAttribute.StepId.get -> string?
+PPDS.Plugins.PluginStepAttribute.StepId.set -> void
+PPDS.Plugins.PluginStepAttribute.UnsecureConfiguration.get -> string?
+PPDS.Plugins.PluginStepAttribute.UnsecureConfiguration.set -> void
