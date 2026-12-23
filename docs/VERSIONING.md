@@ -83,8 +83,6 @@ Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved p
 
 6.2 The maintainer marks the affected NuGet versions deprecated. Versions are never unlisted.
 
-6.3 The extension shows a one-time notice after it updates across such a fix.
-
 ## 7. Support
 
 7.1 The current major of each package receives fixes. Earlier majors receive none; their users are directed to the advisory and the current major.
@@ -113,6 +111,5 @@ The rules above are the policy. The checks below are not built yet; until one is
 |---|---|---|
 | 3.1 to 3.3 | The version of a release is checked against the entries that the shared changelog marks as breaking, not against the `breaking-change` label; the [runbook](maintainers/runbooks/release.md#1-prepare) has the search for it. The versions of the extension and PPDS.Plugins are not checked. The Changelog Check, which compares the "Breaking" statement, the label and the entry, is not a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
 | 3.7 | The frozen example files catch a change only to the values they contain, and no check compares the registration or mapping schema with the schema of the previous CLI release or refuses an edit to a frozen file | None yet |
-| 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |
 | 7.2 | The security policy states no targets for releasing a merged fix, and nothing opens the check-in issue | [#1791](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1791) |
 | 8.2 | Nothing rolls the baseline over when a stable version is tagged. The [runbook](maintainers/runbooks/docs-release.md#separate-product-baseline-review) has the steps | None yet |
