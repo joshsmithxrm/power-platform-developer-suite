@@ -496,7 +496,16 @@ public class WebResourceService : IWebResourceService
         _guard.EnsureCanMutate("webresources.updateContent");
 
         // Validate editability — get metadata to check if text type
-        var info = await GetAsync(id, cancellationToken);
+        WebResourceInfo? info;
+        try
+        {
+            info = await GetAsync(id, cancellationToken);
+        }
+        catch (Exception ex) when (WebResourceReadFailure.Translate(ex, "the web resource", cancellationToken) is { } failure)
+        {
+            throw failure;
+        }
+
         if (info == null)
         {
             throw new PpdsException(
