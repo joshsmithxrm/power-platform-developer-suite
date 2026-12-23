@@ -7,7 +7,7 @@ using PPDS.Mcp.Infrastructure;
 
 // The start-up decision runs before anything else. --version anywhere prints the resolved
 // package version to stdout and exits (version output is data; stdout is only reserved for
-// the protocol once the server runs; #1273/#1324). Any argument the server does not accept
+// the protocol once the server runs; #1273/#1324). --help does the same with the accepted arguments (#2546). Any argument the server does not accept
 // is refused on stderr with a non-zero exit before the host is built (#1718). The log level comes from
 // --log-level, then PPDS_MCP_LOG_LEVEL, then Warning.
 var startup = McpStartup.Decide(

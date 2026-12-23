@@ -66,6 +66,22 @@ public sealed class SelfUpdateTests
         }
     }
 
+    /// <summary>
+    /// The package for every system is built on Windows, where the source file has Windows line endings. sh stops on
+    /// those (#2544). This runs on every system and fails without the fix on a Windows build.
+    /// </summary>
+    [Fact]
+    public void GenerateUnixScript_HasUnixLineEndings()
+    {
+        var script = UpdateScriptWriter.GenerateUnixScript(
+            "/usr/bin/dotnet", "tool update PPDS.Cli -g", "1.0.0",
+            12345, "/home/me/.ppds/update-status.json", "/home/me/.ppds/update.lock", "/tmp/ppds-update.sh");
+
+        Assert.DoesNotContain('\r', script);
+        Assert.StartsWith("#!/bin/sh\n", script, StringComparison.Ordinal);
+        Assert.Contains("; then\n", script, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void UpdateScriptWriter_NullTargetVersion_UsesUnknown()
     {
