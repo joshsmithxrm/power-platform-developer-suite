@@ -104,7 +104,7 @@ MSAL caches tokens locally for convenience. The cache location varies by platfor
 - **Windows**: `%LOCALAPPDATA%\PPDS\`
 - **macOS/Linux**: `~/.ppds/`
 
-**Mitigation:** Windows, macOS and the Linux keyring protect the cache. On Linux without a keyring it is a file that is not encrypted. For shared machines, use `ppds auth delete` to remove profiles after use.
+**Mitigation:** Windows, macOS and the Linux keyring protect the cache. On Linux without a keyring it is a file that is not encrypted. On a shared machine, run `ppds auth clear` after use. It deletes all profiles, their saved secrets and the token cache file.
 
 ### 2. CLI History
 
