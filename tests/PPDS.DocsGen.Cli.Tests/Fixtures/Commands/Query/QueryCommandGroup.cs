@@ -9,6 +9,7 @@ public static class QueryCommandGroup
         var root = new Command("query", "Run queries against Dataverse.");
         root.Subcommands.Add(CreateRun());
         root.Subcommands.Add(CreateHidden());
+        root.Subcommands.Add(HistoryCommandGroup.Create());
         return root;
     }
 

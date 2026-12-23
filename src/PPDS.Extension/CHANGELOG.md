@@ -50,6 +50,7 @@ Versions 1.9.0 and 1.9.1 were the pre-releases of 2.0.0. Version 1.8.0 was prepa
 
 ### Fixed
 
+- Signing in with a user account works on macOS (#2567). It stopped with `Value cannot be null. (Parameter 'keyChainServiceName')`.
 - Web Resources panel: when a web resource cannot be opened, a message says why, and offers to sign in again if the session has expired. Before, the click did nothing (#2097).
 - Web Resources panel: a web resource that is not stored as UTF-8, such as a script in an old Windows encoding, is not opened, and a message says why. Before, its special characters were replaced without a message, and a save stored the damage (#2534).
 - **The profile you choose is the one that is used.** If another PPDS window or command deleted a profile while the extension still showed it, its number or name could belong to another account, and Delete, Rename, Select, Set Default Environment or an open panel then acted on that account's profile. The extension now says exactly which profile it means, and shows a message to refresh the list if that profile is gone. After you create a profile, the environment you pick is saved in that profile (#2156).

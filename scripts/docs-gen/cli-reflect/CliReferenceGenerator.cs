@@ -1,18 +1,16 @@
 using System.Collections;
-using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Text.RegularExpressions;
 using PPDS.DocsGen.Common;
 
 namespace PPDS.DocsGen.Cli;
 
 /// <summary>
 /// Reflects over a built CLI assembly to produce markdown reference docs for
-/// its <c>System.CommandLine</c> command tree. Groups are discovered by
-/// invoking every <c>public static Command Create()</c> method on a public
-/// type whose name ends in <c>CommandGroup</c>; each returned <c>Command</c>
-/// is the root of a group whose direct subcommands become per-command
-/// markdown files.
+/// its <c>System.CommandLine</c> command tree. The tree comes from the CLI's own
+/// <c>Program.CreateRootCommand</c>, and every visible command in it is covered
+/// at the path under which the CLI accepts it.
 /// </summary>
 /// <remarks>
 /// Unlike <c>mcp-reflect</c>, this generator uses a full
@@ -31,8 +29,8 @@ public sealed class CliReferenceGenerator : IReferenceGenerator
     internal const string ToolName = "cli-reflect";
 
     private const string CommandTypeFullName = "System.CommandLine.Command";
-    private const string CommandGroupTypeSuffix = "CommandGroup";
-    private const string FactoryMethodName = "Create";
+    private const string RootTypeName = "Program";
+    private const string RootFactoryName = "CreateRootCommand";
 
     public Task<GenerationResult> GenerateAsync(GenerationInput input, CancellationToken ct)
     {
@@ -46,49 +44,59 @@ public sealed class CliReferenceGenerator : IReferenceGenerator
         }
 
         var diagnostics = new List<string>();
-        var groups = DiscoverGroups(input.SourceAssemblyPath, diagnostics);
+        var root = LoadRootCommand(input.SourceAssemblyPath, diagnostics);
         var files = new List<GeneratedFile>();
-
-        foreach (var group in groups.OrderBy(g => g.Name, StringComparer.Ordinal))
+        if (root is not null)
         {
-            var leafCommands = group.Leaves
-                .OrderBy(c => c.CommandName, StringComparer.Ordinal)
-                .ToList();
-
-            foreach (var cmd in leafCommands)
+            var topLevel = VisibleSubcommands(root);
+            var names = topLevel.Select(c => GetString(c, "Name")).ToHashSet(StringComparer.Ordinal);
+            foreach (var command in topLevel.Where(c => !IsAliasOfSibling(c, names)))
             {
-                files.Add(new GeneratedFile(
-                    RelativePath: $"{group.Name}/{cmd.CommandName}.md",
-                    Contents: MarkdownRenderer.RenderCommand(cmd)));
+                AddPages(BuildCommandRecord([], command), files);
             }
-
-            files.Add(new GeneratedFile(
-                RelativePath: $"{group.Name}/_index.md",
-                Contents: MarkdownRenderer.RenderGroupIndex(group.Name, leafCommands)));
         }
 
         return Task.FromResult(new GenerationResult(files, diagnostics));
     }
 
-    private static IReadOnlyList<DiscoveredGroup> DiscoverGroups(
-        string assemblyPath, List<string> diagnostics)
+    /// <summary>
+    /// Adds the pages of a command and of everything below it. A group gets an <c>_index.md</c>. A command that runs by
+    /// itself, and every command below a group, gets a page. The page of a command that has subcommands lies in their
+    /// folder under the folder's own name, which the site shows as the page of that folder.
+    /// </summary>
+    private static void AddPages(DiscoveredCommand command, List<GeneratedFile> files)
     {
-        var loader = new FactoryLoadContext(assemblyPath);
-        Assembly assembly;
-        try
+        var folder = string.Join('/', command.Path);
+        var isGroup = command.Path.Count == 1 && command.Subcommands.Count > 0;
+
+        foreach (var subcommand in command.Subcommands)
         {
-            assembly = loader.LoadFromAssemblyPath(Path.GetFullPath(assemblyPath));
-        }
-        catch (Exception ex)
-        {
-            diagnostics.Add($"load: {ex.Message}");
-            return Array.Empty<DiscoveredGroup>();
+            AddPages(subcommand, files);
         }
 
+        if (isGroup)
+        {
+            files.Add(new GeneratedFile($"{folder}/_index.md", MarkdownRenderer.RenderGroupIndex(command)));
+        }
+
+        if (!isGroup || command.Runs)
+        {
+            var page = command.Subcommands.Count > 0 ? $"{folder}/{command.Name}.md" : $"{folder}.md";
+            files.Add(new GeneratedFile(page, MarkdownRenderer.RenderCommand(command)));
+        }
+    }
+
+    /// <summary>
+    /// Builds the command tree with the CLI's own <c>Program.CreateRootCommand</c>, so that every command has the path
+    /// under which the CLI accepts it.
+    /// </summary>
+    private static object? LoadRootCommand(string assemblyPath, List<string> diagnostics)
+    {
+        var loader = new FactoryLoadContext(assemblyPath);
         Type[] types;
         try
         {
-            types = assembly.GetTypes();
+            types = loader.LoadFromAssemblyPath(Path.GetFullPath(assemblyPath)).GetTypes();
         }
         catch (ReflectionTypeLoadException ex)
         {
@@ -98,53 +106,53 @@ public sealed class CliReferenceGenerator : IReferenceGenerator
                 if (loaderEx is not null) diagnostics.Add($"load: {loaderEx.Message}");
             }
         }
-
-        var groups = new List<DiscoveredGroup>();
-        foreach (var type in types)
+        catch (Exception ex)
         {
-            if (!type.IsClass || !type.IsPublic) continue;
-            if (!type.Name.EndsWith(CommandGroupTypeSuffix, StringComparison.Ordinal)) continue;
-            if (IsEditorBrowsableNever(type)) continue;
-
-            var factory = type.GetMethod(
-                FactoryMethodName,
-                BindingFlags.Public | BindingFlags.Static,
-                binder: null,
-                types: Type.EmptyTypes,
-                modifiers: null);
-
-            if (factory is null) continue;
-            if (!IsCommandType(factory.ReturnType)) continue;
-            if (IsEditorBrowsableNever(factory)) continue;
-
-            object? root;
-            try
-            {
-                root = factory.Invoke(null, parameters: null);
-            }
-            catch (Exception ex)
-            {
-                diagnostics.Add($"factory {type.FullName}.Create() threw: {ex.InnerException?.Message ?? ex.Message}");
-                continue;
-            }
-
-            if (root is null) continue;
-
-            var groupName = GetString(root, "Name") ?? DeriveGroupNameFromType(type);
-            var leaves = new List<DiscoveredCommand>();
-            foreach (var subcommand in EnumerateChildren(root, "Subcommands"))
-            {
-                if (IsHidden(subcommand)) continue;
-                leaves.Add(BuildCommandRecord(groupName, subcommand));
-            }
-
-            groups.Add(new DiscoveredGroup(groupName, leaves));
+            diagnostics.Add($"load: {ex.Message}");
+            return null;
         }
 
-        return groups;
+        var factory = types
+            .Where(t => t.Name == RootTypeName)
+            .Select(t => t.GetMethod(
+                RootFactoryName,
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+                binder: null,
+                types: [typeof(bool)],
+                modifiers: null))
+            .FirstOrDefault(m => m is not null && IsCommandType(m.ReturnType));
+        if (factory is null)
+        {
+            diagnostics.Add($"load: no {RootTypeName}.{RootFactoryName}(bool) that returns a command");
+            return null;
+        }
+
+        try
+        {
+            // false: without the commands that are only for work on PPDS itself.
+            return factory.Invoke(null, [false]);
+        }
+        catch (Exception ex)
+        {
+            diagnostics.Add($"factory {factory.DeclaringType!.FullName}.{RootFactoryName} threw: {ex.InnerException?.Message ?? ex.Message}");
+            return null;
+        }
     }
 
-    private static DiscoveredCommand BuildCommandRecord(string groupName, object command)
+    private static List<object> VisibleSubcommands(object command) =>
+        EnumerateChildren(command, "Subcommands")
+            .Where(c => !IsHidden(c))
+            .OrderBy(c => GetString(c, "Name") ?? string.Empty, StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>Whether a command only repeats another one next to it, as <c>org</c> repeats <c>env</c>.</summary>
+    private static bool IsAliasOfSibling(object command, IReadOnlySet<string?> siblings)
+    {
+        var match = Regex.Match(GetString(command, "Description") ?? string.Empty, @"\(alias for '([^']+)'\)$");
+        return match.Success && siblings.Contains(match.Groups[1].Value);
+    }
+
+    private static DiscoveredCommand BuildCommandRecord(IReadOnlyList<string> parentPath, object command)
     {
         var name = GetString(command, "Name") ?? string.Empty;
         var description = GetString(command, "Description") ?? string.Empty;
@@ -155,7 +163,8 @@ public sealed class CliReferenceGenerator : IReferenceGenerator
             if (IsHidden(arg)) continue;
             arguments.Add(new CommandArgument(
                 Name: GetString(arg, "Name") ?? string.Empty,
-                Required: !HasDefaultValueFactory(arg),
+                Required: MinimumValues(arg) > 0 && !HasDefaultValueFactory(arg),
+                Repeats: MaximumValues(arg) > 1,
                 Description: GetString(arg, "Description") ?? string.Empty,
                 TypeDisplay: DescribeValueType(arg.GetType(), openGenericBase: "Argument")));
         }
@@ -178,12 +187,14 @@ public sealed class CliReferenceGenerator : IReferenceGenerator
                 Description: GetString(opt, "Description") ?? string.Empty));
         }
 
+        IReadOnlyList<string> path = [.. parentPath, name];
         return new DiscoveredCommand(
-            GroupName: groupName,
-            CommandName: name,
+            Path: path,
             Description: description,
+            Runs: command.GetType().GetProperty("Action")?.GetValue(command) is not null,
             Arguments: arguments,
-            Options: options);
+            Options: options,
+            Subcommands: VisibleSubcommands(command).Select(c => BuildCommandRecord(path, c)).ToList());
     }
 
     private static (string LongName, string? ShortName) SplitOptionAliases(object option)
@@ -238,26 +249,6 @@ public sealed class CliReferenceGenerator : IReferenceGenerator
         return false;
     }
 
-    private static bool IsEditorBrowsableNever(MemberInfo member)
-    {
-        foreach (var attr in member.GetCustomAttributesData())
-        {
-            if (attr.AttributeType.FullName != typeof(EditorBrowsableAttribute).FullName) continue;
-            if (attr.ConstructorArguments.Count == 0) continue;
-            var raw = attr.ConstructorArguments[0].Value;
-            if (raw is int i && i == (int)EditorBrowsableState.Never) return true;
-        }
-        return false;
-    }
-
-    private static string DeriveGroupNameFromType(Type type)
-    {
-        var name = type.Name;
-        if (name.EndsWith(CommandGroupTypeSuffix, StringComparison.Ordinal))
-            name = name[..^CommandGroupTypeSuffix.Length];
-        return name.ToLowerInvariant();
-    }
-
     private static bool IsHidden(object obj)
     {
         var prop = obj.GetType().GetProperty("Hidden", BindingFlags.Public | BindingFlags.Instance);
@@ -274,6 +265,16 @@ public sealed class CliReferenceGenerator : IReferenceGenerator
     {
         var prop = obj.GetType().GetProperty("DefaultValueFactory", BindingFlags.Public | BindingFlags.Instance);
         return prop?.GetValue(obj) is not null;
+    }
+
+    private static int MinimumValues(object argument) => ReadArity(argument, "MinimumNumberOfValues");
+
+    private static int MaximumValues(object argument) => ReadArity(argument, "MaximumNumberOfValues");
+
+    private static int ReadArity(object argument, string bound)
+    {
+        var arity = argument.GetType().GetProperty("Arity", BindingFlags.Public | BindingFlags.Instance)?.GetValue(argument);
+        return arity?.GetType().GetProperty(bound)?.GetValue(arity) is int value ? value : 1;
     }
 
     private static IEnumerable<object> EnumerateChildren(object owner, string propName)
@@ -373,16 +374,20 @@ public sealed class CliReferenceGenerator : IReferenceGenerator
         }
     }
 
-    internal sealed record DiscoveredGroup(string Name, IReadOnlyList<DiscoveredCommand> Leaves);
-
+    /// <param name="Path">The names that lead to the command, without <c>ppds</c>.</param>
+    /// <param name="Runs">Whether the command does something without a subcommand.</param>
     internal sealed record DiscoveredCommand(
-        string GroupName,
-        string CommandName,
+        IReadOnlyList<string> Path,
         string Description,
+        bool Runs,
         IReadOnlyList<CommandArgument> Arguments,
-        IReadOnlyList<CommandOption> Options);
+        IReadOnlyList<CommandOption> Options,
+        IReadOnlyList<DiscoveredCommand> Subcommands)
+    {
+        public string Name => Path[^1];
+    }
 
-    internal sealed record CommandArgument(string Name, bool Required, string Description, string TypeDisplay);
+    internal sealed record CommandArgument(string Name, bool Required, bool Repeats, string Description, string TypeDisplay);
 
     internal sealed record CommandOption(string LongName, string? ShortName, string TypeDisplay, string DefaultValue, string Description);
 }

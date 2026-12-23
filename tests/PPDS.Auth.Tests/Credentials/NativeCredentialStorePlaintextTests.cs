@@ -158,8 +158,30 @@ public sealed class NativeCredentialStorePlaintextTests : IDisposable
         await Assert.ThrowsAsync<DllNotFoundException>(() => Later().StoreAsync(Secret("secret")));
         await Assert.ThrowsAsync<DllNotFoundException>(() => Later().GetAsync(App));
         await Assert.ThrowsAsync<DllNotFoundException>(() => Later().RemoveAsync(App));
-        await Assert.ThrowsAsync<DllNotFoundException>(() => Later().ClearAsync());
         Assert.False(Directory.Exists(_root));
+    }
+
+    /// <summary>Without libsecret nothing can be in a keyring, so there is nothing to report.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Clear_WithoutAKeyring_Succeeds_WithOrWithoutAPlaintextSecret(bool hasPlaintextSecret)
+    {
+        _keyring.Missing = true;
+        if (hasPlaintextSecret)
+            await Create().StoreAsync(Secret("chosen"));
+
+        await Later().ClearAsync();
+
+        Assert.Empty(SecretFiles());
+    }
+
+    [Fact]
+    public async Task Clear_WhereNoPlaintextStoreExists_ReportsAMissingLibrary()
+    {
+        _keyring.Missing = true;
+
+        await Assert.ThrowsAsync<DllNotFoundException>(() => new NativeCredentialStore(false, _keyring).ClearAsync());
     }
 
     private NativeCredentialStore Create() => new(true, _keyring, new PlaintextCredentialStore("test", _root));

@@ -26,6 +26,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
     private readonly ILogger<ProfileService> _logger;
     private readonly Func<ISecureCredentialStore> _credentialStoreFactory;
     private readonly EnvironmentConfigStore? _envConfigStore;
+    private readonly Func<string?, Task> _clearTokenCache;
 
     /// <summary>
     /// Creates a new profile service.
@@ -40,16 +41,19 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
     /// <param name="envConfigStore">
     /// Optional environment config store for cleaning up orphaned environment configs on profile deletion.
     /// </param>
+    /// <param name="clearTokenCache">Optional replacement for <see cref="TokenCacheManager.ClearAllCachesAsync"/> in tests.</param>
     public ProfileService(
         ProfileStore store,
         ILogger<ProfileService> logger,
         Func<ISecureCredentialStore>? credentialStoreFactory = null,
-        EnvironmentConfigStore? envConfigStore = null)
+        EnvironmentConfigStore? envConfigStore = null,
+        Func<string?, Task>? clearTokenCache = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _credentialStoreFactory = credentialStoreFactory ?? (() => new NativeCredentialStore());
         _envConfigStore = envConfigStore;
+        _clearTokenCache = clearTokenCache ?? TokenCacheManager.ClearAllCachesAsync;
     }
 
     /// <inheritdoc />
@@ -199,24 +203,44 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
     }
 
     /// <inheritdoc />
-    public async Task ClearAllAsync(CancellationToken cancellationToken = default)
+    public async Task<ClearAllResult> ClearAllAsync(CancellationToken cancellationToken = default)
     {
-        _store.Delete();
+        var hadProfiles = (await _store.LoadAsync(cancellationToken)).Count > 0;
 
-        // Clear MSAL token cache in the same directory as the profile store
-        // This ensures tests using isolated directories don't nuke the global cache
+        // The token cache next to the profiles, so that a test with its own folder leaves the user's tokens alone.
         var storeDirectory = Path.GetDirectoryName(_store.FilePath);
         var tokenCachePath = storeDirectory != null
             ? Path.Combine(storeDirectory, ProfilePaths.TokenCacheFileName)
             : null; // null = use global default
-        await TokenCacheManager.ClearAllCachesAsync(tokenCachePath);
+        var hadTokenCache = File.Exists(tokenCachePath ?? ProfilePaths.TokenCacheFile);
 
-        // Clear secure credential store
-        var credentialStore = _credentialStoreFactory();
-        using var credentialStoreDisposable = credentialStore as IDisposable;
-        await credentialStore.ClearAsync(cancellationToken);
+        _store.Delete();
 
-        _logger.LogInformation("Cleared all profiles and credentials");
+        var tokenCacheError = await TryClearAsync(() => _clearTokenCache(tokenCachePath));
+        var credentialStoreError = await TryClearAsync(async () =>
+        {
+            var credentialStore = _credentialStoreFactory();
+            using var credentialStoreDisposable = credentialStore as IDisposable;
+            await credentialStore.ClearAsync(cancellationToken);
+        });
+
+        if (tokenCacheError == null && credentialStoreError == null)
+            _logger.LogInformation("Cleared all profiles and credentials");
+
+        return new ClearAllResult(hadProfiles, hadTokenCache, tokenCacheError, credentialStoreError);
+    }
+
+    private static async Task<Exception?> TryClearAsync(Func<Task> clear)
+    {
+        try
+        {
+            await clear();
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ex;
+        }
     }
 
     /// <inheritdoc />
