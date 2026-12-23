@@ -83,7 +83,10 @@ public sealed record PulledResource(string Name, string LocalPath, bool IsNew);
 public sealed record SkippedResource(string Name, string Reason);
 
 /// <summary>A resource that errored during processing.</summary>
-public sealed record ErrorResource(string Name, string Error);
+/// <param name="Name">The web resource name, or "(publish)" for the publish after the uploads.</param>
+/// <param name="Error">Why it failed.</param>
+/// <param name="NotAnswered">True when a change was sent and Dataverse did not answer, so it may have been made.</param>
+public sealed record ErrorResource(string Name, string Error, bool NotAnswered = false);
 
 /// <summary>Outcome of a push operation.</summary>
 /// <param name="Pushed">Resources successfully uploaded (or that would be in dry-run).</param>

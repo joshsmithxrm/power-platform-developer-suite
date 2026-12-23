@@ -234,6 +234,9 @@ public class WebResourceSyncService : IWebResourceSyncService
                 lock (pulledLock)
                 {
                     pulled.Add(new PulledResource(resource.Name, localPath, isNew));
+                    var contentHash = ContentHash(content.Content);
+                    var unpublished = existingTracking?.Resources.GetValueOrDefault(resource.Name)?.Pending is { Publish: true } earlier
+                        && HashEqual(earlier.ContentHash, contentHash);
                     newResourceEntries[resource.Name] = new TrackedResource(
                         resource.Id,
                         content.ModifiedOn ?? resource.ModifiedOn,
@@ -242,13 +245,14 @@ public class WebResourceSyncService : IWebResourceSyncService
                         resource.WebResourceType)
                     {
                         // The baseline text: what the server draft held, as read.
-                        ContentHash = ContentHash(content.Content),
+                        ContentHash = contentHash,
+                        Pending = unpublished ? new PendingWrite(hash, contentHash, Publish: true) : null,
                     };
                     var done = Interlocked.Increment(ref completed);
                     progress?.ReportProgress(done, totalToDownload, resource.Name);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!IsStop(ex, cancellationToken))
             {
                 _logger.LogWarning(ex, "Failed to download web resource {Name}", item.Resource.Name);
                 lock (pulledLock)
@@ -379,6 +383,8 @@ public class WebResourceSyncService : IWebResourceSyncService
         var conflicts = new List<ConflictResource>();
         var candidates = new List<UploadItem>();
         var toReconcile = new List<UploadItem>();
+        // Files that an earlier push uploaded but did not publish (#2098). Only filled when this push publishes.
+        var arrived = new List<UploadItem>();
 
         // The entries as they will be written back. Only used for a push to the recorded environment.
         var current = new Dictionary<string, TrackedResource>(tracking.Resources, StringComparer.OrdinalIgnoreCase);
@@ -485,16 +491,23 @@ public class WebResourceSyncService : IWebResourceSyncService
                         ContentHash = draftHash,
                         Pending = null,
                     };
-                    current[item.Name] = verified;
                     trackingChanged = true;
-
-                    if (HashEqual(item.Local.FileHash, verified.Hash))
+                    if (!HashEqual(item.Local.FileHash, verified.Hash))
                     {
-                        skipped.Add(new SkippedResource(item.Name, "unchanged"));
+                        current[item.Name] = verified;
+                        candidates.Add(item with { Tracked = verified, PublishOwed = pending.Publish });
+                    }
+                    else if (options.Publish || pending.Publish)
+                    {
+                        var unpublished = item with { Tracked = verified, PublishOwed = true };
+                        current[item.Name] = Unpublished(unpublished, verified);
+                        if (options.Publish) arrived.Add(unpublished);
+                        skipped.Add(new SkippedResource(item.Name, options.Publish ? "already uploaded by an earlier push" : "unchanged, publish still pending"));
                     }
                     else
                     {
-                        candidates.Add(item with { Tracked = verified });
+                        current[item.Name] = verified;
+                        skipped.Add(new SkippedResource(item.Name, "unchanged"));
                     }
                     continue;
                 }
@@ -518,7 +531,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                     }
                     else
                     {
-                        candidates.Add(item with { Tracked = restored });
+                        candidates.Add(item with { Tracked = restored, PublishOwed = pending.Publish });
                     }
                     continue;
                 }
@@ -528,7 +541,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                     // The draft exists, was read with its text and an actual modified time, and holds something
                     // else; overwriting it is what the option asks for. A draft without a modified time is not a
                     // known state to overwrite, so it stays a conflict (as an absent resource does).
-                    candidates.Add(item);
+                    candidates.Add(item with { PublishOwed = pending.Publish });
                     continue;
                 }
 
@@ -559,7 +572,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                         versions[item.Name] = serverModified;
                     }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (!IsStop(ex, cancellationToken))
                 {
                     _logger.LogWarning(ex, "Failed to query modifiedOn for web resource {Name}", item.Name);
                     lock (fetchLock)
@@ -629,7 +642,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         {
             foreach (var item in candidates)
             {
-                current[item.Name] = item.Tracked with { Pending = new PendingWrite(item.Local.FileHash, item.Local.ContentHash) };
+                current[item.Name] = item.Tracked with { Pending = new PendingWrite(item.Local.FileHash, item.Local.ContentHash, options.Publish || item.PublishOwed) };
             }
             await WriteTrackingAsync(rootAbsolute, tracking, current, cancellationToken);
             trackingChanged = false;
@@ -679,13 +692,13 @@ public class WebResourceSyncService : IWebResourceSyncService
                             }
                         }
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception ex) when (!IsStop(ex, cancellationToken))
                     {
                         // Whether the write reached the server is unknown; its pending entry stays for the next push.
                         _logger.LogWarning(ex, "Failed to upload web resource {Name}", item.Name);
                         lock (uploadLock)
                         {
-                            errors.Add(new ErrorResource(item.Name, WriteFailure(ex)));
+                            errors.Add(WriteFailure(item.Name, ex));
                         }
                     }
                     finally
@@ -697,21 +710,30 @@ public class WebResourceSyncService : IWebResourceSyncService
                 await Task.WhenAll(candidates.Select(UploadOneAsync));
             }
 
-            var uploadedIds = uploaded.Select(u => u.Tracked.Id).ToList();
-            if (options.Publish && uploadedIds.Count > 0)
+            var toPublish = uploaded.Concat(arrived).ToList();
+            var published = false;
+            if (options.Publish && toPublish.Count > 0)
             {
-                progress?.ReportStatus($"Publishing {uploadedIds.Count} resource(s)...");
+                progress?.ReportStatus($"Publishing {toPublish.Count} resource(s)...");
                 try
                 {
-                    publishedCount = await _webResourceService.PublishAsync(uploadedIds, cancellationToken);
+                    publishedCount = await _webResourceService.PublishAsync(toPublish.Select(u => u.Tracked.Id).ToList(), cancellationToken);
+                    published = true;
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (!IsStop(ex, cancellationToken))
                 {
                     // Record but do not throw — successful uploads still need their read-back.
-                    _logger.LogWarning(ex, "Publish failed for {Count} uploaded web resource(s)", uploadedIds.Count);
-                    errors.Add(new ErrorResource("(publish)", WriteFailure(ex)));
+                    _logger.LogWarning(ex, "Publish failed for {Count} uploaded web resource(s)", toPublish.Count);
+                    var failure = WriteFailure("(publish)", ex);
+                    errors.Add(failure with
+                    {
+                        Error = $"{failure.Error} Uploaded, but maybe not published: {string.Join(", ", toPublish.Select(u => u.Name))}. The next push with --publish publishes them.",
+                    });
                 }
             }
+
+            // Publishing changes the modified time, so what an earlier push uploaded is read back as well.
+            var toConfirm = published ? toPublish : uploaded;
 
             // Phase 4: confirm each upload by reading the draft back. Only a draft that holds the text sent, with a
             // modified time from the same read, becomes the new baseline; anything else stays pending.
@@ -728,24 +750,25 @@ public class WebResourceSyncService : IWebResourceSyncService
                     "Pushed {Count} web resource(s) to an environment other than the one the tracking file records; the tracking file is not updated",
                     uploaded.Count);
             }
-            else if (uploaded.Count > 0)
+            else if (toConfirm.Count > 0)
             {
-                progress?.ReportStatus($"Confirming {uploaded.Count} upload(s)...");
-                var drafts = await ReadDraftsAsync(uploaded, cancellationToken);
-                foreach (var item in uploaded)
+                progress?.ReportStatus($"Confirming {toConfirm.Count} upload(s)...");
+                var drafts = await ReadDraftsAsync(toConfirm, cancellationToken);
+                foreach (var item in toConfirm)
                 {
                     var read = drafts[item.Name];
                     if (read.Failure is null
                         && read.Content is { Content: { } draftText, ModifiedOn: { } draftModifiedOn }
                         && HashEqual(ContentHash(draftText), item.Local.ContentHash))
                     {
-                        current[item.Name] = item.Tracked with
+                        var confirmed = item.Tracked with
                         {
                             Hash = item.Local.FileHash,
                             ModifiedOn = draftModifiedOn,
                             ContentHash = item.Local.ContentHash,
                             Pending = null,
                         };
+                        current[item.Name] = !published && (options.Publish || item.PublishOwed) ? Unpublished(item, confirmed) : confirmed;
                         trackingChanged = true;
                     }
                     else
@@ -835,7 +858,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         return tracking;
     }
 
-    /// <summary>Reads the draft of each item in parallel; a failed read is returned, not thrown (cancellation is).</summary>
+    /// <summary>Reads the draft of each item in parallel; a failed read is returned, not thrown (stopping the command is).</summary>
     private async Task<Dictionary<string, DraftRead>> ReadDraftsAsync(IReadOnlyList<UploadItem> items, CancellationToken cancellationToken)
     {
         var results = new Dictionary<string, DraftRead>(StringComparer.OrdinalIgnoreCase);
@@ -853,7 +876,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                     results[item.Name] = new DraftRead(content, null);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!IsStop(ex, cancellationToken))
             {
                 _logger.LogWarning(ex, "Failed to read the draft of web resource {Name}", item.Name);
                 lock (gate)
@@ -870,6 +893,10 @@ public class WebResourceSyncService : IWebResourceSyncService
         await Task.WhenAll(items.Select(ReadOneAsync));
         return results;
     }
+
+    /// <summary>The entry of a text that is on the server and still has to be published, which the next push with Publish does.</summary>
+    private static TrackedResource Unpublished(UploadItem item, TrackedResource verified)
+        => verified with { Pending = new PendingWrite(item.Local.FileHash, item.Local.ContentHash, Publish: true) };
 
     private static string UnconfirmedUploadMessage(DraftRead read)
     {
@@ -895,8 +922,17 @@ public class WebResourceSyncService : IWebResourceSyncService
             cancellationToken);
 
     /// <summary>Why a write failed. When Dataverse did not answer, it says that the change may have been made.</summary>
-    private static string WriteFailure(Exception ex)
-        => ExceptionMapper.Map(ex) is { Code: ErrorCodes.Operation.WriteNotConfirmed } unconfirmed ? unconfirmed.Message : ex.Message;
+    private static ErrorResource WriteFailure(string name, Exception ex)
+        => ExceptionMapper.Map(ex) is { Code: ErrorCodes.Operation.WriteNotConfirmed } unconfirmed
+            ? new ErrorResource(name, unconfirmed.Message, NotAnswered: true)
+            : new ErrorResource(name, ex is OperationCanceledException ? "Dataverse did not answer in time." : ex.Message);
+
+    /// <summary>
+    /// Whether the caller stopped the work. A request that got no answer in time can end in the same exception; that is
+    /// a failure of one web resource, and the others go on (#2098).
+    /// </summary>
+    private static bool IsStop(Exception ex, CancellationToken cancellationToken)
+        => ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
 
     /// <summary>SHA256 of the UTF-8 encoding of a text, as sent by <see cref="IWebResourceService.UpdateContentAsync(Guid, string, CancellationToken, string?)"/>.</summary>
     private static string ContentHash(string text) => WebResourceTrackingFile.ComputeHash(Encoding.UTF8.GetBytes(text));
@@ -1003,7 +1039,11 @@ public class WebResourceSyncService : IWebResourceSyncService
         }
     }
 
-    private sealed record UploadItem(string Name, TrackedResource Tracked, string AbsolutePath, LocalSnapshot Local);
+    private sealed record UploadItem(string Name, TrackedResource Tracked, string AbsolutePath, LocalSnapshot Local)
+    {
+        /// <summary>An earlier push was to publish this file and did not; it stays pending until a push publishes it.</summary>
+        public bool PublishOwed { get; init; }
+    }
 
     /// <summary>
     /// One draft read: <see cref="Failure"/> set when the read failed; otherwise <see cref="Content"/> is null only when

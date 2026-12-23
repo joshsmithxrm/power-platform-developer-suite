@@ -145,16 +145,16 @@ public static class PushCommand
             IOperationProgress? progress = globalOptions.IsJsonMode ? null : new StderrOperationProgress();
             var result = await sync.PushAsync(pushOptions, progress, cancellationToken);
 
+            var notAnswered = DescribeNotAnswered(result.Errors, path);
             if (result.Conflicts.Count > 0)
             {
                 var (summary, guidance) = DescribeConflicts(result.Conflicts, result.OtherEnvironment);
                 if (globalOptions.IsJsonMode)
                 {
-                    var conflictError = new StructuredError(
-                        ErrorCodes.WebResource.Conflict,
-                        $"Push conflicts: {summary} {guidance}",
-                        null,
-                        path);
+                    var conflicts = $"Push conflicts: {summary} {guidance}";
+                    var conflictError = notAnswered is null
+                        ? new StructuredError(ErrorCodes.WebResource.Conflict, conflicts, null, path)
+                        : notAnswered with { Message = $"{notAnswered.Message} {conflicts}" };
                     writer.WriteResult(new CommandResult<PushOutput>
                     {
                         Success = false,
@@ -166,7 +166,7 @@ public static class PushCommand
                 {
                     foreach (var item in result.Pushed)
                         Console.Error.WriteLine($"Pushed {item.Name}");
-                    if (publish && result.Pushed.Count > 0)
+                    if (publish && (result.Pushed.Count > 0 || result.PublishedCount > 0))
                         Console.Error.WriteLine($"Published {result.PublishedCount} web resource(s)");
                     foreach (var error in result.Errors)
                         Console.Error.WriteLine($"  {error.Name}: {error.Error}");
@@ -183,12 +183,14 @@ public static class PushCommand
                     Console.Error.WriteLine();
                     Console.Error.WriteLine(guidance);
                 }
-                return ExitCodes.PreconditionFailed;
+                // 12 also next to a conflict: the environment has to be looked at first.
+                return notAnswered is null ? ExitCodes.PreconditionFailed : ErrorExitCodes.Of(notAnswered.Code);
             }
 
             if (globalOptions.IsJsonMode)
             {
-                writer.WriteSuccess(BuildOutput(path, result));
+                if (notAnswered is null) writer.WriteSuccess(BuildOutput(path, result));
+                else writer.WriteResult(new CommandResult<PushOutput> { Success = false, Data = BuildOutput(path, result), Error = notAnswered });
             }
             else
             {
@@ -225,14 +227,27 @@ public static class PushCommand
                 }
             }
 
+            if (notAnswered is not null) return ErrorExitCodes.Of(notAnswered.Code);
             return result.Errors.Count > 0 ? ExitCodes.PartialSuccess : ExitCodes.Success;
         }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: $"pushing web resources from '{path}'", debug: globalOptions.Debug);
+            // A push to another environment is not recorded, so the next one has nothing to check.
+            if (error.Code == ErrorCodes.Operation.Cancelled && !dryRun && !allowOtherEnvironment)
+                error = error with { Message = $"{error.Message} Some files may have been uploaded already. The next push checks that first." };
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }
+    }
+
+    /// <summary>The error of a push whose changes were not all answered, so that some may have been made; null when all were.</summary>
+    private static StructuredError? DescribeNotAnswered(IReadOnlyList<ErrorResource> errors, string path)
+    {
+        var names = errors.Where(e => e.NotAnswered).Select(e => e.Name).ToList();
+        return names.Count == 0 ? null : new StructuredError(ErrorCodes.Operation.WriteNotConfirmed,
+            $"Dataverse did not answer {names.Count} change(s), so they may have been made: {string.Join(", ", names)}. Look at the environment before you push again.",
+            null, path);
     }
 
     /// <summary>
