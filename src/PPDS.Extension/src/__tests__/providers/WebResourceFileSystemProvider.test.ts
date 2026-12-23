@@ -414,16 +414,16 @@ describe('WebResourceFileSystemProvider', () => {
         });
 
         it.each([
-            ['unpublished', FILE],
-            ['published', PUBLISHED_FILE],
-            ['server-current', SERVER_CURRENT_FILE],
-        ])('throws FileNotFound (not empty text) when the %s resource is null', async (_mode, uri) => {
+            ['unpublished', FILE, 'no longer exists'],
+            ['published', PUBLISHED_FILE, 'has no published version'],
+            ['server-current', SERVER_CURRENT_FILE, 'no longer exists'],
+        ])('throws FileNotFound (not empty text) when the %s resource is null', async (_mode, uri, reason) => {
             const fake = new FakeWebResourceService();
             fake.draft = null;
             fake.published = null;
             const { fsp } = setup(fake);
 
-            await expect(fsp.readFile(uri as any)).rejects.toThrow('FileNotFound');
+            await expect(fsp.readFile(uri as any)).rejects.toThrow(new RegExp(`FileNotFound.*${reason}`));
         });
 
         it.each([
