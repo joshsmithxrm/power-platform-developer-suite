@@ -143,6 +143,47 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
         Assert.Empty(env.Requests);
     }
 
+    /// <summary>#1947: such text used to create the column with UserLocal and report success.</summary>
+    public static TheoryData<string> TextThatNamesNoDateBehavior() => ["Date Only", "DateOnl", "1", "DateOnly,TimeZoneIndependent", "", "  "];
+
+    [Theory]
+    [MemberData(nameof(TextThatNamesNoDateBehavior))]
+    public async Task Create_TextThatNamesNoDateBehavior_IsRefusedBeforeAnyRead(string text)
+    {
+        foreach (var dryRun in new[] { false, true })
+        {
+            var env = new FakeColumnEnvironment(Column("DateTime"));
+
+            var ex = await Assert.ThrowsAsync<MetadataValidationException>(() => env.Service.CreateColumnAsync(new CreateColumnRequest
+            {
+                SolutionUniqueName = "SyntheticSolution",
+                EntityLogicalName = "new_table",
+                SchemaName = "new_Day",
+                DisplayName = "Day",
+                ColumnType = SchemaColumnType.DateTime,
+                DateTimeBehavior = text,
+                DryRun = dryRun
+            }));
+
+            Assert.Equal(MetadataErrorCodes.InvalidConstraint, ex.ErrorCode);
+            Assert.Equal("DateTimeBehavior", ex.Field);
+            Assert.Contains("UserLocal, DateOnly or TimeZoneIndependent", ex.Message);
+            Assert.Empty(env.Requests);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(TextThatNamesNoDateBehavior))]
+    public void Cli_CreateWithTextThatNamesNoDateBehavior_IsRefusedOnTheCommandLine(string text)
+    {
+        System.CommandLine.ParseResult Parse(string value) => MetadataCommandGroup.Create().Parse(
+            ["attribute", "create", "--solution", "SyntheticSolution", "--entity", "new_table", "--name", "new_Day",
+             "--display-name", "Day", "--type", "DateTime", "--date-time-behavior", value]);
+
+        Assert.Contains("use UserLocal, DateOnly or TimeZoneIndependent", Assert.Single(Parse(text).Errors).Message);
+        Assert.Empty(Parse("dateonly").Errors);
+    }
+
     // ---- Through the surfaces that pass the text: the attribute command ----
 
     [Theory]
