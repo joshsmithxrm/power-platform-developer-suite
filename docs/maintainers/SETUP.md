@@ -40,7 +40,8 @@ account, except to push a release tag that the maintainer has approved ([operati
 ## 2. Your own permission rules
 
 The shared `.claude/settings.json` blocks only publishing and `ppds data truncate`, and
-asks before a tag is deleted or moved or a release is created. Rules that are a matter of
+asks before a tag is deleted or moved. It does not ask before a release: an agent needs the
+maintainer's explicit approval, given for that release. Rules that are a matter of
 taste, such as blocking force pushes, `git reset --hard`, `git clean`, `curl`, `sudo` or
 global npm installs, go in your own `~/.claude/settings.json` (every project on the
 machine) or in the checkout's `.claude/settings.local.json` (this project only).
