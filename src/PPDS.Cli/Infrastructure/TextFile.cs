@@ -31,7 +31,7 @@ internal static class TextFile
         await using var input = Console.OpenStandardInput();
         using var bytes = new MemoryStream();
         await input.CopyToAsync(bytes, cancellationToken).ConfigureAwait(false);
-        return Decode(bytes.ToArray(), "The text on standard input");
+        return Decode(bytes.ToArray(), "Standard input");
     }
 
     internal static string Decode(byte[] bytes, string source)
