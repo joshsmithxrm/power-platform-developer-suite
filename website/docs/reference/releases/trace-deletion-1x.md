@@ -8,7 +8,7 @@ sidebar_position: 2
 
 **If you use PPDS.Mcp 1.2.2 or earlier, start it with `--read-only`, or turn off `ppds_plugin_traces_delete` in your MCP client.** This tool can delete more plug-in traces than the call asks for, in some cases every trace in the environment. It does not ask for confirmation.
 
-**Affected:** the MCP server, PPDS.Mcp 1.0.0-beta.2 through 1.2.2. Version 1.2.2 is the current release. There is no fixed 1.x version. The PPDS CLI and the VS Code extension have one of these faults too: see [deleting by age](#deleting-by-age-in-the-cli-and-the-extension).
+**Affected:** the MCP server, PPDS.Mcp 1.0.0-beta.2 through 1.2.2. Version 1.2.2 is the current release. There is no fixed 1.x version. The PPDS CLI and the VS Code extension can also delete other traces than you asked for: see [deleting by age](#deleting-by-age-in-the-cli-and-the-extension) and ["Delete selected"](#delete-selected-in-the-extension).
 
 ## What to do
 
@@ -40,6 +40,17 @@ With hours or minutes, such as `--older-than 30m`, the CLI can delete every trac
 
 Until PPDS 2.0 is released, use whole days and add one. For example, to keep the traces of the last 7 days, delete those older than 8 days.
 
+## "Delete selected" in the extension
+
+In the VS Code extension 1.6.3 and earlier, "Delete selected" in the Plugin Traces panel can delete another trace than the one you see:
+
+- **After you choose a trace in the Timeline tab.** The list highlights that trace and the details show it, but "Delete selected" deletes the trace whose row you clicked before.
+- **After an error message has replaced the list.** The trace you clicked before is no longer on the page, but "Delete selected" still deletes it.
+
+The question before the delete does not name the trace.
+
+Until PPDS 2.0 is released, click the row of the trace in the list before you choose "Delete selected", and do not use it while the panel shows an error in place of the list.
+
 ## Lists of failed traces are also wrong
 
 The fault behind `errorsOnly` also affects lists. A list of failed traces shows every trace, and a list of successful traces is empty. The status shown for each trace is right. This applies to:
@@ -50,6 +61,6 @@ The fault behind `errorsOnly` also affects lists. A list of failed traces shows 
 
 ## The fix
 
-PPDS 2.0 fixes all of this, and is not released yet. Its PPDS.Mcp only reads, so it has no tool that deletes, and it refuses an argument it does not know. In its CLI and VS Code extension, a delete by age takes only traces older than asked ([#1920](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1920)), and the lists of failed and successful traces are right ([#2364](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2364)).
+PPDS 2.0 fixes all of this, and is not released yet. Its PPDS.Mcp only reads, so it has no tool that deletes, and it refuses an argument it does not know. In its CLI and VS Code extension, a delete by age takes only traces older than asked ([#1920](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1920)), and the lists of failed and successful traces are right ([#2364](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2364)). In the extension, "Delete selected" deletes the trace that is highlighted ([#2519](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2519)).
 
 This notice will be updated when PPDS 2.0 is released.
