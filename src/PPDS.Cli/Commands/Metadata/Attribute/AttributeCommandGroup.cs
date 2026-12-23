@@ -381,9 +381,8 @@ public static class AttributeCommandGroup
         if (!File.Exists(path))
             throw new FileNotFoundException($"--options-file not found: {path}");
 
-        using var stream = File.OpenRead(path);
         var entries = JsonSerializer.Deserialize<List<OptionFileEntry>>(
-            stream, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            TextFile.Read(path), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
         if (entries == null || entries.Count == 0)
             return null;

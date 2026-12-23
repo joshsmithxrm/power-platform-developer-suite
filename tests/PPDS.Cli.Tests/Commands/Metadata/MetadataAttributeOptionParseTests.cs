@@ -93,6 +93,27 @@ public class MetadataAttributeOptionParseTests
         }
     }
 
+    /// <summary>Windows PowerShell 5.1 writes UTF-16. A file in an old Windows encoding is refused with a clear reason (#2527).</summary>
+    [Fact]
+    public void ParseOptionSpecs_OptionsFile_IsReadAsUtf16_AndRefusedWhenDamaged()
+    {
+        const string json = """[{"label":"Größe"}]""";
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, json, System.Text.Encoding.Unicode);
+            AttributeCommandGroup.ParseOptionSpecs(null, path, null).Should().ContainSingle().Which.Label.Should().Be("Größe");
+
+            File.WriteAllText(path, json, System.Text.Encoding.Latin1);
+            var parse = () => AttributeCommandGroup.ParseOptionSpecs(null, path, null);
+            parse.Should().Throw<PpdsException>().WithMessage("*is not valid UTF-8 text (line 1)*");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void ParseOptionSpecs_LegacyCsv_StillSupported()
     {

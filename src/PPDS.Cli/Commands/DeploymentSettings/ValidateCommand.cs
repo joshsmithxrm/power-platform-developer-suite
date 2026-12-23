@@ -92,7 +92,7 @@ public static class ValidateCommand
             }
 
             // Load settings file
-            var json = await File.ReadAllTextAsync(fullPath, cancellationToken);
+            var json = await TextFile.ReadAsync(fullPath, cancellationToken);
             var settings = JsonSerializer.Deserialize<DeploymentSettingsFile>(json, JsonReadOptions);
 
             if (settings == null)

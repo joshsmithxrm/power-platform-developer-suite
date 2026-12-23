@@ -96,7 +96,12 @@ public static class SetFetchXmlCommand
             string fetchXmlContent;
             try
             {
-                fetchXmlContent = await File.ReadAllTextAsync(fetchXmlPath, cancellationToken);
+                fetchXmlContent = await TextFile.ReadAsync(fetchXmlPath, cancellationToken);
+            }
+            catch (PpdsException ex)
+            {
+                writer.WriteError(ExceptionMapper.Map(ex));
+                return ExceptionMapper.ToExitCode(ex);
             }
             catch (Exception ex)
             {

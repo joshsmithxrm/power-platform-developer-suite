@@ -82,7 +82,7 @@ public static class CleanCommand
         try
         {
             // Load configuration
-            var configJson = await File.ReadAllTextAsync(configFile.FullName, cancellationToken);
+            var configJson = await TextFile.ReadAsync(configFile.FullName, cancellationToken);
             var config = PluginRegistrationJson.Deserialize(configJson);
 
             if (config?.Assemblies == null || config.Assemblies.Count == 0)

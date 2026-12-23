@@ -79,7 +79,7 @@ public static class SetSitemapXmlCommand
 
         try
         {
-            var xml = await File.ReadAllTextAsync(xmlPath, ct);
+            var xml = await TextFile.ReadAsync(xmlPath, ct);
 
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile, environment, globalOptions.Verbose, globalOptions.Debug,

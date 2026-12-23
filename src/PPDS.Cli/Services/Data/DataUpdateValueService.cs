@@ -1,3 +1,4 @@
+using PPDS.Cli.Infrastructure;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -113,7 +114,7 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
         Dictionary<string, ColumnMappingEntry>? columnMappings = null;
         if (mappingPath != null)
         {
-            var mappingContent = await File.ReadAllTextAsync(mappingPath, cancellationToken).ConfigureAwait(false);
+            var mappingContent = await TextFile.ReadAsync(mappingPath, cancellationToken).ConfigureAwait(false);
             try
             {
                 columnMappings = new Dictionary<string, ColumnMappingEntry>(

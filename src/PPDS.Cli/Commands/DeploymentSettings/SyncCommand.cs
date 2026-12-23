@@ -107,7 +107,7 @@ public static class SyncCommand
 
             if (File.Exists(fullPath))
             {
-                var existingJson = await File.ReadAllTextAsync(fullPath, cancellationToken);
+                var existingJson = await TextFile.ReadAsync(fullPath, cancellationToken);
                 existingSettings = JsonSerializer.Deserialize<DeploymentSettingsFile>(existingJson, JsonReadOptions);
             }
 

@@ -117,6 +117,8 @@ ppds query sql "SELECT name, revenue FROM account WHERE statecode = 0" --top 100
 ppds query fetch --file ./queries/active-accounts.xml -f csv > accounts.csv
 ```
 
+In PowerShell, run `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()` first, or characters such as `ö` and `€` can be damaged in the file.
+
 ### `metadata`
 
 Top-level subcommands: `entities`, `entity`, `attributes`, `relationships`, `keys`, `optionsets`, `optionset`, `publish`. Authoring lives under nested groups `table`, `column`, `relationship`, `choice`, `key` (beta.14).

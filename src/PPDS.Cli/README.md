@@ -586,6 +586,8 @@ cat query.xml | ppds query fetch --stdin
 ppds query fetch --file query.xml -f csv > results.csv
 ```
 
+In PowerShell, run `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()` first, or characters such as `ö` and `€` can be damaged in the file.
+
 Dataverse sends at most 5,000 rows per request (500 for an elastic table). With `-f csv`, the command fails and writes no rows when there are more, unless you ask for one page (`--page`) or for no more rows than you get (`--top`).
 
 Options:
