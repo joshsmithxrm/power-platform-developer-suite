@@ -38,6 +38,12 @@ function isRpcErrorData(value: unknown): value is RpcErrorData {
     );
 }
 
+/** The structured code of a failure that the daemon reported. */
+export function daemonErrorCode(error: unknown): string | undefined {
+    const data: unknown = error instanceof ResponseError ? error.data : undefined;
+    return isRpcErrorData(data) ? data.code : undefined;
+}
+
 /**
  * Detect authentication errors from daemon RPC responses.
  *
@@ -47,12 +53,8 @@ function isRpcErrorData(value: unknown): value is RpcErrorData {
  */
 export function isAuthError(error: unknown): boolean {
     // Prefer structured error codes from daemon RPC
-    if (error instanceof ResponseError) {
-        const data: unknown = error.data;
-        if (isRpcErrorData(data)) {
-            return AUTH_ERROR_CODES.has(data.code);
-        }
-    }
+    const code = daemonErrorCode(error);
+    if (code !== undefined) return AUTH_ERROR_CODES.has(code);
 
     // Fallback for non-RPC errors (network errors, SDK exceptions, etc.)
     const msg = error instanceof Error ? error.message : String(error);

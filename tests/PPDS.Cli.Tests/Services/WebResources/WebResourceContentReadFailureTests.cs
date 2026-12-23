@@ -607,6 +607,36 @@ public sealed class WebResourceContentReadFailureTests
         Assert.Null(result.Content);
     }
 
+    /// <summary>
+    /// #2534: a script stored in an old Windows encoding was read with replacement characters, which a pull, an edit and
+    /// a push then stored. A binary type is not text, so its bytes are no reason to fail.
+    /// </summary>
+    [Theory]
+    [InlineData(true, 3)]
+    [InlineData(false, 3)]
+    [InlineData(false, 4)]
+    public async Task TextThatIsNotUtf8_IsRefused_NotReadWithReplacementCharacters(bool published, int type)
+    {
+        var row = TextRow(null, type);
+        row[WebResource.Fields.Content] = Convert.ToBase64String(System.Text.Encoding.Latin1.GetBytes("alert('Größe');"));
+        SetUpReply(published, row);
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published));
+
+        Assert.Equal(ErrorCodes.WebResource.NotEditable, ex.ErrorCode);
+        Assert.StartsWith($"Cannot read the {(published ? "published" : "unpublished")} content of the web resource: it is not valid UTF-8 text", ex.UserMessage);
+    }
+
+    [Fact]
+    public async Task BinaryContent_IsNoReasonToFail()
+    {
+        var row = TextRow(null, 5);
+        row[WebResource.Fields.Content] = Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 0xFF]);
+        SetUpReply(published: true, row);
+
+        Assert.NotNull(await CreateService().GetContentAsync(Id, published: true));
+    }
+
     private void SetUpReply(bool published, Entity row)
     {
         if (published)

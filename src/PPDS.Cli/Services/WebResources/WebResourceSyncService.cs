@@ -571,6 +571,22 @@ public class WebResourceSyncService : IWebResourceSyncService
             }
         }
 
+        // Phase 1c: a pull by a version before 2.0 saved a script that is not UTF-8 with replacement characters. The server
+        // still holds the original characters, and nothing changed there, so no conflict would stop the push (#2534).
+        var suspects = candidates.Where(u => u.Local.Content.Contains('\uFFFD')).ToList();
+        if (suspects.Count > 0)
+        {
+            foreach (var (name, read) in await ReadDraftsAsync(suspects, cancellationToken))
+            {
+                if (read.Failure is not { } failure) continue;
+                candidates.RemoveAll(u => string.Equals(u.Name, name, StringComparison.OrdinalIgnoreCase));
+                errors.Add(new ErrorResource(name, failure is PpdsException { ErrorCode: ErrorCodes.WebResource.NotEditable }
+                    ? "Not uploaded: the file contains the replacement character (U+FFFD) where an earlier pull lost special characters, and Dataverse still holds the original. " +
+                      "Put the right characters back into the file and push again."
+                    : $"Not uploaded: the file contains the replacement character (U+FFFD), and the draft could not be read to check whether an earlier pull lost characters. {failure.Message}"));
+            }
+        }
+
         // Phase 2: server modifiedOn check (parallel, R2). Per-item failures are recorded so a
         // single transient error does not abort the whole push (D4 — wrap, don't propagate raw).
         progress?.ReportStatus($"Checking {candidates.Count} resource(s) for server conflicts...");

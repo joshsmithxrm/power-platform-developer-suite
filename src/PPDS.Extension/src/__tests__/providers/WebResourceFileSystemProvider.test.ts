@@ -1439,6 +1439,36 @@ describe('WebResourceFileSystemProvider', () => {
             expect(mockOpenTextDocument).not.toHaveBeenCalled();
         });
 
+        // #2534
+        it('opens a good draft when the published version is not UTF-8', async () => {
+            const daemon = makeDaemon();
+            daemon.webResourcesGet
+                .mockRejectedValueOnce(new ResponseError(-32000, 'not valid UTF-8 text', { code: 'WebResource.NotEditable' }))
+                .mockResolvedValueOnce({ resource: { content: 'repaired', modifiedOn: '2026-01-01' } });
+            mockOpenTextDocument.mockResolvedValue({ uri: makeUri('/env-1~/wr-1/script.js') });
+            const fsp = new WebResourceFileSystemProvider(daemon as any);
+
+            await fsp.openWebResource('env-1', ENV_URL, 'wr-1', 'script.js', 3);
+
+            expect(mockShowQuickPick).not.toHaveBeenCalled();
+            expect(mockOpenTextDocument).toHaveBeenCalled();
+        });
+
+        it.each([
+            ['the draft is not UTF-8', false, 'WebResource.NotEditable'],
+            ['the published version could not be read for another reason', true, 'Connection.Throttled'],
+        ])('opens nothing and passes the reason on when %s', async (_, failsPublished, code) => {
+            const daemon = makeDaemon();
+            daemon.webResourcesGet.mockImplementation(async (_id: string, published: boolean) => {
+                if (published === failsPublished) throw new ResponseError(-32000, 'the reason', { code });
+                return { resource: { content: 'text', modifiedOn: '2026-01-01' } };
+            });
+            const fsp = new WebResourceFileSystemProvider(daemon as any);
+
+            await expect(fsp.openWebResource('env-1', ENV_URL, 'wr-1', 'script.js', 3)).rejects.toThrow('the reason');
+            expect(mockOpenTextDocument).not.toHaveBeenCalled();
+        });
+
         it('rejects a published reply without content before opening the healthy draft', async () => {
             const { fake, fsp } = setup();
             fake.published = { modifiedOn: 'T1' };

@@ -286,6 +286,18 @@ Every error code has the form `Category.Name`. These are the ones that changed:
 
 The names in the error report of `data import`, such as `MISSING_USER`, and the codes of its warnings are not error codes. They stay as they are.
 
+## Web resources that are not stored as UTF-8
+
+A script or page can be stored in Dataverse in an old Windows encoding. Version 1 read it as UTF-8 and replaced each special character with `�`, without a message. `webresources get`, `webresources pull` and the extension now refuse to read it and say why.
+
+**A folder that you pulled with version 1 can already hold such damaged text.** Dataverse still has the original as long as nobody pushed the file. If you changed the file, `webresources push` refuses it. To repair it:
+
+1. Search the files of the folder for `�`.
+2. Put the right characters back. Take them from your source control, or look at the web resource in Power Apps: `ppds webresources url <name>` prints the link.
+3. Save the file as UTF-8 and run `ppds webresources push <folder>`. Then publish it, or add `--publish`.
+
+A script can also contain `�` on purpose. It is pushed as before if the text in Dataverse is valid UTF-8.
+
 ## Owners in an import with a user mapping
 
 This is about records whose owner is not in the file of `--user-mapping`. You don't need to change the file.
@@ -325,6 +337,8 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 | The command line is not complete, for example without a required option | 1 | 3 |
 | An environment name fits more than one environment, or an environment URL is not valid | 4 | 3 |
 | `webresources push` or `webresources pull` found a folder of another environment | 4 | 3 |
+| `webresources get` read a script that is not stored as UTF-8. It saved the script with damaged characters; now it refuses it | 0 | 3 |
+| `webresources pull` found such a script. It names the script and pulls the others | 0 | 1 |
 | A file you named does not exist: `solutions import`, `deployment-settings validate`, `model-driven-app set-sitemap-xml`, `webresources push` | 3 | 6 |
 | A `metadata` command got a value or a set of options that it cannot use | 8 | 3 |
 | A `metadata` command got a table or an option that does not exist | 8 | 6 |

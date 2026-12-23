@@ -114,6 +114,35 @@ public class PullCommandTests
         }
     }
 
+    // #2534
+    [Fact]
+    public async Task AFileThatCouldNotBeRead_IsNamed_AndTheCommandFails()
+    {
+        var sync = new Mock<IWebResourceSyncService>();
+        sync.Setup(s => s.PullAsync(It.IsAny<PullOptions>(), It.IsAny<IOperationProgress?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PullResult(2, [new("new_/good.js", "new_/good.js", true)], [], [new("new_/old.js", "it is not valid UTF-8 text")]));
+        var oldError = Console.Error;
+        using var errors = new StringWriter();
+        PullCommand.ConnectOverride.Value = _ => Task.FromResult(new ServiceCollection()
+            .AddSingleton(sync.Object)
+            .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "fixture" }, EnvironmentUrl = "https://current.example.test" })
+            .BuildServiceProvider());
+        try
+        {
+            Console.SetError(errors);
+            var exit = await PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(["webresources", "pull", "folder"]).InvokeAsync();
+
+            exit.Should().Be(ExitCodes.PartialSuccess);
+        }
+        finally
+        {
+            Console.SetError(oldError);
+            PullCommand.ConnectOverride.Value = null;
+        }
+
+        errors.ToString().Should().Contain("new_/old.js").And.Contain("it is not valid UTF-8 text");
+    }
+
     // #2473
     [Fact]
     public async Task SkippedFiles_AreNamedByReason_AndALongListSaysHowToSeeTheRest()
