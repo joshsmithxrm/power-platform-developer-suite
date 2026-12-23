@@ -696,6 +696,6 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         (await File.ReadAllBytesAsync(_path)).Should().Equal(content);
         (await File.ReadAllTextAsync(tokenCache)).Should().Be("placeholder");
         credentials.VerifyNoOtherCalls();
-        Directory.GetFiles(_dir).Should().BeEquivalentTo(new[] { _path, _path + ".lock", tokenCache });
+        Directory.GetFiles(_dir).Should().BeEquivalentTo(new[] { _path, tokenCache });
     }
 }

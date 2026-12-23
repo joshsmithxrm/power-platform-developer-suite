@@ -248,18 +248,7 @@ internal static class MsalClientBuilder
             // unprotected file only when the keyring is unavailable.
             try
             {
-                var keyringProps = new StorageCreationPropertiesBuilder(
-                        ProfilePaths.TokenCacheFileName,
-                        ProfilePaths.DataDirectory)
-                    .WithLinuxKeyring(
-                        schemaName: "com.ppds.tokencache",
-                        collection: MsalCacheHelper.LinuxKeyRingDefaultCollection,
-                        secretLabel: "PPDS MSAL token cache",
-                        attribute1: new System.Collections.Generic.KeyValuePair<string, string>("Version", "1"),
-                        attribute2: new System.Collections.Generic.KeyValuePair<string, string>("Product", "PPDS"))
-                    .Build();
-
-                var helper = await MsalCacheHelper.CreateAsync(keyringProps).ConfigureAwait(false);
+                var helper = await MsalCacheHelper.CreateAsync(SystemStoreProperties()).ConfigureAwait(false);
                 VerifyPersistence(ProfilePaths.TokenCacheFile, helper.VerifyPersistence, "keyring");
                 AuthDebugLog.WriteLine("[MsalCache] Using Linux keyring (libsecret) for token cache.");
                 return helper;
@@ -299,16 +288,59 @@ internal static class MsalClientBuilder
             }
         }
 
-        // Windows (DPAPI) and macOS (Keychain) - MSAL selects the
-        // appropriate platform-native store by default when neither
-        // WithLinuxKeyring nor WithUnprotectedFile is specified.
-        var defaultProps = new StorageCreationPropertiesBuilder(
-                ProfilePaths.TokenCacheFileName,
-                ProfilePaths.DataDirectory)
-            .Build();
-        var defaultHelper = await MsalCacheHelper.CreateAsync(defaultProps).ConfigureAwait(false);
+        var defaultHelper = await MsalCacheHelper.CreateAsync(SystemStoreProperties()).ConfigureAwait(false);
         VerifyPersistence(ProfilePaths.TokenCacheFile, defaultHelper.VerifyPersistence);
         return defaultHelper;
+    }
+
+    /// <summary>
+    /// Where the operating system keeps the token cache: a DPAPI file on Windows, the Keychain on macOS, the keyring on
+    /// Linux. MSAL uses the part for the system it runs on. The names must not change, or saved sign-ins are not found.
+    /// </summary>
+    private static StorageCreationProperties SystemStoreProperties()
+        => new StorageCreationPropertiesBuilder(ProfilePaths.TokenCacheFileName, ProfilePaths.DataDirectory)
+            // MSAL has no default for these two and refuses to create a cache on macOS without them (#2567).
+            .WithMacKeyChain(serviceName: "com.ppds.tokencache", accountName: "PPDS")
+            .WithLinuxKeyring(
+                schemaName: "com.ppds.tokencache",
+                collection: MsalCacheHelper.LinuxKeyRingDefaultCollection,
+                secretLabel: "PPDS MSAL token cache",
+                attribute1: new System.Collections.Generic.KeyValuePair<string, string>("Version", "1"),
+                attribute2: new System.Collections.Generic.KeyValuePair<string, string>("Product", "PPDS"))
+            .Build();
+
+    /// <summary>
+    /// Removes the tokens from the Keychain (macOS) or the keyring (Linux). On Windows they are only in the cache file.
+    /// </summary>
+    /// <exception cref="AuthenticationException">The store refused or could not be reached, so tokens may be left in it.</exception>
+    internal static void ClearSystemStore()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        try
+        {
+            var storage = Storage.Create(SystemStoreProperties());
+            // libsecret reports no error when it skips an entry in a locked keyring. A write shows whether it is usable.
+            if (OperatingSystem.IsLinux())
+                VerifyPersistence(ProfilePaths.TokenCacheFile, storage.VerifyPersistence, "keyring");
+
+            storage.Clear();
+            if (storage.ReadData().Length > 0)
+                throw new IOException("The entry is still there.");
+        }
+        catch (Exception ex) when (OperatingSystem.IsLinux() && ex.GetBaseException() is DllNotFoundException)
+        {
+            // Without libsecret there is no keyring that could hold tokens.
+        }
+        catch (Exception ex)
+        {
+            var store = OperatingSystem.IsMacOS() ? "Keychain" : "keyring";
+            throw new AuthenticationException(
+                $"The {store} could not be cleared, so saved sign-in tokens may still be in it. " +
+                $"Unlock the {store} and run 'ppds auth clear' again. ({ex.GetBaseException().Message})",
+                "Auth.TokenCacheUnavailable", ex);
+        }
     }
 
     /// <summary>

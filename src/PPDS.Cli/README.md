@@ -144,7 +144,7 @@ Manage authentication profiles stored on this computer.
 | `ppds auth delete` | Delete a profile |
 | `ppds auth update` | Update profile settings |
 | `ppds auth name` | Rename a profile |
-| `ppds auth clear` | Delete all profiles and token cache |
+| `ppds auth clear` | Delete all profiles, saved sign-in tokens and stored credentials |
 | `ppds auth who` | Show details of the active profile, or of `--profile <name>` |
 
 ### `ppds env`

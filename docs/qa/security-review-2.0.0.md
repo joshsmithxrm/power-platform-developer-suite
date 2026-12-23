@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-23
 **Reviewer:** Claude, for the maintainer. A second reader checks this file in its pull request.
-**Reviewed commit:** `c24528616172f562f913123bc431929f688823bb` on `main`. Since `v2.0.0-rc.1` (`e848c3714`), four pull requests changed what ships: #2548, #2553, #2554 and #2555. The main review was done at `ea5be6293`, and the last three were read as separate changes after that.
+**Reviewed commit:** `c24528616172f562f913123bc431929f688823bb` on `main`. Since `v2.0.0-rc.1` (`e848c3714`), four pull requests changed what ships: #2548, #2553, #2554 and #2555. The main review was done at `ea5be6293`, and the last three were read as separate changes after that. #2566 changed the sign-in code later and is covered below.
 
 The [release runbook](../maintainers/runbooks/release.md) asks for this review before a stable release with a new major version. It is not an approval to release.
 
@@ -43,12 +43,15 @@ This was a reading of the source, organised by area. It was not a line-by-line r
 
 Two more were open and were read as proposed. Neither changes product code: **#2560** (`05e3e439f`) sets the extension version to 1.9.1 and updates two changelogs, and **#2556** (`a06d894ba`) updates the skill texts and the captured command help. For #2556, the hand-written texts were read and the captured help was sampled. #2557, the release pull request, was not reviewed.
 
+**#2566** changes where sign-in tokens are kept on macOS and what `ppds auth clear` removes. The author of this review wrote it, so its security check is the review by the second reader in that pull request.
+
 ## Areas
 
 ### Sign-in and stored secrets
 
 - Client secrets and passwords go to the credential store of the operating system. On Linux they are saved as plain text only if the user asks for it, in a file only that user can read.
 - The token cache uses the protection of the platform. On Linux without a keyring it is a file only the user can read, and PPDS warns about it.
+- `ppds auth clear` removes the profiles, the tokens and the stored credentials, also the tokens in the macOS Keychain or the Linux keyring (#2566). It says so when something could not be removed.
 - A sign-in that returns another account than the profile's is refused.
 - Sign-in through environment variables needs all four variables and an `https` address.
 - Error text from sign-in servers is redacted before it is shown.

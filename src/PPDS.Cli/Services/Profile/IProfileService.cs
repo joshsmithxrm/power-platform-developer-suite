@@ -82,10 +82,12 @@ public interface IProfileService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Clears all profiles and stored credentials.
+    /// Removes all profiles, the saved sign-in tokens and the stored credentials, also when no profile is left. A store that
+    /// cannot be cleared does not keep the others from being cleared.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task ClearAllAsync(CancellationToken cancellationToken = default);
+    /// <returns>What was there, and what could not be removed.</returns>
+    Task<ClearAllResult> ClearAllAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sets the environment for a profile directly (without re-resolving).
