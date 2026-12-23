@@ -172,6 +172,24 @@ public class MetadataAuthoringRpcTests
         (await method.Should().ThrowAsync<RpcException>()).Which.Message.Should().StartWith("Invalid auth method");
     }
 
+    /// <summary>Such text used to create the column with UserLocal (#1947).</summary>
+    [Theory]
+    [InlineData("Date Only")]
+    [InlineData("1")]
+    [InlineData("")]
+    public async Task MetadataCreateColumn_TextThatNamesNoDateBehavior_IsRefusedBeforeConnecting(string value)
+    {
+        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
+        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
+
+        var act = () => handler.MetadataCreateColumnAsync(
+            "MySolution", "account", "new_Day", "Day", "Description", "DateTime", dateTimeBehavior: value);
+
+        var refusal = (await act.Should().ThrowAsync<RpcException>()).Which;
+        refusal.StructuredErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        refusal.Message.Should().Contain("UserLocal, DateOnly or TimeZoneIndependent");
+    }
+
     [Fact]
     public async Task MetadataCreateColumn_InvalidColumnType_ThrowsRpcException()
     {
