@@ -49,7 +49,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Web Resources panel: when a web resource cannot be opened, a message says why, and offers to sign in again if the session has expired. Before, the click did nothing (#2097).
-- When you lack a permission, the panels no longer ask "Session expired. Re-authenticate?". They show the reason. Signing in again does not help there.
 - **The profile you choose is the one that is used.** If another PPDS window or command deleted a profile while the extension still showed it, its number or name could belong to another account, and Delete, Rename, Select, Set Default Environment or an open panel then acted on that account's profile. The extension now says exactly which profile it means, and shows a message to refresh the list if that profile is gone. After you create a profile, the environment you pick is saved in that profile (#2156).
 - **A panel acts only when it knows its profile and environment.** If a panel could not read the profile list, or the active profile has no environment, its requests used whichever profile was active by then, also for Set Trace Level, Delete, Save and Publish All. The panel now reads the list again, does nothing with that click and says why (#2156, #2075).
 - Export in the query panel runs as the profile whose rows it shows, also in a panel opened from a notebook (#2075).
