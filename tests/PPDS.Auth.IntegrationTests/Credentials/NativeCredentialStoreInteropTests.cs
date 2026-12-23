@@ -14,6 +14,7 @@ namespace PPDS.Auth.IntegrationTests.Credentials;
 // possible without an enumerate API on ISecureCredentialStore, and we do not
 // invent one just for tests. If accumulation becomes a CI problem, the right
 // fix is to add enumeration to the public surface (tracked separately).
+[Collection(OperatingSystemStoreCollection.Name)]
 [Trait("Category", "Integration")]
 public sealed class NativeCredentialStoreInteropTests
 {
