@@ -1,11 +1,84 @@
 ---
 title: Upgrade to PPDS 2.0
-description: Commands, options and MCP tools that PPDS 2.0 removed or renamed, and what to use instead.
+description: How to update to PPDS 2.0 and go back, what your scripts must change, and what was removed or renamed.
 ---
 
 # Upgrade to PPDS 2.0
 
-PPDS 2.0 is unreleased. This page lists the commands and options that the CLI removes or renames, the tools that the MCP server removes, what changes for new plug-in registration files, and which types the .NET libraries no longer have. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md) has every other change.
+PPDS 2.0 is unreleased. This page says how to update and go back, which writes need a confirmation and which commands give another result. It lists the commands and options that the CLI removes or renames, the tools that the MCP server removes, what changes for new plug-in registration files, and which types the .NET libraries no longer have. The [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md) has every other change.
+
+## Update, and go back if you need to
+
+```bash
+dotnet tool update --global PPDS.Cli
+```
+
+For the MCP server, use `PPDS.Mcp` instead. Until 2.0 is released, add `--prerelease` to get the release candidate. On Linux and macOS, do not use `ppds version --update` in 1.x: the script it starts has a fault, so nothing is updated, and the command does not tell you.
+
+Your profiles, saved secrets, query history and the labels, types and colors of your environments stay. A profile that signs in through the browser or with a device code may ask you to sign in again.
+
+**One setting is lost.** `safety_settings` in `environments.json`, such as `max_result_rows`, belonged to the old SQL engine. PPDS 2.0 ignores it, and removes it from every environment in the file the next time it saves the file. Copy the file first if you may go back and need it.
+
+**To go back,** name the version and allow the downgrade. Without `--allow-downgrade`, the command refuses a lower version:
+
+```bash
+dotnet tool update --global PPDS.Cli --version 1.4.3 --allow-downgrade
+```
+
+If your .NET SDK does not know that option, run `dotnet tool uninstall --global PPDS.Cli` and then `dotnet tool install --global PPDS.Cli --version 1.4.3`. The last MCP server before 2.0 is `PPDS.Mcp` 1.2.2.
+
+## Writes to production need `--confirm-env`
+
+:::caution[Pipelines that write to production stop until you change them]
+Every command that writes to Dataverse now writes to a protected environment only after you confirm its address. This includes `solutions import`, `publish`, `plugins deploy` and the `data` commands that write.
+:::
+
+Add `--confirm-env` with the full URL of the environment:
+
+```bash
+# Before
+ppds solutions import MySolution.zip --environment "$URL"
+
+# Now
+ppds solutions import MySolution.zip --environment "$URL" --confirm-env "$URL"
+```
+
+The option does no harm where it is not needed, so one pipeline can use it for every environment.
+
+**Which environments are protected:**
+
+| Environment | Protected |
+|---|---|
+| You saved a type with `ppds env config <url> --type <type>` | Only if the type is `Production` or `Unknown` |
+| No saved type, and Dataverse reports a sandbox, developer or trial environment | No |
+| No saved type, and Dataverse reports anything else or does not answer | Yes |
+
+A build machine normally has no saved types, so there the type that Dataverse reports decides. A `protection` in `environments.json` goes before the type.
+
+**What happens without the option:**
+
+- At a terminal, the command asks you to type the address.
+- In a script or a build job, it exits 11 and writes nothing. The same happens when `--confirm-env` names another environment.
+- `--dry-run` needs no confirmation. `--force` does not replace it.
+- For `data update` and `data delete`, `--reviewed` with the code of a dry run also confirms the environment.
+- `data copy` needs only the target confirmed.
+
+## Commands that give another result
+
+These command lines are still accepted, but they do something else than in 1.x. Check your scripts for them.
+
+| Command | Before | Now | To get the old result |
+|---|---|---|---|
+| `solutions import` of a managed solution | Replaced unmanaged customizations in the target | Keeps them | Add `--overwrite` |
+| `solutions import` | Asked Dataverse to activate the classic workflows in the solution | Does not ask | Add `--publish-workflows` |
+| `query sql` | Returned every row | Returns at most 5,000 rows, unless the statement has its own `TOP` or `FETCH` | Add `--top` with a higher number |
+| `data load`, `data update`, `data delete`, `data truncate`, `data copy` | Went on after a record failed | Stop at the first error | Add `--continue-on-error` |
+
+An unmanaged solution still replaces the components it contains, with or without `--overwrite`.
+
+When the limit cuts the result of `query sql`, the output says so. With `-f csv` the command then fails with exit code 2 and writes no rows, because a CSV file cannot show that it is incomplete.
+
+When a `data` command stops at an error, some records are already written. `data load`, `data update` and `data copy` send records in batches, and without `--continue-on-error` one refused record fails its whole batch.
 
 ## Removed and renamed commands and options
 
