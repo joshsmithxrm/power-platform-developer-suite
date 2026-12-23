@@ -3,8 +3,8 @@ name: ppds-query
 description: Query Microsoft Dataverse data with PPDS — one read-only SQL SELECT that Dataverse runs itself (joins, subqueries, aggregates, window functions), raw FetchXML, CSV and JSON output, and query history. Use when the user wants to read, filter, join, aggregate, count, or analyze Dataverse records, find the records that need a correction, run FetchXML, or recall a previous query. SQL cannot change records; use ppds-data for that. Read ppds-core first for auth and safety rules.
 license: MIT
 metadata:
-  ppds_cli_version_tested: "1.4.2"
-  ppds_mcp_version_tested: "1.2.2"
+  ppds_cli_version_tested: "2.0.0-rc.1"
+  ppds_mcp_version_tested: "2.0.0-rc.1"
 ---
 
 # PPDS Query — read Dataverse with SQL or FetchXML
@@ -13,10 +13,8 @@ metadata:
 through its SQL (TDS) endpoint, and PPDS returns what Dataverse returned.
 `ppds query fetch` runs FetchXML.
 
-This skill describes CLI 2.0. The flag tables in
-[references/cli-query.md](references/cli-query.md) were captured from 1.4.2 and
-still list what 2.0 removed. For the current flags, run `ppds query sql --help`.
-If that help offers `--tds`, the CLI is older than 2.0. Its SQL can return rows
+This skill describes CLI 2.0. Exact flags: [references/cli-query.md](references/cli-query.md).
+If `ppds query sql --help` offers `--tds`, the CLI is older than 2.0. Its SQL can return rows
 the statement did not ask for, and can change the wrong records: tell the user
 to update, and use `ppds query fetch` until then. The same goes for an MCP server
 whose `ppds_query_sql` description says "transpiled to FetchXML": use
@@ -33,6 +31,7 @@ ppds query sql "SELECT TOP 10 name, revenue, statecodename FROM account WHERE st
 ppds query sql "SELECT a.name, c.fullname FROM account a JOIN contact c ON c.parentcustomerid = a.accountid"
 ppds query sql "SELECT owneridname, COUNT(*) AS total FROM account GROUP BY owneridname HAVING COUNT(*) > 10"
 ppds query sql --file ./report.sql --output-format Json   # SQL from a file, JSON to stdout
+ppds query sql "SELECT accountid, name FROM account" --output-format Csv --output accounts.csv   # a new UTF-8 file
 ```
 
 - **Works:** joins, subqueries, `UNION`, `EXCEPT`, `GROUP BY`, `HAVING`, window

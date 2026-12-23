@@ -5,18 +5,19 @@ Usage:
   ppds metadata attribute add-option [options]
 
 Options:
-  -s, --solution <solution>          Solution unique name (required for value derivation when --option has no explicit value)
-  -e, --entity <entity>              [Required] Logical name of the entity
-  -c, --column <column>              [Required] Logical name of the Choice/Choices column
-  --option <option>                  [Required] Option to add: "Label[:Value][:#Color]"
-  --publish                          Publish the entity after the change
-  --dry-run                          Validate only, do not persist changes
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -s, --solution <solution>              Solution unique name (required for value derivation when --option has no explicit value)
+  --entity <entity>                      [Required] Logical name of the entity
+  -c, --column <column>                  [Required] Logical name of the Choice/Choices column
+  --option <option>                      [Required] Option to add: "Label[:Value][:#Color]"
+  --publish                              Publish the entity after the change
+  --dry-run                              Read option metadata and validate inputs; any derived option value is provisional. Dependencies and server feasibility are not checked. No changes persisted.
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

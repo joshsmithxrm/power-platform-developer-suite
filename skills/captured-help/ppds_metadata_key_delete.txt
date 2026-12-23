@@ -5,17 +5,18 @@ Usage:
   ppds metadata key delete [options]
 
 Options:
-  -s, --solution <solution>          [Required] Solution unique name containing the table
-  -e, --entity <entity>              [Required] Logical name of the entity containing the key
-  --name <name>                      [Required] Logical name of the key to delete
-  --force                            Skip confirmation prompt
-  --dry-run                          Show dependencies without deleting
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -s, --solution <solution>              [Required] Solution unique name containing the table
+  --entity <entity>                      [Required] Logical name of the entity containing the key
+  --name <name>                          [Required] Logical name of the key to delete
+  --force                                Skip confirmation prompt
+  --dry-run                              Read target metadata and deletion dependencies without deleting. Blocking components exit 10 and incomplete checks exit 12, for a dry run and for a real delete that is refused; other failures exit with their own non-zero code (see the exit code table in the CLI README). Other server constraints remain unchecked.
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

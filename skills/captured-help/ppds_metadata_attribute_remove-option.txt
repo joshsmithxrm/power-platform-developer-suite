@@ -5,20 +5,21 @@ Usage:
   ppds metadata attribute remove-option [options]
 
 Options:
-  -s, --solution <solution>          Solution unique name
-  -e, --entity <entity>              [Required] Logical name of the entity
-  -c, --column <column>              [Required] Logical name of the Choice/Choices column
-  --value <value>                    Target option by value (mutually exclusive with --label)
-  --label <label>                    Target option by label (mutually exclusive with --value)
-  --force                            Skip confirmation prompt
-  --publish                          Publish the entity after the change
-  --dry-run                          Validate that the target option exists, without removing it
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -s, --solution <solution>              Solution unique name
+  --entity <entity>                      [Required] Logical name of the entity
+  -c, --column <column>                  [Required] Logical name of the Choice/Choices column
+  --value <value>                        Target option by value (mutually exclusive with --label)
+  --label <label>                        Target option by label (mutually exclusive with --value)
+  --force                                Skip confirmation prompt
+  --publish                              Publish the entity after the change
+  --dry-run                              Validate target option existence only. Dependencies and deletion feasibility are not checked. No changes persisted.
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

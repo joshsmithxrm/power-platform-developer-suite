@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.0.0] - 2026-12-24
 
-Version 1.9.0 was the pre-release of 2.0.0. Version 1.8.0 was prepared but never released.
+Versions 1.9.0 and 1.9.1 were the pre-releases of 2.0.0. Version 1.8.0 was prepared but never released.
 
 ### Added
 
