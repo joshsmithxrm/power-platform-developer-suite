@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands;
@@ -9,7 +10,7 @@ namespace PPDS.Cli.Tests.Commands;
 /// A file in an old Windows encoding is refused before the command connects. Before, each byte that is not UTF-8 was
 /// stored or sent as a replacement character, without a message (#2527).
 /// </summary>
-[Collection("Sequential")]
+[Collection(EnvironmentVariableMutatingCollection.Name)]
 [Trait("Category", "Unit")]
 public sealed class DamagedTextFileTests : IDisposable
 {
