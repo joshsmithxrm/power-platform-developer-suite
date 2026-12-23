@@ -52,7 +52,7 @@ ppds <command> [subcommand] [options]
 | `webresources` | Manage web resources |
 | `publish` | Publish customizations (web resources, entities, or all) |
 | `flows` | Manage Power Automate cloud flows |
-| `connections` | Manage Power Platform connections (Power Apps Admin API) |
+| `connections` | List Power Platform connections (Power Apps Admin API) |
 | `connection-references` | Manage connection references with orphan detection |
 | `deployment-settings` | Generate, sync, and validate deployment settings files |
 | `users` | Manage system users |

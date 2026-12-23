@@ -13,8 +13,8 @@ sidebar_position: 3
 ## What is wrong
 
 - **A profiles file that PPDS cannot read is deleted.** PPDS keeps your profiles in `profiles.json`. If the file is not valid JSON, the next PPDS command deletes it, with every profile in it. One extra comma after an edit by hand is enough. `ppds auth list` then says "No profiles configured." and does not say that it deleted a file.
-- **This can also happen without an edit.** PPDS 1.x writes the file in place. If the CLI, the VS Code extension or the MCP server reads it while another one is still writing, it can find half a file and delete it.
-- **One PPDS program can undo your selection in another.** The CLI, the terminal UI and the VS Code extension can save an older copy of the profiles over a newer one. This can undo `ppds auth select` or `ppds env select`, so a later command without `--environment` can run against the environment you had before.
+- **This can also happen without an edit.** PPDS 1.x writes the file in place. On Linux, a command that reads it while another PPDS program is still writing can find half a file and delete it. On Windows such a command stops with an error and the file stays. But if a write is cut off, for example by a crash, the next command deletes the half file that is left.
+- **One PPDS program can undo your selection in another.** The CLI, the terminal UI, the VS Code extension and the MCP server share the file, and each can save an older copy of the profiles over a newer one. The MCP server does this when an assistant uses `ppds_env_select`. This can undo `ppds auth select` or `ppds env select`, so a later command without `--profile` and `--environment` can run as the profile, or against the environment, that you had before.
 
 ## What can be lost
 
@@ -24,11 +24,11 @@ A command that ran against the wrong environment can have changed data there.
 
 ## What to do
 
-1. Update to PPDS 2.0.0 or later.
+1. Update every PPDS program that you use to 2.0.0 or later: the CLI, the VS Code extension and the MCP server. They share one file, so a 1.x program that stays can still delete it or save an old copy over it.
 2. Until then, keep a copy of `profiles.json`. It is in `%LOCALAPPDATA%\PPDS` on Windows and in `~/.ppds` on macOS and Linux, or in the folder that `PPDS_CONFIG_DIR` names. If your profiles are gone, put the copy back.
 3. Do not edit the file by hand. Use [`ppds auth update`](../cli/auth/update.md) and [`ppds auth name`](../cli/auth/name.md).
-4. Add `--environment` with the full URL to each command that connects, and above all to each command that writes.
-5. If you use the CLI and the VS Code extension side by side, and a write went to an environment that you did not expect, check the audit history of that environment.
+4. Add `--profile`, and `--environment` with the full URL, to each command that connects, and above all to each command that writes.
+5. If you use more than one PPDS program, and a write went to an environment that you did not expect, check the audit history of that environment.
 
 ## The fix
 
