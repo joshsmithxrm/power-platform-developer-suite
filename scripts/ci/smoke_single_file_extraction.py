@@ -15,6 +15,16 @@ import unittest
 import zipfile
 
 
+# ExitCodes.PreconditionFailed: a missing dependency or an unreadable package is Operation.Dependency.
+DEPENDENCY_EXIT_CODE = 10
+
+# "plugins extract" says this on stderr, also with --quiet, when it makes a new registration file (#1666).
+NEW_FILE_NOTE = (
+    "New registration file, version 2.0: plugins deploy resets optional values that the file leaves out. "
+    "To keep them as they are in Dataverse, use --registration-version 1.0."
+)
+
+
 def _cleanup_owned_tempdir(sandbox):
     """Bound retries for a Windows sharing violation in this fixture's own sandbox."""
     deadline = time.monotonic() + 5.0
@@ -112,18 +122,19 @@ class SingleFileExtractionTests(unittest.TestCase):
             encoding="utf-8", timeout=90, check=False,
         )
         diagnostic = f"exit={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}"
-        self.assertEqual(0 if succeeds else 2, result.returncode, diagnostic)
+        self.assertEqual(0 if succeeds else DEPENDENCY_EXIT_CODE, result.returncode, diagnostic)
         # Parsing the whole stream also rejects status text mixed into JSON stdout.
         try:
             envelope = json.loads(result.stdout)
         except json.JSONDecodeError:
             self.fail(diagnostic)
         self.assertIs(envelope["success"], succeeds, diagnostic)
-        # The startup version/platform header belongs on stderr. Any additional
-        # diagnostic (especially embedded-reference fallback warnings) fails the smoke.
+        # The startup version/platform header belongs on stderr, and so does the note about a
+        # new file. Any additional diagnostic (especially embedded-reference fallback warnings)
+        # fails the smoke.
         diagnostics = [line for line in result.stderr.splitlines() if line.strip()
                        and not line.startswith(("PPDS CLI v", "Platform: "))]
-        self.assertEqual([], diagnostics, diagnostic)
+        self.assertEqual([NEW_FILE_NOTE] if succeeds else [], diagnostics, diagnostic)
         self.assertFalse((self.fixture / "registrations.json").exists())
         return envelope
 
