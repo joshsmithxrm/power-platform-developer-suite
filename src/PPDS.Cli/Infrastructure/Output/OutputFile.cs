@@ -25,8 +25,9 @@ internal static class OutputFile
         command.Options.Add(option);
         command.Validators.Add(result =>
         {
-            if (result.GetResult(option) is null) return;
-            if (string.IsNullOrWhiteSpace(result.GetValue(option)))
+            // Without a value, the parser itself says so.
+            if (result.GetResult(option) is not { Tokens: [.., var name] }) return;
+            if (string.IsNullOrWhiteSpace(name.Value))
                 result.AddError("--output needs a file name.");
             else if (!isSelected(result))
                 result.AddError($"--output saves the {content}. Add {needed}.");
@@ -45,9 +46,12 @@ internal static class OutputFile
     }
 
     /// <summary>Writes the file, and says so: as the result with JSON output, otherwise on stderr.</summary>
-    /// <exception cref="PpdsException">The file was made since <see cref="EnsureNew"/>.</exception>
-    internal static async Task WriteAsync(string path, string text, IOutputWriter writer, CancellationToken cancellationToken)
+    /// <exception cref="PpdsException">There is no text, or the file was made since <see cref="EnsureNew"/>.</exception>
+    internal static async Task WriteAsync(string path, string? text, IOutputWriter writer, CancellationToken cancellationToken)
     {
+        if (text is null)
+            throw new PpdsException(ErrorCodes.Operation.NotFound, "Dataverse returned no text to save, so no file was written.");
+
         var fullPath = Path.GetFullPath(path);
         FileStream stream;
         try

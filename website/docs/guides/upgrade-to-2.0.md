@@ -169,7 +169,14 @@ A command line that still uses the old meaning is refused before it connects, al
 
 On Windows, output that you save or pipe is now UTF-8 without a byte order mark. Before, it used the old code page of the console. A character that this code page lacks, such as `€`, was lost: it became `?`. The console window looks the same as before, and Linux and macOS do not change.
 
-**In PowerShell, set this once in a session before you save, pipe or capture text or CSV from `ppds`:**
+**To save output to a file, use `--output <file>`.** It is right in every shell and needs no setting:
+
+- `forms get --raw`, `views get --raw` and `model-driven-app sitemap --raw`
+- `query sql -f csv` and `query fetch -f csv`
+
+It does not replace a file that exists.
+
+**If you use `>`, a pipe or a variable in PowerShell, set this once in a session first:**
 
 ```powershell
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
@@ -185,9 +192,11 @@ Without it, PowerShell still reads the output in the old code page. `Größe` th
 
 To have it in every session, put the line in your PowerShell profile (`$PROFILE`). It applies to every program that you start from PowerShell. `ppds` does not change this setting for you, because it would stay changed after the command has ended.
 
-JSON output (`-f json`) is right without the setting, because it writes these characters as `\u` escapes. In cmd and Git Bash there is nothing to set.
+JSON output (`-f json`) is also right without the setting, because it writes these characters as `\u` escapes. In cmd and Git Bash there is nothing to set.
 
 **A text file that is not valid UTF-8 is refused**, with exit code 3. This applies to files that a command stores, sends or runs, such as those for `forms set-xml`, `model-driven-app set-sitemap-xml`, `views set-fetchxml`, `api request --body-file`, `query sql --file` and `plugins deploy --config`. Before, each damaged character was replaced without a message. Save such a file as UTF-8. A UTF-16 file with a byte order mark, such as one that `>` writes in Windows PowerShell 5.1, is still read.
+
+Windows PowerShell 5.1 replaces `ö` and `€` with `?` when it pipes text into a program, so `ppds` cannot notice it. Use `--file` there instead of `--stdin`.
 
 ## JSON output in one format
 

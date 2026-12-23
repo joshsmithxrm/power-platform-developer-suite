@@ -26,7 +26,10 @@ tell, every `ppds` command that writes also refuses without
 writes and `ppds publish`. The examples below leave it out. Add it only after the
 approval.
 
-Save the original draft before mutation. Adding a direct column
+Save the original draft before mutation: add `--raw` and `--output <file>` to
+`ppds forms get`, `ppds views get` or `ppds model-driven-app sitemap`. Do not save
+it with `>`: PowerShell can damage characters such as `ö` and `€`, and `set-xml`
+would store them. `--output` does not replace a file that exists. Adding a direct column
 synchronizes its layout cell and FetchXML projection, repairing a missing projection when needed. Related cells use `alias.attribute`:
 
 ```text

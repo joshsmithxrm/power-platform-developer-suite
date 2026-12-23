@@ -113,11 +113,11 @@ Subcommands: `fetch`, `sql`, `explain`, `history`.
 # SQL over Dataverse (transpiled to FetchXML under the hood)
 ppds query sql "SELECT name, revenue FROM account WHERE statecode = 0" --top 100
 
-# Execute a saved FetchXML file and emit CSV for pipelines
-ppds query fetch --file ./queries/active-accounts.xml -f csv > accounts.csv
+# Execute a saved FetchXML file and save the rows as CSV
+ppds query fetch --file ./queries/active-accounts.xml -f csv --output accounts.csv
 ```
 
-In PowerShell, run `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()` first, or characters such as `ö` and `€` can be damaged in the file.
+`--output` writes UTF-8 in every shell and does not replace a file that exists. With `>`, PowerShell can damage characters such as `ö` and `€`.
 
 ### `metadata`
 

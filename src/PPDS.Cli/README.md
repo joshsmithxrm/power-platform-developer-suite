@@ -583,10 +583,10 @@ ppds query fetch --file queries/active-accounts.xml
 cat query.xml | ppds query fetch --stdin
 
 # Export to CSV file
-ppds query fetch --file query.xml -f csv > results.csv
+ppds query fetch --file query.xml -f csv --output results.csv
 ```
 
-In PowerShell, run `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()` first, or characters such as `ö` and `€` can be damaged in the file.
+`--output` writes UTF-8 in every shell and does not replace a file that exists. With `>`, PowerShell can damage characters such as `ö` and `€`.
 
 Dataverse sends at most 5,000 rows per request (500 for an elastic table). With `-f csv`, the command fails and writes no rows when there are more, unless you ask for one page (`--page`) or for no more rows than you get (`--top`).
 
@@ -600,6 +600,7 @@ Options:
 - `--paging-cookie` - Paging cookie for continuation
 - `--count` - Include total record count
 - `--output-format`, `-f` - Output format (Text, Json, or Csv)
+- `--output`, `-o` - Save the CSV to a new file. Needs `-f csv`
 
 #### SQL
 
@@ -619,7 +620,7 @@ ppds query sql "SELECT statecode, COUNT(*) AS cnt FROM account GROUP BY statecod
 ppds query sql "SELECT a.name, c.fullname FROM account a INNER JOIN contact c ON a.primarycontactid = c.contactid"
 
 # Export to CSV file
-ppds query sql "SELECT name, revenue FROM account" -f csv > accounts.csv
+ppds query sql "SELECT name, revenue FROM account" -f csv --output accounts.csv
 
 # Read further into a large result
 ppds query sql "SELECT name FROM account ORDER BY name, accountid OFFSET 5000 ROWS FETCH NEXT 5000 ROWS ONLY"
