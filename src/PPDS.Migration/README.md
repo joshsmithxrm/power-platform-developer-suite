@@ -20,6 +20,7 @@ using PPDS.Migration.Import;
 
 // Configure services
 var services = new ServiceCollection();
+services.AddLogging();
 
 services.AddDataverseConnectionPool(options =>
 {

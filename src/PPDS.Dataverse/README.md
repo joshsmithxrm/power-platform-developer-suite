@@ -213,6 +213,7 @@ await qaImporter.ImportAsync("data.zip", importOptions);
 ServiceProvider CreateProvider(string url)
 {
     var services = new ServiceCollection();
+    services.AddLogging();
     services.AddDataverseConnectionPool(options =>
     {
         options.Connections.Add(new DataverseConnection("Primary")
