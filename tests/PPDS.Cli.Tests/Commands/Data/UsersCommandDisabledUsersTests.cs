@@ -288,7 +288,7 @@ public class UsersCommandDisabledUsersTests
         var (exit, _, stderr) = await Run(result, OutputFormat.Text);
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Contains("Former (no domain): not mapped", stderr);
-        Assert.Contains("to the user who runs the import", stderr);
+        Assert.Contains("belongs to the user who runs data import or data copy", stderr);
         Assert.DoesNotContain("acknowledge", stderr);
         var (jsonExit, json, _) = await Run(result, OutputFormat.Json);
         Assert.Equal(ExitCodes.Success, jsonExit);
@@ -313,7 +313,7 @@ public class UsersCommandDisabledUsersTests
         Assert.Contains(" 3 source user(s) default to the importing user", stderr);
         Assert.Contains("3 source user(s) have no mapping (2 unmapped, 1 ambiguous).", stderr);
         Assert.Contains("keeps its owner", stderr);
-        Assert.Contains("to the user who runs the import.", stderr);
+        Assert.Contains("belongs to the user who runs data import or data copy", stderr);
         Assert.DoesNotContain(DisabledUnmapped.SystemUserId.ToString(), stderr);
     }
 
