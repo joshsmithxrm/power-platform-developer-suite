@@ -10,7 +10,7 @@ Contributors need none of this.
 ## 1. The agent's GitHub identity
 
 Agents working for the maintainer act as `ppds-agent`, never under the maintainer's own
-account ([operating rules](MERGE-POLICY.md#who-decides)).
+account, except to push a release tag that the maintainer has approved ([operating rules](MERGE-POLICY.md#who-decides)).
 
 1. Sign the agent account in to the GitHub CLI under its own configuration folder, so it
    never replaces your own sign-in:

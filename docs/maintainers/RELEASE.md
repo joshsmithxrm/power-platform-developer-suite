@@ -1,8 +1,8 @@
 # PPDS Release Operations
 
 How PPDS releases work: tags and versions, the publishing workflows and what they check, the credentials, the
-strong-name key and the distributed native runtime. The maintainer creates and pushes every tag and makes every
-publication ([VERSIONING.md](../VERSIONING.md#9-decisions-in-documents), rule 9.2).
+strong-name key and the distributed native runtime. Every tag and every publication needs the maintainer's
+explicit approval for that release ([VERSIONING.md](../VERSIONING.md#9-decisions-in-documents), rule 9.2).
 
 The steps of a release are in [docs/maintainers/runbooks/release.md](runbooks/release.md). The docs-site preview is in
 [docs/maintainers/runbooks/docs-release.md](runbooks/docs-release.md).
@@ -96,7 +96,7 @@ the branch, so the policy must name `release`. Only the `publish` job may reques
 nothing is restored, built, packed or signed there.
 
 A policy that nuget.org shows as active is not proof that it can publish. The token exchange and the upload stay
-unverified until the first real publish, which the maintainer makes after the final publication approval.
+unverified until the first real publish, after the maintainer's final publication approval.
 
 References: [NuGet trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing),
 [individual creator binding](https://github.com/NuGet/NuGetGallery/blob/main/src/NuGetGallery.Services/Authentication/Federated/FederatedCredentialService.cs#L396),

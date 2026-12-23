@@ -32,8 +32,8 @@ merging, this page wins.
 
 ## Who decides
 
-Agents working for the maintainer act as `ppds-agent`, never under the maintainer's account
-([setting up a maintainer machine](SETUP.md)). They work without asking, up to and including the
+Agents working for the maintainer act as `ppds-agent`, never under the maintainer's account,
+except to push a release tag that the maintainer has approved ([setting up a maintainer machine](SETUP.md)). They work without asking, up to and including the
 merge. The maintainer decides:
 
 - releases and publishing, repository settings and secrets
