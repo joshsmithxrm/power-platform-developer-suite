@@ -10,7 +10,7 @@ The [Model Context Protocol](https://modelcontextprotocol.io) is an open standar
 
 :::warning[Plug-in trace deletion in PPDS.Mcp 1.x]
 
-In PPDS.Mcp 1.2.2 and earlier, `ppds_plugin_traces_delete` can delete more plug-in traces than the call asks for, in some cases every trace in the environment. Start the server with `--read-only`, or turn the tool off in your MCP client. Read the [notice](../releases/trace-deletion-1x.md).
+In PPDS.Mcp 1.2.2 and earlier, `ppds_plugin_traces_delete` can delete more plug-in traces than the call asks for, in some cases every trace in the environment. PPDS.Mcp 2.0.0 has no tool that deletes, so update. Read the [notice](../releases/trace-deletion-1x.md).
 
 :::
 
@@ -27,7 +27,7 @@ This installs the `ppds-mcp-server` executable on your `PATH`. The server uses s
 Verify the install:
 
 ```bash
-ppds-mcp-server --help
+ppds-mcp-server --version
 ```
 
 ## Configure Claude Code
@@ -75,8 +75,7 @@ Example: one session locked to production, one that can switch between developme
       "command": "ppds-mcp-server",
       "args": [
         "--profile", "prod",
-        "--environment", "https://contoso.crm.dynamics.com",
-        "--read-only"
+        "--environment", "https://contoso.crm.dynamics.com"
       ]
     },
     "ppds-dev": {

@@ -7,7 +7,7 @@ Read one account from an environment where you have permission to view accounts.
 
 :::warning[Data-correctness notice]
 
-SQL run through PPDS 1.x can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions. Read the [data-correctness notice](../reference/releases/data-correctness-1x.md).
+SQL run through PPDS 1.x can return or change the wrong rows. This is fixed in 2.0.0, so update before you use SQL. Read the [data-correctness notice](../reference/releases/data-correctness-1x.md).
 
 :::
 

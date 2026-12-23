@@ -6,8 +6,9 @@ description: Inspect drafts, preserve view projections, and publish scoped metad
 # Edit views forms and app selections
 
 Power Platform Developer Suite (PPDS) edits views and forms through the CLI.
-This guide describes **CLI 1.4.2** and **CLI 1.4.3**, the current release.
-Version 1.4.3 does not change these commands. See the [1.4.2 release notes](../reference/releases/maintenance-2026-10.md).
+This guide describes **CLI 2.0**. To write to a production environment, add
+`--confirm-env` with its full URL to each command that writes. See the
+[upgrade guide](./upgrade-to-2.0.md#writes-to-production-need---confirm-env).
 
 ## Select and inspect the target
 
@@ -39,7 +40,7 @@ ppds forms get --entity account --form <form-id> --unpublished --raw --output or
 
 ## Keep visible columns and query projections aligned
 
-CLI 1.4.2's `views add-column` maintains the layout cell and FetchXML
+`views add-column` maintains the layout cell and FetchXML
 projection, including repair of an existing cell whose projection is missing.
 It preserves other filters, sorts, keys, and links.
 
@@ -99,7 +100,7 @@ specified. Execute the saved query afterward to check what the app displays.
 
 ## Preserve app selections and localized navigation
 
-CLI 1.4.2 resolves the complete requested form/view/chart selection
+The CLI resolves the complete requested form/view/chart selection
 before changing the app. Duplicate names return candidate IDs; use an ID to
 disambiguate. Retained selections stay in place, additions precede removals,
 and later server failures can leave partial state. Inspect the app draft before
@@ -129,7 +130,7 @@ ppds model-driven-app set-sitemap-xml --app <app> --xml navigation.xml --publish
 
 ## Preserve Timeline configuration
 
-CLI 1.4.2's FormXML schema accepts the standard Timeline parameter
+The CLI's FormXML schema accepts the standard Timeline parameter
 `UClientActivitiesConfigurationJSON`. Direct XML writes and unrelated
 structured edits preserve that configuration while known parameter types and
 form structure remain validated. This is a specific schema correction;

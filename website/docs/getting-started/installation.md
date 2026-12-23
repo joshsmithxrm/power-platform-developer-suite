@@ -71,7 +71,7 @@ Connection pooling, bulk operations, and resilience for Dataverse.
 
 PPDS.Dataverse signs in by itself, with a client secret, a certificate or OAuth. You need no other package. For a managed identity and other ways, [get the token yourself](../guides/authentication.md#sign-in-from-c).
 
-PPDS.Auth is no longer published. Version 1.1.2 is the last one and stays on NuGet, without further fixes once PPDS 2.0 is out. If you use it, set the sign-in on the `DataverseConnection` of PPDS.Dataverse instead.
+PPDS.Auth is no longer published. Version 1.1.2 is the last one and stays on NuGet, without further fixes. If you use it, set the sign-in on the `DataverseConnection` of PPDS.Dataverse instead.
 
 ### Package References
 
