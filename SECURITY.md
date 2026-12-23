@@ -102,9 +102,10 @@ With the four `PPDS_*` sign-in variables, the CLI needs no profile and saves no 
 
 MSAL caches tokens locally for convenience. The cache location varies by platform:
 - **Windows**: `%LOCALAPPDATA%\PPDS\`
-- **macOS/Linux**: `~/.ppds/`
+- **macOS**: the Keychain
+- **Linux**: the keyring, or `~/.ppds/` when there is no keyring
 
-**Mitigation:** Windows, macOS and the Linux keyring protect the cache. On Linux without a keyring it is a file that is not encrypted. On a shared machine, run `ppds auth clear` after use. It deletes all profiles, their saved secrets and the token cache file.
+**Mitigation:** Windows, macOS and the Linux keyring protect the cache. On Linux without a keyring it is a file that is not encrypted. On a shared machine, run `ppds auth clear` after use. It deletes all profiles, their saved secrets and the saved sign-in tokens: the token cache file and, on macOS and Linux, the entry in the Keychain or keyring. If something cannot be removed, the command says so.
 
 ### 2. CLI History
 

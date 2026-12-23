@@ -27,6 +27,8 @@ PPDS for VS Code 2.0.0 and PPDS.Plugins 3.1.1 belong to this release. They have 
 - Deleting plug-in traces can delete more or other traces than you chose. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/trace-deletion-1x.md).
 - A `profiles.json` that PPDS cannot read is deleted with every profile in it, and one PPDS program can undo the environment that you selected in another. This affects PPDS.Auth 1.1.2 and earlier too. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/saved-profiles-1x.md).
 
+**On a Mac, signing in with a user account works.** In the CLI 1.0.0 to 1.4.3 it stopped with an error about `keyChainServiceName`. This is fixed in the CLI, the MCP server and the extension (#2567).
+
 PPDS.Auth and PPDS.Query are no longer published. The [PPDS.Auth changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Auth/CHANGELOG.md) says what changed in signing in and in saved profiles.
 
 Thanks to [@jklosinski](https://github.com/jklosinski), whose contributions and detailed reports shaped the changes to forms, views and metadata.
