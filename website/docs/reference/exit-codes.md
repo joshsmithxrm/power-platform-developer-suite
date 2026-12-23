@@ -8,6 +8,8 @@ sidebar_position: 6
 
 A command that fails says why with an error code, such as `Plugin.HasChildren`, and ends with an exit code. The error code decides the exit code, so a script can test either one. With `--output-format Json` the error code is `error.code` in the output. In text output it is shown only for some errors, so use JSON to read it.
 
+`plugins deploy` is an exception: it exits 12 when a write was not confirmed, also when `error.code` is about something that failed later. Test the exit code there, or read the `errorCode` of each assembly in `data`.
+
 This page describes PPDS 2.0. Within a major version, an error code keeps its exit code.
 
 ## What an exit code means
@@ -69,7 +71,7 @@ Every command can return the error codes that start with `Auth.`, `Connection.`,
 | `metadata` | `MetadataAuthoring.*` | `metadata entity delete`, `metadata attribute delete`, `metadata relationship delete`, `metadata key delete`, `metadata optionset delete`: exit 10 when `--dry-run` finds other components that depend on it<br/>`metadata entity delete`, `metadata attribute delete`, `metadata relationship delete`, `metadata key delete`, `metadata optionset delete`: exit 12 when `--dry-run` cannot read all the dependencies |
 | `model-driven-app` | `ModelDrivenApp.*` | `model-driven-app inspect-app-assistant`: exit 10 when the diagnosis found a problem; it is in the output |
 | `plugin-traces` | `PluginTrace.*` |  |
-| `plugins` | `Plugin.*`, `CustomApi.*` | `plugins clean`: exit 1 when some of the registrations were not deleted<br/>`plugins diff`: exit 1 when the environment differs from the file<br/>`plugins diff`: exit 12 when a part of the environment could not be read<br/>`plugins deploy`: exit 2 when an assembly was not deployed; its own error code is in the output<br/>`plugins deploy`: exit 1 when the check after the deployment found a difference<br/>`plugins deploy`: exit 12 when the check after the deployment could not be completed |
+| `plugins` | `Plugin.*`, `CustomApi.*` | `plugins clean`: exit 1 when some of the registrations were not deleted<br/>`plugins diff`: exit 1 when the environment differs from the file<br/>`plugins diff`: exit 12 when a part of the environment could not be read<br/>`plugins deploy`: exit 2 when an assembly was not deployed; its own error code is in the output<br/>`plugins deploy`: exit 1 when the check after the deployment found a difference<br/>`plugins deploy`: exit 12 when Dataverse did not confirm a write for one of the assemblies, also when something else in the file failed<br/>`plugins deploy`: exit 12 when the check after the deployment could not be completed |
 | `publish` | `WebResource.*`, `Solution.*` |  |
 | `query` | `Query.*` |  |
 | `schema` |  | `schema compare`: exit 1 when the highest severity of the differences is Warning<br/>`schema compare`: exit 8 when the highest severity of the differences is Error |

@@ -268,6 +268,7 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 |---|---|---|
 | A write was sent and could not be confirmed: a change of a table, column or choice (`MetadataAuthoring.WriteNotConfirmed`, `MetadataAuthoring.PublishNotCompleted`), the publish after it, `solutions import`, `flows enable`, `flows disable`, a view, a plug-in step or image, `forms repair-bindings` | 1, 2 or 10 | 12 |
 | Dataverse did not answer any other change that a command sent, such as `publish --all` or `plugins enable` (`Operation.WriteNotConfirmed`). `webresources push` goes on with the next file: it names the one that failed and exits 1, as before | 2 or 4 | 12 |
+| Dataverse did not answer a write of `plugins deploy` for one of the assemblies, also when something else in the file failed | 2 | 12 |
 | `import-jobs wait` stopped waiting, so the import can still be running | 2 | 12 |
 | Dataverse did not answer a change of a table, column or choice in time | 4 | 12 |
 | `api request` sent a POST, PATCH, PUT or DELETE and Dataverse did not answer | 3 | 12 |

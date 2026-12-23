@@ -53,6 +53,12 @@ public static class ExceptionMapper
         return StructuredError.Create(code, message, details, target, debug);
     }
 
+    /// <summary>Whether somebody stopped the command. A request that got no answer in time can end in the same exception.</summary>
+    /// <param name="ex">The exception that ended the work.</param>
+    /// <param name="cancellationToken">The token of the command.</param>
+    internal static bool WasCancelled(OperationCanceledException ex, CancellationToken cancellationToken)
+        => cancellationToken.IsCancellationRequested || Map(ex).Code == ErrorCodes.Operation.Cancelled;
+
     /// <summary>
     /// Maps an exception to the exit code of its error code (<see cref="ErrorExitCodes"/>), so that the exit code and
     /// the code in the error <see cref="Map"/> builds always agree.

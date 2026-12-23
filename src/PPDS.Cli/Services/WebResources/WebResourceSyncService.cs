@@ -685,7 +685,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                         _logger.LogWarning(ex, "Failed to upload web resource {Name}", item.Name);
                         lock (uploadLock)
                         {
-                            errors.Add(new ErrorResource(item.Name, ex.Message));
+                            errors.Add(new ErrorResource(item.Name, WriteFailure(ex)));
                         }
                     }
                     finally
@@ -709,7 +709,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                 {
                     // Record but do not throw — successful uploads still need their read-back.
                     _logger.LogWarning(ex, "Publish failed for {Count} uploaded web resource(s)", uploadedIds.Count);
-                    errors.Add(new ErrorResource("(publish)", ex.Message));
+                    errors.Add(new ErrorResource("(publish)", WriteFailure(ex)));
                 }
             }
 
@@ -893,6 +893,10 @@ public class WebResourceSyncService : IWebResourceSyncService
             rootAbsolute,
             tracking with { Resources = new Dictionary<string, TrackedResource>(resources, StringComparer.OrdinalIgnoreCase) },
             cancellationToken);
+
+    /// <summary>Why a write failed. When Dataverse did not answer, it says that the change may have been made.</summary>
+    private static string WriteFailure(Exception ex)
+        => ExceptionMapper.Map(ex) is { Code: ErrorCodes.Operation.WriteNotConfirmed } unconfirmed ? unconfirmed.Message : ex.Message;
 
     /// <summary>SHA256 of the UTF-8 encoding of a text, as sent by <see cref="IWebResourceService.UpdateContentAsync(Guid, string, CancellationToken, string?)"/>.</summary>
     private static string ContentHash(string text) => WebResourceTrackingFile.ComputeHash(Encoding.UTF8.GetBytes(text));
