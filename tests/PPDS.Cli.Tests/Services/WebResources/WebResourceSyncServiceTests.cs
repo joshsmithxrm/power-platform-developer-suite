@@ -1080,6 +1080,56 @@ public class WebResourceSyncServiceTests : IDisposable
         (await TrackedAppAsync()).Should().Match<TrackedResource>(t => t.Pending == null && t.Hash == HashOf("v2-local"));
     }
 
+    /// <summary>GH #2098: a request that gets no answer in time ends as a cancelled task, which stopped the whole push.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_OneUploadTimesOut_TheOtherIsPushedPublishedAndRecorded(bool sent)
+    {
+        const string other = "new_/scripts/other.js";
+        _fake.AddText(App, "v1");
+        _fake.AddText(other, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "other.js"), "v2-other");
+        var timeout = new TaskCanceledException();
+        // The pooled client sets this on a write that was sent and not answered.
+        if (sent) timeout.Data[ExceptionMapper.WriteNotAnsweredKey] = true;
+        _fake.UpdateFault = name => name == App ? timeout : null;
+
+        var result = await _service.PushAsync(PushOpts(publish: true), null);
+
+        result.Pushed.Should().ContainSingle(p => p.Name == other);
+        result.PublishedCount.Should().Be(1);
+        _fake.PublishCalls.Should().ContainSingle().Which.Should().Equal(_fake.IdOf(other));
+        var error = result.Errors.Should().ContainSingle(e => e.Name == App).Which;
+        error.NotAnswered.Should().Be(sent);
+        error.Error.Contains("may have been made", StringComparison.Ordinal).Should().Be(sent);
+        var tracked = (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources;
+        tracked[other].Should().Match<TrackedResource>(t => t.Pending == null && t.Hash == HashOf("v2-other"));
+        tracked[App].Should().Match<TrackedResource>(t => t.Pending != null && t.Hash == HashOf("v1"));
+    }
+
+    [Fact]
+    public async Task Push_StoppedDuringAnUpload_Stops()
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        using var stop = new CancellationTokenSource();
+        _fake.UpdateFault = _ =>
+        {
+            stop.Cancel();
+            return new TaskCanceledException { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } };
+        };
+
+        var act = () => _service.PushAsync(PushOpts(publish: true), null, stop.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _fake.PublishCalls.Should().BeEmpty();
+        (await TrackedAppAsync()).Pending.Should().NotBeNull();
+    }
+
     // ─── "Did not land" needs the baseline's text as well as its time ──────────
 
     /// <summary>Pull v1, edit to v2-local, and push while the upload fails: the server keeps v1, the write stays pending.</summary>

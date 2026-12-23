@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -116,6 +117,41 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         run.Stdout.Should().Contain("--overwrite-conflicts");
         run.Stdout.Should().NotContain("--allow-other-environment").And.NotContain("--force");
         _fake.UpdateContentCallCount.Should().Be(0);
+    }
+
+    /// <summary>GH #2098: the output lists what was uploaded, and the exit code says to look at the environment first.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task UploadWithoutAnAnswer_ExitsIncomplete_AndListsTheOthers(bool conflict, bool answered)
+    {
+        const string uploaded = "new_/scripts/uploaded.js", changed = "new_/scripts/changed.js";
+        _fake.AddText(uploaded, "v1");
+        _fake.AddText(changed, "v1");
+        await PullAndEditAsync(serverChanged: false);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "uploaded.js"), "v2-uploaded");
+        if (conflict) await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "changed.js"), "v2-changed");
+        var failure = new TaskCanceledException();
+        if (!answered) failure.Data[ExceptionMapper.WriteNotAnsweredKey] = true;
+        _fake.UpdateFault = name => name switch
+        {
+            Resource => failure,
+            changed => new PpdsException(ErrorCodes.WebResource.Conflict, "Changed."),
+            _ => null,
+        };
+
+        var run = await RunAsync(PulledFrom, overwriteConflicts: false, allowOtherEnvironment: false, dryRun: false, json: true);
+
+        run.Exit.Should().Be(answered ? ExitCodes.PartialSuccess : ExitCodes.Incomplete, run.Stdout);
+        using var json = JsonDocument.Parse(run.Stdout);
+        json.RootElement.GetProperty("data").GetProperty("pushed").EnumerateArray().Select(p => p.GetProperty("name").GetString())
+            .Should().Equal(uploaded);
+        json.RootElement.GetProperty("data").GetProperty("conflicts").GetArrayLength().Should().Be(conflict ? 1 : 0);
+        json.RootElement.TryGetProperty("error", out var error).Should().Be(!answered);
+        if (answered) return;
+        error.GetProperty("code").GetString().Should().Be(ErrorCodes.Operation.WriteNotConfirmed);
+        error.GetProperty("message").GetString().Should().Contain(Resource).And.NotContain(uploaded);
     }
 
     [Theory]
