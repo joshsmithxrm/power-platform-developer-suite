@@ -385,6 +385,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         var toReconcile = new List<UploadItem>();
         // Files that an earlier push uploaded but did not publish (#2098). Only filled when this push publishes.
         var arrived = new List<UploadItem>();
+        var damaged = new List<string>();
 
         // The entries as they will be written back. Only used for a push to the recorded environment.
         var current = new Dictionary<string, TrackedResource>(tracking.Resources, StringComparer.OrdinalIgnoreCase);
@@ -410,10 +411,29 @@ public class WebResourceSyncService : IWebResourceSyncService
                 continue;
             }
 
-            var local = await LocalSnapshot.ReadAsync(absolutePath, cancellationToken);
-            var item = new UploadItem(name, entry, absolutePath, local);
+            var bytes = await File.ReadAllBytesAsync(absolutePath, cancellationToken);
+            var fileHash = WebResourceTrackingFile.ComputeHash(bytes);
+            var unsettled = record && entry.Pending is not null;
+            if (!unsettled && HashEqual(fileHash, entry.Hash))
+            {
+                skipped.Add(new SkippedResource(name, "unchanged"));
+                continue;
+            }
 
-            if (record && entry.Pending is not null)
+            string content;
+            try
+            {
+                content = TextFile.Decode(bytes, name);
+            }
+            catch (PpdsException)
+            {
+                damaged.Add(name);
+                continue;
+            }
+
+            var item = new UploadItem(name, entry, absolutePath, new LocalSnapshot(fileHash, content, ContentHash(content)));
+
+            if (unsettled)
             {
                 // An earlier push is not confirmed: settle it before the unchanged check, even with
                 // --overwrite-conflicts, so nothing is sent on the strength of an unverified baseline.
@@ -421,13 +441,15 @@ public class WebResourceSyncService : IWebResourceSyncService
                 continue;
             }
 
-            if (HashEqual(local.FileHash, entry.Hash))
-            {
-                skipped.Add(new SkippedResource(name, "unchanged"));
-                continue;
-            }
-
             candidates.Add(item);
+        }
+
+        if (damaged.Count > 0)
+        {
+            // Sent as they are, the damaged characters would be stored as replacement characters (#2527).
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"Nothing was pushed, because {damaged.Count} changed file(s) are not valid UTF-8 text: {string.Join(", ", damaged.Order(StringComparer.OrdinalIgnoreCase))}. " +
+                "Save them as UTF-8 and push again.");
         }
 
         // Phase 1b: reconcile unconfirmed pushes with the server draft (recorded environment only).
@@ -1020,24 +1042,11 @@ public class WebResourceSyncService : IWebResourceSyncService
         return name.TrimStart('/', '\\');
     }
 
-    /// <summary>A local file read once: the hash of its bytes and the text decoded from those same bytes.</summary>
-    private sealed record LocalSnapshot(string FileHash, string Content, string ContentHash)
-    {
-        public static async Task<LocalSnapshot> ReadAsync(string path, CancellationToken cancellationToken)
-        {
-            var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
-
-            // Decoded as File.ReadAllText decodes: UTF-8 unless a byte-order mark names another encoding, the mark
-            // dropped and invalid bytes replaced. The text can therefore differ from the bytes, hence two hashes.
-            string content;
-            using (var reader = new StreamReader(new MemoryStream(bytes, writable: false), Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
-            {
-                content = reader.ReadToEnd();
-            }
-
-            return new LocalSnapshot(WebResourceTrackingFile.ComputeHash(bytes), content, WebResourceSyncService.ContentHash(content));
-        }
-    }
+    /// <summary>
+    /// A local file read once: the hash of its bytes and the text decoded from those same bytes, without a byte order
+    /// mark. The text can therefore differ from the bytes, hence two hashes.
+    /// </summary>
+    private sealed record LocalSnapshot(string FileHash, string Content, string ContentHash);
 
     private sealed record UploadItem(string Name, TrackedResource Tracked, string AbsolutePath, LocalSnapshot Local)
     {

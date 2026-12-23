@@ -179,15 +179,16 @@ Without it, PowerShell still reads the output in the old code page. `Größe` th
 
 | You use | Windows PowerShell 5.1 | PowerShell 7 |
 |---|---|---|
-| `ppds ... > file` | Needs the setting | Right without it |
-| `ppds ... \| Set-Content file`, or another pipe | Needs the setting | Needs the setting |
+| `ppds ... > file` | Needs the setting | Right without it from 7.4 |
+| `ppds ... \| Set-Content file` | Needs the setting and `Set-Content -Encoding utf8` | Needs the setting |
+| Another pipe | Needs the setting | Needs the setting |
 | `$text = ppds ...` | Needs the setting | Needs the setting |
 
 To have it in every session, put the line in your PowerShell profile (`$PROFILE`). It applies to every program that you start from PowerShell. `ppds` does not change this setting for you, because it would stay changed after the command has ended.
 
 JSON output (`-f json`) is right without the setting, because it writes these characters as `\u` escapes. In cmd and Git Bash there is nothing to set.
 
-**A text file that is not valid UTF-8 is refused**, with exit code 3. This applies to files that a command stores, sends or runs, such as those for `forms set-xml`, `model-driven-app set-sitemap-xml`, `views set-fetchxml`, `api request --body-file`, `query sql --file` and `plugins deploy --config`. Before, each damaged character was replaced without a message. Save such a file as UTF-8. A UTF-16 file with a byte order mark, such as one that `>` writes in Windows PowerShell 5.1, is still read.
+**A text file that is not valid UTF-8 is refused**, with exit code 3. This applies to files that a command stores, sends or runs, such as those for `forms set-xml`, `model-driven-app set-sitemap-xml`, `views set-fetchxml`, `api request --body-file`, `query sql --file` and `plugins deploy --config`. `webresources push` then sends nothing and names the files. Before, each damaged character was replaced without a message. Save such a file as UTF-8. A UTF-16 file with a byte order mark, such as one that `>` writes in Windows PowerShell 5.1, is still read.
 
 ## JSON output in one format
 
