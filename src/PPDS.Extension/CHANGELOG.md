@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.8.0] - Unreleased
+## [2.0.0] - Unreleased
+
+Version 1.9.0 is the pre-release of 2.0.0: it has the same changes, and is only on the Marketplace's pre-release channel. Version 1.8.0 was prepared but never released.
 
 ### Added
 
@@ -38,14 +40,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking: the `ppds.openNotebooks` command is removed.** It did the same as `ppds.newNotebook` (**PPDS: New Notebook**); the Tools view's notebook entry, now labelled **New Notebook**, runs that command. A keybinding to `ppds.openNotebooks` must be changed to `ppds.newNotebook`. The Command Palette no longer lists commands that act only on a right-clicked Profiles-tree or Plugin Registration node (the nine environment-node **Open ...** commands, **Set as Default**, **Test Connection**, **Copy URL**, **Remove Environment**, **Select Profile**, **Rename**/**Delete Profile**, **Invalidate Tokens**, **Move Up**/**Move Down** and the four plugin tree actions), so no two palette entries share a title and none of them silently does nothing; **Set Default Environment by URL...** is now listed (#1730).
 - Bundle the self-contained .NET 10.0.16 CLI on the existing four VSIX targets. No separate runtime install is needed; native OS dependencies still apply. Candidate validation executes the actual archived CLI on matching native hosts without contacting Dataverse or publishing a package.
 
-- Bundled the matching CLI 1.5.0 release, including bounded flow activation, form-write safeguards and plugin/web-resource reliability fixes. Update the Extension and bundled daemon together; missing or mismatched captured identity fails closed with recovery guidance.
+- The extension contains the CLI of the same PPDS release, including bounded flow activation, form-write safeguards and plugin/web-resource reliability fixes. Update the Extension and bundled daemon together; missing or mismatched captured identity fails closed with recovery guidance.
 - **Breaking: the extension no longer starts a `ppds` from PATH unless you allow it, and refuses a daemon on another protocol version.** Before, when the bundled daemon was missing or not executable (and there was no development build), the extension silently started whatever `ppds` came first on PATH, of any version. Now it starts one from PATH only when the new setting `ppds.daemon.allowPathFallback` is on (in user settings only: a workspace's settings cannot turn it on), and otherwise shows an error naming the setting. At start-up the extension calls the daemon's new `daemon/hello` method with its protocol version and sends no other request until the daemon has answered; it refuses the whole connection, with one notification saying whether to update the daemon or the extension, when the daemon reports a lower, higher or no protocol version; this includes every daemon released before this version. A refusal is remembered: later commands fail with the same message without starting that daemon again, until the binary or the setting changes or you run **PPDS: Restart Daemon**. The log names the binary started (bundled, debug build or PATH, with its full path) and the daemon's version. What breaks: running the extension against a globally installed `ppds` (for example a .NET tool) needs `"ppds.daemon.allowPathFallback": true`, and that `ppds` must be the version that matches the extension. Marketplace installs, which bundle the matching daemon, are unaffected (#1729).
 - Updated vscode-jsonrpc from 9.0.2 to 10.0.0 (#1510).
 - Panels accept messages only from VS Code.
 - Refreshed development/packaging tooling: `@vscode/vsce` 3.9.2 to 4.1.0, `@vscode/test-electron` 3.0.0 to 3.1.0, ESLint 10.5.0 to 10.14.0, typescript-eslint 8.70.0 to 8.72.2 and Stylelint 17.14.0 to 17.16.0 (#1494, #1455, #1451, #1454, #1496, #1583, #1585).
 - Updated `minimatch` from 11.0.9 to 11.0.21 in the TypeScript lint tools. The installed extension does not contain it (#2304).
 - Repository development/packaging tooling now uses Node 26. The VS Code requirement remains `^1.116.0`; Extension execution is separately qualified in its Node 22 host. Tooling Node versions do not redefine the Extension host runtime (#1445).
-- The planned stable-channel release follows the even-minor convention. Per-cell environment overrides remain deferred; see the [coordinated notes and migration guidance](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/releases/v1.8.0.md).
 
 ### Fixed
 
