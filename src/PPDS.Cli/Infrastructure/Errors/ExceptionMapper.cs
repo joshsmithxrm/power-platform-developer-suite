@@ -60,6 +60,16 @@ public static class ExceptionMapper
         => cancellationToken.IsCancellationRequested || Map(ex).Code == ErrorCodes.Operation.Cancelled;
 
     /// <summary>
+    /// The code of a read that failed: a connection or sign-in that failed keeps its own, so that the exit code says it.
+    /// Anything else gets <paramref name="otherwise"/>.
+    /// </summary>
+    internal static string CodeOfFailedRead(Exception ex, string otherwise = ErrorCodes.Query.ExecutionFailed)
+    {
+        var code = Map(ex).Code;
+        return ErrorExitCodes.Of(code) is ExitCodes.ConnectionError or ExitCodes.AuthError ? code : otherwise;
+    }
+
+    /// <summary>
     /// Maps an exception to the exit code of its error code (<see cref="ErrorExitCodes"/>), so that the exit code and
     /// the code in the error <see cref="Map"/> builds always agree.
     /// </summary>

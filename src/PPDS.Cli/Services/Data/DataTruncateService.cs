@@ -440,7 +440,7 @@ public sealed class DataTruncateService : IDataTruncateService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to read a page of {Entity} for truncate", entity);
-            throw new PpdsException(CodeOfFailedRead(ex), $"Failed to read the records of '{entity}': {ex.Message}", ex);
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex), $"Failed to read the records of '{entity}': {ex.Message}", ex);
         }
     }
 
@@ -474,18 +474,8 @@ public sealed class DataTruncateService : IDataTruncateService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to count records for entity {Entity}", entity);
-            throw new PpdsException(CodeOfFailedRead(ex), $"Failed to count records for '{entity}': {ex.Message}", ex);
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex), $"Failed to count records for '{entity}': {ex.Message}", ex);
         }
-    }
-
-    /// <summary>
-    /// The code of a read that failed: a connection or sign-in that was lost keeps its own, so that the exit code says
-    /// it. Anything else is a failed query.
-    /// </summary>
-    private static string CodeOfFailedRead(Exception ex)
-    {
-        var code = ExceptionMapper.Map(ex).Code;
-        return ErrorExitCodes.Of(code) is ExitCodes.ConnectionError or ExitCodes.AuthError ? code : ErrorCodes.Query.ExecutionFailed;
     }
 
     private async Task<string> ReadPrimaryIdAsync(string entity, CancellationToken cancellationToken)
@@ -509,7 +499,7 @@ public sealed class DataTruncateService : IDataTruncateService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to read the primary id column of entity {Entity}", entity);
-            var code = CodeOfFailedRead(ex);
+            var code = ExceptionMapper.CodeOfFailedRead(ex);
             throw new PpdsException(code,
                 code == ErrorCodes.Query.ExecutionFailed
                     ? $"The primary id column of '{entity}' could not be read (does the table exist?). Nothing was deleted."
