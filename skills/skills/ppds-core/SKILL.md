@@ -79,12 +79,13 @@ These rules are not style; agents must follow them.
    `ppds_auth_who` (MCP) and state the environment to the user before the
    first write of a session. `ppds env config <url> --show` prints its type:
    `Production`, `Sandbox`, `Development`, `Test` or `Trial`; no `Type` line means
-   `Unknown`. **Treat `Unknown` like `Production`: get the user's approval for
-   the exact change.** Every command that writes refuses such an environment
-   without `--confirm-env <url>` (exit code 11): add it only after that approval.
-   `--force` does not replace it. For `ppds data update` and `ppds data delete`,
-   `--reviewed` with the code of the preview does. Never save another type with
-   `ppds env config --type` to get past the question.
+   that none is saved. **Treat that and `Unknown` like `Production`: get the user's
+   approval for the exact change.** Every command that writes refuses such an
+   environment without `--confirm-env <url>` (exit code 11), unless no type is saved and
+   Dataverse reports a sandbox, developer or trial environment. A write that PPDS does
+   not refuse needs the approval too. Add `--confirm-env` only after it. `--force` does
+   not replace that option; `--reviewed` of `ppds data update` and `delete` does. Never
+   change or remove the type with `ppds env config` to get past the question.
 
 2. **Multi-environment confirmation.** When a session has touched more than
    one environment, or a command carries an explicit `--environment`

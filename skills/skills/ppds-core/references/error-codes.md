@@ -77,9 +77,9 @@ the user, and repeat only what is missing:
 
 ## Error codes by category (`error.code`)
 
-The error code decides the exit code, with one exception: a `ppds data load`,
-`update` or `delete` that was stopped exits 12 with any `error.code` if some records
-got no answer. A
+The error code decides the exit code, with one exception: `ppds plugins deploy`, and a
+`ppds data load`, `update` or `delete` that was stopped, exit 12 with any
+`error.code` if a write got no answer. So test the exit code there. A
 command that ran and reports on its result, such as a comparison, a deployment or
 a data command with failed records, can exit 1, 2, 8, 10 or 12 without an
 `error.code`: then read `data`.
@@ -129,7 +129,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Operation.Duplicate` | The name is taken, or matches several records; nothing was written. The message says which records — update the right one instead. |
 | `Environment.ConfirmationRequired` | The environment is protected; nothing was written — show the user the change and the URL in the message, and add `--confirm-env <url>` only after they agree. |
 | `Environment.ConfirmationTargetMismatch` | `--confirm-env` names another environment than the command would write to; nothing was written — find out which one the user means before you correct either address. |
-| `Environment.ProtectionLoweringConfirmationRequired` | `ppds env config --type` would make writes to this environment run without confirmation; nothing was saved — that is the user's decision, never a step on the way to a write. |
+| `Environment.ProtectionLoweringConfirmationRequired` | `ppds env config --type` or `--remove` could make writes to this environment run without confirmation; nothing was saved or removed — that is the user's decision, never a step on the way to a write. |
 | `Operation.SelectionChanged` | The records of a `data update` or `data delete` changed after the preview; nothing was written — preview again and show the user the new preview, never retry with `--force`. |
 | `Data.NoRecords`, `Data.LimitExceeded` | The file or filter gives no records, or more than `--max-affected`; nothing was written — check the selection, and raise the limit only if the user expects that many. |
 | `Data.MappingIncomplete`, `Data.MappingInvalid` | `ppds data load` could not match every column, or refused the mapping file; nothing was written — see exit codes 7 and 8. |
