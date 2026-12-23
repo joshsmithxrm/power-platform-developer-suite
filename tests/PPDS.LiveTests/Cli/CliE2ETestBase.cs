@@ -158,6 +158,10 @@ public abstract class CliE2ETestBase : IAsyncLifetime
         CancellationToken cancellationToken,
         string[] args)
     {
+        // The configuration folder of the test does not isolate the credential store or the keyring.
+        if (args is ["auth", "clear", ..] && !CliE2EAuthClearFactAttribute.IsThrowawayComputer)
+            throw new InvalidOperationException("'ppds auth clear' would remove the user's own secrets. Use [CliE2EAuthClearFact].");
+
         EnsureCommandMayStart();
         cancellationToken.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo

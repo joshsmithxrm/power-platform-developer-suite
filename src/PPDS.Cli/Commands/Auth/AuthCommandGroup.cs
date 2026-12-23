@@ -1170,34 +1170,45 @@ public static class AuthCommandGroup
         try
         {
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
-            var store = localProvider.GetRequiredService<ProfileStore>();
-            var collection = await store.LoadAsync(cancellationToken);
-
-            if (collection.Count == 0)
-            {
-                Console.Error.WriteLine("No profiles to clear.");
-                return ExitCodes.Success;
-            }
-
-            store.Delete();
-
-            // Clear all MSAL token caches (file + platform-specific secure storage)
-            await TokenCacheManager.ClearAllCachesAsync();
-            Console.Error.WriteLine("Authentication profiles and token cache removed");
-
-            // Clear secure credential store
-            var credentialStore = localProvider.GetRequiredService<ISecureCredentialStore>();
-            await credentialStore.ClearAsync(cancellationToken);
-
-            Console.Error.WriteLine("Stored credentials removed");
-
-            return ExitCodes.Success;
+            var result = await localProvider.GetRequiredService<IProfileService>().ClearAllAsync(cancellationToken);
+            return ReportClear(result, Console.Error);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
             return ExceptionMapper.ToExitCode(ex);
         }
+    }
+
+    internal static int ReportClear(ClearAllResult result, TextWriter status)
+    {
+        var tokensCleared = result.TokenCacheError == null;
+        var credentialsCleared = result.CredentialStoreError == null;
+        if (result.HadProfiles)
+        {
+            status.WriteLine(tokensCleared ? "Authentication profiles and token cache removed" : "Authentication profiles removed");
+            if (credentialsCleared)
+                status.WriteLine("Stored credentials removed");
+        }
+        else
+        {
+            status.WriteLine("No profiles to clear.");
+            if (tokensCleared && credentialsCleared)
+                status.WriteLine("No saved sign-in tokens or stored credentials are left.");
+        }
+
+        // Without a profile or a token cache file nothing shows that something was saved, for example in a container
+        // that has no usable keyring. The command says so and still succeeds there, as it always did.
+        var failed = result.HadProfiles || result.HadTokenCache;
+        var exitCode = ExitCodes.Success;
+        foreach (var error in new[] { result.TokenCacheError, result.CredentialStoreError }.OfType<Exception>())
+        {
+            status.WriteLine($"{(failed ? "Error" : "Warning")}: {error.Message}");
+            if (failed && exitCode == ExitCodes.Success)
+                exitCode = ExceptionMapper.ToExitCode(error);
+        }
+
+        return exitCode;
     }
 
     #endregion

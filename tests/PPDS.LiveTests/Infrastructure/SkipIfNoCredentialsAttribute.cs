@@ -364,3 +364,24 @@ public sealed class CliE2EWithSolutionAttribute : FactAttribute
     }
 }
 
+/// <summary>
+/// Fact attribute for CLI E2E tests that run <c>ppds auth clear</c>. It runs only on a GitHub-hosted runner, because the
+/// command removes every client secret and token that PPDS has saved for the user, whatever the configuration folder is.
+/// </summary>
+public sealed class CliE2EAuthClearFactAttribute : FactAttribute
+{
+    /// <summary>Whether this computer is thrown away after the run.</summary>
+    internal static bool IsThrowawayComputer
+        => Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true"
+            && Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted";
+
+    /// <summary>
+    /// Initializes a new instance that skips elsewhere, on other runtimes than .NET 8.0, and without the credentials it needs.
+    /// </summary>
+    public CliE2EAuthClearFactAttribute(bool needsCredentials = false)
+    {
+        Skip = !IsThrowawayComputer
+            ? "Runs only on a GitHub-hosted runner: 'ppds auth clear' removes every secret PPDS has saved for the user."
+            : needsCredentials ? new CliE2EWithCredentialsAttribute().Skip : new CliE2EFactAttribute().Skip;
+    }
+}

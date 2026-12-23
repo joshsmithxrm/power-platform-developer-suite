@@ -209,7 +209,7 @@ public class AuthCommandE2ETests : CliE2ETestBase
 
     #region auth clear
 
-    [CliE2EFact]
+    [CliE2EAuthClearFact]
     public async Task AuthClear_NoProfiles_Succeeds()
     {
         // Clear should succeed even when there are no profiles
@@ -219,7 +219,7 @@ public class AuthCommandE2ETests : CliE2ETestBase
         result.ExitCode.Should().Be(0);
     }
 
-    [CliE2EWithCredentials]
+    [CliE2EAuthClearFact(needsCredentials: true)]
     [Trait("Category", "SecureStorage")]
     public async Task AuthClear_ClearsStoredCredentials()
     {
