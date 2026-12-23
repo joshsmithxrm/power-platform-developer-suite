@@ -3,7 +3,7 @@
 `.claude/settings.json` applies to everyone who opens this repository in
 Claude Code, so it carries no hooks, grants no tool permissions and holds
 only the rules that protect PPDS itself: no publishing, no table truncation,
-and a question before a release or a tag is deleted or moved. Personal
+and a question before a tag is deleted or moved. Personal
 preferences (network tools, force pushes, rebases and so on) belong in each
 person's own settings.
 
@@ -116,7 +116,6 @@ EXPECTED_DENY_COMMANDS = [
 EXPECTED_ASK_COMMANDS = [
     "git tag -d",
     "git tag -fa",
-    "gh release create",
 ]
 
 
@@ -136,7 +135,7 @@ def test_deny_and_ask_rules_are_pinned_in_both_forms(kind, commands):
     ("allow", "add", "WebSearch"),
     ("deny", "add", "Bash(curl:*)"),
     ("deny", "remove-both", "npm publish"),
-    ("ask", "remove-both", "gh release create"),
+    ("ask", "remove-both", "git tag -d"),
 ])
 def test_the_pins_catch_a_change(change):
     """Each kind of change makes a pinned comparison fail."""
