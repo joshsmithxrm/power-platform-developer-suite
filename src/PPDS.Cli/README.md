@@ -175,7 +175,7 @@ ppds env who
 ppds env config https://myorg.crm.dynamics.com --label "Contoso Dev" --color Green
 ```
 
-The saved type decides whether writes to the environment need a confirmation: Production is protected. If you saved no type, PPDS asks the environment itself when a command is about to write. A sandbox, developer or trial environment then needs no confirmation. Production, the default environment, Dataverse for Teams, a type that PPDS does not know and an environment that does not answer are protected. A type that you saved always wins, so save `--type Production` for a sandbox that you want protected.
+The saved type decides whether writes to the environment need a confirmation: Production is protected. If you saved no type, PPDS asks the environment itself when a command is about to write. A sandbox, developer or trial environment then needs no confirmation. Production, the default environment, Dataverse for Teams, a type that PPDS does not know and an environment that does not answer are protected. A type that you saved always wins, also when a command names the environment by another of its addresses, such as `https://myorg.api.crm.dynamics.com`. So save `--type Production` for a sandbox that you want protected.
 
 #### Confirming a protected environment
 

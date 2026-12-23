@@ -170,6 +170,41 @@ public sealed class DaemonWriteConfirmationTests : IDisposable
         Assert.Equal(1, _connected);
     }
 
+    /// <summary>The panel uses one address, and the user saved Production under another one of the same sandbox.</summary>
+    [Fact]
+    public async Task AWriteToASandboxThatIsSavedAsProductionUnderAnotherAddress_IsRefused()
+    {
+        const string other = "https://target.api.crm.dynamics.com/";
+        using var configs = new EnvironmentConfigStore(Path.Combine(_directory, "environments.json"));
+        await configs.SaveConfigAsync(other, type: EnvironmentType.Production);
+        using var services = new ServiceCollection().AddSingleton(_profiles)
+            .AddSingleton<PPDS.Cli.Infrastructure.Safety.IShakedownGuard>(new Services.Shared.InactiveFakeShakedownGuard())
+            .AddSingleton<IEnvironmentConfigService>(new EnvironmentConfigService(configs)).BuildServiceProvider();
+        var client = new Mock<IPooledClient>();
+        var sandbox = new OrganizationDetail { OrganizationType = OrganizationType.CustomerTest };
+        sandbox.Endpoints.Add(EndpointType.WebApplication, Url + "/");
+        sandbox.Endpoints.Add(EndpointType.OrganizationService, other + "XRMServices/2011/Organization.svc");
+        client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveCurrentOrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RetrieveCurrentOrganizationResponse { Results = { ["Detail"] = sandbox } });
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+        using var connection = new ServiceCollection().AddSingleton(pool.Object).BuildServiceProvider();
+        var pools = new Mock<IDaemonConnectionPoolManager>();
+        pools.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(
+                It.IsAny<AuthProfile>(), Url, It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(connection);
+        await SaveProfileAsync();
+        using var daemon = new RpcMethodHandler(pools.Object, services);
+
+        var refusal = await Assert.ThrowsAsync<RpcException>(() => daemon.WebResourcesPublishAllAsync());
+
+        Assert.Equal(EnvironmentConfirmationErrorCodes.Required, refusal.StructuredErrorCode);
+        var asked = Assert.IsType<RpcErrorData>(refusal.ErrorData).ProtectedEnvironment!;
+        Assert.Equal((Url, "Production"), (asked.Url, asked.Type));
+        client.Verify(c => c.ExecuteAsync(It.Is<Microsoft.Xrm.Sdk.OrganizationRequest>(r => r is PublishAllXmlRequest), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private static ServiceProvider Answering(OrganizationType? type)
     {
         var client = new Mock<IPooledClient>();
@@ -177,10 +212,11 @@ public sealed class DaemonWriteConfirmationTests : IDisposable
         if (type is null)
             answer.ThrowsAsync(new TimeoutException());
         else
-            answer.ReturnsAsync(new RetrieveCurrentOrganizationResponse
-            {
-                Results = { ["Detail"] = new OrganizationDetail { OrganizationType = type.Value } },
-            });
+        {
+            var organization = new OrganizationDetail { OrganizationType = type.Value };
+            organization.Endpoints.Add(EndpointType.WebApplication, Url + "/");
+            answer.ReturnsAsync(new RetrieveCurrentOrganizationResponse { Results = { ["Detail"] = organization } });
+        }
         var pool = new Mock<IDataverseConnectionPool>();
         pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(client.Object);

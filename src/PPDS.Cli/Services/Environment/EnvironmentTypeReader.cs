@@ -1,19 +1,30 @@
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.Logging;
+using Microsoft.Xrm.Sdk.Organization;
 using PPDS.Auth.Discovery;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Pooling;
 
 namespace PPDS.Cli.Services.Environment;
 
+/// <summary>What an environment says about itself.</summary>
+/// <param name="Type">
+/// The type as Microsoft names it: Production, Sandbox, Developer, Trial, Default, Teams and so on.
+/// </param>
+/// <param name="Addresses">
+/// All its addresses. It answers at more than one, such as <c>org.crm.dynamics.com</c> and
+/// <c>org.api.crm.dynamics.com</c>, and the user may have saved a type under another one than the write names.
+/// </param>
+public sealed record ReportedEnvironment(string Type, IReadOnlyList<string> Addresses);
+
 /// <summary>Reads the type that Microsoft gives an environment.</summary>
 public interface IEnvironmentTypeReader
 {
     /// <summary>
-    /// The type as Microsoft names it (Production, Sandbox, Developer, Trial, Default, Teams and so on), or null when it
-    /// could not be read. A refused sign-in is thrown: the write that asks could not sign in either.
+    /// The type and addresses of the environment, or null when they could not be read. A refused sign-in is thrown: the
+    /// write that asks could not sign in either.
     /// </summary>
-    Task<string?> ReadAsync(CancellationToken cancellationToken = default);
+    Task<ReportedEnvironment?> ReadAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -36,7 +47,7 @@ internal sealed class DataverseEnvironmentTypeReader : IEnvironmentTypeReader
     }
 
     /// <inheritdoc />
-    public async Task<string?> ReadAsync(CancellationToken cancellationToken = default)
+    public async Task<ReportedEnvironment?> ReadAsync(CancellationToken cancellationToken = default)
     {
         try
         {
@@ -44,9 +55,15 @@ internal sealed class DataverseEnvironmentTypeReader : IEnvironmentTypeReader
                 return null;
             await using var client = await pool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             var response = await client.ExecuteAsync(new RetrieveCurrentOrganizationRequest(), cancellationToken).ConfigureAwait(false);
-            return response is RetrieveCurrentOrganizationResponse { Detail: { } organization }
-                ? new DiscoveredEnvironment { OrganizationType = (int)organization.OrganizationType }.EnvironmentType
-                : null;
+            // Without its own address, nobody can tell whether the user saved a type for it, so the type must not count.
+            if (response is not RetrieveCurrentOrganizationResponse { Detail: { } organization }
+                || organization.Endpoints is not { } endpoints
+                || !endpoints.TryGetValue(EndpointType.WebApplication, out var address)
+                || !Uri.TryCreate(address, UriKind.Absolute, out _))
+                return null;
+            return new ReportedEnvironment(
+                new DiscoveredEnvironment { OrganizationType = (int)organization.OrganizationType }.EnvironmentType,
+                [.. endpoints.Values]);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ExceptionMapper.FindSignInRefusal(ex) is null)
         {

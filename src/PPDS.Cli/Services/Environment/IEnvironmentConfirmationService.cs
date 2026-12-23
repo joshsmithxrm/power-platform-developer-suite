@@ -48,10 +48,13 @@ public interface IEnvironmentConfirmationService
 /// <param name="EnvironmentUrl">The normalized address.</param>
 /// <param name="Type">The saved type, or else the one Dataverse reports; Unknown when neither is known.</param>
 /// <param name="Protection">The protection that follows from it.</param>
-/// <param name="MissingTypeNote">Says why it is protected when no saved type or protection does it; empty otherwise.</param>
+/// <param name="Note">Says what the type and the protection leave open: why an environment without a saved type is protected, or under
+/// which other address the type is saved. Empty otherwise.</param>
 /// <param name="ReportedType">The type as Dataverse reports it, when that is what decided; null otherwise.</param>
+/// <param name="IsTypeSaved">Whether <paramref name="Type"/> is one that the user saved.</param>
 public sealed record EnvironmentWriteProtection(
-    string EnvironmentUrl, EnvironmentType Type, ProtectionLevel Protection, string MissingTypeNote, string? ReportedType = null)
+    string EnvironmentUrl, EnvironmentType Type, ProtectionLevel Protection, string Note, string? ReportedType = null,
+    bool IsTypeSaved = false)
 {
     /// <summary>
     /// Whether a write needs the environment confirmed. Anything but Development does, so a level that is not a defined
@@ -65,8 +68,8 @@ public sealed record EnvironmentWriteProtection(
     public string Describe()
     {
         var type = ReportedType is not null ? $"type from Dataverse: {ReportedType}"
-            : Type == EnvironmentType.Unknown ? "type: Unknown"
-            : $"saved type: {Type}";
+            : IsTypeSaved ? $"saved type: {Type}"
+            : "type: Unknown";
         return $"({type}, protection: {Protection})";
     }
 }

@@ -40,6 +40,18 @@ public sealed class EnvironmentConfigService : IEnvironmentConfigService
     public async Task<EnvironmentConfig?> GetConfigAsync(string url, CancellationToken ct = default)
         => await _store.GetConfigAsync(url, ct).ConfigureAwait(false);
 
+    public async Task<EnvironmentConfig?> FindSavedChoiceAsync(IEnumerable<string> addresses, CancellationToken ct = default)
+    {
+        static string? Host(string address) => Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri) ? uri.IdnHost : null;
+
+        var hosts = addresses.Select(Host).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Read from the file, not the cache: another process may just have saved the type.
+        var collection = await _store.ReloadAsync(ct).ConfigureAwait(false);
+        return collection.Environments
+            .Where(e => WriteProtectionResolver.HasSavedChoice(e) && Host(e.Url) is { } host && hosts.Contains(host))
+            .MaxBy(e => WriteProtectionResolver.ResolveForConfirmation(e));
+    }
+
     public async Task<IReadOnlyList<EnvironmentConfig>> GetAllConfigsAsync(CancellationToken ct = default)
     {
         var collection = await _store.LoadAsync(ct).ConfigureAwait(false);

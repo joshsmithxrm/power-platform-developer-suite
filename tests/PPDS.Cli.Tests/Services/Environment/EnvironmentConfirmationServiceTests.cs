@@ -78,12 +78,14 @@ public sealed class EnvironmentConfirmationServiceTests
         ex.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
         var shownType = type ?? EnvironmentType.Unknown;
         var shownProtection = protection ?? ProtectionLevel.Production;
-        var source = shownType == EnvironmentType.Unknown ? "type" : "saved type";
+        var source = type is null ? "type" : "saved type";
         var original = $"Confirm 'write' against '{Target}' ({source}: {shownType}, protection: {shownProtection}) " +
                        $"with --confirm-env {Target} or confirmEnvironment before writing.";
         ex.Message.Should().StartWith(original);
         if (guidance)
-            ex.Message.Should().Be(original + " This environment has no saved type, so it is treated as Production.");
+            ex.Message.Should().Be(original + (type is null
+                ? " This environment has no saved type, so it is treated as Production."
+                : " A saved type Unknown is treated as Production."));
         else ex.Message.Should().Be(original);
 
         // A caller refused for a missing confirmation is never shown how to lower the protection (#1829).
@@ -93,7 +95,8 @@ public sealed class EnvironmentConfirmationServiceTests
     private static Mock<IEnvironmentTypeReader> Reports(string? type)
     {
         var reader = new Mock<IEnvironmentTypeReader>();
-        reader.Setup(r => r.ReadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(type);
+        reader.Setup(r => r.ReadAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(type is null ? null : new ReportedEnvironment(type, [Target + "/"]));
         return reader;
     }
 
@@ -175,6 +178,103 @@ public sealed class EnvironmentConfirmationServiceTests
 
         (await FluentActions.Awaiting(() => service.EnsureConfirmedAsync("write")).Should().ThrowAsync<PpdsException>())
             .Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
+    }
+
+    private const string Api = "https://org.api.crm.dynamics.com";
+
+    /// <summary>
+    /// The same environment answers at several addresses. What the user saved under one of them counts for all, whether
+    /// it is a type or a protection.
+    /// </summary>
+    [Theory]
+    [InlineData(Target, Api, EnvironmentType.Production, null)]
+    [InlineData(Target, Target + "/main.aspx", EnvironmentType.Production, null)]
+    [InlineData(Api, Target, EnvironmentType.Production, null)]
+    [InlineData(Target + "/main.aspx", Target, EnvironmentType.Production, null)]
+    [InlineData(Target + "/main.aspx", Api, EnvironmentType.Production, null)]
+    [InlineData(Target + ":443", Target, EnvironmentType.Production, null)]
+    [InlineData(Target, Api, EnvironmentType.Unknown, null)]
+    [InlineData(Target, Api, null, ProtectionLevel.Production)]
+    [InlineData(Api, Target, null, ProtectionLevel.Test)]
+    [InlineData(Target + "/main.aspx", Target, null, ProtectionLevel.Production)]
+    public async Task WhatIsSavedUnderAnotherAddress_ProtectsTheEnvironment(
+        string saved, string given, EnvironmentType? type, ProtectionLevel? protection)
+    {
+        await WithStoreAsync(async store =>
+        {
+            await SaveAsync(store, saved, type, protection);
+            var service = CreateWithStore(store, given, "Sandbox");
+
+            var refusal = (await FluentActions.Awaiting(() => service.EnsureConfirmedAsync("write")).Should().ThrowAsync<PpdsException>()).Which;
+
+            refusal.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
+            refusal.Message.Should().EndWith($" This is saved for {EnvironmentConfig.NormalizeUrl(saved)}, another address of the same environment.");
+            if (type is not null)
+                refusal.Message.Should().Contain($"(saved type: {type}, protection: Production)");
+            await service.EnsureConfirmedAsync("write", given);
+        });
+    }
+
+    [Fact]
+    public async Task ASavedDevelopmentTypeUnderAnotherAddress_WinsOverAReportedProduction()
+        => await WithStoreAsync(async store =>
+        {
+            await SaveAsync(store, Api, EnvironmentType.Development, null);
+
+            await CreateWithStore(store, Target, "Production").EnsureConfirmedAsync("write");
+        });
+
+    [Fact]
+    public async Task OfSeveralSavedAddresses_TheOneThatProtectsMostCounts()
+        => await WithStoreAsync(async store =>
+        {
+            await SaveAsync(store, Target, EnvironmentType.Development, null);
+            await SaveAsync(store, Target + "/other", EnvironmentType.Production, null);
+
+            await FluentActions.Awaiting(() => CreateWithStore(store, Api, "Sandbox").EnsureConfirmedAsync("write"))
+                .Should().ThrowAsync<PpdsException>();
+        });
+
+    /// <summary>Neither another environment nor an entry without a choice, such as a label, changes the answer.</summary>
+    [Fact]
+    public async Task OtherSavedEntries_DoNotCount()
+        => await WithStoreAsync(async store =>
+        {
+            await SaveAsync(store, "https://org2.crm.dynamics.com", EnvironmentType.Production, null);
+            await store.SaveConfigAsync(Api, label: "Contoso");
+
+            await CreateWithStore(store, Target, "Sandbox").EnsureConfirmedAsync("write");
+        });
+
+    private static EnvironmentConfirmationService CreateWithStore(EnvironmentConfigStore store, string given, string reported)
+    {
+        var reader = new Mock<IEnvironmentTypeReader>();
+        reader.Setup(r => r.ReadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            new ReportedEnvironment(reported, [Target + "/", Api + "/XRMServices/2011/Organization.svc"]));
+        return new EnvironmentConfirmationService(new InactiveFakeShakedownGuard(),
+            new EnvironmentConfirmationContext("session", "identity", given), new EnvironmentConfigService(store),
+            new EnvironmentAcknowledgementStore(), reader.Object);
+    }
+
+    private static Task SaveAsync(EnvironmentConfigStore store, string url, EnvironmentType? type, ProtectionLevel? protection)
+        => store.UpdateAsync(collection =>
+        {
+            collection.Environments.Add(new EnvironmentConfig { Url = EnvironmentConfig.NormalizeUrl(url), Type = type, Protection = protection });
+            return true;
+        });
+
+    private static async Task WithStoreAsync(Func<EnvironmentConfigStore, Task> test)
+    {
+        var folder = Directory.CreateTempSubdirectory("ppds-addresses-");
+        try
+        {
+            using var store = new EnvironmentConfigStore(Path.Combine(folder.FullName, "environments.json"));
+            await test(store);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
     }
 
     [Fact]

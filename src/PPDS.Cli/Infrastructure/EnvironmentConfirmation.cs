@@ -62,7 +62,7 @@ internal static class EnvironmentConfirmation
         }
 
         var target = await confirmation.GetProtectionAsync(cancellationToken);
-        Console.Error.WriteLine($"WARNING: This writes to {target.EnvironmentUrl} {target.Describe()}.{target.MissingTypeNote}");
+        Console.Error.WriteLine($"WARNING: This writes to {target.EnvironmentUrl} {target.Describe()}.{target.Note}");
         Console.Error.Write("Type the environment URL to go on, or press Enter to cancel: ");
         var answer = Console.ReadLine()?.Trim();
         cancellationToken.ThrowIfCancellationRequested();

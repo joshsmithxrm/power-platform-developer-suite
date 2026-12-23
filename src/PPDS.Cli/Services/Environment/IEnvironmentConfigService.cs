@@ -14,6 +14,14 @@ public interface IEnvironmentConfigService
     Task<EnvironmentConfig?> GetConfigAsync(string url, CancellationToken ct = default);
 
     /// <summary>
+    /// Finds the type or protection that the user saved for an environment under any of its addresses. Only the host
+    /// counts, so an entry whose address has a path is found too. When several entries match, the one that protects most
+    /// is returned; null when none has a type or protection.
+    /// </summary>
+    /// <param name="addresses">Addresses that belong to the same environment.</param>
+    Task<EnvironmentConfig?> FindSavedChoiceAsync(IEnumerable<string> addresses, CancellationToken ct = default);
+
+    /// <summary>
     /// Gets all configured environments.
     /// </summary>
     Task<IReadOnlyList<EnvironmentConfig>> GetAllConfigsAsync(CancellationToken ct = default);

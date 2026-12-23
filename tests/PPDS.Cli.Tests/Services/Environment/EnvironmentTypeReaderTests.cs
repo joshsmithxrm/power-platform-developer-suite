@@ -36,21 +36,57 @@ public sealed class EnvironmentTypeReaderTests
     [InlineData(14, false)]   // Trial
     [InlineData(11, false)]   // EmailTrial
     [InlineData(0, true)]     // Customer: production
+    [InlineData(4, true)]     // Secondary: production
     [InlineData(12, true)]    // Default
     [InlineData(15, true)]    // Teams
     [InlineData(4242, true)]  // a type that PPDS does not know
     public async Task TheReportedType_IsProductionUnlessItIsASandboxDeveloperOrTrial(int organizationType, bool production)
     {
-        Answers(() => new RetrieveCurrentOrganizationResponse
-        {
-            Results = { ["Detail"] = new OrganizationDetail { OrganizationType = (OrganizationType)organizationType } },
-        });
+        Answers(() => Organization((OrganizationType)organizationType, (EndpointType.WebApplication, Web)));
 
-        var type = EnvironmentConfigService.ParseDiscoveryType(await Reader().ReadAsync());
+        var type = EnvironmentConfigService.ParseDiscoveryType((await Reader().ReadAsync())!.Type);
 
         Assert.Equal(production ? PPDS.Auth.Profiles.ProtectionLevel.Production : PPDS.Auth.Profiles.ProtectionLevel.Development,
             WriteProtectionResolver.ResolveForConfirmation(null, type));
         _client.Verify(c => c.DisposeAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task EveryAddressOfTheEnvironment_IsReported()
+    {
+        const string service = "https://org.api.crm.dynamics.com/XRMServices/2011/Organization.svc";
+        Answers(() => Organization(OrganizationType.Developer,
+            (EndpointType.WebApplication, Web), (EndpointType.OrganizationService, service)));
+
+        var reported = await Reader().ReadAsync();
+
+        Assert.Equal("Developer", reported!.Type);
+        Assert.Equal([Web, service], reported.Addresses);
+    }
+
+    /// <summary>Then a type saved under another address could not be found, so the reported sandbox must not count.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not an address")]
+    public async Task AnAnswerWithoutTheEnvironmentsOwnAddress_CountsAsUnread(string? address)
+    {
+        Answers(() => address is null
+            ? Organization(OrganizationType.CustomerTest)
+            : Organization(OrganizationType.CustomerTest, (EndpointType.WebApplication, address)));
+
+        Assert.Null(await Reader().ReadAsync());
+    }
+
+    private const string Web = "https://org.crm.dynamics.com/";
+
+    private static RetrieveCurrentOrganizationResponse Organization(
+        OrganizationType type, params (EndpointType Type, string Address)[] endpoints)
+    {
+        var organization = new OrganizationDetail { OrganizationType = type };
+        foreach (var (endpoint, address) in endpoints)
+            organization.Endpoints.Add(endpoint, address);
+        return new RetrieveCurrentOrganizationResponse { Results = { ["Detail"] = organization } };
     }
 
     [Fact]

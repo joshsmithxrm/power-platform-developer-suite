@@ -40,7 +40,7 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
     // One command or request checks several times. The daemon keeps its services as long as the editor is open, so an
     // answer, also a failed one, must not count for longer.
     private static readonly TimeSpan ReportedTypeLifetime = TimeSpan.FromMinutes(1);
-    private sealed record Reported(string? Type, long At);
+    private sealed record Reported(ReportedEnvironment? Environment, long At);
     private volatile Reported? _reported;
 
     public IEnvironmentConfirmationContext Context { get; }
@@ -98,7 +98,7 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
         if (state.NeedsConfirmation)
             throw new PpdsException(EnvironmentConfirmationErrorCodes.Required,
                 $"Confirm '{operation}' against '{target}' {state.Describe()} " +
-                $"with --confirm-env {target} or confirmEnvironment before writing.{state.MissingTypeNote}");
+                $"with --confirm-env {target} or confirmEnvironment before writing.{state.Note}");
     }
 
     /// <inheritdoc />
@@ -109,11 +109,14 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
         return await ResolveProtectionAsync(target, config, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<EnvironmentConfig?> ReadConfigAsync(string target, CancellationToken cancellationToken)
+    private Task<EnvironmentConfig?> ReadConfigAsync(string target, CancellationToken cancellationToken)
+        => ReadConfigAsync(target, () => _configuration.GetConfigAsync(target, cancellationToken));
+
+    private static async Task<EnvironmentConfig?> ReadConfigAsync(string target, Func<Task<EnvironmentConfig?>> read)
     {
         try
         {
-            return await _configuration.GetConfigAsync(target, cancellationToken).ConfigureAwait(false);
+            return await read().ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -133,21 +136,35 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
     private async Task<EnvironmentWriteProtection> ResolveProtectionAsync(
         string target, EnvironmentConfig? config, CancellationToken cancellationToken)
     {
+        var note = "";
+        ReportedEnvironment? reported = null;
         var asks = _typeReader is not null && !WriteProtectionResolver.HasSavedChoice(config);
-        var reported = asks ? await ReadReportedTypeAsync(cancellationToken).ConfigureAwait(false) : null;
-        var reportedType = EnvironmentConfigService.ParseDiscoveryType(reported);
+        if (asks)
+        {
+            reported = await ReadReportedAsync(cancellationToken).ConfigureAwait(false);
+            // The user may have saved the type under another address of the same environment. It wins there too.
+            if (reported is not null && await ReadConfigAsync(target, () => _configuration.FindSavedChoiceAsync(
+                    [target, .. reported.Addresses], cancellationToken)).ConfigureAwait(false) is { } other)
+            {
+                (config, reported, asks) = (other, null, false);
+                note = $" This is saved for {other.Url}, another address of the same environment.";
+            }
+        }
+
+        var reportedType = EnvironmentConfigService.ParseDiscoveryType(reported?.Type);
         return new EnvironmentWriteProtection(target, config?.Type ?? reportedType,
             WriteProtectionResolver.ResolveForConfirmation(config, reportedType),
-            WriteProtectionResolver.ExplainMissingType(config, asks, reported), reported);
+            WriteProtectionResolver.ExplainMissingType(config, asks, reported?.Type) + note, reported?.Type,
+            IsTypeSaved: config?.Type is not null);
     }
 
-    private async Task<string?> ReadReportedTypeAsync(CancellationToken cancellationToken)
+    private async Task<ReportedEnvironment?> ReadReportedAsync(CancellationToken cancellationToken)
     {
         if (_reported is { } known && System.Environment.TickCount64 - known.At < ReportedTypeLifetime.TotalMilliseconds)
-            return known.Type;
-        var type = await _typeReader!.ReadAsync(cancellationToken).ConfigureAwait(false);
-        _reported = new Reported(type, System.Environment.TickCount64);
-        return type;
+            return known.Environment;
+        var environment = await _typeReader!.ReadAsync(cancellationToken).ConfigureAwait(false);
+        _reported = new Reported(environment, System.Environment.TickCount64);
+        return environment;
     }
 
     /// <summary>Canonicalizes only harmless URL variations, without fuzzy environment matching.</summary>

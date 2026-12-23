@@ -9,7 +9,8 @@ namespace PPDS.Cli.Services.Environment;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every writer uses one rule: an explicit per-environment protection value wins, then the saved type. With neither,
+/// Every writer uses one rule: an explicit per-environment protection value wins, then the saved type, under whichever
+/// address of the environment it is saved. With neither,
 /// the type that the environment itself reports decides (<see cref="IEnvironmentTypeReader"/>): a sandbox, developer or
 /// trial environment is not protected, and anything else, or no answer, is Production. The type that discovery saved and
 /// the words in the address never decide. Every CLI command and daemon request that writes reads it through
@@ -66,8 +67,10 @@ public static class WriteProtectionResolver
     /// <param name="reported">What it answered; null when the type could not be read.</param>
     internal static string ExplainMissingType(EnvironmentConfig? config, bool asked = false, string? reported = null)
     {
-        if ((config?.Type ?? EnvironmentType.Unknown) != EnvironmentType.Unknown || config?.Protection is not null)
+        if (config?.Protection is not null || config?.Type is not (null or EnvironmentType.Unknown))
             return string.Empty;
+        if (config?.Type is not null)
+            return " A saved type Unknown is treated as Production.";
         if (reported is null)
             return " This environment has no saved type, so it is treated as Production."
                 + (asked ? " Its type could not be read from Dataverse." : string.Empty);

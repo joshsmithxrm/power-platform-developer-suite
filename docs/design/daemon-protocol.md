@@ -77,7 +77,8 @@ The tests for these rules are `daemonHandshake.test.ts` and `daemonTransportClos
 
 An environment is protected when it is saved as Production. With no saved type or protection, the
 environment itself is asked for its type (`RetrieveCurrentOrganization`), and it is protected unless it
-reports a sandbox, developer or trial environment. No answer means protected. The type that discovery
+reports a sandbox, developer or trial environment. No answer means protected. The answer also lists the
+environment's addresses, and a type or protection saved under any of them wins over the reported type. The type that discovery
 recorded in `environments.json` does not count, because an administrator can turn a sandbox into
 production later, and neither do words in the address.
 
