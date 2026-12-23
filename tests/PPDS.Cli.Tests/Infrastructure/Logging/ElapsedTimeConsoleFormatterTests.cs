@@ -168,6 +168,44 @@ public class ElapsedTimeConsoleFormatterTests
         Assert.DoesNotContain('\n', lines[1]);
     }
 
+    [Theory]
+    [InlineData("\f")]
+    [InlineData("\v")]
+    [InlineData("\u0085")]
+    [InlineData("\u2028")]
+    [InlineData("\u2029")]
+    public void Write_FoldsControlAndUnicodeLineSeparators_IntoOneLine(string separator)
+    {
+        OperationClock.Start();
+        var formatter = new ElapsedTimeConsoleFormatter();
+        using var writer = new StringWriter();
+
+        var exception = Thrown(new InvalidOperationException($"first{separator}second"));
+
+        formatter.Write(ErrorEntry(exception), null, writer);
+        var lines = writer.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Equal(2, lines.Length);
+        Assert.Equal("  System.InvalidOperationException: first second", lines[1]);
+        Assert.DoesNotContain(separator, lines[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Write_LeadingLineBreakInMessage_DoesNotProduceDoubleSpaceAfterColon()
+    {
+        OperationClock.Start();
+        var formatter = new ElapsedTimeConsoleFormatter();
+        using var writer = new StringWriter();
+
+        var exception = Thrown(new InvalidOperationException("\r\nStarts on next line\u2028"));
+
+        formatter.Write(ErrorEntry(exception), null, writer);
+        var lines = writer.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Equal(2, lines.Length);
+        Assert.Equal("  System.InvalidOperationException: Starts on next line", lines[1]);
+    }
+
     [Fact]
     public void Write_IncludesStackTrace_WhenAskedFor()
     {
