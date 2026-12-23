@@ -262,7 +262,7 @@ The names in the error report of `data import`, such as `MISSING_USER`, and the 
 
 ## Exit codes that match the error
 
-In PPDS 1.x two commands could end with different exit codes for the same error, and many ended with 2 whatever had happened. In 2.0 the error code decides the exit code. [Exit codes and error codes](/docs/reference/exit-codes) lists all of them. A script that only tests for 0 needs no change.
+In PPDS 1.x two commands could end with different exit codes for the same error, and many ended with 2 whatever had happened. In 2.0 the error code decides the exit code. [Exit codes and error codes](/docs/reference/exit-codes) lists all of them. A script that only tests for 0 needs no change, with one exception: `data schema` exited 0 when it left out a table, and exits 1 now.
 
 | What happened | Before | Now |
 |---|---|---|
@@ -275,7 +275,7 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 | `data load`, `data update`, `data delete`, `data truncate`, `data import` or `data copy` was stopped by a lost sign-in or connection after it began to write, and Dataverse answered every write that was sent | 2 | 5 or 4 |
 | `data copy`, `data import` or `data truncate` was broken off, not by you, after records may have been written | 2 | 12 |
 | `data truncate` lost the sign-in or connection before it deleted anything | 2 | 5 or 4 |
-| `data schema` lost the connection, got no answer or was cancelled while it read a table | 6, or 0 without the table | 4, or 2 when you cancelled it |
+| `data schema` lost the connection, got no answer or was cancelled while it read a table | 2, or 0 without the table | 4, or 2 when you cancelled it |
 | `data schema` wrote the schema without a table that does not exist or that you may not read | 0 | 1 |
 | `data copy` got a `--temp-dir` that does not exist | 3 | 6 |
 | An `auth` or `env` command failed | 2 | The exit code of the error: 3, 4, 5, 6 or 10 |
