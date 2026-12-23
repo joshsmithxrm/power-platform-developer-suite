@@ -371,7 +371,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         ArgumentNullException.ThrowIfNull(request);
         _guard.EnsureCanMutate("metadata.column.create");
 
-        // Text that names no required level or format is refused before anything is read (#1919).
+        // Text that names no required level, format or date behaviour is refused before anything is read (#1919, #1947).
         ValidateCreateColumnText(request);
         ValidateGivenBounds(request.MinValue, request.MaxValue);
         ValidateBoundsForType(request.MinValue, request.MaxValue, request.ColumnType, request.ColumnType.ToString());
@@ -2996,12 +2996,14 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
     /// <summary>
     /// Create: blank text is not given (the default applies); other text must name a level, and a format given for a
-    /// String, Integer or DateTime column must name one that type takes. Checked before anything is read.
+    /// String, Integer or DateTime column must name one that type takes. A date behaviour that is given, blank included,
+    /// must name one. Checked before anything is read.
     /// </summary>
     private static void ValidateCreateColumnText(CreateColumnRequest request)
     {
         if (!string.IsNullOrWhiteSpace(request.RequiredLevel))
             ParseNamedRequiredLevel(request.RequiredLevel);
+        ParseDateTimeBehavior(request.DateTimeBehavior);
         if (string.IsNullOrWhiteSpace(request.Format))
             return;
         _ = request.ColumnType switch
@@ -3072,18 +3074,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         return new DateTimeAttributeMetadata { DateTimeBehavior = behavior, Format = format };
     }
 
-    private static DateTimeBehavior? ParseDateTimeBehavior(string? behavior)
-    {
-        if (string.IsNullOrWhiteSpace(behavior))
-            return Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.UserLocal;
-
-        return behavior.ToLowerInvariant() switch
-        {
-            "dateonly" => Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.DateOnly,
-            "timezoneindependent" => Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.TimeZoneIndependent,
-            _ => Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.UserLocal
-        };
-    }
+    private static DateTimeBehavior ParseDateTimeBehavior(string? behavior)
+        => behavior == null
+            ? Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.UserLocal
+            : DateTimeBehaviorText.Read(behavior)
+                ?? throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint, DateTimeBehaviorText.Refusal, "DateTimeBehavior");
 
     private static DateTimeFormat? ParseDateTimeFormat(string? format)
     {

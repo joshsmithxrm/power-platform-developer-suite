@@ -232,6 +232,21 @@ public class CreateColumnTypeTests
         attr.Format.Should().Be(DateTimeFormat.DateOnly);
     }
 
+    [Theory]
+    [InlineData(null, "UserLocal")]
+    [InlineData("userlocal", "UserLocal")]
+    [InlineData("dateonly", "DateOnly")]
+    [InlineData(" TimeZoneIndependent ", "TimeZoneIndependent")]
+    public async Task DateTime_ABehaviorName_IsSent(string? text, string expected)
+    {
+        var request = MakeRequest(SchemaColumnType.DateTime);
+        request.DateTimeBehavior = text;
+
+        var sdkRequest = await CaptureCreateAttributeRequest(request);
+
+        sdkRequest.Attribute.Should().BeOfType<DateTimeAttributeMetadata>().Subject.DateTimeBehavior!.Value.Should().Be(expected);
+    }
+
     [Fact]
     public async Task DateTime_DateOnlyBehavior_ForcesDateOnlyFormat_WhenFormatOmitted()
     {
