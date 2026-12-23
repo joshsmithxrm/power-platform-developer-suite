@@ -7,7 +7,7 @@ namespace PPDS.Dataverse.Configuration
     /// <summary>
     /// Builds Dataverse connection strings from typed configuration.
     /// </summary>
-    public static class ConnectionStringBuilder
+    internal static class ConnectionStringBuilder
     {
         /// <summary>
         /// Builds a connection string from a DataverseConnection configuration.

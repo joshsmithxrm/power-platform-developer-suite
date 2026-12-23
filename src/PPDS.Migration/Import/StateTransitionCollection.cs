@@ -8,7 +8,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// Thread-safe collection of state transitions to apply after record import.
     /// </summary>
-    public class StateTransitionCollection
+    internal class StateTransitionCollection
     {
         private readonly ConcurrentDictionary<string, ConcurrentBag<StateTransitionData>> _transitions
             = new(StringComparer.OrdinalIgnoreCase);

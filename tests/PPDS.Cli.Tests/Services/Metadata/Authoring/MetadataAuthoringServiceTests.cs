@@ -1030,31 +1030,5 @@ public class MetadataAuthoringServiceTests
         authoringService.Should().BeOfType<DataverseMetadataAuthoringService>();
     }
 
-    [Fact]
-    public void RegisterDataverseServices_RegistersSchemaValidator()
-    {
-        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
-        services.AddLogging();
-
-        services.AddDataverseConnectionPool(options =>
-        {
-            // No seed or warm-up: an enabled pool would authenticate and connect to the URL below.
-            options.Pool.Enabled = false;
-            options.Connections.Add(new DataverseConnection("Primary")
-            {
-                Url = "https://test.crm.dynamics.com",
-                ClientId = "test",
-                ClientSecret = "test",
-                AuthType = DataverseAuthType.ClientSecret
-            });
-        });
-
-        var provider = services.BuildServiceProvider();
-        var validator = provider.GetService(typeof(SchemaValidator));
-
-        validator.Should().NotBeNull();
-        validator.Should().BeOfType<SchemaValidator>();
-    }
-
     #endregion
 }

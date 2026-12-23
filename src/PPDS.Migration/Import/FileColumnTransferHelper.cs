@@ -11,7 +11,7 @@ namespace PPDS.Migration.Import
     /// Handles chunked upload/download of file column binary data.
     /// Uses 4MB (4,194,304 byte) chunks per Dataverse SDK limit.
     /// </summary>
-    public class FileColumnTransferHelper
+    internal class FileColumnTransferHelper
     {
         private const int ChunkSize = 4_194_304; // 4MB
 

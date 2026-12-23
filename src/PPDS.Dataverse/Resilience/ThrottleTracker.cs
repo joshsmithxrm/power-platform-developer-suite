@@ -10,7 +10,7 @@ namespace PPDS.Dataverse.Resilience
     /// <summary>
     /// Tracks throttle state for connections using a thread-safe concurrent dictionary.
     /// </summary>
-    public sealed class ThrottleTracker : IThrottleTracker
+    internal sealed class ThrottleTracker : IThrottleTracker
     {
         private readonly ConcurrentDictionary<string, ThrottleState> _throttleStates;
         private readonly ILogger<ThrottleTracker> _logger;

@@ -22,7 +22,7 @@ namespace PPDS.Migration.Progress
     /// MEL log formatters.
     /// </para>
     /// </remarks>
-    public class ConsoleProgressReporter : IProgressReporter
+    internal class ConsoleProgressReporter : IProgressReporter
     {
         private const int MaxErrorsToDisplay = 10;
         private const int MaxSuggestionsToDisplay = 3;

@@ -173,8 +173,9 @@ def verify_nuget(path: Path, package: str, version: str, root: Path, sha: str, *
             if set(internal) != dependencies:
                 raise Error("Package internal dependency graph differs from project graph")
             for name, actual in internal.items():
-                if actual not in {version, f"[{version}]"}:
-                    raise Error(f"Internal dependency {name} does not have the version of this release")
+                # Exact, because one library uses internals of the other. "2.0.0" without brackets also accepts later versions.
+                if actual != f"[{version}]":
+                    raise Error(f"Internal dependency {name} is not exactly the version of this release")
         if path.suffix == ".snupkg":
             return
         assembly_map = {item.assembly: name for name, item in shipped.items()}

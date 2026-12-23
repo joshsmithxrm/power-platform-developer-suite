@@ -20,7 +20,7 @@ namespace PPDS.Dataverse.Query;
 /// <summary>
 /// Executes FetchXML queries against Dataverse using the connection pool.
 /// </summary>
-public class QueryExecutor : IQueryExecutor
+internal class QueryExecutor : IQueryExecutor
 {
     /// <summary>
     /// Backstop validator for Dataverse entity logical names: lowercase letter start,

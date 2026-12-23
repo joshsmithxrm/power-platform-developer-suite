@@ -37,7 +37,7 @@ These rules apply to all code. A change that breaks one is a defect, not a matte
 - Pass the `CancellationToken` through every async call, and never block on async code (`.Result`, `.GetAwaiter().GetResult()`).
 - Dispose what you create: every `IDisposable`, subscription, event handler and timer.
 - Start a process without a shell. Use `shell: true` only with a comment that says why it is needed.
-- Never hand-edit `src/PPDS.Dataverse/Generated/`. `scripts/Generate-EarlyBoundModels.ps1` regenerates it by reading a live environment, so leave that to maintainers.
+- Never hand-edit `src/PPDS.Cli/Dataverse/Generated/`. `scripts/Generate-EarlyBoundModels.ps1` regenerates it by reading a live environment, so leave that to maintainers.
 - Never replace `src/PPDS.Plugins/PPDS.Plugins.snk`. It is public on purpose, and a new key breaks every assembly built against PPDS.Plugins.
 - In the extension, call the daemon through `daemonClient.ts` with the panel's `environmentUrl` and `profileName`, and never put untrusted data into `innerHTML`: use `textContent`, or `escapeHtml` and `escapeAttr`. Name a panel with a plural noun if it lists things (Solutions, Plugin Traces) and with a tool name if it does more (Data Explorer, Metadata Browser).
 

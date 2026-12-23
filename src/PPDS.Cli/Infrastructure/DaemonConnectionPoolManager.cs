@@ -521,7 +521,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         };
 
         // Register shared Dataverse infrastructure services (IThrottleTracker, IBulkOperationExecutor,
-        // IMetadataQueryService, IQueryExecutor, ICachedMetadataProvider, SchemaValidator).
+        // IMetadataQueryService, IQueryExecutor).
         services.RegisterDataverseServices();
 
         // Register CLI application services: IShakedownGuard (+ its env/fs/clock dependencies), plus

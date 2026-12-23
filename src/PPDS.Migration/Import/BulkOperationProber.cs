@@ -26,7 +26,7 @@ namespace PPDS.Migration.Import
     /// repeated probe attempts for known-unsupported entities.
     /// </para>
     /// </remarks>
-    public class BulkOperationProber
+    internal class BulkOperationProber
     {
         private readonly IBulkOperationExecutor _bulkExecutor;
         private readonly ILogger<BulkOperationProber>? _logger;
@@ -321,7 +321,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// The type of bulk operation to execute.
     /// </summary>
-    public enum BulkOperationType
+    internal enum BulkOperationType
     {
         /// <summary>Create new records.</summary>
         Create,

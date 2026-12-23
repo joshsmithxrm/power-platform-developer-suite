@@ -8,7 +8,6 @@ using Microsoft.Extensions.Options;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.Metadata;
-using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Query;
 using PPDS.Dataverse.Resilience;
@@ -287,11 +286,7 @@ namespace PPDS.Dataverse.DependencyInjection
             // Pool-consuming services (transient - stateless, get pool connection per operation)
             services.AddTransient<IBulkOperationExecutor, BulkOperationExecutor>();
             services.AddTransient<IMetadataQueryService, DataverseMetadataQueryService>();
-            services.AddTransient<SchemaValidator>();
             services.AddTransient<IQueryExecutor, QueryExecutor>();
-
-            // Cached metadata provider (singleton - per-session cache for IntelliSense)
-            services.AddSingleton<ICachedMetadataProvider, CachedMetadataProvider>();
 
             // NOTE: Domain services (ISolutionService, IPluginTraceService, IWebResourceService,
             // IEnvironmentVariableService, IImportJobService, IMetadataAuthoringService, IUserService,

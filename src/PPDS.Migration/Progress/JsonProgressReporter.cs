@@ -14,7 +14,7 @@ namespace PPDS.Migration.Progress
     /// Progress is written to the provided TextWriter (typically stderr) to keep
     /// stdout clean for command results, enabling piping without interference.
     /// </remarks>
-    public class JsonProgressReporter : IProgressReporter
+    internal class JsonProgressReporter : IProgressReporter
     {
         private readonly TextWriter _writer;
         private readonly JsonSerializerOptions _jsonOptions;

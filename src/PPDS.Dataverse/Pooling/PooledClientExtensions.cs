@@ -15,7 +15,7 @@ namespace PPDS.Dataverse.Pooling
     /// that wrap <see cref="OrganizationRequest"/>/<see cref="OrganizationResponse"/> pairs
     /// into strongly-typed async helpers.
     /// </summary>
-    public static class PooledClientExtensions
+    internal static class PooledClientExtensions
     {
         /// <summary>
         /// Per-environment semaphore for publish operations. Ensures only one publish

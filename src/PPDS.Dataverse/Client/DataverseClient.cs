@@ -16,7 +16,7 @@ namespace PPDS.Dataverse.Client
     /// Implementation of <see cref="IDataverseClient"/> that wraps a <see cref="ServiceClient"/>.
     /// Provides a consistent abstraction over the Dataverse SDK.
     /// </summary>
-    public class DataverseClient : IDataverseClient, IDisposable
+    internal class DataverseClient : IDataverseClient, IDisposable
     {
         private const string ConsistencyHeader = "Consistency";
 
