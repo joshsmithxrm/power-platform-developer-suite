@@ -41,7 +41,7 @@ This was a reading of the source, organised by area. It was not a line-by-line r
 - **#2553** and **#2555** change which error code and message a failed read or write reports. When PPDS can't connect to read the type of an environment, the write now ends with a connection error instead of a question. It still writes nothing.
 - **#2554** adds the readme to the MCP server package.
 
-Two more were open and were read as proposed. Neither changes product code: **#2560** (`05e3e439f`) sets the extension version to 1.9.1 and updates two changelogs, and **#2556** (`a4d119aeb`) updates the skill texts and the captured command help. For #2556, the hand-written texts were read and the captured help was sampled. #2557, the release pull request, was not reviewed.
+Two more were open and were read as proposed. Neither changes product code: **#2560** (`05e3e439f`) sets the extension version to 1.9.1 and updates two changelogs, and **#2556** (`a06d894ba`) updates the skill texts and the captured command help. For #2556, the hand-written texts were read and the captured help was sampled. #2557, the release pull request, was not reviewed.
 
 ## Areas
 
