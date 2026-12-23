@@ -579,6 +579,8 @@ Version 1.5.0 was prepared but never released, so these changes are new in 2.0.0
   - Classes with an interface, such as `TieredImporter`, `ParallelExporter`, `DataverseSchemaGenerator`, `CmtDataReader` and `CmtSchemaReader`, are internal. Other entries of this version still name them. Get `IImporter`, `IExporter` and the others from the service provider.
   - The parts of an import are internal: `BulkOperationProber`, `DeferredFieldProcessor`, `RelationshipProcessor`, `PluginStepManager` and the handlers for single tables. You can still add your own `IRecordFilter`, `IRecordTransformer`, `IStateTransitionHandler` and `IPostImportHandler`. `ImportContext.StateTransitions` is internal; return the change of state from `IStateTransitionHandler`.
   - `UserMappingGenerator`, `UserMappingReader`, `ConsoleProgressReporter`, `JsonProgressReporter`, `ICmtDataWriter` and `IJsonDataWriter` are internal.
+- **Breaking: the package needs exactly the PPDS.Dataverse version of the same release** (#1738). It accepted any later version. If your project names both packages, update both together.
+- The examples in the README use options that exist.
 
 #### Fixed
 

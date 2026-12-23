@@ -112,6 +112,7 @@ dotnet add package PPDS.Migration
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
+using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.DependencyInjection;
 using PPDS.Migration.DependencyInjection;
@@ -138,11 +139,11 @@ var importer = provider.GetRequiredService<IImporter>();
 var exportResult = await exporter.ExportAsync(
     schemaPath: "./schema.xml",
     outputPath: "./export/data.zip",
-    options: new ExportOptions { MaxDegreeOfParallelism = 8 });
+    options: new ExportOptions { DegreeOfParallelism = 8 });
 
 var importResult = await importer.ImportAsync(
     dataPath: "./export/data.zip",
-    options: new ImportOptions { BypassCustomPluginExecution = true });
+    options: new ImportOptions { BypassCustomPlugins = CustomLogicBypass.All });
 ```
 
 `AddDataverseMigration` throws `InvalidOperationException` if `AddDataverseConnectionPool` has not been called first — the importer and exporter require a registered `IDataverseConnectionPool`.

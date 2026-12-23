@@ -75,7 +75,7 @@ Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved p
 
 5.2 The extension checks the daemon's protocol version when it connects and refuses a daemon with a different one. It does not fall back to a `ppds` found on PATH unless a setting says so.
 
-5.3 PPDS.Migration depends on the PPDS.Dataverse version of the same release, which is published before it.
+5.3 PPDS.Migration depends on exactly the PPDS.Dataverse version of the same release, which is published before it. It uses internals of PPDS.Dataverse, so no other version is safe.
 
 ## 6. Data-correctness advisories
 

@@ -93,7 +93,7 @@ var result = await executor.UpsertMultipleAsync("account", entities,
     {
         BatchSize = 1000,
         ContinueOnError = true,
-        BypassCustomPluginExecution = true
+        BypassCustomLogic = CustomLogicBypass.All
     });
 
 Console.WriteLine($"Success: {result.SuccessCount}, Failed: {result.FailureCount}");
@@ -146,7 +146,6 @@ services.AddDataverseConnectionPool(options =>
         TenantId = "your-tenant-id",
         AuthType = DataverseAuthType.ClientSecret
     });
-    options.Pool.MaxConnectionsPerUser = 52;
     options.Pool.DisableAffinityCookie = true;
     options.Pool.SelectionStrategy = ConnectionSelectionStrategy.ThrottleAware;
 });
@@ -223,6 +222,7 @@ ServiceProvider CreateProvider(string url)
             ClientSecret = Environment.GetEnvironmentVariable("DATAVERSE_SECRET")
         });
     });
+    services.AddDataverseMigration(); // from the package PPDS.Migration
     return services.BuildServiceProvider();
 }
 ```

@@ -76,4 +76,13 @@ dependency-aware tiered import, and CMT format compatibility for automated pipel
     <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
   </ItemGroup>
 
+  <!-- This library calls internals of PPDS.Dataverse, which can change in any release, so the package asks for exactly the
+       PPDS.Dataverse it was built with. NuGet has no setting for it; this changes an item of its pack targets.
+       scripts/ci/verify_release_inputs.py refuses a release package without the exact version. -->
+  <Target Name="PinDataverse" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(ProjectVersion)]" />
+    </ItemGroup>
+  </Target>
+
 </Project>

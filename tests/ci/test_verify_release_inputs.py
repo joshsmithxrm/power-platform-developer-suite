@@ -37,7 +37,7 @@ def project_fixture(root: Path, references=REFERENCES) -> None:
         (directory / f"{name}.csproj").write_text(f'<Project><PropertyGroup><TargetFrameworks>{";".join(FRAMEWORKS)}</TargetFrameworks>{tool}</PropertyGroup><ItemGroup>{items}{analyzer}</ItemGroup></Project>', encoding="utf-8")
 
 
-def package_fixture(path: Path, package="PPDS.Migration", *, version=VERSION, source=SHA, dependency=VERSION, missing_assembly=False, tool_version=None, plugins_version=PLUGINS_VERSION, tool_dependency=None, suffix="") -> Path:
+def package_fixture(path: Path, package="PPDS.Migration", *, version=VERSION, source=SHA, dependency=f"[{VERSION}]", missing_assembly=False, tool_version=None, plugins_version=PLUGINS_VERSION, tool_dependency=None, suffix="") -> Path:
     metadata = ET.Element("metadata")
     ET.SubElement(metadata, "id").text = package
     ET.SubElement(metadata, "version").text = version
@@ -80,8 +80,9 @@ class TestNugetInputs:
     @pytest.mark.parametrize("changes,match", [
         ({"version": "9.9.9"}, "ID/version"),
         ({"source": "b" * 40}, "repository commit"),
-        ({"dependency": "2.0.1-alpha.0.1"}, "version of this release"),
-        ({"dependency": "[1.3.0,2.0.0)"}, "version of this release"),
+        ({"dependency": "[2.0.1-alpha.0.1]"}, "exactly the version of this release"),
+        ({"dependency": "[1.3.0,2.0.0)"}, "exactly the version of this release"),
+        ({"dependency": VERSION}, "exactly the version of this release"),
         ({"dependency": None}, "dependency graph"),
         ({"missing_assembly": True}, "assembly inventory"),
         ({"suffix": "dirty"}, "informational version"),

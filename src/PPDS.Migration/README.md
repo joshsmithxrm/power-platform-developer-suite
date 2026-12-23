@@ -35,7 +35,6 @@ services.AddDataverseConnectionPool(options =>
 services.AddDataverseMigration(options =>
 {
     options.Export.DegreeOfParallelism = 8;
-    options.Import.BatchSize = 1000;
     options.Import.UseBulkApis = true;
 });
 
@@ -157,9 +156,8 @@ data.zip → DependencyGraphBuilder → ExecutionPlanBuilder → TieredImporter
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| BatchSize | 1000 | Records per bulk operation |
 | UseBulkApis | true | Use CreateMultiple/UpsertMultiple |
-| BypassCustomPluginExecution | false | Skip custom plugins |
+| BypassCustomPlugins | None | Skip custom plug-ins and workflows: `Synchronous`, `Asynchronous` or `All` |
 | BypassPowerAutomateFlows | false | Skip flows |
 | ContinueOnError | true | Continue on individual failures. With `false`, after a rejected or unconfirmed row no further batch of any table is sent and no further table is started. Requests already sent finish. Tables that were written completely still get their deferred lookups, files, state changes and links, unless the import reports that it skipped them |
 | Mode | Upsert | Create, Update, or Upsert |
