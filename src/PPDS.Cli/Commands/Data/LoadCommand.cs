@@ -271,7 +271,7 @@ public static class LoadCommand
             if (mappingFile != null)
             {
                 Console.Error.WriteLine($"Loading mapping from {mappingFile.Name}...");
-                var mappingJson = await File.ReadAllTextAsync(mappingFile.FullName, cancellationToken);
+                var mappingJson = await TextFile.ReadAsync(mappingFile.FullName, cancellationToken);
                 mapping = CsvMappingFile.Read(mappingJson); // duplicates, unknown names and bad JSON refused
 
                 // Validate schema version

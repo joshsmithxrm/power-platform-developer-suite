@@ -12,6 +12,8 @@ sidebar_position: 1
 
 SQL run through PPDS can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. In some cases the filter is dropped entirely, so the statement applies to every row in the table. PPDS does not report an error when this happens.
 
+An INSERT, UPDATE or DELETE that names another environment, such as `UPDATE [QA].dbo.account ...`, can change the environment you are connected to instead. This can happen with default settings. It affects the CLI and the VS Code extension, not the MCP server.
+
 A November 2026 audit compared 436 SELECT statements against Dataverse. 129 returned wrong rows, values, order or columns without an error, and 7 crashed.
 
 This applies to `ppds query sql`, `ppds query history execute`, the terminal UI, Data Explorer and notebooks in VS Code, and the `ppds_query_sql` MCP tool, which runs only SELECT.
@@ -32,7 +34,7 @@ The full list is in [#1608](https://github.com/joshsmithxrm/power-platform-devel
 ## What to do
 
 1. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions.
-2. If you have run SQL writes against an environment that matters, check its audit history for changes you did not intend.
+2. If you have run SQL writes against an environment that matters, check its audit history for changes you did not intend. If a statement named another environment, check the environment you were connected to as well.
 3. Do not rely on a SQL result for a decision without checking it another way, such as a FetchXML query.
 
 ## The fix

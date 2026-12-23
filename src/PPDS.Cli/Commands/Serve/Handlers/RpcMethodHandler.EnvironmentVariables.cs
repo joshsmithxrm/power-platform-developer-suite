@@ -206,7 +206,7 @@ public partial class RpcMethodHandler
 
             if (System.IO.File.Exists(fullPath))
             {
-                var existingJson = await System.IO.File.ReadAllTextAsync(fullPath, ct);
+                var existingJson = await TextFile.ReadAsync(fullPath, ct);
                 existingSettings = System.Text.Json.JsonSerializer.Deserialize<DeploymentSettingsFile>(
                     existingJson, DeploymentSettingsReadOptions);
             }

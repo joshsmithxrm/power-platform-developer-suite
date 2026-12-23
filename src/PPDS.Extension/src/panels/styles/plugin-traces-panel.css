@@ -651,19 +651,6 @@
     border-bottom: 1px solid var(--vscode-panel-border);
 }
 
-.advanced-filter-logic {
-    display: flex;
-    gap: 8px;
-    font-size: 12px;
-}
-
-.advanced-filter-logic label {
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-}
-
 .filter-action-btn {
     padding: 3px 8px;
     font-size: 11px;

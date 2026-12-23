@@ -63,7 +63,7 @@ public static class DiffCommand
         ServiceProvider? provider = null;
         try
         {
-            var json = await File.ReadAllTextAsync(file.FullName, ct);
+            var json = await TextFile.ReadAsync(file.FullName, ct);
             var config = PluginRegistrationJson.Deserialize(json);
             if (config?.Assemblies is null || config.Assemblies.Count == 0)
             {

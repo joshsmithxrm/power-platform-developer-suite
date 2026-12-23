@@ -309,6 +309,31 @@ public class WebResourceSyncServiceTests : IDisposable
         _fake.UpdateContentCallCount.Should().Be(0);
     }
 
+    /// <summary>
+    /// A file in an old Windows encoding was stored with replacement characters, and the push reported success (#2527).
+    /// Now nothing is sent, also not the good files, and also with <c>--overwrite-conflicts</c> or <c>--dry-run</c>.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task PushRefusesDamagedFilesBeforeItSendsAnything(bool overwriteConflicts, bool dryRun)
+    {
+        foreach (var name in new[] { "new_/a.js", "new_/b.js", "new_/c.js" }) _fake.AddText(name, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "a.js"), "alert('Größe');");
+        await File.WriteAllBytesAsync(Path.Combine(_folder, "new_", "b.js"), Encoding.Latin1.GetBytes("alert('Größe');"));
+        await File.WriteAllBytesAsync(Path.Combine(_folder, "new_", "c.js"), Encoding.Latin1.GetBytes("alert('Maß');"));
+
+        var push = () => _service.PushAsync(PushOpts(overwriteConflicts: overwriteConflicts, dryRun: dryRun), null);
+
+        var error = (await push.Should().ThrowAsync<PpdsException>()).Which;
+        error.ErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        error.UserMessage.Should().Be("Nothing was pushed, because 2 changed file(s) are not valid UTF-8 text: new_/b.js, new_/c.js. Save them as UTF-8 and push again.");
+        _fake.UpdateContentCallCount.Should().Be(0);
+        _fake.GetContent("new_/a.js").Should().Be("v1");
+    }
+
     /// <summary>AC-WR-44: server-side change detected as conflict; no upload occurs.</summary>
     [Fact]
     public async Task PushDetectsServerConflict()

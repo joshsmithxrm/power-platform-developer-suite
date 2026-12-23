@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Authoring;
@@ -107,6 +108,9 @@ public static class AttributeCommandGroup
         {
             Description = "DateTime behavior: UserLocal, DateOnly, or TimeZoneIndependent"
         };
+        OptionValueRules.Add(dateTimeBehaviorOption, value => DateTimeBehaviorText.Read(value) is null
+            ? $"{OptionValueRules.Quote(value)} is not a date behaviour; use UserLocal, DateOnly or TimeZoneIndependent"
+            : null);
 
         var choiceOption = new Option<string?>("--choice")
         {
@@ -377,9 +381,8 @@ public static class AttributeCommandGroup
         if (!File.Exists(path))
             throw new FileNotFoundException($"--options-file not found: {path}");
 
-        using var stream = File.OpenRead(path);
         var entries = JsonSerializer.Deserialize<List<OptionFileEntry>>(
-            stream, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            TextFile.Read(path), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
         if (entries == null || entries.Count == 0)
             return null;

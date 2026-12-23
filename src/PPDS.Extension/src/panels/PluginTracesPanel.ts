@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
-import type { TraceFilterDto } from '../types.js';
 import { askToWrite, describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 
@@ -11,11 +10,13 @@ import { getEnvironmentPickerHtml } from './environmentPicker.js';
 import type {
     PluginTracesPanelWebviewToHost,
     PluginTracesPanelHostToWebview,
+    AdvancedQueryViewDto,
     PluginTraceViewDto,
     PluginTraceDetailViewDto,
     TimelineNodeViewDto,
 } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
+import { formatDateTime } from './webview/shared/format-date.js';
 import { convertAdvancedQuery } from './pluginTracesQuery.js';
 
 export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebviewToHost, PluginTracesPanelHostToWebview> {
@@ -27,7 +28,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
     protected readonly panelLabel = 'Plugin Traces';
 
-    private currentFilter: TraceFilterDto | undefined;
+    private currentQuery: AdvancedQueryViewDto | undefined;
     private autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
     private lastLoadedTraces: PluginTraceViewDto[] = [];
 
@@ -93,10 +94,6 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             case 'refresh':
                 await this.loadTraces();
                 break;
-            case 'applyFilter':
-                this.currentFilter = message.filter;
-                await this.loadTraces();
-                break;
             case 'selectTrace':
                 await this.loadTraceDetail(message.id);
                 break;
@@ -128,7 +125,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 await this.exportTraces(message.format);
                 break;
             case 'applyAdvancedFilter':
-                this.currentFilter = convertAdvancedQuery(message.query);
+                this.currentQuery = message.query;
                 await this.loadTraces();
                 break;
             case 'persistState':
@@ -184,9 +181,12 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
     private async loadTraces(isRetry = false): Promise<void> {
         const isCurrent = this.beginRequest('list');
+        this.lastLoadedTraces = []; // The page shows no rows now, so Export has none either.
         try {
             this.postMessage({ command: 'loading' });
-            const result = await this.daemon.pluginTracesList(this.currentFilter, undefined, this.environmentUrl, this.profileName);
+            // Converted for every load, so that "Last Hour" stays the last hour when the list refreshes.
+            const filter = this.currentQuery && convertAdvancedQuery(this.currentQuery);
+            const result = await this.daemon.pluginTracesList(filter, undefined, this.environmentUrl, this.profileName);
             if (!isCurrent()) return;
 
             const traces: PluginTraceViewDto[] = result.traces.map(t => ({
@@ -261,7 +261,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to load trace detail: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to load trace detail: ${msg}`, closeDetail: true });
         }
     }
 
@@ -287,13 +287,23 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to load timeline: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to load timeline: ${msg}` });
         }
+    }
+
+    /** Names a trace as the list shows it, so that the user can tell which one a question is about. */
+    private describeTrace(id: string): string {
+        const trace = this.lastLoadedTraces.find(t => t.id === id);
+        if (!trace) return `the trace with ID ${id}`;
+        const step = [trace.messageName, trace.primaryEntity].filter(Boolean).join(' of ');
+        // Dataverse stores "Namespace.Class, Assembly, Version=...".
+        return `the trace of ${trace.typeName.split(',')[0]}${step && ` (${step})`} from ${formatDateTime(trace.createdOn)}`;
     }
 
     private async confirmAndDeleteByIds(ids: string[]): Promise<void> {
         const target = this.writeTarget();
-        if (!await askToWrite(this.daemon, target, `Delete ${ids.length} trace(s)?`, 'Delete')) return;
+        const question = ids.length === 1 ? `Delete ${this.describeTrace(ids[0])}?` : `Delete ${ids.length} traces?`;
+        if (!await askToWrite(this.daemon, target, question, 'Delete')) return;
 
         try {
             const result = await this.daemon.pluginTracesDelete(ids, undefined, target.environmentUrl, target.profileName, target.environmentUrl);
@@ -303,7 +313,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to delete traces: ${msg}`, true)) return;
-            this.postMessage({ command: 'error', message: `Failed to delete traces: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to delete traces: ${msg}` });
         }
     }
 
@@ -319,7 +329,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to delete traces: ${msg}`, true)) return;
-            this.postMessage({ command: 'error', message: `Failed to delete traces: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to delete traces: ${msg}` });
         }
     }
 
@@ -332,7 +342,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to load trace level: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to load trace level: ${msg}` });
         }
     }
 
@@ -353,7 +363,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         } catch (error) {
             const msg = describeWriteError(error);
             if (this.movedFrom(target, `Failed to set trace level: ${msg}`, true)) return;
-            this.postMessage({ command: 'error', message: `Failed to set trace level: ${msg}` });
+            this.postMessage({ command: 'requestFailed', message: `Failed to set trace level: ${msg}` });
         }
     }
 
@@ -503,16 +513,11 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="today" /> Today</label>
                 <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="async" /> Async Only</label>
                 <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="sync" /> Sync Only</label>
-                <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="recursive" /> Recursive Calls</label>
             </div>
         </div>
         <!-- Advanced tab -->
         <div class="filter-tab-content" data-filter-tab="advanced">
             <div class="advanced-filter-controls">
-                <span class="advanced-filter-logic">
-                    <label><input type="radio" name="filter-logic" value="and" checked /> AND</label>
-                    <label><input type="radio" name="filter-logic" value="or" /> OR</label>
-                </span>
                 <button id="add-condition-btn" class="filter-action-btn">+ Add Condition</button>
                 <button id="clear-conditions-btn" class="filter-action-btn">Clear</button>
             </div>
@@ -529,6 +534,8 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     </div>
     <div id="filter-panel-resize" class="filter-panel-resize-handle"></div>
 </div>
+
+<div id="request-error" role="alert"></div>
 
 <!-- 6a: Side-by-side layout -->
 <div class="content">

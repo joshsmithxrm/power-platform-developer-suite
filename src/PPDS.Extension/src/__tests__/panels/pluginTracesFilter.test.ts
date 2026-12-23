@@ -27,11 +27,35 @@ afterEach(() => { panel.dispose(); vi.resetAllMocks(); });
 it('shows why the daemon refused a filter, in place of the traces', async () => {
     panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
     pluginTracesList.mockRejectedValue(new Error(REFUSAL));
-    const mode = { id: '1', enabled: true, field: 'Mode', operator: 'Equals', value: 'Sideways', logicalOperator: 'and' };
+    const mode = { id: '1', enabled: true, field: 'Mode', operator: 'Equals', value: 'Sideways' };
 
     await panel.handleMessage({ command: 'applyAdvancedFilter', query: { quickFilterIds: [], conditions: [mode] } });
 
     expect(pluginTracesList.mock.calls[0][0]).toEqual({ mode: 'Sideways' });
     expect(host.post).toHaveBeenLastCalledWith({ command: 'error', message: REFUSAL });
     expect(host.post).not.toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded' }));
+});
+
+it('shows why a filter cannot apply and asks the daemon for nothing, also when it refreshes', async () => {
+    panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
+    const name = (value: string) => ({ id: value, enabled: true, field: 'Plugin Name', operator: 'Contains', value });
+
+    await panel.handleMessage({ command: 'applyAdvancedFilter', query: { quickFilterIds: [], conditions: [name('A'), name('B')] } });
+    await panel.handleMessage({ command: 'refresh' });
+
+    expect(pluginTracesList).not.toHaveBeenCalled();
+    expect(host.post).toHaveBeenLastCalledWith({ command: 'error', message: expect.stringContaining('two different values for Plugin Name') });
+});
+
+it('keeps Last Hour the last hour when the list refreshes', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-25T10:00:00Z') });
+    try {
+        panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
+        await panel.handleMessage({ command: 'applyAdvancedFilter', query: { quickFilterIds: ['last-hour'], conditions: [] } });
+        vi.setSystemTime(new Date('2026-11-25T12:00:00Z'));
+        await panel.handleMessage({ command: 'refresh' });
+        expect(pluginTracesList.mock.calls.map(([filter]) => filter)).toEqual([{ startDate: '2026-11-25T09:00:00.000Z' }, { startDate: '2026-11-25T11:00:00.000Z' }]);
+    } finally {
+        vi.useRealTimers();
+    }
 });

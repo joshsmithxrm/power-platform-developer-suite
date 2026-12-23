@@ -103,7 +103,7 @@ public static class DeployCommand
         try
         {
             // Load configuration
-            var configJson = await File.ReadAllTextAsync(configFile.FullName, cancellationToken);
+            var configJson = await TextFile.ReadAsync(configFile.FullName, cancellationToken);
             var config = PluginRegistrationJson.Deserialize(configJson);
 
             if (config.Version == PluginRegistrationContract.ReconciliationVersion && clean)

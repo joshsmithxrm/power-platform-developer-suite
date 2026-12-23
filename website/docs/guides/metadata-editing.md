@@ -26,6 +26,14 @@ Views are `savedquery` records (Web API collection `savedqueries`); forms are
 their managed properties allow it. `View.ManagedComponentNotEditable` means
 the platform rejected that write. Save the original draft before an edit.
 
+In PowerShell, set the encoding before you save output to a file. Without it,
+characters such as `ö` and `€` can be damaged, and a file that you store again
+would put the damaged text in Dataverse. cmd and Git Bash need no setting.
+
+```powershell
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+```
+
 ## Keep visible columns and query projections aligned
 
 CLI 1.4.2's `views add-column` maintains the layout cell and FetchXML
@@ -109,7 +117,8 @@ languages; ambiguous labels require disambiguation. Use app mutations'
 An import fails with "The SiteMapName in the AppModuleSiteMap is null or empty"
 when the app's navigation has no name. CLI versions before 2.0 created such
 navigation with `add-table`. In the environment that has the app, save its
-navigation again with CLI 2.0 or later, and then export the solution again:
+navigation again with CLI 2.0 or later, and then export the solution again.
+In PowerShell, first [set the encoding](#select-and-inspect-the-target):
 
 ```text
 ppds model-driven-app sitemap --app <app> --raw --unpublished --profile <profile> --environment <environment-url> > navigation.xml
