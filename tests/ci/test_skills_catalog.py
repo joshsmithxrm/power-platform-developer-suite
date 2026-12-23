@@ -26,8 +26,8 @@ def version_at(commit: str) -> str:
 
 def check_commit(sha: str, published: str = PUBLISHED) -> None:
     assert re.fullmatch(r"[0-9a-f]{40}", sha) and set(sha) != {"0"}, "put in the commit on main to publish"
-    if published == "HEAD" and git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
-        pytest.skip("a shallow clone does not have the published commit")
+    if git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        pytest.skip("a shallow clone cannot tell; the python job of test.yml has the whole history")
     assert git("merge-base", "--is-ancestor", sha, published).returncode == 0, f"{sha} is not on main"
 
     before = git("show", f"{published}:{CATALOG}")
