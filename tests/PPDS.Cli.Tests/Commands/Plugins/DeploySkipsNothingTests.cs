@@ -131,11 +131,11 @@ public sealed class DeploySkipsNothingTests : IDisposable
             .ThrowsAsync(new PpdsException(ErrorCodes.External.DataverseRefused, "Refused."));
         PluginAssemblyConfig[] assemblies = [Assembly(), new() { Name = other, Type = "Assembly", Path = "other.dll" }];
 
-        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [.. unansweredFirst ? assemblies : assemblies.Reverse()] }, dryRun: false);
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [.. unansweredFirst ? assemblies : Enumerable.Reverse(assemblies)] }, dryRun: false);
 
         Assert.Equal(ExitCodes.Incomplete, exit);
         string[] codes = [ErrorCodes.Operation.WriteNotConfirmed, ErrorCodes.External.DataverseRefused];
-        Assert.Equal(unansweredFirst ? codes : codes.Reverse(), AssemblyErrorCodes(output));
+        Assert.Equal(unansweredFirst ? codes : Enumerable.Reverse(codes), AssemblyErrorCodes(output));
     }
 
     // The Custom API's own error is the top-level one, and the exit code still says to look at the environment first.
