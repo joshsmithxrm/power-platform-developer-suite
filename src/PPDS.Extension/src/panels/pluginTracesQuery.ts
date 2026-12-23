@@ -44,7 +44,7 @@ export function convertAdvancedQuery(query: AdvancedQueryViewDto): TraceFilterDt
                 }
                 break;
             }
-            case 'Mode': filter.mode = val; break;
+            case 'Mode': if (val) filter.mode = val; break; // '' until a mode is chosen
             case 'Status': {
                 if (val !== 'Exception' && val !== 'Success') break;
                 const matches = val === 'Exception';

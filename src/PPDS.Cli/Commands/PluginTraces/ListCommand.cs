@@ -38,6 +38,9 @@ public static class ListCommand
         {
             Description = "Filter by execution mode: sync or async"
         };
+        OptionValueRules.Add(modeOption, value => PluginTraceDeleteFilter.ReadMode(value) is null
+            ? $"{OptionValueRules.Quote(value)} is not an execution mode; use sync or async"
+            : null);
 
         var errorsOnlyOption = new Option<bool>("--errors-only")
         {
@@ -179,23 +182,9 @@ public static class ListCommand
                 CorrelationId = RecordIdValues.Read(parseResult, correlationIdOption),
                 RequestId = RecordIdValues.Read(parseResult, requestIdOption),
                 PluginStepId = RecordIdValues.Read(parseResult, stepIdOption),
+                Mode = parseResult.GetValue(modeOption) is { } mode ? PluginTraceDeleteFilter.ReadMode(mode) : null,
                 OrderBy = parseResult.GetValue(orderByOption)
             };
-
-            // Parse mode option
-            var modeStr = parseResult.GetValue(modeOption);
-            if (!string.IsNullOrEmpty(modeStr))
-            {
-                filter = filter with
-                {
-                    Mode = modeStr.ToLowerInvariant() switch
-                    {
-                        "sync" or "synchronous" => PluginTraceMode.Synchronous,
-                        "async" or "asynchronous" => PluginTraceMode.Asynchronous,
-                        _ => null
-                    }
-                };
-            }
 
             // Handle errors/success filters
             var errorsOnly = parseResult.GetValue(errorsOnlyOption);
