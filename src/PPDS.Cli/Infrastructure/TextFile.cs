@@ -17,7 +17,12 @@ internal static class TextFile
     /// <summary>Reads a file.</summary>
     /// <exception cref="PpdsException">With <see cref="ErrorCodes.Validation.InvalidValue"/> when the file is not valid UTF-8.</exception>
     internal static async Task<string> ReadAsync(string path, CancellationToken cancellationToken)
-        => Decode(await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false), $"The file '{Path.GetFileName(path)}'");
+        => Decode(await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false), NameOf(path));
+
+    /// <inheritdoc cref="ReadAsync"/>
+    internal static string Read(string path) => Decode(File.ReadAllBytes(path), NameOf(path));
+
+    private static string NameOf(string path) => $"The file '{Path.GetFileName(path)}'";
 
     /// <summary>Reads what another program sends to standard input.</summary>
     /// <exception cref="PpdsException">With <see cref="ErrorCodes.Validation.InvalidValue"/> when the text is not valid UTF-8.</exception>

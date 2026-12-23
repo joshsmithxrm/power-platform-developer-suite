@@ -261,7 +261,7 @@ public static class ListCommand
         PluginTraceFilter baseFilter,
         CancellationToken cancellationToken)
     {
-        var json = await File.ReadAllTextAsync(filterFile.FullName, cancellationToken);
+        var json = await TextFile.ReadAsync(filterFile.FullName, cancellationToken);
         var fileFilter = JsonSerializer.Deserialize<PluginTraceFilter>(json, new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true

@@ -33,6 +33,7 @@ using PPDS.Cli.Commands;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.UpdateCheck;
 using PPDS.Cli.Commands.Logs;
 using PPDS.Dataverse.Diagnostics;

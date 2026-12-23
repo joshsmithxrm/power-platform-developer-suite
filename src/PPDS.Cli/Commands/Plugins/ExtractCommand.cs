@@ -185,7 +185,7 @@ public static class ExtractCommand
             {
                 Console.Error.WriteLine("Merging with existing configuration...");
 
-                var existingContent = File.ReadAllText(outputPath);
+                var existingContent = TextFile.Read(outputPath);
                 var existingConfig = PluginRegistrationJson.Deserialize(existingContent);
                 excludedSecrets += PluginRegistrationJson.CountExcludedSecrets(existingConfig);
 
@@ -212,7 +212,7 @@ public static class ExtractCommand
             else
             {
                 // A file that is replaced keeps its version, so that the next deploy does not start to reset values (#1666).
-                var version = registrationVersion ?? (existingFile.Exists ? RecordedVersion(File.ReadAllText(outputPath)) : null);
+                var version = registrationVersion ?? (existingFile.Exists ? RecordedVersion(TextFile.Read(outputPath)) : null);
                 isNew = version == null;
                 version ??= PluginRegistrationContract.ReconciliationVersion;
                 config = new PluginRegistrationConfig
