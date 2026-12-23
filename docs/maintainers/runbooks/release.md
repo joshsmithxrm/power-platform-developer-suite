@@ -144,6 +144,9 @@ one from the changelog section:
 gh release create <tag> --title "<name> X.Y.Z" --notes-file <notes.md> --verify-tag --latest=false
 ```
 
+For a candidate, such as `Plugins-v3.1.1-rc.1` or `Extension-v1.9.0`, add `--prerelease`. Without it, GitHub shows the candidate
+as a stable release.
+
 The docs site is released separately: see [docs-release.md](docs-release.md).
 
 ## If something goes wrong

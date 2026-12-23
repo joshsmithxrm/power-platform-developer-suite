@@ -380,6 +380,10 @@ With `--output-format json`, `api request` now writes its own errors as JSON, li
 
 A `forms` command that fails for another reason than the form XML, such as a lost connection, has the code of that reason instead of `Forms.InvalidFormXml`.
 
+## Linux download of the CLI
+
+The `ppds` file for Linux on the GitHub release page needs glibc 2.27 or later. It needed 2.23 before. `ldd --version` prints the version of your system. On an older system, install the CLI as a [.NET tool](/docs/getting-started/installation) instead.
+
 ## .NET libraries
 
 This is for programs that use the packages PPDS.Dataverse or PPDS.Migration. PPDS.Plugins has not changed. The packages PPDS.Auth and PPDS.Query [are not published any more](/docs/reference/libraries).

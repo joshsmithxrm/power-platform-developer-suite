@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 From this version the CLI, the MCP server, PPDS.Dataverse and PPDS.Migration are released together with one version. The changes are those since CLI 1.4.3, MCP server 1.2.2, PPDS.Dataverse 1.3.2 and PPDS.Migration 1.2.2.
 
+PPDS for VS Code 2.0.0 (its pre-release is 1.9.0) and PPDS.Plugins 3.1.1 belong to this release. They have their own numbers and changelogs.
+
 **Read before upgrading:** the [upgrade guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/upgrade-to-2.0.md) lists the commands, options and MCP tools that were removed or renamed, with what to use instead. In the changelog, an entry that starts with "Breaking" can need a change on your side.
 
 PPDS.Auth and PPDS.Query are no longer published. The [PPDS.Auth changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Auth/CHANGELOG.md) says what changed in signing in and in saved profiles.
