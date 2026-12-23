@@ -3,8 +3,8 @@ name: ppds-core
 description: Install, authenticate, and safely operate the Power Platform Developer Suite (PPDS) CLI and MCP server against Microsoft Dataverse — auth profiles, environment selection, the environment-safety model, and error interpretation. Use when the user wants to connect to Dataverse with PPDS, set up `ppds` or `ppds-mcp-server`, manage auth profiles or environments, decide between the PPDS CLI and MCP surfaces, or interpret a PPDS error or exit code. Load this skill first before any other ppds-* skill.
 license: MIT
 metadata:
-  ppds_cli_version_tested: "1.4.2"
-  ppds_mcp_version_tested: "1.2.2"
+  ppds_cli_version_tested: "2.0.0-rc.1"
+  ppds_mcp_version_tested: "2.0.0-rc.1"
 ---
 
 # PPDS Core — connect, select, stay safe
@@ -19,9 +19,9 @@ dotnet tool install -g PPDS.Mcp   # MCP server: `ppds-mcp-server`
 ```
 
 Verify: `ppds --version`. These skills describe PPDS **2.0**. The flag tables
-in `references/cli-*.md` were captured from published CLI **1.4.2** and MCP
-**1.2.2** ([provenance](references/candidate-provenance.json)): where they differ
-from the installed `--help`, the help is right.
+in `references/cli-*.md` were captured from the published packages of the versions
+in the header of this file ([provenance](references/candidate-provenance.json)):
+where they differ from the installed `--help`, the help is right.
 
 ## Surface routing (applies to every ppds-* skill)
 

@@ -1,9 +1,9 @@
 # `ppds logs` — command and flag reference
 
-<!-- GENERATED from `ppds ... --help` output, CLI version 1.4.2. -->
+<!-- GENERATED from `ppds ... --help` output, CLI version 2.0.0-rc.1. -->
 <!-- Do not edit by hand. Regenerate: python tools/capture_cli_help.py && python tools/generate_flag_tables.py -->
 
-Captured verbatim from PPDS CLI **1.4.2**. On another version, the command's own `--help` decides.
+Captured verbatim from PPDS CLI **2.0.0-rc.1**. On another version, the command's own `--help` decides.
 
 ## `ppds logs`
 
@@ -46,8 +46,8 @@ Usage:
   ppds logs tail [options]
 
 Options:
-  -n, --lines <lines>  Number of lines to show from each log file (default: 50, max: 10000) [default: 50]
-  -l, --level <level>  Filter by log level (e.g., 'error', 'warning'). Case-insensitive substring match.
-  -?, -h, --help       Show help and usage information
+  --lines <lines>  Number of lines to show from each log file (default: 50, max: 10000) [default: 50]
+  --level <level>  Filter by log level (e.g., 'error', 'warning'). Case-insensitive substring match.
+  -?, -h, --help   Show help and usage information
 ```
 

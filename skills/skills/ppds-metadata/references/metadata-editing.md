@@ -17,6 +17,7 @@ values with the intended profile, environment URL, and component IDs.
 ```text
 ppds api request --path /api/data/v9.2/WhoAmI --profile <profile> --environment <environment-url>
 ppds views get --entity account --view <view-id> --unpublished --profile <profile> --environment <environment-url>
+ppds views get --entity account --view <view-id> --unpublished --raw --output original.xml --profile <profile> --environment <environment-url>
 ```
 
 Get the user's approval for the exact change before every write, whatever the type
@@ -26,8 +27,8 @@ tell, every `ppds` command that writes also refuses without
 writes and `ppds publish`. The examples below leave it out. Add it only after the
 approval.
 
-Save the original draft before mutation: add `--raw` and `--output <file>` to
-`ppds forms get`, `ppds views get` or `ppds model-driven-app sitemap`. Do not save
+Save the original draft before mutation, as in the last command above. `ppds forms get`
+and `ppds model-driven-app sitemap` also take `--raw` and `--output <file>`. Do not save
 it with `>`: PowerShell can damage characters such as `ö` and `€`, and `set-xml`
 would store them. `--output` does not replace a file that exists. Adding a direct column
 synchronizes its layout cell and FetchXML projection, repairing a missing projection when needed. Related cells use `alias.attribute`:

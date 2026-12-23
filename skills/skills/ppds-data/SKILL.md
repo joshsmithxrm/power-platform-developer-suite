@@ -3,8 +3,8 @@ name: ppds-data
 description: Bulk Dataverse data operations with PPDS — schema-driven export/import (CMT-compatible), direct environment-to-environment copy, CSV load, bulk update/delete, truncate, user mapping, and dependency analysis. Use when the user wants to move records between environments, seed reference data, export data to a ZIP, load a CSV into a table, bulk-delete records, or migrate data with lookup and owner remapping. Read ppds-core first for auth and safety rules.
 license: MIT
 metadata:
-  ppds_cli_version_tested: "1.4.2"
-  ppds_mcp_version_tested: "1.2.2"
+  ppds_cli_version_tested: "2.0.0-rc.1"
+  ppds_mcp_version_tested: "2.0.0-rc.1"
 ---
 
 # PPDS Data — bulk movement with a schema, not a script
@@ -108,8 +108,8 @@ Use this when a join or a subquery decides which records are wrong.
 `--reviewed` and `--output` need CLI 2.0; check `ppds data update --help`.
 
 ```bash
-# 1. Ids and new values (for a delete, only ids). Add: --output fix.csv. Not >, which damages ö and € in PowerShell.
-ppds query sql "SELECT c.contactid, 'Former customer' AS jobtitle FROM contact c JOIN account a ON c.parentcustomerid = a.accountid WHERE a.statecode = 1" --output-format Csv
+# 1. Ids and new values (for a delete, only ids), into a new file. Not with >, which damages ö and € in PowerShell.
+ppds query sql "SELECT c.contactid, 'Former customer' AS jobtitle FROM contact c JOIN account a ON c.parentcustomerid = a.accountid WHERE a.statecode = 1" --output-format Csv --output fix.csv
 # 2. Preview: every record with its current and new value, and a reviewCode
 ppds data update --entity contact --file fix.csv --dry-run --output-format Json
 ```

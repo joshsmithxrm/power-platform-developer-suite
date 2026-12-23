@@ -5,13 +5,14 @@ Usage:
   ppds data export [options]
 
 Options:
-  -s, --schema <schema>                                [Required] Path to schema.xml file
+  --schema <schema>                                    [Required] Path to schema.xml file
   -o, --output <output>                                [Required] Output ZIP file path
   -p, --profile <profile>                              Profile name(s). For high-throughput pooling, specify multiple Application User profiles comma-separated (e.g., app1,app2,app3) - each profile multiplies API quota.
-  -env, --environment <environment>                    Override the environment URL. Takes precedence over profile's bound environment.
-  --parallel <parallel>                                Maximum concurrent entity exports (only applies when schema contains multiple entities) [default: 64]
+  -e, -env, --environment <environment>                Override the environment URL. Takes precedence over profile's bound environment.
+  --parallel <parallel>                                Maximum concurrent entity exports (only applies when schema contains multiple entities) [default: 16]
   --batch-size <batch-size>                            Records per API request (all records are exported; this controls request size) [default: 5000]
   --page-parallel <page-parallel>                      Partitions per entity for page-level parallelism (0=auto, 1=disabled) [default: 0]
+  --max-records-per-entity <max-records-per-entity>    Fail before writing if any entity exceeds this positive primary-row cap; requires paging cookies and skips count/partition reads. Schemas with relationships or image, binary or file columns, and filters other than plain filter/condition/value XML, are refused before export starts (default: unlimited)
   --page-parallel-threshold <page-parallel-threshold>  Minimum records before page-level parallelism activates [default: 5000]
   -f, --output-format <Text|Json>                      Output format [default: Text]
   --format <Cmt|Json>                                  Data export format: cmt (CMT-compatible XML ZIP) or json (PPDS-native JSON) [default: Cmt]

@@ -5,8 +5,8 @@ Usage:
   ppds auth update [options]
 
 Options:
-  -i, --index <index>                [Required] The index of the profile to update
-  -n, --name <name>                  The name to give this profile (max 30 characters)
-  -env, --environment <environment>  Default environment (ID, URL, unique name, or partial name)
-  -?, -h, --help                     Show help and usage information
+  -i, --index <index>                    [Required] The index of the profile to update
+  -n, --name <name>                      The name to give this profile (max 30 characters)
+  -e, -env, --environment <environment>  Default environment, named exactly: URL, unique name, display name or ID
+  -?, -h, --help                         Show help and usage information
 

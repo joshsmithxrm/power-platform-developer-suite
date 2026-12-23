@@ -9,6 +9,13 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 
 ### Changed
 
+- The flag tables, the MCP tool list and the tested versions come from the published
+  release candidate, CLI and MCP `2.0.0-rc.1`: 257 commands and 15 tools.
+- `ppds data update` and `ppds data delete` name a refused record with
+  `Data.RowRefused`, no longer with a number of Dataverse. The core skill also says
+  what to do when an address cannot be reached.
+- Query results and originals of views, forms and sitemaps are saved with `--output`,
+  which writes UTF-8 in every shell.
 - SQL is one read-only SELECT that Dataverse runs itself, as in CLI 2.0. The
   query skill no longer teaches SQL that writes, `WITH`, queries across
   environments, query plans or SQL-to-FetchXML conversion, and sends changes
@@ -46,8 +53,7 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 - The skills describe CLI 2.0: managed imports that keep customizations,
   `import-jobs wait` failing with the import, the two options that replace
   `webresources push --force`, `--confirm-env` for writes to a protected environment, exit
-  code 12, new error codes, and the sign-in variables for CI jobs. The generated
-  flag tables still show the published 1.4.2.
+  code 12, new error codes, and the sign-in variables for CI jobs.
 - The MCP server only reads, with 15 tools, as in 2.0. The skills name only those
   and use the CLI for everything else. An agent without a shell says that it
   cannot make a change, and gives the command to run.

@@ -5,7 +5,7 @@ Usage:
   ppds plugins register step <type> [options]
 
 Arguments:
-  <type>  Plugin type name (fully qualified)
+  <type>  Plugin type name (fully qualified) or GUID, or a service endpoint name or GUID for a serviceEndpoint handler
 
 Options:
   --message <message>                            [Required] SDK message name (Create, Update, Delete, etc.)
@@ -14,11 +14,12 @@ Options:
   --mode <mode>                                  Execution mode: Sync or Async [default: Sync]
   --rank <rank>                                  Execution order (1-999999) [default: 1]
   --filtering-attributes <filtering-attributes>  Comma-separated list of attributes that trigger this step (for Update message)
-  --name <name>                                  Step display name (auto-generated if not specified)
+  --name <name>                                  Step display name (auto-generated if not specified). If the plug-in type already has a step with that name, the command stops without writing
   --secure-config <secure-config>                Secure configuration string (write-only, not stored in source control)
   --event-handler-type <event-handler-type>      Event handler type: pluginType or serviceEndpoint [default: pluginType]
   -p, --profile <profile>                        Authentication profile name
-  -env, --environment <environment>              Override the environment URL. Takes precedence over profile's bound environment.
+  --confirm-env <confirm-env>                    Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>          Override the environment URL. Takes precedence over profile's bound environment.
   -s, --solution <solution>                      Solution unique name. Overrides value in configuration file.
   -q, --quiet                                    Show only warnings and errors
   -v, --verbose                                  Show detailed output including debug messages

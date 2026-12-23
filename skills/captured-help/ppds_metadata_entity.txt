@@ -8,15 +8,15 @@ Arguments:
   <entity>  The entity logical name (e.g., 'account')
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  --include <include>                Include specific metadata sections: attributes, relationships, keys, privileges (comma-separated or multiple flags)
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  --include <include>                    Include specific metadata sections: attributes, relationships, keys, privileges (comma-separated or multiple flags)
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 
 Commands:
   create                        Create a new Dataverse table (entity)

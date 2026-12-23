@@ -5,16 +5,17 @@ Usage:
   ppds views get [options]
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -e, --environment <environment>    Override the environment URL.
-  --entity <entity>                  [Required] Entity logical name (e.g., account)
-  -v, --view <view>                  [Required] View name or ID
-  --unpublished                      Show the unpublished (latest draft) view instead of the published version
-  --raw                              Write raw fetchxml to stdout instead of the structured summary
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL.
+  --entity <entity>                      [Required] Entity logical name (e.g., account)
+  --view <view>                          [Required] View name or ID
+  --unpublished                          Show the unpublished (latest draft) view instead of the published version
+  --raw                                  Write raw fetchxml to stdout instead of the structured summary
+  -o, --output <output>                  Save the FetchXML to this new file as UTF-8 instead of writing it to stdout. Needs --raw
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

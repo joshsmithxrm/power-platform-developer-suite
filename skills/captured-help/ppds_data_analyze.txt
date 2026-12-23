@@ -5,7 +5,7 @@ Usage:
   ppds data analyze [options]
 
 Options:
-  -s, --schema <schema>            [Required] Path to schema.xml file
+  --schema <schema>                [Required] Path to schema.xml file
   -f, --output-format <Text|Json>  Output format [default: Text]
   -v, --verbose                    Enable verbose logging output
   --debug                          Enable diagnostic logging output
