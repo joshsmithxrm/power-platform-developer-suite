@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-23
 **Reviewer:** Claude, for the maintainer. A second reader checks this file in its pull request.
-**Reviewed commit:** `ea5be62930fc3d2ae6b612fc445df9b3970858eb` on `main`. This is `v2.0.0-rc.1` (`e848c3714`) plus #2548, which changes code, and #2549, #2543 and #2542, which change documentation and tooling.
+**Reviewed commit:** `c24528616172f562f913123bc431929f688823bb` on `main`. Since `v2.0.0-rc.1` (`e848c3714`), four pull requests changed what ships: #2548, #2553, #2554 and #2555. The main review was done at `ea5be6293`, and the last three were read as separate changes after that.
 
 The [release runbook](../maintainers/runbooks/release.md) asks for this review before a stable release with a new major version. It is not an approval to release.
 
@@ -34,6 +34,14 @@ The review covers what 2.0.0 ships: the CLI, the MCP server, PPDS.Dataverse, PPD
 ## Method
 
 This was a reading of the source, organised by area. It was not a line-by-line reading of the whole difference, which is about 1,180 files under `src/`. Automated checks are listed under "Checks". No Dataverse environment was used and no attack was tried against a running program.
+
+## Changes after the release candidate
+
+- **#2548** gives the update script for Linux and macOS the right line endings.
+- **#2553** and **#2555** change which error code and message a failed read or write reports. When PPDS can't connect to read the type of an environment, the write now ends with a connection error instead of a question. It still writes nothing.
+- **#2554** adds the readme to the MCP server package.
+
+Two more were open and were read as proposed. Neither changes product code: **#2560** (`05e3e439f`) sets the extension version to 1.9.1 and updates two changelogs, and **#2556** (`a4d119aeb`) updates the skill texts and the captured command help. For #2556, the hand-written texts were read and the captured help was sampled. #2557, the release pull request, was not reviewed.
 
 ## Areas
 
@@ -113,7 +121,7 @@ Read: all files in `.github/workflows/`, and the live settings of the `release` 
 
 ## Checks
 
-All on 2026-12-23. Local runs used the reviewed commit on Windows.
+All on 2026-12-23, on Windows for local runs. The dependency checks, the MCP server and sign-in tests and the nightly verification ran at `ea5be6293`. The three changes after it touch no dependency, no sign-in code and no MCP server code. The CLI tests ran at the reviewed commit.
 
 | Check | Result |
 |-------|--------|
@@ -122,11 +130,11 @@ All on 2026-12-23. Local runs used the reviewed commit on Windows.
 | `npm audit` for the extension, with development tools | 8 (1 high, 7 moderate), in build, lint and test tools. None is a runtime dependency of the extension |
 | `npm audit` for the website | 33 high, all from one package, `domutils`, used to build the site. The site is not part of a PPDS package |
 | Open CodeQL alerts with a security severity | None |
-| CLI tests for confirmation, SQL, redaction, files, extraction, updates and web resources, .NET 10 | 1,542 passed, 4 skipped |
+| CLI tests for confirmation, SQL, redaction, files, extraction, updates, web resources and data commands, .NET 10 | 2,908 passed, 4 skipped |
 | MCP server tests without the integration category, .NET 10 | 1,011 passed, 2 skipped |
 | Sign-in tests (`PPDS.Auth.Tests`) without the integration category, .NET 10 | 995 passed, 1 skipped |
 | Workflow permission tests | 33 passed |
-| [Nightly verification](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/runs/51307708241) on the reviewed commit | Passed |
+| [Nightly verification](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/runs/51307708241) at `ea5be6293` | Passed |
 
 ## Known limits
 
@@ -139,7 +147,7 @@ These are public already and are accepted for 2.0.0:
 
 ## Not covered
 
-- Pull requests that were open at the time, among them #2553, #2554, #2555 and #2557. A code change that merges after the reviewed commit needs its own look before the release.
+- Code that merges after the reviewed commit. It needs its own look before the release.
 - Behaviour against a live environment, and tests on Linux or macOS by the reviewer. The nightly run covers Linux and Windows tests.
 - The source of third-party packages, beyond known advisories.
 - The published packages themselves. The release workflows check those after upload.
