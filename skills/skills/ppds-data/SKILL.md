@@ -20,7 +20,7 @@ finds records, and the commands here change them.
 ## The migration loop
 
 ```bash
-# 1. Generate a migration schema (which entities + columns travel)
+# 1. Generate the schema. Exit code 1: it lacks tables. Tell the user which (JSON: data.entitiesNotRead) before step 3
 ppds data schema --entities account,contact --environment <source-url> --output ./schema.xml
 
 # 2. Understand dependency order / lookups before moving anything
@@ -32,13 +32,13 @@ ppds data export --schema ./schema.xml --environment <source-url> --output ./dat
 # 4. Map users source → target (service accounts, departed users)
 ppds data users --source-env <source-url> --target-env <target-url> --output ./usermap.xml
 
-# 5. Import to target — STOP: confirm target env with the user first
+# 5. Import to target — STOP: get the user's approval for this import and target first
 ppds data import --data ./data.zip --environment <target-url> --user-mapping ./usermap.xml --mode Upsert
 ```
 
 Without `--environment`, a command uses the selected environment, so step 5 could
-write to the source: name it in every step. The same move without the ZIP:
-`ppds data copy --schema ./schema.xml --source-env <source-url> --target-env <target-url>`.
+write to the source: name it in every step. The same move without the ZIP, with the
+same approval: `ppds data copy --schema ./schema.xml --source-env <source-url> --target-env <target-url>`.
 
 Import facts worth knowing (all real flags, see reference):
 
@@ -70,10 +70,10 @@ Import facts worth knowing (all real flags, see reference):
 ## Targeted bulk operations
 
 `load` / `update` / `delete` / `truncate` are single-entity and filter- or
-file-driven. Each previews with `--dry-run`. Run `update` / `delete` with
-`--reviewed` (next section), and `truncate` with `--force`, only after the user has
-seen the preview and approved it. In a protected environment, `import`, `copy` (for
-its target), `load` and `truncate` also need `--confirm-env <url>`.
+file-driven. Preview each with `--dry-run`, and run it only after the user has seen
+the preview and approved it: `load` without `--dry-run`, `update` / `delete` with
+`--reviewed` (next section), `truncate` with `--force`. In a protected environment, `import`,
+`copy` (for its target), `load` and `truncate` also need `--confirm-env <url>`.
 
 ```bash
 # CSV → table; upsert on an alternate key so re-runs don't duplicate rows
@@ -136,7 +136,7 @@ limit cut the result, the file is incomplete: raise it and start over.
 |-------|---------|
 | `ppds data export --entity account` | exports are schema-driven: `--schema schema.xml` (generate with `ppds data schema`) |
 | `ppds data import ./data.zip` (positional) | `ppds data import --data ./data.zip` |
-| `--dry-run` on `data import` | does not exist — validate with `data analyze` and import into a sandbox first |
+| `--dry-run` on `data import` | does not exist — validate with `data analyze` and, with the user's approval, import into a sandbox first |
 | `ppds query sql "DELETE FROM x"` for "clear the table" | `ppds data truncate` (purpose-built) — and confirm with the human |
 | CMT (`DataMigrationUtility`) flag names | PPDS flags differ — check [references/cli-data.md](references/cli-data.md) |
 

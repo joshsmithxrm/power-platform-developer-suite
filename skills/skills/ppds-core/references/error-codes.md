@@ -19,7 +19,7 @@ an error is a text on stderr:
 ```
 
 A failure can also have `data`, with what was done until then or the records it
-is about: read both. Three cases have no envelope, also with
+is about: read both. Two cases have no envelope, also with
 `--output-format Json`:
 
 - A command line that PPDS cannot read, such as one with an unknown or a missing
@@ -27,10 +27,9 @@ is about: read both. Three cases have no envelope, also with
 - `ppds api request` writes the answer of Dataverse as it came. An answer with
   another status than 2xx goes to stderr, with exit code 1. Without an answer,
   the error is an envelope.
-- `ppds data import`, `copy`, `export` and `schema` write JSON lines to stderr. The
-  one with `"phase":"complete"` has the counts, the one with `"phase":"error"` the
-  reason. Some of their errors are an envelope on stdout, such as one before
-  `import` or `copy` writes anything: look at both.
+
+The JSON lines on stderr of `ppds data schema`, `export`, `import` and `copy` are
+progress. Their result is the envelope on stdout.
 
 ## Before you repeat a command that writes
 
@@ -38,9 +37,13 @@ A command that failed can have changed something first. The advice below to retr
 is for commands that only read. After a failed write, look at what was done, tell
 the user, and repeat only what is missing:
 
-- **`ppds data` commands:** read the counts, in `data` or on stderr (`import`,
-  `copy`): what was written or deleted, what failed, `unconfirmedCount` and
-  `notAttemptedCount`. Without counts, look at the environment. This also holds
+- **`ppds data` commands:** read the counts in `data`: what was written or
+  deleted, what failed, what got no answer (`unconfirmedCount`, or
+  `recordsUnconfirmed` of `import` and `copy`) and what was not tried
+  (`notAttemptedCount`, `recordsNotAttempted`). `import` and `copy` write some lookups
+  afterwards and count those apart (`deferredUpdatesUnconfirmed`,
+  `deferredUpdatesNotAttempted`). `errorsOmitted` counts the errors
+  that are not listed. Without counts, look at the environment. This also holds
   after a lost connection or sign-in (exit code 4 or 5) and after a cancelled run
   (exit code 2). `ppds data load` without `--key` creates every row, so running the
   whole file again makes duplicates of the rows that are already there.
@@ -61,8 +64,8 @@ the user, and repeat only what is missing:
 | Exit code | Meaning | What an agent should do |
 |-----------|---------|------------------------|
 | 0 | Success | Continue. |
-| 1 | Partial success — some records failed (a data command may have stopped at the first one), or a comparison (`ppds plugins diff`, `ppds schema compare`) found differences | Inspect the failures or differences in the output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
-| 2 | Failure — operation could not complete | Read the error envelope; act on the `error.code` per the table below. `ppds plugins deploy` and cancelled or interrupted `ppds data` commands can exit 2 without an `error`, and with a part of the work done: see the section above. |
+| 1 | Partial success — some records failed (a data command may have stopped at the first one), `ppds data schema` left out a table, or a comparison (`ppds plugins diff`, `ppds schema compare`) found differences | Inspect the failures or differences in the output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
+| 2 | Failure — operation could not complete | Read the error envelope; act on the `error.code` per the table below. `ppds plugins deploy` and a cancelled `ppds data load`, `update` or `delete` can exit 2 without an `error`. They and a cancelled `import`, `copy` or `truncate` can have done a part: see the section above. |
 | 3 | Invalid arguments | Nothing was written. Re-check the flags against the command's `--help` — one was probably hallucinated, mistyped or empty — or an input file was refused; the message says which. |
 | 4 | Connection error — not reached, no answer in time, or throttled | Verify environment URL (`ppds env who`); check network. Retry a command that only reads once. A command that writes can have done a part: see the section above. |
 | 5 | Authentication failed | Run `ppds auth who`; re-authenticate (`ppds auth create` / `ppds auth select`); for service principals check secret/cert expiry. A sign-in can also end during a write: see the section above. |
@@ -76,8 +79,9 @@ the user, and repeat only what is missing:
 
 ## Error codes by category (`error.code`)
 
-The error code decides the exit code, with one exception: a `ppds data` command
-that was stopped exits 12 with any `error.code` if some records got no answer. A
+The error code decides the exit code, with one exception: `ppds plugins deploy`, and a
+`ppds data load`, `update` or `delete` that was stopped, exit 12 with any
+`error.code` if a write got no answer. So test the exit code there. A
 command that ran and reports on its result, such as a comparison, a deployment or
 a data command with failed records, can exit 1, 2, 8, 10 or 12 without an
 `error.code`: then read `data`.
@@ -116,7 +120,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 
 | Code | Meaning / agent action |
 |------|------------------------|
-| `Operation.PartialFailure` | Batch partially failed — report exact counts; never claim full success. |
+| `Operation.PartialFailure` | Batch partially failed — report exact counts; never claim full success. From `ppds data schema`: the schema was written without the tables in `data.entitiesNotRead`, each with the reason — tell the user before you export with it. |
 | `Operation.Internal` | A defect in PPDS, not a mistake in the command — report the message to the user; do not vary the command until it works. |
 | `Operation.FileAccessFailed` | A file could not be read or written — no permission, in use, or no space. |
 | `Operation.Timeout` | `ppds import-jobs wait` stopped waiting; the import can still be running — wait again, do not import again. |
@@ -127,12 +131,12 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Operation.Duplicate` | The name is taken, or matches several records; nothing was written. The message says which records — update the right one instead. |
 | `Environment.ConfirmationRequired` | The environment is protected; nothing was written — show the user the change and the URL in the message, and add `--confirm-env <url>` only after they agree. |
 | `Environment.ConfirmationTargetMismatch` | `--confirm-env` names another environment than the command would write to; nothing was written — find out which one the user means before you correct either address. |
-| `Environment.ProtectionLoweringConfirmationRequired` | `ppds env config --type` would make writes to this environment run without confirmation; nothing was saved — that is the user's decision, never a step on the way to a write. |
+| `Environment.ProtectionLoweringConfirmationRequired` | `ppds env config --type` or `--remove` could make writes to this environment run without confirmation; nothing was saved or removed — that is the user's decision, never a step on the way to a write. |
 | `Operation.SelectionChanged` | The records of a `data update` or `data delete` changed after the preview; nothing was written — preview again and show the user the new preview, never retry with `--force`. |
 | `Data.NoRecords`, `Data.LimitExceeded` | The file or filter gives no records, or more than `--max-affected`; nothing was written — check the selection, and raise the limit only if the user expects that many. |
 | `Data.MappingIncomplete`, `Data.MappingInvalid` | `ppds data load` could not match every column, or refused the mapping file; nothing was written — see exit codes 7 and 8. |
-| `Data.RowRefused` | `ppds data load`: Dataverse refused this record; the message gives its reason. |
-| `Data.WriteUnconfirmed` | `ppds data load`: Dataverse did not answer for this record, so it may have been written — look at the record before you send it again. The other `ppds data` commands count such records in `unconfirmedCount`, with exit code 12. |
+| `Data.RowRefused` | In the list of errors of `ppds data load`, `import`, `copy` or `truncate`: Dataverse refused this record; the message gives its reason. |
+| `Data.WriteUnconfirmed` | Dataverse did not answer for this record, so it may have been written or deleted — look at the record before you send it again. Also the `error.code` of `ppds data import`, `copy` and `truncate` when that happened to any record or lookup; after a cancel the code is `Operation.Cancelled`, and only the counts say it. |
 | `Plugin.HasChildren` | Unregistering something with children (the message lists them) — remove them first, or add `--cascade` if the user agrees that they go too. |
 | `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--cascade` does not help. |
 | `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--cascade` does not help. |

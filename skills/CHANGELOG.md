@@ -20,8 +20,12 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 - Examples use long options where CLI 2.0 changed what the short one means.
 - JSON output is described as CLI 2.0 writes it: one envelope on stdout, also for an
   error. The skills said that errors go to stderr, which was wrong. They also name
-  the cases without an envelope: a mistyped command line, `ppds api request`, and the
-  `ppds data` commands that write JSON lines to stderr.
+  the two cases without an envelope: a mistyped command line, and `ppds api request`.
+- `ppds data schema` can leave out tables and exits 1 then. The data skill says to
+  look at which ones before exporting.
+- CLI 2.0 writes to a sandbox, developer or trial environment without a saved type
+  and does not ask. The skills tell an agent to get the user's approval before every
+  write, whatever the type of the environment.
 - The core skill explains more error codes of CLI 2.0, such as
   `Operation.WriteNotConfirmed`, `Operation.Timeout` and
   `MetadataAuthoring.DependencyConflict`. The skills say what

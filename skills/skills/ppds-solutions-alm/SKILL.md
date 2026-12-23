@@ -31,18 +31,18 @@ ppds solutions components MySolution --environment <source-url>   # what's insid
 ppds solutions url MySolution --environment <source-url>          # Maker portal deep link
 ppds solutions export MySolution --managed --environment <source-url> --output ./out/MySolution_managed.zip
 
-# In the target; `wait` exits 0 only if the import succeeded
+# In the target, with the user's approval; `wait` exits 0 only if the import succeeded
 ppds solutions import ./out/MySolution_managed.zip --environment <target-url>
 ppds import-jobs wait <job-id> --timeout 30 --environment <target-url>
 
-# Publish everything, in the environment with the unmanaged changes
+# Publish everything, in the environment with the unmanaged changes, with the user's approval
 ppds solutions publish --environment <url>
 ```
 
 - **Name the environment in every command.** Without `--environment`, a command uses
   the selected one, which is easily the wrong one of the two.
 - Import is a **mutation against the target** — safety model rules apply:
-  state the target URL, get confirmation (especially Production), then run. If
+  state the target URL, get the user's approval, also for a sandbox, then run. If
   the target is protected, the import needs `--confirm-env <target-url>` and
   otherwise exits 11 with nothing imported. Protected means saved as Production,
   or with no saved type unless Dataverse reports a sandbox, developer or trial
@@ -61,7 +61,8 @@ ppds solutions publish --environment <url>
 ## Target-environment configuration
 
 ```bash
-# Environment variables (the supported way to vary config per environment)
+# Environment variables (the supported way to vary config per environment). `set` writes:
+# get the user's approval for the value and the environment first
 ppds environment-variables list --environment <target-url> --output-format Json
 ppds environment-variables set <schema-name> "<value>" --environment <target-url>
 
@@ -70,7 +71,8 @@ ppds connection-references list --unbound --environment <target-url>
 ppds connection-references analyze --environment <target-url>   # flow ↔ connection-reference map
 ppds connections list --environment <target-url>                # available connections to bind
 
-# Cloud flows are on or off as in the solution; `ppds flows --help` shows how to switch them
+# Cloud flows are on or off as in the solution; `ppds flows --help` shows how to switch them,
+# with the user's approval
 ppds flows list --solution MySolution --environment <target-url>
 
 # Deployment settings files (for pac/pipeline-style deployments). `generate`, and
