@@ -133,6 +133,22 @@ describe('convertAdvancedQuery', () => {
             }));
             expect(filter.mode).toBe('Async');
         });
+
+        it('leaves out a Mode or Created On condition without a value', () => {
+            const conditions = [cond({ field: 'Mode', value: '' }), cond({ field: 'Created On', value: '' })];
+            expect(convertAdvancedQuery(query({ conditions }))).toEqual({});
+            expect(convertAdvancedQuery(query({ quickFilterIds: ['async'], conditions }))).toEqual({ mode: 'Async' });
+        });
+
+        // The daemon refuses a date in any other form.
+        it.each(['last-hour', 'last-24h', 'today'])('writes the date of %s in the form the daemon reads', id => {
+            expect(convertAdvancedQuery(query({ quickFilterIds: [id] })).startDate).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+        });
+
+        it('writes a chosen date in the form the daemon reads', () => {
+            const filter = convertAdvancedQuery(query({ conditions: [cond({ field: 'Created On', value: '2026-11-25T09:30' })] }));
+            expect(filter.startDate).toMatch(/^2026-11-2\d{1}T\d{2}:\d{2}:00\.000Z$/);
+        });
     });
 
     it('combines quick filter and Status condition (last write wins)', () => {

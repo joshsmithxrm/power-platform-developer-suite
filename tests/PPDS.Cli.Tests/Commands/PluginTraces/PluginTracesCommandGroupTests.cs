@@ -111,6 +111,24 @@ public class PluginTracesCommandGroupTests
         Assert.NotNull(option);
     }
 
+    [Theory]
+    [InlineData("sync", true)]
+    [InlineData("Async", true)]
+    [InlineData("Synchronous", true)]
+    [InlineData("asynchronous", true)]
+    [InlineData("sideways", false)]
+    [InlineData("0", false)]
+    [InlineData("sync,async", false)]
+    [InlineData("", false)]
+    public void ListSubcommand_Mode_AcceptsOnlyAMode(string value, bool accepted)
+    {
+        // An unknown mode used to be ignored, so the list held every mode (#1947).
+        var errors = _command.Parse(["list", "--mode", value]).Errors;
+
+        if (accepted) Assert.Empty(errors);
+        else Assert.Contains("sync or async", Assert.Single(errors).Message);
+    }
+
     [Fact]
     public void ListSubcommand_HasErrorsOnlyOption()
     {

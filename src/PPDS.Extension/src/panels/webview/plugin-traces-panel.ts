@@ -786,6 +786,7 @@ function updateValueInput(row: HTMLElement, fieldType: string, fieldName: string
     } else if (fieldType === 'date') {
         const inp = document.createElement('input');
         inp.type = 'datetime-local';
+        inp.max = '9999-12-31T23:59'; // keeps the year at four digits; a longer one is not a readable date
         inp.className = 'condition-value';
         newInput = inp;
     } else if (fieldType === 'number') {

@@ -86,6 +86,12 @@ public static class PluginTraceDeleteFilter
         }
     }
 
+    /// <summary>What a refusal says happened when the filter was a delete's.</summary>
+    public const string NothingDeleted = "nothing was deleted";
+
+    /// <summary>What a refusal says happened when the filter was a list's.</summary>
+    public const string NothingListed = "nothing was listed";
+
     /// <summary>How the one accepted form of a filter date is described in errors.</summary>
     public const string InstantFormDescription =
         "a date and time written yyyy-MM-ddTHH:mm:ss, optionally with a fraction of a second, followed directly by Z " +
@@ -110,11 +116,12 @@ public static class PluginTraceDeleteFilter
     /// </summary>
     /// <param name="text">The date as given; it is not trimmed.</param>
     /// <param name="field">The field named when the date is refused.</param>
+    /// <param name="outcome">What the refusal says happened: <see cref="NothingDeleted"/> or <see cref="NothingListed"/>.</param>
     /// <returns>The instant, with <see cref="DateTimeKind.Utc"/>.</returns>
     /// <exception cref="PpdsValidationException">
     /// <see cref="ErrorCodes.Validation.InvalidValue"/> naming <paramref name="field"/> for anything else.
     /// </exception>
-    public static DateTime ParseInstant(string text, string field)
+    public static DateTime ParseInstant(string text, string field, string outcome = NothingDeleted)
     {
         if (InstantForm.IsMatch(text)
             && DateTimeOffset.TryParseExact(text, InstantFormats, CultureInfo.InvariantCulture,
@@ -124,7 +131,7 @@ public static class PluginTraceDeleteFilter
         }
 
         throw new PpdsValidationException(field,
-            $"The filter's {field} must be {InstantFormDescription}; nothing was deleted.");
+            $"The filter's {field} must be {InstantFormDescription}; {outcome}.");
     }
 
     /// <summary>
@@ -133,25 +140,24 @@ public static class PluginTraceDeleteFilter
     /// </summary>
     /// <param name="text">The mode as given; it is not trimmed.</param>
     /// <param name="field">The field named when the mode is refused.</param>
+    /// <param name="outcome">What the refusal says happened: <see cref="NothingDeleted"/> or <see cref="NothingListed"/>.</param>
     /// <returns>The mode.</returns>
     /// <exception cref="PpdsValidationException">
     /// <see cref="ErrorCodes.Validation.InvalidValue"/> naming <paramref name="field"/> for anything else.
     /// </exception>
-    public static PluginTraceMode ParseMode(string text, string field)
+    public static PluginTraceMode ParseMode(string text, string field, string outcome = NothingDeleted)
+        => ReadMode(text) ?? throw new PpdsValidationException(field,
+            $"The filter's {field} must be Synchronous or Asynchronous (or Sync or Async); {outcome}.");
+
+    /// <summary>The mode that <paramref name="text"/> names as <see cref="ParseMode"/> reads it, or null when it names none.</summary>
+    /// <param name="text">The mode as given; it is not trimmed.</param>
+    /// <returns>The mode, or null.</returns>
+    public static PluginTraceMode? ReadMode(string text) => text.ToLowerInvariant() switch
     {
-        switch (text.ToLowerInvariant())
-        {
-            case "synchronous":
-            case "sync":
-                return PluginTraceMode.Synchronous;
-            case "asynchronous":
-            case "async":
-                return PluginTraceMode.Asynchronous;
-            default:
-                throw new PpdsValidationException(field,
-                    $"The filter's {field} must be Synchronous or Asynchronous (or Sync or Async); nothing was deleted.");
-        }
-    }
+        "synchronous" or "sync" => PluginTraceMode.Synchronous,
+        "asynchronous" or "async" => PluginTraceMode.Asynchronous,
+        _ => null,
+    };
 
     /// <summary>
     /// Reads a filter correlation id in the one spelling the record-id rule accepts (<see cref="RecordIdText.Rule"/>).
