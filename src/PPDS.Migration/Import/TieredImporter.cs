@@ -322,8 +322,34 @@ namespace PPDS.Migration.Import
                 return handlerWork;
             }
 
+            // Once, after the last write that can carry a user. An interrupted import reports what it wrote until then.
+            var userFallbacksReported = false;
+            void ReportUserFallbacks(bool unwinding = false)
+            {
+                if (userFallbacksReported)
+                    return;
+                userFallbacksReported = true;
+                var found = context.UserFallbacks.Warnings(context.WrittenRecords!, entityResults).ToArray();
+                foreach (var warning in found)
+                    warnings.AddWarning(warning);
+                foreach (var warning in found)
+                {
+                    var notice = new ProgressEventArgs
+                    {
+                        Phase = MigrationPhase.Importing,
+                        Message = $"Warning: {warning.Entity}: {warning.Message}"
+                    };
+                    if (unwinding)
+                        TryNotify(() => progress.Report(notice));
+                    else
+                        progress.Report(notice);
+                }
+            }
+
             ImportResult InterruptedResult(Exception exception, bool streamFailed, bool observerFailed = false)
             {
+                ReportUserFallbacks(unwinding: true);
+
                 // The errors that name what a phase was refused when it stopped (#1945). They replace the row for the
                 // exception, which would not name the table and record. File errors were passed to the callback already.
                 var stoppedByRejection = ReferenceEquals(context.RejectionStop, exception);
@@ -423,6 +449,8 @@ namespace PPDS.Migration.Import
                 // Capture the phase outcome before any progress or error sink can fail.
                 foreach (var error in deferredResult.Errors)
                     errors.Add(error);
+
+                ReportUserFallbacks();
 
                 if (options.ErrorCallback is { } reportError)
                 {
@@ -1692,8 +1720,14 @@ namespace PPDS.Migration.Import
                 try
                 {
                     var teams = new List<(string Field, EntityReference Team)>();
+                    var importerFields = new List<string>();
                     var prepared = PrepareRecordForImport(
-                        source, transformed, deferredSet, fieldMetadata, context, options, effectiveMode, teams);
+                        source, transformed, deferredSet, fieldMetadata, context, options, effectiveMode, teams,
+                        importerFields, out var ownerLeftOut);
+                    if (ownerLeftOut)
+                        context.UserFallbacks.AddOwner(entityName, prepared.Id);
+                    if (importerFields.Count > 0)
+                        context.UserFallbacks.AddOther(entityName, prepared.Id, importerFields);
                     // A row refused above is not sent, so its team references are not counted.
                     foreach (var (field, team) in teams)
                         teamsNotImported.Add(preparedRecords.Count, field, team);
@@ -2301,8 +2335,11 @@ namespace PPDS.Migration.Import
             ImportContext context,
             ImportOptions options,
             ImportMode effectiveMode,
-            List<(string Field, EntityReference Team)> teamsNotImported)
+            List<(string Field, EntityReference Team)> teamsNotImported,
+            List<string> importerFields,
+            out bool ownerLeftOut)
         {
+            ownerLeftOut = false;
             var prepared = new Entity(record.LogicalName);
             prepared.Id = record.Id; // Keep original ID for mapping
 
@@ -2339,6 +2376,14 @@ namespace PPDS.Migration.Import
                 // Remap entity references
                 if (attr.Value is EntityReference er)
                 {
+                    if (context.Lookups!.LeavesOwnerOut(attr.Key, er))
+                    {
+                        ownerLeftOut = true;
+                        continue;
+                    }
+
+                    if (context.Lookups.SendsImporter(er))
+                        importerFields.Add(attr.Key);
                     var mappedRef = RemapUser(er, options);
                     if (mappedRef == null)
                     {
@@ -2433,7 +2478,6 @@ namespace PPDS.Migration.Import
                 // Respect the configured current-user fallback.
                 if (options.UserMappings.UseCurrentUserAsDefault && options.CurrentUserId.HasValue)
                 {
-                    _logger?.LogDebug("User {UserId} not found in mappings, using current user fallback", er.Id);
                     return new EntityReference(EntityNames.SystemUser, options.CurrentUserId.Value);
                 }
             }

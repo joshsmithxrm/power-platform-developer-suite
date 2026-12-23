@@ -122,11 +122,12 @@ namespace PPDS.Migration.Import
         /// <remarks>
         /// <para>
         /// When <see cref="UserMappings"/> has <see cref="UserMappingCollection.UseCurrentUserAsDefault"/> set to true,
-        /// and a user reference cannot be resolved through explicit mappings, this ID is used as the fallback.
+        /// and a user column other than the owner cannot be resolved through explicit mappings, this ID is used as the
+        /// fallback. An owner does not need it: see <see cref="UserMappingCollection.UseCurrentUserAsDefault"/>.
         /// </para>
         /// <para>
         /// This should be set to the WhoAmI user ID of the importing service principal or user.
-        /// If not set and UseCurrentUserAsDefault is true, unmapped user references will be left unchanged.
+        /// If not set and UseCurrentUserAsDefault is true, unmapped user references other than the owner will be left unchanged.
         /// A per-source identity conflict acknowledgement requires verification against the target.
         /// Any supplied ID must agree with the verified caller for that operation.
         /// </para>

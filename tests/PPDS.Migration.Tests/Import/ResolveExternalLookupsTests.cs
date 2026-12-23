@@ -276,9 +276,9 @@ public class ResolveExternalLookupsTests
         offWrites.Should().NotContain(w => w.Contains(FilteredAccountId.ToString()), "the filter drops this record");
         offWrites.Should().ContainSingle(w =>
             w.StartsWith($"UpsertMultipleAsync {ChildAccountId} ")
-            && w.Contains($"ownerid=systemuser/{ImportingUserId}")
+            && !w.Contains("ownerid")
             && w.Contains($"transactioncurrencyid=transactioncurrency/{MissingCurrencyId}")
-            && !w.Contains("parentaccountid"), "the owner is mapped and the parent is deferred");
+            && !w.Contains("parentaccountid"), "the owner without a mapping is left out and the parent is deferred");
         offWrites.Should().ContainSingle(w =>
             !w.StartsWith("UpsertMultipleAsync ") && w.Contains($"parentaccountid=account/{ParentAccountId}"),
             "the deferred phase sets the parent that is in the data");

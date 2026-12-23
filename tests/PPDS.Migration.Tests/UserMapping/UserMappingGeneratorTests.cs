@@ -596,7 +596,7 @@ public class UserMappingGeneratorTests
 
             var text = await System.IO.File.ReadAllTextAsync(path);
             text.Should().Contain("Source: 2 users (1 disabled), Target: 1 enabled users");
-            text.Should().Contain("Not mapped: 1 source users; with useCurrentUserAsDefault=\"true\" their records are assigned to the user who runs the import");
+            text.Should().Contain("Not mapped: 1 source users; with useCurrentUserAsDefault=\"true\" their new records belong to the user who runs the import, and existing records keep their owner");
         }
         finally
         {

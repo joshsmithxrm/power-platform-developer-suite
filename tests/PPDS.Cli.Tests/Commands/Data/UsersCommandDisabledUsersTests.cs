@@ -127,7 +127,7 @@ public class UsersCommandDisabledUsersTests
         var (exit, stdout, stderr) = await Run(result, OutputFormat.Text, analyzeOnly);
         Assert.Equal(ExitCodes.PartialSuccess, exit);
         Assert.Empty(stdout);
-        Assert.Contains("references to 0 source user(s) default to the importing user", stderr);
+        Assert.Contains(" 0 source user(s) default to the importing user", stderr);
         Assert.Contains("1 source user(s) have no mapping", stderr);
         Assert.Contains("Original Holder (shared@example.test)", stderr);
         Assert.Contains("New Holder (SHARED@example.test)", stderr);
@@ -194,14 +194,14 @@ public class UsersCommandDisabledUsersTests
         ];
         var (exit, _, stderr) = await Run(result, OutputFormat.Text);
         Assert.Equal(ExitCodes.PartialSuccess, exit);
-        Assert.Contains("references to 0 source user(s) default to the importing user", stderr);
+        Assert.Contains(" 0 source user(s) default to the importing user", stderr);
         Assert.Contains("1 source user(s) have no mapping", stderr);
         Assert.Contains("1 also ambiguous", stderr);
         Assert.Contains("Other Holder", stderr);
         Assert.Contains("Conflicting candidate: New Holder", stderr);
         Assert.Contains("Older importers ignore", stderr);
         Assert.Contains("Regenerate", stderr);
-        Assert.DoesNotContain("assigns their", stderr);
+        Assert.DoesNotContain("keeps its owner", stderr);
 
         var (jsonExit, json, _) = await Run(result, OutputFormat.Json);
         Assert.Equal(ExitCodes.PartialSuccess, jsonExit);
@@ -241,7 +241,7 @@ public class UsersCommandDisabledUsersTests
 
         var (_, _, stderr) = await Run(result, OutputFormat.Text, analyzeOnly: true);
         Assert.Contains("4 source user(s) have no mapping", stderr);
-        Assert.Contains("references to 2 source user(s) default to the importing user", stderr);
+        Assert.Contains(" 2 source user(s) default to the importing user", stderr);
 
         var (_, json, _) = await Run(result, OutputFormat.Json, analyzeOnly: true);
         using var document = JsonDocument.Parse(json);
@@ -254,7 +254,7 @@ public class UsersCommandDisabledUsersTests
         var result = WithConflict(disabled: true, mixed: true);
         var (exit, _, stderr) = await Run(result, OutputFormat.Text);
         Assert.Equal(ExitCodes.PartialSuccess, exit);
-        Assert.Contains("references to 3 source user(s) default to the importing user", stderr);
+        Assert.Contains(" 3 source user(s) default to the importing user", stderr);
         Assert.Contains("4 source user(s) have no mapping", stderr);
         Assert.Contains("After identity conflicts are resolved", stderr);
         Assert.DoesNotContain("import with this mapping file as it is", stderr);
@@ -310,9 +310,9 @@ public class UsersCommandDisabledUsersTests
         Assert.Contains("Cy Former (cy@contoso.com): not mapped (matches more than one target user)", stderr);
         Assert.Contains("Bob Former (bob@contoso.com) [disabled in source]", stderr);
         Assert.Contains("Dee Current (dee@contoso.com)\n", stderr.Replace("\r\n", "\n"));
-        Assert.Contains("references to 3 source user(s) default to the importing user", stderr);
+        Assert.Contains(" 3 source user(s) default to the importing user", stderr);
         Assert.Contains("3 source user(s) have no mapping (2 unmapped, 1 ambiguous).", stderr);
-        Assert.Contains("assigns their", stderr);
+        Assert.Contains("keeps its owner", stderr);
         Assert.Contains("to the user who runs the import.", stderr);
         Assert.DoesNotContain(DisabledUnmapped.SystemUserId.ToString(), stderr);
     }

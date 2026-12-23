@@ -250,7 +250,7 @@ Options:
 - `--mode` - Named modes are Create, Update and Upsert (default). Use `importMode="skip"` only on individual tables.
 - `--profile`, `-p` - Profile name(s), comma-separated for pooling
 - `--environment`, `-e` - Override environment URL
-- `--user-mapping` - User mapping XML file
+- `--user-mapping` - User mapping XML file. A new record whose owner is not in the file belongs to you, and an existing record keeps its owner. The import says how many records this affects
 - `--strip-owner-fields` - Let Dataverse assign current user as owner
 - `--skip-missing-columns` - Skip columns not in target environment
 - `--skip-unresolved-lookups` leaves an unresolved optional lookup unset and reports it. By default an unresolved lookup fails its row. User mapping takes priority for immediate lookups. A confirmed write supplies the mapped ID. If this import tried to write the referenced row and could not confirm it, the lookup is unresolved. Otherwise the importer sends the source ID, including for rows outside the data, filtered rows, skipped tables and rows still being processed. A lookup to a row written later in the same import is set by a second update, under the same rules, once the row that carries it is confirmed. With stop-on-error, a row rejected for an immediate lookup stops the import before any row of its table is sent. A rejection for a deferred lookup stops it after the primary writes and before any deferred update. The importer counts and lists every withheld link. A skipped source table or filtered source row is an expected skip. An unconfirmed source write or unresolved target makes the import unsuccessful. For a role it did not try to write, the importer checks the target by role ID. These rules also apply to `data copy`. After correcting the data, rerun in Upsert mode to update those records by ID. If a write outcome cannot be matched to its records, their deferred updates are withheld and their deferred lookups are listed as warnings regardless of this option.
@@ -336,7 +336,9 @@ Options:
 
 A login may have changed hands. Check **both** the exit code and the generated file. The command includes disabled source users and considers only enabled target users. It prefers an exact Entra object ID. A unique domain match can still work when either ID is missing or all zeros.
 
-An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset whose references default to the importing user with `data import --user-mapping` under the generated settings. This count describes sources, even if the archive references only some of them. Without a configured mapping or fallback, immediate references to external users keep their source IDs, including owners. Both commands require a decision for conflicted references. It excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
+An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset that defaults to the importing user under the generated settings. This count describes sources, even if the archive references only some of them.
+
+With those settings, a new record that such a user owns belongs to the user who runs `data import` or `data copy`. A record that already exists keeps its owner. In other user columns `data import` enters the user who runs it, and `data copy` sends the source user. Both commands say how many records came with such an owner.Without a configured mapping or fallback, immediate references to external users keep their source IDs, including owners. Both commands require a decision for conflicted references. It excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
 
 **Regenerate existing files and upgrade import and copy together.** Older files can contain an incorrect match. Older importers ignore conflict markers. For each affected source, keep its `identityConflict` entry and choose one of the following.
 
@@ -352,7 +354,7 @@ For example, to assign one source to a verified target, keep both rows under `ma
 <mapping sourceId="11111111-1111-1111-1111-111111111111" targetId="22222222-2222-2222-2222-222222222222" />
 ```
 
-Import and copy stop before writes when the loaded data references an unresolved conflict. This check cannot recover missing recipients or settings from an incomplete archive. Shared defaults cannot resolve it. Review ordinary missing and ambiguous entries too, since import can still assign them to the importing user. If you used an older file, verify ownership and user lookups on previously migrated records.
+Import and copy stop before writes when the loaded data references an unresolved conflict. This check cannot recover missing recipients or settings from an incomplete archive. Shared defaults cannot resolve it. Review ordinary missing and ambiguous entries too, since a new record with such an owner belongs to the importing user. If you used an older file, verify ownership and user lookups on previously migrated records.
 
 Use the reviewed mapping with import.
 ```bash

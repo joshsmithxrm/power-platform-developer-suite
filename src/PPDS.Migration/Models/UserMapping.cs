@@ -11,11 +11,11 @@ namespace PPDS.Migration.Models
     /// <list type="number">
     ///   <item>Explicit mapping in <see cref="Mappings"/> dictionary</item>
     ///   <item><see cref="DefaultUserId"/> if set</item>
-    ///   <item>Original user ID unchanged if neither applies</item>
+    ///   <item>The importing user, when <see cref="UseCurrentUserAsDefault"/> is true</item>
+    ///   <item>Original user ID unchanged if none applies</item>
     /// </list>
     /// <para>Note: <see cref="UseCurrentUserAsDefault"/> is checked by the import logic,
-    /// not by <see cref="TryGetMappedUserId"/>. When true, the importer substitutes the
-    /// current user's ID before falling back to unchanged behavior.</para>
+    /// not by <see cref="TryGetMappedUserId"/>. It never changes the owner of a record that already exists.</para>
     /// <para>The importer applies the mapping, <see cref="DefaultUserId"/> and the current-user fallback
     /// to <c>systemuser</c> references only. A <c>team</c> reference never goes through it.</para>
     /// </remarks>
@@ -51,10 +51,20 @@ namespace PPDS.Migration.Models
         /// <summary>
         /// Gets or sets whether to use the current user as the default when no mapping is found.
         /// Checked by import logic after <see cref="DefaultUserId"/>: it applies only when the user has no
-        /// entry in <see cref="Mappings"/> and <see cref="DefaultUserId"/> is not set, and only when the
-        /// importer is given the current user's ID.
+        /// entry in <see cref="Mappings"/> and <see cref="DefaultUserId"/> is not set.
         /// </summary>
+        /// <remarks>
+        /// <para>An owner is left out of the write: Dataverse gives a new record to the user that writes it, and a
+        /// record that already exists keeps its owner.</para>
+        /// <para>Any other user column is set to <see cref="Import.ImportOptions.CurrentUserId"/>. Without that ID it is
+        /// sent unchanged.</para>
+        /// <para>The import reports both with the warning <see cref="Progress.ImportWarningCodes.UserMappingFallback"/>.</para>
+        /// </remarks>
         public bool UseCurrentUserAsDefault { get; set; } = true;
+
+        // An identity conflict needs its own decision, so it never falls back.
+        internal bool FallsBackToImporter(Guid sourceUserId) =>
+            UseCurrentUserAsDefault && !IdentityConflicts.ContainsKey(sourceUserId) && !TryGetMappedUserId(sourceUserId, out _);
 
         /// <summary>
         /// Tries to get the mapped user ID for a source user.

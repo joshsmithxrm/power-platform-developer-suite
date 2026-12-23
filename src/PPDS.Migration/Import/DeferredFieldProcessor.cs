@@ -67,7 +67,7 @@ namespace PPDS.Migration.Import
             var skipUnresolved = context.Options.SkipUnresolvedLookups;
             var unresolvedErrors = new List<MigrationError>();
             var onlyNotStarted = true; // every unresolved lookup names a row of a table that was never started
-            var pending = new List<(string EntityName, string FieldList, List<Entity> Updates, List<Guid> SourceIds)>();
+            var pending = new List<(string EntityName, string FieldList, List<Entity> Updates, List<Guid> SourceIds, Dictionary<int, List<string>> Importers)>();
 
             // Pass 1: build every entity's updates and find unresolved lookups before anything is written,
             // so that a run that must stop on an unresolved lookup writes no deferred lookup at all.
@@ -86,6 +86,7 @@ namespace PPDS.Migration.Import
 
                 var updates = new List<Entity>();
                 var sourceIds = new List<Guid>();
+                var importers = new Dictionary<int, List<string>>(); // by position in updates: the columns that get the importing user
                 foreach (var record in records)
                 {
                     // A record the entity phase did not write (a filter skipped it or its write failed)
@@ -105,6 +106,7 @@ namespace PPDS.Migration.Import
                     var update = new Entity(entityName, newId);
                     var hasUpdates = false;
                     List<string>? unresolved = null;
+                    List<string>? importerFields = null;
                     var requiredMissing = false;
                     var notStarted = true;
 
@@ -138,6 +140,8 @@ namespace PPDS.Migration.Import
                                 // The same rule as the first write: this import did not try to write the record
                                 // (a filter left it out), so the lookup is sent and Dataverse decides.
                                 update[fieldName] = context.Lookups?.ForUnwritten(er) ?? new EntityReference(er.LogicalName, er.Id);
+                                if (context.Lookups?.SendsImporter(er) == true)
+                                    (importerFields ??= new List<string>()).Add(fieldName);
                                 hasUpdates = true;
                             }
                             else
@@ -200,6 +204,8 @@ namespace PPDS.Migration.Import
 
                     if (hasUpdates)
                     {
+                        if (importerFields != null)
+                            importers[updates.Count] = importerFields;
                         updates.Add(update);
                         sourceIds.Add(record.Id);
                     }
@@ -211,7 +217,7 @@ namespace PPDS.Migration.Import
                     continue;
                 }
 
-                pending.Add((entityName, fieldList, updates, sourceIds));
+                pending.Add((entityName, fieldList, updates, sourceIds, importers));
             }
 
             if (unresolvedErrors.Count > 0 && !context.Options.ContinueOnError)
@@ -231,7 +237,7 @@ namespace PPDS.Migration.Import
             {
                 for (var group = 0; group < pending.Count; group++)
                 {
-                    var (entityName, fieldList, updates, sourceIds) = pending[group];
+                    var (entityName, fieldList, updates, sourceIds, importers) = pending[group];
                     _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
                         updates.Count, entityName, fieldList);
 
@@ -248,6 +254,16 @@ namespace PPDS.Migration.Import
 
                     var result = await ExecuteUpdatesAsync(
                         entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
+
+                    var rejected = result.Errors.Where(error => !error.IsUnconfirmed).Select(error => error.Index).ToHashSet();
+                    var uncertain = result.Errors.Where(error => error.IsUnconfirmed).Select(error => error.Index).ToHashSet();
+                    foreach (var (index, importerFields) in importers)
+                    {
+                        // Which updates never ran is not known, only their number.
+                        if (!rejected.Contains(index))
+                            context.UserFallbacks.AddDeferred(entityName, sourceIds[index], importerFields,
+                                unconfirmed: uncertain.Contains(index) || result.NotAttemptedCount > 0);
+                    }
 
                     if (result.WasCancelled)
                         throw new OperationCanceledException(cancellationToken);

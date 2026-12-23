@@ -100,6 +100,9 @@ namespace PPDS.Migration.Import
 
         internal LookupSchedule? Lookups { get; set; }
 
+        // Records for which the importing user stands in for a user who is not in the user mapping.
+        internal UserFallbackTally UserFallbacks { get; } = new();
+
         // The one rule for "written in this run", used by the deferred lookups and the team-reference
         // warning: the record has an ID mapping and, when the entity phase recorded its writes, its write
         // did not fail and its outcome is known. A record a filter skipped or whose write failed is not.

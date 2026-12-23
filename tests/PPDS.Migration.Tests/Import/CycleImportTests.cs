@@ -918,6 +918,29 @@ public class CycleImportTests
         result.Success.Should().BeTrue(target.Report(result));
         target.FirstWriteLookups("systemuser", user.Id).ContainsKey("parentsystemuserid").Should().Be(kind == "mapped");
         target.FinalLookups()[$"systemuser:{user.Id}.parentsystemuserid"].Should().Be(kind == "default" ? manager.Id : other);
+        result.Warnings.Count(w => w.Code == ImportWarningCodes.UserMappingFallback).Should().Be(kind == "defaultFiltered" ? 1 : 0);
+    }
+
+    [Fact]
+    public async Task Import_UpdateOfARecordWithAnUnmappedOwner_NeverSendsTheOwner()
+    {
+        // The owner is a user this import writes later, so without the rule for owners the column would wait and then be set.
+        var owner = Record("systemuser", Guid.NewGuid(), "Owner");
+        var account = Record("account", Guid.NewGuid(), "Contoso", ("ownerid", "systemuser", owner.Id));
+        owner["new_accountid"] = new EntityReference("account", account.Id);
+        _currentUserId = Guid.NewGuid();
+        _userMappings = new UserMappingCollection();
+        var schema = CyclePlanTests.Schema(
+            CyclePlanTests.Table("account", ("ownerid", "owner", "systemuser")),
+            CyclePlanTests.Table("systemuser", ("new_accountid", "lookup", "account")));
+        var target = new SimulatedTarget(schema, ("systemuser", owner.Id), ("account", account.Id));
+
+        var result = await RunImportAsync(schema, target, ImportMode.Update, new List<Entity> { account }, new List<Entity> { owner });
+
+        result.Success.Should().BeTrue(target.Report(result));
+        target.FinalLookups().Should().NotContainKey($"account:{account.Id}.ownerid");
+        target.FinalLookups().Should().ContainKey($"systemuser:{owner.Id}.new_accountid");
+        result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.UserMappingFallback && w.Entity == "account");
     }
 
     [Fact]

@@ -14,7 +14,7 @@ namespace PPDS.Migration.Progress
         ///   <item><c>BULK_NOT_SUPPORTED</c> - Entity fell back to individual operations</item>
         ///   <item><c>COLUMN_SKIPPED</c> - Column in source but not in target</item>
         ///   <item><c>SCHEMA_MISMATCH</c> - Non-fatal schema differences</item>
-        ///   <item><c>USER_MAPPING_FALLBACK</c> - User reference fell back to current user</item>
+        ///   <item><c>USER_MAPPING_FALLBACK</c> - Records came with a user who is not in the user mapping</item>
         ///   <item><c>TEAM_REFERENCE_NOT_IMPORTED</c> - Records reference a team the import does not write</item>
         ///   <item><c>TABLES_NOT_STARTED</c> - Tables not written because an earlier table had a failed row</item>
         ///   <item><c>PLUGIN_REENABLE_FAILED</c> - Failed to re-enable plugin steps</item>
@@ -71,7 +71,11 @@ namespace PPDS.Migration.Progress
         /// <summary>Non-fatal schema differences detected.</summary>
         public const string SchemaMismatch = "SCHEMA_MISMATCH";
 
-        /// <summary>User reference fell back to current user.</summary>
+        /// <summary>
+        /// Records came with a user who is not in the user mapping, and the importing user stood in. For an owner, only
+        /// new records belong to the importing user, and existing ones kept their owner. At most two warnings per table,
+        /// one for owners and one for other user columns, with the number of written records and no ids.
+        /// </summary>
         public const string UserMappingFallback = "USER_MAPPING_FALLBACK";
 
         /// <summary>
