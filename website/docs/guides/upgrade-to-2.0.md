@@ -286,6 +286,18 @@ Every error code has the form `Category.Name`. These are the ones that changed:
 
 The names in the error report of `data import`, such as `MISSING_USER`, and the codes of its warnings are not error codes. They stay as they are.
 
+## Web resources that are not stored as UTF-8
+
+A script or page can be stored in Dataverse in an old Windows encoding. Version 1 read it as UTF-8 and replaced each special character with `�`, without a message. `webresources get`, `webresources pull` and the extension now refuse to read it and say why.
+
+**A folder that you pulled with version 1 can already hold such damaged text.** Dataverse still has the original as long as nobody pushed the file. If you changed the file, `webresources push` refuses it. To repair it:
+
+1. Search the files of the folder for `�`.
+2. Put the right characters back. Take them from your source control, or look at the web resource in Power Apps: `ppds webresources url <name>` prints the link.
+3. Save the file as UTF-8 and run `ppds webresources push <folder>`. Then publish it, or add `--publish`.
+
+A script can also contain `�` on purpose. It is pushed as before if the text in Dataverse is valid UTF-8.
+
 ## Owners in an import with a user mapping
 
 This is about records whose owner is not in the file of `--user-mapping`. You don't need to change the file.

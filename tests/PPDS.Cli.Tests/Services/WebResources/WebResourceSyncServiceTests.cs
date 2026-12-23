@@ -334,6 +334,65 @@ public class WebResourceSyncServiceTests : IDisposable
         _fake.GetContent("new_/a.js").Should().Be("v1");
     }
 
+    /// <summary>
+    /// #2534: a folder pulled by an older version holds replacement characters as valid UTF-8. The server still holds the
+    /// original, and its time is the recorded one, so nothing else stops the push. The other file is still pushed.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task PushRefusesAFileThatAnOlderPullDamaged(bool overwriteConflicts, bool dryRun)
+    {
+        _fake.AddText("new_/old.js", "alert('Gr\uFFFD\uFFFDe');");
+        _fake.AddText("new_/good.js", "v1");
+        await _service.PullAsync(PullOpts(), null);
+        _fake.ContentReadFault = name => name == "new_/old.js" ? new PpdsException(ErrorCodes.WebResource.NotEditable, "not valid UTF-8") : null;
+        await File.AppendAllTextAsync(Path.Combine(_folder, "new_", "old.js"), "// edited");
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "good.js"), "v2");
+
+        var result = await _service.PushAsync(PushOpts(overwriteConflicts: overwriteConflicts, dryRun: dryRun), null);
+
+        var error = result.Errors.Should().ContainSingle().Which;
+        error.Name.Should().Be("new_/old.js");
+        error.Error.Should().Contain("Put the right characters back into the file and push again");
+        result.Pushed.Should().ContainSingle(p => p.Name == "new_/good.js");
+        _fake.UpdateContentCallCount.Should().Be(dryRun ? 0 : 1);
+    }
+
+    /// <summary>#2534: once its characters are put back, the file is pushed, although the server's text still cannot be read before.</summary>
+    [Fact]
+    public async Task PushAcceptsTheRepairedFile()
+    {
+        _fake.AddText("new_/old.js", "alert('Gr\uFFFD\uFFFDe');");
+        await _service.PullAsync(PullOpts(), null);
+        _fake.ContentReadFault = _ => _fake.UpdateContentCallCount == 0 ? new PpdsException(ErrorCodes.WebResource.NotEditable, "not valid UTF-8") : null;
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "old.js"), "alert('Größe');");
+
+        var result = await _service.PushAsync(PushOpts(), null);
+
+        result.Errors.Should().BeEmpty();
+        _fake.GetContent("new_/old.js").Should().Be("alert('Größe');");
+    }
+
+    /// <summary>#2534: a script may contain the replacement character on purpose. Without a readable draft that is not known, so nothing is sent.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PushSendsAReplacementCharacterOnlyWhenTheServersTextCanBeRead(bool readable)
+    {
+        _fake.AddText("new_/a.js", "text.replace('\uFFFD', '')");
+        await _service.PullAsync(PullOpts(), null);
+        if (!readable) _fake.ContentReadFault = _ => new PpdsException(ErrorCodes.Connection.Throttled, "Too many requests.");
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "a.js"), "text.replace('\uFFFD', '?')");
+
+        var result = await _service.PushAsync(PushOpts(), null);
+
+        _fake.UpdateContentCallCount.Should().Be(readable ? 1 : 0);
+        if (readable) result.Errors.Should().BeEmpty();
+        else result.Errors.Should().ContainSingle().Which.Error.Should().Contain("Too many requests.");
+    }
+
     /// <summary>AC-WR-44: server-side change detected as conflict; no upload occurs.</summary>
     [Fact]
     public async Task PushDetectsServerConflict()

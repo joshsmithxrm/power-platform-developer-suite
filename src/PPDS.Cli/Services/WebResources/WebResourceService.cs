@@ -406,12 +406,14 @@ public class WebResourceService : IWebResourceService
             {
                 decodedContent = (WebResourceInfo.IsBinaryType(webResourceType) ? Encoding.UTF8 : StrictUtf8).GetString(bytes);
             }
-            catch (DecoderFallbackException ex)
+            catch (DecoderFallbackException)
             {
                 // Decoded leniently, the damaged characters would be shown, saved and pushed back as replacement characters (#2534).
                 throw new PpdsException(ErrorCodes.WebResource.NotEditable,
                     $"Cannot read {what}: it is not valid UTF-8 text, and its special characters would be lost. " +
-                    "Replace it with a file saved as UTF-8, for example with 'ppds webresources update'.", ex);
+                    (published
+                        ? "Publish a version saved as UTF-8, for example with 'ppds webresources update --publish'."
+                        : "Replace it with a file saved as UTF-8, for example with 'ppds webresources update'."));
             }
         }
         else if (WebResourceInfo.IsBinaryType(webResourceType))
