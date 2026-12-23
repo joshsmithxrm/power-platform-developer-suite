@@ -18,7 +18,11 @@ vi.mock('vscode', () => {
         EventEmitter: class { event = disposable; fire = vi.fn(); dispose = vi.fn(); },
         FileType: { File: 1 },
         FileChangeType: { Changed: 1 },
-        FileSystemError: class extends Error {},
+        // As VS Code does: an address becomes the text of the error.
+        FileSystemError: class extends Error {
+            static FileNotFound = (messageOrUri: unknown) => new this(String(messageOrUri));
+            static Unavailable = (messageOrUri: unknown) => new this(String(messageOrUri));
+        },
         env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
         languages: { setTextDocumentLanguage: vi.fn() },
         workspace: {
@@ -70,6 +74,16 @@ describe('Opening a web resource that cannot be read', () => {
 
         expect(host.error).toHaveBeenCalledExactlyOnceWith('Could not open "app.js": Dataverse did not answer in time.');
         expect(daemon.profilesInvalidate).not.toHaveBeenCalled();
+        expect(host.openDocument).not.toHaveBeenCalled();
+    });
+
+    it('says that it no longer exists, and does not show its address', async () => {
+        const { open } = openPanel(vi.fn().mockResolvedValue({}));
+
+        await open();
+
+        expect(host.error).toHaveBeenCalledExactlyOnceWith(
+            'Could not open "app.js": "app.js" no longer exists in this environment. Refresh the list of web resources.');
         expect(host.openDocument).not.toHaveBeenCalled();
     });
 
