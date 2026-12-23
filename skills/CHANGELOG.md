@@ -33,7 +33,8 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   publish.
 - `ppds webresources update` replaces a PNG or another binary file. The skill said
   that it refuses one, which was wrong: only `get` does, and `push` skips it.
-- The web resources skill says what happens to text that is not UTF-8.
+- The web resources skill says what happens to text that is not UTF-8, and how to
+  convert it without losing characters.
 - The core skill explains more error codes of CLI 2.0, such as
   `Operation.WriteNotConfirmed`, `Operation.Timeout` and
   `MetadataAuthoring.DependencyConflict`. The skills say what

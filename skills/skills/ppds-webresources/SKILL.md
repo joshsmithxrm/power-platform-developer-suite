@@ -50,11 +50,16 @@ Key behaviors:
   names the web resources that may have changed. Look at them in the environment
   before you push again.
 - Text must be UTF-8. `push` sends nothing if a changed file is not, and names every
-  such file: save them as UTF-8. If the web resource itself is stored in an old
-  encoding, `get` refuses it, and `pull` names it, pulls the others and exits 1.
-  To repair it, get the approval of the user for `ppds webresources update` with a
-  correct file saved as UTF-8.
-  CLI 1.x damages the special characters in both cases without a message.
+  such file. Convert it from its old encoding, usually Windows-1252, and check the
+  special characters. Never read it as UTF-8 and save it again: each special
+  character becomes `�`, and `push` accepts the file then.
+- If the web resource itself is stored in an old encoding, `get` refuses it, and
+  `pull` names it, pulls the others and exits 1. To repair it, get the user's
+  approval, run `ppds webresources update` with a correctly converted file, and
+  publish: `get` reads the published version and refuses it until then.
+- CLI 1.x damages these characters without a message, so a folder pulled with it can
+  already contain `�`. Take the characters from the original; do not guess or
+  delete them.
 - `push --dry-run` is the preview step the safety model requires.
 - Publishing alone (no content change): `ppds webresources publish <names>`.
 - Single-file writes without the tracked folder: `ppds webresources create
