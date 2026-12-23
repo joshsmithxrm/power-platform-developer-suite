@@ -13,7 +13,7 @@ namespace PPDS.Migration.Progress
     /// <summary>
     /// Writes comprehensive error reports for import operations.
     /// </summary>
-    public static class ErrorReportWriter
+    internal static class ErrorReportWriter
     {
         private static readonly JsonSerializerOptions JsonOptions = new()
         {

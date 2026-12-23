@@ -9,7 +9,7 @@ namespace PPDS.Migration.Import.Handlers
     /// Cascades skip to child products when a parent product fails,
     /// and handles state transitions for non-draft products.
     /// </summary>
-    public class ProductHandler : IRecordFilter, IStateTransitionHandler
+    internal class ProductHandler : IRecordFilter, IStateTransitionHandler
     {
         private readonly ConcurrentDictionary<Guid, byte> _failedProductIds = new();
 

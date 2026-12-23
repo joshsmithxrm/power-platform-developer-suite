@@ -6,7 +6,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// Shifts date/time values based on the configured <see cref="DateMode"/>.
     /// </summary>
-    public static class DateShifter
+    internal static class DateShifter
     {
         /// <summary>
         /// Shifts a date/time value based on the specified mode and elapsed time.

@@ -22,7 +22,7 @@ namespace PPDS.Migration.Import
     /// Not used by the importer: <see cref="TieredImporter"/> and its phase processors never call it, so
     /// <see cref="ImportOptions.ResolveExternalLookups"/> does not resolve anything during an import.
     /// </remarks>
-    public class EntityReferenceMapper
+    internal class EntityReferenceMapper
     {
         private readonly IdMappingCollection _idMappings;
         private readonly IDataverseConnectionPool _pool;

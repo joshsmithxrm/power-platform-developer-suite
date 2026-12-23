@@ -8,7 +8,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Dataverse.Client;
-using PPDS.Dataverse.Generated;
+using PPDS.Migration.Constants;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.UserMapping;
 using Xunit;

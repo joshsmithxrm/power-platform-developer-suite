@@ -9,7 +9,7 @@ namespace PPDS.Migration.Import.Handlers
     /// Qualified leads use QualifyLead with suppressed side-effects;
     /// disqualified leads use SetStateRequest (null SdkMessage).
     /// </summary>
-    public class LeadHandler : IRecordTransformer, IStateTransitionHandler
+    internal class LeadHandler : IRecordTransformer, IStateTransitionHandler
     {
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)

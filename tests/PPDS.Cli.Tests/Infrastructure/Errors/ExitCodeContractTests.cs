@@ -120,7 +120,6 @@ public class ExitCodeContractTests
     {
         var named = new[] { "PPDS.Auth", "PPDS.Dataverse", "PPDS.Migration" }
             .SelectMany(library => Sources(Path.Combine(Root, "src", library)))
-            .Where(file => file.Name != "Profiles/ProfileEncryption.cs") // Nothing calls it.
             .SelectMany(file => Regex.Matches(file.Text, @"(?:\[ErrorCodeData\.Key\] = |,\s*|ErrorCode = )""(?<code>(?:Auth\.)?[A-Z]\w+(?:\.\w+)?)""\)?;?").Select(match => match.Groups["code"].Value))
             .Where(code => code.Contains('.'))
             .ToList();

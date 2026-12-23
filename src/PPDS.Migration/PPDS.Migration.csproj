@@ -8,6 +8,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <WarningsAsErrors>$(WarningsAsErrors);RS0016;RS0017</WarningsAsErrors>
+    <!-- Advice on overloads with optional parameters. The baselines guard what callers use. -->
+    <NoWarn>$(NoWarn);RS0026;RS0027</NoWarn>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 
     <!-- NuGet Package Metadata -->
@@ -37,13 +40,10 @@ dependency-aware tiered import, and CMT format compatibility for automated pipel
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\Shared\WriteTransport.cs" Link="Shared\WriteTransport.cs" />
-    <Compile Include="..\Shared\ErrorCodeData.cs" Link="Shared\ErrorCodeData.cs" />
     <ProjectReference Include="..\PPDS.Dataverse\PPDS.Dataverse.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.SqlClient" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
@@ -54,8 +54,35 @@ dependency-aware tiered import, and CMT format compatibility for automated pipel
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The public API is what other people may build on, and PublicAPI.*.txt records it. What only PPDS itself
+         uses is internal. -->
+    <InternalsVisibleTo Include="ppds" />
+    <InternalsVisibleTo Include="ppds-mcp-server" />
     <InternalsVisibleTo Include="PPDS.Migration.Tests" />
     <InternalsVisibleTo Include="PPDS.Cli.Tests" />
+    <InternalsVisibleTo Include="PPDS.LiveTests" />
+    <!-- Lets Moq create mocks of internal interfaces. -->
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
+
+  <!-- Public API baselines (docs/VERSIONING.md 8.1): a public member that is added or removed without its line in
+       PublicAPI.Unshipped.txt fails the build. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+
+  <!-- This library calls internals of PPDS.Dataverse, which can change in any release, so the package asks for exactly the
+       PPDS.Dataverse it was built with. NuGet has no setting for it; this changes an item of its pack targets.
+       scripts/ci/verify_release_inputs.py refuses a release package without the exact version. -->
+  <Target Name="PinDataverse" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(ProjectVersion)]" />
+    </ItemGroup>
+  </Target>
 
 </Project>

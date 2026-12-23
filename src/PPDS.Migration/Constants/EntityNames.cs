@@ -3,7 +3,7 @@ namespace PPDS.Migration.Constants
     /// <summary>
     /// Dataverse entity logical names used in migration operations.
     /// </summary>
-    public static class EntityNames
+    internal static class EntityNames
     {
         /// <summary>The logical name of the systemuser entity.</summary>
         public const string SystemUser = "systemuser";
@@ -18,7 +18,7 @@ namespace PPDS.Migration.Constants
     /// <summary>
     /// Dataverse attribute logical names used in migration operations.
     /// </summary>
-    public static class AttributeNames
+    internal static class AttributeNames
     {
         /// <summary>The logical name of the isdefault attribute.</summary>
         public const string IsDefault = "isdefault";

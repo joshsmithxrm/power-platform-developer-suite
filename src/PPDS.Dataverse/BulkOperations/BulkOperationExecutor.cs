@@ -33,7 +33,7 @@ namespace PPDS.Dataverse.BulkOperations
     /// Executes bulk operations using modern Dataverse APIs.
     /// Uses CreateMultipleRequest, UpdateMultipleRequest, UpsertMultipleRequest for optimal performance.
     /// </summary>
-    public sealed class BulkOperationExecutor : IBulkOperationExecutor
+    internal sealed class BulkOperationExecutor : IBulkOperationExecutor
     {
         /// <summary>
         /// Maximum number of retries when connection pool is exhausted in GetClientWithRetryAsync.

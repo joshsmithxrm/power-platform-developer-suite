@@ -24,7 +24,7 @@ public sealed record ColumnValueOptions
     /// The places of currency columns that take them from the organization or the record's currency, or null when they were
     /// not read. Without them such a column takes whole amounts only.
     /// </summary>
-    public CurrencyPlaces? CurrencyPlaces { get; init; }
+    internal CurrencyPlaces? CurrencyPlaces { get; init; }
 
     /// <summary>The currency the same row or <c>--set</c> gives the record, or null when it gives none.</summary>
     public Guid? RecordCurrency { get; init; }

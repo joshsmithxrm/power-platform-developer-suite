@@ -16,7 +16,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Reads CMT schema.xml files.
     /// </summary>
-    public class CmtSchemaReader : ICmtSchemaReader
+    internal class CmtSchemaReader : ICmtSchemaReader
     {
         private readonly ILogger<CmtSchemaReader>? _logger;
 

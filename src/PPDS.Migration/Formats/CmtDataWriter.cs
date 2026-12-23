@@ -17,7 +17,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Writes CMT-compatible data.zip files.
     /// </summary>
-    public class CmtDataWriter : ICmtDataWriter
+    internal class CmtDataWriter : ICmtDataWriter
     {
         private readonly ILogger<CmtDataWriter>? _logger;
 

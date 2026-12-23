@@ -49,7 +49,7 @@ Not checked:
 - paths under ``src/`` that belong to no package with a CHANGELOG
   (``src/PPDS.Analyzers`` is a build-time analyzer, never shipped).
 
-Generated code (for example ``src/PPDS.Dataverse/Generated/``) ships in the
+Generated code (for example ``src/PPDS.Cli/Dataverse/Generated/``) ships in the
 package, so it is checked like hand-written code. A package whose CHANGELOG the
 pull request deletes is still checked. A revert that only removes its own
 entry fails and needs the ``internal`` exemption; the message says so.

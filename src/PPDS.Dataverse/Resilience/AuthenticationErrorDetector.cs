@@ -38,7 +38,7 @@ namespace PPDS.Dataverse.Resilience;
 /// </item>
 /// </list>
 /// </remarks>
-public static class AuthenticationErrorDetector
+internal static class AuthenticationErrorDetector
 {
     // Names and meanings: https://learn.microsoft.com/power-apps/developer/data-platform/reference/web-service-error-codes
     private static readonly HashSet<int> SignInErrorCodes =

@@ -17,7 +17,7 @@ namespace PPDS.Migration.Import.Handlers
     /// A rule needs no change before it is written. <c>baseentityname</c> and <c>matchingentityname</c> name its tables, and
     /// Dataverse sets the type codes from them. The type code columns are read-only, so they are never sent.
     /// </remarks>
-    public class DuplicateRuleHandler : IPostImportHandler
+    internal class DuplicateRuleHandler : IPostImportHandler
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ILogger<DuplicateRuleHandler>? _logger;

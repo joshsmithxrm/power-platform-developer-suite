@@ -8,7 +8,7 @@ namespace PPDS.Migration.Import.Handlers
     /// Handles state transitions for incident (case) records.
     /// Both resolved and canceled states use CloseIncident.
     /// </summary>
-    public class IncidentHandler : IRecordTransformer, IStateTransitionHandler
+    internal class IncidentHandler : IRecordTransformer, IStateTransitionHandler
     {
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)
