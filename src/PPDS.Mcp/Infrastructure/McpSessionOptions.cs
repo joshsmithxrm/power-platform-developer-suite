@@ -52,7 +52,18 @@ public sealed class McpSessionOptions
     {
         ArgumentNullException.ThrowIfNull(args);
 
-        return args.Contains("--version", StringComparer.Ordinal);
+        return args.Contains(VersionSwitch, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Checks whether the arguments ask for help (<c>--help</c> anywhere in the argument list).
+    /// Like a version request, it ends the process before the server starts.
+    /// </summary>
+    internal static bool IsHelpRequested(string[] args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+
+        return args.Contains(HelpSwitch, StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -66,7 +77,7 @@ public sealed class McpSessionOptions
     /// </summary>
     public const string AcceptedArguments =
         "--profile <name>, --environment <url>, --allowed-env <url> (repeatable), --read-only, " +
-        "--log-level <level> (or --log-level=<level>; Trace, Debug, Information, Warning, Error, Critical, None), --version";
+        "--log-level <level> (or --log-level=<level>; Trace, Debug, Information, Warning, Error, Critical, None), --version, --help";
 
     private const string ProfileOption = "--profile";
     private const string EnvironmentOption = "--environment";
@@ -74,10 +85,12 @@ public sealed class McpSessionOptions
     private const string ReadOnlySwitch = "--read-only";
     private const string LogLevelOption = "--log-level";
     private const string VersionSwitch = "--version";
+    private const string HelpSwitch = "--help";
 
     private static readonly string[] KnownNames =
     {
         ProfileOption, EnvironmentOption, AllowedEnvOption, ReadOnlySwitch, LogLevelOption, VersionSwitch,
+        HelpSwitch,
     };
 
     /// <summary>
@@ -101,7 +114,7 @@ public sealed class McpSessionOptions
     /// the server. Every argument must be one the server accepts,
     /// spelled exactly (see <see cref="AcceptedArguments"/>); anything else is refused (#1718).
     /// Refused: an unknown or differently cased option, a positional argument, a value given
-    /// to <c>--read-only</c> or <c>--version</c>, a <c>--name=value</c> form other
+    /// to <c>--read-only</c>, <c>--version</c> or <c>--help</c>, a <c>--name=value</c> form other
     /// than <c>--log-level=</c>, a missing value, a value that is not valid for its option
     /// (see <see cref="IsValidProfileValue"/>, <see cref="IsValidEnvironmentUrl"/> and
     /// <see cref="TryParseLogLevelArgument"/>; so <c>--profile --read-only</c> and
@@ -150,6 +163,7 @@ public sealed class McpSessionOptions
             {
                 case ReadOnlySwitch:
                 case VersionSwitch:
+                case HelpSwitch:
                     if (!seen.Add(arg))
                     {
                         error = Refusal($"'{arg}' is given more than once.");
@@ -229,7 +243,7 @@ public sealed class McpSessionOptions
 
         if (equals > 0 && KnownNames.Contains(name, StringComparer.Ordinal))
         {
-            return name is ReadOnlySwitch or VersionSwitch
+            return name is ReadOnlySwitch or VersionSwitch or HelpSwitch
                 ? $"'{name}' takes no value; give it on its own, not as '{name}=...'."
                 : $"'{name}' takes its value as the next argument ('{name} <value>'), not as '{name}=...'.";
         }

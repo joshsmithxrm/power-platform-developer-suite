@@ -46,7 +46,7 @@ not redirect an existing server. Switching is disabled unless a destination is
 listed with `--allowed-env <url>`; permitted switches affect future calls in this
 session only. Calls already running retain their captured target.
 
-The server also accepts `--log-level <level>`, `--version` and `--read-only`, which changes nothing:
+The server also accepts `--log-level <level>`, `--version`, `--help` and `--read-only`, which changes nothing:
 it is there for configurations written for 1.x. These are the only arguments it accepts, spelled
 exactly; any other argument, such as `--readonly`, stops the server at start-up with a message on
 stderr and exit code 3.

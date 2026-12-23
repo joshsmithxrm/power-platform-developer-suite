@@ -131,6 +131,33 @@ public sealed class McpStartupTests
         _stderr.ToString().Should().BeEmpty();
     }
 
+    /// <summary>The documented check of an installation (#2546).</summary>
+    [Theory]
+    [InlineData("--help")]
+    [InlineData("--profile", "Dev", "--help")]
+    [InlineData("--help", "--bogus")]
+    public void Decide_Help_PrintsTheAcceptedArgumentsToStdoutAndExitsZero(params string[] args)
+    {
+        var startup = McpStartup.Decide(args, null, _stdout, _stderr);
+
+        startup.ExitCode.Should().Be(0);
+        startup.SessionOptions.Should().BeNull();
+        _stdout.ToString().Should().Contain(McpSessionOptions.AcceptedArguments);
+        _stderr.ToString().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("--Help")]
+    [InlineData("--help=true")]
+    public void Decide_MisspelledHelp_IsRefusedAndNamesTheRightOne(string arg)
+    {
+        var startup = McpStartup.Decide(new[] { arg }, null, _stdout, _stderr);
+
+        startup.ExitCode.Should().Be(McpStartup.InvalidArgumentsExitCode);
+        _stdout.ToString().Should().BeEmpty();
+        _stderr.ToString().Should().Contain("'--help'");
+    }
+
     [Theory]
     [InlineData(null, null, LogLevel.Warning)]
     [InlineData(null, "Debug", LogLevel.Debug)]

@@ -56,7 +56,11 @@ internal static class UpdateScriptWriter
             """;
     }
 
-    private static string GenerateUnixScript(
+    /// <summary>
+    /// The script for Linux and macOS. A raw string has the line endings of its source file, which are Windows ones when
+    /// the package is built on Windows, and <c>sh</c> refuses those. So they are set here (#2544).
+    /// </summary>
+    internal static string GenerateUnixScript(
         string dotnetPath, string updateArgs, string? targetVersion,
         int parentPid, string statusPath, string lockPath, string scriptPath)
     {
@@ -73,6 +77,6 @@ internal static class UpdateScriptWriter
                 printf '{"success":false,"exitCode":%d,"targetVersion":"{{safeTarget}}","timestamp":"%s"}' "$EXIT_CODE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "{{statusPath}}"
             fi
             rm -f "{{lockPath}}" "{{scriptPath}}"
-            """;
+            """.ReplaceLineEndings("\n");
     }
 }
