@@ -356,12 +356,6 @@ public static class SchemaCommand
             Duration = TimeSpan.Zero
         });
 
-        progressReporter.Report(new ProgressEventArgs
-        {
-            Phase = MigrationPhase.Complete,
-            Message = $"Output: {output.FullName} ({schema.Entities.Count} entities, {totalFields} fields, {totalRelationships} relationships)"
-        });
-
         if (outputWriter.IsJsonMode)
         {
             outputWriter.WriteSuccess(new
@@ -371,6 +365,14 @@ public static class SchemaCommand
                 FieldCount = totalFields,
                 RelationshipCount = totalRelationships,
                 EntitiesNotRead = notRead
+            });
+        }
+        else
+        {
+            progressReporter.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Complete,
+                Message = $"Output: {output.FullName} ({schema.Entities.Count} entities, {totalFields} fields, {totalRelationships} relationships)"
             });
         }
 
