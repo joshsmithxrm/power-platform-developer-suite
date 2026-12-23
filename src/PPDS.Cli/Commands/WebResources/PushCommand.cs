@@ -166,7 +166,7 @@ public static class PushCommand
                 {
                     foreach (var item in result.Pushed)
                         Console.Error.WriteLine($"Pushed {item.Name}");
-                    if (publish && result.Pushed.Count > 0)
+                    if (publish && (result.Pushed.Count > 0 || result.PublishedCount > 0))
                         Console.Error.WriteLine($"Published {result.PublishedCount} web resource(s)");
                     foreach (var error in result.Errors)
                         Console.Error.WriteLine($"  {error.Name}: {error.Error}");
@@ -233,6 +233,9 @@ public static class PushCommand
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: $"pushing web resources from '{path}'", debug: globalOptions.Debug);
+            // A push to another environment is not recorded, so the next one has nothing to check.
+            if (error.Code == ErrorCodes.Operation.Cancelled && !dryRun && !allowOtherEnvironment)
+                error = error with { Message = $"{error.Message} Some files may have been uploaded already. The next push checks that first." };
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }

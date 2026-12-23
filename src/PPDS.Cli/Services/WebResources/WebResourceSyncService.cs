@@ -379,6 +379,8 @@ public class WebResourceSyncService : IWebResourceSyncService
         var conflicts = new List<ConflictResource>();
         var candidates = new List<UploadItem>();
         var toReconcile = new List<UploadItem>();
+        // Files that an earlier push uploaded without knowing it, with the entry to record once they are published (#2098).
+        var arrived = new List<(UploadItem Item, TrackedResource Verified)>();
 
         // The entries as they will be written back. Only used for a push to the recorded environment.
         var current = new Dictionary<string, TrackedResource>(tracking.Resources, StringComparer.OrdinalIgnoreCase);
@@ -485,6 +487,15 @@ public class WebResourceSyncService : IWebResourceSyncService
                         ContentHash = draftHash,
                         Pending = null,
                     };
+                    if (options.Publish && HashEqual(item.Local.FileHash, verified.Hash))
+                    {
+                        // Nothing to upload, but the earlier push did not publish it. Its entry stays pending until
+                        // that is done: a settled entry counts as unchanged, and no later push would publish it.
+                        arrived.Add((item, verified));
+                        skipped.Add(new SkippedResource(item.Name, "already uploaded by an earlier push"));
+                        continue;
+                    }
+
                     current[item.Name] = verified;
                     trackingChanged = true;
 
@@ -697,19 +708,30 @@ public class WebResourceSyncService : IWebResourceSyncService
                 await Task.WhenAll(candidates.Select(UploadOneAsync));
             }
 
-            var uploadedIds = uploaded.Select(u => u.Tracked.Id).ToList();
-            if (options.Publish && uploadedIds.Count > 0)
+            var toPublish = uploaded.Concat(arrived.Select(a => a.Item)).ToList();
+            var publishFailed = false;
+            if (options.Publish && toPublish.Count > 0)
             {
-                progress?.ReportStatus($"Publishing {uploadedIds.Count} resource(s)...");
+                progress?.ReportStatus($"Publishing {toPublish.Count} resource(s)...");
                 try
                 {
-                    publishedCount = await _webResourceService.PublishAsync(uploadedIds, cancellationToken);
+                    publishedCount = await _webResourceService.PublishAsync(toPublish.Select(u => u.Tracked.Id).ToList(), cancellationToken);
+                    foreach (var (item, verified) in arrived)
+                    {
+                        current[item.Name] = verified;
+                        trackingChanged = true;
+                    }
                 }
                 catch (Exception ex) when (!IsStop(ex, cancellationToken))
                 {
                     // Record but do not throw — successful uploads still need their read-back.
-                    _logger.LogWarning(ex, "Publish failed for {Count} uploaded web resource(s)", uploadedIds.Count);
-                    errors.Add(WriteFailure("(publish)", ex));
+                    _logger.LogWarning(ex, "Publish failed for {Count} uploaded web resource(s)", toPublish.Count);
+                    publishFailed = true;
+                    var failure = WriteFailure("(publish)", ex);
+                    errors.Add(failure with
+                    {
+                        Error = $"{failure.Error} Uploaded, but maybe not published: {string.Join(", ", toPublish.Select(u => u.Name))}. The next push with --publish publishes them.",
+                    });
                 }
             }
 
@@ -739,6 +761,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                         && read.Content is { Content: { } draftText, ModifiedOn: { } draftModifiedOn }
                         && HashEqual(ContentHash(draftText), item.Local.ContentHash))
                     {
+                        if (publishFailed) continue; // stays pending, so that the next push with --publish publishes it
                         current[item.Name] = item.Tracked with
                         {
                             Hash = item.Local.FileHash,

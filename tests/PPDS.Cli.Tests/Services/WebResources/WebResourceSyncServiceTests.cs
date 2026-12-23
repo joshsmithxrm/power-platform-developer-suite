@@ -1130,6 +1130,53 @@ public class WebResourceSyncServiceTests : IDisposable
         (await TrackedAppAsync()).Pending.Should().NotBeNull();
     }
 
+    /// <summary>Review of #2517: the next push took a file that had arrived for unchanged, and nothing ever published it.</summary>
+    [Theory]
+    [InlineData("answer lost")]
+    [InlineData("stopped")]
+    [InlineData("publish failed")]
+    public async Task Push_AfterAnUploadThatWasNotPublished_TheNextPushWithPublishPublishesIt(string first)
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        using var stop = new CancellationTokenSource();
+        if (first == "publish failed") _fake.OnPublish = () => throw Unavailable();
+        else _fake.AfterUpdate = _ =>
+        {
+            if (first == "stopped") stop.Cancel();
+            throw new TaskCanceledException { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } };
+        };
+        try
+        {
+            var result = await _service.PushAsync(PushOpts(publish: true), null, stop.Token);
+            result.PublishedCount.Should().Be(0);
+            result.Errors.Should().ContainSingle();
+            if (first == "publish failed") result.Errors[0].Error.Should().Contain(App).And.Contain("next push with --publish");
+        }
+        catch (OperationCanceledException) when (first == "stopped") { }
+        _fake.GetContent(App).Should().Be("v2-local");
+        _fake.AfterUpdate = null;
+
+        // A publish that fails must not make the file count as done.
+        _fake.PublishCalls.Clear();
+        _fake.OnPublish = () => throw Unavailable();
+        (await _service.PushAsync(PushOpts(publish: true), null)).Errors.Should().ContainSingle(e => e.Name == "(publish)");
+        _fake.OnPublish = null;
+        var next = await _service.PushAsync(PushOpts(publish: true), null);
+
+        next.Errors.Should().BeEmpty();
+        next.Pushed.Should().BeEmpty();
+        next.PublishedCount.Should().Be(1);
+        _fake.PublishCalls.Should().HaveCount(2).And.AllSatisfy(ids => ids.Should().Equal(_fake.IdOf(App)));
+        _fake.UpdateContentCallCount.Should().Be(1);
+        (await TrackedAppAsync()).Should().Match<TrackedResource>(t => t.Pending == null && t.Hash == HashOf("v2-local"));
+
+        // Now it is done: nothing is published a second time.
+        (await _service.PushAsync(PushOpts(publish: true), null)).PublishedCount.Should().Be(0);
+        _fake.PublishCalls.Should().HaveCount(2);
+    }
+
     // ─── "Did not land" needs the baseline's text as well as its time ──────────
 
     /// <summary>Pull v1, edit to v2-local, and push while the upload fails: the server keeps v1, the write stays pending.</summary>

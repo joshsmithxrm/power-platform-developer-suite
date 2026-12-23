@@ -154,6 +154,19 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         error.GetProperty("message").GetString().Should().Contain(Resource).And.NotContain(uploaded);
     }
 
+    [Fact]
+    public async Task StoppedDuringAnUpload_SaysThatFilesMayHaveBeenUploaded()
+    {
+        await PullAndEditAsync(serverChanged: false);
+        using var stop = new CancellationTokenSource();
+        _fake.UpdateFault = _ => { stop.Cancel(); return new OperationCanceledException(stop.Token); };
+
+        var run = await RunAsync(PulledFrom, overwriteConflicts: false, allowOtherEnvironment: false, dryRun: false, cancellationToken: stop.Token);
+
+        run.Exit.Should().Be(ExitCodes.Failure);
+        run.Stderr.Should().Contain("Some files may have been uploaded already. The next push checks that first.");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -227,7 +240,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
 
     private async Task<Run> RunAsync(
         string connectedTo, bool overwriteConflicts, bool allowOtherEnvironment, bool dryRun,
-        bool json = false)
+        bool json = false, CancellationToken cancellationToken = default)
     {
         var connects = 0;
         using var stdout = new StringWriter();
@@ -242,7 +255,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
                 _folder, profile: null, environment: null,
                 overwriteConflicts, allowOtherEnvironment, dryRun, publish: false,
                 new GlobalOptionValues { OutputFormat = json ? OutputFormat.Json : OutputFormat.Text },
-                CancellationToken.None,
+                cancellationToken,
                 connect: _ =>
                 {
                     connects++;
