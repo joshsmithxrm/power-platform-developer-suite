@@ -25,6 +25,12 @@ namespace PPDS.Migration.Models
         public IReadOnlyList<EntitySchema> Entities { get; set; } = Array.Empty<EntitySchema>();
 
         /// <summary>
+        /// Gets or sets the entities that were asked for and are not in <see cref="Entities"/>, because they do not exist or
+        /// the user may not read them. Only a generated schema has them; a schema file does not hold them.
+        /// </summary>
+        public IReadOnlyList<EntityNotRead> EntitiesNotRead { get; set; } = Array.Empty<EntityNotRead>();
+
+        /// <summary>
         /// Gets an entity by its logical name.
         /// </summary>
         /// <param name="logicalName">The entity logical name.</param>

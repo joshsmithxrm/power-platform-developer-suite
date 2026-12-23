@@ -105,6 +105,7 @@ namespace PPDS.Migration.Schema
                 .ConfigureAwait(false);
 
             var entitySchemas = new List<EntitySchema>();
+            var notRead = new List<EntityNotRead>();
             var entitySet = new HashSet<string>(entityNames, StringComparer.OrdinalIgnoreCase);
 
             foreach (var entityName in entityNames)
@@ -119,7 +120,7 @@ namespace PPDS.Migration.Schema
                 });
 
                 var entitySchema = await GenerateEntitySchemaAsync(
-                    client, entityName, entitySet, options, progress, cancellationToken).ConfigureAwait(false);
+                    client, entityName, entitySet, options, progress, notRead, cancellationToken).ConfigureAwait(false);
 
                 if (entitySchema != null)
                 {
@@ -138,7 +139,8 @@ namespace PPDS.Migration.Schema
             {
                 Version = "1.0",
                 GeneratedAt = DateTime.UtcNow,
-                Entities = entitySchemas
+                Entities = entitySchemas,
+                EntitiesNotRead = notRead
             };
         }
 
@@ -148,6 +150,7 @@ namespace PPDS.Migration.Schema
             HashSet<string> includedEntities,
             SchemaGeneratorOptions options,
             IProgressReporter progress,
+            List<EntityNotRead> notRead,
             CancellationToken cancellationToken)
         {
             _logger?.LogDebug("Retrieving metadata for entity {Entity}", entityName);
@@ -171,6 +174,12 @@ namespace PPDS.Migration.Schema
             {
                 _logger?.LogWarning(ex, "Dataverse fault retrieving metadata for entity {Entity}: {Message}",
                     entityName, ex.Message);
+                notRead.Add(new EntityNotRead
+                {
+                    LogicalName = entityName,
+                    DoesNotExist = ex.Detail.ErrorCode == ObjectDoesNotExist,
+                    Error = ex
+                });
                 return null;
             }
 

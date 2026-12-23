@@ -155,35 +155,69 @@ public class SchemaCommandProgressTests
             Times.Never);
     }
 
+    private static EntityNotRead Missing(string name) => new() { LogicalName = name, DoesNotExist = true };
+
+    private static EntityNotRead Forbidden(string name) => new()
+    {
+        LogicalName = name,
+        Error = new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault
+        {
+            ErrorCode = unchecked((int)0x80040220),
+            Message = $"Principal user (Id={Guid.NewGuid()}, type=8) is missing prvReadEntity privilege (Id={Guid.NewGuid()}) on OTC=9800 for entity 'entity'."
+        })
+    };
+
+    public static TheoryData<bool, EntityNotRead[], string?, int> LeftOut() => new()
+    {
+        { true, [], null, 0 },
+        { true, [Missing("nosuchtable"), Missing("NoSuchTable")], "Operation.PartialFailure", 1 },
+        { true, [Missing("nosuchtable"), Forbidden("secret")], "Operation.PartialFailure", 1 },
+        { false, [Missing("nosuchtable")], "Operation.NotFound", 6 },
+        { false, [Missing("nosuchtable"), Forbidden("secret")], "External.MissingPrivilege", ExitCodes.Forbidden },
+    };
+
+    // A typing error and a missing permission need different answers, so the result says which it was.
     [Theory]
-    [InlineData(1, 0)]
-    [InlineData(2, 6)]
-    public async Task The_result_says_what_was_read_and_what_was_not(int missing, int expected)
+    [MemberData(nameof(LeftOut), DisableDiscoveryEnumeration = true)]
+    public async Task The_result_says_what_was_read_and_why_the_rest_was_not(bool accountRead, EntityNotRead[] notRead, string? code, int expected)
     {
         var generator = new Mock<ISchemaGenerator>();
         generator.Setup(g => g.GenerateAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<SchemaGeneratorOptions>(), It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new MigrationSchema { Entities = missing == 2 ? [] : [new EntitySchema { LogicalName = "account", Fields = [new FieldSchema { LogicalName = "name" }] }] });
-        await using var provider = new ServiceCollection().AddSingleton(generator.Object).AddSingleton(Mock.Of<ICmtSchemaWriter>()).BuildServiceProvider();
+            .ReturnsAsync(new MigrationSchema
+            {
+                Entities = accountRead ? [new EntitySchema { LogicalName = "account", Fields = [new FieldSchema { LogicalName = "name" }] }] : [],
+                EntitiesNotRead = notRead
+            });
+        var writer = new Mock<ICmtSchemaWriter>();
+        await using var provider = new ServiceCollection().AddSingleton(generator.Object).AddSingleton(writer.Object).BuildServiceProvider();
         var reporter = new RecordingReporter();
         using var stdout = new StringWriter();
 
-        var exit = await SchemaCommand.GenerateAndWriteAsync(provider, ["Account", "nosuchtable"], Output, new SchemaGeneratorOptions(),
+        var exit = await SchemaCommand.GenerateAndWriteAsync(provider, ["account"], Output, new SchemaGeneratorOptions(),
             new JsonOutputWriter(stdout), reporter, CancellationToken.None);
 
         exit.Should().Be(expected);
+        writer.Verify(w => w.WriteAsync(It.IsAny<MigrationSchema>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(accountRead ? 1 : 0));
         using var result = System.Text.Json.JsonDocument.Parse(stdout.ToString());
-        if (missing == 2)
+        result.RootElement.GetProperty("success").GetBoolean().Should().Be(code == null);
+        var data = result.RootElement.GetProperty("data");
+        data.TryGetProperty("outputPath", out _).Should().Be(accountRead);
+        data.GetProperty("entityCount").GetInt32().Should().Be(accountRead ? 1 : 0);
+        data.GetProperty("fieldCount").GetInt32().Should().Be(accountRead ? 1 : 0);
+        var named = data.GetProperty("entitiesNotRead").EnumerateArray().ToDictionary(e => e.GetProperty("entity").GetString()!);
+        named.Keys.Should().Equal(notRead.Select(e => e.LogicalName).Distinct(StringComparer.OrdinalIgnoreCase));
+        foreach (var table in named)
         {
-            result.RootElement.GetProperty("error").GetProperty("code").GetString().Should().Be("Operation.NotFound");
-            return;
+            table.Value.GetProperty("errorCode").GetString().Should().Be(table.Key == "secret" ? "External.MissingPrivilege" : "Operation.NotFound");
+            table.Value.GetProperty("message").GetString().Should().Contain(table.Key == "secret" ? "prvReadEntity" : "No table has this name").And.NotContain("Id=");
         }
 
-        var data = result.RootElement.GetProperty("data");
-        data.GetProperty("outputPath").GetString().Should().Be(Output.FullName);
-        data.GetProperty("entityCount").GetInt32().Should().Be(1);
-        data.GetProperty("fieldCount").GetInt32().Should().Be(1);
-        data.GetProperty("entitiesNotRead").EnumerateArray().Select(e => e.GetString()).Should().Equal("nosuchtable");
-        reporter.Messages.Should().ContainSingle(m => m.StartsWith("Warning: 1 of 2 entities", StringComparison.Ordinal));
+        if (code == null) return;
+        var error = result.RootElement.GetProperty("error");
+        error.GetProperty("code").GetString().Should().Be(code);
+        error.GetProperty("message").GetString().Should().Contain("nosuchtable: No table has this name.");
+        if (accountRead)
+            reporter.Messages.Should().ContainSingle(m => m.StartsWith($"Warning: {named.Count} of {named.Count + 1} tables are not in the schema.", StringComparison.Ordinal));
     }
 
     // Not "not found": nothing is known about the table, and a schema without it would look complete.
