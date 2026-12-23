@@ -325,6 +325,8 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 | The command line is not complete, for example without a required option | 1 | 3 |
 | An environment name fits more than one environment, or an environment URL is not valid | 4 | 3 |
 | `webresources push` or `webresources pull` found a folder of another environment | 4 | 3 |
+| `webresources get` read a script that is not stored as UTF-8. It saved the script with damaged characters; now it refuses it | 0 | 3 |
+| `webresources pull` found such a script. It names the script and pulls the others | 0 | 1 |
 | A file you named does not exist: `solutions import`, `deployment-settings validate`, `model-driven-app set-sitemap-xml`, `webresources push` | 3 | 6 |
 | A `metadata` command got a value or a set of options that it cannot use | 8 | 3 |
 | A `metadata` command got a table or an option that does not exist | 8 | 6 |

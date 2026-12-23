@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
 import { sendWrite } from '../utils/confirmedWrite.js';
+import { daemonErrorCode } from '../utils/errorUtils.js';
 
 import { captureSavingDocument, reloadServerVersion, RevertCandidates } from './webResourceReload.js';
 import {
@@ -285,7 +286,11 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
 
         // Fetch published + unpublished in parallel
         const [publishedResult, unpublishedResult] = await Promise.all([
-            this.daemon.webResourcesGet(webResourceId, true, environmentUrl, profileName),
+            this.daemon.webResourcesGet(webResourceId, true, environmentUrl, profileName).catch((error: unknown) => {
+                // A published version that is not UTF-8 is no reason to keep its repaired draft closed (#2534).
+                if (daemonErrorCode(error) === 'WebResource.NotEditable') return { resource: null };
+                throw error;
+            }),
             this.daemon.webResourcesGet(webResourceId, false, environmentUrl, profileName),
         ]);
 

@@ -50,6 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Web Resources panel: when a web resource cannot be opened, a message says why, and offers to sign in again if the session has expired. Before, the click did nothing (#2097).
+- Web Resources panel: a web resource that is not stored as UTF-8, such as a script in an old Windows encoding, is not opened, and a message says why. Before, its special characters were replaced without a message, and a save stored the damage (#2534).
 - **The profile you choose is the one that is used.** If another PPDS window or command deleted a profile while the extension still showed it, its number or name could belong to another account, and Delete, Rename, Select, Set Default Environment or an open panel then acted on that account's profile. The extension now says exactly which profile it means, and shows a message to refresh the list if that profile is gone. After you create a profile, the environment you pick is saved in that profile (#2156).
 - **A panel acts only when it knows its profile and environment.** If a panel could not read the profile list, or the active profile has no environment, its requests used whichever profile was active by then, also for Set Trace Level, Delete, Save and Publish All. The panel now reads the list again, does nothing with that click and says why (#2156, #2075).
 - Export in the query panel runs as the profile whose rows it shows, also in a panel opened from a notebook (#2075).

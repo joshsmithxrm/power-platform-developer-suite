@@ -761,7 +761,7 @@ public static class ErrorCodes
         /// <summary>A web resource with the requested name already exists.</summary>
         public const string AlreadyExists = "WebResource.AlreadyExists";
 
-        /// <summary>Attempted to edit a binary web resource (PNG/JPG/GIF/ICO/XAP).</summary>
+        /// <summary>The web resource is not text that PPDS can read or edit: it is binary (PNG/JPG/GIF/ICO/XAP), or not valid UTF-8.</summary>
         public const string NotEditable = "WebResource.NotEditable";
 
         /// <summary>Content conflict — server version has changed since last fetch.</summary>

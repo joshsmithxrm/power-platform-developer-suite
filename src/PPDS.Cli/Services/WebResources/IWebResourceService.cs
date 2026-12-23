@@ -67,7 +67,8 @@ public interface IWebResourceService
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
     /// Thrown when the read fails with a Dataverse or connection failure, with <c>Connection.Throttled</c>,
     /// <c>Connection.Timeout</c>, <c>Connection.Failed</c>, <c>Auth.Expired</c>, <c>Auth.InsufficientPermissions</c>
-    /// or <c>External.ServiceUnavailable</c> (#2010). A cancellation the caller requested is not wrapped, and an
+    /// or <c>External.ServiceUnavailable</c> (#2010), and with <c>WebResource.NotEditable</c> when the content of a
+    /// non-binary type is not valid UTF-8 (#2534). A cancellation the caller requested is not wrapped, and an
     /// exception that is neither a Dataverse nor a connection failure (for example malformed base64 content)
     /// propagates unchanged.
     /// </exception>
