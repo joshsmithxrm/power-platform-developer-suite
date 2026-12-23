@@ -318,6 +318,24 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         VerifyNoWrite();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_FailedUpload_SaysWhenTheChangeMayHaveBeenMade(bool unanswered)
+    {
+        await PullThenEditAsync();
+        var failure = new TimeoutException("no answer");
+        // The pooled client sets this on a write that Dataverse did not answer.
+        if (unanswered) failure.Data[ExceptionMapper.WriteNotAnsweredKey] = true;
+        _client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+
+        var result = await _sync.PushAsync(PushOpts(overwriteConflicts: true), null);
+
+        var error = Assert.Single(result.Errors);
+        Assert.StartsWith("no answer", error.Error);
+        Assert.Equal(unanswered, error.Error.Contains("may have been made", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Push_OverwriteConflicts_ResourceGoneFromServer_IsNotFound_NotACreate()
     {

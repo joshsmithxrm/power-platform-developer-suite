@@ -106,10 +106,18 @@ public static class UpdateCommand
             // mutations, so a fuzzy match can never overwrite the wrong resource. When the
             // argument parses as a GUID but no resource has that ID, fall back to an exact-name
             // lookup (a web resource can legitimately be named with a GUID-shaped string).
-            var resource = Guid.TryParse(name, out var id)
-                ? await webResourceService.GetAsync(id, cancellationToken)
-                  ?? await webResourceService.GetByNameAsync(name, cancellationToken)
-                : await webResourceService.GetByNameAsync(name, cancellationToken);
+            WebResourceInfo? resource;
+            try
+            {
+                resource = Guid.TryParse(name, out var id)
+                    ? await webResourceService.GetAsync(id, cancellationToken)
+                      ?? await webResourceService.GetByNameAsync(name, cancellationToken)
+                    : await webResourceService.GetByNameAsync(name, cancellationToken);
+            }
+            catch (Exception ex) when (WebResourceReadFailure.Translate(ex, "the web resource", cancellationToken) is { } failure)
+            {
+                throw failure;
+            }
 
             if (resource == null)
             {
