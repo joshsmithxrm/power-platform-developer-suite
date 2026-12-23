@@ -49,7 +49,7 @@ In the VS Code extension 1.6.3 and earlier, "Delete selected" in the Plugin Trac
 
 The question before the delete does not name the trace.
 
-Until PPDS 2.0 is released, click the row of the trace in the list before you choose "Delete selected", and do not use it while the panel shows an error in place of the list.
+Until PPDS 2.0 is released, click the row of the trace in the list before you choose "Delete selected", and do not use it while the panel shows an error in place of the list. If a trace that you chose in the timeline has no row in the list, do not use "Delete selected" for it: it still deletes the trace you clicked before.
 
 ## Lists of failed traces are also wrong
 
@@ -61,6 +61,6 @@ The fault behind `errorsOnly` also affects lists. A list of failed traces shows 
 
 ## The fix
 
-PPDS 2.0 fixes all of this, and is not released yet. Its PPDS.Mcp only reads, so it has no tool that deletes, and it refuses an argument it does not know. In its CLI and VS Code extension, a delete by age takes only traces older than asked ([#1920](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1920)), and the lists of failed and successful traces are right ([#2364](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2364)). In the extension, "Delete selected" deletes the trace that is highlighted ([#2519](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2519)).
+PPDS 2.0 fixes all of this, and is not released yet. Its PPDS.Mcp only reads, so it has no tool that deletes, and it refuses an argument it does not know. In its CLI and VS Code extension, a delete by age takes only traces older than asked ([#1920](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1920)), and the lists of failed and successful traces are right ([#2364](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2364)). In the extension, "Delete selected" deletes the trace that is highlighted ([#2525](https://github.com/joshsmithxrm/power-platform-developer-suite/pull/2525)).
 
 This notice will be updated when PPDS 2.0 is released.
