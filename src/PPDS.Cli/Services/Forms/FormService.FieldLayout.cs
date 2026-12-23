@@ -28,11 +28,11 @@ public sealed partial class FormService
                 .ToDictionary(attribute => attribute.LogicalName, StringComparer.OrdinalIgnoreCase);
             var canonical = requested.Select(field => attributes.TryGetValue(field, out var metadata) ? metadata.LogicalName
                 : throw new PpdsException(FormErrorCodes.ColumnNotFound, $"Column '{field}' not found on entity '{logicalName}'.")).ToArray();
-            var doc = XDocument.Parse(xml!);
-            FormXmlValidator.Validate(doc);
+            FormXmlValidator.Validate(XDocument.Parse(xml!));
+            var doc = FormXmlText.ReadForEdit(xml!);
             ct.ThrowIfCancellationRequested();
             var changed = edit(doc, canonical, await _language.GetBaseLanguageAsync(ct));
-            FormXmlValidator.Validate(doc);
+            FormXmlValidator.Validate(XDocument.Parse(FormXmlText.Write(doc)));
             ct.ThrowIfCancellationRequested();
             if (changed)
             {
