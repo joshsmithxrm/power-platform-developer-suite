@@ -120,6 +120,26 @@ export class DataTable<T> {
         this.tbody = null;
     }
 
+    /**
+     * Selects the row with this id as a click does, without `onRowClick`. Without such a row, nothing is selected.
+     * `scroll` brings the row into view, also one that is not drawn because it is far from the visible part.
+     */
+    select(id: string, scroll = false): void {
+        this.clearSelection();
+        const index = this.sortedItems.findIndex(item => this.opts.getRowId(item) === id);
+        if (index < 0) return;
+        this.selectedId = id;
+        const find = (): HTMLElement | null =>
+            this.opts.container.querySelector<HTMLElement>('.data-table-row[data-id="' + CSS.escape(id) + '"]');
+        if (scroll && !find() && this.scrollContainer) {
+            this.scrollContainer.scrollTop = index * this.rowHeight;
+            this.updateVisibleRows();
+        }
+        const row = find();
+        row?.classList.add('selected');
+        if (scroll) row?.scrollIntoView({ block: 'center' });
+    }
+
     clearSelection(): void {
         this.selectedId = null;
         this.opts.container
@@ -144,6 +164,7 @@ export class DataTable<T> {
         }
 
         if (this.items.length === 0) {
+            this.sortedItems = [];
             container.innerHTML = '<div class="empty-state">' + escapeHtml(emptyMessage ?? 'No data') + '</div>';
             if (statusEl) statusEl.textContent = emptyMessage ?? 'No data';
             this.scrollContainer = null;

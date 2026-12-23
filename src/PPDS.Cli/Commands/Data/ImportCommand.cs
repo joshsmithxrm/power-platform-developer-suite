@@ -101,12 +101,6 @@ public static class ImportCommand
             DefaultValueFactory = _ => false
         };
 
-        var resolveLookupsOption = new Option<bool>("--resolve-lookups")
-        {
-            Description = "Currently has no effect. Lookups to records outside the imported data are not resolved by name and are handled by the other import rules exactly as if this option were not set. The import reports a warning when it is passed",
-            DefaultValueFactory = _ => false
-        };
-
         var skipUnresolvedLookupsOption = CreateSkipUnresolvedLookupsOption();
 
         var impersonateOwnersOption = new Option<bool>("--impersonate-owners")
@@ -147,7 +141,6 @@ public static class ImportCommand
             userMappingOption,
             stripOwnerFieldsOption,
             skipMissingColumnsOption,
-            resolveLookupsOption,
             skipUnresolvedLookupsOption,
             impersonateOwnersOption,
             outputFormatOption,
@@ -181,7 +174,6 @@ public static class ImportCommand
             var userMappingFile = parseResult.GetValue(userMappingOption);
             var stripOwnerFields = parseResult.GetValue(stripOwnerFieldsOption);
             var skipMissingColumns = parseResult.GetValue(skipMissingColumnsOption);
-            var resolveLookups = parseResult.GetValue(resolveLookupsOption);
             var skipUnresolvedLookups = parseResult.GetValue(skipUnresolvedLookupsOption);
             var impersonateOwners = parseResult.GetValue(impersonateOwnersOption);
             var outputFormat = parseResult.GetValue(outputFormatOption);
@@ -200,7 +192,7 @@ public static class ImportCommand
             return await ExecuteAsync(
                 profile, environment, confirmedEnvironment, data, bypassPlugins, bypassFlows,
                 continueOnError, mode, userMappingFile, stripOwnerFields,
-                skipMissingColumns, resolveLookups, skipUnresolvedLookups,
+                skipMissingColumns, skipUnresolvedLookups,
                 impersonateOwners, outputFormat, verbose, debug, errorReport, providerFactory, cancellationToken);
         });
 
@@ -427,7 +419,6 @@ public static class ImportCommand
         FileInfo? userMappingFile,
         bool stripOwnerFields,
         bool skipMissingColumns,
-        bool resolveLookups,
         bool skipUnresolvedLookups,
         bool impersonateOwners,
         OutputFormat outputFormat,
@@ -522,7 +513,6 @@ public static class ImportCommand
                 UserMappings = userMappings,
                 StripOwnerFields = stripOwnerFields,
                 SkipMissingColumns = skipMissingColumns,
-                ResolveExternalLookups = resolveLookups,
                 SkipUnresolvedLookups = skipUnresolvedLookups,
                 ImpersonateOwners = impersonateOwners,
                 CurrentUserId = currentUserId,

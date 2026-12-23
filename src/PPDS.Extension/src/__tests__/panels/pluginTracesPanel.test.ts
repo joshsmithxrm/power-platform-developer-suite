@@ -5,7 +5,6 @@ import type {
     PluginTracesPanelHostToWebview,
     PluginTraceViewDto,
     PluginTraceDetailViewDto,
-    TraceFilterViewDto,
     TimelineNodeViewDto,
 } from '../../panels/webview/shared/message-types.js';
 
@@ -15,7 +14,6 @@ describe('PluginTracesPanel message types', () => {
             const messages: PluginTracesPanelWebviewToHost[] = [
                 { command: 'ready' },
                 { command: 'refresh' },
-                { command: 'applyFilter', filter: { typeName: 'MyPlugin', hasException: true } },
                 { command: 'selectTrace', id: 'trace-1' },
                 { command: 'loadTimeline', correlationId: 'corr-1' },
                 { command: 'deleteTraces', ids: ['id-1', 'id-2'] },
@@ -28,7 +26,7 @@ describe('PluginTracesPanel message types', () => {
                 { command: 'copyToClipboard', text: 'copied text' },
                 { command: 'webviewError', error: 'something broke', stack: 'Error\n  at ...' },
             ];
-            expect(messages).toHaveLength(14);
+            expect(messages).toHaveLength(13);
         });
 
         it('webviewError stack is optional', () => {
@@ -216,40 +214,6 @@ describe('PluginTracesPanel message types', () => {
             expect(detail.messageBlock).toBeNull();
             expect(detail.configuration).toBeNull();
             expect(detail.requestId).toBeNull();
-        });
-    });
-
-    describe('TraceFilterViewDto', () => {
-        it('all fields are optional', () => {
-            const emptyFilter: TraceFilterViewDto = {};
-            expect(emptyFilter).toEqual({});
-        });
-
-        it('accepts any combination of filter fields', () => {
-            const partial: TraceFilterViewDto = {
-                typeName: 'MyPlugin',
-                hasException: true,
-                minDurationMs: 100,
-            };
-            expect(partial.typeName).toBe('MyPlugin');
-            expect(partial.hasException).toBe(true);
-            expect(partial.minDurationMs).toBe(100);
-        });
-
-        it('accepts all filter fields', () => {
-            const full: TraceFilterViewDto = {
-                typeName: 'Contoso.Plugins.AccountCreate',
-                messageName: 'Create',
-                primaryEntity: 'account',
-                mode: 'Synchronous',
-                hasException: false,
-                correlationId: 'corr-1',
-                minDurationMs: 50,
-                startDate: '2026-03-01T00:00:00Z',
-                endDate: '2026-03-17T23:59:59Z',
-            };
-            expect(full.startDate).toBe('2026-03-01T00:00:00Z');
-            expect(full.endDate).toBe('2026-03-17T23:59:59Z');
         });
     });
 

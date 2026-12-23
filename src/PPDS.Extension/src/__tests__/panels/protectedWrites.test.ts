@@ -56,7 +56,7 @@ const WRITES: [string, (daemon: DaemonClient, url: string) => unknown, object, k
     ['save a variable', variables, { command: 'saveVariable', schemaName: 'v', value: '1' }, 'environmentVariablesSet', 'Change the value of v?', 'once'],
     ['publish the selection', resources, { command: 'publishSelected', ids: ['1', '2'] }, 'webResourcesPublish', 'Publish 2 web resources?', 'every time'],
     ['publish all', resources, { command: 'publishAll' }, 'webResourcesPublishAll', 'Publish all customizations? This publishes everything, not just web resources.', 'every time'],
-    ['delete traces', traces, { command: 'deleteTraces', ids: ['1'] }, 'pluginTracesDelete', 'Delete 1 trace(s)?', 'every time'],
+    ['delete traces', traces, { command: 'deleteTraces', ids: ['1'] }, 'pluginTracesDelete', 'Delete the trace with ID 1?', 'every time'],
     ['delete old traces', traces, { command: 'deleteOlderThan', days: 7 }, 'pluginTracesDelete', 'Delete all traces older than 7 day(s)?', 'every time'],
     ['set the trace level', traces, { command: 'setTraceLevel', level: 'Off' }, 'pluginTracesSetTraceLevel', "Set the trace level to 'Off'?", 'once'],
     ['trace everything', traces, { command: 'setTraceLevel', level: 'All' }, 'pluginTracesSetTraceLevel',
