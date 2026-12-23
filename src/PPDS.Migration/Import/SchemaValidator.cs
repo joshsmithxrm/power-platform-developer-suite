@@ -16,7 +16,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// Validates schema compatibility between exported data and target environment.
     /// </summary>
-    public class SchemaValidator : ISchemaValidator
+    internal class SchemaValidator : ISchemaValidator
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ILogger<SchemaValidator>? _logger;

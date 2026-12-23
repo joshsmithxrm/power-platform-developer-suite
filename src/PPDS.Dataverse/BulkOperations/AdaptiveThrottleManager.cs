@@ -22,7 +22,7 @@ namespace PPDS.Dataverse.BulkOperations;
 /// The <see cref="_clock"/> delegate enables deterministic testing without real-time delays.
 /// </para>
 /// </remarks>
-public sealed class AdaptiveThrottleManager
+internal sealed class AdaptiveThrottleManager
 {
     /// <summary>Default number of consecutive successes required before increasing DOP.</summary>
     public const int DefaultSuccessThreshold = 5;

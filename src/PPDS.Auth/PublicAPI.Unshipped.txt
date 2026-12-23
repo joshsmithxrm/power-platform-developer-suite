@@ -1,34 +1,4 @@
 #nullable enable
-const PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous = "Auth.EnvironmentAmbiguous" -> string!
-static PPDS.Auth.Discovery.EnvironmentResolver.DescribeNoMatch(System.Collections.Generic.IReadOnlyList<PPDS.Auth.Discovery.DiscoveredEnvironment!>! environments, string! identifier) -> string!
-PPDS.Auth.Profiles.EnvironmentConfigStore.SaveConfigAsync(string! url, string? label, PPDS.Auth.Profiles.EnvironmentType? type, PPDS.Auth.Profiles.EnvironmentColor? color, bool clearColor, string? discoveredType, string? profileName, System.Action<PPDS.Auth.Profiles.EnvironmentConfig?, PPDS.Auth.Profiles.EnvironmentConfig!>! validate, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Auth.Profiles.EnvironmentConfig!>!
-PPDS.Auth.Profiles.EnvironmentConfigStore.UpdateAsync(System.Func<PPDS.Auth.Profiles.EnvironmentConfigCollection!, bool>! update, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
-PPDS.Auth.Profiles.EnvironmentConfigStore.ReloadAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Auth.Profiles.EnvironmentConfigCollection!>!
-static readonly PPDS.Auth.Profiles.EnvironmentConfigStore.DefaultLockTimeout -> System.TimeSpan
-PPDS.Auth.Profiles.EnumMemberName
-static PPDS.Auth.Profiles.EnumMemberName.List<TEnum>() -> string!
-static PPDS.Auth.Profiles.EnumMemberName.TryParse<TEnum>(string? text, out TEnum value) -> bool
-PPDS.Auth.Profiles.EnvironmentConfigFileException
-PPDS.Auth.Profiles.EnvironmentConfigFileException.AcceptedValues.get -> System.Collections.Generic.IReadOnlyList<string!>?
-PPDS.Auth.Profiles.EnvironmentConfigFileException.Entry.get -> string?
-PPDS.Auth.Profiles.EnvironmentConfigFileException.ErrorCode.get -> string!
-PPDS.Auth.Profiles.EnvironmentConfigFileException.Field.get -> string?
-PPDS.Auth.Profiles.EnvironmentConfigFileException.FilePath.get -> string!
-const PPDS.Auth.Profiles.EnvironmentConfigFileException.Code = "Validation.EnvironmentConfigInvalid" -> string!
-PPDS.Auth.Profiles.ProfileStoreException
-abstract PPDS.Auth.Profiles.ProfileStoreException.ErrorCode.get -> string!
-PPDS.Auth.Profiles.ProfileStoreException.FilePath.get -> string!
-PPDS.Auth.Profiles.ProfilesFileException
-override PPDS.Auth.Profiles.ProfilesFileException.ErrorCode.get -> string!
-const PPDS.Auth.Profiles.ProfilesFileException.Code = "Validation.ProfilesFileInvalid" -> string!
-PPDS.Auth.Profiles.ProfileConflictException
-override PPDS.Auth.Profiles.ProfileConflictException.ErrorCode.get -> string!
-const PPDS.Auth.Profiles.ProfileConflictException.Code = "Profile.ChangedElsewhere" -> string!
-PPDS.Auth.Profiles.ProfileStoreLockException
-override PPDS.Auth.Profiles.ProfileStoreLockException.ErrorCode.get -> string!
-const PPDS.Auth.Profiles.ProfileStoreLockException.Code = "Profile.Locked" -> string!
-PPDS.Auth.Profiles.ProfileStore.UpdateProfileAsync(PPDS.Auth.Profiles.AuthProfile! expected, System.Action<PPDS.Auth.Profiles.AuthProfile!>! updateAction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
-static PPDS.Auth.Credentials.PowerPlatformTokenProvider.FromProfileAsync(PPDS.Auth.Profiles.AuthProfile! profile, PPDS.Auth.Credentials.ISecureCredentialStore! credentialStore, string? clientSecretOverride = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Auth.Credentials.PowerPlatformTokenProvider!>!
 *REMOVED*PPDS.Auth.Profiles.BypassPluginMode
 *REMOVED*PPDS.Auth.Profiles.BypassPluginMode.All = 3 -> PPDS.Auth.Profiles.BypassPluginMode
 *REMOVED*PPDS.Auth.Profiles.BypassPluginMode.Asynchronous = 2 -> PPDS.Auth.Profiles.BypassPluginMode
@@ -44,6 +14,7 @@ static PPDS.Auth.Credentials.PowerPlatformTokenProvider.FromProfileAsync(PPDS.Au
 *REMOVED*PPDS.Auth.Profiles.DateTimeMode.Utc = 0 -> PPDS.Auth.Profiles.DateTimeMode
 *REMOVED*PPDS.Auth.Profiles.EnvironmentConfig.SafetySettings.get -> PPDS.Auth.Profiles.QuerySafetySettings?
 *REMOVED*PPDS.Auth.Profiles.EnvironmentConfig.SafetySettings.set -> void
+*REMOVED*PPDS.Auth.Profiles.ProfileEncryption
 *REMOVED*PPDS.Auth.Profiles.QuerySafetySettings
 *REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.BypassCustomPlugins.get -> PPDS.Auth.Profiles.BypassPluginMode
 *REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.BypassCustomPlugins.set -> void
@@ -80,5 +51,39 @@ static PPDS.Auth.Credentials.PowerPlatformTokenProvider.FromProfileAsync(PPDS.Au
 *REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnInsertThreshold.set -> void
 *REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnUpdateThreshold.get -> int?
 *REMOVED*PPDS.Auth.Profiles.QuerySafetySettings.WarnUpdateThreshold.set -> void
+*REMOVED*const PPDS.Auth.Profiles.ProfileEncryption.AllowCleartextEnvVar = "PPDS_ALLOW_CLEARTEXT" -> string!
 *REMOVED*static PPDS.Auth.Profiles.ProfileEncryption.AllowCleartext.get -> bool
 *REMOVED*static PPDS.Auth.Profiles.ProfileEncryption.AllowCleartext.set -> void
+*REMOVED*static PPDS.Auth.Profiles.ProfileEncryption.Decrypt(string? encryptedValue) -> string!
+*REMOVED*static PPDS.Auth.Profiles.ProfileEncryption.Encrypt(string? value) -> string!
+*REMOVED*static PPDS.Auth.Profiles.ProfileEncryption.IsEncrypted(string? value) -> bool
+PPDS.Auth.Profiles.EnumMemberName
+PPDS.Auth.Profiles.EnvironmentConfigFileException
+PPDS.Auth.Profiles.EnvironmentConfigFileException.AcceptedValues.get -> System.Collections.Generic.IReadOnlyList<string!>?
+PPDS.Auth.Profiles.EnvironmentConfigFileException.Entry.get -> string?
+PPDS.Auth.Profiles.EnvironmentConfigFileException.ErrorCode.get -> string!
+PPDS.Auth.Profiles.EnvironmentConfigFileException.Field.get -> string?
+PPDS.Auth.Profiles.EnvironmentConfigFileException.FilePath.get -> string!
+PPDS.Auth.Profiles.EnvironmentConfigStore.ReloadAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Auth.Profiles.EnvironmentConfigCollection!>!
+PPDS.Auth.Profiles.EnvironmentConfigStore.SaveConfigAsync(string! url, string? label, PPDS.Auth.Profiles.EnvironmentType? type, PPDS.Auth.Profiles.EnvironmentColor? color, bool clearColor, string? discoveredType, string? profileName, System.Action<PPDS.Auth.Profiles.EnvironmentConfig?, PPDS.Auth.Profiles.EnvironmentConfig!>! validate, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Auth.Profiles.EnvironmentConfig!>!
+PPDS.Auth.Profiles.EnvironmentConfigStore.UpdateAsync(System.Func<PPDS.Auth.Profiles.EnvironmentConfigCollection!, bool>! update, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+PPDS.Auth.Profiles.ProfileConflictException
+PPDS.Auth.Profiles.ProfileStore.UpdateProfileAsync(PPDS.Auth.Profiles.AuthProfile! expected, System.Action<PPDS.Auth.Profiles.AuthProfile!>! updateAction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+PPDS.Auth.Profiles.ProfileStoreException
+PPDS.Auth.Profiles.ProfileStoreException.FilePath.get -> string!
+PPDS.Auth.Profiles.ProfileStoreLockException
+PPDS.Auth.Profiles.ProfilesFileException
+abstract PPDS.Auth.Profiles.ProfileStoreException.ErrorCode.get -> string!
+const PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous = "Auth.EnvironmentAmbiguous" -> string!
+const PPDS.Auth.Profiles.EnvironmentConfigFileException.Code = "Validation.EnvironmentConfigInvalid" -> string!
+const PPDS.Auth.Profiles.ProfileConflictException.Code = "Profile.ChangedElsewhere" -> string!
+const PPDS.Auth.Profiles.ProfileStoreLockException.Code = "Profile.Locked" -> string!
+const PPDS.Auth.Profiles.ProfilesFileException.Code = "Validation.ProfilesFileInvalid" -> string!
+override PPDS.Auth.Profiles.ProfileConflictException.ErrorCode.get -> string!
+override PPDS.Auth.Profiles.ProfileStoreLockException.ErrorCode.get -> string!
+override PPDS.Auth.Profiles.ProfilesFileException.ErrorCode.get -> string!
+static PPDS.Auth.Credentials.PowerPlatformTokenProvider.FromProfileAsync(PPDS.Auth.Profiles.AuthProfile! profile, PPDS.Auth.Credentials.ISecureCredentialStore! credentialStore, string? clientSecretOverride = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Auth.Credentials.PowerPlatformTokenProvider!>!
+static PPDS.Auth.Discovery.EnvironmentResolver.DescribeNoMatch(System.Collections.Generic.IReadOnlyList<PPDS.Auth.Discovery.DiscoveredEnvironment!>! environments, string! identifier) -> string!
+static PPDS.Auth.Profiles.EnumMemberName.List<TEnum>() -> string!
+static PPDS.Auth.Profiles.EnumMemberName.TryParse<TEnum>(string? text, out TEnum value) -> bool
+static readonly PPDS.Auth.Profiles.EnvironmentConfigStore.DefaultLockTimeout -> System.TimeSpan

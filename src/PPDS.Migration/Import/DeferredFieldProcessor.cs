@@ -21,7 +21,7 @@ namespace PPDS.Migration.Import
     /// Deferred fields are self-referential lookups that couldn't be set during initial import
     /// because the target records didn't exist yet.
     /// </summary>
-    public class DeferredFieldProcessor : IImportPhaseProcessor
+    internal class DeferredFieldProcessor : IImportPhaseProcessor
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly BulkOperationProber _prober;

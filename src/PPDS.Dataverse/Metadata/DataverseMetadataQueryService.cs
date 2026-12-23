@@ -16,7 +16,7 @@ namespace PPDS.Dataverse.Metadata;
 /// <summary>
 /// Provides access to Dataverse metadata using the SDK.
 /// </summary>
-public class DataverseMetadataQueryService : IMetadataQueryService
+internal class DataverseMetadataQueryService : IMetadataQueryService
 {
     private readonly IDataverseConnectionPool _connectionPool;
     private readonly ILogger<DataverseMetadataQueryService>? _logger;

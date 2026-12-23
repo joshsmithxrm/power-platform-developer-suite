@@ -92,6 +92,9 @@ public static class ServiceRegistration
 
         services.AddSingleton<IQueryHistoryService, QueryHistoryService>();
 
+        // Per-session cache of tables and columns.
+        services.AddSingleton<ICachedMetadataProvider, CachedMetadataProvider>();
+
         // Schema comparison — pure, stateless service (no Dataverse dependencies).
         services.AddSingleton<ISchemaComparisonService, SchemaComparisonService>();
 
@@ -244,6 +247,7 @@ public static class ServiceRegistration
         // once (organization.languagecode) and shared by every authoring service resolved for that environment.
         services.AddSingleton<IOrganizationBaseLanguageProvider>(sp =>
             new OrganizationBaseLanguageProvider(sp.GetRequiredService<IDataverseConnectionPool>()));
+        services.AddTransient<SchemaValidator>();
         services.AddTransient<IMetadataAuthoringService>(sp => new DataverseMetadataAuthoringService(
             sp.GetRequiredService<IDataverseConnectionPool>(),
             sp.GetRequiredService<SchemaValidator>(),

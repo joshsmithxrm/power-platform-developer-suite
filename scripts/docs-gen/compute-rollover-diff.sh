@@ -6,7 +6,8 @@
 #   * If src/PPDS.{pkg}/PublicAPI.Unshipped.txt has any non-blank, non-comment
 #     lines, append those lines to PublicAPI.Shipped.txt, re-sort + dedupe the
 #     Shipped file, and reset Unshipped to its minimal valid form
-#     (a single "#nullable enable" line).
+#     (a single "#nullable enable" line). A "*REMOVED*" line takes its entry
+#     out of Shipped.
 #   * Per-package counts and actions go to stderr (I1 — diagnostics).
 #   * The affected file paths are echoed to stdout, one per line (I1 — data).
 #
@@ -24,7 +25,8 @@ usage() {
 Usage: compute-rollover-diff.sh [--root <dir>] [--help]
 
 Moves entries from each library's PublicAPI.Unshipped.txt to
-PublicAPI.Shipped.txt, sorts + deduplicates Shipped, and clears Unshipped to
+PublicAPI.Shipped.txt, takes the entries marked *REMOVED* out of it, sorts +
+deduplicates Shipped, and clears Unshipped to
 its minimal valid form.
 
 Packages processed: Dataverse, Migration, Auth, Plugins.
@@ -107,6 +109,16 @@ for pkg in "${PACKAGES[@]}"; do
   tmp="$(mktemp)"
   LC_ALL=C sort -u "$shipped" > "$tmp"
   mv "$tmp" "$shipped"
+
+  # "*REMOVED*X" in Unshipped says that X, which is in Shipped, is gone. The
+  # release has neither line.
+  gone="$(mktemp)"
+  sed -n 's/^\*REMOVED\*//p' "$shipped" > "$gone"
+  if [ -s "$gone" ]; then
+    grep -v '^\*REMOVED\*' "$shipped" | { grep -vxFf "$gone" || true; } > "$tmp"
+    mv "$tmp" "$shipped"
+  fi
+  rm -f "$gone"
 
   # Reset Unshipped to the minimal valid form.
   printf '#nullable enable\n' > "$unshipped"

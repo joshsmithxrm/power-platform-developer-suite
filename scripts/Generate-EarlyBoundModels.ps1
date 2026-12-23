@@ -30,7 +30,7 @@ param(
     [switch]$Force,
 
     [Parameter()]
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '../src/PPDS.Dataverse/Generated')
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '../src/PPDS.Cli/Dataverse/Generated')
 )
 
 $ErrorActionPreference = 'Stop'

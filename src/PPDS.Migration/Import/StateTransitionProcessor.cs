@@ -18,7 +18,7 @@ namespace PPDS.Migration.Import
     /// Processes Phase 3 of the import pipeline: applying state transitions
     /// collected during Phase 1 entity import.
     /// </summary>
-    public class StateTransitionProcessor : IImportPhaseProcessor
+    internal class StateTransitionProcessor : IImportPhaseProcessor
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ILogger<StateTransitionProcessor>? _logger;

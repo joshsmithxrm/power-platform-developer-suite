@@ -8,7 +8,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// Result from a single import phase.
     /// </summary>
-    public class PhaseResult
+    internal class PhaseResult
     {
         /// <summary>
         /// Gets or sets whether the phase completed successfully (no errors).

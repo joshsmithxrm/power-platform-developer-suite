@@ -21,7 +21,7 @@ namespace PPDS.Migration.Import
     /// Processes many-to-many relationships after entity import.
     /// Creates associations between records using the mapped IDs.
     /// </summary>
-    public class RelationshipProcessor : IImportPhaseProcessor
+    internal class RelationshipProcessor : IImportPhaseProcessor
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ILogger<RelationshipProcessor>? _logger;

@@ -13,7 +13,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Reads user mapping files.
     /// </summary>
-    public class UserMappingReader : IUserMappingReader
+    internal class UserMappingReader : IUserMappingReader
     {
         private readonly ILogger<UserMappingReader>? _logger;
 
@@ -206,7 +206,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Interface for reading user mappings.
     /// </summary>
-    public interface IUserMappingReader
+    internal interface IUserMappingReader
     {
         /// <summary>
         /// Reads user mappings from a file.

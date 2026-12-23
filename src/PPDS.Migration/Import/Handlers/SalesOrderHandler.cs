@@ -8,7 +8,7 @@ namespace PPDS.Migration.Import.Handlers
     /// Handles state transitions for sales order records.
     /// Fulfilled orders use FulfillSalesOrder; canceled orders use CancelSalesOrder.
     /// </summary>
-    public class SalesOrderHandler : IRecordTransformer, IStateTransitionHandler
+    internal class SalesOrderHandler : IRecordTransformer, IStateTransitionHandler
     {
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)

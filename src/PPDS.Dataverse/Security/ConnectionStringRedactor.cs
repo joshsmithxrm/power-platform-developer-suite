@@ -7,7 +7,7 @@ namespace PPDS.Dataverse.Security
     /// Provides utilities for redacting sensitive information from connection strings
     /// before logging or displaying to users.
     /// </summary>
-    public static class ConnectionStringRedactor
+    internal static class ConnectionStringRedactor
     {
         /// <summary>
         /// The placeholder text used to replace sensitive values.

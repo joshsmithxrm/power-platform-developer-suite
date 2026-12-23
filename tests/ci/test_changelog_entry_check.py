@@ -330,10 +330,10 @@ class TestScope:
         assert "No behaviour change under src/: not checked." in result.notes
 
     def test_generated_code_is_a_behaviour_change(self):
-        generated = FileChange(path="src/PPDS.Dataverse/Generated/Entities/PluginType.cs")
+        generated = FileChange(path="src/PPDS.Cli/Dataverse/Generated/Entities/PluginType.cs")
         result = run([generated])
         assert not result.passed
-        assert result.failures[0].startswith("PPDS.Dataverse:")
+        assert result.failures[0].startswith("PPDS.Cli:")
 
     def test_package_without_changelog_is_not_checked(self):
         result = run([FileChange(path="src/PPDS.Analyzers/Rules/NoSyncOverAsync.cs")], body="")

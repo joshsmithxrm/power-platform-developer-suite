@@ -9,7 +9,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Writes migration data to a PPDS-native JSON document.
     /// </summary>
-    public interface IJsonDataWriter
+    internal interface IJsonDataWriter
     {
         /// <summary>
         /// Writes migration data to a JSON file at the given path.

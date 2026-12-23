@@ -7,7 +7,7 @@ namespace PPDS.Migration.Progress
     /// <summary>
     /// Thread-safe implementation of <see cref="IWarningCollector"/>.
     /// </summary>
-    public class WarningCollector : IWarningCollector
+    internal class WarningCollector : IWarningCollector
     {
         private readonly ConcurrentBag<ImportWarning> _warnings = new();
 
