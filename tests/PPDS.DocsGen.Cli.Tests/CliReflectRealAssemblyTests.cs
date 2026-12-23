@@ -34,7 +34,7 @@ public sealed class CliReflectRealAssemblyTests
 
     [Theory]
     [InlineData("views/get.md", "`-v`", "--verbose", "--view")]
-    [InlineData("history/clear.md", "`-f`", "--output-format", "--force")]
+    [InlineData("query/history/clear.md", "`-f`", "--output-format", "--force")]
     public async Task GeneratedPage_ListsEachShortAliasOnce(string page, string alias, string owner, string other)
     {
         var result = await GenerateAsync();
@@ -45,5 +45,18 @@ public sealed class CliReflectRealAssemblyTests
             .Which.Should().Contain($"`{owner}`");
         var otherRow = contents.Split('\n').Single(l => l.StartsWith($"| `{other}`", StringComparison.Ordinal));
         otherRow.Should().NotContain(alias);
+    }
+
+    [Theory]
+    [InlineData("publish.md", "ppds publish [<names>...] [options]")]
+    [InlineData("metadata/attribute/create.md", "ppds metadata attribute create [options]")]
+    [InlineData("metadata/entity/entity.md", "ppds metadata entity <entity> [command] [options]")]
+    [InlineData("plugins/register/step.md", "ppds plugins register step <type> [options]")]
+    public async Task GeneratedPage_ShowsTheCommandLineTheCliAccepts(string page, string usage)
+    {
+        var result = await GenerateAsync();
+
+        result.Files.Single(f => f.RelativePath == page).Contents.Should().Contain($"\n{usage}\n");
+        result.Files.Should().NotContain(f => f.RelativePath.StartsWith("attribute/", StringComparison.Ordinal));
     }
 }

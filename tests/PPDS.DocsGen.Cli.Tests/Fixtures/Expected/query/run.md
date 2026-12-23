@@ -7,7 +7,7 @@ Run a FetchXML or SQL query against Dataverse.
 ## Usage
 
 ```
-ppds query run [options]
+ppds query run <query> [options]
 ```
 
 ## Arguments
