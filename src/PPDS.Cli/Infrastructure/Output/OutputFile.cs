@@ -28,9 +28,19 @@ internal static class OutputFile
             // Without a value, the parser itself says so.
             if (result.GetResult(option) is not { Tokens: [.., var name] }) return;
             if (string.IsNullOrWhiteSpace(name.Value))
+            {
                 result.AddError("--output needs a file name.");
-            else if (!isSelected(result))
-                result.AddError($"--output saves the {content}. Add {needed}.");
+                return;
+            }
+
+            try
+            {
+                if (!isSelected(result)) result.AddError($"--output saves the {content}. Add {needed}.");
+            }
+            catch (InvalidOperationException)
+            {
+                // The value of the other option cannot be read, such as "-f xml". The parser itself says so.
+            }
         });
         return option;
     }
@@ -40,6 +50,7 @@ internal static class OutputFile
     internal static void EnsureNew(string? path)
     {
         if (path is null) return;
+        if (Directory.Exists(path)) throw new PpdsException(ErrorCodes.Validation.InvalidValue, $"'{path}' is a folder. Name a new file.");
         if (Path.Exists(path)) throw Exists(path);
         if (!Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(path))))
             throw new PpdsException(ErrorCodes.Validation.DirectoryNotFound, $"The folder of '{path}' does not exist. Create it and try again.");

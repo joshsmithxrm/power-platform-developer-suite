@@ -188,7 +188,7 @@ Without it, PowerShell still reads the output in the old code page. `Größe` th
 |---|---|---|
 | `ppds ... > file` | Needs the setting | Right without it from 7.4 |
 | `ppds ... \| Set-Content file` | Needs the setting and `Set-Content -Encoding utf8` | Needs the setting |
-| `ppds ... \| <another program>` | Needs the setting and `$OutputEncoding = [Text.UTF8Encoding]::new()` | Needs the setting |
+| `ppds ... \| <another program>` | Needs the setting and `$OutputEncoding = [Text.UTF8Encoding]::new()` | Right without it from 7.4 |
 | `ppds ... \| <a PowerShell command>` | Needs the setting | Needs the setting |
 | `$text = ppds ...` | Needs the setting | Needs the setting |
 

@@ -85,6 +85,28 @@ public sealed class OutputFileTests : IDisposable
         Assert.Contains("The folder of", _error.ToString());
     }
 
+    [Fact]
+    public async Task AFolder_IsRefused()
+    {
+        var exit = await RunAsync($"query sql --file absent.sql -f csv --output {_folder.FullName}");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Contains("is a folder. Name a new file.", _error.ToString());
+    }
+
+    /// <summary>Reading the value threw while the line was parsed, so a mistyped value ended with exit code 2 instead of 3.</summary>
+    [Theory]
+    [InlineData("query sql --file absent.sql -f xml", "xml")]
+    [InlineData("query fetch --file absent.xml -f xml", "xml")]
+    [InlineData("forms get --entity account --form sample --raw=maybe", "maybe")]
+    public void AValueThatCannotBeRead_IsReportedAsWithoutTheOption(string line, string value)
+    {
+        var without = Assert.Single(Parse(line).Errors).Message;
+
+        Assert.Contains(value, without);
+        Assert.Equal(without, Assert.Single(Parse($"{line} --output {{file}}").Errors).Message);
+    }
+
     [Theory]
     [MemberData(nameof(Lines))]
     public void WithoutTheOptionItNeeds_OrWithoutAName_ItIsRefused(string line, string needed)
