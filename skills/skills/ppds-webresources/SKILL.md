@@ -49,6 +49,12 @@ Key behaviors:
 - `push` exits 12 when Dataverse did not answer an upload or the publish: the message
   names the web resources that may have changed. Look at them in the environment
   before you push again.
+- Text must be UTF-8. `push` sends nothing if a changed file is not, and names every
+  such file: save them as UTF-8. If the web resource itself is stored in an old
+  encoding, `get` refuses it, and `pull` names it, pulls the others and exits 1.
+  To repair it, get the approval of the user for `ppds webresources update` with a
+  correct file saved as UTF-8.
+  CLI 1.x damages the special characters in both cases without a message.
 - `push --dry-run` is the preview step the safety model requires.
 - Publishing alone (no content change): `ppds webresources publish <names>`.
 - Single-file writes without the tracked folder: `ppds webresources create
@@ -69,7 +75,7 @@ Key behaviors:
 | Forgetting publish | `push --publish`, or `ppds webresources publish <names>` afterward |
 | `--web-resource-type 3` (numeric API codes) | human types: `--type js`, `--type css`, ... |
 | Editing managed web resources | nothing refuses it, and it leaves an unmanaged customization in that environment — change them in the unmanaged source solution |
-| `ppds webresources update` on a PNG or other binary file | `WebResource.NotEditable`; `push` skips such files — replace them in the Maker portal |
+| `ppds webresources get` or `push` for a PNG or other binary file | `get` refuses it (`WebResource.NotEditable`) and `push` skips it. To replace one: `ppds webresources update <name> <file>`, then `ppds webresources publish <name>` |
 
 ## Skill boundaries
 
