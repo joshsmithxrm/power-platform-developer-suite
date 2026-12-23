@@ -272,8 +272,10 @@ In PPDS 1.x two commands could end with different exit codes for the same error,
 | Dataverse did not answer a change of a table, column or choice in time | 4 | 12 |
 | `api request` sent a POST, PATCH, PUT or DELETE and Dataverse did not answer | 3 | 12 |
 | `api request` could not sign in, or could not reach Dataverse | 3 | 5 or 4 |
-| `data load`, `data update`, `data delete`, `data truncate`, `data import` or `data copy` was stopped by a lost sign-in or connection, and Dataverse answered every write that was sent | 2 | 5 or 4 |
+| `data load`, `data update`, `data delete`, `data truncate`, `data import` or `data copy` was stopped by a lost sign-in or connection after it began to write, and Dataverse answered every write that was sent | 2 | 5 or 4 |
 | `data copy`, `data import` or `data truncate` was broken off, not by you, after records may have been written | 2 | 12 |
+| `data truncate` lost the sign-in or connection before it deleted anything | 2 | 5 or 4 |
+| `data schema` lost the connection, got no answer or was cancelled while it read a table | 6, or 0 without the table | 4, or 2 when you cancelled it |
 | `data copy` got a `--temp-dir` that does not exist | 3 | 6 |
 | An `auth` or `env` command failed | 2 | The exit code of the error: 3, 4, 5, 6 or 10 |
 | `data export`, `data schema`, `data load` or `data copy` failed before it wrote anything | 2 | The exit code of the error |

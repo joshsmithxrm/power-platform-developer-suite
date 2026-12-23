@@ -383,15 +383,18 @@ public static class TruncateCommand
             "Some records were never attempted.",
         DataTruncateStopReason.Completed when result.FailedCount > 0 =>
             "Every record of the table was attempted once; the records that failed were not retried and remain.",
+        DataTruncateStopReason.Completed when result.RemainingCount is null =>
+            "Every record that was found was deleted, but the records left could not be counted. Look at the table to see " +
+            "whether it is empty.",
         DataTruncateStopReason.Completed =>
             "Every record of the table was attempted once, but records remain (for example, created during the run). " +
             "Run the command again to delete them.",
         DataTruncateStopReason.Cancelled =>
-            "Cancelled: the counts are what was deleted before the cancellation; the records after it were not " +
+            "Cancelled: the counts are what was deleted before the cancellation; any records after it were not " +
             "attempted and remain.",
         DataTruncateStopReason.Interrupted =>
             $"Stopped: a read or a delete failed ({result.InterruptionCode}); the counts are what was deleted " +
-            "before it, and the records after it were not attempted and remain.",
+            "before it, and any records after it were not attempted and remain.",
         DataTruncateStopReason.StoppedOnError =>
             "Stopped at the first error; the records after it were not attempted and remain. Use --continue-on-error " +
             "to go on with the other records.",

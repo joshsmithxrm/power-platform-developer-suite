@@ -333,7 +333,7 @@ public static class SchemaCommand
 
         await schemaWriter.WriteAsync(schema, output.FullName, cancellationToken);
 
-        // The generator leaves out a table that it cannot read.
+        // The generator leaves out a table that does not exist or that the user may not read.
         var notRead = entities.Except(schema.Entities.Select(e => e.LogicalName), StringComparer.OrdinalIgnoreCase).ToList();
         if (notRead.Count > 0)
         {

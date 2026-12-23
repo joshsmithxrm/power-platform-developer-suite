@@ -186,6 +186,35 @@ public class SchemaCommandProgressTests
         reporter.Messages.Should().ContainSingle(m => m.StartsWith("Warning: 1 of 2 entities", StringComparison.Ordinal));
     }
 
+    // Not "not found": nothing is known about the table, and a schema without it would look complete.
+    [Fact]
+    public async Task A_connection_lost_while_a_table_is_read_writes_no_schema()
+    {
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((OrganizationRequest request, CancellationToken _) =>
+            {
+                var name = ((RetrieveEntityRequest)request).LogicalName;
+                if (name == "contact") return Task.FromException<OrganizationResponse>(new HttpRequestException("lost"));
+                var response = new RetrieveEntityResponse();
+                response.Results["EntityMetadata"] = new EntityMetadata { LogicalName = name };
+                return Task.FromResult<OrganizationResponse>(response);
+            });
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(It.IsAny<PPDS.Dataverse.Client.DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+        var writer = new Mock<ICmtSchemaWriter>();
+        await using var provider = new ServiceCollection().AddSingleton<ISchemaGenerator>(new DataverseSchemaGenerator(pool.Object))
+            .AddSingleton(writer.Object).BuildServiceProvider();
+
+        var act = () => SchemaCommand.GenerateAndWriteAsync(provider, ["account", "contact"], Output, new SchemaGeneratorOptions(),
+            Mock.Of<IOutputWriter>(), new RecordingReporter(), CancellationToken.None);
+
+        var failure = (await act.Should().ThrowAsync<HttpRequestException>()).Which;
+        ExceptionMapper.ToExitCode(failure).Should().Be(4);
+        writer.VerifyNoOtherCalls();
+    }
+
     private static AttributeMetadataDto Column(string name, string type) => new()
     {
         LogicalName = name, DisplayName = name, SchemaName = name, AttributeType = type,

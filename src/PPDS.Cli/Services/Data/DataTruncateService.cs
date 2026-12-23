@@ -29,7 +29,10 @@ public interface IDataTruncateService
     /// <param name="entity">Logical name of the table.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The number of records.</returns>
-    /// <exception cref="PpdsException"><c>Query.ExecutionFailed</c> when the table's metadata or the count cannot be read.</exception>
+    /// <exception cref="PpdsException">
+    /// The table's metadata or the count cannot be read: the code of a lost connection or sign-in, otherwise
+    /// <c>Query.ExecutionFailed</c>.
+    /// </exception>
     Task<int> CountRecordsAsync(string entity, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -42,7 +45,10 @@ public interface IDataTruncateService
     /// <param name="progress">Receives the number of records processed so far; may be <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The counts of deleted, failed and remaining records and why the run ended.</returns>
-    /// <exception cref="PpdsException"><c>Query.ExecutionFailed</c> when the table's metadata or a page cannot be read.</exception>
+    /// <exception cref="PpdsException">
+    /// The table's metadata or the first page cannot be read: the code of a lost connection or sign-in, otherwise
+    /// <c>Query.ExecutionFailed</c>. From the first pass on, the result says what happened.
+    /// </exception>
     Task<DataTruncateResult> TruncateAsync(
         string entity,
         DataTruncateOptions options,
@@ -237,6 +243,13 @@ public sealed class DataTruncateService : IDataTruncateService
             return unknown;
         }
 
+        // The delete ended without a result, so nobody knows what it did.
+        void AccountUnanswered()
+        {
+            unconfirmed += lastBatch.Count;
+            unconfirmedIds.AddRange(lastBatch);
+        }
+
         try
         {
             while (true)
@@ -336,19 +349,22 @@ public sealed class DataTruncateService : IDataTruncateService
         {
             // Records were already deleted: report them rather than lose the counts.
             reason = DataTruncateStopReason.Cancelled;
+            if (deleting) AccountUnanswered();
         }
         catch (Exception ex) when (passes > 0)
         {
-            // A lost connection says what the last pass did before it (#2395).
-            if (deleting && ex is DataverseConnectionException { PartialResult: { } done })
-                Account(done);
-
             _logger.LogError(ex, "Truncate of {Entity} failed after {Passes} passes", entity, passes);
             reason = DataTruncateStopReason.Interrupted;
             // A cancellation that nobody asked for is a request without an answer. If it was a delete, it may have run.
             interruptionCode = ex is OperationCanceledException
                 ? deleting ? ErrorCodes.Operation.WriteNotConfirmed : ErrorCodes.Connection.Timeout
                 : ExceptionMapper.Map(ex).Code;
+
+            // A lost connection says what the last pass did before it (#2395).
+            if (deleting && ex is DataverseConnectionException { PartialResult: { } done })
+                Account(done);
+            else if (deleting && interruptionCode == ErrorCodes.Operation.WriteNotConfirmed)
+                AccountUnanswered();
         }
 
         int? remaining = null;
@@ -358,11 +374,16 @@ public sealed class DataTruncateService : IDataTruncateService
             {
                 remaining = await CountAsync(entity, primaryId, cancellationToken);
             }
-            catch (PpdsException ex)
+            // Whatever stops the count, the result keeps what the run did and says that nobody knows what is left.
+            catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Could not count the records left in {Entity} after truncate", entity);
             }
         }
+
+        // Cancelled during or right before the count: the run did not end by itself.
+        if (remaining is null && reason == DataTruncateStopReason.Completed && cancellationToken.IsCancellationRequested)
+            reason = DataTruncateStopReason.Cancelled;
 
         stopwatch.Stop();
         return new DataTruncateResult
@@ -419,8 +440,7 @@ public sealed class DataTruncateService : IDataTruncateService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to read a page of {Entity} for truncate", entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
-                $"Failed to read the records of '{entity}': {ex.Message}", ex);
+            throw new PpdsException(CodeOfFailedRead(ex), $"Failed to read the records of '{entity}': {ex.Message}", ex);
         }
     }
 
@@ -454,9 +474,18 @@ public sealed class DataTruncateService : IDataTruncateService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to count records for entity {Entity}", entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
-                $"Failed to count records for '{entity}': {ex.Message}", ex);
+            throw new PpdsException(CodeOfFailedRead(ex), $"Failed to count records for '{entity}': {ex.Message}", ex);
         }
+    }
+
+    /// <summary>
+    /// The code of a read that failed: a connection or sign-in that was lost keeps its own, so that the exit code says
+    /// it. Anything else is a failed query.
+    /// </summary>
+    private static string CodeOfFailedRead(Exception ex)
+    {
+        var code = ExceptionMapper.Map(ex).Code;
+        return ErrorExitCodes.Of(code) is ExitCodes.ConnectionError or ExitCodes.AuthError ? code : ErrorCodes.Query.ExecutionFailed;
     }
 
     private async Task<string> ReadPrimaryIdAsync(string entity, CancellationToken cancellationToken)
@@ -480,8 +509,11 @@ public sealed class DataTruncateService : IDataTruncateService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to read the primary id column of entity {Entity}", entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
-                $"The primary id column of '{entity}' could not be read (does the table exist?). Nothing was deleted.", ex);
+            var code = CodeOfFailedRead(ex);
+            throw new PpdsException(code,
+                code == ErrorCodes.Query.ExecutionFailed
+                    ? $"The primary id column of '{entity}' could not be read (does the table exist?). Nothing was deleted."
+                    : $"The primary id column of '{entity}' could not be read: {ex.Message} Nothing was deleted.", ex);
         }
 
         if (string.IsNullOrWhiteSpace(primaryId))
