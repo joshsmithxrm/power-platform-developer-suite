@@ -29,7 +29,13 @@ namespace PPDS.Dataverse.DependencyInjection
         /// <code>
         /// services.AddDataverseConnectionPool(options =>
         /// {
-        ///     options.Connections.Add(new DataverseConnection("Primary", connectionString));
+        ///     options.Connections.Add(new DataverseConnection("Primary")
+        ///     {
+        ///         Url = "https://yourorg.crm.dynamics.com",
+        ///         TenantId = "your-tenant-id",
+        ///         ClientId = "your-client-id",
+        ///         ClientSecret = Environment.GetEnvironmentVariable("DATAVERSE_SECRET")
+        ///     });
         ///     options.Pool.MaxPoolSize = 50;
         ///     options.Pool.DisableAffinityCookie = true;
         /// });
