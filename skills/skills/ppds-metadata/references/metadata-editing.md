@@ -19,11 +19,12 @@ ppds api request --path /api/data/v9.2/WhoAmI --profile <profile> --environment 
 ppds views get --entity account --view <view-id> --unpublished --profile <profile> --environment <environment-url>
 ```
 
-In a Production environment, or one whose type PPDS cannot tell, every `ppds`
-command that writes refuses without `--confirm-env <environment-url>`, also
-`ppds api request` with a method that writes and `ppds publish`. The examples
-below leave it out. Add it only after the user has approved the change for that
-environment.
+Get the user's approval for the exact change before every write, whatever the type
+of the environment. In a Production environment, or one whose type PPDS cannot
+tell, every `ppds` command that writes also refuses without
+`--confirm-env <environment-url>`, including `ppds api request` with a method that
+writes and `ppds publish`. The examples below leave it out. Add it only after the
+approval.
 
 Save the original draft before mutation. Adding a direct column
 synchronizes its layout cell and FetchXML projection, repairing a missing projection when needed. Related cells use `alias.attribute`:

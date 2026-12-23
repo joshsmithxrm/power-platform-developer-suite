@@ -75,17 +75,16 @@ A mistyped option or an empty target is refused with exit code 3; nothing is sen
 
 These rules are not style; agents must follow them.
 
-1. **Know your target before any mutation.** Run `ppds env who` (CLI) or
-   `ppds_auth_who` (MCP) and state the environment to the user before the
-   first write of a session. `ppds env config <url> --show` prints its type:
-   `Production`, `Sandbox`, `Development`, `Test` or `Trial`; no `Type` line means
-   that none is saved. **Treat that and `Unknown` like `Production`: get the user's
-   approval for the exact change.** Every command that writes refuses such an
-   environment without `--confirm-env <url>` (exit code 11), unless no type is saved and
-   Dataverse reports a sandbox, developer or trial environment. A write that PPDS does
-   not refuse needs the approval too. Add `--confirm-env` only after it. `--force` does
-   not replace that option; `--reviewed` of `ppds data update` and `delete` does. Never
-   change or remove the type with `ppds env config` to get past the question.
+1. **Get the user's approval for the exact change before every write, whatever the
+   type of the environment.** First run `ppds env who` (CLI) or `ppds_auth_who` (MCP)
+   and tell the user the environment. `ppds env config <url> --show` prints its type;
+   no `Type` line means that none is saved. PPDS does not ask for you: it refuses a
+   write without `--confirm-env <url>` (exit code 11) only if the saved type is
+   `Production` or `Unknown`, or if none is saved and Dataverse does not report a
+   sandbox, developer or trial environment. Add `--confirm-env` only after the
+   approval. `--force` does not replace that option; `--reviewed` of `ppds data update`
+   and `delete` does. Never change or remove the type with `ppds env config` to get
+   past the question.
 
 2. **Multi-environment confirmation.** When a session has touched more than
    one environment, or a command carries an explicit `--environment`
@@ -99,8 +98,9 @@ These rules are not style; agents must follow them.
    `--confirm-env` after the user has seen the preview and approved it. A "go
    ahead" given before the preview is not that approval. Without `--dry-run` —
    notably `ppds data import`, `ppds data copy`, `ppds solutions import` —
-   import into a sandbox first and lean on the rule 1–2 confirmation gates; for
-   data moves, `ppds data analyze --schema <schema.xml>` previews dependencies.
+   say what will be written, and import into a sandbox first, with the user's
+   approval for each of the two imports. For data moves,
+   `ppds data analyze --schema <schema.xml>` previews dependencies.
 
 4. **MCP sessions stay in their environment.** `ppds_env_select` works only for
    the URLs that the user listed with `--allowed-env`. If it refuses, that is on

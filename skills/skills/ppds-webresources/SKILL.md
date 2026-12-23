@@ -25,7 +25,7 @@ ppds webresources pull ./webres --solution MySolution --type js --strip-prefix
 # 3. Preview the push (still queries the server for conflicts)
 ppds webresources push ./webres --dry-run
 
-# 4. Push + publish (publish is required before apps see the change)
+# 4. After the user has approved the preview: push + publish (apps see the change only then)
 ppds webresources push ./webres --publish
 ```
 
@@ -53,6 +53,7 @@ Key behaviors:
   `--name new_/scripts/app.js`) and `ppds webresources update <name> <file>`
   (existing). The pull/push loop is still preferred for ongoing edits — it adds
   conflict detection — but these are the right tool for a one-off create/update.
+  They and `publish` have no preview: get the user's approval for the exact change.
 - Browse/read: `ppds webresources list "<name-pattern>"`,
   `ppds webresources get <name>`, `ppds webresources url <name>`.
 

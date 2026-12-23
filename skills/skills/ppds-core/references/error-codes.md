@@ -40,7 +40,9 @@ the user, and repeat only what is missing:
 - **`ppds data` commands:** read the counts in `data`: what was written or
   deleted, what failed, what got no answer (`unconfirmedCount`, or
   `recordsUnconfirmed` of `import` and `copy`) and what was not tried
-  (`notAttemptedCount`, `recordsNotAttempted`). `errorsOmitted` counts the errors
+  (`notAttemptedCount`, `recordsNotAttempted`). `import` and `copy` write some lookups
+  afterwards and count those apart (`deferredUpdatesUnconfirmed`,
+  `deferredUpdatesNotAttempted`). `errorsOmitted` counts the errors
   that are not listed. Without counts, look at the environment. This also holds
   after a lost connection or sign-in (exit code 4 or 5) and after a cancelled run
   (exit code 2). `ppds data load` without `--key` creates every row, so running the
@@ -134,7 +136,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Data.NoRecords`, `Data.LimitExceeded` | The file or filter gives no records, or more than `--max-affected`; nothing was written — check the selection, and raise the limit only if the user expects that many. |
 | `Data.MappingIncomplete`, `Data.MappingInvalid` | `ppds data load` could not match every column, or refused the mapping file; nothing was written — see exit codes 7 and 8. |
 | `Data.RowRefused` | In the list of errors of `ppds data load`, `import`, `copy` or `truncate`: Dataverse refused this record; the message gives its reason. |
-| `Data.WriteUnconfirmed` | Dataverse did not answer for this record, so it may have been written or deleted — look at the record before you send it again. Also the `error.code` of `ppds data import`, `copy` and `truncate` when that happened to any record. |
+| `Data.WriteUnconfirmed` | Dataverse did not answer for this record, so it may have been written or deleted — look at the record before you send it again. Also the `error.code` of `ppds data import`, `copy` and `truncate` when that happened to any record or lookup; after a cancel the code is `Operation.Cancelled`, and only the counts say it. |
 | `Plugin.HasChildren` | Unregistering something with children (the message lists them) — remove them first, or add `--cascade` if the user agrees that they go too. |
 | `Plugin.HasHiddenSteps` | A Custom API uses the plug-in type — unregister the Custom API the message names; `--cascade` does not help. |
 | `Plugin.InUse` | Something else, such as a data provider or a workflow, uses the plug-in type; nothing was deleted — remove or change what the message names first; `--cascade` does not help. |

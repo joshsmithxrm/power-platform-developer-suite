@@ -67,10 +67,9 @@ Key facts:
 - `diff` exits 0 when all matches, 1 when something differs, and 12 when it could
   not compare everything: then the result is unknown, not "no differences".
 - `--solution <unique-name>` on extract/deploy adds components to a solution.
-- Step-level management: `ppds plugins enable` / `ppds plugins disable` /
-  `ppds plugins unregister`, `ppds plugins update` (assembly bytes, or one step
-  or image),
-  `ppds plugins download`, `ppds plugins clean` (only deletes: under 2.0
+- Step-level management, each change with the user's approval: `ppds plugins enable` /
+  `ppds plugins disable` / `ppds plugins unregister`, `ppds plugins update`
+  (assembly bytes, or one step or image), `ppds plugins download`, `ppds plugins clean` (only deletes: under 2.0
   images, under 1.0 steps and types left empty),
   `ppds plugins get`.
 - Custom APIs declared via `[CustomApi]` deploy in the same loop; manual
@@ -107,7 +106,8 @@ ppds plugin-traces related <trace-id>          # flat list, same correlation
 # 6. Put back the setting of step 1 (all is noisy and costs storage)
 ppds plugin-traces settings set <previous-value>
 
-# Housekeeping (destructive — preview first; durations like 7d, 24h, 30m)
+# Housekeeping (destructive: run it without --dry-run only after the user has approved
+# the preview; durations like 7d, 24h, 30m)
 ppds plugin-traces delete --older-than 7d --dry-run
 ```
 

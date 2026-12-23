@@ -36,7 +36,8 @@ MCP equivalents: `ppds_metadata_entities`, `ppds_metadata_entity`,
 
 ## Authoring schema (mutations — safety model applies)
 
-The authoring verbs hang off the noun subgroups; see
+Get the user's approval for the exact change before you run it, also in a sandbox,
+and also for publishing. The authoring verbs hang off the noun subgroups; see
 [references/cli-metadata.md](references/cli-metadata.md) for each
 subcommand's exact flags before generating a command — column/table creation
 has many typed options.
@@ -69,8 +70,8 @@ Error. The last two are results, not failed runs.
 
 Saved queries (views) and system forms are editable from the CLI — column
 layout, sort, filter, raw FetchXML on views; tabs/sections/fields on forms.
-These write **savedquery/systemform** records. Confirm the profile and
-environment first. A managed view can accept an unmanaged-layer edit when its
+These write **savedquery/systemform** records. Get the user's approval for the
+change, the profile and the environment first. A managed view can accept an unmanaged-layer edit when its
 managed properties allow it; `View.ManagedComponentNotEditable` reports a
 rejected write, not a universal ban on managed components.
 
