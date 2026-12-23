@@ -70,7 +70,17 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        var serviceFilter = MapTraceFilterFromDto(filter);
+        // A mode or date that cannot be read is refused before connecting. Left out, it would make the
+        // list hold more than was asked for, without saying so.
+        PluginTraceFilter? serviceFilter;
+        try
+        {
+            serviceFilter = MapTraceFilterFromDto(filter);
+        }
+        catch (PpdsException ex)
+        {
+            throw MapPpdsToRpcException(ex);
+        }
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -278,27 +288,27 @@ public partial class RpcMethodHandler
 
     // ── Plugin Traces mapper helpers ────────────────────────────────────────
 
+    /// <summary>
+    /// The filter of a list. A mode or date that is present is read as for a delete, so an empty or unreadable
+    /// one is refused naming the field. Empty names and properties the filter does not declare are ignored.
+    /// </summary>
     private static PluginTraceFilter? MapTraceFilterFromDto(TraceFilterDto? dto)
     {
         if (dto == null) return null;
 
-        PluginTraceMode? mode = null;
-        if (dto.Mode != null && Enum.TryParse<PluginTraceMode>(dto.Mode, ignoreCase: true, out var parsedMode))
-        {
-            mode = parsedMode;
-        }
+        const string listed = PluginTraceDeleteFilter.NothingListed;
 
         return new PluginTraceFilter
         {
             TypeName = dto.TypeName,
             MessageName = dto.MessageName,
             PrimaryEntity = dto.PrimaryEntity,
-            Mode = mode,
+            Mode = dto.Mode is { } m ? PluginTraceDeleteFilter.ParseMode(m, "filter.mode", listed) : null,
             HasException = dto.HasException,
             CorrelationId = ReadOptionalRecordId(dto.CorrelationId, "filter.correlationId"),
             MinDurationMs = dto.MinDurationMs,
-            CreatedAfter = dto.StartDate != null && DateTime.TryParse(dto.StartDate, null, System.Globalization.DateTimeStyles.RoundtripKind, out var startDate) ? startDate : null,
-            CreatedBefore = dto.EndDate != null && DateTime.TryParse(dto.EndDate, null, System.Globalization.DateTimeStyles.RoundtripKind, out var endDate) ? endDate : null
+            CreatedAfter = dto.StartDate is { } s ? PluginTraceDeleteFilter.ParseInstant(s, "filter.startDate", listed) : null,
+            CreatedBefore = dto.EndDate is { } e ? PluginTraceDeleteFilter.ParseInstant(e, "filter.endDate", listed) : null
         };
     }
 

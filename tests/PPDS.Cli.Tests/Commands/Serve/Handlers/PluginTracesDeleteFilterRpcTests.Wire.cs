@@ -314,15 +314,56 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.ContactUpdate");
     }
 
-    // ─── pluginTraces/list keeps its behaviour ───────────────────────────────────
+    // ─── pluginTraces/list ───────────────────────────────────────────────────────
+
+    /// <summary>The list used to leave such a value out, so it held traces that were not asked for (#1947).</summary>
+    [Theory]
+    [InlineData("mode", "\"\"")]
+    [InlineData("mode", "\" \"")]
+    [InlineData("mode", "\"Sideways\"")]
+    [InlineData("mode", "\"0\"")]
+    [InlineData("mode", "\"Synchronous,Asynchronous\"")]
+    [InlineData("startDate", "\"\"")]
+    [InlineData("startDate", "\"garbage\"")]
+    [InlineData("startDate", "\"2026-11-25\"")]
+    [InlineData("endDate", "\" \"")]
+    [InlineData("endDate", "\"2026-13-45T10:00:00Z\"")]
+    public async Task Wire_List_AModeOrDateThatCannotBeRead_IsRefusedBeforeConnecting(string field, string json)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/list", WithContoso(field, json));
+
+        AssertRefusedBeforeConnecting(response, rpc, "filter." + field);
+        response.RootElement.GetProperty("error").GetProperty("message").GetString()
+            .Should().Contain("filter." + field).And.Contain("nothing was listed").And.NotContain("deleted");
+    }
+
+    /// <summary>The panel sends <c>Async</c> and <c>Sync</c>, which the list did not know and ignored.</summary>
+    [Theory]
+    [InlineData("\"mode\":\"Async\"", "Contoso.Plugins.ContactUpdate", "Fabrikam.Sync")]
+    [InlineData("\"mode\":\"sync\"", "Contoso.Plugins.AccountCreate", "Fabrikam.Audit")]
+    [InlineData("\"mode\":\"Synchronous\"", "Contoso.Plugins.AccountCreate", "Fabrikam.Audit")]
+    [InlineData("\"startDate\":\"2026-11-25T04:00:00.000Z\"", "Contoso.Plugins.ContactUpdate", "Fabrikam.Audit")]
+    [InlineData("\"endDate\":\"2026-11-25T09:30:00+05:30\"", "Contoso.Plugins.AccountCreate", "Fabrikam.Sync")]
+    [InlineData("\"mode\":null,\"startDate\":null,\"typeName\":\"Contoso\"", "Contoso.Plugins.AccountCreate", "Contoso.Plugins.ContactUpdate")]
+    public async Task Wire_List_AModeOrDateThatCanBeRead_ListsOnlyTheMatchingTraces(string properties, params string[] listed)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/list", "{\"filter\":{" + properties + "}}");
+
+        response.RootElement.GetProperty("result").GetProperty("traces").EnumerateArray()
+            .Select(t => t.GetProperty("typeName").GetString()).Should().BeEquivalentTo(listed);
+    }
 
     [Fact]
-    public async Task Wire_List_StillIgnoresUnrecognisedPropertiesAndDropsBlankOrUnreadableValues()
+    public async Task Wire_List_StillIgnoresUnrecognisedPropertiesAndEmptyNames()
     {
         using var rpc = await RpcFixture.CreateAsync();
 
         var response = await SendAsync(rpc.Handler, "pluginTraces/list",
-            """{"filter":{"typeName":"Contoso","modee":"x","mode":"","startDate":"garbage"}}""");
+            """{"filter":{"typeName":"Contoso","modee":"x","messageName":"","primaryEntity":""}}""");
 
         var traces = response.RootElement.GetProperty("result").GetProperty("traces");
         traces.EnumerateArray().Select(t => t.GetProperty("typeName").GetString())

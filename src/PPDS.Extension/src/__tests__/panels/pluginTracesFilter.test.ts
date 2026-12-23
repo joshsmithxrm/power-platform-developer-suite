@@ -1,0 +1,37 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import type * as vscode from 'vscode';
+
+import type { DaemonClient } from '../../daemonClient.js';
+import { PluginTracesPanel } from '../../panels/PluginTracesPanel.js';
+
+const host = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock('vscode', () => ({
+    ViewColumn: { One: 1 },
+    Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
+    window: {
+        createWebviewPanel: () => ({
+            reveal: vi.fn(), dispose: vi.fn(), title: '', onDidDispose: () => ({ dispose: vi.fn() }),
+            webview: { asWebviewUri: (uri: string) => uri, cspSource: 'test:', postMessage: host.post, onDidReceiveMessage: () => ({ dispose: vi.fn() }) },
+        }),
+    },
+}));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
+
+const REFUSAL = "The filter's filter.mode must be Synchronous or Asynchronous (or Sync or Async); nothing was listed.";
+const pluginTracesList = vi.fn();
+const daemon = { onDidReconnect: () => ({ dispose: vi.fn() }), pluginTracesList } as unknown as DaemonClient;
+let panel: any;
+afterEach(() => { panel.dispose(); vi.resetAllMocks(); });
+
+it('shows why the daemon refused a filter, in place of the traces', async () => {
+    panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
+    pluginTracesList.mockRejectedValue(new Error(REFUSAL));
+    const mode = { id: '1', enabled: true, field: 'Mode', operator: 'Equals', value: 'Sideways', logicalOperator: 'and' };
+
+    await panel.handleMessage({ command: 'applyAdvancedFilter', query: { quickFilterIds: [], conditions: [mode] } });
+
+    expect(pluginTracesList.mock.calls[0][0]).toEqual({ mode: 'Sideways' });
+    expect(host.post).toHaveBeenLastCalledWith({ command: 'error', message: REFUSAL });
+    expect(host.post).not.toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded' }));
+});
