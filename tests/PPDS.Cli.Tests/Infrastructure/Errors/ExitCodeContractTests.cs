@@ -67,7 +67,7 @@ public class ExitCodeContractTests
             ("plugins diff", 12, "a part of the environment could not be read"),
             ("plugins deploy", 2, "an assembly was not deployed; its own error code is in the output"),
             ("plugins deploy", 1, "the check after the deployment found a difference"),
-            ("plugins deploy", 12, "Dataverse did not confirm a write for one of the assemblies, also when another assembly failed"),
+            ("plugins deploy", 12, "Dataverse did not confirm a write for one of the assemblies, also when something else in the file failed"),
             ("plugins deploy", 12, "the check after the deployment could not be completed"),
         ]),
         ("publish", "Publish", ["WebResource", "Solution"], []),

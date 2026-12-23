@@ -122,6 +122,16 @@ public sealed class ImagePruningSafetyTests
     }
 
     [Fact]
+    public async Task DeleteThatIsNotAnsweredInTime_IsNotCancelled()
+    {
+        var f = new Fixture(); var plan = await f.Plan();
+        f.Service.Setup(s => s.DeleteImageAsync(f.Image.Id, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } });
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => PluginImagePruningService.ApplyAsync(f.Service.Object, plan, CancellationToken.None));
+        Assert.Equal("failed", Assert.IsType<PluginImagePruningResult>(PluginImagePruningService.InterruptedResult(error)).Status);
+    }
+
+    [Fact]
     public async Task RawInventoryFailure_IsCodedAndKeepsPrivateDiagnosticsOutOfTheMessage()
     {
         var f = new Fixture(); var fault = new InvalidOperationException("synthetic-private-marker");

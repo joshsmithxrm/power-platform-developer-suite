@@ -47,7 +47,8 @@ the user, and repeat only what is missing:
 - **`ppds plugins deploy`:** exit code 2 or 12 without an `error` in the envelope
   means that an assembly failed, and a part of it can be registered. With 12,
   Dataverse did not confirm a write (`Operation.WriteNotConfirmed`), so it may have
-  been made, or the check after the deployment could not be completed. `data[].error`
+  been made, or the check after the deployment could not be completed. An `error`
+  next to 12 can be about a later part of the file, such as a Custom API. `data[].error`
   has the reason and `data[].errorCode` the code. `data[].outcomes` lists each write as
   `acknowledged` or `unknown`. Run `ppds plugins diff` before you deploy again.
 - **`ppds api request`:** a POST, PATCH, PUT or DELETE that was answered with status

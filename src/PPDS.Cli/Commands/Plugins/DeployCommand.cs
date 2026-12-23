@@ -310,12 +310,11 @@ public static class DeployCommand
                 if (results.Any(r => !r.Success)) WriteRetainedOutcomes(results);
             }
 
-            // 12 also when another assembly failed for a known reason: the environment has to be looked at first.
             if (results.Any(r => !r.Success))
-                return results.Any(r => r.ErrorCode is { } code && ErrorExitCodes.Of(code) == ExitCodes.Incomplete) ? ExitCodes.Incomplete : ExitCodes.Failure;
+                return FailureExitCode(results, ExitCodes.Failure);
             return verification?.ExitCode ?? ExitCodes.Success;
         }
-        catch (OperationCanceledException ex) when (WasCancelled(ex, cancellationToken))
+        catch (OperationCanceledException ex) when (ExceptionMapper.WasCancelled(ex, cancellationToken))
         {
             if (GetInterruptedResult(ex) is { } interrupted && !results.Contains(interrupted)) results.Add(interrupted);
             if (PluginImagePruningService.InterruptedResult(ex) is { } cleanup)
@@ -328,7 +327,7 @@ public static class DeployCommand
                 Error = new StructuredError(ErrorCodes.Operation.Cancelled,
                     "Deployment cancelled. Acknowledged and unknown registration effects are retained; no rollback was attempted.")
             });
-            return ExitCodes.Failure;
+            return FailureExitCode(results, ExitCodes.Failure);
         }
         catch (Exception ex)
         {
@@ -339,9 +338,16 @@ public static class DeployCommand
             foreach (var result in results.Where(r => !r.Success)) result.ErrorCode ??= error.Code;
             if (results.Count == 0) writer.WriteError(error);
             else writer.WriteResult(new CommandResult<List<DeploymentResult>> { Success = false, Data = results, Error = error });
-            return ExceptionMapper.ToExitCode(ex);
+            return FailureExitCode(results, ExceptionMapper.ToExitCode(ex));
         }
     }
+
+    /// <summary>
+    /// The exit code of a failed deployment: 12 when a write for one of the assemblies is not confirmed, whatever else
+    /// failed, because the environment has to be looked at first; otherwise <paramref name="other"/>.
+    /// </summary>
+    private static int FailureExitCode(IEnumerable<DeploymentResult> results, int other)
+        => results.Any(r => r.ErrorCode is { } code && ErrorExitCodes.Of(code) == ExitCodes.Incomplete) ? ExitCodes.Incomplete : other;
 
     /// <summary>
     /// Resolves and buffers every configured deployment artifact as one local, fail-closed phase.
@@ -932,7 +938,7 @@ public static class DeployCommand
             }
             cancellationToken.ThrowIfCancellationRequested();
         }
-        catch (OperationCanceledException ex) when (WasCancelled(ex, cancellationToken))
+        catch (OperationCanceledException ex) when (ExceptionMapper.WasCancelled(ex, cancellationToken))
         {
             if (PluginImagePruningService.InterruptedResult(ex) is { } cleanup) AttachImageCleanup(result, cleanup);
             RetainFailedOutcomes(result, calls, ex);
@@ -1025,10 +1031,6 @@ public static class DeployCommand
         Console.Error.WriteLine($"  Coverage: {results[0].OutcomeCoverage}");
     }
     internal static DeploymentResult? GetInterruptedResult(Exception exception) => exception.Data[InterruptedResultKey] as DeploymentResult;
-
-    /// <summary>Whether somebody stopped the command. A request that got no answer in time can end in the same exception.</summary>
-    private static bool WasCancelled(OperationCanceledException ex, CancellationToken cancellationToken)
-        => cancellationToken.IsCancellationRequested || ExceptionMapper.Map(ex).Code == ErrorCodes.Operation.Cancelled;
 
     private static void AttachImageCleanup(DeploymentResult result, PluginImagePruningResult cleanup)
     {
