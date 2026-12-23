@@ -57,7 +57,7 @@ Import facts worth knowing (all real flags, see reference):
   Without it, one refused record fails its whole batch in `import`, `copy`, `load`
   and `update`, so more can fail than the bad records. `delete` and `truncate` stop
   at that record; the ones before it are already deleted.
-- `--error-report <path>` streams per-record failures to `.errors.jsonl`. Give
+- `import --error-report <path>` streams per-record failures to `.errors.jsonl`. Give
   each run a new path: existing reports are never overwritten.
 - Tell the user the warnings. Exit code 1 means records failed: report "X of Y". Exit
   code 12 means a write got no answer: check the target before retrying.
