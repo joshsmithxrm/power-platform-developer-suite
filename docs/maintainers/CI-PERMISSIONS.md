@@ -39,11 +39,12 @@ NuGet publication exchanges the upload-only publishing job's OIDC identity for a
 temporary scoped key. The build/signing and public verification jobs have no OIDC
 grant. A fresh publisher checks the exact source/run/producer artifact, package
 hashes and current tag/vacancy as data before login; restore/build/pack and
-artifact-provided code never run with OIDC authority. The existing Plugins private
-signing key is still exposed to MSBuild/package targets in the separate build job;
-this separation does not resolve that signing-key or build-output trust risk.
+artifact-provided code never run with OIDC authority. No signing secret
+is involved: PPDS.Plugins is signed with the committed `src/PPDS.Plugins/PPDS.Plugins.snk`,
+which is public on purpose ([RELEASE.md](RELEASE.md#strong-name-keys)). The separation
+does not remove the need to trust what the build job produces.
 
-Marketplace publication retains its own credentials. The manual docs-release
+Marketplace publication also uses the upload job's OIDC identity and stores no token. The manual docs-release
 preview uses only `contents: read`, disables checkout credential persistence
 and needs no GitHub App or repository writer.
 
@@ -77,5 +78,4 @@ The release workflows' first job (`require-full-verification`, or `preflight` fo
 NuGet isolation: `build-package` retains only `contents: read`; the upload-only
 `publish` job adds `actions: read` for exact artifact/producer metadata and the
 already reviewed `id-token: write`. It executes no restore/build/pack/signing or
-artifact-supplied code. The build job still holds the existing Plugins signing
-secret when required; OIDC isolation does not resolve that separate key risk.
+artifact-supplied code. The build job holds no signing secret.
