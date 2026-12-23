@@ -214,6 +214,8 @@ public partial class RpcMethodHandler
 
         if (!EnumMemberName.TryParse<Authoring.SchemaColumnType>(columnType, out var parsedColumnType))
             throw new RpcException(ErrorCodes.Validation.InvalidValue, $"Invalid column type '{columnType}'");
+        if (dateTimeBehavior != null && DateTimeBehaviorText.Read(dateTimeBehavior) is null)
+            throw new RpcException(ErrorCodes.Validation.InvalidValue, DateTimeBehaviorText.Refusal);
 
         return await WithWriteTargetAsync(new(confirmEnvironment, dryRun), profileName, environmentUrl, async (sp, ct) =>
         {
