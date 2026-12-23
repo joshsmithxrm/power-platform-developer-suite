@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Auth.Profiles;
@@ -57,6 +58,8 @@ public sealed class ViewConfirmationCoverageTests
         var config = new Mock<IEnvironmentConfigService>(MockBehavior.Strict);
         config.Setup(c => c.GetConfigAsync(target, It.IsAny<CancellationToken>()))
             .ReturnsAsync(type is null ? null : new EnvironmentConfig { Type = type, Protection = protection });
+        config.Setup(c => c.FindSavedChoiceAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((EnvironmentConfig?)null);
         return (new(new InactiveFakeShakedownGuard(), new EnvironmentConfirmationContext(session, identity, target, readOnly),
             config.Object, store ?? new()), config);
     }
@@ -188,10 +191,14 @@ public sealed class ViewConfirmationCoverageTests
         {
             Assert.Equal(EnvironmentConfirmationErrorCodes.Required,
                 (await Assert.ThrowsAsync<PpdsException>(() => Write(view, "clear-sort"))).ErrorCode);
-            fixture.Pool.Verify(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()), Times.Never);
+            // With no saved type, the one connection is to ask the environment for its type.
+            fixture.Pool.Verify(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()),
+                Times.Exactly(type is null ? 1 : 0));
             Assert.Empty(fixture.Mutations);
         }
         config.Verify(c => c.GetConfigAsync(Target, It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        config.Verify(c => c.FindSavedChoiceAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(type is null ? 1 : 0));
         config.VerifyNoOtherCalls();
     }
 
@@ -280,6 +287,12 @@ public sealed class ViewConfirmationCoverageTests
                 {
                     if (request is RetrieveUnpublishedMultipleRequest)
                         return new RetrieveUnpublishedMultipleResponse { Results = new() { ["EntityCollection"] = new EntityCollection([state]) } };
+                    if (request is RetrieveCurrentOrganizationRequest)
+                    {
+                        var organization = new OrganizationDetail { OrganizationType = OrganizationType.Customer };
+                        organization.Endpoints.Add(EndpointType.WebApplication, Target);
+                        return new RetrieveCurrentOrganizationResponse { Results = new() { ["Detail"] = organization } };
+                    }
                     Mutations.Add(request is AddSolutionComponentRequest ? "solution" : "publish");
                     Assert.True(request is AddSolutionComponentRequest or PublishXmlRequest);
                     return new OrganizationResponse();

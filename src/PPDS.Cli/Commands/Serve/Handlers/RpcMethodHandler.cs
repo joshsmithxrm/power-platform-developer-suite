@@ -319,7 +319,7 @@ public partial class RpcMethodHandler : IDisposable
         CancellationToken cancellationToken,
         [System.Runtime.CompilerServices.CallerMemberName] string callerName = "",
         string? profileIdentity = null,
-        Func<AuthProfile, string, Task>? beforeConnecting = null)
+        Func<AuthProfile, string, Func<CancellationToken, Task<IServiceProvider>>, Task>? beforeConnecting = null)
     {
         return SafeExecuteAsync(callerName, async () =>
         {
@@ -349,9 +349,6 @@ public partial class RpcMethodHandler : IDisposable
                 resolvedUrl = env.Url;
             }
 
-            if (beforeConnecting is not null)
-                await beforeConnecting(profile, resolvedUrl);
-
             // Build an EnvironmentInfo for the resolved URL
             var resolvedEnvironment = !string.IsNullOrWhiteSpace(profile.Environment?.Url) &&
                 EnvironmentConfirmationService.NormalizeConnectionUrl(profile.Environment.Url) == EnvironmentConfirmationService.NormalizeConnectionUrl(resolvedUrl)
@@ -360,11 +357,15 @@ public partial class RpcMethodHandler : IDisposable
 
             var resolvedProfileName = profile.Name ?? profile.DisplayIdentifier;
             var callback = DaemonDeviceCodeHandler.CreateCallback(_rpc, resolvedProfileName);
-            var serviceProvider = profileIdentity is not null
-                ? await _poolManager.GetOrCreateCapturedServiceProviderAsync(
-                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken)
-                : await _poolManager.GetOrCreateCurrentServiceProviderAsync(
-                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken);
+            Task<IServiceProvider> ConnectAsync(CancellationToken ct) => profileIdentity is not null
+                ? _poolManager.GetOrCreateCapturedServiceProviderAsync(
+                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: ct)
+                : _poolManager.GetOrCreateCurrentServiceProviderAsync(
+                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: ct);
+
+            if (beforeConnecting is not null)
+                await beforeConnecting(profile, resolvedUrl, ConnectAsync);
+            var serviceProvider = await ConnectAsync(cancellationToken);
 
             return await action(serviceProvider, profile, resolvedEnvironment, cancellationToken);
         });
@@ -399,8 +400,9 @@ public partial class RpcMethodHandler : IDisposable
 
     /// <summary>
     /// <see cref="WithProfileAndEnvironmentAsync{T}(string?, string?, Func{IServiceProvider, CancellationToken, Task{T}}, CancellationToken, string, string?)"/>
-    /// for a request that writes to Dataverse. Every such request uses it (#1722): a protected environment is refused,
-    /// before anything connects to it, unless this request confirms it.
+    /// for a request that writes to Dataverse. Every such request uses it (#1722): a protected environment is refused
+    /// unless this request confirms it. That happens before anything connects, except to read the type of an
+    /// environment for which none is saved.
     /// </summary>
     private Task<T> WithWriteTargetAsync<T>(
         WriteConfirmation confirmation,
@@ -420,22 +422,25 @@ public partial class RpcMethodHandler : IDisposable
         CancellationToken cancellationToken,
         [System.Runtime.CompilerServices.CallerMemberName] string callerName = "")
         => WithProfileAndEnvironmentAsync(profileName, environmentUrl, action, cancellationToken, callerName,
-            beforeConnecting: (profile, url) => confirmation.DryRun
+            beforeConnecting: (profile, url, connect) => confirmation.DryRun
                 ? Task.CompletedTask
-                : EnsureWriteConfirmedAsync(RequestName(callerName), profile, url, confirmation.Environment, cancellationToken));
+                : EnsureWriteConfirmedAsync(RequestName(callerName), profile, url, confirmation.Environment, connect, cancellationToken));
 
     /// <summary>
     /// Applies the rule of <see cref="IEnvironmentConfirmationService"/> to one request. The memory for confirmations is
     /// new each time: the daemon lives as long as the editor, so a confirmation counts for its own request only.
     /// </summary>
     private async Task EnsureWriteConfirmedAsync(
-        string request, AuthProfile profile, string environmentUrl, string? confirmed, CancellationToken cancellationToken)
+        string request, AuthProfile profile, string environmentUrl, string? confirmed,
+        Func<CancellationToken, Task<IServiceProvider>> connect, CancellationToken cancellationToken)
     {
         var confirmation = new EnvironmentConfirmationService(
             _authServices.GetRequiredService<PPDS.Cli.Infrastructure.Safety.IShakedownGuard>(),
             EnvironmentConfirmationContext.FromProfile(profile, environmentUrl),
             _authServices.GetRequiredService<IEnvironmentConfigService>(),
-            new EnvironmentAcknowledgementStore());
+            new EnvironmentAcknowledgementStore(),
+            new DataverseEnvironmentTypeReader(
+                async ct => (await connect(ct)).GetService<IDataverseConnectionPool>(), _logger));
         try
         {
             await confirmation.EnsureConfirmedAsync(request, confirmed, cancellationToken);
@@ -450,7 +455,7 @@ public partial class RpcMethodHandler : IDisposable
                 ProtectedEnvironment = new ProtectedEnvironmentDto
                 {
                     Url = target.EnvironmentUrl,
-                    Type = target.Type == EnvironmentType.Unknown ? null : target.Type.ToString(),
+                    Type = target.ReportedType ?? (target.Type == EnvironmentType.Unknown ? null : target.Type.ToString()),
                 },
             });
         }

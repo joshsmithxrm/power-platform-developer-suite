@@ -975,13 +975,14 @@ export class DaemonClient implements vscode.Disposable {
     }
 
     /**
-     * Removes a configured environment from environments.json.
+     * Removes a configured environment from environments.json. `confirmLowerProtection` is as in `envConfigSet`: the
+     * daemon refuses to remove a saved type that protects the environment without it.
      */
-    async envConfigRemove(environmentUrl: string): Promise<EnvConfigRemoveResponse> {
+    async envConfigRemove(environmentUrl: string, confirmLowerProtection?: string): Promise<EnvConfigRemoveResponse> {
         await this.ensureConnected();
 
         this.log.debug(`Calling env/config/remove for "${environmentUrl}"...`);
-        const result = await this.connection!.sendRequest<EnvConfigRemoveResponse>('env/config/remove', { environmentUrl });
+        const result = await this.connection!.sendRequest<EnvConfigRemoveResponse>('env/config/remove', { environmentUrl, confirmLowerProtection });
         this.log.debug(`Removed: ${result.removed}`);
 
         return result;

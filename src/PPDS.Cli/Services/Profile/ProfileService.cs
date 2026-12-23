@@ -6,6 +6,7 @@ using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Environment;
 
 namespace PPDS.Cli.Services.Profile;
 
@@ -485,7 +486,14 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             var isUrlStillReferenced = saved.All.Any(p =>
                 string.Equals(p.Environment?.Url?.TrimEnd('/'), deletedEnvUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
 
-            if (!isUrlStillReferenced)
+            // A saved type or protection that protects the environment is the user's choice about the environment, not
+            // about this profile. Removing it lowers the protection, and nobody was asked about that here.
+            if (!isUrlStillReferenced && WriteProtectionResolver.FindLowering(
+                    await _envConfigStore.GetConfigAsync(deletedEnvUrl, cancellationToken), after: null) is not null)
+            {
+                _logger.LogInformation("Kept the environment config for {Url}: it protects the environment", deletedEnvUrl);
+            }
+            else if (!isUrlStillReferenced)
             {
                 await _envConfigStore.RemoveConfigAsync(deletedEnvUrl, cancellationToken);
                 _logger.LogInformation("Cleaned up orphaned environment config for {Url}", deletedEnvUrl);

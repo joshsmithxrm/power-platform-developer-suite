@@ -19,7 +19,7 @@ ppds api request --path /api/data/v9.2/WhoAmI --profile <profile> --environment 
 ppds views get --entity account --view <view-id> --unpublished --profile <profile> --environment <environment-url>
 ```
 
-In an environment whose type is Production or not configured, every `ppds`
+In a Production environment, or one whose type PPDS cannot tell, every `ppds`
 command that writes refuses without `--confirm-env <environment-url>`, also
 `ppds api request` with a method that writes and `ppds publish`. The examples
 below leave it out. Add it only after the user has approved the change for that

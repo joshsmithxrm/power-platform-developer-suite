@@ -111,7 +111,7 @@ public sealed class ImportConfirmationTests : IDisposable
         Assert.Equal(exitCode, await RunAsync(EnvironmentType.Production, options));
 
         Assert.Equal(exitCode == ExitCodes.Success ? 1 : 0, _sent);
-        Assert.Contains($"WARNING: This writes to {Url} (type: Production, protection: Production).", _error.ToString());
+        Assert.Contains($"WARNING: This writes to {Url} (saved type: Production, protection: Production).", _error.ToString());
         Assert.Contains(Prompt, _error.ToString());
         Assert.DoesNotContain(Prompt, _out.ToString());
         if (options.Length > 0) JsonDocument.Parse(_out.ToString()).Dispose();

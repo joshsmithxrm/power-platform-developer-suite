@@ -218,8 +218,9 @@ the matching full URL. The CLI refuses conflicts before connecting.
 ```
 
 Starting with CLI 2.0.0, `--confirm-env` confirms which environment a command
-may write to. Every command that changes Dataverse takes it. It is needed for an environment saved as Production or without a
-saved type, and a build machine normally has no saved types. Leave it out with
+may write to. Every command that changes Dataverse takes it. It is needed for
+Production. A sandbox, developer or trial environment does not need it, unless
+you saved its type as Production, but it does no harm there. Leave it out with
 an earlier version, where most commands do not know the option.
 
 ## Sign in from C# {#sign-in-from-c}

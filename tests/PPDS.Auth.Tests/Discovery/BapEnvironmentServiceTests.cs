@@ -37,7 +37,8 @@ public class BapEnvironmentServiceTests
         env.EnvironmentId.Should().Be("env-id-1");
         env.Region.Should().Be("westus");
         env.State.Should().Be(0); // Ready
-        env.OrganizationType.Should().Be(6); // Developer
+        env.OrganizationType.Should().Be(13); // Developer
+        env.EnvironmentType.Should().Be("Developer");
         env.Version.Should().Be("9.2.26033.179");
         env.Id.Should().Be(System.Guid.Parse("00000000-0000-0000-0000-000000000001"));
         env.TenantId.Should().Be(System.Guid.Parse("00000000-0000-0000-0000-000000000002"));
@@ -140,7 +141,7 @@ public class BapEnvironmentServiceTests
     [Theory]
     [InlineData("Production", 0)]
     [InlineData("Sandbox", 5)]
-    [InlineData("Developer", 6)]
+    [InlineData("Developer", 13)]
     [InlineData("Trial", 11)]
     [InlineData("Default", -1)]
     public async Task DiscoverEnvironments_MapsEnvironmentSku(string sku, int expectedOrgType)

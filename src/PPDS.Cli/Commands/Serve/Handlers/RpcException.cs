@@ -160,7 +160,10 @@ public class ProtectedEnvironmentDto
     [JsonPropertyName("url")]
     public string Url { get; set; } = "";
 
-    /// <summary>The saved type, or null when there is none. Without one the environment is treated as Production.</summary>
+    /// <summary>
+    /// The saved type, or else the type that Dataverse reports, in its words. Null when neither is known: the environment
+    /// is then treated as Production.
+    /// </summary>
     [JsonPropertyName("type")]
     public string? Type { get; set; }
 }

@@ -54,7 +54,7 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
 
     [WindowsOnlyTheory]
     [InlineData(null, null, true)]
-    [InlineData(EnvironmentType.Unknown, null, true)]
+    [InlineData(EnvironmentType.Unknown, null, false)]
     [InlineData(EnvironmentType.Production, null, false)]
     [InlineData(EnvironmentType.Development, ProtectionLevel.Production, false)]
     [InlineData(EnvironmentType.Unknown, ProtectionLevel.Production, false)]

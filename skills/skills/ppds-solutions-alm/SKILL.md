@@ -43,9 +43,10 @@ ppds solutions publish --environment <url>
   the selected one, which is easily the wrong one of the two.
 - Import is a **mutation against the target** — safety model rules apply:
   state the target URL, get confirmation (especially Production), then run. If
-  the target is Production or has no saved type, the import needs
-  `--confirm-env <target-url>` and otherwise exits 11 with nothing imported.
-  Pipelines need it too, because a build machine has no saved types.
+  the target is protected, the import needs `--confirm-env <target-url>` and
+  otherwise exits 11 with nothing imported. Protected means saved as Production,
+  or with no saved type unless Dataverse reports a sandbox, developer or trial
+  environment. Pipelines to production need it too.
 - A managed import keeps unmanaged customizations in the target. Add
   `--overwrite` only if the user wants them replaced. An unmanaged import always
   replaces the components it contains. (CLI 1.x overwrites by default.)

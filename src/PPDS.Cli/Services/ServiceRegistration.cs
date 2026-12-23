@@ -67,6 +67,10 @@ public static class ServiceRegistration
                 ? new EnvironmentConfirmationContext("", "", "")
                 : connection.CreateConfirmationContext();
         });
+        // Without a connection, as in a provider for local commands, no type is reported and Production is assumed.
+        services.TryAddSingleton<IEnvironmentTypeReader>(sp => new DataverseEnvironmentTypeReader(
+            _ => Task.FromResult(sp.GetService<IDataverseConnectionPool>()),
+            sp.GetService<ILogger<DataverseEnvironmentTypeReader>>()));
         services.TryAddSingleton<IEnvironmentConfirmationService, EnvironmentConfirmationService>();
 
         // Profile management services
