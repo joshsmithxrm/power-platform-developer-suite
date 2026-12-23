@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
-import type { TraceFilterDto } from '../types.js';
 import { askToWrite, describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 
@@ -11,6 +10,7 @@ import { getEnvironmentPickerHtml } from './environmentPicker.js';
 import type {
     PluginTracesPanelWebviewToHost,
     PluginTracesPanelHostToWebview,
+    AdvancedQueryViewDto,
     PluginTraceViewDto,
     PluginTraceDetailViewDto,
     TimelineNodeViewDto,
@@ -27,7 +27,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
     protected readonly panelLabel = 'Plugin Traces';
 
-    private currentFilter: TraceFilterDto | undefined;
+    private currentQuery: AdvancedQueryViewDto | undefined;
     private autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
     private lastLoadedTraces: PluginTraceViewDto[] = [];
 
@@ -93,10 +93,6 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             case 'refresh':
                 await this.loadTraces();
                 break;
-            case 'applyFilter':
-                this.currentFilter = message.filter;
-                await this.loadTraces();
-                break;
             case 'selectTrace':
                 await this.loadTraceDetail(message.id);
                 break;
@@ -128,7 +124,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 await this.exportTraces(message.format);
                 break;
             case 'applyAdvancedFilter':
-                this.currentFilter = convertAdvancedQuery(message.query);
+                this.currentQuery = message.query;
                 await this.loadTraces();
                 break;
             case 'persistState':
@@ -184,9 +180,12 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
     private async loadTraces(isRetry = false): Promise<void> {
         const isCurrent = this.beginRequest('list');
+        this.lastLoadedTraces = []; // The page shows no rows now, so Export has none either.
         try {
             this.postMessage({ command: 'loading' });
-            const result = await this.daemon.pluginTracesList(this.currentFilter, undefined, this.environmentUrl, this.profileName);
+            // Converted for every load, so that "Last Hour" stays the last hour when the list refreshes.
+            const filter = this.currentQuery && convertAdvancedQuery(this.currentQuery);
+            const result = await this.daemon.pluginTracesList(filter, undefined, this.environmentUrl, this.profileName);
             if (!isCurrent()) return;
 
             const traces: PluginTraceViewDto[] = result.traces.map(t => ({
@@ -503,16 +502,11 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="today" /> Today</label>
                 <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="async" /> Async Only</label>
                 <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="sync" /> Sync Only</label>
-                <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="recursive" /> Recursive Calls</label>
             </div>
         </div>
         <!-- Advanced tab -->
         <div class="filter-tab-content" data-filter-tab="advanced">
             <div class="advanced-filter-controls">
-                <span class="advanced-filter-logic">
-                    <label><input type="radio" name="filter-logic" value="and" checked /> AND</label>
-                    <label><input type="radio" name="filter-logic" value="or" /> OR</label>
-                </span>
                 <button id="add-condition-btn" class="filter-action-btn">+ Add Condition</button>
                 <button id="clear-conditions-btn" class="filter-action-btn">Clear</button>
             </div>

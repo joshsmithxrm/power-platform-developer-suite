@@ -16,6 +16,7 @@ import { assertNever } from './shared/assert-never.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable, formatStatusCount } from './shared/data-table.js';
+import { TRACE_FILTER_FIELDS } from './shared/trace-filters.js';
 
 const vscode = getVsCodeApi<PluginTracesPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -167,6 +168,13 @@ const table = new DataTable<PluginTraceViewDto>({
     },
     emptyMessage: 'No plugin traces found',
 });
+
+/** Selects a trace from the timeline in the list, so that "Delete selected" acts on the row that is highlighted. */
+function selectTraceRow(traceId: string): void {
+    selectedTraceId = traceId;
+    table.select(traceId);
+    tablePane.querySelector('.data-table-row.selected')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
 
 /** Apply client-side search filter and re-render the table. */
 function applySearchFilter(): void {
@@ -561,17 +569,9 @@ function renderTimeline(nodes: TimelineNodeViewDto[]): void {
 
         // Click navigation: click bar → select the corresponding trace in the table
         item.addEventListener('click', () => {
-            const traceId = n.traceId;
-            selectedTraceId = traceId;
-            // Select the row in the table
-            tablePane.querySelectorAll<HTMLElement>('.data-table-row.selected').forEach(r => r.classList.remove('selected'));
-            const targetRow = tablePane.querySelector<HTMLElement>('[data-id="' + CSS.escape(traceId) + '"]');
-            if (targetRow) {
-                targetRow.classList.add('selected');
-                targetRow.scrollIntoView({ block: 'center', behavior: 'smooth' });
-            }
+            selectTraceRow(n.traceId);
             // Load this trace's detail
-            vscode.postMessage({ command: 'selectTrace', id: traceId });
+            vscode.postMessage({ command: 'selectTrace', id: n.traceId });
         });
 
         content.appendChild(item);
@@ -661,25 +661,6 @@ quickFilterCheckboxes.forEach(cb => {
     });
 });
 
-// Condition field definitions
-const FILTER_FIELDS = ['Plugin Name', 'Entity', 'Message', 'Status', 'Created On', 'Duration', 'Mode', 'Stage'] as const;
-const FIELD_TYPES: Record<string, string> = {
-    'Plugin Name': 'text', 'Entity': 'text', 'Message': 'text',
-    'Status': 'enum', 'Mode': 'enum', 'Stage': 'enum',
-    'Created On': 'date', 'Duration': 'number',
-};
-const OPERATORS_BY_TYPE: Record<string, string[]> = {
-    text: ['Contains', 'Equals', 'Not Equals', 'Starts With', 'Ends With'],
-    enum: ['Equals', 'Not Equals'],
-    date: ['Equals', 'Greater Than', 'Less Than', 'Greater Than or Equal', 'Less Than or Equal'],
-    number: ['Equals', 'Greater Than', 'Less Than', 'Greater Than or Equal', 'Less Than or Equal'],
-};
-const ENUM_OPTIONS: Record<string, string[]> = {
-    'Status': ['Success', 'Exception'],
-    'Mode': ['Sync', 'Async'],
-    'Stage': ['Plugin', 'WorkflowActivity'],
-};
-
 let conditionIdCounter = 0;
 
 function addConditionRow(): void {
@@ -699,7 +680,7 @@ function addConditionRow(): void {
     // Field select
     const fieldSelect = document.createElement('select');
     fieldSelect.className = 'condition-field';
-    for (const f of FILTER_FIELDS) {
+    for (const f of Object.keys(TRACE_FILTER_FIELDS)) {
         const opt = document.createElement('option');
         opt.value = f;
         opt.textContent = f;
@@ -710,7 +691,7 @@ function addConditionRow(): void {
     // Operator select
     const operatorSelect = document.createElement('select');
     operatorSelect.className = 'condition-operator';
-    updateOperators(operatorSelect, 'text');
+    updateOperators(operatorSelect, fieldSelect.value);
     row.appendChild(operatorSelect);
 
     // Value input
@@ -727,15 +708,14 @@ function addConditionRow(): void {
     removeBtn.title = 'Remove condition';
     removeBtn.addEventListener('click', () => {
         row.remove();
-        updateFilterCount();
+        applyAdvancedFilter();
     });
     row.appendChild(removeBtn);
 
     // Field change → update operators and value input type
     fieldSelect.addEventListener('change', () => {
-        const fieldType = FIELD_TYPES[fieldSelect.value] || 'text';
-        updateOperators(operatorSelect, fieldType);
-        updateValueInput(row, fieldType, fieldSelect.value);
+        updateOperators(operatorSelect, fieldSelect.value);
+        updateValueInput(row, fieldSelect.value);
     });
 
     // PT-49: stopPropagation on keyboard events in filter inputs
@@ -751,12 +731,9 @@ function addConditionRow(): void {
     updateFilterCount();
 }
 
-function updateOperators(select: HTMLSelectElement, fieldType: string): void {
-    const ops = OPERATORS_BY_TYPE[fieldType] || OPERATORS_BY_TYPE.text;
-    // Add universal operators
-    const allOps = [...ops, 'Is Null', 'Is Not Null'];
+function updateOperators(select: HTMLSelectElement, fieldName: string): void {
     select.innerHTML = '';
-    for (const op of allOps) {
+    for (const op of TRACE_FILTER_FIELDS[fieldName].operators) {
         const opt = document.createElement('option');
         opt.value = op;
         opt.textContent = op;
@@ -764,7 +741,8 @@ function updateOperators(select: HTMLSelectElement, fieldType: string): void {
     }
 }
 
-function updateValueInput(row: HTMLElement, fieldType: string, fieldName: string): void {
+function updateValueInput(row: HTMLElement, fieldName: string): void {
+    const { type: fieldType, options = [] } = TRACE_FILTER_FIELDS[fieldName];
     const oldInput = row.querySelector('.condition-value');
     if (!oldInput) return;
 
@@ -776,7 +754,7 @@ function updateValueInput(row: HTMLElement, fieldType: string, fieldName: string
         emptyOpt.value = '';
         emptyOpt.textContent = 'Select...';
         sel.appendChild(emptyOpt);
-        for (const opt of (ENUM_OPTIONS[fieldName] || [])) {
+        for (const opt of options) {
             const o = document.createElement('option');
             o.value = opt;
             o.textContent = opt;
@@ -821,9 +799,6 @@ function collectAdvancedQuery(): AdvancedQueryViewDto {
     });
 
     const conditions: QueryConditionViewDto[] = [];
-    const logicRadio = filterPanelBody.querySelector<HTMLInputElement>('input[name="filter-logic"]:checked');
-    const logic: 'and' | 'or' = logicRadio?.value === 'or' ? 'or' : 'and';
-
     filterConditions.querySelectorAll<HTMLElement>('.filter-condition-row').forEach(row => {
         const id = row.dataset.conditionId || '';
         const enabled = row.querySelector<HTMLInputElement>('.condition-enabled')?.checked ?? true;
@@ -831,23 +806,41 @@ function collectAdvancedQuery(): AdvancedQueryViewDto {
         const operator = row.querySelector<HTMLSelectElement>('.condition-operator')?.value ?? '';
         const valueEl = row.querySelector<HTMLInputElement>('.condition-value');
         const value = valueEl?.value ?? '';
-        conditions.push({ id, enabled, field, operator, value, logicalOperator: logic });
+        conditions.push({ id, enabled, field, operator, value });
     });
 
     return { quickFilterIds, conditions };
 }
 
+/** What the filter asks for, as text: the quick filters and the conditions that are switched on and complete. */
+const describeQuery = (query: AdvancedQueryViewDto): string => JSON.stringify([query.quickFilterIds,
+    query.conditions.filter(isActive).map(c => [c.field, c.operator, c.value])]);
+const isActive = (condition: QueryConditionViewDto): boolean => condition.enabled && condition.value !== '';
+let appliedQuery = describeQuery({ quickFilterIds: [], conditions: [] });
+let applyTimer: ReturnType<typeof setTimeout> | undefined;
+
 function applyAdvancedFilter(): void {
+    clearTimeout(applyTimer);
     const query = collectAdvancedQuery();
+    appliedQuery = describeQuery(query);
     vscode.postMessage({ command: 'applyAdvancedFilter', query });
     updateFilterCount();
     updateQueryPreview();
 }
 
+// A changed condition applies by itself. The wait is for a date, which changes with every digit of its year.
+filterConditions.addEventListener('change', () => {
+    updateFilterCount();
+    clearTimeout(applyTimer);
+    applyTimer = setTimeout(() => {
+        if (describeQuery(collectAdvancedQuery()) !== appliedQuery) applyAdvancedFilter();
+    }, 400);
+});
+
 function updateFilterCount(): void {
     const query = collectAdvancedQuery();
     const totalQF = query.quickFilterIds.length;
-    const enabledConditions = query.conditions.filter(c => c.enabled).length;
+    const enabledConditions = query.conditions.filter(isActive).length;
     const totalConditions = query.conditions.length;
     const active = totalQF + enabledConditions;
     const total = totalQF + totalConditions;
@@ -869,18 +862,12 @@ function updateQueryPreview(): void {
         }
     }
 
-    const enabledConditions = query.conditions.filter(c => c.enabled);
+    const enabledConditions = query.conditions.filter(isActive);
     if (enabledConditions.length > 0) {
         if (lines.length > 0) lines.push('');
-        const logic = enabledConditions[0]?.logicalOperator?.toUpperCase() || 'AND';
-        lines.push('Advanced Conditions (' + logic + '):');
+        lines.push('Conditions (all apply):');
         for (const c of enabledConditions) {
-            const opNeedsValue = c.operator !== 'Is Null' && c.operator !== 'Is Not Null';
-            if (opNeedsValue && c.value) {
-                lines.push('  ' + c.field + ' ' + c.operator + ' "' + c.value + '"');
-            } else if (!opNeedsValue) {
-                lines.push('  ' + c.field + ' ' + c.operator);
-            }
+            lines.push('  ' + c.field + ' ' + c.operator + ' "' + c.value + '"');
         }
     }
 
@@ -995,11 +982,7 @@ onHostMessage<PluginTracesPanelHostToWebview>(msg => {
                 if (previousSelectedId) {
                     const stillExists = msg.traces.some(t => t.id === previousSelectedId);
                     if (stillExists) {
-                        selectedTraceId = previousSelectedId;
-                        const row = tablePane.querySelector<HTMLElement>('[data-id="' + CSS.escape(previousSelectedId) + '"]');
-                        if (row) {
-                            row.classList.add('selected');
-                        }
+                        table.select(previousSelectedId);
                     } else {
                         selectedTraceId = null;
                     }
@@ -1062,20 +1045,14 @@ onHostMessage<PluginTracesPanelHostToWebview>(msg => {
             break;
 
         case 'selectTraceById':
-            {
-                const traceId = msg.id;
-                selectedTraceId = traceId;
-                tablePane.querySelectorAll<HTMLElement>('.data-table-row.selected').forEach(r => r.classList.remove('selected'));
-                const targetRow = tablePane.querySelector<HTMLElement>('[data-id="' + CSS.escape(traceId) + '"]');
-                if (targetRow) {
-                    targetRow.classList.add('selected');
-                    targetRow.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                }
-            }
+            selectTraceRow(msg.id);
             break;
 
         case 'loading':
             if (msg.environmentChanged) forgetEnvironment();
+            // Nothing that is not on the page can be deleted, or come back through the search box.
+            currentTraces = null;
+            table.forget();
             tablePane.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading plugin traces...</div></div>';
             statusText.textContent = 'Loading...';
             break;

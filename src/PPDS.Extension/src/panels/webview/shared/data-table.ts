@@ -120,6 +120,15 @@ export class DataTable<T> {
         this.tbody = null;
     }
 
+    /** Selects the row with this id as a click does, without `onRowClick`. Without such a row, nothing is selected. */
+    select(id: string): void {
+        this.clearSelection();
+        if (!this.items.some(item => this.opts.getRowId(item) === id)) return;
+        this.selectedId = id;
+        const row = this.opts.container.querySelector<HTMLElement>('.data-table-row[data-id="' + CSS.escape(id) + '"]');
+        row?.classList.add('selected');
+    }
+
     clearSelection(): void {
         this.selectedId = null;
         this.opts.container

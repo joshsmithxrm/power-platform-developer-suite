@@ -202,22 +202,6 @@ export interface TimelineNodeViewDto {
     children: TimelineNodeViewDto[];
 }
 
-/** Filter state sent from webview to host. */
-export interface TraceFilterViewDto {
-    typeName?: string;
-    messageName?: string;
-    primaryEntity?: string;
-    mode?: string;
-    hasException?: boolean;
-    hasNoException?: boolean;
-    correlationId?: string;
-    minDurationMs?: number;
-    startDate?: string;
-    endDate?: string;
-    operationType?: string;
-    stage?: string;
-}
-
 /** Advanced query builder condition. */
 export interface QueryConditionViewDto {
     id: string;
@@ -225,7 +209,6 @@ export interface QueryConditionViewDto {
     field: string;
     operator: string;
     value: string;
-    logicalOperator: 'and' | 'or';
 }
 
 /** Full advanced query sent from the query builder. */
@@ -238,7 +221,6 @@ export interface AdvancedQueryViewDto {
 export type PluginTracesPanelWebviewToHost =
     | { command: 'ready' }
     | { command: 'refresh' }
-    | { command: 'applyFilter'; filter: TraceFilterViewDto }
     | { command: 'applyAdvancedFilter'; query: AdvancedQueryViewDto }
     | { command: 'selectTrace'; id: string }
     | { command: 'loadTimeline'; correlationId: string }

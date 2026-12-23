@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { convertAdvancedQuery } from '../../panels/pluginTracesQuery.js';
+import { TRACE_FILTER_FIELDS } from '../../panels/webview/shared/trace-filters.js';
 import type {
     AdvancedQueryViewDto,
     QueryConditionViewDto,
@@ -11,9 +12,8 @@ function cond(overrides: Partial<QueryConditionViewDto>): QueryConditionViewDto 
         id: 'c1',
         enabled: true,
         field: '',
-        operator: 'Equals',
+        operator: TRACE_FILTER_FIELDS[overrides.field ?? '']?.operators[0] ?? '',
         value: '',
-        logicalOperator: 'and',
         ...overrides,
     };
 }
@@ -49,8 +49,8 @@ describe('convertAdvancedQuery', () => {
             expect(startMs).toBeLessThanOrEqual(after - 3600000 + 1000);
         });
 
-        it('recursive quick filter is a no-op', () => {
-            expect(convertAdvancedQuery(query({ quickFilterIds: ['recursive'] }))).toEqual({});
+        it('refuses a quick filter it cannot apply', () => {
+            expect(() => convertAdvancedQuery(query({ quickFilterIds: ['recursive'] }))).toThrow('"recursive" cannot be applied');
         });
     });
 
@@ -81,13 +81,6 @@ describe('convertAdvancedQuery', () => {
                 conditions: [cond({ field: 'Status', operator: 'Not Equals', value: 'Success' })],
             }));
             expect(filter.hasException).toBe(true);
-        });
-
-        it('Status with unknown value is ignored', () => {
-            const filter = convertAdvancedQuery(query({
-                conditions: [cond({ field: 'Status', operator: 'Equals', value: 'Whatever' })],
-            }));
-            expect(filter.hasException).toBeUndefined();
         });
 
         it('disabled Status condition is ignored', () => {
@@ -151,11 +144,59 @@ describe('convertAdvancedQuery', () => {
         });
     });
 
-    it('combines quick filter and Status condition (last write wins)', () => {
-        const filter = convertAdvancedQuery(query({
-            quickFilterIds: ['exceptions'],
-            conditions: [cond({ field: 'Status', operator: 'Equals', value: 'Success' })],
-        }));
-        expect(filter.hasException).toBe(false);
+    /** Every operator that the panel offers, with a value and the filter that means exactly that. */
+    const OFFERED: [string, string, string, object][] = [
+        ['Plugin Name', 'Contains', 'My', { typeName: 'My' }],
+        ['Entity', 'Contains', 'account', { primaryEntity: 'account' }],
+        ['Message', 'Contains', 'Update', { messageName: 'Update' }],
+        ['Status', 'Equals', 'Exception', { hasException: true }],
+        ['Status', 'Not Equals', 'Exception', { hasException: false }],
+        ['Created On', 'Greater Than or Equal', '2026-11-25T09:30', { startDate: new Date('2026-11-25T09:30').toISOString() }],
+        ['Created On', 'Less Than', '2026-11-25T09:30', { endDate: new Date('2026-11-25T09:30').toISOString() }],
+        ['Duration', 'Greater Than or Equal', '500', { minDurationMs: 500 }],
+        ['Mode', 'Equals', 'Sync', { mode: 'Sync' }],
+        ['Mode', 'Not Equals', 'Sync', { mode: 'Async' }],
+    ];
+
+    it('is tested with every operator of every field that the panel offers', () => {
+        const offered = Object.entries(TRACE_FILTER_FIELDS).flatMap(([field, { operators }]) => operators.map(operator => `${field} ${operator}`));
+        expect(OFFERED.map(([field, operator]) => `${field} ${operator}`).sort()).toEqual(offered.sort());
+    });
+
+    it.each(OFFERED)('applies %s %s %s', (field, operator, value, filter) => {
+        expect(convertAdvancedQuery(query({ conditions: [cond({ field, operator, value })] }))).toEqual(filter);
+    });
+
+    it('applies all conditions together, and of several limits the narrowest', () => {
+        const on = (operator: string, value: string) => cond({ field: 'Created On', operator, value });
+        const conditions = [
+            on('Greater Than or Equal', '2026-11-25T09:30'), on('Greater Than or Equal', '2026-11-20T09:30'),
+            on('Less Than', '2026-11-28T09:30'), on('Less Than', '2026-11-29T09:30'),
+            cond({ field: 'Duration', value: '500' }), cond({ field: 'Duration', value: '99.5' }), cond({ field: 'Entity', value: 'account' }),
+        ];
+        expect(convertAdvancedQuery(query({ quickFilterIds: ['exceptions'], conditions }))).toEqual({
+            hasException: true, primaryEntity: 'account', minDurationMs: 500,
+            startDate: new Date('2026-11-25T09:30').toISOString(), endDate: new Date('2026-11-28T09:30').toISOString(),
+        });
+        const start = convertAdvancedQuery(query({ quickFilterIds: ['last-hour', 'last-24h', 'today'] })).startDate!;
+        expect(Date.now() - new Date(start).getTime()).toBeLessThan(3600000 + 1000);
+    });
+
+    it.each([
+        ['Status', [], ['Success', 'Exception']],
+        ['Status', ['exceptions'], ['Success']],
+        ['Mode', ['async'], ['Sync']],
+        ['Plugin Name', [], ['A', 'B']],
+    ])('refuses two different values for %s instead of dropping one', (field, quickFilterIds, values) => {
+        const conditions = values.map(value => cond({ field, value }));
+        expect(() => convertAdvancedQuery(query({ quickFilterIds, conditions }))).toThrow(`two different values for ${field}`);
+        // One of them switched off, or the same value twice, is no conflict.
+        expect(() => convertAdvancedQuery(query({ quickFilterIds, conditions: conditions.map(c => ({ ...c, enabled: false })) }))).not.toThrow();
+        expect(() => convertAdvancedQuery(query({ conditions: [conditions[0], conditions[0]] }))).not.toThrow();
+    });
+
+    it('refuses a condition or a date it cannot apply', () => {
+        expect(() => convertAdvancedQuery(query({ conditions: [cond({ field: 'Stage', operator: 'Equals', value: 'Plugin' })] }))).toThrow('"Stage Equals" cannot be applied');
+        expect(() => convertAdvancedQuery(query({ conditions: [cond({ field: 'Created On', value: '12026-01-01T00:00' })] }))).toThrow('is not a date');
     });
 });
