@@ -120,7 +120,7 @@ public static class ListCommand
         // Filter file support (#155)
         var filterFileOption = new Option<FileInfo?>("--filter")
         {
-            Description = "JSON file with filter criteria. A property that the filter does not have is refused"
+            Description = "JSON file with filter criteria"
         };
 
         // Pagination & output
@@ -262,7 +262,11 @@ public static class ListCommand
         CancellationToken cancellationToken)
     {
         var json = await TextFile.ReadAsync(filterFile.FullName, cancellationToken);
-        var fileFilter = PluginTraceFilterFile.Parse(json);
+        var (fileFilter, warnings) = PluginTraceFilterFile.Parse(json);
+        foreach (var warning in warnings)
+        {
+            Console.Error.WriteLine($"Warning: {warning}");
+        }
 
         if (fileFilter == null)
         {

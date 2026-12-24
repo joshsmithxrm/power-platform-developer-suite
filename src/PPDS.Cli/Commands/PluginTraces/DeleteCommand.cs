@@ -211,6 +211,13 @@ public static class DeleteCommand
             }
         }
 
+        // On list, related and timeline the same option is a filter, so a forced delete could take more than was meant.
+        if (globalOptions.CorrelationId != null && (all || olderThanAge != null))
+        {
+            Console.Error.WriteLine("Warning: --correlation-id does not filter a delete. It is only the tracing ID of this command, " +
+                (all ? "so --all covers every trace." : "so --older-than covers every trace of that age."));
+        }
+
         if (!string.IsNullOrEmpty(ids) && !force && !dryRun && redirected && ParseIds(ids) is { Count: > 1 } toConfirm)
         {
             writer.WriteError(new StructuredError(ErrorCodes.Operation.ConfirmationRequired,

@@ -199,7 +199,8 @@ namespace PPDS.Migration.Import
             var stopwatch = Stopwatch.StartNew();
             var idMappings = new IdMappingCollection();
             var entityResults = new ConcurrentBag<EntityImportResult>();
-            var errors = new ConcurrentBag<MigrationError>();
+            // In the order they were reported, so that the first one is the same in the log and in the result (#2127).
+            var errors = new ConcurrentQueue<MigrationError>();
             var warnings = new WarningCollector();
 
             _logger?.LogInformation("Starting tiered import: {Tiers} tiers, {Records} records",
@@ -294,7 +295,7 @@ namespace PPDS.Migration.Import
                     return;
                 fileErrorsRecorded = true;
                 foreach (var error in fileErrors)
-                    errors.Add(error);
+                    errors.Enqueue(error);
                 AddFileUploadWarning();
             }
 
@@ -302,7 +303,7 @@ namespace PPDS.Migration.Import
             void ReportPhaseErrors(PhaseResult phase)
             {
                 foreach (var error in phase.Errors)
-                    errors.Add(error);
+                    errors.Enqueue(error);
                 if (options.ErrorCallback is not { } callback)
                     return;
                 foreach (var error in phase.Errors)
@@ -362,7 +363,7 @@ namespace PPDS.Migration.Import
                 if (step == LaterStep.StateChanges && !stateChangesReturned)
                 {
                     foreach (var error in context.StateChanges.Errors)
-                        errors.Add(error);
+                        errors.Enqueue(error);
                 }
 
                 // Associations settled before a report write failure, an observer failure or a
@@ -373,7 +374,7 @@ namespace PPDS.Migration.Import
                 {
                     relationships = relationshipOutcomes.Snapshot();
                     foreach (var error in relationships.Errors)
-                        errors.Add(error);
+                        errors.Enqueue(error);
                     if (stoppedByRejection)
                         rejections = relationships.Errors;
                 }
@@ -390,7 +391,7 @@ namespace PPDS.Migration.Import
                 {
                     deferred = deferredOutcomes.Snapshot();
                     foreach (var error in deferred.Errors)
-                        errors.Add(error);
+                        errors.Enqueue(error);
                     if (markedDeferredStop && !deferredOutcomes.IsCleanupStop(exception))
                         rejections = deferred.Errors;
                 }
@@ -446,7 +447,7 @@ namespace PPDS.Migration.Import
                 // Records that failed because a deferred lookup could not be resolved
                 // Capture the phase outcome before any progress or error sink can fail.
                 foreach (var error in deferredResult.Errors)
-                    errors.Add(error);
+                    errors.Enqueue(error);
 
                 ReportUserFallbacks();
 
@@ -529,7 +530,7 @@ namespace PPDS.Migration.Import
                             while (context.HandlerErrors.TryDequeue(out var error))
                             {
                                 handlerErrors.Add(error);
-                                errors.Add(error);
+                                errors.Enqueue(error);
                             }
                         }
                     }
@@ -602,7 +603,7 @@ namespace PPDS.Migration.Import
                 if (ex is UnresolvedLookupException unresolved)
                 {
                     foreach (var error in unresolved.Errors)
-                        errors.Add(error);
+                        errors.Enqueue(error);
                 }
 
                 // ProcessTiersAsync can fail after completed entities have reported success.
@@ -704,7 +705,7 @@ namespace PPDS.Migration.Import
         private async Task ProcessTiersAsync(
             ImportContext context,
             ConcurrentBag<EntityImportResult> entityResults,
-            ConcurrentBag<MigrationError> errors,
+            ConcurrentQueue<MigrationError> errors,
             IWarningCollector warnings,
             ConcurrentBag<TeamReferenceTally> teamReferences,
             Action tierCompleted,
@@ -759,7 +760,7 @@ namespace PPDS.Migration.Import
                 entityResults.Add(result);
                 // Retain every outcome before a failing stream or callback can stop delivery.
                 foreach (var error in result.Errors)
-                    errors.Add(error);
+                    errors.Enqueue(error);
                 if (context.Options.ErrorCallback is { } reportError)
                 {
                     foreach (var error in result.Errors)
@@ -1230,7 +1231,7 @@ namespace PPDS.Migration.Import
         private ImportResult BuildImportResult(
             int tiersProcessed,
             ConcurrentBag<EntityImportResult> entityResults,
-            ConcurrentBag<MigrationError> errors,
+            ConcurrentQueue<MigrationError> errors,
             IWarningCollector warnings,
             int totalImported,
             int sourceRecordCount,
@@ -1398,7 +1399,7 @@ namespace PPDS.Migration.Import
             int completedTiers,
             bool stoppedDuringWrites,
             ConcurrentBag<EntityImportResult> entityResults,
-            ConcurrentBag<MigrationError> errors,
+            ConcurrentQueue<MigrationError> errors,
             IWarningCollector warnings,
             int sourceRecordCount,
             TimeSpan duration,

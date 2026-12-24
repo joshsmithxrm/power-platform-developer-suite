@@ -883,7 +883,7 @@ Options:
 - `--async-only` - Show only asynchronous traces
 - `--recursive` - Show only nested traces (depth > 1)
 - `--record` - Filter by record (entity name)
-- `--filter` - Path to filter file (JSON). Its properties are `typeName`, `messageName`, `primaryEntity`, `mode`, `operationType`, `minDepth`, `maxDepth`, `createdAfter`, `createdBefore`, `minDurationMs`, `maxDurationMs`, `hasException`, `correlationId`, `requestId`, `pluginStepId` and `orderBy`; any other is refused. `mode` takes the names that `--mode` takes, and `operationType` takes `Plugin`, `WorkflowActivity` or `Unknown`. The numbers Dataverse uses for them (`0` is synchronous) work too. An option on the command line wins over the file
+- `--filter` - Path to filter file (JSON). Its properties are `typeName`, `messageName`, `primaryEntity`, `mode`, `operationType`, `minDepth`, `maxDepth`, `createdAfter`, `createdBefore`, `minDurationMs`, `maxDurationMs`, `hasException`, `correlationId`, `requestId`, `pluginStepId` and `orderBy`; any other is ignored, with a warning. `mode` takes the names that `--mode` takes, and `operationType` takes `Plugin`, `WorkflowActivity` or `Unknown`. The numbers Dataverse uses for them (`0` is synchronous) work too. An option on the command line wins over the file
 - `--top` - Maximum results (default: 50)
 - `--profile`, `-p` - Profile name
 - `--environment`, `-e` - Override environment URL
@@ -959,7 +959,7 @@ Options:
 - `--all` - Delete all traces
 - `--dry-run` - Preview without deleting
 - `--force` - Skip confirmation prompt
-- `--correlation-id` - A tracing ID for this command. It does not choose which traces are deleted
+- `--correlation-id` - A tracing ID for this command. It does not choose which traces are deleted: with `--older-than` or `--all`, a warning says so
 
 #### Settings
 

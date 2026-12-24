@@ -313,9 +313,10 @@ public class ImportErrorPatternTests : IDisposable
         };
 
         var basePath = Path.Combine(_tempDir, "causes");
+        ImportResult result;
         await using (var output = new ImportOutputManager(basePath))
         {
-            await CreateImporter(fake).ImportAsync(Data(records), Plan(), new ImportOptions
+            result = await CreateImporter(fake).ImportAsync(Data(records), Plan(), new ImportOptions
             {
                 RespectDisablePluginsSetting = false,
                 Mode = ImportMode.Update,
@@ -337,7 +338,8 @@ public class ImportErrorPatternTests : IDisposable
         }
 
         var line = File.ReadAllLines($"{basePath}.progress.log").Should().ContainSingle(l => l.Contains("ERROR:")).Subject;
-        line.Should().Contain($"[{Entity}] ERROR: 3 records failed. causes.errors.jsonl has the error of each one. The first error: ");
+        line.Should().Contain($"[{Entity}] ERROR: 3 records failed. causes.errors.jsonl has the error of each one. The first error: {result.Errors[0].Message}");
+        result.Errors.Select(e => e.RecordId).Should().Equal(errors.Select(e => (Guid?)e.GetProperty("recordId").GetGuid()));
     }
 
     [Fact]
