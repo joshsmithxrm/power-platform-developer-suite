@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Saving a web resource no longer overwrites a change that someone else saves at the same moment (#2278). You get the same choice as for an earlier change: compare, overwrite, or discard your work.
+- If you use `ppds.daemon.allowPathFallback`, update the extension and the `ppds` on your PATH together: the daemon protocol goes to version 4 (#2278), and the extension refuses a `ppds` with another one. Otherwise the extension uses the `ppds` it comes with, and you need to do nothing.
 
 ## [2.0.1] - 2026-12-24
 
