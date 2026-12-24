@@ -18,7 +18,7 @@ import { assertNever } from './shared/assert-never.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable } from './shared/data-table.js';
-import { isAuxiliaryAttribute } from './shared/metadata-utils.js';
+import { isAuxiliaryAttribute, maxLengthText } from './shared/metadata-utils.js';
 
 const vscode = getVsCodeApi<MetadataBrowserPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -630,7 +630,7 @@ function renderAttributeTable(container: HTMLElement, attrs: MetadataAttributeDt
             { key: 'attributeType', label: 'Type', render: (a) => escapeHtml(a.attributeType) },
             { key: 'requiredLevel', label: 'Required', render: (a) => escapeHtml(a.requiredLevel ?? '\u2014') },
             { key: 'isCustomAttribute', label: 'Custom', render: (a) => a.isCustomAttribute ? '\u2713' : '\u2014' },
-            { key: 'maxLength', label: 'Max Length', render: (a) => a.maxLength !== null ? escapeHtml(String(a.maxLength)) : '\u2014' },
+            { key: 'maxLength', label: 'Max Length', render: (a) => escapeHtml(maxLengthText(a)) },
             { key: 'description', label: 'Description', render: (a) => escapeHtml(a.description ?? '\u2014') },
         ],
         getRowId: (a) => a.logicalName,

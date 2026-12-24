@@ -70,7 +70,9 @@ A sign-in can wait for a person who isn't there. Several limits prevent that:
 |---|---|
 | Reading the secret and building the provider | 20 seconds |
 | Connecting to Dataverse | 60 seconds, not counting time in a sign-in prompt |
-| A sign-in prompt while the pool connects | 5 minutes, and one prompt per connection attempt. `ppds auth create` is not under this limit |
+| A sign-in in the browser | 5 minutes, then `Auth.SignInTimedOut` |
+| A device code while the pool connects | 5 minutes. For `ppds auth create` and the list of environments, until Microsoft's code expires |
+| Sign-in prompts while the pool connects | One per connection attempt |
 | Waiting for the token cache check of another process | 5 seconds |
 
 **A broken token cache is an error, not a reason to prompt.** If the saved sign-in cannot be read, the
@@ -83,6 +85,12 @@ sign-in isn't there, PPDS asks for a sign-in. If another account then signs in, 
 `Auth.WrongAccount` and doesn't record that account. The rule is in
 [`MsalAccountHelper`](../../src/PPDS.Auth/Credentials/MsalAccountHelper.cs).
 
+**The user knows that a browser opened, and can stop waiting.** The window can open on another screen.
+[`BrowserSignIn`](../../src/PPDS.Auth/Credentials/BrowserSignIn.cs) says so before each one. The CLI writes
+it to stderr, and Ctrl+C stops it. The daemon sends `auth/browserSignIn`, whichever request needed the
+sign-in, and the extension shows a notification whose Cancel sends `auth/cancelBrowserSignIn`. A sign-in
+that was cancelled or took too long is not tried again by the pool.
+
 **Prompts can be blocked.** The AppContext switch `PPDS.BlockInteractiveSignIn`, or
 `PPDS_NO_INTERACTIVE_SIGN_IN=1` for child processes, refuses browser and device-code sign-in with
 `Auth.InteractiveSignInBlocked`. Silent sign-in and service principals still work. Tests turn it on, so
@@ -94,5 +102,5 @@ that a test can never open a real sign-in. The rule is in
 - Don't put a secret in `profiles.json`, a log line or an error message.
 - Don't hold the profile lock while waiting for a person or the network.
 - New ways to sign in must check `InteractiveSignInGuard` before they show anything, and pass the result
-  through `MsalAccountHelper.RequireAccount`.
+  through `MsalAccountHelper.RequireAccount`. One that opens a browser runs in `BrowserSignIn.RunAsync`.
 - If the environment or identity is unclear, stop. Don't pick one.

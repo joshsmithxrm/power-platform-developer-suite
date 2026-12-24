@@ -393,7 +393,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             t.primaryEntity ?? '',
             t.messageName ?? '',
             t.mode,
-            t.durationMs !== null ? String(t.durationMs) + 'ms' : '',
+            t.durationMs != null ? `${t.durationMs}ms` : '',
             t.hasException ? 'Exception' : 'Success',
         ].map(csvEscape).join(','));
         return [headers.join(','), ...rows].join('\n');

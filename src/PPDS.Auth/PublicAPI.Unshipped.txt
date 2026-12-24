@@ -87,3 +87,10 @@ static PPDS.Auth.Discovery.EnvironmentResolver.DescribeNoMatch(System.Collection
 static PPDS.Auth.Profiles.EnumMemberName.List<TEnum>() -> string!
 static PPDS.Auth.Profiles.EnumMemberName.TryParse<TEnum>(string? text, out TEnum value) -> bool
 static readonly PPDS.Auth.Profiles.EnvironmentConfigStore.DefaultLockTimeout -> System.TimeSpan
+PPDS.Auth.Credentials.BrowserSignIn
+PPDS.Auth.Credentials.BrowserSignIn.Cancel() -> void
+PPDS.Auth.Credentials.BrowserSignIn.Ended.get -> System.Threading.Tasks.Task!
+PPDS.Auth.Credentials.BrowserSignIn.Username.get -> string?
+static PPDS.Auth.Credentials.BrowserSignIn.Opening.get -> System.Action<PPDS.Auth.Credentials.BrowserSignIn!>?
+static PPDS.Auth.Credentials.BrowserSignIn.Opening.set -> void
+static PPDS.Auth.Credentials.BrowserSignIn.TimeLimit.get -> System.TimeSpan

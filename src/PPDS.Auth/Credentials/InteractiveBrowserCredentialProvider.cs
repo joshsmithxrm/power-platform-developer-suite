@@ -294,30 +294,18 @@ public sealed class InteractiveBrowserCredentialProvider : ICredentialProvider
             }
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        AuthenticationOutput.WriteLine();
-        AuthenticationOutput.WriteLine("Opening browser for authentication...");
-
-        try
-        {
-            // Bug A fix: apply tenant override per-request when known so the interactive token
-            // is issued for the correct tenant while the MSAL app stays on "organizations".
-            var interactiveBuilder = _msalClient!
-                .AcquireTokenInteractive(scopes)
-                .WithUseEmbeddedWebView(false); // Use system browser
-            if (!string.IsNullOrWhiteSpace(_tenantId))
-                interactiveBuilder = interactiveBuilder.WithTenantId(_tenantId);
-            if (!string.IsNullOrWhiteSpace(Account.Username))
-                interactiveBuilder = interactiveBuilder.WithLoginHint(Account.Username);
-            _cachedResult = MsalAccountHelper.RequireAccount(await interactiveBuilder
-                .ExecuteAsync(cancellationToken)
-                .ConfigureAwait(false), Account);
-            _cachedResultUrl = environmentUrl;
-        }
-        catch (MsalClientException ex) when (ex.ErrorCode == "authentication_canceled")
-        {
-            throw new OperationCanceledException("Authentication was canceled by the user.", ex);
-        }
+        // Bug A fix: apply tenant override per-request when known so the interactive token
+        // is issued for the correct tenant while the MSAL app stays on "organizations".
+        var interactiveBuilder = _msalClient!
+            .AcquireTokenInteractive(scopes)
+            .WithUseEmbeddedWebView(false); // Use system browser
+        if (!string.IsNullOrWhiteSpace(_tenantId))
+            interactiveBuilder = interactiveBuilder.WithTenantId(_tenantId);
+        if (!string.IsNullOrWhiteSpace(Account.Username))
+            interactiveBuilder = interactiveBuilder.WithLoginHint(Account.Username);
+        _cachedResult = MsalAccountHelper.RequireAccount(
+            await BrowserSignIn.RunAsync(Account.Username, interactiveBuilder.ExecuteAsync, cancellationToken).ConfigureAwait(false), Account);
+        _cachedResultUrl = environmentUrl;
 
         AuthenticationOutput.WriteLine($"Authenticated as: {_cachedResult.Account.Username}");
         AuthenticationOutput.WriteLine();

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as vscodeTypes from 'vscode';
+import { ResponseError } from 'vscode-jsonrpc/node';
 
-const host = vi.hoisted(() => ({ handlers: new Map<string, (item?: unknown) => Promise<void>>() }));
+const host = vi.hoisted(() => ({ handlers: new Map<string, (item?: unknown) => Promise<void>>(), token: { isCancellationRequested: false } }));
 vi.mock('vscode', () => ({
     commands: {
         registerCommand: vi.fn((id: string, run: (item?: unknown) => Promise<void>) => {
@@ -12,9 +13,9 @@ vi.mock('vscode', () => ({
     window: {
         showWarningMessage: vi.fn(), showInformationMessage: vi.fn(), showErrorMessage: vi.fn(),
         showInputBox: vi.fn(), showQuickPick: vi.fn(),
-        withProgress: vi.fn((_options: unknown, run: () => Promise<unknown>) => run()),
+        withProgress: vi.fn((_options: unknown, run: (progress: unknown, token: unknown) => Promise<unknown>) => run({}, host.token)),
     },
-    ProgressLocation: { Notification: 15 },
+    ProgressLocation: { Window: 10, Notification: 15 },
 }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 
@@ -22,6 +23,7 @@ import * as vscode from 'vscode';
 
 import { registerProfileCommands } from '../../commands/profileCommands.js';
 import type { DaemonClient } from '../../daemonClient.js';
+import { showErrorWithReport } from '../../utils/errorNotify.js';
 
 // #2156: the user chose one profile; another account may have its name or number by the time the daemon acts.
 const IDENTITY = 'a1'.repeat(32);
@@ -102,6 +104,40 @@ describe('creating a profile', () => {
 
         await host.handlers.get('ppds.createProfile')!();
 
-        expect(daemon.profilesCreate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: undefined }));
+        expect(daemon.profilesCreate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: undefined }), host.token);
+    });
+});
+
+describe('waiting for the sign-in of a new profile', () => {
+    async function create(authMethod: string, failure: Error) {
+        vi.clearAllMocks();
+        const daemon = { onDeviceCode: vi.fn(), profilesCreate: vi.fn().mockRejectedValue(failure), envList: vi.fn() };
+        registerProfileCommands({ subscriptions: [] } as unknown as vscodeTypes.ExtensionContext, daemon as unknown as DaemonClient, vi.fn());
+        vi.mocked(vscode.window.showInputBox).mockResolvedValue('new');
+        vi.mocked(vscode.window.showQuickPick).mockImplementation(async (items: any) => items.find((item: any) => item.authMethodId === authMethod));
+        await host.handlers.get('ppds.createProfile')!();
+        return { daemon, options: vi.mocked(vscode.window.withProgress).mock.calls[0][0] };
+    }
+
+    it('with a device code can be cancelled', async () => {
+        const { daemon, options } = await create('DeviceCode', new ResponseError(-32800, 'The request was cancelled.'));
+        expect(options.cancellable).toBe(true);
+        expect(daemon.profilesCreate.mock.calls[0][1]).toBe(host.token);
+        expect(vscode.window.showInformationMessage).toHaveBeenCalledExactlyOnceWith('Sign-in cancelled. No profile was created.');
+        expect(showErrorWithReport).not.toHaveBeenCalled();
+    });
+
+    it('in the browser is cancelled in its own notification, which is no error', async () => {
+        const { options } = await create('InteractiveBrowser', new ResponseError(-32000, 'The sign-in was cancelled.', { code: 'Operation.Cancelled' }));
+        expect(options.location).toBe(vscode.ProgressLocation.Window);
+        expect(vscode.window.showInformationMessage).toHaveBeenCalledExactlyOnceWith('Sign-in cancelled. No profile was created.');
+        expect(showErrorWithReport).not.toHaveBeenCalled();
+    });
+
+    it('says when it took too long', async () => {
+        const message = 'Authentication failed: The sign-in was not finished within 5 minutes';
+        await create('InteractiveBrowser', new ResponseError(-32000, message, { code: 'Auth.SignInTimedOut' }));
+        expect(showErrorWithReport).toHaveBeenCalledExactlyOnceWith(`Failed to create profile: ${message}`);
+        expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
     });
 });

@@ -28,6 +28,7 @@ public class ProtocolContractTests : IClassFixture<DaemonTestFixture>
     private static readonly string[] ExpectedMethods =
     [
         "_heartbeat",
+        "auth/cancelBrowserSignIn",
         "auth/list",
         "auth/select",
         "auth/who",

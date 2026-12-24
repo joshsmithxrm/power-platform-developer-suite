@@ -17,6 +17,9 @@ const AUTH_ERROR_CODES = new Set([
     'Auth.CertificateError',
 ]);
 
+/** What the daemon answers to a request that the client cancelled. */
+const REQUEST_CANCELLED = -32800;
+
 /**
  * Type guard for RPC error data payload sent by the daemon.
  * The daemon's RpcException stores a RpcErrorData object in ErrorData,
@@ -42,6 +45,12 @@ function isRpcErrorData(value: unknown): value is RpcErrorData {
 export function daemonErrorCode(error: unknown): string | undefined {
     const data: unknown = error instanceof ResponseError ? error.data : undefined;
     return isRpcErrorData(data) ? data.code : undefined;
+}
+
+/** Whether the user stopped the request, by its own Cancel or by that of the sign-in it waited for. */
+export function isCancelled(error: unknown): boolean {
+    return daemonErrorCode(error) === 'Operation.Cancelled'
+        || (error instanceof ResponseError && error.code === REQUEST_CANCELLED);
 }
 
 /**

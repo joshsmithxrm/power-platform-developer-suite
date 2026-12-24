@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { isAuxiliaryAttribute } from '../../../panels/webview/shared/metadata-utils.js';
+import { isAuxiliaryAttribute, maxLengthText } from '../../../panels/webview/shared/metadata-utils.js';
 import type { MetadataAttributeDto } from '../../../types.js';
 
 /**
@@ -101,5 +101,17 @@ describe('MetadataAttributeDto full-fidelity shape (#1369)', () => {
         };
         expect(full.attributeOf).toBe('primarycontactid');
         expect(full.isAuditEnabled).toBe(true);
+    });
+});
+
+describe('maxLengthText', () => {
+    it('shows the length', () => {
+        expect(maxLengthText(makeAttr({ maxLength: 160 }))).toBe('160');
+    });
+
+    it('shows a dash for a column without a length, which the daemon sends without the field', () => {
+        const fromDaemon = JSON.parse('{"logicalName":"createdon","attributeType":"DateTime"}') as MetadataAttributeDto;
+        expect(maxLengthText(fromDaemon)).toBe('\u2014');
+        expect(maxLengthText(makeAttr({ maxLength: null }))).toBe('\u2014');
     });
 });
