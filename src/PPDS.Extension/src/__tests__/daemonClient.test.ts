@@ -46,7 +46,7 @@ const mockConnection = {
 
 // The start-up handshake (daemon/hello) is answered here with a compatible daemon, so the
 // per-test mocks on mockConnection.sendRequest see only the calls the tests make.
-const HELLO_OK = { protocolVersion: 3, capabilities: [], daemonVersion: '2.0.0-test' };
+const HELLO_OK = { protocolVersion: 4, capabilities: [], daemonVersion: '2.0.0-test' };
 const wireConnection = {
     ...mockConnection,
     sendRequest: (method: unknown, ...rest: unknown[]): unknown =>

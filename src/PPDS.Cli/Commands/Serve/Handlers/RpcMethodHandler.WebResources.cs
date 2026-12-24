@@ -144,7 +144,7 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Gets the modifiedOn timestamp for a web resource (lightweight conflict detection).
+    /// Gets the modifiedOn timestamp and row version of a web resource (lightweight conflict detection).
     /// Maps to: ppds webresources get-modified-on
     /// </summary>
     [JsonRpcMethod("webResources/getModifiedOn")]
@@ -159,10 +159,10 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var webResourceService = sp.GetRequiredService<IWebResourceService>();
-            DateTime? modifiedOn;
+            WebResourceVersion? version;
             try
             {
-                modifiedOn = (await webResourceService.GetModifiedOnAsync(resourceId, ct))?.ModifiedOn;
+                version = await webResourceService.GetModifiedOnAsync(resourceId, ct);
             }
             catch (PpdsException ex)
             {
@@ -172,13 +172,15 @@ public partial class RpcMethodHandler
 
             return new WebResourcesGetModifiedOnResponse
             {
-                ModifiedOn = modifiedOn?.ToString("o")
+                ModifiedOn = version?.ModifiedOn.ToString("o"),
+                RowVersion = version?.RowVersion
             };
         }, cancellationToken);
     }
 
     /// <summary>
-    /// Updates the content of a web resource. Does NOT publish.
+    /// Updates the content of a web resource. Does NOT publish. With <paramref name="expectedRowVersion"/>, from
+    /// webResources/getModifiedOn, a resource changed since then is not written: the error is WebResource.Conflict.
     /// Maps to: ppds webresources update
     /// </summary>
     [JsonRpcMethod("webResources/update")]
@@ -188,6 +190,7 @@ public partial class RpcMethodHandler
         string? environmentUrl = null,
         string? profileName = null,
         string? confirmEnvironment = null,
+        string? expectedRowVersion = null,
         CancellationToken cancellationToken = default)
     {
         var resourceId = ReadRecordId(id, nameof(id));
@@ -204,7 +207,7 @@ public partial class RpcMethodHandler
             try
             {
                 var webResourceService = sp.GetRequiredService<IWebResourceService>();
-                await webResourceService.UpdateContentAsync(resourceId, content, ct);
+                await webResourceService.UpdateContentAsync(resourceId, content, ct, expectedRowVersion);
 
                 return new WebResourcesUpdateResponse
                 {
@@ -213,7 +216,7 @@ public partial class RpcMethodHandler
             }
             catch (PpdsException ex)
             {
-                // WebResource.NotFound and WebResource.NotEditable come from the service with their codes.
+                // WebResource.NotFound, WebResource.NotEditable and WebResource.Conflict come from the service with their codes.
                 throw MapPpdsToRpcException(ex);
             }
         }, cancellationToken);
@@ -348,6 +351,10 @@ public class WebResourcesGetModifiedOnResponse
     [JsonPropertyName("modifiedOn")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ModifiedOn { get; set; }
+
+    [JsonPropertyName("rowVersion")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RowVersion { get; set; }
 }
 
 public class WebResourcesUpdateResponse
