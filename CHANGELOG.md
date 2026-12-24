@@ -19,25 +19,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
-- The package has the PPDS icon on nuget.org, and every link in its readme works there.
+- The package has the PPDS icon on nuget.org, and every link in its readme works there. (#2585)
 
 ### PPDS.Mcp
 
 #### Fixed
 
-- The package has the PPDS icon on nuget.org.
+- The package has the PPDS icon on nuget.org. (#2585)
 
 ### PPDS.Dataverse
 
 #### Fixed
 
-- The package has the PPDS icon on nuget.org, and its page shows the readme of this package. It showed the readme of the whole toolkit, with a missing picture and links that led nowhere.
+- The package has the PPDS icon on nuget.org, and its page shows the readme of this package. It showed the readme of the whole toolkit, with a missing picture and links that led nowhere. (#2585)
 
 ### PPDS.Migration
 
 #### Fixed
 
-- The package has the PPDS icon on nuget.org, and its page shows the readme of this package. It showed the readme of the whole toolkit, with a missing picture and links that led nowhere.
+- The package has the PPDS icon on nuget.org, and its page shows the readme of this package. It showed the readme of the whole toolkit, with a missing picture and links that led nowhere. (#2585)
 
 ## [2.0.0] - 2026-12-24
 
