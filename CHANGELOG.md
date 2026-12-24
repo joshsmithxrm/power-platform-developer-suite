@@ -30,6 +30,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - On Linux without the library libsecret, a tool that needs a secret from the keyring says what to install. (#2547)
 
+### PPDS.Dataverse
+
+#### Fixed
+
+- When a connection source reports that the credential store cannot be used because a library is missing, the connection pool passes its message on in the `DataverseConnectionException` and does not try three times. (#2547)
+
 ### PPDS.Migration
 
 #### Fixed
