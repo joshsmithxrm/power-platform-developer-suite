@@ -9,6 +9,9 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 
 ### Changed
 
+- The skills are installed from the product repository,
+  `joshsmithxrm/power-platform-developer-suite`, also in GitHub Copilot CLI. The plugin
+  is still `ppds@ppds-skills`, so existing users add the new source and update.
 - The flag tables, the MCP tool list and the tested versions come from the published
   release candidate, CLI and MCP `2.0.0-rc.1`: 257 commands and 15 tools.
 - `ppds data update` and `ppds data delete` name a refused record with

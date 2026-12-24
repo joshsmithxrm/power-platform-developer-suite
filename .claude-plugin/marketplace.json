@@ -1,0 +1,21 @@
+{
+  "name": "ppds-skills",
+  "owner": {
+    "name": "Josh Smith"
+  },
+  "metadata": {
+    "description": "Skills for driving the Power Platform Developer Suite (PPDS) against Microsoft Dataverse"
+  },
+  "plugins": [
+    {
+      "name": "ppds",
+      "description": "PPDS Skills — auth, environments, safety model, SQL/FetchXML queries, plugins, solutions ALM, metadata, bulk data, web resources.",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/joshsmithxrm/power-platform-developer-suite.git",
+        "path": "skills",
+        "sha": "0000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}

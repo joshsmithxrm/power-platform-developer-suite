@@ -4,7 +4,8 @@ Edit the [website](../website/README.md) and [skills](../skills/CONTRIBUTING.md)
 on `main` here. Include related changes in the same product pull request.
 Keep engineering guides in `docs/`. The old site and marketplace repositories
 are frozen for retirement. Keep changes and release preparation here. Merging
-into `main` publishes neither package.
+into `main` publishes neither package. For the skills, the commit in
+[`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) decides what users get.
 
 | Repository | Purpose | Consumes from the main repo |
 |------------|---------|-----------------------------|

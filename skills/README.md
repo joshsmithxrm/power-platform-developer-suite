@@ -11,9 +11,9 @@ workflows and safety rules. The reference tables come directly from
 captured `ppds <command> --help` output.
 
 [Contribute changes](CONTRIBUTING.md) under `skills/` in the product
-repository. The installation commands below cover **0.1.2** from
+repository. The skills are installed from there too. The old repository,
 [joshsmithxrm/ppds-skills](https://github.com/joshsmithxrm/ppds-skills),
-which is frozen for retirement. Future packages will come from the product repository.
+stays at **0.1.2**, which describes PPDS 1.x.
 
 The package contains Markdown and reference files.
 
@@ -51,34 +51,41 @@ published tools. Prefer the installed tool's live `--help` when versions differ.
 
 ## Install — Claude Code
 
-As a plugin (recommended):
-
-```
-/plugin marketplace add joshsmithxrm/ppds-skills
-/plugin install ppds@ppds-skills
-```
-
-Or without the plugin system, copy the skill directories:
-
 ```bash
-git clone https://github.com/joshsmithxrm/ppds-skills
-mkdir -p ~/.claude/skills
-cp -r ppds-skills/skills/* ~/.claude/skills/          # personal, all projects
-# or into a repo:  cp -r ppds-skills/skills/* <your-repo>/.claude/skills/
+claude plugin marketplace add joshsmithxrm/power-platform-developer-suite
+claude plugin install ppds@ppds-skills
 ```
+
+In a session, `/plugin marketplace add` and `/plugin install` do the same.
+
+**You have the skills from `joshsmithxrm/ppds-skills`?** Run the first command, then
+`claude plugin update ppds@ppds-skills`. You don't need to uninstall anything. If you
+copied the folders into `~/.claude/skills/`, delete the seven `ppds-*` folders there first.
+
+To remove the skills: `claude plugin uninstall ppds@ppds-skills`, then
+`claude plugin marketplace remove ppds-skills`.
 
 ## Install — GitHub Copilot CLI
 
-Copilot CLI reads Agent Skills from `~/.copilot/skills/` (personal) or, per
-repo, from `.github/skills/`, `.claude/skills/`, or `.agents/skills/`:
-
 ```bash
-git clone https://github.com/joshsmithxrm/ppds-skills
-mkdir -p ~/.copilot/skills && cp -r ppds-skills/skills/* ~/.copilot/skills/
+copilot plugin marketplace add joshsmithxrm/power-platform-developer-suite
+copilot plugin install ppds@ppds-skills
 ```
 
-Then in a Copilot session: `/skills list` should show the seven `ppds-*`
-skills (`/skills reload` after copying mid-session).
+`copilot skill list` then shows the seven `ppds-*` skills. If you copied the folders into
+`~/.copilot/skills/` before, delete the seven `ppds-*` folders there first: Copilot uses
+the first skill it finds with a name.
+
+## Install — other agents
+
+Copy the skill folders to where your agent looks for them, such as `.agents/skills/` in
+your project. `main` can be ahead of the version that the commands above install.
+
+```bash
+git clone https://github.com/joshsmithxrm/power-platform-developer-suite
+mkdir -p <your-project>/.agents/skills
+cp -r power-platform-developer-suite/skills/skills/* <your-project>/.agents/skills/
+```
 
 Copy all seven folders, including their `references/` files. The core skill
 contains the capture provenance, so it remains available after a copy-only

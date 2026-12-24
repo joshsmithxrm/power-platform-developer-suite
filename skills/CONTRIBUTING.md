@@ -14,7 +14,7 @@ manifests, seven skill folders, captured help, evaluation suite and tools.
 The standalone repository's workflows, project settings, release skill and
 governance files stay outside the package.
 [joshsmithxrm/ppds-skills](https://github.com/joshsmithxrm/ppds-skills)
-is frozen for retirement. Its installation instructions cover the released 0.1.2 package.
+is frozen for retirement. It stays at 0.1.2.
 
 ## Edit a skill
 
@@ -85,5 +85,14 @@ for fixes. Update [CHANGELOG.md](CHANGELOG.md) and rerun the checks.
 Prepare future packages and [distribution](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/CROSS-REPO.md)
 from the reviewed `skills/` directory in the product repository.
 Preserve `ppds@ppds-skills`, plugin source `./` and the `skills/ppds-*/` paths
-inside the package. A merge does not publish the package. Publication requires
-separate approval.
+inside the package.
+
+A merge into `skills/` does not publish the package. Users get the commit that
+`.claude-plugin/marketplace.json` at the **repository root** names as `sha`. To publish:
+
+1. Merge the new version into `main`. Without a new version number, existing users
+   keep the old skills.
+2. With separate approval, put the commit of that merge on `main` into `sha`, in a pull
+   request of its own. Do not use a commit of the branch: a squash merge leaves it behind.
+   `tests/ci/test_skills_catalog.py` checks that the commit is on `main` and has a new
+   version. Merging the pull request publishes the package.
