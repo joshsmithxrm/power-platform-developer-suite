@@ -7,28 +7,24 @@ using PPDS.Migration.Progress;
 namespace PPDS.Migration.Import;
 
 /// <summary>
-/// The records with a user who is not in the user mapping, for which the importing user stands in
-/// (<see cref="Models.UserMappingCollection.UseCurrentUserAsDefault"/>). An owner is left out of the write, so that
-/// Dataverse gives a new record to the importing user and an existing record keeps its owner. Any other user
-/// column is sent with the importing user. Filled by parallel workers, and reported once, after the writes.
+/// The records sent without a user who is not in the user mapping
+/// (<see cref="Models.UserMappingCollection.UseCurrentUserAsDefault"/>). Dataverse gives a new record without an owner
+/// to the importing user, and any other user column of it stays empty unless Dataverse fills it. An existing record keeps what it has.
+/// Filled by parallel workers, and reported once, after the writes.
 /// </summary>
 internal sealed class UserFallbackTally
 {
-    // Columns is null for an owner. Unconfirmed is null for a value in the first write, whose outcome is known elsewhere.
-    private readonly record struct Entry(Guid Record, IReadOnlyList<string>? Columns, bool? Unconfirmed);
+    // Columns is null for an owner.
+    private readonly record struct Entry(Guid Record, IReadOnlyList<string>? Columns);
 
     private readonly ConcurrentDictionary<string, ConcurrentQueue<Entry>> _tables = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A record sent without its owner.</summary>
-    internal void AddOwner(string table, Guid record) => Add(table, new Entry(record, null, null));
+    internal void AddOwner(string table, Guid record) => Add(table, new Entry(record, null));
 
-    /// <summary>A record sent with the importing user in these columns.</summary>
+    /// <summary>A record sent without these user columns.</summary>
     internal void AddOther(string table, Guid record, IReadOnlyList<string> columns) =>
-        Add(table, new Entry(record, columns, null));
-
-    /// <summary>A deferred update, not rejected, that sent the importing user in these columns.</summary>
-    internal void AddDeferred(string table, Guid record, IReadOnlyList<string> columns, bool unconfirmed) =>
-        Add(table, new Entry(record, columns, unconfirmed));
+        Add(table, new Entry(record, columns));
 
     private void Add(string table, Entry entry) => _tables.GetOrAdd(table, _ => new()).Enqueue(entry);
 
@@ -47,14 +43,14 @@ internal sealed class UserFallbackTally
                 {
                     Code = ImportWarningCodes.UserMappingFallback,
                     Entity = table,
-                    Message = $"{owners} came with an owner who is not in the user mapping. {OwnerOutcome(owners, result, succeeded)}",
+                    Message = $"{owners} came with an owner who is not in the user mapping. {Outcome(owners, result, succeeded, OwnerTexts)}",
                     Impact = $"{owners} without the source owner"
                 };
             }
 
             var others = entries.Where(e => e.Columns != null).ToArray();
-            var changed = Count(table, others, written, succeeded);
-            if (changed.Number > 0)
+            var leftOut = Count(table, others, written, succeeded);
+            if (leftOut.Number > 0)
             {
                 var columns = others.SelectMany(e => e.Columns!).Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(column => column, StringComparer.Ordinal);
@@ -62,9 +58,9 @@ internal sealed class UserFallbackTally
                 {
                     Code = ImportWarningCodes.UserMappingFallback,
                     Entity = table,
-                    Message = $"{changed} came with a user who is not in the user mapping, in {string.Join(", ", columns)}. " +
-                              "The importing user was written there instead.",
-                    Impact = $"{changed} with the importing user in place of the source user"
+                    Message = $"{leftOut} came with a user who is not in the user mapping, in {string.Join(", ", columns)}. " +
+                              $"No value was sent there. {Outcome(leftOut, result, succeeded, ColumnTexts)}",
+                    Impact = $"{leftOut} without the source user"
                 };
             }
         }
@@ -85,10 +81,7 @@ internal sealed class UserFallbackTally
             // Rows without an id cannot be told apart.
             var rows = record.Key == Guid.Empty ? record.Count() : 1;
             if (written.Contains(table, record.Key))
-            {
-                if (record.Any(e => e.Unconfirmed != true)) confirmed += rows;
-                else unknown += rows;
-            }
+                confirmed += rows;
             else if (written.IsUnknown(table, record.Key) || !written.WasAttempted(table, record.Key))
                 unknown += rows;
         }
@@ -97,21 +90,31 @@ internal sealed class UserFallbackTally
         return new Tally(possible, possible == confirmed);
     }
 
+    private readonly record struct Texts(string AllNew, string AllExisting, string New, string Existing);
+
+    private static readonly Texts OwnerTexts = new(
+        "All are new and belong to the importing user.", "All existed already and kept their owner.",
+        "belong to the importing user", "kept their owner");
+
+    private static readonly Texts ColumnTexts = new(
+        "All are new and were created without that user.", "All existed already and kept their value.",
+        "were created without that user", "kept their value");
+
     // The target says how many rows of a table it created, not which ones.
-    private static string OwnerOutcome(Tally owners, EntityImportResult[] results, int succeeded)
+    private static string Outcome(Tally left, EntityImportResult[] results, int succeeded, Texts texts)
     {
-        if (owners.Exact && results.All(r => r.CreatedCount.HasValue && r.UpdatedCount.HasValue))
+        if (left.Exact && results.All(r => r.CreatedCount.HasValue && r.UpdatedCount.HasValue))
         {
             var created = results.Sum(r => r.CreatedCount!.Value);
             var updated = results.Sum(r => r.UpdatedCount!.Value);
             if (created == succeeded && updated == 0)
-                return "All are new and belong to the importing user.";
+                return texts.AllNew;
             if (updated == succeeded && created == 0)
-                return "All existed already and kept their owner.";
-            if (owners.Number == succeeded && created + updated == succeeded)
-                return $"{created:N0} new record(s) belong to the importing user, and {updated:N0} existing record(s) kept their owner.";
+                return texts.AllExisting;
+            if (left.Number == succeeded && created + updated == succeeded)
+                return $"{created:N0} new record(s) {texts.New}, and {updated:N0} existing record(s) {texts.Existing}.";
         }
 
-        return "New records belong to the importing user, and existing records kept their owner.";
+        return $"New records {texts.New}, and existing records {texts.Existing}.";
     }
 }

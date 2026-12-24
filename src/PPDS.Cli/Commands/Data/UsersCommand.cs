@@ -428,7 +428,7 @@ public static class UsersCommand
                 Console.Error.WriteLine(
                     "  then belongs to the user who runs data import or data copy, and a record that already exists keeps its owner.");
                 Console.Error.WriteLine(
-                    "  In other user columns, data import enters the user who runs it, and data copy sends the source user.");
+                    "  In other user columns, data import sends no value, so a record that already exists keeps its own. data copy sends the source user.");
             }
             Console.Error.WriteLine();
         }
