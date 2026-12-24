@@ -408,7 +408,6 @@ public partial class RpcMethodHandler
             SecureConfiguration = detail.SecureConfiguration,
             RequestId = detail.RequestId?.ToString(),
             // Additional fields (PT-01 through PT-09)
-            Stage = detail.OperationType.ToString(),
             ConstructorStartTime = detail.ConstructorStartTime?.ToString("o"),
             IsSystemCreated = detail.IsSystemCreated,
             CreatedById = detail.CreatedById?.ToString(),
@@ -553,10 +552,6 @@ public class PluginTraceDetailDto : PluginTraceInfoDto
     public string? RequestId { get; set; }
 
     // Additional fields (PT-01 through PT-09)
-    [JsonPropertyName("stage")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Stage { get; set; }
-
     [JsonPropertyName("constructorStartTime")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ConstructorStartTime { get; set; }

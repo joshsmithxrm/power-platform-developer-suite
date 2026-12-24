@@ -591,7 +591,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     <label class="toolbar-checkbox" title="Hide disabled steps">
         <input type="checkbox" id="hide-disabled-check" /> <span>Hide Disabled</span>
     </label>
-    <label class="toolbar-checkbox" title="Hide Microsoft-managed assemblies">
+    <label class="toolbar-checkbox" title="Hide what belongs to Microsoft: assemblies, packages, service endpoints, custom APIs and data sources">
         <input type="checkbox" id="hide-microsoft-check" /> <span>Hide Microsoft</span>
     </label>
     ${getEnvironmentPickerHtml()}

@@ -6,8 +6,9 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
-from typing import Any
+from typing import Any, Sequence
 import zipfile
 
 import pytest
@@ -29,6 +30,20 @@ def completed(
     return subprocess.CompletedProcess(command, returncode, stdout, stderr)
 
 
+# What esbuild writes for a panel, minified as in a release.
+PANEL_CODE = (
+    'localResourceRoots:[o.Uri.joinPath(e,"node_modules"),o.Uri.joinPath(e,"dist")]});'
+    'let r=t.asWebviewUri(o.Uri.joinPath(this.extensionUri,"node_modules","@vscode","kit","dist","kit.min.js")).toString(),'
+    'n=t.asWebviewUri(o.Uri.joinPath(this.extensionUri,"dist","traces-panel.js")).toString();'
+)
+PANEL_FILES = ("dist/extension.js", "dist/traces-panel.js", "node_modules/@vscode/kit/dist/kit.min.js")
+
+
+def write_panels(archive: zipfile.ZipFile, code: str = PANEL_CODE, files: Sequence[str] = PANEL_FILES) -> None:
+    for file in files:
+        archive.writestr(f"extension/{file}", code if file == "dist/extension.js" else "")
+
+
 def make_vsix(
     *,
     target: str,
@@ -36,6 +51,7 @@ def make_vsix(
     cli_version: str = "1.6.1",
     informational_version: str | None = None,
     rid: str | None = None,
+    panel_files: Sequence[str] = PANEL_FILES,
 ) -> bytes:
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
@@ -62,6 +78,7 @@ def make_vsix(
         )
         binary_name = "ppds.exe" if target.startswith("win32-") else "ppds"
         archive.writestr(f"extension/bin/{binary_name}", b"public bundled CLI")
+        write_panels(archive, files=panel_files)
     return stream.getvalue()
 
 
@@ -466,10 +483,11 @@ def test_marketplace_downloads_and_validates_every_target() -> None:
         ({"extension_version": "9.9.9"}, "VSIX version mismatch"),
         ({"cli_version": "9.9.9"}, "Bundled CLI version mismatch"),
         ({"rid": "wrong-rid"}, "Bundled CLI target mismatch"),
+        ({"panel_files": PANEL_FILES[:2]}, "does not contain: node_modules/@vscode/kit/dist/kit.min.js"),
     ],
 )
-def test_marketplace_version_and_target_mismatches_fail(
-    kwargs: dict[str, str], message: str
+def test_marketplace_version_target_and_content_mismatches_fail(
+    kwargs: dict[str, Any], message: str
 ) -> None:
     target = "linux-x64"
     contents = make_vsix(target=target, **kwargs)
@@ -480,6 +498,54 @@ def test_marketplace_version_and_target_mismatches_fail(
             extension_version="1.6.1",
             cli_version="1.6.1",
         )
+
+
+def panel_archive(**kwargs: Any) -> zipfile.ZipFile:
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        write_panels(archive, **kwargs)
+    return zipfile.ZipFile(stream)
+
+
+READABLE_PANEL_CODE = PANEL_CODE.replace(",", ",\n    ").replace('"', "'")
+
+
+@pytest.mark.parametrize("code", [PANEL_CODE, READABLE_PANEL_CODE], ids=["minified", "readable"])
+def test_every_file_that_a_panel_loads_must_be_in_the_package(code: str) -> None:
+    verifier.require_panel_files(panel_archive(code=code))
+    for missing in PANEL_FILES[1:]:
+        others = [file for file in PANEL_FILES if file != missing]
+        with pytest.raises(verifier.VerificationError, match=f"does not contain: {re.escape(missing)}$"):
+            verifier.require_panel_files(panel_archive(code=code, files=others))
+
+
+def test_every_file_that_a_packed_style_loads_must_be_in_the_package() -> None:
+    style = (
+        '@font-face{src:url("./icons-AB12.ttf") format("truetype")}.a{background:url(img/a.png?v=1)}'
+        ".b{background:url(data:image/png;base64,AAAA)}.c{background:url('https://example.test/x.png')}.d{fill:url(#mask)}"
+    )
+
+    def archive(*files: str) -> zipfile.ZipFile:
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as package:
+            write_panels(package)
+            package.writestr("extension/dist/traces-panel.css", style)
+            for file in files:
+                package.writestr(f"extension/{file}", "")
+        return zipfile.ZipFile(stream)
+
+    verifier.require_panel_files(archive("dist/icons-AB12.ttf", "dist/img/a.png"))
+    with pytest.raises(verifier.VerificationError, match=r"styles load .* does not contain: dist/icons-AB12\.ttf$"):
+        verifier.require_panel_files(archive("dist/img/a.png"))
+    with pytest.raises(verifier.VerificationError, match=r"does not contain: dist/img/a\.png$"):
+        verifier.require_panel_files(archive("dist/icons-AB12.ttf"))
+
+
+def test_a_check_that_no_longer_finds_the_files_of_a_panel_fails() -> None:
+    with pytest.raises(verifier.VerificationError, match="Cannot tell .*dist/traces-panel.js"):
+        verifier.require_panel_files(panel_archive(code="let r=t.asWebviewUri(where(name));"))
+    with pytest.raises(verifier.VerificationError, match="no panel script"):
+        verifier.require_panel_files(panel_archive(code="", files=PANEL_FILES[:1]))
 
 
 def test_failure_exits_with_escalation_and_no_rollback(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

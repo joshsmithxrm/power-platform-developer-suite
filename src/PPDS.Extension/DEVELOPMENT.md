@@ -89,7 +89,7 @@ Steps:
    - `handleMessage(message)`: the typed switch. `ready` calls `this.initializePanel(daemon, panelId, multipleInstances)`; `requestEnvironmentList` calls `this.handleEnvironmentPickerClick(...)`; `copyToClipboard` and `webviewError` call `handleCopyToClipboard` and `logWebviewError`.
    - `onInitialized()` and `onEnvironmentChanged()`: load the panel's data.
    - `onDaemonReconnected()` (optional): re-fetch data.
-   - `getHtmlContent(webview)`: HTML structure only, linking `dist/{name}-panel.css` and `dist/{name}-panel.js` with the nonce.
+   - `getHtmlContent(webview)`: HTML structure only, linking `dist/{name}-panel.css` and `dist/{name}-panel.js` with the nonce. Name each file as `vscode.Uri.joinPath(this.extensionUri, 'dist', '...')` with literal parts: the tests and the release checks read these calls to make sure that the package contains the files. `.vscodeignore` leaves `node_modules` out except for the files it lists.
 
    Existing panels keep a static `instances` list with a `MAX_PANELS` cap, a static `show(...)` factory and a static `instanceCount` getter; follow the same shape.
 3. **Webview script.** Get the API with `getVsCodeApi<{Name}PanelWebviewToHost>()`, call `installErrorHandler((msg) => vscode.postMessage(msg))`, add the typed `message` listener, and post `{ command: 'ready' }` last.

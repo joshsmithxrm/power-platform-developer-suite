@@ -11,6 +11,7 @@ import type {
 import type {
     MetadataEntityDetailDto,
     MetadataAttributeDto,
+    MetadataRelationshipDto,
     MetadataGlobalChoiceSummaryDto,
     MetadataOptionSetDto,
 } from '../../types.js';
@@ -18,7 +19,7 @@ import { assertNever } from './shared/assert-never.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable } from './shared/data-table.js';
-import { isAuxiliaryAttribute } from './shared/metadata-utils.js';
+import { isAuxiliaryAttribute, lookupTargetText, maxLengthText, requiredLevelText, yesNo } from './shared/metadata-utils.js';
 
 const vscode = getVsCodeApi<MetadataBrowserPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -48,6 +49,8 @@ let selectedChoiceName: string | null = null;
 let currentEntity: MetadataEntityDetailDto | null = null;
 let currentGlobalChoice: MetadataOptionSetDto | null = null;
 let activeTab = 'config';
+/** The right side shows that the list is loading, or an error, in place of what is selected. */
+let detailReplaced = false;
 let hideSystem = false;
 let intersectHiddenCount = 0;
 // #1368: auxiliary attributes (attributeOf != null) are hidden by default because
@@ -383,7 +386,7 @@ function applyFilter(): void {
     const totalShown = filteredEntities.length + filteredGlobalChoices.length;
     const totalAll = allEntities.length + allGlobalChoices.length;
     if (totalShown !== totalAll) {
-        filterCount.textContent = `${totalShown} of ${totalAll}`;
+        filterCount.textContent = `${totalShown} of ${totalAll} entities and choices`;
     } else {
         filterCount.textContent = '';
     }
@@ -537,9 +540,10 @@ function buildTabSearchBar(tabId: TabId, placeholder: string, onSearch: (term: s
 
     let searchTimer: ReturnType<typeof setTimeout> | null = null;
     input.addEventListener('input', () => {
+        tabSearchTerms[tabId] = input.value;
         if (searchTimer) clearTimeout(searchTimer);
         searchTimer = setTimeout(() => {
-            tabSearchTerms[tabId] = input.value;
+            if (!input.isConnected) return; // Another tab or table is on the page now.
             onSearch(input.value.toLowerCase().trim());
             // Update tab label to show search indicator
             renderTabBar();
@@ -596,7 +600,8 @@ function getFilteredAttributes(attrs: MetadataAttributeDto[]): MetadataAttribute
     return result.filter(a =>
         (a.displayName ?? '').toLowerCase().includes(term) ||
         a.logicalName.toLowerCase().includes(term) ||
-        a.attributeType.toLowerCase().includes(term)
+        a.attributeType.toLowerCase().includes(term) ||
+        (a.targets ?? []).some(target => target.toLowerCase().includes(term))
     );
 }
 
@@ -628,15 +633,17 @@ function renderAttributeTable(container: HTMLElement, attrs: MetadataAttributeDt
             },
             { key: 'logicalName', label: 'Logical Name', render: (a) => escapeHtml(a.logicalName) },
             { key: 'attributeType', label: 'Type', render: (a) => escapeHtml(a.attributeType) },
-            { key: 'requiredLevel', label: 'Required', render: (a) => escapeHtml(a.requiredLevel ?? '\u2014') },
-            { key: 'isCustomAttribute', label: 'Custom', render: (a) => a.isCustomAttribute ? '\u2713' : '\u2014' },
-            { key: 'maxLength', label: 'Max Length', render: (a) => a.maxLength !== null ? escapeHtml(String(a.maxLength)) : '\u2014' },
+            { key: 'targets', label: 'Lookup Target', render: (a) => escapeHtml(lookupTargetText(a)) },
+            { key: 'requiredLevel', label: 'Required', render: (a) => escapeHtml(requiredLevelText(a.requiredLevel)) },
+            { key: 'isCustomAttribute', label: 'Custom', render: (a) => yesNo(a.isCustomAttribute) },
+            { key: 'maxLength', label: 'Max Length', render: (a) => escapeHtml(maxLengthText(a)) },
             { key: 'description', label: 'Description', render: (a) => escapeHtml(a.description ?? '\u2014') },
         ],
         getRowId: (a) => a.logicalName,
         defaultSortKey: 'displayName',
         defaultSortDirection: 'asc',
         emptyMessage: 'No attributes',
+        tableClass: 'data-table attribute-table',
         // MB-05: click to show properties panel
         onRowClick: (a) => showAttributePropertiesPanel(a, wrapper),
         // #1368: mark auxiliary rows so they read as plumbing, not broken fields
@@ -711,7 +718,7 @@ function showAttributePropertiesPanel(attr: MetadataAttributeDto, container: HTM
             ['Attribute Of', fmt(attr.attributeOf)],
             ['Type', fmt(attr.attributeType)],
             ['Type Name', fmt(attr.attributeTypeName)],
-            ['Required Level', fmt(attr.requiredLevel)],
+            ['Required Level', attr.requiredLevel ? requiredLevelText(attr.requiredLevel) : null],
             ['Source Type', sourceType],
             ['Description', fmt(attr.description)],
         ]],
@@ -859,6 +866,12 @@ function renderConfigTab(): void {
         {
             title: 'Identity',
             rows: [
+                ['Schema Name', currentEntity.schemaName || '\u2014'],
+                ['Primary Id Column', currentEntity.primaryIdAttribute ?? '\u2014'],
+                ['Primary Name Column', currentEntity.primaryNameAttribute ?? '\u2014'],
+                ['Entity Set Name', currentEntity.entitySetName ?? '\u2014'],
+                ['Ownership', currentEntity.ownershipType ?? '\u2014'],
+                ['Object Type Code', String(currentEntity.objectTypeCode ?? '\u2014')],
                 ['Plural Name', currentEntity.pluralName ?? '\u2014'],
                 ['Logical Collection Name', currentEntity.logicalCollectionName ?? '\u2014'],
                 ['Primary Image Attribute', currentEntity.primaryImageAttribute ?? '\u2014'],
@@ -867,34 +880,27 @@ function renderConfigTab(): void {
         {
             title: 'Features',
             rows: [
-                ['Quick Create Enabled', currentEntity.isQuickCreateEnabled ? '\u2713' : '\u2014'],
-                ['Duplicate Detection Enabled', currentEntity.isDuplicateDetectionEnabled ? '\u2713' : '\u2014'],
-                ['Valid for Queue', currentEntity.isValidForQueue ? '\u2713' : '\u2014'],
-                ['Valid for Advanced Find', currentEntity.isValidForAdvancedFind ? '\u2713' : '\u2014'],
-                ['Business Process Enabled', currentEntity.isBusinessProcessEnabled ? '\u2713' : '\u2014'],
+                ['Quick Create Enabled', yesNo(currentEntity.isQuickCreateEnabled)],
+                ['Duplicate Detection Enabled', yesNo(currentEntity.isDuplicateDetectionEnabled)],
+                ['Valid for Queue', yesNo(currentEntity.isValidForQueue)],
+                ['Valid for Advanced Find', yesNo(currentEntity.isValidForAdvancedFind)],
+                ['Business Process Enabled', yesNo(currentEntity.isBusinessProcessEnabled)],
             ],
         },
         {
             title: 'Auditing & Tracking',
             rows: [
-                ['Audit Enabled', currentEntity.isAuditEnabled ? '\u2713' : '\u2014'],
-                ['Change Tracking Enabled', currentEntity.changeTrackingEnabled ? '\u2713' : '\u2014'],
+                ['Audit Enabled', yesNo(currentEntity.isAuditEnabled)],
+                ['Change Tracking Enabled', yesNo(currentEntity.changeTrackingEnabled)],
             ],
         },
         {
             title: 'Relationships',
             rows: [
-                ['Has Notes', currentEntity.hasNotes ? '\u2713' : '\u2014'],
-                ['Has Activities', currentEntity.hasActivities ? '\u2713' : '\u2014'],
-                ['Is Activity Party', currentEntity.isActivityParty ? '\u2713' : '\u2014'],
-                ['Is Intersect', currentEntity.isIntersect ? '\u2713' : '\u2014'],
-            ],
-        },
-        {
-            title: 'Bulk API Support',
-            rows: [
-                ['Can Create Multiple', currentEntity.canCreateMultiple ? '\u2713' : '\u2014'],
-                ['Can Update Multiple', currentEntity.canUpdateMultiple ? '\u2713' : '\u2014'],
+                ['Has Notes', yesNo(currentEntity.hasNotes)],
+                ['Has Activities', yesNo(currentEntity.hasActivities)],
+                ['Is Activity Party', yesNo(currentEntity.isActivityParty)],
+                ['Is Intersect', yesNo(currentEntity.isIntersect)],
             ],
         },
     ];
@@ -925,6 +931,17 @@ function renderConfigTab(): void {
     tabContent.appendChild(wrapper);
 }
 
+// ── Cascade rules, for 1:N and N:1 ──
+type CascadeRules = Pick<MetadataRelationshipDto,
+    'cascadeDelete' | 'cascadeAssign' | 'cascadeShare' | 'cascadeUnshare' | 'cascadeReparent' | 'cascadeMerge'>;
+
+const CASCADE_COLUMNS = (['Delete', 'Assign', 'Share', 'Unshare', 'Reparent', 'Merge'] as const).map(action => ({
+    key: `cascade${action}`,
+    label: `Cascade ${action}`,
+    render: (row: { cascade: CascadeRules }) => escapeHtml(row.cascade[`cascade${action}`] ?? '\u2014'),
+    className: '120px',
+}));
+
 // ── 1:N Relationships tab ──
 function renderOneToManyTab(): void {
     if (!currentEntity) return;
@@ -941,7 +958,7 @@ interface OneToManyRow {
     schemaName: string;
     referencingEntity: string;
     referencingAttribute: string;
-    cascadeDelete: string;
+    cascade: CascadeRules;
 }
 
 function getFiltered1N(): OneToManyRow[] {
@@ -950,7 +967,7 @@ function getFiltered1N(): OneToManyRow[] {
         schemaName: rel.schemaName,
         referencingEntity: rel.referencingEntity ?? '\u2014',
         referencingAttribute: rel.referencingAttribute ?? '\u2014',
-        cascadeDelete: rel.cascadeDelete ?? '\u2014',
+        cascade: rel,
     }));
 
     const term = (tabSearchTerms['1n'] ?? '').toLowerCase().trim();
@@ -981,8 +998,9 @@ function renderOneToManyTable(container: HTMLElement): void {
                     : '\u2014',
             },
             { key: 'referencingAttribute', label: 'Referencing Attribute', render: (r) => escapeHtml(r.referencingAttribute) },
-            { key: 'cascadeDelete', label: 'Cascade Delete', render: (r) => escapeHtml(r.cascadeDelete) },
+            ...CASCADE_COLUMNS,
         ],
+        tableClass: 'data-table cascade-table',
         getRowId: (r) => r.schemaName,
         defaultSortKey: 'schemaName',
         defaultSortDirection: 'asc',
@@ -1010,7 +1028,7 @@ interface ManyToOneRow {
     schemaName: string;
     referencedEntity: string;
     referencingAttribute: string;
-    cascadeDelete: string;
+    cascade: CascadeRules;
 }
 
 function getFilteredN1(): ManyToOneRow[] {
@@ -1019,7 +1037,7 @@ function getFilteredN1(): ManyToOneRow[] {
         schemaName: rel.schemaName,
         referencedEntity: rel.referencedEntity ?? '\u2014',
         referencingAttribute: rel.referencingAttribute ?? '\u2014',
-        cascadeDelete: rel.cascadeDelete ?? '\u2014',
+        cascade: rel,
     }));
 
     const term = (tabSearchTerms['n1'] ?? '').toLowerCase().trim();
@@ -1049,8 +1067,9 @@ function renderManyToOneTable(container: HTMLElement): void {
                     : '\u2014',
             },
             { key: 'referencingAttribute', label: 'Referencing Attribute', render: (r) => escapeHtml(r.referencingAttribute) },
-            { key: 'cascadeDelete', label: 'Cascade Delete', render: (r) => escapeHtml(r.cascadeDelete) },
+            ...CASCADE_COLUMNS,
         ],
+        tableClass: 'data-table cascade-table',
         getRowId: (r) => r.schemaName,
         defaultSortKey: 'schemaName',
         defaultSortDirection: 'asc',
@@ -1276,10 +1295,10 @@ function renderPrivilegesTable(container: HTMLElement): void {
         columns: [
             { key: 'name', label: 'Name', render: (p) => escapeHtml(p.name) },
             { key: 'privilegeType', label: 'Type', render: (p) => escapeHtml(p.privilegeType) },
-            { key: 'canBeLocal', label: 'Local', render: (p) => p.canBeLocal ? '\u2713' : '\u2014' },
-            { key: 'canBeDeep', label: 'Deep', render: (p) => p.canBeDeep ? '\u2713' : '\u2014' },
-            { key: 'canBeGlobal', label: 'Global', render: (p) => p.canBeGlobal ? '\u2713' : '\u2014' },
-            { key: 'canBeBasic', label: 'Basic', render: (p) => p.canBeBasic ? '\u2713' : '\u2014' },
+            { key: 'canBeLocal', label: 'Local', render: (p) => yesNo(p.canBeLocal) },
+            { key: 'canBeDeep', label: 'Deep', render: (p) => yesNo(p.canBeDeep) },
+            { key: 'canBeGlobal', label: 'Global', render: (p) => yesNo(p.canBeGlobal) },
+            { key: 'canBeBasic', label: 'Basic', render: (p) => yesNo(p.canBeBasic) },
         ],
         getRowId: (p) => p.name,
         defaultSortKey: 'name',
@@ -1633,6 +1652,23 @@ function forgetEnvironment(): void {
     document.querySelector('.context-menu')?.remove();
 }
 
+/** After the list was loaded again: gets what is selected again too, or lets go of a table that is gone. */
+function reloadSelection(): void {
+    detailReplaced = false;
+    if (selectedChoiceName) {
+        vscode.postMessage({ command: 'selectGlobalChoice', name: selectedChoiceName });
+    } else if (selectedEntityName && allEntities.some(e => e.logicalName === selectedEntityName)) {
+        vscode.postMessage({ command: 'selectEntity', logicalName: selectedEntityName });
+    } else {
+        selectedEntityName = null;
+        currentEntity = null;
+        currentGlobalChoice = null;
+        tabBar.innerHTML = '';
+        updateBreadcrumb();
+        renderTabContent();
+    }
+}
+
 // ── Message handling ──
 onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
     switch (msg.command) {
@@ -1662,13 +1698,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
             intersectHiddenCount = msg.intersectHiddenCount;
             entitySearchEl.value = '';
             applyFilter();
-            if (!currentEntity && !currentGlobalChoice) {
-                tabContent.innerHTML = '';
-                const empty = document.createElement('div');
-                empty.className = 'empty-state';
-                empty.textContent = 'Select an entity to view details';
-                tabContent.appendChild(empty);
-            }
+            if (detailReplaced) reloadSelection();
             {
                 const reconnectBanner = document.getElementById('reconnect-banner');
                 if (reconnectBanner) reconnectBanner.style.display = 'none';
@@ -1680,6 +1710,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
             applyFilter();
             break;
         case 'entityDetailLoading':
+            detailReplaced = false;
             tabContent.innerHTML = '';
             {
                 const loadingDiv = document.createElement('div');
@@ -1694,6 +1725,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
             }
             break;
         case 'globalChoiceDetailLoading':
+            detailReplaced = false;
             tabContent.innerHTML = '';
             {
                 const loadingDiv = document.createElement('div');
@@ -1708,14 +1740,17 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
             }
             break;
         case 'entityDetailLoaded':
+            detailReplaced = false;
+            // The same table again, after a refresh or a change to a column: its tab stays open.
+            if (currentEntity?.logicalName !== msg.entity.logicalName) activeTab = 'config';
             currentEntity = msg.entity;
             currentGlobalChoice = null;
-            activeTab = 'config';
             updateBreadcrumb();
             renderTabBar();
             renderTabContent();
             break;
         case 'globalChoiceDetailLoaded':
+            detailReplaced = false;
             currentGlobalChoice = msg.choice;
             currentEntity = null;
             activeTab = 'choice-detail';
@@ -1749,6 +1784,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
             break;
         case 'loading':
             if (msg.environmentChanged) forgetEnvironment();
+            detailReplaced = true;
             entityListEl.innerHTML = '';
             tabContent.innerHTML = '';
             {
@@ -1768,6 +1804,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
         case 'error':
             (refreshBtn as HTMLButtonElement).disabled = false;
             refreshBtn.textContent = 'Refresh';
+            detailReplaced = true;
             tabContent.innerHTML = '';
             {
                 const errorDiv = document.createElement('div');

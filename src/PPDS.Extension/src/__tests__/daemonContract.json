@@ -1,5 +1,6 @@
 {
   "_heartbeat": { "oneObject": false, "required": [], "optional": [] },
+  "auth/cancelBrowserSignIn": { "oneObject": false, "required": ["id"], "optional": [] },
   "auth/list": { "oneObject": false, "required": [], "optional": [] },
   "auth/select": { "oneObject": false, "required": [], "optional": ["index", "name"] },
   "auth/who": { "oneObject": false, "required": [], "optional": [] },

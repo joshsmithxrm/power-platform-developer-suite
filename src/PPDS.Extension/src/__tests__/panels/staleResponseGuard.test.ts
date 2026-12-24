@@ -2,8 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../../daemonClient.js';
+import { ConnectionReferencesPanel } from '../../panels/ConnectionReferencesPanel.js';
 import { EnvironmentVariablesPanel } from '../../panels/EnvironmentVariablesPanel.js';
 import { ImportJobsPanel } from '../../panels/ImportJobsPanel.js';
+import { MetadataBrowserPanel } from '../../panels/MetadataBrowserPanel.js';
+import { PluginTracesPanel } from '../../panels/PluginTracesPanel.js';
 import { SolutionsPanel } from '../../panels/SolutionsPanel.js';
 import { showContextPicker } from '../../panels/environmentPicker.js';
 
@@ -349,5 +352,78 @@ describe('per-item scopes', () => {
         expect(posted().filter((m: any) => m.command === 'editVariableDialog')).toEqual([]);
         expect(environmentVariablesSet).toHaveBeenCalledWith('ppds_secret', 'new-value', ENV_B, 'p', undefined);
         expect(posted().some((m: any) => m.command === 'variableSaved')).toBe(true);
+    });
+});
+
+describe('what the page shows now', () => {
+    const show = (Panel: any, extra: Record<string, unknown>) => {
+        const panel = Panel.show({}, baseDaemon(extra), ENV_A, 'A');
+        panels.push(panel);
+        return { panel, posted: messagesOf() };
+    };
+    const commands = (posted: () => any[], ...names: string[]) => posted().map(m => m.command).filter(c => names.includes(c));
+
+    it.each([
+        ['a table', 'a choice', { command: 'selectEntity', logicalName: 'account' }, { command: 'selectGlobalChoice', name: 'color' }, 'globalChoiceDetailLoaded'],
+        ['a choice', 'a table', { command: 'selectGlobalChoice', name: 'color' }, { command: 'selectEntity', logicalName: 'account' }, 'entityDetailLoaded'],
+    ])('a slow answer for %s does not replace %s that was selected after it', async (_first, _second, first, second, shown) => {
+        const table = deferred();
+        const choice = deferred();
+        const { panel, posted } = show(MetadataBrowserPanel, { metadataEntity: () => table.promise, metadataGlobalOptionSet: () => choice.promise });
+
+        void panel.handleMessage(first);
+        void panel.handleMessage(second);
+        const [early, late] = first.command === 'selectEntity' ? [choice, table] : [table, choice];
+        early.resolve({ entity: {}, optionSet: {} });
+        await flush();
+        late.resolve({ entity: {}, optionSet: {} });
+        await flush();
+
+        expect(commands(posted, 'entityDetailLoaded', 'globalChoiceDetailLoaded')).toEqual([shown]);
+    });
+
+    it('a slow timeline does not land in the trace that was opened after it', async () => {
+        const timeline = deferred();
+        const { panel, posted } = show(PluginTracesPanel, { pluginTracesGet: async (id: string) => ({ trace: { id } }), pluginTracesTimeline: () => timeline.promise });
+
+        await panel.handleMessage({ command: 'selectTrace', id: '1' });
+        void panel.handleMessage({ command: 'loadTimeline', correlationId: 'c1' });
+        await panel.handleMessage({ command: 'selectTrace', id: '2' });
+        timeline.resolve({ nodes: [] });
+        await flush();
+
+        expect(commands(posted, 'traceDetailLoaded', 'timelineLoaded')).toEqual(['traceDetailLoaded', 'traceDetailLoaded']);
+    });
+
+    it.each([
+        ['analysis', 'refresh', ['analyze', 'refresh'], 'connectionReferencesLoaded'],
+        ['refresh', 'analysis', ['refresh', 'analyze'], 'analyzeResult'],
+    ])('a slow %s does not replace the %s of connection references that was asked for after it', async (_first, _second, [first, second], shown) => {
+        const list = deferred();
+        const analysis = deferred();
+        const { panel, posted } = show(ConnectionReferencesPanel, { connectionReferencesList: () => list.promise, connectionReferencesAnalyze: () => analysis.promise });
+        const answerList = () => list.resolve({ references: [], totalCount: 0 });
+        const answerAnalysis = () => analysis.resolve({ orphanedReferences: [], orphanedFlows: [], totalReferences: 0, totalFlows: 0 });
+
+        void panel.handleMessage({ command: first });
+        void panel.handleMessage({ command: second });
+        for (const answer of first === 'analyze' ? [answerList, answerAnalysis] : [answerAnalysis, answerList]) {
+            answer();
+            await flush();
+        }
+
+        expect(commands(posted, 'connectionReferencesLoaded', 'analyzeResult')).toEqual([shown]);
+    });
+
+    it('shows the details of every opened connection reference, not only the last one', async () => {
+        const answers: Record<string, Deferred<any>> = { a: deferred(), b: deferred() };
+        const { panel, posted } = show(ConnectionReferencesPanel, { connectionReferencesGet: (name: string) => answers[name].promise });
+
+        void panel.handleMessage({ command: 'getDetail', logicalName: 'a' });
+        void panel.handleMessage({ command: 'getDetail', logicalName: 'b' });
+        for (const name of ['b', 'a']) answers[name].resolve({ reference: { logicalName: name, flows: [] } });
+        await flush();
+
+        expect(posted().filter((m: any) => m.command === 'connectionReferenceDetailLoaded').map((m: any) => m.detail.logicalName).sort()).toEqual(['a', 'b']);
     });
 });

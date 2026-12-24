@@ -340,7 +340,7 @@ function insertInlineDetail(logicalName: string, detail: ConnectionReferenceDeta
     html += '<div class="cr-detail-item"><span class="detail-label">Managed:</span> <span>' + escapeHtml(detail.isManaged ? 'Yes' : 'No') + '</span></div>';
 
     // Shared
-    if (detail.connectionIsShared !== null) {
+    if (detail.connectionIsShared != null) {
         html += '<div class="cr-detail-item"><span class="detail-label">Shared:</span> <span>' + escapeHtml(detail.connectionIsShared ? 'Yes' : 'No') + '</span></div>';
     }
 
@@ -695,6 +695,9 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
             }
             break;
         case 'analyzeResult':
+            // A refresh that this analysis replaced does not answer any more.
+            (refreshBtn as HTMLButtonElement).disabled = false;
+            refreshBtn.textContent = 'Refresh';
             renderAnalysis(msg.result);
             break;
         case 'solutionListLoaded':
@@ -718,8 +721,9 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
                 }
             }
             // Preserve loaded table state on operational errors (bind/detail/analyze/sync).
-            // Only replace the main content if the table is empty — i.e. an initial-load failure.
-            if (table.getItems().length === 0) {
+            // Only replace the main content if the table is empty, or if it is not on the page because
+            // the load that failed had put "Loading..." there.
+            if (table.getItems().length === 0 || content.querySelector(':scope > .loading-state')) {
                 content.innerHTML = '<div class="error-state">' + escapeHtml(msg.message) + '</div>';
             }
             statusText.textContent = 'Error: ' + msg.message;

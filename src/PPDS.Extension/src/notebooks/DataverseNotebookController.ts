@@ -304,8 +304,10 @@ export class DataverseNotebookController implements vscode.Disposable {
         )])];
     }
 
+    /** Only the message. VS Code prints the name and the stack of an error it is given, and those are of PPDS's own code. */
     private errorOutput(error: unknown): vscode.NotebookCellOutput {
-        return new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.error(error instanceof Error ? error : new Error(String(error)))]);
+        const message = error instanceof Error ? error.message : String(error);
+        return new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.error({ name: '', message, stack: '' })]);
     }
 
     private async executeCell(cell: vscode.NotebookCell, state: NotebookState, run: NotebookRun, context: NotebookExecutionContext): Promise<void> {

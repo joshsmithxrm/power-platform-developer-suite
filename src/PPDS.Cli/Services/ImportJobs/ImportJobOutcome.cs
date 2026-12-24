@@ -17,6 +17,26 @@ public sealed record ImportJobOutcome(bool Succeeded, bool HasWarnings, string? 
 {
     private const int MaxReasons = 3;
 
+    /// <summary>True when the record says "failure". Without this and <see cref="Succeeded"/>, the outcome is not known.</summary>
+    public bool StatesFailure { get; private init; }
+
+    /// <summary>
+    /// How an import ended, from its own result, and why it did not succeed: Succeeded, Failed, or Unknown when the
+    /// result does not say. A job that has not ended is In Progress.
+    /// </summary>
+    /// <param name="job">The import job.</param>
+    /// <param name="data">The job's data XML, or null when it has none.</param>
+    public static (string Status, string? Reason) ReadStatus(ImportJobInfo job, string? data)
+    {
+        if (!job.IsComplete)
+        {
+            return (job.Status, null);
+        }
+
+        var outcome = Read(data);
+        return (outcome.Succeeded ? "Succeeded" : outcome.StatesFailure ? "Failed" : "Unknown", outcome.Reason);
+    }
+
     /// <summary>
     /// Reads the outcome from an import job's data XML.
     /// </summary>
@@ -56,11 +76,12 @@ public sealed record ImportJobOutcome(bool Succeeded, bool HasWarnings, string? 
             return new ImportJobOutcome(true, true, null);
         }
 
-        return ReadReason(root) is { } reason
+        var outcome = ReadReason(root) is { } reason
             ? new ImportJobOutcome(false, false, reason, StatesReason: true)
             : new ImportJobOutcome(false, false, string.IsNullOrWhiteSpace(stated)
                 ? "The job's result does not say whether it succeeded."
                 : $"The job's result is '{stated}', without a reason.");
+        return outcome with { StatesFailure = string.Equals(stated, "failure", StringComparison.OrdinalIgnoreCase) };
     }
 
     private static string? ReadReason(XElement root)

@@ -42,7 +42,7 @@ describe('PluginTracesPanel message types', () => {
         it('covers all commands', () => {
             const messages: PluginTracesPanelHostToWebview[] = [
                 { command: 'updateEnvironment', name: 'dev', envType: 'Sandbox', envColor: '#00ff00' },
-                { command: 'tracesLoaded', traces: [], totalCount: 0 },
+                { command: 'tracesLoaded', traces: [], totalCount: 0, limit: 100, filtered: false },
                 {
                     command: 'traceDetailLoaded',
                     trace: {
@@ -64,7 +64,6 @@ describe('PluginTracesPanel message types', () => {
                         configuration: null,
                         secureConfiguration: null,
                         requestId: 'req-1',
-                        stage: 'PreOperation',
                         constructorStartTime: '2026-03-17T00:00:00Z',
                         isSystemCreated: false,
                         createdById: 'user-1',
@@ -162,7 +161,6 @@ describe('PluginTracesPanel message types', () => {
                 configuration: '<config>value</config>',
                 secureConfiguration: null,
                 requestId: 'req-xyz',
-                stage: 'PostOperation',
                 constructorStartTime: '2026-03-17T12:00:00Z',
                 isSystemCreated: false,
                 createdById: 'user-abc',
@@ -198,7 +196,6 @@ describe('PluginTracesPanel message types', () => {
                 configuration: null,
                 secureConfiguration: null,
                 requestId: null,
-                stage: null,
                 constructorStartTime: null,
                 isSystemCreated: false,
                 createdById: null,

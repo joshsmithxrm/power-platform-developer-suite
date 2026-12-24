@@ -232,7 +232,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     }
 
     private async loadConnectionReferenceDetail(logicalName: string): Promise<void> {
-        const isCurrent = this.beginRequest('detail');
+        const isCurrent = this.beginRequest(`detail:${logicalName}`); // Several rows can be open.
         try {
             const result = await this.daemon.connectionReferencesGet(logicalName, this.environmentUrl, this.profileName);
             if (!isCurrent()) return;
@@ -273,7 +273,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     }
 
     private async runAnalysis(): Promise<void> {
-        const isCurrent = this.beginRequest('analysis');
+        const isCurrent = this.beginRequest('list'); // The analysis takes the place of the list.
         try {
             this.postMessage({ command: 'loading' });
             const result = await this.daemon.connectionReferencesAnalyze(this.environmentUrl, this.profileName);

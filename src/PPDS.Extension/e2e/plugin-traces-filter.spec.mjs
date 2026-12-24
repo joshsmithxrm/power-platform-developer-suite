@@ -45,7 +45,7 @@ test('Delete selected deletes the trace that was chosen in the timeline', async 
     const panel = await open(page);
     await page.locator('.data-table-row[data-id="a"]').click();
     await page.locator('.detail-tab[data-tab="timeline"]').click();
-    await page.locator('#tab-timeline').getByText('Trace.B').click();
+    await page.locator('#tab-timeline').getByTitle('Trace.B').click();
     await expect(page.locator('.data-table-row.selected')).toHaveAttribute('data-id', 'b');
 
     await deleteSelected(page);
@@ -56,7 +56,7 @@ test('Delete selected deletes nothing when the trace of the timeline is not in t
     const panel = await open(page);
     await page.locator('.data-table-row[data-id="a"]').click();
     await page.locator('.detail-tab[data-tab="timeline"]').click();
-    await page.locator('#tab-timeline').getByText('Trace.C').click();
+    await page.locator('#tab-timeline').getByTitle('Trace.C').click();
     await expect(page.locator('.data-table-row.selected')).toHaveCount(0);
 
     await deleteSelected(page);
@@ -106,9 +106,47 @@ test('A trace of the timeline far down a long list is scrolled to', async ({ pag
     await page.locator('#refresh-btn').click();
     await page.locator('.data-table-row[data-id="t0"]').click();
     await page.locator('.detail-tab[data-tab="timeline"]').click();
-    await page.locator('#tab-timeline').getByText('Trace.400').click();
+    await page.locator('#tab-timeline').getByTitle('Trace.400').click();
     await expect(page.locator('.data-table-row.selected')).toHaveAttribute('data-id', 't400');
     await expect(page.locator('.data-table-row.selected')).toBeInViewport();
+});
+
+test('The count is honest, and Load more adds older traces without losing the place', async ({ page }) => {
+    const panel = await open(page);
+    const status = page.locator('#status-text');
+    const more = page.locator('#load-more-btn');
+    await expect(status).toHaveText('2 traces');
+    await expect(more).toBeHidden();
+
+    const all = Array.from({ length: 1374 }, (_, i) => trace(`t${i}`, `Contoso.Plugins.Trace${i}, Contoso, Version=1.0.0.0`));
+    panel.answers.pluginTracesList = (_filter, top) => ({ traces: all.slice(0, top), totalCount: all.length });
+    await page.locator('#refresh-btn').click();
+    await expect(status).toHaveText(/^Newest 100 of 1.?374 traces$/);
+    const cells = page.locator('.data-table-row[data-id="t0"] td');
+    await expect(cells.nth(1)).toHaveText(/:05/);
+    await expect(cells.nth(4)).toHaveText('Trace0 Contoso.Plugins');
+
+    const list = page.locator('.data-table-scroll');
+    await list.evaluate(element => { element.scrollTop = 1500; });
+    await more.click();
+    await expect(status).toHaveText(/^Newest 600 of 1.?374 traces$/);
+    expect(await list.evaluate(element => element.scrollTop)).toBe(1500);
+
+    await page.locator('#search-input').fill('trace599');
+    await expect(status).toHaveText(/^1 found in the newest 600 of 1.?374 traces$/);
+    await page.locator('#search-input').fill('');
+
+    const answer = panel.answers.pluginTracesList;
+    panel.answers.pluginTracesList = () => { throw new Error('refused'); };
+    await more.click();
+    await expect(page.locator('#request-error')).toContainText('refused');
+    await expect(status).toHaveText(/^Newest 600/);
+    await expect(more).toBeEnabled();
+    panel.answers.pluginTracesList = answer;
+    await more.click();
+    await more.click();
+    await expect(status).toHaveText(/^1.?374 traces$/);
+    await expect(more).toBeHidden();
 });
 
 test('A list that fails leaves nothing to delete, export or search', async ({ page }) => {

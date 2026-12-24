@@ -73,6 +73,21 @@ public partial class RpcMethodHandler
     internal void CacheDiscoveredEnvironments(string profileKey, string identity, List<EnvironmentInfo> environments)
         => _envCacheByProfile[profileKey] = (environments, (DateTime.UtcNow + DiscoveryCacheTtl).Ticks, identity);
 
+    /// <summary>Asks Global Discovery. Tests replace it, so that none signs in.</summary>
+    internal Func<AuthProfile, string, CancellationToken, Task<IReadOnlyList<DiscoveredEnvironment>>> DiscoverEnvironments
+    {
+        get => _discoverEnvironments ?? AskGlobalDiscoveryAsync;
+        set => _discoverEnvironments = value;
+    }
+
+    private Func<AuthProfile, string, CancellationToken, Task<IReadOnlyList<DiscoveredEnvironment>>>? _discoverEnvironments;
+
+    private async Task<IReadOnlyList<DiscoveredEnvironment>> AskGlobalDiscoveryAsync(AuthProfile profile, string profileKey, CancellationToken cancellationToken)
+    {
+        using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
+        return await gds.DiscoverEnvironmentsAsync(cancellationToken);
+    }
+
     #region Environment Methods
 
     /// <summary>
@@ -104,10 +119,10 @@ public partial class RpcMethodHandler
         else
         {
             discovered = new List<EnvironmentInfo>();
+            var signInStopped = false;
             try
             {
-                using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
-                var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
+                var environments = await DiscoverEnvironments(profile, profileKey, cancellationToken);
                 discovered = environments.Select(e => new EnvironmentInfo
                 {
                     Id = e.Id,
@@ -129,8 +144,11 @@ public partial class RpcMethodHandler
             {
                 // Discovery may fail for SPNs or when offline — continue with configured only
                 _logger.LogDebug(ex, "Environment discovery failed, using configured environments only");
+                signInStopped = ExceptionMapper.FindSignInRefusal(ex)?.ErrorCode is ErrorCodes.Auth.SignInTimedOut or ErrorCodes.Operation.Cancelled;
             }
-            CacheDiscoveredEnvironments(profileKey, identity, discovered);
+            // The next request then asks for the sign-in again, instead of showing an empty list for a while.
+            if (!signInStopped)
+                CacheDiscoveredEnvironments(profileKey, identity, discovered);
         }
 
         // 2. Get configured environments from environments.json and tag discovered envs with profile

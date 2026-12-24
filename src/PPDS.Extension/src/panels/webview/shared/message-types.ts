@@ -146,6 +146,8 @@ export type ImportJobsPanelWebviewToHost =
 export type ImportJobsPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'importJobsLoaded'; jobs: ImportJobViewDto[]; totalCount: number }
+    /** What the import's own result says, once a job was opened. */
+    | { command: 'importJobResult'; id: string; status: string; reason: string | null }
     | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
@@ -177,7 +179,6 @@ export interface PluginTraceDetailViewDto extends PluginTraceViewDto {
     secureConfiguration: string | null;
     requestId: string | null;
     // Additional fields (PT-01 through PT-09)
-    stage: string | null;
     constructorStartTime: string | null;
     isSystemCreated: boolean;
     createdById: string | null;
@@ -221,6 +222,7 @@ export interface AdvancedQueryViewDto {
 export type PluginTracesPanelWebviewToHost =
     | { command: 'ready' }
     | { command: 'refresh' }
+    | { command: 'loadMore' }
     | { command: 'applyAdvancedFilter'; query: AdvancedQueryViewDto }
     | { command: 'selectTrace'; id: string }
     | { command: 'loadTimeline'; correlationId: string }
@@ -239,7 +241,8 @@ export type PluginTracesPanelWebviewToHost =
 /** Messages the extension host sends to the Plugin Traces Panel webview. */
 export type PluginTracesPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
-    | { command: 'tracesLoaded'; traces: PluginTraceViewDto[]; totalCount: number }
+    /** `limit`: the most traces that were asked for. `filtered`: whether a filter was sent with the request. */
+    | { command: 'tracesLoaded'; traces: PluginTraceViewDto[]; totalCount: number; limit: number; filtered: boolean }
     | { command: 'traceDetailLoaded'; trace: PluginTraceDetailViewDto }
     | { command: 'timelineLoaded'; nodes: TimelineNodeViewDto[] }
     | { command: 'traceLevelLoaded'; level: string; levelValue: number }

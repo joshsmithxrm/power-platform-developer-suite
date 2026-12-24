@@ -164,7 +164,7 @@
 .detail-tabs-bar {
     display: flex;
     flex: 1;
-    overflow-x: auto;
+    flex-wrap: wrap;
 }
 
 .detail-tab {
@@ -226,6 +226,10 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+}
+
+.trace-namespace {
+    color: var(--vscode-descriptionForeground);
 }
 
 .trace-status-label {

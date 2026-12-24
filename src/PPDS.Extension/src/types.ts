@@ -530,6 +530,8 @@ export interface ImportJobInfoDto {
 }
 
 export interface ImportJobDetailDto extends ImportJobInfoDto {
+    /** Why the import failed, or why its result is unknown. The daemon leaves it out for any other status. */
+    reason?: string | null;
     data: string | null;
 }
 
@@ -584,7 +586,6 @@ export interface PluginTraceDetailDto extends PluginTraceInfoDto {
     secureConfiguration: string | null;
     requestId: string | null;
     // Additional fields (PT-01 through PT-09)
-    stage?: string | null;
     constructorStartTime?: string | null;
     isSystemCreated?: boolean;
     createdById?: string | null;

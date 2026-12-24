@@ -256,19 +256,13 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
                 }
 
                 InteractiveSignInGuard.ThrowIfBlocked("browser");
-                if (_deviceCodeCallback == null)
-                {
-                    AuthenticationOutput.WriteLine("Opening browser for authentication...");
-                }
-
                 var interactiveBuilder = _msalClient!
                     .AcquireTokenInteractive(scopes)
                     .WithUseEmbeddedWebView(false);
                 if (!string.IsNullOrWhiteSpace(Account.Username))
                     interactiveBuilder = interactiveBuilder.WithLoginHint(Account.Username);
-                result = MsalAccountHelper.RequireAccount(await interactiveBuilder
-                    .ExecuteAsync(cancellationToken)
-                    .ConfigureAwait(false), Account);
+                result = MsalAccountHelper.RequireAccount(
+                    await BrowserSignIn.RunAsync(Account.Username, interactiveBuilder.ExecuteAsync, cancellationToken).ConfigureAwait(false), Account);
             }
             else
             {

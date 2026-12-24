@@ -16,7 +16,7 @@ const DATE = '2026-01-02T03:04:05Z';
 test.use({ channel: process.platform === 'win32' ? 'msedge' : 'chrome' });
 
 const resource = { id: 'wr-1', name: 'Old.js', type: 3, typeName: 'Script', fileExtension: 'js', isManaged: false, isTextType: false };
-const job = { id: 'job-1', solutionName: 'Old job', status: 'Succeeded', progress: 100, createdBy: null, createdOn: DATE };
+const job = { id: 'job-1', solutionName: 'Old job', status: 'Completed', progress: 100, createdBy: null, createdOn: DATE };
 const variable = { schemaName: 'old_variable', displayName: 'Old variable', type: 'String', defaultValue: null, currentValue: 'Old value',
     isManaged: false, isRequired: false, modifiedOn: DATE, hasOverride: true, isMissing: false, description: null, createdOn: DATE };
 const trace = { id: 'trace-1', typeName: 'Old.Plugin', messageName: 'Update', primaryEntity: 'account', mode: 'Synchronous',
@@ -275,3 +275,20 @@ test('Connection References names the environment of a bind that finishes after 
     });
     expect(panel.state.dialogs.map(dialog => dialog.message)).toEqual(['Connection bound to old_reference in Env A.']);
 });
+
+// The daemon leaves out what it does not know.
+const { connectionIsShared: _unknown, ...unknownSharing } = reference;
+for (const { title, answer, shown } of [
+    { title: 'leaves Shared out when the daemon does not know', answer: unknownSharing, shown: 0 },
+    { title: 'says that a connection is not shared', answer: { ...reference, connectionIsShared: false }, shown: 1 },
+]) {
+    test(`Connection References ${title}`, async ({ page }) => {
+        const panel = await open(page, 'ConnectionReferencesPanel');
+        const daemon = panel.host.daemon;
+        panel.host.daemon = new Proxy(daemon, { get: (_, method) => method === 'connectionReferencesGet'
+            ? async () => ({ reference: answer }) : daemon[method] });
+        await page.locator('.data-table-row').click();
+        await expect(page.locator('.cr-detail-item', { hasText: 'Managed:' })).toBeVisible();
+        await expect(page.locator('.cr-detail-item', { hasText: 'Shared:' })).toHaveCount(shown);
+    });
+}

@@ -97,6 +97,7 @@ Codes are `Category.Name` strings. The most actionable ones:
 | `Auth.Expired` | Token expired or refused — interactive methods may need re-login. If the command writes, look at what it had done first. |
 | `Auth.InvalidCredentials` | Bad secret/cert/password — confirm with the user; never guess credentials. |
 | `Auth.WrongAccount` | The sign-in used another account than the profile's — ask the user to sign in with the profile's own account. |
+| `Auth.SignInTimedOut` | Nobody finished the sign-in within 5 minutes — ask the user to be ready, then run the command again. |
 | `Auth.InteractiveSignInBlocked` | A sign-in is needed and prompting is turned off — the user has to sign in themselves. |
 | `Auth.InsufficientPermissions` | The identity lacks Dataverse privileges — needs admin action, not a retry. |
 | `Auth.CertificateError` | Certificate file missing or invalid. |

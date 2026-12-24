@@ -2,12 +2,13 @@
 // External webview script for the Import Jobs panel.
 // Built by esbuild as IIFE for browser, loaded via <script src="...">.
 
-import { escapeHtml, formatDateTime } from './shared/dom-utils.js';
+import { escapeAttr, escapeHtml, formatDateTime } from './shared/dom-utils.js';
 import type { ImportJobsPanelWebviewToHost, ImportJobsPanelHostToWebview, ImportJobViewDto } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable, formatStatusCount } from './shared/data-table.js';
+import { operationContextText, progressText } from './shared/import-job-text.js';
 
 const vscode = getVsCodeApi<ImportJobsPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -33,11 +34,14 @@ function updateEnvironmentDisplay(profileName: string | undefined, name: string 
 let allJobs: ImportJobViewDto[] | null = null;
 let totalCount = 0;
 let searchTerm = '';
+/** What the import's own result says, for the jobs that were opened. The list knows only their progress. */
+const results = new Map<string, { status: string; reason: string | null }>();
+const statusOf = (j: ImportJobViewDto): string => results.get(j.id)?.status ?? j.status;
 
 // ── Status badge helper ──
-// Daemon returns: "Succeeded", "Failed", "In Progress".
+// The list says "Completed", "Ended early" or "In Progress"; an opened job "Succeeded", "Failed" or "Unknown".
 // Badge classes defined for all known + historical statuses (IJ-15).
-function statusBadgeHtml(status: string): string {
+function statusBadgeHtml(status: string, reason?: string | null): string {
     const lower = status.toLowerCase();
     let cls = 'status-badge';
     if (lower === 'succeeded') cls += ' status-succeeded';
@@ -46,7 +50,10 @@ function statusBadgeHtml(status: string): string {
     else if (lower === 'cancelled' || lower === 'canceled') cls += ' status-cancelled';
     else if (lower === 'queued') cls += ' status-queued';
     else if (lower === 'completed with errors') cls += ' status-completed-errors';
-    return '<span class="' + cls + '">' + escapeHtml(status) + '</span>';
+    else if (lower === 'ended early') cls += ' status-ended-early';
+    else if (lower === 'completed' || lower === 'unknown') cls += ' status-neutral';
+    const title = reason ?? (lower === 'completed' || lower === 'ended early' ? 'Open the job to see whether the import succeeded' : '');
+    return '<span class="' + cls + '"' + (title ? ' title="' + escapeAttr(title) + '"' : '') + '>' + escapeHtml(status) + '</span>';
 }
 
 // ── DataTable setup ──
@@ -65,13 +72,13 @@ const table = new DataTable<ImportJobViewDto>({
         {
             key: 'status',
             label: 'Status',
-            render: (j) => statusBadgeHtml(j.status),
-            sortValue: (j) => j.status,
+            render: (j) => statusBadgeHtml(statusOf(j), results.get(j.id)?.reason),
+            sortValue: statusOf,
         },
         {
             key: 'progress',
             label: 'Progress',
-            render: (j) => escapeHtml(j.progress + '%'),
+            render: (j) => escapeHtml(progressText(j.progress)),
             sortValue: (j) => j.progress,
             className: '80px',
         },
@@ -95,7 +102,7 @@ const table = new DataTable<ImportJobViewDto>({
         {
             key: 'operationContext',
             label: 'Operation Context',
-            render: (j) => escapeHtml(j.operationContext ?? '\u2014'),
+            render: (j) => escapeHtml(operationContextText(j.operationContext)),
         },
     ],
     getRowId: (j) => j.id,
@@ -108,15 +115,11 @@ const table = new DataTable<ImportJobViewDto>({
     statusEl: statusText,
     formatStatus: (items) => {
         // IJ-45 / P2-IJ-01: Use formatStatusCount for "X of Y" pattern (Constitution I4).
-        // Align status counts with actual badge matching logic.
-        const succeeded = items.filter(j => j.status === 'Succeeded').length;
-        const failed = items.filter(j => j.status === 'Failed').length;
-        const inProgress = items.filter(j => (j.status === 'In Progress' || j.status === 'InProgress' || j.status === 'Processing')).length;
-        const countLabel = formatStatusCount(items.length, totalCount, 'import job');
-        const parts = [countLabel];
-        if (succeeded > 0) parts.push(succeeded + ' succeeded');
-        if (failed > 0) parts.push(failed + ' failed');
-        if (inProgress > 0) parts.push(inProgress + ' in progress');
+        const parts = [formatStatusCount(items.length, totalCount, 'import job')];
+        for (const status of ['Completed', 'Succeeded', 'Ended early', 'Failed', 'Unknown', 'In Progress']) {
+            const count = items.filter(j => statusOf(j) === status).length;
+            if (count > 0) parts.push(count + ' ' + status.toLowerCase());
+        }
         return parts.join(' \u2014 ');
     },
     emptyMessage: 'No import jobs found',
@@ -151,7 +154,7 @@ function applySearchFilter(): void {
             (j.solutionName ?? '').toLowerCase().includes(term)
             || (j.createdBy ?? '').toLowerCase().includes(term)
             || (j.operationContext ?? '').toLowerCase().includes(term)
-            || j.status.toLowerCase().includes(term)
+            || statusOf(j).toLowerCase().includes(term)
         );
     table.setItems(filtered);
 }
@@ -176,6 +179,7 @@ document.getElementById('reconnect-refresh')!.addEventListener('click', (e) => {
 function forgetEnvironment(): void {
     allJobs = null;
     totalCount = 0;
+    results.clear();
     table.forget();
 }
 
@@ -211,6 +215,18 @@ onHostMessage<ImportJobsPanelHostToWebview>(msg => {
                 if (reconnectBanner) reconnectBanner.style.display = 'none';
             }
             break;
+        case 'importJobResult': {
+            if (msg.status === 'In Progress') break; // No result yet.
+            results.set(msg.id, { status: msg.status, reason: msg.reason });
+            if (!content.querySelector('.data-table-scroll')) break; // Loading, or an error: the next list shows it.
+            const scrolled = content.querySelector('.data-table-scroll')?.scrollTop ?? 0;
+            const selected = table.getSelectedId();
+            applySearchFilter();
+            const list = content.querySelector('.data-table-scroll');
+            if (list) list.scrollTop = scrolled;
+            if (selected) table.select(selected);
+            break;
+        }
         case 'loading':
             if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading import jobs...</div></div>';

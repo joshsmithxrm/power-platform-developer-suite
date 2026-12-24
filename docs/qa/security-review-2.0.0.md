@@ -45,6 +45,10 @@ Two more were open and were read as proposed. Neither changes product code: **#2
 
 **#2566** changes where sign-in tokens are kept on macOS and what `ppds auth clear` removes. The author of this review wrote it, so its security check is the review by the second reader in that pull request.
 
+### Up to 2.0.0-rc.3
+
+On 2026-12-24 a separate review looked at the changes to signing in between the reviewed commit and `62ceb2837`. It found nothing that blocks 2.0.0. `v2.0.0-rc.3` (`865b6a509`) follows directly after that commit and only sets the version of the extension to 1.9.2.
+
 ## Areas
 
 ### Sign-in and stored secrets
@@ -150,7 +154,7 @@ These are public already and are accepted for 2.0.0:
 
 ## Not covered
 
-- Code that merges after the reviewed commit. It needs its own look before the release.
+- Code that merges after the reviewed commit, except what "Changes after the release candidate" names. It needs its own look before the release.
 - Behaviour against a live environment, and tests on Linux or macOS by the reviewer. The nightly run covers Linux and Windows tests.
 - The source of third-party packages, beyond known advisories.
 - The published packages themselves. The release workflows check those after upload.

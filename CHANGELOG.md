@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 From this version the CLI, the MCP server, PPDS.Dataverse and PPDS.Migration are released together with one version. The changes are those since CLI 1.4.3, MCP server 1.2.2, PPDS.Dataverse 1.3.2 and PPDS.Migration 1.2.2.
 
-PPDS for VS Code 2.0.0 and PPDS.Plugins 3.1.1 belong to this release. They have their own numbers and changelogs.
+PPDS for VS Code 2.0.0 (its pre-releases were 1.9.0, 1.9.1 and 1.9.2) and PPDS.Plugins 3.1.1 belong to this release. They have their own numbers and changelogs.
 
 **Read before upgrading:** the [upgrade guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/upgrade-to-2.0.md) lists the commands, options and MCP tools that were removed or renamed, with what to use instead. In the changelog, an entry that starts with "Breaking" can need a change on your side.
 
@@ -29,6 +29,8 @@ PPDS for VS Code 2.0.0 and PPDS.Plugins 3.1.1 belong to this release. They have 
 
 **On a Mac, signing in with a user account works.** In the CLI 1.0.0 to 1.4.3 it stopped with an error about `keyChainServiceName`. This is fixed in the CLI, the MCP server and the extension (#2567).
 
+**Not tested live: labels when the base language of an environment is not English.** PPDS now writes them in the base language instead of always in English. For forms this was only tested automatically (#1758). For tables, columns and choices, an environment that has English enabled beside another base language was not tried (#1611). Check the labels after your first change in such an environment.
+
 PPDS.Auth and PPDS.Query are no longer published. The [PPDS.Auth changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Auth/CHANGELOG.md) says what changed in signing in and in saved profiles.
 
 Thanks to [@jklosinski](https://github.com/jklosinski), whose contributions and detailed reports shaped the changes to forms, views and metadata.
@@ -37,6 +39,7 @@ Thanks to [@jklosinski](https://github.com/jklosinski), whose contributions and 
 
 #### Changed
 
+- `ppds serve`: the answer of `pluginTraces/get` has no `stage` any more. It repeated the operation type, because Dataverse does not record the stage of a trace.
 - The code for tables and choices, metadata changes, SQL queries and query completion is part of the CLI (#1738). It was public in PPDS.Dataverse. The commands work as before.
 - **Breaking for scripts that download the CLI from GitHub:** the release tag is `v2.0.0` instead of `Cli-v2.0.0`. From 2.0.0 the CLI, the MCP server, PPDS.Dataverse and PPDS.Migration are released together with one version.
 - **Breaking:** Before 2.0.0, a job with all four sign-in variables and a saved active profile ran against the saved profile’s environment when no target was specified. Connecting commands now use the variables when you omit `--profile` and refuse conflicting explicit settings. For unattended jobs, set all four variables and omit `--profile` or select a matching client-secret profile. If you pass `--environment`, use the full URL from `PPDS_ENVIRONMENT_URL`. To use saved credentials or discover an environment by name, clear the four variables. For pooled imports, remove empty entries and duplicate identities and select a common target with `--environment` (`--target-env` for `data copy`) when saved URLs differ. (#1822)
@@ -136,6 +139,7 @@ Thanks to [@jklosinski](https://github.com/jklosinski), whose contributions and 
 
 #### Fixed
 
+- **A sign-in in the browser no longer waits forever.** The command says that a browser window opens, which can be on another screen, and stops after 5 minutes with `Auth.SignInTimedOut` (exit code 5). Ctrl+C stops it earlier. This applies to `ppds auth create` and to every command that has to sign in again.
 - Signing in with a user account works on macOS (#2567). With the browser, a device code or a user name and password, it stopped with `Value cannot be null. (Parameter 'keyChainServiceName')`. The tokens are kept in the Keychain. Versions 1.0.0 to 1.4.3 have the same fault.
 - `ppds auth clear` now also removes the tokens kept in the system's keyring (#2566), on Linux and macOS, and it works when no profile is left. It deleted only the token cache file, and without a profile it removed nothing. When something cannot be removed, it says so and still clears the rest. **The tokens in the keyring and the saved client secrets and passwords belong to your user account, not to a configuration folder.** `auth clear` in one folder set with `PPDS_CONFIG_DIR` removes them for all folders, on every system. The secrets now go also when that folder has no profile. On Linux without libsecret the command no longer ends with an error after it has removed everything.
 - **Breaking: with a user mapping, `data import` and `data copy` no longer change who owns an existing record because its owner is not in the file** (#2061). `data import` gave every such record to the user who ran it, new or existing, and said so only in a debug log line. `data copy` sent the source user's ID, which failed when the target had no such user. Now both give a new record to the user who runs the command, and an existing record keeps its owner. The progress output and the `warnings` of the JSON result say how many records came with such an owner, and how many with such a user in another column. Mapping files you already have work without a change. An owner that the file maps, its `defaultUserId` and `useCurrentUserAsDefault="false"` work as before. In other user columns `data import` still enters the user who runs it, and `data copy` still sends the source user.
@@ -217,7 +221,7 @@ Thanks to [@jklosinski](https://github.com/jklosinski), whose contributions and 
 - `plugins deploy` works more than once for a file with a Custom API. A second deployment wrote the assemblies and steps and then failed because the Custom API existed. Now it updates the Custom API and its parameters in place, writes nothing when they are unchanged, and reports a registered parameter that is not in the file. A change Dataverse cannot make, such as another binding type, is refused before anything in the file is written. (#2313)
 - `import-jobs list --solution` works. It failed every time with "Condition Operator Contains is not valid". It lists the jobs whose solution name contains the text.
 - `solutions import` gives Dataverse's reason when an import fails. It said only "Failed to import solution into Dataverse". When it is not known whether the solution was imported, for example after a timeout, the error has the new code `Solution.ImportUnconfirmed` and says how to check it. Ctrl+C during an import gives the job's id (#2244).
-- `import-jobs get` and `import-jobs list` say whether an import succeeded or failed. A failed import read "Complete". The JSON has a new `status`: `Succeeded`, `Failed` or `In Progress`. `get` reads the import's own result, like `import-jobs wait`, and gives the `reason` of a failure. `list` goes by the progress: an import that ended below 100 percent is listed as failed (#2244).
+- `import-jobs get` says whether an import succeeded or failed, and `import-jobs list` whether it came to its end. A failed import read "Complete". The JSON has a new `status`. `get` reads the import's own result, like `import-jobs wait`: `Succeeded`, `Failed` with its `reason`, or `Unknown` when the result does not say. `list` knows only the progress, which does not prove a success or a failure, so it says `Completed`, or `Ended early` below 100 percent. Both say `In Progress` until the import has ended (#2244).
 - **Breaking: `plugins deploy` registers a Custom API parameter with the direction `Input` as a request parameter.** It registered every parameter in the file as a response property. A Custom API deployed before keeps those properties: deploy adds the inputs and, for each wrong property, reports the command that removes it. A direction, type, binding type or processing step type that PPDS does not know is refused instead of replaced by a default. (#2315)
 - **Breaking: `custom-apis remove-parameter` and `update-parameter` refuse a name that an input and an output share.** They changed the input without saying so. Add the new `--direction input` or `--direction output`. (#2315)
 - A step on a table that does not exist, such as a mistyped name, is reported with its message and table. `plugins deploy` said only that the operation failed, and `plugins register step` gave an internal error. (#2314)
@@ -500,6 +504,7 @@ Version 1.5.0 was prepared but never released, so these changes are new in 2.0.0
 
 #### Fixed
 
+- A sign-in in the browser that nobody finishes stops after 5 minutes, and a tool that chooses an environment then answers with `Auth.SignInTimedOut`. One that is cancelled answers with `Operation.Cancelled`. Before, the tool waited without an end.
 - The server signs in with a user account's saved sign-in on macOS (#2567). It stopped with `Value cannot be null. (Parameter 'keyChainServiceName')`.
 - **Breaking for clients that match `Operation.Internal` on a refused read: the answer now says why.** `ppds_query_fetch`, `ppds_data_schema` and `ppds_metadata_entity` answered "An internal error occurred", so an agent could not correct its request. They now report `Query.ExecutionFailed` with Dataverse's reason, `Query.InvalidFetchXml` for FetchXML that cannot be read, and, for the two tools that take a table, `Operation.NotFound` for one that does not exist. The tools that list or show plug-in traces, plug-ins, solutions and tables give the reason too; `ppds_plugin_traces_list`, `ppds_solutions_list` and `ppds_solutions_components` keep their error code. When a saved sign-in is missing or cannot be read, every tool says how to sign in, with `Auth.InteractiveSignInBlocked` or `Auth.TokenCacheUnavailable` (#2357).
 - `ppds_plugin_traces_list` says that its name filters match a part of a name (#2364).

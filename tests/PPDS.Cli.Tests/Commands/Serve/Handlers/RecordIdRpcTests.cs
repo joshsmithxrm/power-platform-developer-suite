@@ -30,7 +30,7 @@ public sealed class RecordIdRpcTests
         "00000000-0000-0000-0000-000000000000",
     ];
 
-    // Text that is no record id: Entra ids, connector and connection names, an entry of the query history, and the
+    // Text that is no record id: Entra ids, connector and connection names, an entry of the query history, a sign-in, and the
     // solution that may be a unique name (SolutionReference reads it, see SolutionFilterRpcTests).
     private static readonly HashSet<string> NoRecordId =
     [
@@ -38,7 +38,7 @@ public sealed class RecordIdRpcTests
         "connections/list connectorId", "connectionReferences/bind connectionId",
         "connectionReferences/list solutionId", "environmentVariables/list solutionId",
         "environmentVariables/syncDeploymentSettings solutionId",
-        "query/history/delete id",
+        "query/history/delete id", "auth/cancelBrowserSignIn id",
     ];
 
     private static readonly Regex TakesAnId = new("^(id|ids|runAsUser|.*(Id|Ids|OrId)|(retrieve|retrieveMultiple|create|update|delete)Plugin)$");

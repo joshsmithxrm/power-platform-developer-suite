@@ -26,6 +26,34 @@ function versioned(record: { name: string; version?: string }): string {
     return record.version ? `${record.name} (${record.version})` : record.name;
 }
 
+// Microsoft's records in an environment, by what the daemon's lists hold. None of them has a publisher.
+
+/** Microsoft's prefixes. Every other publisher's customizations need a prefix, so a name without one is Microsoft's too. */
+function isMicrosoftName(name: string): boolean {
+    return !name.includes('_') || /^(msdyn[a-z]*|mspp|msft|cascadeasync)_/i.test(name);
+}
+
+function isMicrosoftAssembly(name: string): boolean {
+    return /^microsoft\./i.test(name) && name.toLowerCase() !== 'microsoft.crm.servicebus';
+}
+
+function isMicrosoftApi(api: CustomApi): boolean {
+    // Some of Microsoft's run no plug-in type that the environment shows.
+    return api.isManaged && (api.pluginTypeName ? /^microsoft\./i.test(api.pluginTypeName) : isMicrosoftName(api.uniqueName));
+}
+
+function isMicrosoftProvider(provider: DataProvider): boolean {
+    return provider.isManaged && (!provider.dataSourceName || isMicrosoftName(provider.dataSourceName));
+}
+
+/** "Insights Store Data Source" and "Insights Store Data Provider" are one pair. */
+function pairName(name: string): string {
+    return name.toLowerCase().replace(/ (data provider|data source|dp|ds)$/, '');
+}
+
+/** The managed endpoint that Dataverse brings along. Another managed endpoint can be any publisher's. */
+const MICROSOFT_ENDPOINT = 'Managed Data Lake';
+
 export function assemblyNodeId(assembly: PluginAssemblyInfoDto): string {
     return assembly.id ?? `assembly:${assembly.name}`;
 }
@@ -35,6 +63,7 @@ function assemblyNode(assembly: PluginAssemblyInfoDto): PluginTreeNode {
         id: assemblyNodeId(assembly),
         name: versioned(assembly),
         nodeType: 'assembly',
+        isMicrosoft: isMicrosoftAssembly(assembly.name),
         children: assembly.types.map(type => ({
             id: type.id ?? `type:${type.typeName}`,
             name: type.typeName,
@@ -45,6 +74,7 @@ function assemblyNode(assembly: PluginAssemblyInfoDto): PluginTreeNode {
 }
 
 type CustomApi = PluginsListResponse['customApis'][number];
+type DataProvider = DataProvidersListResponse['providers'][number];
 
 function customApiNode(api: CustomApi): PluginTreeNode {
     const member = (nodeType: 'customApiParameter' | 'customApiProperty') =>
@@ -61,6 +91,7 @@ function customApiNode(api: CustomApi): PluginTreeNode {
         name: api.displayName || api.uniqueName,
         nodeType: 'customApi',
         isManaged: api.isManaged,
+        isMicrosoft: isMicrosoftApi(api),
         badge: api.isFunction ? 'Function' : undefined,
         children: [
             ...api.requestParameters.map(member('customApiParameter')),
@@ -69,18 +100,15 @@ function customApiNode(api: CustomApi): PluginTreeNode {
     };
 }
 
-function dataProviderNode(provider: DataProvidersListResponse['providers'][number]): PluginTreeNode {
+function dataProviderNode(provider: DataProvider): PluginTreeNode {
     return {
         id: `dataprovider:${provider.id}`,
         name: provider.name,
         nodeType: 'dataProvider',
         isManaged: provider.isManaged,
+        isMicrosoft: isMicrosoftProvider(provider),
         detail: provider,
     };
-}
-
-function count(items: readonly unknown[], one: string, many = `${one}s`): string[] {
-    return items.length === 0 ? [] : [`${items.length} ${items.length === 1 ? one : many}`];
 }
 
 export function buildPluginTree(plugins: PluginsListResponse, providers: DataProvidersListResponse['providers']): PluginTreeData {
@@ -88,6 +116,7 @@ export function buildPluginTree(plugins: PluginsListResponse, providers: DataPro
         id: pkg.id ?? `package:${pkg.name}`,
         name: versioned(pkg),
         nodeType: 'package',
+        isMicrosoft: pkg.name.toLowerCase().startsWith('mspp_microsoft'),
         children: pkg.assemblies.map(assemblyNode),
     }));
 
@@ -100,6 +129,7 @@ export function buildPluginTree(plugins: PluginsListResponse, providers: DataPro
         name: endpoint.name,
         nodeType: 'serviceEndpoint',
         isManaged: endpoint.isManaged,
+        isMicrosoft: endpoint.isManaged && endpoint.name === MICROSOFT_ENDPOINT,
         badge: endpoint.isWebhook ? 'Webhook' : endpoint.contractType,
         contractType: endpoint.contractType,
         children: endpoint.steps.map(stepNode),
@@ -108,11 +138,18 @@ export function buildPluginTree(plugins: PluginsListResponse, providers: DataPro
     const customApis = plugins.customApis.map(customApiNode);
 
     const sourceIds = new Set(plugins.dataSources.map(source => source.id));
+    // The list of data sources has only names, so a source is known by its provider.
+    const microsoftPairs = new Set(providers.filter(isMicrosoftProvider).map(p => pairName(p.name)));
+    const isMicrosoftSource = (source: { id: string; name: string }): boolean => {
+        const own = providers.filter(p => p.dataSourceId === source.id);
+        return own.length > 0 ? own.every(isMicrosoftProvider) : microsoftPairs.has(pairName(source.name));
+    };
     const dataSources: PluginTreeNode[] = [
         ...plugins.dataSources.map((source): PluginTreeNode => ({
             id: `datasource:${source.id}`,
             name: source.name,
             nodeType: 'dataSource',
+            isMicrosoft: isMicrosoftSource(source),
             detail: source,
             children: providers.filter(p => p.dataSourceId === source.id).map(dataProviderNode),
         })),
@@ -120,17 +157,5 @@ export function buildPluginTree(plugins: PluginsListResponse, providers: DataPro
         ...providers.filter(p => !p.dataSourceId || !sourceIds.has(p.dataSourceId)).map(dataProviderNode),
     ];
 
-    const summary = [
-        ...count(packages, 'package'),
-        ...count(assemblies, 'assembly', 'assemblies'),
-        ...count(plugins.serviceEndpoints.filter(e => e.isWebhook), 'webhook'),
-        ...count(plugins.serviceEndpoints.filter(e => !e.isWebhook), 'service endpoint'),
-        ...count(customApis, 'custom API'),
-        ...count(dataSources, 'data source'),
-    ];
-
-    return {
-        assemblies, packages, serviceEndpoints, customApis, dataSources,
-        statusSummary: summary.length > 0 ? summary.join(' \u2014 ') : 'No registrations',
-    };
+    return { assemblies, packages, serviceEndpoints, customApis, dataSources };
 }

@@ -34,7 +34,7 @@ public sealed class DaemonWriteConfirmationTests : IDisposable
     private static readonly string[] WritesNothingToDataverse =
     [
         "_heartbeat", "daemon/hello",
-        "auth/list", "auth/select", "auth/who",
+        "auth/cancelBrowserSignIn", "auth/list", "auth/select", "auth/who",
         "profiles/create", "profiles/delete", "profiles/invalidate", "profiles/rename",
         "env/config/get", "env/config/remove", "env/config/set", "env/list", "env/select", "env/who",
         "connectionReferences/analyze", "connectionReferences/get", "connectionReferences/list", "connections/list",

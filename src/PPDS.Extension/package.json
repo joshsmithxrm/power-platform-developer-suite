@@ -415,32 +415,32 @@
         },
         {
           "command": "ppds.profileDetails",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@1"
         },
         {
           "command": "ppds.renameProfile",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@2"
         },
         {
           "command": "ppds.deleteProfile",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@3"
         },
         {
           "command": "ppds.invalidateProfile",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@4"
         },
         {
           "command": "ppds.moveProfileUp",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@5"
         },
         {
           "command": "ppds.moveProfileDown",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@6"
         },
         {
@@ -592,7 +592,11 @@
         { "command": "ppds.pluginTreeEnableStep", "when": "false" },
         { "command": "ppds.pluginTreeDisableStep", "when": "false" },
         { "command": "ppds.pluginTreeUnregister", "when": "false" },
-        { "command": "ppds.pluginTreeDownload", "when": "false" }
+        { "command": "ppds.pluginTreeDownload", "when": "false" },
+        { "command": "ppds.debug.daemonStatus", "when": "ppds.isDevelopment" },
+        { "command": "ppds.debug.extensionState", "when": "ppds.isDevelopment" },
+        { "command": "ppds.debug.treeViewState", "when": "ppds.isDevelopment" },
+        { "command": "ppds.debug.panelState", "when": "ppds.isDevelopment" }
       ],
       "notebook/toolbar": [
         {

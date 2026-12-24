@@ -68,6 +68,10 @@ ppds auth create --environment https://yourorg.crm.dynamics.com
 `--environment` (short: `-e`) accepts a URL, environment ID, unique name, or
 a partial display name — PPDS resolves partial names via Global Discovery.
 
+The browser window can open behind other windows or on another screen. PPDS waits
+up to 5 minutes for the sign-in. To stop earlier, press Ctrl+C, or **Cancel** in
+the VS Code notification.
+
 ### Device code
 
 Use on headless machines, remote shells, or containers where no browser is

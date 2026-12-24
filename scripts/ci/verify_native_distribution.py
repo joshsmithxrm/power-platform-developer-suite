@@ -680,6 +680,7 @@ def verify_vsix(path, target, value, binary, destination):
                 all(identities[0].get(field) == package[key] for field, key in
                     [("Id", "name"), ("Publisher", "publisher"), ("Version", "version")]), "Wrong VSIX XML identity/platform")
         require(json.loads(archive.read("extension/bin/ppds.version.json")) == bundle_manifest(value), "Wrong bundled CLI identity")
+        public.require_panel_files(archive)
         info = archive.getinfo(f"extension/bin/{name}")
         require(0 < info.file_size <= 512 * 1024 * 1024, "Invalid bundled binary size")
         destination.mkdir(mode=0o700)
