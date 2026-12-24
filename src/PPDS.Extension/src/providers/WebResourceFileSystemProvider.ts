@@ -15,6 +15,7 @@ import {
     stateLostError,
     unconfirmedWriteError,
     unknownModifiedOnError,
+    unknownVersionError,
     type VerificationOutcome,
 } from './webResourceSaveDialogs.js';
 import {
@@ -105,8 +106,9 @@ const MAX_READ_ATTEMPTS = 3;
  *   fetched draft becomes the baseline, so saving the reloaded text is a no-op.
  * - A read while the document is dirty (File: Revert File) becomes the baseline
  *   only once the document is clean with exactly those bytes and no save started.
- * - Remaining limit: a write by someone else between the conflict check and the
- *   update can still be overwritten (there is no server-side concurrency token).
+ * - The update carries the row version read with the conflict check. When someone
+ *   else saved after that check, Dataverse refuses the update, nothing is written,
+ *   and the user gets the same conflict choice as for a change the check found.
  */
 export class WebResourceFileSystemProvider implements vscode.FileSystemProvider, vscode.Disposable {
     // FSP event emitters (required by interface)
@@ -124,6 +126,11 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     /** Keyed by "mode:documentKey:resourceId" so a published prefetch is never served as the draft. */
     private readonly preFetchedContent = new Map<string, PrefetchedContent>();
     private readonly pendingSaveContent = new Map<string, Uint8Array>();
+    /**
+     * Resources whose last update Dataverse refused because someone else had changed them. The next save asks,
+     * even if modifiedOn, which counts whole seconds, still equals the baseline.
+     */
+    private readonly refusedSaves = new Set<string>();
     /** Incremented at the start of every save; reads that span a save are discarded. */
     private readonly generations = new Map<string, number>();
     /** Per-resource save serialization. */
@@ -157,6 +164,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         this.pendingFetches.clear();
         this.preFetchedContent.clear();
         this.pendingSaveContent.clear();
+        this.refusedSaves.clear();
         this.generations.clear();
         this.saveLocks.clear();
         this.environments.clear();
@@ -450,6 +458,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     private setBaseline(key: string, server: EditableContent): void {
         this.serverState.set(key, { modifiedOn: server.modifiedOn, lastKnownContent: server.content });
         this.pendingWrites.delete(key);
+        this.refusedSaves.delete(key);
         this.baselineCandidates.delete(key);
     }
 
@@ -501,23 +510,27 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
             return;
         }
 
-        // 3. Conflict detection; throws on cancel or when the save must not write.
-        const resolution = await this.resolveConflicts(parsed, key, target, content, baseline, reconciliation === 'diverged');
-        if (resolution === 'use-server') {
-            // Always throws: the local text was not written, so the save must not succeed.
-            await reloadServerVersion({
-                uri,
-                filename: parsed.filename,
-                content,
-                saving,
-                fetchServer: () => this.getEditable(parsed, target),
-                isCurrent: () => this.generationOf(key) === generation,
-                adopt: server => this.setBaseline(key, server),
-            });
-        }
+        let written = false;
+        while (!written) {
+            // 3. Conflict detection; throws on cancel or when the save must not write.
+            const mustAsk = reconciliation === 'diverged' || this.refusedSaves.has(key);
+            const resolution = await this.resolveConflicts(parsed, key, target, content, baseline, mustAsk);
+            if (resolution === 'use-server') {
+                // Always throws: the local text was not written, so the save must not succeed.
+                return reloadServerVersion({
+                    uri,
+                    filename: parsed.filename,
+                    content,
+                    saving,
+                    fetchServer: () => this.getEditable(parsed, target),
+                    isCurrent: () => this.generationOf(key) === generation,
+                    adopt: server => this.setBaseline(key, server),
+                });
+            }
 
-        // 4. Update, mark pending, verify.
-        await this.updateAndVerify(uri, parsed, key, target, content, textContent);
+            // 4. Update, mark pending, verify. An update refused because of a newer change goes back to the question.
+            written = await this.updateAndVerify(uri, parsed, key, target, content, textContent, resolution.rowVersion);
+        }
     }
 
     /**
@@ -542,8 +555,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         }
 
         if (sameText(server.content, pending.content)) {
-            this.serverState.set(key, { modifiedOn: server.modifiedOn, lastKnownContent: pending.content });
-            this.pendingWrites.delete(key);
+            this.setBaseline(key, { content: pending.content, modifiedOn: server.modifiedOn });
             return 'matched';
         }
 
@@ -558,9 +570,10 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     }
 
     /**
-     * Returns 'write' when the save may write and 'use-server' when the user chose the
-     * server version. Throws on cancel or an unknown server timestamp so VS Code keeps
-     * the document dirty.
+     * Returns the row version that the update may replace, or 'use-server' when the user
+     * chose the server version. The version is read before the user is asked, so a change
+     * made while the question is open is refused too. Throws on cancel or an unknown server
+     * timestamp or version so VS Code keeps the document dirty.
      */
     private async resolveConflicts(
         parsed: ParsedWebResourceUri,
@@ -568,16 +581,17 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         target: EnvironmentTarget,
         content: Uint8Array,
         baseline: ServerState,
-        forced: boolean,
-    ): Promise<'write' | 'use-server'> {
-        if (!forced) {
-            const { modifiedOn } = await this.daemon.webResourcesGetModifiedOn(parsed.webResourceId, target.url, target.profileName);
-            if (!modifiedOn) {
-                throw unknownModifiedOnError(parsed.filename);
-            }
-            if (modifiedOn === baseline.modifiedOn) {
-                return 'write'; // No conflict
-            }
+        mustAsk: boolean,
+    ): Promise<{ rowVersion: string } | 'use-server'> {
+        const { modifiedOn, rowVersion } = await this.daemon.webResourcesGetModifiedOn(parsed.webResourceId, target.url, target.profileName);
+        if (!modifiedOn) {
+            throw unknownModifiedOnError(parsed.filename);
+        }
+        if (!rowVersion) {
+            throw unknownVersionError(parsed.filename);
+        }
+        if (!mustAsk && modifiedOn === baseline.modifiedOn) {
+            return { rowVersion }; // No conflict
         }
 
         // The local side of the "Compare First" diff is readable only while the prompt is open.
@@ -587,7 +601,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         });
 
         if (choice === 'overwrite') {
-            return 'write';
+            return { rowVersion };
         }
         if (choice === 'use-server') {
             return 'use-server';
@@ -595,6 +609,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         throw cancelledError(parsed.filename);
     }
 
+    /** False when Dataverse refused the update because the resource no longer has `rowVersion`: nothing was written. */
     private async updateAndVerify(
         uri: vscode.Uri,
         parsed: ParsedWebResourceUri,
@@ -602,15 +617,20 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         target: EnvironmentTarget,
         content: Uint8Array,
         textContent: string,
-    ): Promise<void> {
+        rowVersion: string,
+    ): Promise<boolean> {
         let result: unknown;
         try {
             result = await sendWrite(
                 { environmentUrl: target.url, profileName: target.profileName, environmentName: new URL(target.url).host },
                 `Save ${parsed.filename}?`, 'Save',
-                confirm => this.daemon.webResourcesUpdate(parsed.webResourceId, textContent, target.url, target.profileName, confirm),
+                confirm => this.daemon.webResourcesUpdate(parsed.webResourceId, textContent, target.url, target.profileName, confirm, rowVersion),
             );
         } catch (error) {
+            if (daemonErrorCode(error) === 'WebResource.Conflict') {
+                this.refusedSaves.add(key);
+                return false;
+            }
             // The request may have reached the server before it failed.
             throw this.unconfirmedWrite(key, content, parsed.filename, error);
         }
@@ -638,6 +658,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
 
         // Detached: its outcome must never turn a confirmed save into a failed one.
         void announceSave(this.daemon, parsed, target.url, outcome, target.profileName);
+        return true;
     }
 
     /**
@@ -667,8 +688,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
             return 'diverged';
         }
 
-        this.serverState.set(key, { modifiedOn: server.modifiedOn, lastKnownContent: content });
-        this.pendingWrites.delete(key);
+        this.setBaseline(key, { content, modifiedOn: server.modifiedOn });
         return 'verified';
     }
 

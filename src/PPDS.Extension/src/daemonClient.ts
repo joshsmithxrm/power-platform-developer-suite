@@ -1413,7 +1413,7 @@ export class DaemonClient implements vscode.Disposable {
         id: string,
         environmentUrl?: string,
         profileName?: string,
-    ): Promise<{ modifiedOn: string | null }> {
+    ): Promise<{ modifiedOn: string | null; rowVersion?: string | null }> {
         await this.ensureConnected();
 
         const params: Record<string, unknown> = { id };
@@ -1421,7 +1421,7 @@ export class DaemonClient implements vscode.Disposable {
         if (profileName !== undefined) params.profileName = profileName;
 
         this.log.info(`Calling webResources/getModifiedOn for ${id}...`);
-        const result = await this.connection!.sendRequest<{ modifiedOn: string | null }>('webResources/getModifiedOn', params);
+        const result = await this.connection!.sendRequest<{ modifiedOn: string | null; rowVersion?: string | null }>('webResources/getModifiedOn', params);
         this.log.debug(`Got modifiedOn: ${result.modifiedOn ?? 'null'}`);
 
         return result;
@@ -1433,6 +1433,7 @@ export class DaemonClient implements vscode.Disposable {
         environmentUrl?: string,
         profileName?: string,
         confirmEnvironment?: string,
+        expectedRowVersion?: string,
     ): Promise<{ success: boolean }> {
         await this.ensureConnected();
 
@@ -1440,6 +1441,7 @@ export class DaemonClient implements vscode.Disposable {
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
         if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
+        if (expectedRowVersion !== undefined) params.expectedRowVersion = expectedRowVersion;
 
         this.log.info(`Calling webResources/update for ${id}...`);
         const result = await this.connection!.sendRequest<{ success: boolean }>('webResources/update', params);

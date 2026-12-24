@@ -82,5 +82,5 @@
   "webResources/list": { "oneObject": false, "required": [], "optional": ["environmentUrl", "profileName", "solutionId", "textOnly"] },
   "webResources/publish": { "oneObject": false, "required": ["ids"], "optional": ["confirmEnvironment", "environmentUrl", "profileName"] },
   "webResources/publishAll": { "oneObject": false, "required": [], "optional": ["confirmEnvironment", "environmentUrl", "profileName"] },
-  "webResources/update": { "oneObject": false, "required": ["content", "id"], "optional": ["confirmEnvironment", "environmentUrl", "profileName"] }
+  "webResources/update": { "oneObject": false, "required": ["content", "id"], "optional": ["confirmEnvironment", "environmentUrl", "expectedRowVersion", "profileName"] }
 }
