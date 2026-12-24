@@ -70,26 +70,13 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     /// <param name="loggerFactory">Optional logger factory. If null, uses NullLoggerFactory.</param>
     /// <param name="loadProfilesAsync">Optional profile loader for testability. If null, uses ProfileStore.</param>
     /// <param name="poolCreationTimeout">Optional timeout for pool creation. If null, uses 5 minutes.</param>
-    public DaemonConnectionPoolManager(
-        ILoggerFactory? loggerFactory = null,
-        Func<CancellationToken, Task<ProfileCollection>>? loadProfilesAsync = null,
-        TimeSpan? poolCreationTimeout = null)
-        : this(loggerFactory, loadProfilesAsync, poolCreationTimeout, null)
-    {
-    }
-
-    /// <summary>Creates a manager with an optional policy for interactive authentication.</summary>
-    /// <remarks>The original three-argument constructor preserves existing source and binary behavior.</remarks>
-    /// <param name="loggerFactory">Optional logger factory.</param>
-    /// <param name="loadProfilesAsync">Optional profile loader; defaults to the profile store.</param>
-    /// <param name="poolCreationTimeout">Optional timeout for creating a cached pool.</param>
     /// <param name="beforeInteractiveAuth">Policy for InteractiveBrowser fallback after silent authentication fails;
     /// other providers, including DeviceCode, do not use it. Null preserves the provider default.</param>
     public DaemonConnectionPoolManager(
-        ILoggerFactory? loggerFactory,
-        Func<CancellationToken, Task<ProfileCollection>>? loadProfilesAsync,
-        TimeSpan? poolCreationTimeout,
-        Func<Action<DeviceCodeInfo>?, PreAuthDialogResult>? beforeInteractiveAuth)
+        ILoggerFactory? loggerFactory = null,
+        Func<CancellationToken, Task<ProfileCollection>>? loadProfilesAsync = null,
+        TimeSpan? poolCreationTimeout = null,
+        Func<Action<DeviceCodeInfo>?, PreAuthDialogResult>? beforeInteractiveAuth = null)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _loadProfilesAsync = loadProfilesAsync ?? DefaultLoadProfilesAsync;

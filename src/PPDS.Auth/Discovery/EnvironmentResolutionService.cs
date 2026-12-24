@@ -436,7 +436,11 @@ public sealed class EnvironmentResolutionResult
     /// <summary>
     /// Creates a failed result.
     /// </summary>
-    public static EnvironmentResolutionResult Failed(string errorMessage, string? errorCode = null, Exception? cause = null)
+    public static EnvironmentResolutionResult Failed(string errorMessage, string? errorCode = null)
+        => Failed(errorMessage, errorCode, cause: null);
+
+    /// <summary>Creates a failed result with the exception behind it.</summary>
+    internal static EnvironmentResolutionResult Failed(string errorMessage, string? errorCode, Exception? cause)
     {
         return new EnvironmentResolutionResult
         {

@@ -85,6 +85,9 @@ Tagged as `Auth-v1.2.0` but not published to NuGet. These changes first ship in 
 - BAP (Business Application Platform) environment discovery for service principals — environments can now be resolved by friendly name for SPN-authenticated profiles (#99, #956).
 - Unit tests for all credential providers (#133, #956).
 
+### Changed
+- **Breaking for compiled code:** `EnvironmentResolutionResult.Failed(string errorMessage)` became `Failed(string errorMessage, string? errorCode = null)`. Source code compiles as before. A program built against 1.0.0 has to be built again (#1686).
+
 ### Fixed
 - Sovereign-cloud Maker Portal and Flow Portal URLs in `CloudEndpoints` — added `GetMakerPortalUrl` and `GetFlowPortalUrl` with per-cloud URL tables (#879, #947).
 

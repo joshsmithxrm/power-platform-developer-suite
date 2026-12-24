@@ -1,5 +1,4 @@
 #nullable enable
-*REMOVED*static PPDS.Auth.Discovery.EnvironmentResolutionResult.Failed(string! errorMessage) -> PPDS.Auth.Discovery.EnvironmentResolutionResult!
 PPDS.Auth.AuthDebugLog
 PPDS.Auth.AuthErrorCodes
 PPDS.Auth.AuthenticationOutput
@@ -624,7 +623,6 @@ static PPDS.Auth.Credentials.TokenCacheManager.ClearAllCachesAsync(string? token
 static PPDS.Auth.DependencyInjection.ServiceCollectionExtensions.AddAuthServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PPDS.Auth.Discovery.BapEnvironmentService.FromProfileAsync(PPDS.Auth.Profiles.AuthProfile! profile, PPDS.Auth.Credentials.ISecureCredentialStore? credentialStore = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Auth.Discovery.BapEnvironmentService!>!
 static PPDS.Auth.Discovery.BapEnvironmentService.SupportsAuthMethod(PPDS.Auth.Profiles.AuthMethod authMethod) -> bool
-static PPDS.Auth.Discovery.EnvironmentResolutionResult.Failed(string! errorMessage) -> PPDS.Auth.Discovery.EnvironmentResolutionResult!
 static PPDS.Auth.Discovery.EnvironmentResolutionResult.Failed(string! errorMessage, string? errorCode = null) -> PPDS.Auth.Discovery.EnvironmentResolutionResult!
 static PPDS.Auth.Discovery.EnvironmentResolutionResult.Succeeded(PPDS.Auth.Profiles.EnvironmentInfo! environment, PPDS.Auth.Discovery.ResolutionMethod method) -> PPDS.Auth.Discovery.EnvironmentResolutionResult!
 static PPDS.Auth.Discovery.EnvironmentResolver.Resolve(System.Collections.Generic.IReadOnlyList<PPDS.Auth.Discovery.DiscoveredEnvironment!>! environments, string! identifier) -> PPDS.Auth.Discovery.DiscoveredEnvironment?

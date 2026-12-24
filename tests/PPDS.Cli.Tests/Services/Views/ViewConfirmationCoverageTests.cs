@@ -70,8 +70,9 @@ public sealed class ViewConfirmationCoverageTests
     {
         var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
         var metadata = new Mock<ICachedMetadataProvider>(MockBehavior.Strict);
-        var legacy = new ViewService(pool.Object, metadata.Object, Mock.Of<IShakedownGuard>(), NullLogger<ViewService>.Instance);
-        var missing = await Assert.ThrowsAsync<PpdsException>(() => Write(legacy, writer));
+        var unresolved = new ViewService(pool.Object, metadata.Object, Mock.Of<IShakedownGuard>(),
+            NullLogger<ViewService>.Instance, MissingEnvironmentConfirmationService.Instance);
+        var missing = await Assert.ThrowsAsync<PpdsException>(() => Write(unresolved, writer));
         Assert.Equal(EnvironmentConfirmationErrorCodes.Unresolved, missing.ErrorCode);
         var guarded = new ViewService(pool.Object, metadata.Object, Mock.Of<IShakedownGuard>(),
             NullLogger<ViewService>.Instance, Confirmation().Service);
@@ -245,14 +246,11 @@ public sealed class ViewConfirmationCoverageTests
     }
 
     [Fact]
-    public async Task LegacyConstructor_PreservesSignatureAndReadAccess()
+    public async Task Reads_NeedNoTargetConfirmation()
     {
-        Assert.NotNull(typeof(ViewService).GetConstructor([
-            typeof(IDataverseConnectionPool), typeof(ICachedMetadataProvider),
-            typeof(IShakedownGuard), typeof(ILogger<ViewService>)]));
         var fixture = new ReadWriteFixture();
         var service = new ViewService(fixture.Pool.Object, fixture.Metadata.Object,
-            Mock.Of<IShakedownGuard>(), NullLogger<ViewService>.Instance);
+            Mock.Of<IShakedownGuard>(), NullLogger<ViewService>.Instance, MissingEnvironmentConfirmationService.Instance);
         Assert.Single((await service.ListAsync("account")).Items);
         Assert.Equal("View", (await service.GetAsync("account", "View")).Name);
         Assert.Empty(fixture.Mutations);

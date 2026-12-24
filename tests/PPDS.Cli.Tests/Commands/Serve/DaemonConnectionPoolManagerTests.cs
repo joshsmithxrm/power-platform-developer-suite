@@ -59,7 +59,7 @@ public class DaemonConnectionPoolManagerTests
     }
 
     [Fact]
-    public async Task OriginalConstructor_PreservesNoInteractivePolicy()
+    public async Task WithoutInteractivePolicy_KeepsTheProviderDefault()
     {
         await using var manager = new DaemonConnectionPoolManager(null, null, null);
         using var source = manager.CreateConnectionSource(CreateProfileWithEnvId(), "https://org.crm.dynamics.com",
@@ -69,10 +69,6 @@ public class DaemonConnectionPoolManagerTests
         var field = typeof(PPDS.Auth.Pooling.ProfileConnectionSource).GetField("_beforeInteractiveAuth",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         field.GetValue(source).Should().BeNull();
-        typeof(DaemonConnectionPoolManager).GetConstructor([
-            typeof(Microsoft.Extensions.Logging.ILoggerFactory),
-            typeof(Func<CancellationToken, Task<ProfileCollection>>), typeof(TimeSpan?)
-        ]).Should().NotBeNull("the existing public constructor must remain binary compatible");
     }
 
     [Fact]

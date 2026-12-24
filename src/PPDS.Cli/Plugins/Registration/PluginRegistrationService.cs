@@ -2032,7 +2032,6 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     /// <param name="stepId">The step ID.</param>
     /// <param name="request">The update request containing properties to change.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <exception cref="InvalidOperationException">Thrown when the step is managed and not customizable.</exception>
     public async Task UpdateStepAsync(
         Guid stepId,
         StepUpdateRequest request,
