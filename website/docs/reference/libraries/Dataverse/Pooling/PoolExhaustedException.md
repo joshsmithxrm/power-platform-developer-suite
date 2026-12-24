@@ -73,4 +73,3 @@ Gets the number of active connections at the time of the exception.
 `int MaxPoolSize { get; }`
 
 Gets the maximum pool size configured.
-

@@ -12,6 +12,15 @@ Full option set metadata including all values.
 
 ## Members
 
+### Constructors
+
+#### OptionSetMetadataDto()
+
+`OptionSetMetadataDto()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Description
@@ -73,4 +82,3 @@ Gets the option set type (Picklist, State, Status, Boolean).
 `List<OptionValueDto> Options { get; set; }`
 
 Gets the option values.
-

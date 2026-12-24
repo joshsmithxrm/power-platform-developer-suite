@@ -12,6 +12,24 @@ Schema definition for an entity.
 
 ## Members
 
+### Constructors
+
+#### EntitySchema()
+
+`EntitySchema()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
+### Methods
+
+#### ToString
+
+`string ToString()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### DisablePlugins
@@ -74,4 +92,3 @@ Gets or sets the primary name field (e.g., "name").
 `IReadOnlyList<RelationshipSchema> Relationships { get; set; }`
 
 Gets or sets the relationship definitions.
-

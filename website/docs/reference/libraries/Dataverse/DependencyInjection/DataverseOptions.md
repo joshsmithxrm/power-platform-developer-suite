@@ -13,6 +13,15 @@ Supports both single-environment (Connections) and multi-environment (Environmen
 
 ## Members
 
+### Constructors
+
+#### DataverseOptions()
+
+`DataverseOptions()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### BulkOperations
@@ -68,4 +77,3 @@ Can be overridden at the connection or environment level.
 
 Gets or sets the default Dataverse environment URL.
 Can be overridden at the connection or environment level.
-

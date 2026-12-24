@@ -7,7 +7,7 @@ Get a cloud flow by workflow ID or unique name
 ## Usage
 
 ```
-ppds flows get [options]
+ppds flows get <name> [options]
 ```
 
 ## Arguments

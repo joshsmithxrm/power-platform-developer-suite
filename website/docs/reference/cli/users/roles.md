@@ -7,7 +7,7 @@ List roles for a user
 ## Usage
 
 ```
-ppds users roles [options]
+ppds users roles <user> [options]
 ```
 
 ## Arguments

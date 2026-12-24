@@ -12,6 +12,15 @@ Represents file column binary data for a record field.
 
 ## Members
 
+### Constructors
+
+#### FileColumnData()
+
+`FileColumnData()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Data
@@ -43,4 +52,3 @@ Gets or sets the MIME type.
 `Guid RecordId { get; set; }`
 
 Gets or sets the record identifier.
-

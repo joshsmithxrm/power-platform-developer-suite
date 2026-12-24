@@ -74,4 +74,3 @@ Gets the number of entities with metadata.
 `IEnumerable<string> EntityNames { get; }`
 
 Gets all entity names with metadata.
-

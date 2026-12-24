@@ -12,6 +12,15 @@ Describes a state/status transition to apply to a record after import.
 
 ## Members
 
+### Constructors
+
+#### StateTransitionData()
+
+`StateTransitionData()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### EntityName
@@ -49,4 +58,3 @@ Gets the target state code.
 `int StatusCode { get; set; }`
 
 Gets the target status code.
-

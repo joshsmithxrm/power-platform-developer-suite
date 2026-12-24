@@ -12,6 +12,15 @@ Configuration options for resilience and retry behavior.
 
 ## Members
 
+### Constructors
+
+#### ResilienceOptions()
+
+`ResilienceOptions()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### DefaultThrottleCooldown
@@ -55,4 +64,3 @@ Default: 1 second
 
 Gets or sets a value indicating whether to use exponential backoff for retries.
 Default: true
-

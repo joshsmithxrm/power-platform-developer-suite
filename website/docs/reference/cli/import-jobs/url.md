@@ -7,7 +7,7 @@ Get the Maker portal URL for an import job
 ## Usage
 
 ```
-ppds import-jobs url [options]
+ppds import-jobs url <id> [options]
 ```
 
 ## Arguments

@@ -17,12 +17,13 @@ ppds data truncate [options]
 | `--batch-size` |  | `int` |  | Records per delete batch (default: 1000) |
 | `--bypass-flows` |  | `bool` |  | Bypass Power Automate flow triggers |
 | `--bypass-plugins` |  | `string` |  | Bypass custom plugin execution: sync, async, or all (requires prvBypassCustomBusinessLogic privilege) |
-| `--continue-on-error` |  | `bool` |  | Continue deleting on individual record failures |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
+| `--continue-on-error` |  | `bool` |  | Go on with the other records when a record fails. By default the command stops at the first error |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--dry-run` |  | `bool` |  | Preview record count without deleting |
-| `--entity` | `-e` | `string` |  | Entity logical name to truncate (delete ALL records) |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--entity` |  | `string` |  | [Required] Entity logical name to truncate (delete ALL records) |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--force` |  | `bool` |  | Skip confirmation prompt (required for non-interactive execution) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Profile name(s). For high-throughput pooling, specify multiple Application User profiles comma-separated (e.g., app1,app2,app3) - each profile multiplies API quota. |

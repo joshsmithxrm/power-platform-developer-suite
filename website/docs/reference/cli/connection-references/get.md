@@ -7,7 +7,7 @@ Get a connection reference by logical name
 ## Usage
 
 ```
-ppds connection-references get [options]
+ppds connection-references get <name> [options]
 ```
 
 ## Arguments

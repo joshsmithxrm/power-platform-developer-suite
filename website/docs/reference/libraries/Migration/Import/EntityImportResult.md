@@ -12,6 +12,15 @@ Result for a single entity import.
 
 ## Members
 
+### Constructors
+
+#### EntityImportResult()
+
+`EntityImportResult()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### CreatedCount
@@ -44,17 +53,42 @@ Gets or sets the errors that occurred during import.
 
 Gets or sets the number of failed imports.
 
+#### LaterPhasesSkipped
+
+`bool LaterPhasesSkipped { get; set; }`
+
+Later writes were withheld for at least one row, because its first write is uncertain or because only the
+number of rows that never ran is known, not which ones.
+
+#### NotAttemptedCount
+
+`int NotAttemptedCount { get; set; }`
+
+Number of entity writes known not to have executed.
+
+#### OutcomeUncertain
+
+`bool OutcomeUncertain { get; set; }`
+
+At least one row may or may not have been written. Rows that were rejected or never ran do not set this.
+
 #### RecordCount
 
 `int RecordCount { get; set; }`
 
 Gets or sets the number of records imported.
 
+#### SkippedCount
+
+`int SkippedCount { get; set; }`
+
+Rows excluded by table mode or a record filter, never counted as attempts.
+
 #### Success
 
 `bool Success { get; set; }`
 
-Gets or sets whether this entity import was successful.
+Gets or sets whether this entity import was successful: no record failed and every record was answered.
 
 #### SuccessCount
 
@@ -62,15 +96,26 @@ Gets or sets whether this entity import was successful.
 
 Gets or sets the number of successful imports.
 
+#### TableSkipped
+
+`bool TableSkipped { get; set; }`
+
+An explicit per-table skip, even when the source contains no rows.
+
 #### TierNumber
 
 `int TierNumber { get; set; }`
 
 Gets or sets the tier this entity was imported in.
 
+#### UnconfirmedCount
+
+`int UnconfirmedCount { get; }`
+
+Submitted entity writes awaiting target verification.
+
 #### UpdatedCount
 
 `Nullable<int> UpdatedCount { get; set; }`
 
 Gets or sets the number of records updated (for upsert operations).
-

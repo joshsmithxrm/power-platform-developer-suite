@@ -18,6 +18,7 @@ ppds model-driven-app sitemap [options]
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Environment URL override |
+| `--output` | `-o` | `string` |  | Save the sitemap XML to this new file as UTF-8 instead of writing it to stdout. Needs --raw |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

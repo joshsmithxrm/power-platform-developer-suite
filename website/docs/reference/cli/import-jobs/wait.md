@@ -2,12 +2,12 @@
 
 # wait
 
-Wait for an import job to complete
+Wait for an import job to complete, and fail when the import failed
 
 ## Usage
 
 ```
-ppds import-jobs wait [options]
+ppds import-jobs wait <id> [options]
 ```
 
 ## Arguments
@@ -23,10 +23,10 @@ ppds import-jobs wait [options]
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--interval` | `-i` | `int` |  | Poll interval in seconds |
+| `--interval` |  | `int` |  | Poll interval in seconds |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
-| `--timeout` | `-t` | `int` |  | Maximum wait time in minutes |
+| `--timeout` |  | `int` |  | Maximum wait time in minutes |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

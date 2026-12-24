@@ -2,7 +2,7 @@
 
 # clean
 
-Remove orphaned registrations not in configuration
+Remove registrations that are not in the configuration. Version 1.0/missing: delete orphaned steps and now-empty unconfigured types. Version 2.0: delete only owned images not listed on configured steps (every configured step needs an explicit images list); steps and types are never deleted, and orphaned steps stay drift (deploy verification exits 1) until removed with 'ppds plugins unregister step &lt;step-id&gt;' (add --cascade if it has images). Secure configuration of configured steps is never read or changed; version 1.0 removes an orphaned step's secure configuration record together with that step.
 
 ## Usage
 
@@ -14,11 +14,12 @@ ppds plugins clean [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--config` | `-c` | `FileInfo` |  | Path to registrations.json |
+| `--config` |  | `FileInfo` |  | [Required] Path to registrations.json |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--dry-run` |  | `bool` |  | Preview deletions without applying |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

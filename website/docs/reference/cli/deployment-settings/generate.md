@@ -17,10 +17,10 @@ ppds deployment-settings generate [options]
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Environment URL override |
-| `--output` | `-o` | `string` |  | Output file path |
+| `--output` | `-o` | `string` |  | [Required] Output file path |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
-| `--solution` | `-s` | `string` |  | Solution unique name |
+| `--solution` | `-s` | `string` |  | [Required] Solution unique name |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

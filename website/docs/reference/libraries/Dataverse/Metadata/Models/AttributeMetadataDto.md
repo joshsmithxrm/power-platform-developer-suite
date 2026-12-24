@@ -12,6 +12,15 @@ Detailed attribute metadata for entity browsing.
 
 ## Members
 
+### Constructors
+
+#### AttributeMetadataDto()
+
+`AttributeMetadataDto()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### AttributeOf
@@ -313,4 +322,3 @@ Gets the source type (0=Simple, 1=Calculated, 2=Rollup).
 `List<string> Targets { get; set; }`
 
 Gets the lookup targets for lookup attributes (pipe-delimited for polymorphic).
-

@@ -18,10 +18,10 @@ ppds deployment-settings sync [options]
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--dry-run` |  | `bool` |  | Show what would change without modifying the file |
 | `--environment` | `-e` | `string` |  | Environment URL override |
-| `--file` | `-f` | `string` |  | Deployment settings file path |
+| `--file` |  | `string` |  | [Required] Deployment settings file path |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
-| `--solution` | `-s` | `string` |  | Solution unique name |
+| `--solution` | `-s` | `string` |  | [Required] Solution unique name |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

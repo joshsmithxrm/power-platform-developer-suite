@@ -7,7 +7,7 @@ Register a new data provider with plugin operation bindings
 ## Usage
 
 ```
-ppds data-providers register [options]
+ppds data-providers register <name> [options]
 ```
 
 ## Arguments
@@ -20,12 +20,13 @@ ppds data-providers register [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--create` |  | `string` |  | Plugin type name for Create operations |
-| `--data-source` |  | `string` |  | Data source name or GUID |
+| `--data-source` |  | `string` |  | [Required] Data source name or GUID |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--delete` |  | `string` |  | Plugin type name for Delete operations |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

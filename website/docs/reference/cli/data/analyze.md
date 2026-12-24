@@ -16,6 +16,6 @@ ppds data analyze [options]
 | --- | --- | --- | --- | --- |
 | `--debug` |  | `bool` |  | Enable diagnostic logging output |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
-| `--schema` | `-s` | `FileInfo` |  | Path to schema.xml file |
+| `--schema` |  | `FileInfo` |  | [Required] Path to schema.xml file |
 | `--verbose` | `-v` | `bool` |  | Enable verbose logging output |
 

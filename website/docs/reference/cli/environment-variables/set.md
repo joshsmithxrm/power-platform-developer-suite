@@ -7,7 +7,7 @@ Set an environment variable value
 ## Usage
 
 ```
-ppds environment-variables set [options]
+ppds environment-variables set <schemaName> <value> [options]
 ```
 
 ## Arguments
@@ -21,6 +21,7 @@ ppds environment-variables set [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Target environment (name, URL, or ID) |

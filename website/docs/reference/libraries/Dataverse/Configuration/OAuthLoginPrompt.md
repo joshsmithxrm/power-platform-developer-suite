@@ -38,4 +38,3 @@ Never prompt - fail if silent auth is not possible.
 `OAuthLoginPrompt SelectAccount`
 
 Force re-authentication by discarding cached credentials.
-

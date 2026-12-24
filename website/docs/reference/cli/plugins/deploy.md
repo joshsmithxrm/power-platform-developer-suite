@@ -2,7 +2,7 @@
 
 # deploy
 
-Deploy plugin registrations to environment
+Deploy plugin registrations to environment. The registration file "version" selects the contract: missing or 1.0 preserves omitted optional step/image properties on update (diff compares an omitted step filteringAttributes or image attributes against none, as 1.4.2 did, and does not compare the others; to have deploy clear a field, remove it from the step or image and list it in resetFields); 2.0 resets omitted optional properties to PPDS defaults and re-reads the result with diff after a real deploy (verification drift exits 1; verification that could not be completed exits 12; a failed deploy exits with its own non-zero code, see the exit code table in the CLI README). secureConfiguration is write-only under both versions: written when supplied, preserved when omitted, never read back or compared, and it cannot be cleared by omitting it (supplying "" writes an empty value).
 
 ## Usage
 
@@ -14,12 +14,13 @@ ppds plugins deploy [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--clean` |  | `bool` |  | Also remove orphaned registrations not in config |
-| `--config` | `-c` | `FileInfo` |  | Path to registrations.json |
+| `--clean` |  | `bool` |  | Version 1.0/missing: delete orphaned steps. Version 2.0: delete only owned images not listed on configured steps; orphaned steps are kept and reported as drift (exit 1) until removed with 'ppds plugins unregister step &lt;step-id&gt;' (add --cascade if it has images) |
+| `--config` |  | `FileInfo` |  | [Required] Path to registrations.json |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--dry-run` |  | `bool` |  | Preview changes without applying |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

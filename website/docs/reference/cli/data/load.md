@@ -18,17 +18,18 @@ ppds data load [options]
 | `--batch-size` |  | `int` |  | Records per batch (default: 100) |
 | `--bypass-flows` |  | `bool` |  | Bypass Power Automate flow triggers |
 | `--bypass-plugins` |  | `string` |  | Bypass custom plugin execution: sync, async, or all (requires prvBypassCustomBusinessLogic privilege) |
-| `--continue-on-error` |  | `bool` |  | Continue loading on individual record failures |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
+| `--continue-on-error` |  | `bool` |  | Go on with the other records when a record fails. By default the command stops at the first error |
 | `--debug` |  | `bool` |  | Enable diagnostic logging output |
 | `--dry-run` |  | `bool` |  | Validate without writing to Dataverse |
-| `--entity` | `-e` | `string` |  | Target entity logical name |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--file` | `-f` | `FileInfo` |  | Path to CSV file |
-| `--force` |  | `bool` |  | Force loading even when auto-mapping is incomplete (unmatched columns will be skipped) |
+| `--entity` |  | `string` |  | [Required] Target entity logical name |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--file` |  | `FileInfo` |  | [Required] Path to the CSV file: UTF-8, with or without a byte order mark; comma-separated, RFC 4180 quoting |
 | `--generate-mapping` |  | `FileInfo` |  | Generate mapping template to specified file |
 | `--key` | `-k` | `string` |  | Alternate key field(s) for upsert. Comma-separated for composite keys. |
-| `--mapping` | `-m` | `FileInfo` |  | Path to column mapping JSON file |
-| `--output-format` | `-o` | `OutputFormat` |  | Output format |
+| `--mapping` | `-m` | `FileInfo` |  | Path to column mapping JSON file. Names are case-sensitive; repeated or unknown entries are refused. A lookup with matchBy 'field' compares the key field's text ignoring case |
+| `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Profile name(s). For high-throughput pooling, specify multiple Application User profiles comma-separated (e.g., app1,app2,app3) - each profile multiplies API quota. |
+| `--skip-unmapped` |  | `bool` |  | Load the file even if some columns match no column of the table, and leave those columns out |
 | `--verbose` | `-v` | `bool` |  | Enable verbose logging output |
 

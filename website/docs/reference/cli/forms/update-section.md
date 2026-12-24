@@ -16,17 +16,18 @@ ppds forms update-section [options]
 | --- | --- | --- | --- | --- |
 | `--available-on-phone` |  | `bool?` |  | Whether the section is available on phone |
 | `--columns` |  | `int?` |  | Number of columns |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--entity` |  | `string` |  | Entity logical name |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--form` |  | `string` |  | Name or ID of the form |
+| `--entity` |  | `string` |  | [Required] Entity logical name |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--form` |  | `string` |  | [Required] Name or ID of the form |
 | `--label` |  | `string` |  | New label for the section (renames the section) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
-| `--publish` |  | `bool` |  | Publish customizations after updating the section |
+| `--publish` |  | `bool` |  | Publish all pending customizations for this table after writing |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
-| `--section` |  | `string` |  | Current label or name of the section to update |
+| `--section` |  | `string` |  | [Required] Current label or name of the section to update |
 | `--show-label` |  | `bool?` |  | Show the section label |
 | `--solution` |  | `string` |  | Solution unique name to associate the change with |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |

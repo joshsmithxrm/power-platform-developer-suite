@@ -12,6 +12,15 @@ Result of an export operation.
 
 ## Members
 
+### Constructors
+
+#### ExportResult()
+
+`ExportResult()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Duration
@@ -36,13 +45,14 @@ Gets or sets the results per entity.
 
 `IReadOnlyList<MigrationError> Errors { get; set; }`
 
-Gets or sets any errors that occurred.
+Gets or sets any errors that occurred. An error for a table that could not be read names the table in
+`PPDS.Migration.Progress.MigrationError.EntityLogicalName`.
 
 #### OutputPath
 
 `string OutputPath { get; set; }`
 
-Gets or sets the output file path.
+Gets or sets the output file path; `null` when no file was written.
 
 #### RecordsExported
 
@@ -68,4 +78,3 @@ Gets or sets whether the export was successful.
 
 Gets or sets non-fatal warnings produced during export (e.g., count-query failures
 that forced an entity to sequential export).
-

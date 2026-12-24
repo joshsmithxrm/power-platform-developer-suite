@@ -18,7 +18,7 @@ ppds solutions list [options]
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--filter` |  | `string` |  | Filter by solution unique name or friendly name |
-| `--include-managed` | `-m` | `bool` |  | Include managed solutions in the list |
+| `--include-managed` |  | `bool` |  | Include managed solutions in the list |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

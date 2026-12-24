@@ -7,7 +7,7 @@ Get the raw XML data for an import job
 ## Usage
 
 ```
-ppds import-jobs data [options]
+ppds import-jobs data <id> [options]
 ```
 
 ## Arguments

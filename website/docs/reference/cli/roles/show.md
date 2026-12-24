@@ -7,19 +7,20 @@ Show role details and assigned users
 ## Usage
 
 ```
-ppds roles show [options]
+ppds roles show <role> [options]
 ```
 
 ## Arguments
 
 | Name | Required | Description |
 | --- | --- | --- |
-| `role` | yes | Role ID (GUID) or name |
+| `role` | yes | Role ID (GUID) or name. A name must match exactly one root role, or one role of --business-unit |
 
 ## Options
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--business-unit` |  | `string` |  | Business unit (name or ID) of the role, when the role is given by name |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Target environment (name, URL, or ID) |

@@ -12,6 +12,15 @@ Represents an alternate key definition for an entity.
 
 ## Members
 
+### Constructors
+
+#### EntityKeyDto()
+
+`EntityKeyDto()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### DisplayName
@@ -61,4 +70,3 @@ Gets the unique metadata identifier.
 `string SchemaName { get; set; }`
 
 Gets the schema name of the key.
-

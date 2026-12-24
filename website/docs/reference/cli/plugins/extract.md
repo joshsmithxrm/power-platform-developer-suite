@@ -16,12 +16,14 @@ ppds plugins extract [options]
 | --- | --- | --- | --- | --- |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--force` | `-f` | `bool` |  | Overwrite existing file without merging |
-| `--input` | `-i` | `FileInfo` |  | Path to assembly (.dll) or plugin package (.nupkg) |
+| `--input` |  | `FileInfo` |  | [Required] Path to assembly (.dll) or plugin package (.nupkg) |
 | `--output` | `-o` | `FileInfo` |  | Output file path (default: registrations.json in input directory) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
+| `--overwrite` |  | `bool` |  | Replace an existing file instead of merging into it |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--reference-dir` |  | `DirectoryInfo[]` |  | Additional directory to search for referenced assemblies (repeatable). Use when a plugin's dependencies live outside the input assembly's own folder. |
+| `--registration-version` |  | `string` |  | Registration contract: 1.0 (legacy: deploy preserves omitted optional properties) or 2.0 (deploy resets omitted optional properties to PPDS defaults; extraction does not inherit earlier file overrides); an existing file keeps its version unless you give this option, and a new file gets 2.0. secureConfiguration is never written to the output; it is write-only (never read back or compared), and under either version deploy preserves it when omitted, so it cannot be cleared by omission |
 | `--solution` | `-s` | `string` |  | Solution unique name to add components to |
+| `--stdout` |  | `bool` |  | Print the configuration instead of writing the file. It is what would be written, so it is merged with an existing file unless --overwrite is given |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

@@ -7,7 +7,7 @@ Set or clear the implementing plugin type on a Custom API
 ## Usage
 
 ```
-ppds custom-apis set-plugin [options]
+ppds custom-apis set-plugin <unique-name-or-id> [options]
 ```
 
 ## Arguments
@@ -20,13 +20,14 @@ ppds custom-apis set-plugin [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--assembly` |  | `string` |  | Assembly name for disambiguation (optional) |
+| `--assembly` |  | `string` |  | Assembly name that narrows the plugin type lookup (optional) |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--none` |  | `bool` |  | Clear the plugin type (mutually exclusive with --plugin) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
-| `--plugin` |  | `string` |  | Plugin type name to set as the implementing type |
+| `--plugin` |  | `string` |  | Plugin type name or GUID to set as the implementing type |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |

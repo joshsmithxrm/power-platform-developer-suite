@@ -15,7 +15,7 @@ ppds plugin-traces list [options]
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--async-only` |  | `bool` |  | Show only asynchronous traces |
-| `--correlation-id` |  | `Guid?` |  | Filter by correlation ID |
+| `--correlation-id` |  | `string` |  | Filter by correlation ID |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--entity` |  | `string` |  | Filter by primary entity (contains) |
@@ -25,7 +25,7 @@ ppds plugin-traces list [options]
 | `--last-24h` |  | `bool` |  | Show traces from the last 24 hours |
 | `--last-hour` |  | `bool` |  | Show traces from the last hour |
 | `--max-duration` |  | `int?` |  | Maximum execution duration in milliseconds |
-| `--message` | `-m` | `string` |  | Filter by message name (Create, Update, etc.) |
+| `--message` |  | `string` |  | Filter by message name (contains), such as Create or Update |
 | `--min-duration` |  | `int?` |  | Minimum execution duration in milliseconds |
 | `--mode` |  | `string` |  | Filter by execution mode: sync or async |
 | `--order-by` |  | `string` |  | Sort field (default: createdon desc) |
@@ -34,11 +34,11 @@ ppds plugin-traces list [options]
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--record` |  | `string` |  | Filter by record (format: entity or entity/guid, e.g., account or account/12345678-...) |
 | `--recursive` |  | `bool` |  | Show only nested traces (depth &gt; 1) |
-| `--request-id` |  | `Guid?` |  | Filter by request ID |
+| `--request-id` |  | `string` |  | Filter by request ID |
 | `--since` |  | `DateTime?` |  | Show traces created after this time (ISO 8601) |
-| `--step-id` |  | `Guid?` |  | Filter by plugin step ID |
+| `--step-id` |  | `string` |  | Filter by plugin step ID |
 | `--success-only` |  | `bool` |  | Show only successful traces (no exceptions) |
-| `--top` | `-n` | `int` |  | Maximum number of results to return |
+| `--top` |  | `int` |  | Maximum number of results to return |
 | `--type` | `-t` | `string` |  | Filter by plugin type name (contains) |
 | `--until` |  | `DateTime?` |  | Show traces created before this time (ISO 8601) |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |

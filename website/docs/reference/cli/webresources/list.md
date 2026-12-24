@@ -7,14 +7,14 @@ List web resources in the environment
 ## Usage
 
 ```
-ppds webresources list [options]
+ppds webresources list [<name-pattern>] [options]
 ```
 
 ## Arguments
 
 | Name | Required | Description |
 | --- | --- | --- |
-| `name-pattern` | yes | Filter by partial name match (e.g., 'app.js', 'new_/scripts/') |
+| `name-pattern` | no | Filter by partial name match (e.g., 'app.js', 'new_/scripts/') |
 
 ## Options
 

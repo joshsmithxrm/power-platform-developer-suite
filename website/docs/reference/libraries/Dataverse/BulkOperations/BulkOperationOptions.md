@@ -12,6 +12,15 @@ Configuration options for bulk operations.
 
 ## Members
 
+### Constructors
+
+#### BulkOperationOptions()
+
+`BulkOperationOptions()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### BatchSize
@@ -42,9 +51,17 @@ Default: false
 
 `bool ContinueOnError { get; set; }`
 
-Gets or sets a value indicating whether to continue after individual record failures.
-Only applies to Delete operations on standard tables (ElasticTable = false).
-Elastic tables always support partial success automatically.
+Gets or sets a value indicating whether to continue after individual record failures. Applies to standard tables;
+with `PPDS.Dataverse.BulkOperations.BulkOperationOptions.ElasticTable` partial success is automatic.
+
+Create, update and upsert: Dataverse writes nothing of a batch when it refuses one of its records. When true, the
+records of a refused batch are sent again as single writes in one more request, so only the refused records fail.
+Synchronous plug-ins run again for the others. A batch without an answer is never sent again. When false, every
+record of a refused batch fails.
+Delete: when false, a batch stops at its first refused record.
+When false, no further batch is sent after one that failed or got no answer. Batches already sent finish. Records that
+were not sent are counted in .
+
 Default: true
 
 #### ElasticTable
@@ -54,7 +71,7 @@ Default: true
 Gets or sets a value indicating whether the target is an elastic table (Cosmos DB-backed).
 
 When false (default, for standard SQL-backed tables):
-Create/Update/Upsert: Uses all-or-nothing batch semantics (any error fails entire batch)Delete: Uses ExecuteMultiple with individual DeleteRequests
+Create/Update/Upsert: One transaction per batch. See  for a refused batchDelete: Uses ExecuteMultiple with individual DeleteRequests
 When true (for elastic tables):
 All operations support partial success with per-record error detailsDelete uses native DeleteMultiple APIConsider reducing BatchSize to 100 for optimal performance
 Default: false
@@ -72,6 +89,16 @@ Set to 1 for sequential processing, or a specific value to override
 Microsoft's recommendation.
 
 Default: null (use RecommendedDegreesOfParallelism)
+
+#### StopRequested
+
+`Func<bool> StopRequested { get; set; }`
+
+Gets or sets a function that is asked before each batch is sent. Once it returns true, no further batch is sent.
+Batches already sent finish. Records that were not sent are counted in
+`PPDS.Dataverse.BulkOperations.BulkOperationResult.NotAttemptedCount`. Use it to stop calls that run side by side together. It can be
+called from several threads at once.
+Default: null (never stops)
 
 #### SuppressDuplicateDetection
 
@@ -102,4 +129,3 @@ up-front.
 `int MinBatchSize`
 
 Minimum allowed batch size (inclusive).
-

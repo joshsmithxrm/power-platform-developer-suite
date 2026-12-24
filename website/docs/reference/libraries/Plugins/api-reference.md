@@ -24,4 +24,3 @@
 | [PluginInvocationSource](./PluginInvocationSource.md) | Specifies the invocation source for a plugin step. |
 | [PluginMode](./PluginMode.md) | Specifies the execution mode for a plugin step. |
 | [PluginStage](./PluginStage.md) | Specifies the stage in the event pipeline when a plugin executes. |
-

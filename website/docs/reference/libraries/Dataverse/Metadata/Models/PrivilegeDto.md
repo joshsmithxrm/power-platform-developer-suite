@@ -12,6 +12,15 @@ Represents a security privilege for an entity.
 
 ## Members
 
+### Constructors
+
+#### PrivilegeDto()
+
+`PrivilegeDto()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### CanBeBasic
@@ -55,4 +64,3 @@ Gets the privilege ID.
 `string PrivilegeType { get; set; }`
 
 Gets the privilege type (Create, Read, Write, Delete, Assign, Share, Append, AppendTo).
-

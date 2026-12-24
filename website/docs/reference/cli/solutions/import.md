@@ -7,7 +7,7 @@ Import a solution from a ZIP file
 ## Usage
 
 ```
-ppds solutions import [options]
+ppds solutions import <file> [options]
 ```
 
 ## Arguments
@@ -20,13 +20,14 @@ ppds solutions import [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
-| `--overwrite` | `-w` | `bool` |  | Overwrite unmanaged customizations (default: true) |
+| `--overwrite` | `-w` | `bool` |  | For a managed solution: replace unmanaged customizations of its components in the target. Without it they are kept. An unmanaged solution always replaces them |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
-| `--publish-workflows` |  | `bool` |  | Automatically publish workflows (default: true) |
+| `--publish-workflows` |  | `bool` |  | Ask Dataverse to activate the classic workflows in the solution. A new cloud flow is on or off as in the solution, and an existing one keeps its state, with or without this option |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

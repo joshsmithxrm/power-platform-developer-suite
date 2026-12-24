@@ -18,11 +18,12 @@ ppds views get [options]
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--entity` |  | `string` |  | [Required] Entity logical name (e.g., account) |
 | `--environment` | `-e` | `string` |  | Override the environment URL. |
+| `--output` | `-o` | `string` |  | Save the FetchXML to this new file as UTF-8 instead of writing it to stdout. Needs --raw |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--raw` |  | `bool` |  | Write raw fetchxml to stdout instead of the structured summary |
 | `--unpublished` |  | `bool` |  | Show the unpublished (latest draft) view instead of the published version |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
-| `--view` | `-v` | `string` |  | [Required] View name or ID |
+| `--view` |  | `string` |  | [Required] View name or ID |
 

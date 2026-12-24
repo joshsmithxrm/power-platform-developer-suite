@@ -37,4 +37,3 @@ Creates a new bulk operation validation exception.
 
 Structured error code for programmatic handling.
 Uses the `BulkOperation.*` prefix (see `PPDS.Dataverse.BulkOperations.BulkOperationErrorCode`).
-

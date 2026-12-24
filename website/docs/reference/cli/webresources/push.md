@@ -7,7 +7,7 @@ Push locally-modified web resources back to Dataverse
 ## Usage
 
 ```
-ppds webresources push [options]
+ppds webresources push <folder> [options]
 ```
 
 ## Arguments
@@ -20,12 +20,14 @@ ppds webresources push [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--allow-other-environment` |  | `bool` |  | Allow a push to the connected environment when the folder was pulled from a different one. Does not skip conflict detection: the connected environment's modification times are compared with those recorded at the pull, which usually differ, so add --overwrite-conflicts if you mean to overwrite there too. |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--dry-run` |  | `bool` |  | Preview what would be pushed without uploading. Still authenticates and queries the server for conflict detection. |
+| `--dry-run` |  | `bool` |  | Preview what would be pushed without uploading. Still authenticates and, unless --overwrite-conflicts is given, queries the server for conflict detection. An unconfirmed earlier upload is still checked by reading its server draft even with --overwrite-conflicts, and can still block the preview. |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--force` |  | `bool` |  | Skip safety checks: server-conflict detection (someone edited since last pull) and environment URL validation (pulled from a different env than the current connection) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
+| `--overwrite-conflicts` |  | `bool` |  | Push even when resources have changed on the server since the last pull, overwriting those changes. Does not allow a push to a different environment. Does not overwrite a resource whose server state is unknown (not found, or an unconfirmed earlier upload that cannot be verified). |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--publish` |  | `bool` |  | After upload, run the Dataverse Publish step on the uploaded resources (required before changes take effect in apps) |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

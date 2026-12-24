@@ -23,4 +23,3 @@ Analyzes a schema and builds a dependency graph.
 - Param `schema`: The migration schema.
 
 - Returns: The dependency graph with topologically sorted tiers.
-

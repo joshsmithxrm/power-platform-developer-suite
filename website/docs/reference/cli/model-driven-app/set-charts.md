@@ -17,7 +17,7 @@ ppds model-driven-app set-charts [options]
 | `--all` |  | `bool` |  | Include all charts (removes explicit selections, enabling include-all mode) |
 | `--app` |  | `string` |  | [Required] App display name or unique name |
 | `--chart` |  | `String[]` |  | Chart name to include explicitly (can be specified multiple times). Requires --all or at least one --chart. |
-| `--confirm` |  | `bool` |  | Bypass write protection on production-flagged environments |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--entity` |  | `string` |  | [Required] Logical name of the table |

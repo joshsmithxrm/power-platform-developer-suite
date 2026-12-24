@@ -26,11 +26,24 @@ Entity does not support bulk operations, fell back to individual operations.
 
 Column in source but not in target (skipped).
 
+#### LaterPhasesSkipped
+
+`string LaterPhasesSkipped`
+
+Later writes withheld: for the unconfirmed rows of one table, or, without a table name, for every written row
+because the import failed while it was still writing tables.
+
 #### PluginReenableFailed
 
 `string PluginReenableFailed`
 
 Failed to re-enable plugin steps after import.
+
+#### ReferencesNotSent
+
+`string ReferencesNotSent`
+
+A requested association had an unresolved endpoint.
 
 #### RoleMappingSkipped
 
@@ -45,9 +58,39 @@ Emitted by RelationshipProcessor when cross-environment role lookup by ID fails.
 
 Non-fatal schema differences detected.
 
+#### SourceSkipped
+
+`string SourceSkipped`
+
+The source of an association was filtered or its table was skipped.
+
+#### TablesNotStarted
+
+`string TablesNotStarted`
+
+Tables not written, because the import failed before them or because an earlier table had a failed or
+unconfirmed row and ContinueOnError is off.
+
+#### TeamReferenceNotImported
+
+`string TeamReferenceNotImported`
+
+Records reference a team that the import does not write; the team reference was sent with the
+source team id. One warning per entity, with the record count and the team names, no ids.
+
+#### UnresolvedLookupSkipped
+
+`string UnresolvedLookupSkipped`
+
+A deferred lookup was left unset, either because it could not be resolved and
+`PPDS.Migration.Import.ImportOptions.SkipUnresolvedLookups` is true, or, whatever that option,
+because the outcome of the record's entity-phase write could not be matched to its records,
+so it is not known whether the record was written. One warning per lookup.
+
 #### UserMappingFallback
 
 `string UserMappingFallback`
 
-User reference fell back to current user.
-
+Records came with a user who is not in the user mapping, and the importing user stood in. For an owner, only
+new records belong to the importing user, and existing ones kept their owner. At most two warnings per table,
+one for owners and one for other user columns, with the number of written records and no ids.

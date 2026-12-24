@@ -8,9 +8,9 @@ List plugin trace logs from Dataverse. Use this to find plugin execution logs, i
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| entity | `String` | no | Filter by entity logical name (e.g., 'account') |
-| message | `String` | no | Filter by message name (e.g., 'Create', 'Update') |
-| typeName | `String` | no | Filter by plugin type name |
+| entity | `String` | no | Filter by entity logical name, or a part of it (e.g., 'account' also lists 'accountleads') |
+| message | `String` | no | Filter by message name, or a part of it (e.g., 'Create', 'Update') |
+| typeName | `String` | no | Filter by plugin type name, or a part of it |
 | errorsOnly | `Boolean` | no | Show only traces with exceptions |
 | maxRows | `Int32` | no | Maximum rows to return (default 50, max 500) |
 

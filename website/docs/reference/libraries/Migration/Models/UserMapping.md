@@ -12,6 +12,15 @@ Represents a mapping from a source user to a target user.
 
 ## Members
 
+### Constructors
+
+#### UserMapping()
+
+`UserMapping()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### SourceUserId
@@ -37,4 +46,3 @@ Gets or sets the target user ID.
 `string TargetUserName { get; set; }`
 
 Gets or sets the target user name (for reference/display).
-

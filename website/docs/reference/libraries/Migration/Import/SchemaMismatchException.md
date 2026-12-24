@@ -52,4 +52,3 @@ Gets the missing columns by entity name.
 `int TotalMissingCount { get; }`
 
 Gets the total count of missing columns across all entities.
-

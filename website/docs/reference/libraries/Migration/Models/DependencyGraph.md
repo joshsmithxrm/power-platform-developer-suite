@@ -12,6 +12,15 @@ Entity dependency graph for determining import order.
 
 ## Members
 
+### Constructors
+
+#### DependencyGraph()
+
+`DependencyGraph()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### CircularReferences
@@ -50,4 +59,3 @@ Gets the total number of tiers.
 
 Gets or sets the topologically sorted tiers.
 Entities within the same tier can be processed in parallel.
-

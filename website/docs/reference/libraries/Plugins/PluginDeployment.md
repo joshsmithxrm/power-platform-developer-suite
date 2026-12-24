@@ -35,4 +35,3 @@ Use for operations that must run in disconnected scenarios.
 
 Server only (0). Plugin executes only on the Dataverse server.
 Use for most server-side operations.
-

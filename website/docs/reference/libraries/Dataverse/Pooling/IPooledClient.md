@@ -72,4 +72,3 @@ Invalid connections will be disposed instead of returned to the pool.
 `DateTime LastUsedAt { get; }`
 
 Gets when this connection was last used.
-

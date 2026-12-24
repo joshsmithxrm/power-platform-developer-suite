@@ -12,6 +12,15 @@ Represents a one-to-many or many-to-one relationship.
 
 ## Members
 
+### Constructors
+
+#### RelationshipMetadataDto()
+
+`RelationshipMetadataDto()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### CascadeAssign
@@ -127,4 +136,3 @@ Gets the schema name of the relationship.
 `string SecurityTypes { get; set; }`
 
 Gets the security types for this relationship.
-

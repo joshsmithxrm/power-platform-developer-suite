@@ -16,19 +16,19 @@ ppds data import [options]
 | --- | --- | --- | --- | --- |
 | `--bypass-flows` |  | `bool` |  | Bypass Power Automate flow triggers (no special privilege required) |
 | `--bypass-plugins` |  | `string` |  | Bypass custom plugin execution: sync, async, or all (requires prvBypassCustomBusinessLogic privilege) |
-| `--continue-on-error` |  | `bool` |  | Continue import on individual record failures |
-| `--data` | `-d` | `FileInfo` |  | Path to data.zip file |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
+| `--continue-on-error` |  | `bool` |  | Go on with the other records when a record fails. By default the command stops at the first error: no further rows are sent to any table, and requests already sent finish |
+| `--data` | `-d` | `FileInfo` |  | [Required] Path to data.zip file |
 | `--debug` |  | `bool` |  | Enable diagnostic logging output |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--error-report` |  | `FileInfo` |  | Base path for output files (creates .errors.jsonl, .progress.log, .summary.json). Errors are streamed in real-time. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--error-report` |  | `FileInfo` |  | Use a new base path per import. The last extension is removed. After validation, errors stream to .errors.jsonl and progress to .progress.log. Completion writes .summary.json. Existing files are never overwritten. |
 | `--impersonate-owners` |  | `bool` |  | Preserve record ownership via CallerAADObjectId impersonation (requires --user-mapping) |
-| `--mode` | `-m` | `ImportMode` |  | Import mode: Create, Update, or Upsert |
+| `--mode` |  | `ImportMode` |  | Import mode: Create, Update, or Upsert. A table's own mode in the archive wins; a table marked skip is never written |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Profile name(s). For high-throughput pooling, specify multiple Application User profiles comma-separated (e.g., app1,app2,app3) - each profile multiplies API quota. |
-| `--resolve-lookups` |  | `bool` |  | Enable external lookup resolution (ID check, then name-based query) |
 | `--skip-missing-columns` |  | `bool` |  | Skip columns that exist in exported data but not in target environment (prevents schema mismatch errors) |
-| `--skip-unresolved-lookups` |  | `bool` |  | Null unresolved lookups instead of failing the record [default: True] (requires --resolve-lookups) |
+| `--skip-unresolved-lookups` |  | `bool` |  | Omit unresolved optional lookups and report each omission. Required lookups still fail. Immediate lookups use user mappings first, then confirmed writes. An attempted but unconfirmed write leaves the lookup unresolved. Other lookups are sent with their source ID, including to records outside the data, and Dataverse accepts or rejects them. |
 | `--strip-owner-fields` |  | `bool` |  | Strip ownership fields (ownerid, createdby, modifiedby) allowing Dataverse to assign current user |
-| `--user-mapping` | `-u` | `FileInfo` |  | Path to user mapping XML file for remapping user references |
+| `--user-mapping` |  | `FileInfo` |  | Path to user mapping XML file for remapping user references. An owner who is not in the file: a new record belongs to the user who runs the import, and an existing record keeps its owner. Any other user who is not in the file is replaced by the user who runs the import. The import says how many records this affects. useCurrentUserAsDefault="false" in the file sends such users unchanged |
 | `--verbose` | `-v` | `bool` |  | Enable verbose logging output |
 

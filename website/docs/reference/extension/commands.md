@@ -34,7 +34,6 @@
 | `ppds.openInMaker` | Open in Maker Portal | PPDS |  |  |
 | `ppds.openMetadataBrowser` | Open Metadata Browser | PPDS |  |  |
 | `ppds.openMetadataBrowserForEnv` | Open Metadata Browser | PPDS |  |  |
-| `ppds.openNotebooks` | Open Notebooks | PPDS |  |  |
 | `ppds.openPlugins` | Open Plugin Registration | PPDS |  |  |
 | `ppds.openPluginsForEnv` | Open Plugin Registration | PPDS |  |  |
 | `ppds.openPluginTraces` | Open Plugin Traces | PPDS |  |  |
@@ -47,7 +46,10 @@
 | `ppds.pluginTreeDisableStep` | Disable Step | PPDS |  |  |
 | `ppds.pluginTreeDownload` | Download Binary | PPDS |  |  |
 | `ppds.pluginTreeEnableStep` | Enable Step | PPDS |  |  |
+| `ppds.pluginTreeRegisterImage` | Register Image... | PPDS |  |  |
+| `ppds.pluginTreeRegisterStep` | Register Step... | PPDS |  |  |
 | `ppds.pluginTreeUnregister` | Unregister | PPDS |  |  |
+| `ppds.pluginTreeUpdate` | Update... | PPDS |  |  |
 | `ppds.profileDetails` | Profile Details | PPDS |  |  |
 | `ppds.refreshProfiles` | Refresh | PPDS |  |  |
 | `ppds.removeEnvironment` | Remove Environment | PPDS |  |  |
@@ -57,5 +59,6 @@
 | `ppds.selectProfile` | Select Profile | PPDS |  |  |
 | `ppds.setDefaultEnvironment` | Set as Default | PPDS |  |  |
 | `ppds.showLogs` | Show Logs | PPDS |  |  |
+| `ppds.switchProfileEnvironmentManual` | Set Default Environment by URL... | PPDS |  |  |
 | `ppds.testConnection` | Test Connection | PPDS |  |  |
 | `ppds.toggleNotebookCellLanguage` | Toggle SQL/FetchXML | PPDS |  |  |

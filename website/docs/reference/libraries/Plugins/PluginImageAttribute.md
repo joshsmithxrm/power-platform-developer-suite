@@ -98,4 +98,3 @@ Required.
 Gets or sets the StepId to associate this image with a specific step.
 Only needed when the plugin has multiple steps registered.
 Must match the StepId property of a PluginStepAttribute on the same class.
-

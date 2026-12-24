@@ -27,4 +27,3 @@ Drop-in compatible with Microsoft's existing CMT tooling.
 `ExportDataFormat Json`
 
 PPDS-native JSON document. Single file. Modern tooling (jq, JSON Schema, APIs).
-

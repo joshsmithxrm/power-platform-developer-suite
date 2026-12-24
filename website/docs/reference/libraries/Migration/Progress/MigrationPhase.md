@@ -39,6 +39,12 @@ Operation encountered an error.
 
 Exporting data from source environment.
 
+#### Finalizing
+
+`MigrationPhase Finalizing`
+
+Final progress notification before reporting the settled outcome.
+
 #### Importing
 
 `MigrationPhase Importing`
@@ -51,6 +57,12 @@ Importing data to target environment.
 
 Processing deferred lookup fields.
 
+#### ProcessingFiles
+
+`MigrationPhase ProcessingFiles`
+
+Uploading file columns to imported records.
+
 #### ProcessingRelationships
 
 `MigrationPhase ProcessingRelationships`
@@ -62,4 +74,3 @@ Processing many-to-many relationships.
 `MigrationPhase ProcessingStateTransitions`
 
 Processing state/status transitions on imported records.
-

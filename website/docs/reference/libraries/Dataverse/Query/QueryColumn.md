@@ -12,6 +12,15 @@ Represents a column in a query result with its metadata.
 
 ## Members
 
+### Constructors
+
+#### QueryColumn()
+
+`QueryColumn()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### AggregateFunction
@@ -43,8 +52,9 @@ The display name of the attribute from metadata, if available.
 
 `string EffectiveName { get; }`
 
-Gets the effective name to use for this column in results.
-Returns the alias if set, otherwise the logical name.
+Gets the name of this column in the result: the key of its value in `PPDS.Dataverse.Query.QueryResult.Records`, and the
+heading to show. The alias if set, otherwise `PPDS.Dataverse.Query.QueryColumn.QualifiedName`, so a joined table's column is never
+taken for a column of the main table with the same name (#2456).
 
 #### IsAggregate
 
@@ -75,4 +85,3 @@ The logical name of the attribute.
 `string QualifiedName { get; }`
 
 Gets the fully qualified name including linked entity alias if present.
-

@@ -7,7 +7,7 @@ Add a request parameter or response property to a Custom API
 ## Usage
 
 ```
-ppds custom-apis add-parameter [options]
+ppds custom-apis add-parameter <api-name> <param-name> [options]
 ```
 
 ## Arguments
@@ -21,17 +21,18 @@ ppds custom-apis add-parameter [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--description` |  | `string` |  | Optional description |
-| `--direction` |  | `string` |  | Direction: input or output |
+| `--description` |  | `string` |  | Description (defaults to the display name) |
+| `--direction` |  | `string` |  | [Required] Direction: input or output |
 | `--display-name` |  | `string` |  | Display name (defaults to param-name) |
 | `--entity` |  | `string` |  | Logical entity name (required for Entity, EntityCollection, EntityReference types) |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--optional` |  | `bool` |  | Mark the parameter as optional (input parameters only) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
-| `--type` |  | `string` |  | Data type: Boolean, DateTime, Decimal, Entity, EntityCollection, EntityReference, Float, Integer, Money, Picklist, String, StringArray, or Guid |
+| `--type` |  | `string` |  | [Required] Data type: Boolean, DateTime, Decimal, Entity, EntityCollection, EntityReference, Float, Integer, Money, Picklist, String, StringArray, or Guid |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

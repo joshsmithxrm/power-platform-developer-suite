@@ -7,7 +7,7 @@ Show bound connection for a connection reference
 ## Usage
 
 ```
-ppds connection-references connections [options]
+ppds connection-references connections <name> [options]
 ```
 
 ## Arguments

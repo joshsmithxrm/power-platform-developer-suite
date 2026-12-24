@@ -16,20 +16,21 @@ ppds forms update-tab [options]
 | --- | --- | --- | --- | --- |
 | `--available-on-phone` |  | `bool?` |  | Whether the tab is available on phone |
 | `--columns` |  | `int?` |  | Number of columns in the tab |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--entity` |  | `string` |  | Entity logical name |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--entity` |  | `string` |  | [Required] Entity logical name |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--expanded` |  | `bool?` |  | Whether the tab is expanded by default |
-| `--form` |  | `string` |  | Name or ID of the form |
+| `--form` |  | `string` |  | [Required] Name or ID of the form |
 | `--label` |  | `string` |  | New label for the tab (renames the tab) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
-| `--publish` |  | `bool` |  | Publish customizations after writing |
+| `--publish` |  | `bool` |  | Publish all pending customizations for this table after writing |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--show-label` |  | `bool?` |  | Whether to show the tab label |
 | `--solution` |  | `string` |  | Solution unique name to associate the change with |
-| `--tab` |  | `string` |  | Label or name of the tab to update |
+| `--tab` |  | `string` |  | [Required] Label or name of the tab to update |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 | `--visible` |  | `bool?` |  | Whether the tab is visible |
 

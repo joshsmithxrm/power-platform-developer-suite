@@ -42,4 +42,3 @@ Gets the timeout duration that was exceeded.
 `int TotalCapacity { get; }`
 
 Gets the total capacity of the coordinator.
-

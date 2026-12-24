@@ -12,6 +12,15 @@ Collection of user mappings for migrating user references between environments.
 
 ## Members
 
+### Constructors
+
+#### UserMappingCollection()
+
+`UserMappingCollection()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Methods
 
 #### TryGetMappedUserId
@@ -19,7 +28,7 @@ Collection of user mappings for migrating user references between environments.
 `bool TryGetMappedUserId(Guid sourceUserId, Guid targetUserId)`
 
 Tries to get the mapped user ID for a source user.
-Checks `PPDS.Migration.Models.UserMappingCollection.Mappings` first, then `PPDS.Migration.Models.UserMappingCollection.DefaultUserId`.
+Checks `PPDS.Migration.Models.UserMappingCollection.Mappings` first, then `PPDS.Migration.Models.UserMappingCollection.DefaultUserId` for sources without an identity conflict.
 
 - Param `sourceUserId`: The source user ID.
 
@@ -49,5 +58,5 @@ Key is source user ID, value is the mapping.
 `bool UseCurrentUserAsDefault { get; set; }`
 
 Gets or sets whether to use the current user as the default when no mapping is found.
-Checked by import logic; takes precedence over `PPDS.Migration.Models.UserMappingCollection.DefaultUserId`.
-
+Checked by import logic after `PPDS.Migration.Models.UserMappingCollection.DefaultUserId`: it applies only when the user has no
+entry in `PPDS.Migration.Models.UserMappingCollection.Mappings` and `PPDS.Migration.Models.UserMappingCollection.DefaultUserId` is not set.

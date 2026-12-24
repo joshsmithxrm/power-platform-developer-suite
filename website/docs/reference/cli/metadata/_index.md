@@ -6,8 +6,6 @@
 | --- | --- |
 | `attribute` | Create, update, or delete columns (attributes) on Dataverse tables |
 | `attributes` | List attributes for an entity |
-| `choice` | Manage global choices/option sets (deprecated — use 'optionset') |
-| `column` | Create, update, or delete columns (deprecated — use 'attribute') |
 | `entities` | List all entities with basic information |
 | `entity` | Get full metadata for a specific entity, or create/update/delete entities and manage status reasons (see subcommands) |
 | `key` | Create, delete, or reactivate alternate keys on Dataverse tables |
@@ -17,5 +15,4 @@
 | `publish` | Publish entity metadata (alias for ppds publish --type entity) |
 | `relationship` | Create, update, or delete Dataverse relationships |
 | `relationships` | List relationships for an entity |
-| `table` | Create, update, or delete Dataverse tables (deprecated — use 'entity') |
 

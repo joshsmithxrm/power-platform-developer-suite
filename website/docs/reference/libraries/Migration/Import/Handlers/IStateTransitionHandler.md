@@ -35,4 +35,3 @@ Gets the state transition data for a record, or null if no transition is needed.
 - Param `context`: The import context.
 
 - Returns: The state transition data, or null.
-
