@@ -49,7 +49,7 @@ account or administrators/root.
 ppds                       (default: shows help)
 ├── auth                   Authentication profile management
 ├── env                    Environment discovery and selection
-├── data                   Data operations (export, import, copy, load, update, delete, schema, users)
+├── data                   Data operations (export, import, copy, analyze, load, update, delete, truncate, schema, users)
 ├── plugins                Plugin registration management
 ├── plugin-traces          Browse and manage plugin trace logs
 ├── query                  Execute FetchXML and SQL queries
@@ -62,7 +62,21 @@ ppds                       (default: shows help)
 ├── connection-references  Manage connection references
 ├── deployment-settings    Generate and sync deployment settings
 ├── users                  Manage system users
-└── roles                  Manage security roles
+├── roles                  Manage security roles
+├── webresources           Manage web resources (pull, push, publish, create, update)
+├── forms                  Inspect and change forms
+├── views                  Manage views
+├── model-driven-app       Manage model-driven app navigation and components
+├── custom-apis            Manage custom APIs
+├── service-endpoints      Manage service endpoints
+├── data-providers         Manage data providers
+├── data-sources           Manage data sources
+├── schema                 Compare schemas across environments and data packages
+├── api                    Send raw requests to the Dataverse Web API
+├── publish                Publish customizations
+├── logs                   Show recent log entries or bundle diagnostics for a bug report
+├── docs                   Open the documentation in the browser
+└── version                Show the version, and check for updates
 ```
 
 > **Removed in 2.0:** the old names `plugintraces`, `environmentvariables`, `connectionreferences` and
