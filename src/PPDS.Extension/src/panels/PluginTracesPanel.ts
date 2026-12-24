@@ -20,6 +20,9 @@ import { formatDateTimeSeconds } from './webview/shared/format-date.js';
 import { FIRST_TRACES, MAX_TRACES, MORE_TRACES } from './webview/shared/trace-text.js';
 import { convertAdvancedQuery } from './pluginTracesQuery.js';
 
+/** How long auto refresh waits for an answer that is on its way. */
+const LIST_WAIT_MS = 120_000;
+
 export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebviewToHost, PluginTracesPanelHostToWebview> {
     private static instances: PluginTracesPanel[] = [];
     private static nextId = 1;
@@ -36,7 +39,8 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     private limit = FIRST_TRACES;
     /** The limit of the list on the page. It is lower than `limit` while "Load more" waits for its answer. */
     private shownLimit = FIRST_TRACES;
-    private listRequests = 0;
+    /** The newest request for the list, until it ends. */
+    private listRequest: { startedAt: number } | null = null;
 
     /**
      * Returns the number of open PluginTracesPanel instances.
@@ -198,7 +202,8 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     private async loadTraces(more = false, isRetry = false): Promise<void> {
         const isCurrent = this.beginRequest('list');
         const limit = this.limit;
-        this.listRequests++;
+        const request = { startedAt: Date.now() };
+        this.listRequest = request;
         try {
             if (!more) {
                 this.lastLoadedTraces = []; // The page shows no rows now, so Export has none either.
@@ -246,7 +251,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 ? { command: 'requestFailed', message: `Failed to load more traces: ${msg}` }
                 : { command: 'error', message: msg });
         } finally {
-            this.listRequests--;
+            if (this.listRequest === request) this.listRequest = null;
         }
     }
 
@@ -402,8 +407,10 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         }
         if (seconds !== null && seconds > 0) {
             this.autoRefreshTimer = setInterval(() => {
-                // An answer that takes longer than the interval would otherwise be overtaken every time.
-                if (this.listRequests === 0) void this.loadTraces();
+                // An answer that takes longer than the interval would otherwise be overtaken every time. One may never
+                // come, or wait for a sign-in that nobody finishes, so the wait has an end.
+                if (this.listRequest && Date.now() - this.listRequest.startedAt < LIST_WAIT_MS) return;
+                void this.loadTraces();
             }, seconds * 1000);
         }
     }

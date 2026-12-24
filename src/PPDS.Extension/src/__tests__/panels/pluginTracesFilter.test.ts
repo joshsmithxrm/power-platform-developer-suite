@@ -4,11 +4,12 @@ import type * as vscode from 'vscode';
 import type { DaemonClient } from '../../daemonClient.js';
 import { PluginTracesPanel } from '../../panels/PluginTracesPanel.js';
 
-const host = vi.hoisted(() => ({ post: vi.fn() }));
+const host = vi.hoisted(() => ({ post: vi.fn(), ask: vi.fn() }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     window: {
+        showErrorMessage: host.ask,
         createWebviewPanel: () => ({
             reveal: vi.fn(), dispose: vi.fn(), title: '', onDidDispose: () => ({ dispose: vi.fn() }),
             webview: { asWebviewUri: (uri: string) => uri, cspSource: 'test:', postMessage: host.post, onDidReceiveMessage: () => ({ dispose: vi.fn() }) },
@@ -117,6 +118,32 @@ it('refreshes by itself only when no answer is on its way, so that a slow one ge
 
         await vi.advanceTimersByTimeAsync(5_000);
         expect(pluginTracesList).toHaveBeenCalledTimes(2);
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+it.each([
+    ['an answer that never comes', () => new Promise(() => { /* never */ })],
+    ['a sign-in question that stays open', () => Promise.reject(new Error('The token has expired'))],
+])('goes on refreshing by itself after %s', async (_what, answer) => {
+    vi.useFakeTimers();
+    try {
+        panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
+        host.ask.mockImplementation(() => new Promise(() => { /* nobody answers */ }));
+        pluginTracesList.mockImplementationOnce(answer).mockImplementationOnce(answer).mockResolvedValue({ traces: [], totalCount: 0 });
+        panel.setupAutoRefresh(5);
+        void panel.handleMessage({ command: 'refresh' });
+
+        await vi.advanceTimersByTimeAsync(115_000);
+        expect(pluginTracesList).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(pluginTracesList).toHaveBeenCalledTimes(2);
+
+        // A refresh by hand does not wait, and after its answer auto refresh is back at once.
+        await panel.handleMessage({ command: 'refresh' });
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(pluginTracesList).toHaveBeenCalledTimes(4);
     } finally {
         vi.useRealTimers();
     }
