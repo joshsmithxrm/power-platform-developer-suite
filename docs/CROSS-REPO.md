@@ -3,13 +3,14 @@
 Edit the [website](../website/README.md) and [skills](../skills/CONTRIBUTING.md)
 on `main` here. Include related changes in the same product pull request.
 Keep engineering guides in `docs/`. The old site and marketplace repositories
-are frozen for retirement. Keep changes and release preparation here. Merging
-into `main` publishes neither package.
+are retired. Keep changes and release preparation here. A change of `website/` is
+live minutes after it reaches `main`: [website-deploy.yml](../.github/workflows/website-deploy.yml)
+publishes it. Merging does not publish the skills.
 
 | Repository | Purpose | Consumes from the main repo |
 |------------|---------|-----------------------------|
 | `power-platform-developer-suite` | CLI, VS Code extension, MCP server, NuGet libraries, website and agent skills | n/a |
-| `ppds-docs` | [Existing site](https://joshsmithxrm.github.io/ppds-docs/) | Frozen. Verify old URLs against the product site. |
+| `ppds-docs` | The former site. Its addresses are in PPDS 2.0.0 and earlier, so its pages stay online and forward to the [site](https://joshsmithxrm.github.io/power-platform-developer-suite/). | Nothing. Never delete or rename it. |
 | `ppds-skills` | [Existing installations](https://github.com/joshsmithxrm/ppds-skills) | Frozen. Test upgrades from this distribution. |
 | `ppds-alm` | Reusable CI/CD workflow templates for Power Platform ALM | The published `PPDS.Cli` tool, which its workflows run |
 | `ppds-tools` | Retired PowerShell module. [Move from PPDS.Tools to the CLI](../website/docs/guides/migrate-from-ppds-tools.md). | The 1.2.0-alpha3 cmdlets wrap the published CLI. |
@@ -30,8 +31,8 @@ git archive --format=zip --output=../ppds-skills-$revision.zip "$revision:skills
 
 Extract each archive to a separate empty directory. Run the website checks
 in the directory containing `package.json` and the [skill checks](../skills/CONTRIBUTING.md)
-beside `.claude-plugin/`. Verify the site base path `/ppds-docs/`, existing deep
-links and redirects. Verify `ppds@ppds-skills` loads from `./` and cloning
+beside `.claude-plugin/`. Verify the site base path `/power-platform-developer-suite/` and existing deep
+links. Verify `ppds@ppds-skills` loads from `./` and cloning
 still exposes `skills/*/SKILL.md`. Test actual installs and upgrades against
 the candidate before release. Static checks alone cannot establish this.
 
@@ -44,9 +45,8 @@ the candidate before release. Static checks alone cannot establish this.
    here and never hand-edit generated pages. Preview guides, release notes,
    generated references and their provenance together. Check deep links,
    old section targets and redirects. For 2.0 verify reference against the
-   published binaries before deploying. The revised docs workflow only produces
-   preview artifacts. Hold unified tags until product publication is approved.
-   See the [runbook](maintainers/runbooks/docs-release.md).
+   published binaries before merging, because merging publishes the site.
+   `docs-release.yml` only produces preview artifacts. See the [runbook](maintainers/runbooks/docs-release.md).
 3. For Skills, refresh captures and generated tables against published CLI
    and MCP versions. Verify a fresh install and upgrade from the previous
    marketplace and clone layouts to the product distribution. Document any
@@ -68,5 +68,5 @@ personal tooling and repository policies stay with their respective hosts.
 ## Rules for work that spans repos
 
 - Open one pull request per repository and link them in both descriptions.
-- Merge code first and docs second, so the docs never describe behaviour that is not on `main` yet. If a change is held until a release tag, the docs may merge first; say so in the pull request.
+- Merge code first and docs second, so the docs never describe behaviour that is not on `main` yet. A text in `website/` about something that is not released yet waits for the release, because the site shows it at once.
 - Skills and templates track the *published* CLI. Review pending command changes here and refresh distribution evidence after the release.

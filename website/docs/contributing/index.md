@@ -49,7 +49,7 @@ the [tests for that component](https://github.com/joshsmithxrm/power-platform-de
 
 ## Documentation Contributions
 
-Run `npm start` from `website/` to preview changes at `http://localhost:3000/ppds-docs/`.
+Run `npm start` from `website/` to preview changes at `http://localhost:3000/power-platform-developer-suite/`.
 
 ### Adding a Page
 

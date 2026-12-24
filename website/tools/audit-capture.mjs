@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// audit-capture — manifest-driven capture runner for the ppds-docs surface.
+// audit-capture — manifest-driven capture runner for the power-platform-developer-suite surface.
 //
 // Reads tools/audit-manifests/docs.yaml, drives tools/docs-verify.mjs to
 // render each route/component in light + dark themes, writes PNGs +
@@ -31,9 +31,9 @@ const MANIFEST_DIR = join(SITE_ROOT, 'tools', 'audit-manifests');
 const DOCS_VERIFY = join(SITE_ROOT, 'tools', 'docs-verify.mjs');
 
 // Docusaurus serves content under baseUrl. The default here matches the
-// repo's docusaurus.config.ts (baseUrl: '/ppds-docs/'). Override with DOCS_URL
+// repo's docusaurus.config.ts (baseUrl: '/power-platform-developer-suite/'). Override with DOCS_URL
 // for a differently-configured deployment.
-const DEFAULT_DOCS_URL = 'http://localhost:3000/ppds-docs';
+const DEFAULT_DOCS_URL = 'http://localhost:3000/power-platform-developer-suite';
 
 // ── Pure utilities (exported for testing) ───────────────────────────────
 

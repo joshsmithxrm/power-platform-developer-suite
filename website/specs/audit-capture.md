@@ -119,7 +119,7 @@ The runner is a thin orchestrator. Navigation + PNG rendering live in `docs-veri
 | Name | Required | Purpose |
 |------|----------|---------|
 | `AUDIT_OUT` | yes | Absolute path outside the entire Git worktree. Use a fresh, empty directory or a new directory with an existing parent. |
-| `DOCS_URL` | no | Base URL including any baseUrl path. Defaults to `http://localhost:3000/ppds-docs` to match `docusaurus.config.ts` `baseUrl: '/ppds-docs/'`. Override with e.g. `https://joshsmithxrm.github.io/ppds-docs` for production. |
+| `DOCS_URL` | no | Base URL including any baseUrl path. Defaults to `http://localhost:3000/power-platform-developer-suite` to match `docusaurus.config.ts` `baseUrl: '/power-platform-developer-suite/'`. Override with e.g. `https://joshsmithxrm.github.io/power-platform-developer-suite` for production. |
 | `DOCS_MODE` | no | `dev` (default) or `production`. Determines whether the runner starts `npm run start` and how entries with `requires: dev-server` are handled. |
 | `AUDIT_SOURCE_REPO` | no | Overrides the `source.repo` field in `manifest.json`. Defaults to detecting from `origin` URL. |
 | `AUDIT_SOURCE_REF` | no | Overrides the `source.ref` field. Defaults to current branch ref. |
@@ -259,7 +259,7 @@ node tools/audit-capture.mjs run docs
 
 # Capture against production
 export AUDIT_OUT="$(mktemp -d)"
-export DOCS_URL=https://joshsmithxrm.github.io/ppds-docs
+export DOCS_URL=https://joshsmithxrm.github.io/power-platform-developer-suite
 export DOCS_MODE=production
 node tools/audit-capture.mjs run docs
 

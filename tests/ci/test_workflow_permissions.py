@@ -46,6 +46,9 @@ WRITE_PERMISSION_REASONS = {
     ("nightly.yml", "full", "security-events"): "Delegate the C# upload.",
     ("release-cli.yml", "release", "contents"):
         "Publish the CLI GitHub release and assets.",
+    ("website-deploy.yml", "deploy", "pages"): "Publish the documentation site.",
+    ("website-deploy.yml", "deploy", "id-token"):
+        "Prove to GitHub Pages which workflow the site comes from.",
 }
 
 

@@ -8,10 +8,10 @@ const config: Config = {
   favicon: 'img/ppds-favicon.svg',
 
   url: 'https://joshsmithxrm.github.io',
-  baseUrl: '/ppds-docs/',
+  baseUrl: '/power-platform-developer-suite/',
 
   organizationName: 'joshsmithxrm',
-  projectName: 'ppds-docs',
+  projectName: 'power-platform-developer-suite',
   trailingSlash: false,
 
   onBrokenLinks: 'throw',
