@@ -1,18 +1,4 @@
 #nullable enable
-PPDS.Dataverse.BulkOperations.AdaptiveBatchSizer
-PPDS.Dataverse.BulkOperations.AdaptiveBatchSizer.AdaptiveBatchSizer(int initialSize = 100, double targetSeconds = 10, int minSize = 1, int maxSize = 1000) -> void
-PPDS.Dataverse.BulkOperations.AdaptiveBatchSizer.CurrentBatchSize.get -> int
-PPDS.Dataverse.BulkOperations.AdaptiveBatchSizer.RecordBatchResult(int batchSize, System.TimeSpan elapsed) -> void
-PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager
-PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.ActiveDop.get -> int
-PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.AdaptiveThrottleManager(int maxDop, int initialDop = 0, int successThreshold = 5, System.TimeSpan? cooldownPeriod = null, System.Func<System.DateTime>? clock = null) -> void
-PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.ConsecutiveSuccesses.get -> int
-PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.CooldownPeriod.get -> System.TimeSpan
-PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.LastThrottleTime.get -> System.DateTime
-PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.MaxDop.get -> int
-PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.RecordSuccess() -> void
-PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.RecordThrottle() -> void
-PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.SuccessThreshold.get -> int
 PPDS.Dataverse.BulkOperations.BatchCoordinatorExhaustedException
 PPDS.Dataverse.BulkOperations.BatchCoordinatorExhaustedException.AvailableSlots.get -> int
 PPDS.Dataverse.BulkOperations.BatchCoordinatorExhaustedException.BatchCoordinatorExhaustedException(int availableSlots, int totalCapacity, System.TimeSpan timeout) -> void
@@ -52,21 +38,17 @@ PPDS.Dataverse.BulkOperations.BulkOperationError.FieldValueDescription.get -> st
 PPDS.Dataverse.BulkOperations.BulkOperationError.FieldValueDescription.init -> void
 PPDS.Dataverse.BulkOperations.BulkOperationError.Index.get -> int
 PPDS.Dataverse.BulkOperations.BulkOperationError.Index.init -> void
+PPDS.Dataverse.BulkOperations.BulkOperationError.IsUnconfirmed.get -> bool
+PPDS.Dataverse.BulkOperations.BulkOperationError.IsUnconfirmed.init -> void
 PPDS.Dataverse.BulkOperations.BulkOperationError.Message.get -> string!
 PPDS.Dataverse.BulkOperations.BulkOperationError.Message.init -> void
 PPDS.Dataverse.BulkOperations.BulkOperationError.RecordId.get -> System.Guid?
 PPDS.Dataverse.BulkOperations.BulkOperationError.RecordId.init -> void
+PPDS.Dataverse.BulkOperations.BulkOperationError.RefusedBatch.get -> PPDS.Dataverse.BulkOperations.RefusedBatch?
+PPDS.Dataverse.BulkOperations.BulkOperationError.RefusedBatch.init -> void
+PPDS.Dataverse.BulkOperations.BulkOperationError.SharedUpdateTargetCounts.get -> System.Collections.Generic.IReadOnlyDictionary<System.Guid, int>?
+PPDS.Dataverse.BulkOperations.BulkOperationError.SharedUpdateTargetCounts.init -> void
 PPDS.Dataverse.BulkOperations.BulkOperationErrorCode
-PPDS.Dataverse.BulkOperations.BulkOperationExecutor
-PPDS.Dataverse.BulkOperations.BulkOperationExecutor.AdaptiveSizer.get -> PPDS.Dataverse.BulkOperations.AdaptiveBatchSizer?
-PPDS.Dataverse.BulkOperations.BulkOperationExecutor.AdaptiveSizer.set -> void
-PPDS.Dataverse.BulkOperations.BulkOperationExecutor.BulkOperationExecutor(PPDS.Dataverse.Pooling.IDataverseConnectionPool! connectionPool, PPDS.Dataverse.Resilience.IThrottleTracker! throttleTracker, Microsoft.Extensions.Options.IOptions<PPDS.Dataverse.DependencyInjection.DataverseOptions!>! options, Microsoft.Extensions.Logging.ILogger<PPDS.Dataverse.BulkOperations.BulkOperationExecutor!>! logger) -> void
-PPDS.Dataverse.BulkOperations.BulkOperationExecutor.CreateMultipleAsync(string! entityLogicalName, System.Collections.Generic.IEnumerable<Microsoft.Xrm.Sdk.Entity!>! entities, PPDS.Dataverse.BulkOperations.BulkOperationOptions? options = null, PPDS.Dataverse.Client.DataverseClientOptions? clientOptions = null, System.IProgress<PPDS.Dataverse.Progress.ProgressSnapshot!>? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.BulkOperations.BulkOperationResult!>!
-PPDS.Dataverse.BulkOperations.BulkOperationExecutor.DeleteMultipleAsync(string! entityLogicalName, System.Collections.Generic.IEnumerable<System.Guid>! ids, PPDS.Dataverse.BulkOperations.BulkOperationOptions? options = null, PPDS.Dataverse.Client.DataverseClientOptions? clientOptions = null, System.IProgress<PPDS.Dataverse.Progress.ProgressSnapshot!>? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.BulkOperations.BulkOperationResult!>!
-PPDS.Dataverse.BulkOperations.BulkOperationExecutor.ThrottleManager.get -> PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager?
-PPDS.Dataverse.BulkOperations.BulkOperationExecutor.ThrottleManager.set -> void
-PPDS.Dataverse.BulkOperations.BulkOperationExecutor.UpdateMultipleAsync(string! entityLogicalName, System.Collections.Generic.IEnumerable<Microsoft.Xrm.Sdk.Entity!>! entities, PPDS.Dataverse.BulkOperations.BulkOperationOptions? options = null, PPDS.Dataverse.Client.DataverseClientOptions? clientOptions = null, System.IProgress<PPDS.Dataverse.Progress.ProgressSnapshot!>? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.BulkOperations.BulkOperationResult!>!
-PPDS.Dataverse.BulkOperations.BulkOperationExecutor.UpsertMultipleAsync(string! entityLogicalName, System.Collections.Generic.IEnumerable<Microsoft.Xrm.Sdk.Entity!>! entities, PPDS.Dataverse.BulkOperations.BulkOperationOptions? options = null, PPDS.Dataverse.Client.DataverseClientOptions? clientOptions = null, System.IProgress<PPDS.Dataverse.Progress.ProgressSnapshot!>? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.BulkOperations.BulkOperationResult!>!
 PPDS.Dataverse.BulkOperations.BulkOperationOptions
 PPDS.Dataverse.BulkOperations.BulkOperationOptions.BatchSize.get -> int
 PPDS.Dataverse.BulkOperations.BulkOperationOptions.BatchSize.set -> void
@@ -81,6 +63,8 @@ PPDS.Dataverse.BulkOperations.BulkOperationOptions.ElasticTable.get -> bool
 PPDS.Dataverse.BulkOperations.BulkOperationOptions.ElasticTable.set -> void
 PPDS.Dataverse.BulkOperations.BulkOperationOptions.MaxParallelBatches.get -> int?
 PPDS.Dataverse.BulkOperations.BulkOperationOptions.MaxParallelBatches.set -> void
+PPDS.Dataverse.BulkOperations.BulkOperationOptions.StopRequested.get -> System.Func<bool>?
+PPDS.Dataverse.BulkOperations.BulkOperationOptions.StopRequested.set -> void
 PPDS.Dataverse.BulkOperations.BulkOperationOptions.SuppressDuplicateDetection.get -> bool
 PPDS.Dataverse.BulkOperations.BulkOperationOptions.SuppressDuplicateDetection.set -> void
 PPDS.Dataverse.BulkOperations.BulkOperationOptions.Tag.get -> string?
@@ -99,11 +83,15 @@ PPDS.Dataverse.BulkOperations.BulkOperationResult.Errors.init -> void
 PPDS.Dataverse.BulkOperations.BulkOperationResult.FailureCount.get -> int
 PPDS.Dataverse.BulkOperations.BulkOperationResult.FailureCount.init -> void
 PPDS.Dataverse.BulkOperations.BulkOperationResult.IsSuccess.get -> bool
+PPDS.Dataverse.BulkOperations.BulkOperationResult.NotAttemptedCount.get -> int
+PPDS.Dataverse.BulkOperations.BulkOperationResult.NotAttemptedCount.init -> void
 PPDS.Dataverse.BulkOperations.BulkOperationResult.SuccessCount.get -> int
 PPDS.Dataverse.BulkOperations.BulkOperationResult.SuccessCount.init -> void
 PPDS.Dataverse.BulkOperations.BulkOperationResult.TotalCount.get -> int
 PPDS.Dataverse.BulkOperations.BulkOperationResult.UpdatedCount.get -> int?
 PPDS.Dataverse.BulkOperations.BulkOperationResult.UpdatedCount.init -> void
+PPDS.Dataverse.BulkOperations.BulkOperationResult.WasCancelled.get -> bool
+PPDS.Dataverse.BulkOperations.BulkOperationResult.WasCancelled.init -> void
 PPDS.Dataverse.BulkOperations.BulkOperationValidationException
 PPDS.Dataverse.BulkOperations.BulkOperationValidationException.BulkOperationValidationException(string! errorCode, string! message, string? paramName = null) -> void
 PPDS.Dataverse.BulkOperations.BulkOperationValidationException.ErrorCode.get -> string!
@@ -117,53 +105,17 @@ PPDS.Dataverse.BulkOperations.IBulkOperationExecutor.CreateMultipleAsync(string!
 PPDS.Dataverse.BulkOperations.IBulkOperationExecutor.DeleteMultipleAsync(string! entityLogicalName, System.Collections.Generic.IEnumerable<System.Guid>! ids, PPDS.Dataverse.BulkOperations.BulkOperationOptions? options = null, PPDS.Dataverse.Client.DataverseClientOptions? clientOptions = null, System.IProgress<PPDS.Dataverse.Progress.ProgressSnapshot!>? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.BulkOperations.BulkOperationResult!>!
 PPDS.Dataverse.BulkOperations.IBulkOperationExecutor.UpdateMultipleAsync(string! entityLogicalName, System.Collections.Generic.IEnumerable<Microsoft.Xrm.Sdk.Entity!>! entities, PPDS.Dataverse.BulkOperations.BulkOperationOptions? options = null, PPDS.Dataverse.Client.DataverseClientOptions? clientOptions = null, System.IProgress<PPDS.Dataverse.Progress.ProgressSnapshot!>? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.BulkOperations.BulkOperationResult!>!
 PPDS.Dataverse.BulkOperations.IBulkOperationExecutor.UpsertMultipleAsync(string! entityLogicalName, System.Collections.Generic.IEnumerable<Microsoft.Xrm.Sdk.Entity!>! entities, PPDS.Dataverse.BulkOperations.BulkOperationOptions? options = null, PPDS.Dataverse.Client.DataverseClientOptions? clientOptions = null, System.IProgress<PPDS.Dataverse.Progress.ProgressSnapshot!>? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.BulkOperations.BulkOperationResult!>!
-PPDS.Dataverse.Client.DataverseClient
-PPDS.Dataverse.Client.DataverseClient.Associate(string! entityName, System.Guid entityId, Microsoft.Xrm.Sdk.Relationship! relationship, Microsoft.Xrm.Sdk.EntityReferenceCollection! relatedEntities) -> void
-PPDS.Dataverse.Client.DataverseClient.AssociateAsync(string! entityName, System.Guid entityId, Microsoft.Xrm.Sdk.Relationship! relationship, Microsoft.Xrm.Sdk.EntityReferenceCollection! relatedEntities) -> System.Threading.Tasks.Task!
-PPDS.Dataverse.Client.DataverseClient.AssociateAsync(string! entityName, System.Guid entityId, Microsoft.Xrm.Sdk.Relationship! relationship, Microsoft.Xrm.Sdk.EntityReferenceCollection! relatedEntities, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-PPDS.Dataverse.Client.DataverseClient.CallerAADObjectId.get -> System.Guid?
-PPDS.Dataverse.Client.DataverseClient.CallerAADObjectId.set -> void
-PPDS.Dataverse.Client.DataverseClient.CallerId.get -> System.Guid
-PPDS.Dataverse.Client.DataverseClient.CallerId.set -> void
-PPDS.Dataverse.Client.DataverseClient.Clone() -> PPDS.Dataverse.Client.IDataverseClient!
-PPDS.Dataverse.Client.DataverseClient.ConnectedOrgFriendlyName.get -> string!
-PPDS.Dataverse.Client.DataverseClient.ConnectedOrgId.get -> System.Guid?
-PPDS.Dataverse.Client.DataverseClient.ConnectedOrgUniqueName.get -> string!
-PPDS.Dataverse.Client.DataverseClient.ConnectedOrgVersion.get -> System.Version?
-PPDS.Dataverse.Client.DataverseClient.Create(Microsoft.Xrm.Sdk.Entity! entity) -> System.Guid
-PPDS.Dataverse.Client.DataverseClient.CreateAndReturnAsync(Microsoft.Xrm.Sdk.Entity! entity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Microsoft.Xrm.Sdk.Entity!>!
-PPDS.Dataverse.Client.DataverseClient.CreateAsync(Microsoft.Xrm.Sdk.Entity! entity) -> System.Threading.Tasks.Task<System.Guid>!
-PPDS.Dataverse.Client.DataverseClient.CreateAsync(Microsoft.Xrm.Sdk.Entity! entity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Guid>!
-PPDS.Dataverse.Client.DataverseClient.DataverseClient(Microsoft.PowerPlatform.Dataverse.Client.ServiceClient! serviceClient) -> void
-PPDS.Dataverse.Client.DataverseClient.DataverseClient(string! connectionString) -> void
-PPDS.Dataverse.Client.DataverseClient.Delete(string! entityName, System.Guid id) -> void
-PPDS.Dataverse.Client.DataverseClient.DeleteAsync(string! entityName, System.Guid id) -> System.Threading.Tasks.Task!
-PPDS.Dataverse.Client.DataverseClient.DeleteAsync(string! entityName, System.Guid id, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-PPDS.Dataverse.Client.DataverseClient.Disassociate(string! entityName, System.Guid entityId, Microsoft.Xrm.Sdk.Relationship! relationship, Microsoft.Xrm.Sdk.EntityReferenceCollection! relatedEntities) -> void
-PPDS.Dataverse.Client.DataverseClient.DisassociateAsync(string! entityName, System.Guid entityId, Microsoft.Xrm.Sdk.Relationship! relationship, Microsoft.Xrm.Sdk.EntityReferenceCollection! relatedEntities) -> System.Threading.Tasks.Task!
-PPDS.Dataverse.Client.DataverseClient.DisassociateAsync(string! entityName, System.Guid entityId, Microsoft.Xrm.Sdk.Relationship! relationship, Microsoft.Xrm.Sdk.EntityReferenceCollection! relatedEntities, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-PPDS.Dataverse.Client.DataverseClient.Dispose() -> void
-PPDS.Dataverse.Client.DataverseClient.Execute(Microsoft.Xrm.Sdk.OrganizationRequest! request) -> Microsoft.Xrm.Sdk.OrganizationResponse!
-PPDS.Dataverse.Client.DataverseClient.ExecuteAsync(Microsoft.Xrm.Sdk.OrganizationRequest! request) -> System.Threading.Tasks.Task<Microsoft.Xrm.Sdk.OrganizationResponse!>!
-PPDS.Dataverse.Client.DataverseClient.ExecuteAsync(Microsoft.Xrm.Sdk.OrganizationRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Microsoft.Xrm.Sdk.OrganizationResponse!>!
-PPDS.Dataverse.Client.DataverseClient.GetRawWebApiAsync(string! queryString, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!
-PPDS.Dataverse.Client.DataverseClient.IsReady.get -> bool
-PPDS.Dataverse.Client.DataverseClient.LastError.get -> string?
-PPDS.Dataverse.Client.DataverseClient.LastException.get -> System.Exception?
-PPDS.Dataverse.Client.DataverseClient.MaxRetryCount.get -> int
-PPDS.Dataverse.Client.DataverseClient.MaxRetryCount.set -> void
-PPDS.Dataverse.Client.DataverseClient.RecommendedDegreesOfParallelism.get -> int
-PPDS.Dataverse.Client.DataverseClient.Retrieve(string! entityName, System.Guid id, Microsoft.Xrm.Sdk.Query.ColumnSet! columnSet) -> Microsoft.Xrm.Sdk.Entity!
-PPDS.Dataverse.Client.DataverseClient.RetrieveAsync(string! entityName, System.Guid id, Microsoft.Xrm.Sdk.Query.ColumnSet! columnSet) -> System.Threading.Tasks.Task<Microsoft.Xrm.Sdk.Entity!>!
-PPDS.Dataverse.Client.DataverseClient.RetrieveAsync(string! entityName, System.Guid id, Microsoft.Xrm.Sdk.Query.ColumnSet! columnSet, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Microsoft.Xrm.Sdk.Entity!>!
-PPDS.Dataverse.Client.DataverseClient.RetrieveMultiple(Microsoft.Xrm.Sdk.Query.QueryBase! query) -> Microsoft.Xrm.Sdk.EntityCollection!
-PPDS.Dataverse.Client.DataverseClient.RetrieveMultipleAsync(Microsoft.Xrm.Sdk.Query.QueryBase! query) -> System.Threading.Tasks.Task<Microsoft.Xrm.Sdk.EntityCollection!>!
-PPDS.Dataverse.Client.DataverseClient.RetrieveMultipleAsync(Microsoft.Xrm.Sdk.Query.QueryBase! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Microsoft.Xrm.Sdk.EntityCollection!>!
-PPDS.Dataverse.Client.DataverseClient.RetryPauseTime.get -> System.TimeSpan
-PPDS.Dataverse.Client.DataverseClient.RetryPauseTime.set -> void
-PPDS.Dataverse.Client.DataverseClient.Update(Microsoft.Xrm.Sdk.Entity! entity) -> void
-PPDS.Dataverse.Client.DataverseClient.UpdateAsync(Microsoft.Xrm.Sdk.Entity! entity) -> System.Threading.Tasks.Task!
-PPDS.Dataverse.Client.DataverseClient.UpdateAsync(Microsoft.Xrm.Sdk.Entity! entity, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+PPDS.Dataverse.BulkOperations.RefusedBatch
+PPDS.Dataverse.BulkOperations.RefusedBatch.<Clone>$() -> PPDS.Dataverse.BulkOperations.RefusedBatch!
+PPDS.Dataverse.BulkOperations.RefusedBatch.Deconstruct(out int RecordCount, out bool NothingWritten, out bool HasIdInError) -> void
+PPDS.Dataverse.BulkOperations.RefusedBatch.Equals(PPDS.Dataverse.BulkOperations.RefusedBatch? other) -> bool
+PPDS.Dataverse.BulkOperations.RefusedBatch.HasIdInError.get -> bool
+PPDS.Dataverse.BulkOperations.RefusedBatch.HasIdInError.init -> void
+PPDS.Dataverse.BulkOperations.RefusedBatch.NothingWritten.get -> bool
+PPDS.Dataverse.BulkOperations.RefusedBatch.NothingWritten.init -> void
+PPDS.Dataverse.BulkOperations.RefusedBatch.RecordCount.get -> int
+PPDS.Dataverse.BulkOperations.RefusedBatch.RecordCount.init -> void
+PPDS.Dataverse.BulkOperations.RefusedBatch.RefusedBatch(int RecordCount, bool NothingWritten, bool HasIdInError) -> void
 PPDS.Dataverse.Client.DataverseClientOptions
 PPDS.Dataverse.Client.DataverseClientOptions.CallerAADObjectId.get -> System.Guid?
 PPDS.Dataverse.Client.DataverseClientOptions.CallerAADObjectId.set -> void
@@ -194,6 +146,7 @@ PPDS.Dataverse.Client.IDataverseClient.MaxRetryCount.set -> void
 PPDS.Dataverse.Client.IDataverseClient.RecommendedDegreesOfParallelism.get -> int
 PPDS.Dataverse.Client.IDataverseClient.RetryPauseTime.get -> System.TimeSpan
 PPDS.Dataverse.Client.IDataverseClient.RetryPauseTime.set -> void
+PPDS.Dataverse.Client.IDataverseClient.SendWebApiAsync(System.Net.Http.HttpMethod! method, string! path, string? body, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? headers, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string!>!
 PPDS.Dataverse.Configuration.ConfigurationException
 PPDS.Dataverse.Configuration.ConfigurationException.ConfigurationException(string! connectionName, string! propertyName, string! message) -> void
 PPDS.Dataverse.Configuration.ConfigurationException.ConfigurationException(string! message) -> void
@@ -203,11 +156,9 @@ PPDS.Dataverse.Configuration.ConfigurationException.ConnectionName.get -> string
 PPDS.Dataverse.Configuration.ConfigurationException.EnvironmentName.get -> string?
 PPDS.Dataverse.Configuration.ConfigurationException.PropertyName.get -> string?
 PPDS.Dataverse.Configuration.ConfigurationException.ResolutionHints.get -> System.Collections.Generic.IReadOnlyList<string!>!
-PPDS.Dataverse.Configuration.ConnectionStringBuilder
 PPDS.Dataverse.Configuration.DataverseAuthType
 PPDS.Dataverse.Configuration.DataverseAuthType.Certificate = 1 -> PPDS.Dataverse.Configuration.DataverseAuthType
 PPDS.Dataverse.Configuration.DataverseAuthType.ClientSecret = 0 -> PPDS.Dataverse.Configuration.DataverseAuthType
-PPDS.Dataverse.Configuration.DataverseAuthType.ManagedIdentity = 3 -> PPDS.Dataverse.Configuration.DataverseAuthType
 PPDS.Dataverse.Configuration.DataverseAuthType.OAuth = 2 -> PPDS.Dataverse.Configuration.DataverseAuthType
 PPDS.Dataverse.Configuration.DataverseEnvironmentOptions
 PPDS.Dataverse.Configuration.DataverseEnvironmentOptions.Connections.get -> System.Collections.Generic.List<PPDS.Dataverse.Pooling.DataverseConnection!>!
@@ -220,13 +171,11 @@ PPDS.Dataverse.Configuration.DataverseEnvironmentOptions.TenantId.get -> string?
 PPDS.Dataverse.Configuration.DataverseEnvironmentOptions.TenantId.set -> void
 PPDS.Dataverse.Configuration.DataverseEnvironmentOptions.Url.get -> string?
 PPDS.Dataverse.Configuration.DataverseEnvironmentOptions.Url.set -> void
-PPDS.Dataverse.Configuration.EnvironmentResolver
 PPDS.Dataverse.Configuration.OAuthLoginPrompt
 PPDS.Dataverse.Configuration.OAuthLoginPrompt.Always = 1 -> PPDS.Dataverse.Configuration.OAuthLoginPrompt
 PPDS.Dataverse.Configuration.OAuthLoginPrompt.Auto = 0 -> PPDS.Dataverse.Configuration.OAuthLoginPrompt
 PPDS.Dataverse.Configuration.OAuthLoginPrompt.Never = 2 -> PPDS.Dataverse.Configuration.OAuthLoginPrompt
 PPDS.Dataverse.Configuration.OAuthLoginPrompt.SelectAccount = 3 -> PPDS.Dataverse.Configuration.OAuthLoginPrompt
-PPDS.Dataverse.Configuration.SecretResolver
 PPDS.Dataverse.DependencyInjection.DataverseOptions
 PPDS.Dataverse.DependencyInjection.DataverseOptions.BulkOperations.get -> PPDS.Dataverse.BulkOperations.BulkOperationOptions!
 PPDS.Dataverse.DependencyInjection.DataverseOptions.BulkOperations.set -> void
@@ -246,702 +195,6 @@ PPDS.Dataverse.DependencyInjection.DataverseOptions.TenantId.set -> void
 PPDS.Dataverse.DependencyInjection.DataverseOptions.Url.get -> string?
 PPDS.Dataverse.DependencyInjection.DataverseOptions.Url.set -> void
 PPDS.Dataverse.DependencyInjection.ServiceCollectionExtensions
-PPDS.Dataverse.Diagnostics.CorrelationIdScope
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.AddColumnOptionRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.Color.get -> string?
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.Color.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.ColumnLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.ColumnLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.Label.get -> string!
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.Publish.get -> bool
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.Publish.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.SolutionUniqueName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.Value.get -> int?
-PPDS.Dataverse.Metadata.Authoring.AddColumnOptionRequest.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.AddOptionValueRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.AttributeLogicalName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.AttributeLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.Color.get -> string?
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.Color.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.Description.get -> string?
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.Description.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.EntityLogicalName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.Label.get -> string!
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.OptionSetName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.OptionSetName.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.Value.get -> int?
-PPDS.Dataverse.Metadata.Authoring.AddOptionValueRequest.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.AddStatusReasonRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.Color.get -> string?
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.Color.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.Label.get -> string!
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.Publish.get -> bool
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.Publish.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.SolutionUniqueName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.StateCode.get -> int
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.StateCode.set -> void
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.Value.get -> int?
-PPDS.Dataverse.Metadata.Authoring.AddStatusReasonRequest.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.CascadeBehavior
-PPDS.Dataverse.Metadata.Authoring.CascadeBehavior.Active = 1 -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior
-PPDS.Dataverse.Metadata.Authoring.CascadeBehavior.Cascade = 0 -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior
-PPDS.Dataverse.Metadata.Authoring.CascadeBehavior.NoCascade = 2 -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior
-PPDS.Dataverse.Metadata.Authoring.CascadeBehavior.RemoveLink = 4 -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior
-PPDS.Dataverse.Metadata.Authoring.CascadeBehavior.Restrict = 5 -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior
-PPDS.Dataverse.Metadata.Authoring.CascadeBehavior.UserOwned = 3 -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Assign.get -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior?
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Assign.set -> void
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.CascadeConfigurationDto() -> void
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Delete.get -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior?
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Delete.set -> void
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Merge.get -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior?
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Merge.set -> void
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Reparent.get -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior?
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Reparent.set -> void
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Share.get -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior?
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Share.set -> void
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Unshare.get -> PPDS.Dataverse.Metadata.Authoring.CascadeBehavior?
-PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto.Unshare.set -> void
-PPDS.Dataverse.Metadata.Authoring.ColumnOptionInfo
-PPDS.Dataverse.Metadata.Authoring.ColumnOptionInfo.Color.get -> string?
-PPDS.Dataverse.Metadata.Authoring.ColumnOptionInfo.Color.set -> void
-PPDS.Dataverse.Metadata.Authoring.ColumnOptionInfo.ColumnOptionInfo() -> void
-PPDS.Dataverse.Metadata.Authoring.ColumnOptionInfo.Label.get -> string!
-PPDS.Dataverse.Metadata.Authoring.ColumnOptionInfo.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.ColumnOptionInfo.Value.get -> int
-PPDS.Dataverse.Metadata.Authoring.ColumnOptionInfo.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateChoiceResult
-PPDS.Dataverse.Metadata.Authoring.CreateChoiceResult.CreateChoiceResult() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateChoiceResult.MetadataId.get -> System.Guid
-PPDS.Dataverse.Metadata.Authoring.CreateChoiceResult.MetadataId.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateChoiceResult.Name.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateChoiceResult.Name.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateChoiceResult.ValidationMessages.get -> PPDS.Dataverse.Metadata.Authoring.ValidationMessage![]!
-PPDS.Dataverse.Metadata.Authoring.CreateChoiceResult.ValidationMessages.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateChoiceResult.WasDryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateChoiceResult.WasDryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.AutoNumberFormat.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.AutoNumberFormat.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.CanStoreFullImage.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.CanStoreFullImage.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.ColumnType.get -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.ColumnType.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.CreateColumnRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.DateTimeBehavior.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.DateTimeBehavior.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.DefaultValue.get -> int?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.DefaultValue.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.Description.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.Description.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.DisplayName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.DisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.FalseLabel.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.FalseLabel.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.Format.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.Format.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.ImeMode.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.ImeMode.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.IsAuditEnabled.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.IsAuditEnabled.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.IsSecured.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.IsSecured.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.IsValidForAdvancedFind.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.IsValidForAdvancedFind.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.MaxLength.get -> int?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.MaxLength.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.MaxSizeInKB.get -> int?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.MaxSizeInKB.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.MaxValue.get -> double?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.MaxValue.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.MinValue.get -> double?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.MinValue.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.OptionSetName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.OptionSetName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.Options.get -> PPDS.Dataverse.Metadata.Authoring.OptionDefinition![]?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.Options.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.Precision.get -> int?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.Precision.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.Publish.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.Publish.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.RequiredLevel.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.RequiredLevel.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.SchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.SchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.TrueLabel.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest.TrueLabel.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnResult
-PPDS.Dataverse.Metadata.Authoring.CreateColumnResult.CreateColumnResult() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnResult.LogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateColumnResult.LogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnResult.MetadataId.get -> System.Guid
-PPDS.Dataverse.Metadata.Authoring.CreateColumnResult.MetadataId.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnResult.ValidationMessages.get -> PPDS.Dataverse.Metadata.Authoring.ValidationMessage![]!
-PPDS.Dataverse.Metadata.Authoring.CreateColumnResult.ValidationMessages.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateColumnResult.WasDryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateColumnResult.WasDryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.CreateGlobalChoiceRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.Description.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.Description.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.DisplayName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.DisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.IsMultiSelect.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.IsMultiSelect.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.Options.get -> PPDS.Dataverse.Metadata.Authoring.OptionDefinition![]!
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.Options.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.SchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.SchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.CreateKeyRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.DisplayName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.DisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.KeyAttributes.get -> string![]!
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.KeyAttributes.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.SchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.SchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyResult
-PPDS.Dataverse.Metadata.Authoring.CreateKeyResult.CreateKeyResult() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyResult.MetadataId.get -> System.Guid
-PPDS.Dataverse.Metadata.Authoring.CreateKeyResult.MetadataId.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyResult.SchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateKeyResult.SchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyResult.ValidationMessages.get -> PPDS.Dataverse.Metadata.Authoring.ValidationMessage![]!
-PPDS.Dataverse.Metadata.Authoring.CreateKeyResult.ValidationMessages.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateKeyResult.WasDryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateKeyResult.WasDryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.CreateManyToManyRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.Entity1LogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.Entity1LogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.Entity1NavigationPropertyName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.Entity1NavigationPropertyName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.Entity2LogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.Entity2LogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.Entity2NavigationPropertyName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.Entity2NavigationPropertyName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.IntersectEntitySchemaName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.IntersectEntitySchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.SchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.SchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.CascadeConfiguration.get -> PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto?
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.CascadeConfiguration.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.CreateOneToManyRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.IsHierarchical.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.IsHierarchical.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.LookupDisplayName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.LookupDisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.LookupSchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.LookupSchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.ReferencedEntity.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.ReferencedEntity.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.ReferencingEntity.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.ReferencingEntity.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.SchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.SchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateRelationshipResult
-PPDS.Dataverse.Metadata.Authoring.CreateRelationshipResult.CreateRelationshipResult() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateRelationshipResult.MetadataId.get -> System.Guid
-PPDS.Dataverse.Metadata.Authoring.CreateRelationshipResult.MetadataId.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateRelationshipResult.SchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateRelationshipResult.SchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateRelationshipResult.ValidationMessages.get -> PPDS.Dataverse.Metadata.Authoring.ValidationMessage![]!
-PPDS.Dataverse.Metadata.Authoring.CreateRelationshipResult.ValidationMessages.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateRelationshipResult.WasDryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateRelationshipResult.WasDryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.ChangeTrackingEnabled.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.ChangeTrackingEnabled.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.CreateTableRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.Description.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.Description.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.DisplayName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.DisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.EntityColor.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.EntityColor.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.HasActivities.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.HasActivities.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.HasNotes.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.HasNotes.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.IsActivity.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.IsActivity.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.IsAuditEnabled.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.IsAuditEnabled.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.IsDuplicateDetectionEnabled.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.IsDuplicateDetectionEnabled.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.IsQuickCreateEnabled.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.IsQuickCreateEnabled.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.IsValidForQueue.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.IsValidForQueue.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.OwnershipType.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.OwnershipType.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.PluralDisplayName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.PluralDisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.PrimaryAttributeDisplayName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.PrimaryAttributeDisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.PrimaryAttributeMaxLength.get -> int?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.PrimaryAttributeMaxLength.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.PrimaryAttributeSchemaName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.PrimaryAttributeSchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.Publish.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.Publish.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.SchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.SchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateTableRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableResult
-PPDS.Dataverse.Metadata.Authoring.CreateTableResult.CreateTableResult() -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableResult.LogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.CreateTableResult.LogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableResult.MetadataId.get -> System.Guid
-PPDS.Dataverse.Metadata.Authoring.CreateTableResult.MetadataId.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableResult.ValidationMessages.get -> PPDS.Dataverse.Metadata.Authoring.ValidationMessage![]!
-PPDS.Dataverse.Metadata.Authoring.CreateTableResult.ValidationMessages.set -> void
-PPDS.Dataverse.Metadata.Authoring.CreateTableResult.WasDryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.CreateTableResult.WasDryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteColumnRequest
-PPDS.Dataverse.Metadata.Authoring.DeleteColumnRequest.ColumnLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteColumnRequest.ColumnLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteColumnRequest.DeleteColumnRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteColumnRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.DeleteColumnRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteColumnRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteColumnRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteColumnRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteColumnRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteDryRunResult
-PPDS.Dataverse.Metadata.Authoring.DeleteDryRunResult.DeleteDryRunResult() -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteDryRunResult.Dependencies.get -> PPDS.Dataverse.Metadata.Authoring.DependencyInfo![]!
-PPDS.Dataverse.Metadata.Authoring.DeleteDryRunResult.Dependencies.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteDryRunResult.DependencyCount.get -> int
-PPDS.Dataverse.Metadata.Authoring.DeleteDryRunResult.DependencyCount.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteGlobalChoiceRequest
-PPDS.Dataverse.Metadata.Authoring.DeleteGlobalChoiceRequest.DeleteGlobalChoiceRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteGlobalChoiceRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.DeleteGlobalChoiceRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteGlobalChoiceRequest.Name.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteGlobalChoiceRequest.Name.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteGlobalChoiceRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteGlobalChoiceRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteKeyRequest
-PPDS.Dataverse.Metadata.Authoring.DeleteKeyRequest.DeleteKeyRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteKeyRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.DeleteKeyRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteKeyRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteKeyRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteKeyRequest.KeyLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteKeyRequest.KeyLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteKeyRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteKeyRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.AttributeLogicalName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.AttributeLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.DeleteOptionValueRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.EntityLogicalName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.Label.get -> string?
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.OptionSetName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.OptionSetName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.Value.get -> int?
-PPDS.Dataverse.Metadata.Authoring.DeleteOptionValueRequest.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteRelationshipRequest
-PPDS.Dataverse.Metadata.Authoring.DeleteRelationshipRequest.DeleteRelationshipRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteRelationshipRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.DeleteRelationshipRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteRelationshipRequest.SchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteRelationshipRequest.SchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteRelationshipRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteRelationshipRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteTableRequest
-PPDS.Dataverse.Metadata.Authoring.DeleteTableRequest.DeleteTableRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteTableRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.DeleteTableRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteTableRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteTableRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DeleteTableRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DeleteTableRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DependencyInfo
-PPDS.Dataverse.Metadata.Authoring.DependencyInfo.DependencyInfo() -> void
-PPDS.Dataverse.Metadata.Authoring.DependencyInfo.DependentComponentName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DependencyInfo.DependentComponentName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DependencyInfo.DependentComponentSchemaName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.DependencyInfo.DependentComponentSchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.DependencyInfo.DependentComponentType.get -> string!
-PPDS.Dataverse.Metadata.Authoring.DependencyInfo.DependentComponentType.set -> void
-PPDS.Dataverse.Metadata.Authoring.IMetadataAuthoringProgressReporter
-PPDS.Dataverse.Metadata.Authoring.IMetadataAuthoringProgressReporter.ReportInfo(string! message) -> void
-PPDS.Dataverse.Metadata.Authoring.IMetadataAuthoringProgressReporter.ReportPhase(string! phase, string? detail = null) -> void
-PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes
-PPDS.Dataverse.Metadata.Authoring.MetadataValidationException
-PPDS.Dataverse.Metadata.Authoring.MetadataValidationException.ErrorCode.get -> string!
-PPDS.Dataverse.Metadata.Authoring.MetadataValidationException.Field.get -> string?
-PPDS.Dataverse.Metadata.Authoring.MetadataValidationException.MetadataValidationException(string! errorCode, string! message, System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Authoring.ValidationMessage!>! messages) -> void
-PPDS.Dataverse.Metadata.Authoring.MetadataValidationException.MetadataValidationException(string! errorCode, string! message, string? field = null) -> void
-PPDS.Dataverse.Metadata.Authoring.MetadataValidationException.ValidationMessages.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Authoring.ValidationMessage!>!
-PPDS.Dataverse.Metadata.Authoring.OptionDefinition
-PPDS.Dataverse.Metadata.Authoring.OptionDefinition.Color.get -> string?
-PPDS.Dataverse.Metadata.Authoring.OptionDefinition.Color.set -> void
-PPDS.Dataverse.Metadata.Authoring.OptionDefinition.Description.get -> string?
-PPDS.Dataverse.Metadata.Authoring.OptionDefinition.Description.set -> void
-PPDS.Dataverse.Metadata.Authoring.OptionDefinition.Label.get -> string!
-PPDS.Dataverse.Metadata.Authoring.OptionDefinition.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.OptionDefinition.OptionDefinition() -> void
-PPDS.Dataverse.Metadata.Authoring.OptionDefinition.Value.get -> int
-PPDS.Dataverse.Metadata.Authoring.OptionDefinition.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.OptionValueDeriver
-PPDS.Dataverse.Metadata.Authoring.ReactivateKeyRequest
-PPDS.Dataverse.Metadata.Authoring.ReactivateKeyRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.ReactivateKeyRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.ReactivateKeyRequest.KeyLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.ReactivateKeyRequest.KeyLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.ReactivateKeyRequest.ReactivateKeyRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.ReactivateKeyRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.ReactivateKeyRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.ColumnLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.ColumnLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.Label.get -> string?
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.Publish.get -> bool
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.Publish.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.RemoveColumnOptionRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.SolutionUniqueName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.Value.get -> int?
-PPDS.Dataverse.Metadata.Authoring.RemoveColumnOptionRequest.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.Label.get -> string?
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.Publish.get -> bool
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.Publish.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.RemoveStatusReasonRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.SolutionUniqueName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.Value.get -> int?
-PPDS.Dataverse.Metadata.Authoring.RemoveStatusReasonRequest.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.AttributeLogicalName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.AttributeLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.EntityLogicalName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.OptionSetName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.OptionSetName.set -> void
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.Order.get -> int[]!
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.Order.set -> void
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.ReorderOptionsRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.ReorderOptionsRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.BigInt = 3 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.Boolean = 7 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.Choice = 9 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.Choices = 10 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.DateTime = 8 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.Decimal = 4 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.Double = 5 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.File = 12 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.Image = 11 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.Integer = 2 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.Lookup = 13 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.Memo = 1 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.Money = 6 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaColumnType.String = 0 -> PPDS.Dataverse.Metadata.Authoring.SchemaColumnType
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator.SchemaValidator() -> void
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator.ValidateCreateColumnRequest(PPDS.Dataverse.Metadata.Authoring.CreateColumnRequest! request, string! publisherPrefix) -> void
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator.ValidateCreateGlobalChoiceRequest(PPDS.Dataverse.Metadata.Authoring.CreateGlobalChoiceRequest! request, string! publisherPrefix) -> void
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator.ValidateCreateKeyRequest(PPDS.Dataverse.Metadata.Authoring.CreateKeyRequest! request, string! publisherPrefix) -> void
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator.ValidateCreateManyToManyRequest(PPDS.Dataverse.Metadata.Authoring.CreateManyToManyRequest! request, string! publisherPrefix, string? resolvedIntersectSchemaName) -> void
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator.ValidateCreateOneToManyRequest(PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest! request, string! publisherPrefix) -> void
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator.ValidateCreateTableRequest(PPDS.Dataverse.Metadata.Authoring.CreateTableRequest! request, string! publisherPrefix) -> void
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator.ValidatePrefix(string! schemaName, string! expectedPrefix, string! fieldName = "SchemaName") -> void
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator.ValidateRequiredString(string? value, string! fieldName) -> void
-PPDS.Dataverse.Metadata.Authoring.SchemaValidator.ValidateSchemaName(string! schemaName, string! fieldName = "SchemaName") -> void
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.Color.get -> string?
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.Color.set -> void
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.Label.get -> string!
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.StateCode.get -> int
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.StateCode.set -> void
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.StateLabel.get -> string!
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.StateLabel.set -> void
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.StatusReasonInfo() -> void
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.Value.get -> int
-PPDS.Dataverse.Metadata.Authoring.StatusReasonInfo.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.Color.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.Color.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.ColumnLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.ColumnLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.Label.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.NewLabel.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.NewLabel.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.Publish.get -> bool
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.Publish.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.SolutionUniqueName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.UpdateColumnOptionRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.Value.get -> int?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnOptionRequest.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.AutoNumberFormat.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.AutoNumberFormat.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.ColumnLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.ColumnLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.Description.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.Description.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.DisplayName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.DisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.Format.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.Format.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.IsAuditEnabled.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.IsAuditEnabled.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.IsSecured.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.IsSecured.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.IsValidForAdvancedFind.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.IsValidForAdvancedFind.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.MaxLength.get -> int?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.MaxLength.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.MaxValue.get -> double?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.MaxValue.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.MinValue.get -> double?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.MinValue.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.Precision.get -> int?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.Precision.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.Publish.get -> bool
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.Publish.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.RequiredLevel.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.RequiredLevel.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateColumnRequest.UpdateColumnRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.Description.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.Description.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.DisplayName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.DisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.Name.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.Name.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateGlobalChoiceRequest.UpdateGlobalChoiceRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.AttributeLogicalName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.AttributeLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.Color.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.Color.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.Description.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.Description.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.EntityLogicalName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.Label.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.NewLabel.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.NewLabel.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.OptionSetName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.OptionSetName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.UpdateOptionValueRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.Value.get -> int?
-PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.CascadeConfiguration.get -> PPDS.Dataverse.Metadata.Authoring.CascadeConfigurationDto?
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.CascadeConfiguration.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.IsHierarchical.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.IsHierarchical.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.SchemaName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.SchemaName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest.UpdateRelationshipRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.AttributeLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.AttributeLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.Label.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.UpdateStateValueRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.Value.get -> int
-PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.Color.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.Color.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.Label.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.Label.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.NewLabel.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.NewLabel.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.Publish.get -> bool
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.Publish.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.SolutionUniqueName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.UpdateStatusReasonRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.Value.get -> int?
-PPDS.Dataverse.Metadata.Authoring.UpdateStatusReasonRequest.Value.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.ChangeTrackingEnabled.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.ChangeTrackingEnabled.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.Description.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.Description.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.DisplayName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.DisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.DryRun.get -> bool
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.DryRun.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.EntityColor.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.EntityColor.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.EntityLogicalName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.EntityLogicalName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.HasActivities.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.HasActivities.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.HasNotes.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.HasNotes.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IconMediumName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IconMediumName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IconSmallName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IconSmallName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IconVectorName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IconVectorName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IsAuditEnabled.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IsAuditEnabled.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IsDuplicateDetectionEnabled.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IsDuplicateDetectionEnabled.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IsQuickCreateEnabled.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IsQuickCreateEnabled.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IsValidForQueue.get -> bool?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.IsValidForQueue.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.PluralDisplayName.get -> string?
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.PluralDisplayName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.Publish.get -> bool
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.Publish.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.SolutionUniqueName.get -> string!
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.SolutionUniqueName.set -> void
-PPDS.Dataverse.Metadata.Authoring.UpdateTableRequest.UpdateTableRequest() -> void
-PPDS.Dataverse.Metadata.Authoring.ValidationMessage
-PPDS.Dataverse.Metadata.Authoring.ValidationMessage.Field.get -> string!
-PPDS.Dataverse.Metadata.Authoring.ValidationMessage.Field.set -> void
-PPDS.Dataverse.Metadata.Authoring.ValidationMessage.Message.get -> string!
-PPDS.Dataverse.Metadata.Authoring.ValidationMessage.Message.set -> void
-PPDS.Dataverse.Metadata.Authoring.ValidationMessage.Rule.get -> string!
-PPDS.Dataverse.Metadata.Authoring.ValidationMessage.Rule.set -> void
-PPDS.Dataverse.Metadata.Authoring.ValidationMessage.ValidationMessage() -> void
-PPDS.Dataverse.Metadata.CachedMetadataProvider
-PPDS.Dataverse.Metadata.CachedMetadataProvider.CachedMetadataProvider(PPDS.Dataverse.Metadata.IMetadataQueryService! metadataService) -> void
-PPDS.Dataverse.Metadata.CachedMetadataProvider.CachedMetadataProvider(PPDS.Dataverse.Metadata.IMetadataQueryService! metadataService, System.TimeSpan ttl, PPDS.Dataverse.Metadata.CachedMetadataProvider.ITimeProvider! timeProvider) -> void
-PPDS.Dataverse.Metadata.CachedMetadataProvider.Dispose() -> void
-PPDS.Dataverse.Metadata.CachedMetadataProvider.GetAttributesAsync(string! entityLogicalName, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.AttributeMetadataDto!>!>!
-PPDS.Dataverse.Metadata.CachedMetadataProvider.GetEntitiesAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.EntitySummary!>!>!
-PPDS.Dataverse.Metadata.CachedMetadataProvider.GetRelationshipsAsync(string! entityLogicalName, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Metadata.Models.EntityRelationshipsDto!>!
-PPDS.Dataverse.Metadata.CachedMetadataProvider.ITimeProvider
-PPDS.Dataverse.Metadata.CachedMetadataProvider.ITimeProvider.UtcNow.get -> System.DateTimeOffset
-PPDS.Dataverse.Metadata.CachedMetadataProvider.InvalidateAll() -> void
-PPDS.Dataverse.Metadata.CachedMetadataProvider.InvalidateEntity(string! entityLogicalName) -> void
-PPDS.Dataverse.Metadata.CachedMetadataProvider.InvalidateEntityList() -> void
-PPDS.Dataverse.Metadata.CachedMetadataProvider.InvalidateGlobalOptionSets() -> void
-PPDS.Dataverse.Metadata.CachedMetadataProvider.PreloadAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-PPDS.Dataverse.Metadata.DataverseMetadataQueryService
-PPDS.Dataverse.Metadata.DataverseMetadataQueryService.DataverseMetadataQueryService(PPDS.Dataverse.Pooling.IDataverseConnectionPool! connectionPool, Microsoft.Extensions.Logging.ILogger<PPDS.Dataverse.Metadata.DataverseMetadataQueryService!>? logger = null) -> void
-PPDS.Dataverse.Metadata.DataverseMetadataQueryService.GetAttributesAsync(string! entityLogicalName, string? attributeType = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.AttributeMetadataDto!>!>!
-PPDS.Dataverse.Metadata.DataverseMetadataQueryService.GetEntitiesAsync(bool customOnly = false, string? filter = null, bool includeIntersect = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.EntitySummary!>!>!
-PPDS.Dataverse.Metadata.DataverseMetadataQueryService.GetEntityAsync(string! logicalName, bool includeAttributes = true, bool includeRelationships = true, bool includeKeys = true, bool includePrivileges = true, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Metadata.Models.EntityMetadataDto!>!
-PPDS.Dataverse.Metadata.DataverseMetadataQueryService.GetEntityWithGlobalOptionSetsAsync(string! logicalName, bool includeGlobalOptionSets = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<(PPDS.Dataverse.Metadata.Models.EntityMetadataDto! Entity, System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.OptionSetMetadataDto!>! GlobalOptionSets)>!
-PPDS.Dataverse.Metadata.DataverseMetadataQueryService.GetGlobalOptionSetsAsync(string? filter = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.OptionSetSummary!>!>!
-PPDS.Dataverse.Metadata.DataverseMetadataQueryService.GetKeysAsync(string! entityLogicalName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.EntityKeyDto!>!>!
-PPDS.Dataverse.Metadata.DataverseMetadataQueryService.GetOptionSetAsync(string! name, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Metadata.Models.OptionSetMetadataDto!>!
-PPDS.Dataverse.Metadata.DataverseMetadataQueryService.GetRelationshipsAsync(string! entityLogicalName, string? relationshipType = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Metadata.Models.EntityRelationshipsDto!>!
-PPDS.Dataverse.Metadata.ICachedMetadataProvider
-PPDS.Dataverse.Metadata.ICachedMetadataProvider.GetAttributesAsync(string! entityLogicalName, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.AttributeMetadataDto!>!>!
-PPDS.Dataverse.Metadata.ICachedMetadataProvider.GetEntitiesAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.EntitySummary!>!>!
-PPDS.Dataverse.Metadata.ICachedMetadataProvider.GetRelationshipsAsync(string! entityLogicalName, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Metadata.Models.EntityRelationshipsDto!>!
-PPDS.Dataverse.Metadata.ICachedMetadataProvider.InvalidateAll() -> void
-PPDS.Dataverse.Metadata.ICachedMetadataProvider.InvalidateEntity(string! entityLogicalName) -> void
-PPDS.Dataverse.Metadata.ICachedMetadataProvider.InvalidateEntityList() -> void
-PPDS.Dataverse.Metadata.ICachedMetadataProvider.InvalidateGlobalOptionSets() -> void
-PPDS.Dataverse.Metadata.ICachedMetadataProvider.PreloadAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-PPDS.Dataverse.Metadata.IMetadataQueryExecutor
-PPDS.Dataverse.Metadata.IMetadataQueryExecutor.GetAvailableColumns(string! tableName) -> System.Collections.Generic.IReadOnlyList<string!>!
-PPDS.Dataverse.Metadata.IMetadataQueryExecutor.IsMetadataTable(string! schemaQualifiedName) -> bool
-PPDS.Dataverse.Metadata.IMetadataQueryExecutor.QueryMetadataAsync(string! tableName, System.Collections.Generic.IReadOnlyList<string!>? requestedColumns = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Dataverse.Query.QueryValue!>!>!>!
 PPDS.Dataverse.Metadata.IMetadataQueryService
 PPDS.Dataverse.Metadata.IMetadataQueryService.GetAttributesAsync(string! entityLogicalName, string? attributeType = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.AttributeMetadataDto!>!>!
 PPDS.Dataverse.Metadata.IMetadataQueryService.GetEntitiesAsync(bool customOnly = false, string? filter = null, bool includeIntersect = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.EntitySummary!>!>!
@@ -951,12 +204,6 @@ PPDS.Dataverse.Metadata.IMetadataQueryService.GetGlobalOptionSetsAsync(string? f
 PPDS.Dataverse.Metadata.IMetadataQueryService.GetKeysAsync(string! entityLogicalName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Metadata.Models.EntityKeyDto!>!>!
 PPDS.Dataverse.Metadata.IMetadataQueryService.GetOptionSetAsync(string! name, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Metadata.Models.OptionSetMetadataDto!>!
 PPDS.Dataverse.Metadata.IMetadataQueryService.GetRelationshipsAsync(string! entityLogicalName, string? relationshipType = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Metadata.Models.EntityRelationshipsDto!>!
-PPDS.Dataverse.Metadata.MetadataQueryExecutor
-PPDS.Dataverse.Metadata.MetadataQueryExecutor.GetAvailableColumns(string! tableName) -> System.Collections.Generic.IReadOnlyList<string!>!
-PPDS.Dataverse.Metadata.MetadataQueryExecutor.IsMetadataTable(string! schemaQualifiedName) -> bool
-PPDS.Dataverse.Metadata.MetadataQueryExecutor.MetadataQueryExecutor(PPDS.Dataverse.Metadata.IMetadataQueryService? metadataService = null) -> void
-PPDS.Dataverse.Metadata.MetadataQueryExecutor.QueryMetadataAsync(string! tableName, System.Collections.Generic.IReadOnlyList<string!>? requestedColumns = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Dataverse.Query.QueryValue!>!>!>!
-PPDS.Dataverse.Metadata.MetadataTableDefinitions
 PPDS.Dataverse.Metadata.Models.AttributeMetadataDto
 PPDS.Dataverse.Metadata.Models.AttributeMetadataDto.AttributeMetadataDto() -> void
 PPDS.Dataverse.Metadata.Models.AttributeMetadataDto.AttributeOf.get -> string?
@@ -1329,16 +576,9 @@ PPDS.Dataverse.Metadata.Models.RelationshipMetadataDto.SchemaName.get -> string!
 PPDS.Dataverse.Metadata.Models.RelationshipMetadataDto.SchemaName.init -> void
 PPDS.Dataverse.Metadata.Models.RelationshipMetadataDto.SecurityTypes.get -> string?
 PPDS.Dataverse.Metadata.Models.RelationshipMetadataDto.SecurityTypes.init -> void
-PPDS.Dataverse.Models.ListResult<T>
-PPDS.Dataverse.Models.ListResult<T>.FiltersApplied.get -> System.Collections.Generic.IReadOnlyList<string!>!
-PPDS.Dataverse.Models.ListResult<T>.FiltersApplied.init -> void
-PPDS.Dataverse.Models.ListResult<T>.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
-PPDS.Dataverse.Models.ListResult<T>.Items.init -> void
-PPDS.Dataverse.Models.ListResult<T>.ListResult() -> void
-PPDS.Dataverse.Models.ListResult<T>.TotalCount.get -> int
-PPDS.Dataverse.Models.ListResult<T>.TotalCount.init -> void
-PPDS.Dataverse.Models.ListResult<T>.WasTruncated.get -> bool
-PPDS.Dataverse.Models.ListResult<T>.WasTruncated.init -> void
+PPDS.Dataverse.Metadata.OptionSetNotFoundException
+PPDS.Dataverse.Metadata.OptionSetNotFoundException.OptionSetName.get -> string!
+PPDS.Dataverse.Metadata.OptionSetNotFoundException.OptionSetNotFoundException(string! optionSetName, System.Exception? innerException = null) -> void
 PPDS.Dataverse.Pooling.ConnectionPoolOptions
 PPDS.Dataverse.Pooling.ConnectionPoolOptions.AcquireTimeout.get -> System.TimeSpan
 PPDS.Dataverse.Pooling.ConnectionPoolOptions.AcquireTimeout.set -> void
@@ -1381,13 +621,6 @@ PPDS.Dataverse.Pooling.ConnectionStatistics.Name.get -> string!
 PPDS.Dataverse.Pooling.ConnectionStatistics.Name.init -> void
 PPDS.Dataverse.Pooling.ConnectionStatistics.RequestsServed.get -> long
 PPDS.Dataverse.Pooling.ConnectionStatistics.RequestsServed.init -> void
-PPDS.Dataverse.Pooling.ConnectionStringSource
-PPDS.Dataverse.Pooling.ConnectionStringSource.ConnectionStringSource(PPDS.Dataverse.Pooling.DataverseConnection! config) -> void
-PPDS.Dataverse.Pooling.ConnectionStringSource.Dispose() -> void
-PPDS.Dataverse.Pooling.ConnectionStringSource.GetSeedClient() -> Microsoft.PowerPlatform.Dataverse.Client.ServiceClient!
-PPDS.Dataverse.Pooling.ConnectionStringSource.InvalidateSeed() -> void
-PPDS.Dataverse.Pooling.ConnectionStringSource.MaxPoolSize.get -> int
-PPDS.Dataverse.Pooling.ConnectionStringSource.Name.get -> string!
 PPDS.Dataverse.Pooling.DataverseConnection
 PPDS.Dataverse.Pooling.DataverseConnection.AuthType.get -> PPDS.Dataverse.Configuration.DataverseAuthType
 PPDS.Dataverse.Pooling.DataverseConnection.AuthType.set -> void
@@ -1505,7 +738,6 @@ PPDS.Dataverse.Pooling.PoolStatistics.TotalBackoffTime.get -> System.TimeSpan
 PPDS.Dataverse.Pooling.PoolStatistics.TotalBackoffTime.init -> void
 PPDS.Dataverse.Pooling.PoolStatistics.TotalConnections.get -> int
 PPDS.Dataverse.Pooling.PoolStatistics.TotalConnections.init -> void
-PPDS.Dataverse.Pooling.PooledClientExtensions
 PPDS.Dataverse.Pooling.SeedFailureReason
 PPDS.Dataverse.Pooling.SeedFailureReason.AuthenticationFailed = 0 -> PPDS.Dataverse.Pooling.SeedFailureReason
 PPDS.Dataverse.Pooling.SeedFailureReason.ConnectionNotReady = 3 -> PPDS.Dataverse.Pooling.SeedFailureReason
@@ -1533,17 +765,6 @@ PPDS.Dataverse.Pooling.ServiceClientSource.InvalidateSeed() -> void
 PPDS.Dataverse.Pooling.ServiceClientSource.MaxPoolSize.get -> int
 PPDS.Dataverse.Pooling.ServiceClientSource.Name.get -> string!
 PPDS.Dataverse.Pooling.ServiceClientSource.ServiceClientSource(Microsoft.PowerPlatform.Dataverse.Client.ServiceClient! client, string! name, int maxPoolSize = 10) -> void
-PPDS.Dataverse.Pooling.Strategies.IConnectionSelectionStrategy
-PPDS.Dataverse.Pooling.Strategies.IConnectionSelectionStrategy.SelectConnection(System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Pooling.DataverseConnection!>! connections, PPDS.Dataverse.Resilience.IThrottleTracker! throttleTracker, System.Collections.Generic.IReadOnlyDictionary<string!, int>! activeConnections) -> string!
-PPDS.Dataverse.Pooling.Strategies.LeastConnectionsStrategy
-PPDS.Dataverse.Pooling.Strategies.LeastConnectionsStrategy.LeastConnectionsStrategy() -> void
-PPDS.Dataverse.Pooling.Strategies.LeastConnectionsStrategy.SelectConnection(System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Pooling.DataverseConnection!>! connections, PPDS.Dataverse.Resilience.IThrottleTracker! throttleTracker, System.Collections.Generic.IReadOnlyDictionary<string!, int>! activeConnections) -> string!
-PPDS.Dataverse.Pooling.Strategies.RoundRobinStrategy
-PPDS.Dataverse.Pooling.Strategies.RoundRobinStrategy.RoundRobinStrategy() -> void
-PPDS.Dataverse.Pooling.Strategies.RoundRobinStrategy.SelectConnection(System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Pooling.DataverseConnection!>! connections, PPDS.Dataverse.Resilience.IThrottleTracker! throttleTracker, System.Collections.Generic.IReadOnlyDictionary<string!, int>! activeConnections) -> string!
-PPDS.Dataverse.Pooling.Strategies.ThrottleAwareStrategy
-PPDS.Dataverse.Pooling.Strategies.ThrottleAwareStrategy.SelectConnection(System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Pooling.DataverseConnection!>! connections, PPDS.Dataverse.Resilience.IThrottleTracker! throttleTracker, System.Collections.Generic.IReadOnlyDictionary<string!, int>! activeConnections) -> string!
-PPDS.Dataverse.Pooling.Strategies.ThrottleAwareStrategy.ThrottleAwareStrategy() -> void
 PPDS.Dataverse.Progress.ProgressSnapshot
 PPDS.Dataverse.Progress.ProgressSnapshot.Elapsed.get -> System.TimeSpan
 PPDS.Dataverse.Progress.ProgressSnapshot.Elapsed.init -> void
@@ -1565,414 +786,17 @@ PPDS.Dataverse.Progress.ProgressSnapshot.Succeeded.get -> long
 PPDS.Dataverse.Progress.ProgressSnapshot.Succeeded.init -> void
 PPDS.Dataverse.Progress.ProgressSnapshot.Total.get -> long
 PPDS.Dataverse.Progress.ProgressSnapshot.Total.init -> void
-PPDS.Dataverse.Progress.ProgressTracker
-PPDS.Dataverse.Progress.ProgressTracker.Failed.get -> long
-PPDS.Dataverse.Progress.ProgressTracker.GetSnapshot() -> PPDS.Dataverse.Progress.ProgressSnapshot!
-PPDS.Dataverse.Progress.ProgressTracker.Processed.get -> long
-PPDS.Dataverse.Progress.ProgressTracker.ProgressTracker(long totalCount, int rollingWindowSeconds = 30) -> void
-PPDS.Dataverse.Progress.ProgressTracker.RecordProgress(int successCount, int failureCount = 0) -> void
-PPDS.Dataverse.Progress.ProgressTracker.Reset() -> void
-PPDS.Dataverse.Progress.ProgressTracker.Succeeded.get -> long
-PPDS.Dataverse.Progress.ProgressTracker.TotalCount.get -> long
-PPDS.Dataverse.Query.DmlValueCoercer
-PPDS.Dataverse.Query.Execution.CompiledPredicate
-PPDS.Dataverse.Query.Execution.CompiledScalarExpression
-PPDS.Dataverse.Query.Execution.Functions.CastConverter
-PPDS.Dataverse.Query.Execution.Functions.DataverseFunctions
-PPDS.Dataverse.Query.Execution.Functions.DateFunctions
-PPDS.Dataverse.Query.Execution.Functions.ErrorFunctions
-PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry
-PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry.FunctionRegistry() -> void
-PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry.Invoke(string! name, object?[]! args) -> object?
-PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry.IsRegistered(string! name) -> bool
-PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry.Register(string! name, PPDS.Dataverse.Query.Execution.Functions.IScalarFunction! function) -> void
-PPDS.Dataverse.Query.Execution.Functions.IScalarFunction
-PPDS.Dataverse.Query.Execution.Functions.IScalarFunction.Execute(object?[]! args) -> object?
-PPDS.Dataverse.Query.Execution.Functions.IScalarFunction.MaxArgs.get -> int
-PPDS.Dataverse.Query.Execution.Functions.IScalarFunction.MinArgs.get -> int
-PPDS.Dataverse.Query.Execution.Functions.JsonFunctions
-PPDS.Dataverse.Query.Execution.Functions.MathFunctions
-PPDS.Dataverse.Query.Execution.Functions.NullFunctions
-PPDS.Dataverse.Query.Execution.Functions.StringFunctions
-PPDS.Dataverse.Query.Execution.PlanExecutor
-PPDS.Dataverse.Query.Execution.PlanExecutor.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanResult! planResult, PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
-PPDS.Dataverse.Query.Execution.PlanExecutor.ExecuteStreamingAsync(PPDS.Dataverse.Query.Planning.QueryPlanResult! planResult, PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Execution.PlanExecutor.PlanExecutor() -> void
 PPDS.Dataverse.Query.Execution.QueryErrorCode
 PPDS.Dataverse.Query.Execution.QueryExecutionException
 PPDS.Dataverse.Query.Execution.QueryExecutionException.ErrorCode.get -> string!
 PPDS.Dataverse.Query.Execution.QueryExecutionException.QueryExecutionException(string! errorCode, string! message, System.Exception? inner = null) -> void
-PPDS.Dataverse.Query.Execution.VariableInfo
-PPDS.Dataverse.Query.Execution.VariableInfo.<Clone>$() -> PPDS.Dataverse.Query.Execution.VariableInfo!
-PPDS.Dataverse.Query.Execution.VariableInfo.Deconstruct(out string! Name, out string! TypeName, out object? Value) -> void
-PPDS.Dataverse.Query.Execution.VariableInfo.Equals(PPDS.Dataverse.Query.Execution.VariableInfo? other) -> bool
-PPDS.Dataverse.Query.Execution.VariableInfo.Name.get -> string!
-PPDS.Dataverse.Query.Execution.VariableInfo.Name.init -> void
-PPDS.Dataverse.Query.Execution.VariableInfo.TypeName.get -> string!
-PPDS.Dataverse.Query.Execution.VariableInfo.TypeName.init -> void
-PPDS.Dataverse.Query.Execution.VariableInfo.Value.get -> object?
-PPDS.Dataverse.Query.Execution.VariableInfo.Value.init -> void
-PPDS.Dataverse.Query.Execution.VariableInfo.VariableInfo(string! Name, string! TypeName, object? Value) -> void
-PPDS.Dataverse.Query.Execution.VariableScope
-PPDS.Dataverse.Query.Execution.VariableScope.Declare(string! name, string! typeName, object? initialValue = null) -> void
-PPDS.Dataverse.Query.Execution.VariableScope.Get(string! name) -> object?
-PPDS.Dataverse.Query.Execution.VariableScope.IsDeclared(string! name) -> bool
-PPDS.Dataverse.Query.Execution.VariableScope.Set(string! name, object? value) -> void
-PPDS.Dataverse.Query.Execution.VariableScope.VariableScope() -> void
-PPDS.Dataverse.Query.Execution.VariableScope.Variables.get -> System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Dataverse.Query.Execution.VariableInfo!>!
 PPDS.Dataverse.Query.IQueryExecutor
-PPDS.Dataverse.Query.IQueryExecutor.ExecuteFetchXmlAllPagesAsync(string! fetchXml, int maxRecords = 5000, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
+PPDS.Dataverse.Query.IQueryExecutor.ExecuteFetchXmlAllPagesAsync(string! fetchXml, int? maxRecords = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
+PPDS.Dataverse.Query.IQueryExecutor.ExecuteFetchXmlAllPagesAsync(string! fetchXml, int? maxRecords, PPDS.Dataverse.Query.QueryExecutionOptions? executionOptions, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
 PPDS.Dataverse.Query.IQueryExecutor.ExecuteFetchXmlAsync(string! fetchXml, int? pageNumber = null, string? pagingCookie = null, bool includeCount = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
 PPDS.Dataverse.Query.IQueryExecutor.ExecuteFetchXmlAsync(string! fetchXml, int? pageNumber, string? pagingCookie, bool includeCount, PPDS.Dataverse.Query.QueryExecutionOptions? executionOptions, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
 PPDS.Dataverse.Query.IQueryExecutor.GetMinMaxCreatedOnAsync(string! entityLogicalName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<(System.DateTime? Min, System.DateTime? Max)>!
 PPDS.Dataverse.Query.IQueryExecutor.GetTotalRecordCountAsync(string! entityLogicalName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long?>!
-PPDS.Dataverse.Query.ITdsQueryExecutor
-PPDS.Dataverse.Query.ITdsQueryExecutor.ExecuteSqlAsync(string! sql, int? maxRows = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
-PPDS.Dataverse.Query.Planning.IQueryPlanNode
-PPDS.Dataverse.Query.Planning.IQueryPlanNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.IQueryPlanNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.IQueryPlanNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.IQueryPlanNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.IQueryProgressReporter
-PPDS.Dataverse.Query.Planning.IQueryProgressReporter.ReportPhase(string! phase, string? detail = null) -> void
-PPDS.Dataverse.Query.Planning.IQueryProgressReporter.ReportProgress(int currentItem, int totalItems, string? statusMessage = null) -> void
-PPDS.Dataverse.Query.Planning.NodeStatistics
-PPDS.Dataverse.Query.Planning.NodeStatistics.AddRowsProduced(long count) -> void
-PPDS.Dataverse.Query.Planning.NodeStatistics.AddTimeMs(long ms) -> void
-PPDS.Dataverse.Query.Planning.NodeStatistics.IncrementRowsProduced() -> void
-PPDS.Dataverse.Query.Planning.NodeStatistics.NodeStatistics() -> void
-PPDS.Dataverse.Query.Planning.NodeStatistics.RowsProduced.get -> long
-PPDS.Dataverse.Query.Planning.NodeStatistics.TimeMs.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.AdaptiveAggregateScanNode(string! templateFetchXml, string! entityLogicalName, System.DateTime rangeStart, System.DateTime rangeEnd, int depth = 0) -> void
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.Depth.get -> int
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.EntityLogicalName.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.RangeEnd.get -> System.DateTime
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.RangeStart.get -> System.DateTime
-PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.TemplateFetchXml.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction.Avg = 2 -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction.Count = 0 -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction.Max = 4 -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction.Min = 3 -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction.Stdev = 5 -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction.StdevP = 7 -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction.StringAgg = 9 -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction.Sum = 1 -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction.Var = 6 -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction.VarP = 8 -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateColumn
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateColumn.ClientAggregateColumn(string! sourceColumn, string! outputAlias, PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction function) -> void
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateColumn.Function.get -> PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateColumn.OutputAlias.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateColumn.SourceColumn.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction.Avg = 2 -> PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction.Count = 0 -> PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction.Max = 4 -> PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction.Min = 3 -> PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction.Stdev = 5 -> PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction.StdevP = 7 -> PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction.Sum = 1 -> PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction.Var = 6 -> PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction.VarP = 8 -> PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateNode
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateNode.AggregateColumns.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateColumn!>!
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateNode.ClientAggregateNode(PPDS.Dataverse.Query.Planning.IQueryPlanNode! input, System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateColumn!>! aggregateColumns, System.Collections.Generic.IReadOnlyList<string!>? groupByColumns = null) -> void
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateNode.GroupByColumns.get -> System.Collections.Generic.IReadOnlyList<string!>!
-PPDS.Dataverse.Query.Planning.Nodes.ClientAggregateNode.Input.get -> PPDS.Dataverse.Query.Planning.IQueryPlanNode!
-PPDS.Dataverse.Query.Planning.Nodes.ClientFilterNode
-PPDS.Dataverse.Query.Planning.Nodes.ClientFilterNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.ClientFilterNode.ClientFilterNode(PPDS.Dataverse.Query.Planning.IQueryPlanNode! input, PPDS.Dataverse.Query.Execution.CompiledPredicate! predicate, string! predicateDescription) -> void
-PPDS.Dataverse.Query.Planning.Nodes.ClientFilterNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.ClientFilterNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.ClientFilterNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.ClientFilterNode.Input.get -> PPDS.Dataverse.Query.Planning.IQueryPlanNode!
-PPDS.Dataverse.Query.Planning.Nodes.ClientFilterNode.Predicate.get -> PPDS.Dataverse.Query.Execution.CompiledPredicate!
-PPDS.Dataverse.Query.Planning.Nodes.ClientFilterNode.PredicateDescription.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.ClientWindowNode
-PPDS.Dataverse.Query.Planning.Nodes.ClientWindowNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.ClientWindowNode.ClientWindowNode(PPDS.Dataverse.Query.Planning.IQueryPlanNode! input, System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.WindowDefinition!>! windows, int maxMaterializationRows = 500000) -> void
-PPDS.Dataverse.Query.Planning.Nodes.ClientWindowNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.ClientWindowNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.ClientWindowNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.ClientWindowNode.Input.get -> PPDS.Dataverse.Query.Planning.IQueryPlanNode!
-PPDS.Dataverse.Query.Planning.Nodes.ClientWindowNode.MaxMaterializationRows.get -> int
-PPDS.Dataverse.Query.Planning.Nodes.ClientWindowNode.Windows.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.WindowDefinition!>!
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.<Clone>$() -> PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem!
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.ColumnName.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.ColumnName.init -> void
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.CompiledOrderByItem(string! ColumnName, PPDS.Dataverse.Query.Execution.CompiledScalarExpression! Value, bool Descending) -> void
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.Deconstruct(out string! ColumnName, out PPDS.Dataverse.Query.Execution.CompiledScalarExpression! Value, out bool Descending) -> void
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.Descending.get -> bool
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.Descending.init -> void
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.Equals(PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem? other) -> bool
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.Value.get -> PPDS.Dataverse.Query.Execution.CompiledScalarExpression!
-PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.Value.init -> void
-PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause
-PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.<Clone>$() -> PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause!
-PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.ColumnName.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.ColumnName.init -> void
-PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.CompiledSetClause(string! ColumnName, PPDS.Dataverse.Query.Execution.CompiledScalarExpression! Value) -> void
-PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.Deconstruct(out string! ColumnName, out PPDS.Dataverse.Query.Execution.CompiledScalarExpression! Value) -> void
-PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.Equals(PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause? other) -> bool
-PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.Value.get -> PPDS.Dataverse.Query.Execution.CompiledScalarExpression!
-PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.Value.init -> void
-PPDS.Dataverse.Query.Planning.Nodes.ConcatenateNode
-PPDS.Dataverse.Query.Planning.Nodes.ConcatenateNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.ConcatenateNode.ConcatenateNode(System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>! inputs) -> void
-PPDS.Dataverse.Query.Planning.Nodes.ConcatenateNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.ConcatenateNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.ConcatenateNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.ConcatenateNode.Inputs.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.DistinctNode
-PPDS.Dataverse.Query.Planning.Nodes.DistinctNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.DistinctNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.DistinctNode.DistinctNode(PPDS.Dataverse.Query.Planning.IQueryPlanNode! input) -> void
-PPDS.Dataverse.Query.Planning.Nodes.DistinctNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.DistinctNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.DistinctNode.Input.get -> PPDS.Dataverse.Query.Planning.IQueryPlanNode!
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.EntityLogicalName.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.InsertColumns.get -> System.Collections.Generic.IReadOnlyList<string!>?
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.InsertValueRows.get -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Execution.CompiledScalarExpression!>!>?
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.Operation.get -> PPDS.Dataverse.Query.Planning.Nodes.DmlOperation
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.RowCap.get -> int
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.SetClauses.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause!>?
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.SourceColumns.get -> System.Collections.Generic.IReadOnlyList<string!>?
-PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.SourceNode.get -> PPDS.Dataverse.Query.Planning.IQueryPlanNode?
-PPDS.Dataverse.Query.Planning.Nodes.DmlOperation
-PPDS.Dataverse.Query.Planning.Nodes.DmlOperation.Delete = 2 -> PPDS.Dataverse.Query.Planning.Nodes.DmlOperation
-PPDS.Dataverse.Query.Planning.Nodes.DmlOperation.Insert = 0 -> PPDS.Dataverse.Query.Planning.Nodes.DmlOperation
-PPDS.Dataverse.Query.Planning.Nodes.DmlOperation.Update = 1 -> PPDS.Dataverse.Query.Planning.Nodes.DmlOperation
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.AutoPage.get -> bool
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.EntityLogicalName.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.FetchXml.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.FetchXmlScanNode(string! fetchXml, string! entityLogicalName, bool autoPage = true, int? maxRows = null, int? initialPageNumber = null, string? initialPagingCookie = null, bool includeCount = false, bool noLock = false) -> void
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.HasLinkedEntity.get -> bool
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.IncludeCount.get -> bool
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.InitialPageNumber.get -> int?
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.InitialPagingCookie.get -> string?
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.MaxRows.get -> int?
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.NoLock.get -> bool
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.SetLastParentId(System.Guid parentId) -> void
-PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode.ShouldMergeWithPreviousPage(System.Guid firstParentId) -> bool
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateColumn
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateColumn.Alias.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateColumn.CountAlias.get -> string?
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateColumn.Function.get -> PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateColumn.MergeAggregateColumn(string! alias, PPDS.Dataverse.Query.Planning.Nodes.AggregateFunction function, string? countAlias = null, string? separator = null) -> void
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateColumn.Separator.get -> string?
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateNode
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateNode.AggregateColumns.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateColumn!>!
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateNode.GroupByColumns.get -> System.Collections.Generic.IReadOnlyList<string!>!
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateNode.Input.get -> PPDS.Dataverse.Query.Planning.IQueryPlanNode!
-PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateNode.MergeAggregateNode(PPDS.Dataverse.Query.Planning.IQueryPlanNode! input, System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.MergeAggregateColumn!>! aggregateColumns, System.Collections.Generic.IReadOnlyList<string!>? groupByColumns = null) -> void
-PPDS.Dataverse.Query.Planning.Nodes.MetadataScanNode
-PPDS.Dataverse.Query.Planning.Nodes.MetadataScanNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.MetadataScanNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.MetadataScanNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.MetadataScanNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.MetadataScanNode.Filter.get -> PPDS.Dataverse.Query.Execution.CompiledPredicate?
-PPDS.Dataverse.Query.Planning.Nodes.MetadataScanNode.MetadataExecutor.get -> PPDS.Dataverse.Metadata.IMetadataQueryExecutor?
-PPDS.Dataverse.Query.Planning.Nodes.MetadataScanNode.MetadataScanNode(string! metadataTable, PPDS.Dataverse.Metadata.IMetadataQueryExecutor? metadataExecutor, System.Collections.Generic.IReadOnlyList<string!>? requestedColumns = null, PPDS.Dataverse.Query.Execution.CompiledPredicate? filter = null) -> void
-PPDS.Dataverse.Query.Planning.Nodes.MetadataScanNode.MetadataTable.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.MetadataScanNode.RequestedColumns.get -> System.Collections.Generic.IReadOnlyList<string!>?
-PPDS.Dataverse.Query.Planning.Nodes.ParallelPartitionNode
-PPDS.Dataverse.Query.Planning.Nodes.ParallelPartitionNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.ParallelPartitionNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.ParallelPartitionNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.ParallelPartitionNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.ParallelPartitionNode.MaxParallelism.get -> int
-PPDS.Dataverse.Query.Planning.Nodes.ParallelPartitionNode.ParallelPartitionNode(System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>! partitions, int maxParallelism) -> void
-PPDS.Dataverse.Query.Planning.Nodes.ParallelPartitionNode.Partitions.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.PrefetchScanNode
-PPDS.Dataverse.Query.Planning.Nodes.PrefetchScanNode.BufferSize.get -> int
-PPDS.Dataverse.Query.Planning.Nodes.PrefetchScanNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.PrefetchScanNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.PrefetchScanNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.PrefetchScanNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.PrefetchScanNode.PrefetchScanNode(PPDS.Dataverse.Query.Planning.IQueryPlanNode! source, int bufferSize = 5000) -> void
-PPDS.Dataverse.Query.Planning.Nodes.PrefetchScanNode.Source.get -> PPDS.Dataverse.Query.Planning.IQueryPlanNode!
-PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn
-PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn.Expression.get -> PPDS.Dataverse.Query.Execution.CompiledScalarExpression?
-PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn.OutputName.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn.SourceName.get -> string?
-PPDS.Dataverse.Query.Planning.Nodes.ProjectNode
-PPDS.Dataverse.Query.Planning.Nodes.ProjectNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.ProjectNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.ProjectNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.ProjectNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.ProjectNode.Input.get -> PPDS.Dataverse.Query.Planning.IQueryPlanNode!
-PPDS.Dataverse.Query.Planning.Nodes.ProjectNode.OutputColumns.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn!>!
-PPDS.Dataverse.Query.Planning.Nodes.ProjectNode.ProjectNode(PPDS.Dataverse.Query.Planning.IQueryPlanNode! input, System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn!>! outputColumns) -> void
-PPDS.Dataverse.Query.Planning.Nodes.RemoteScanNode
-PPDS.Dataverse.Query.Planning.Nodes.RemoteScanNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.RemoteScanNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.RemoteScanNode.EntityLogicalName.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.RemoteScanNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.RemoteScanNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.RemoteScanNode.RemoteLabel.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.RemoteScanNode.RemoteScanNode(string! fetchXml, string! entityLogicalName, string! remoteLabel, PPDS.Dataverse.Query.IQueryExecutor! remoteExecutor, int maxPages = 200) -> void
-PPDS.Dataverse.Query.Planning.Nodes.TdsScanNode
-PPDS.Dataverse.Query.Planning.Nodes.TdsScanNode.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.IQueryPlanNode!>!
-PPDS.Dataverse.Query.Planning.Nodes.TdsScanNode.Description.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.TdsScanNode.EntityLogicalName.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.TdsScanNode.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.Nodes.TdsScanNode.ExecuteAsync(PPDS.Dataverse.Query.Planning.QueryPlanContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<PPDS.Dataverse.Query.Planning.QueryRow!>!
-PPDS.Dataverse.Query.Planning.Nodes.TdsScanNode.MaxRows.get -> int?
-PPDS.Dataverse.Query.Planning.Nodes.TdsScanNode.Sql.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.TdsScanNode.TdsExecutor.get -> PPDS.Dataverse.Query.ITdsQueryExecutor!
-PPDS.Dataverse.Query.Planning.Nodes.TdsScanNode.TdsScanNode(string! sql, string! entityLogicalName, PPDS.Dataverse.Query.ITdsQueryExecutor! tdsExecutor, int? maxRows = null) -> void
-PPDS.Dataverse.Query.Planning.Nodes.WindowDefinition
-PPDS.Dataverse.Query.Planning.Nodes.WindowDefinition.FunctionName.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.WindowDefinition.IsCountStar.get -> bool
-PPDS.Dataverse.Query.Planning.Nodes.WindowDefinition.Operand.get -> PPDS.Dataverse.Query.Execution.CompiledScalarExpression?
-PPDS.Dataverse.Query.Planning.Nodes.WindowDefinition.OrderBy.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem!>?
-PPDS.Dataverse.Query.Planning.Nodes.WindowDefinition.OutputColumnName.get -> string!
-PPDS.Dataverse.Query.Planning.Nodes.WindowDefinition.PartitionBy.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Execution.CompiledScalarExpression!>?
-PPDS.Dataverse.Query.Planning.Nodes.WindowDefinition.WindowDefinition(string! outputColumnName, string! functionName, PPDS.Dataverse.Query.Execution.CompiledScalarExpression? operand, System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Execution.CompiledScalarExpression!>? partitionBy, System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem!>? orderBy, bool isCountStar = false) -> void
-PPDS.Dataverse.Query.Planning.Partitioning.DateRangePartition
-PPDS.Dataverse.Query.Planning.Partitioning.DateRangePartition.DateRangePartition(System.DateTime start, System.DateTime end, int index) -> void
-PPDS.Dataverse.Query.Planning.Partitioning.DateRangePartition.End.get -> System.DateTime
-PPDS.Dataverse.Query.Planning.Partitioning.DateRangePartition.Index.get -> int
-PPDS.Dataverse.Query.Planning.Partitioning.DateRangePartition.Start.get -> System.DateTime
-PPDS.Dataverse.Query.Planning.Partitioning.DateRangePartitioner
-PPDS.Dataverse.Query.Planning.Partitioning.DateRangePartitioner.CalculatePartitions(long estimatedRecordCount, System.DateTime minDate, System.DateTime maxDate, int maxRecordsPerPartition = 40000) -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Partitioning.DateRangePartition!>!
-PPDS.Dataverse.Query.Planning.Partitioning.DateRangePartitioner.DateRangePartitioner() -> void
-PPDS.Dataverse.Query.Planning.PlanFormatter
-PPDS.Dataverse.Query.Planning.QueryPlanContext
-PPDS.Dataverse.Query.Planning.QueryPlanContext.BulkOperationExecutor.get -> PPDS.Dataverse.BulkOperations.IBulkOperationExecutor?
-PPDS.Dataverse.Query.Planning.QueryPlanContext.CancellationToken.get -> System.Threading.CancellationToken
-PPDS.Dataverse.Query.Planning.QueryPlanContext.ExecutionOptions.get -> PPDS.Dataverse.Query.QueryExecutionOptions?
-PPDS.Dataverse.Query.Planning.QueryPlanContext.MaxMaterializationRows.get -> int
-PPDS.Dataverse.Query.Planning.QueryPlanContext.MetadataProvider.get -> PPDS.Dataverse.Metadata.ICachedMetadataProvider?
-PPDS.Dataverse.Query.Planning.QueryPlanContext.MetadataQueryExecutor.get -> PPDS.Dataverse.Metadata.IMetadataQueryExecutor?
-PPDS.Dataverse.Query.Planning.QueryPlanContext.ProgressReporter.get -> PPDS.Dataverse.Query.Planning.IQueryProgressReporter?
-PPDS.Dataverse.Query.Planning.QueryPlanContext.QueryExecutor.get -> PPDS.Dataverse.Query.IQueryExecutor!
-PPDS.Dataverse.Query.Planning.QueryPlanContext.QueryPlanContext(PPDS.Dataverse.Query.IQueryExecutor! queryExecutor, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken), PPDS.Dataverse.Query.Planning.QueryPlanStatistics? statistics = null, PPDS.Dataverse.Query.Planning.IQueryProgressReporter? progressReporter = null, PPDS.Dataverse.Query.ITdsQueryExecutor? tdsQueryExecutor = null, PPDS.Dataverse.Metadata.IMetadataQueryExecutor? metadataQueryExecutor = null, PPDS.Dataverse.BulkOperations.IBulkOperationExecutor? bulkOperationExecutor = null, PPDS.Dataverse.Query.Execution.VariableScope? variableScope = null, int maxMaterializationRows = 500000, PPDS.Dataverse.Query.QueryExecutionOptions? executionOptions = null, PPDS.Dataverse.Metadata.ICachedMetadataProvider? metadataProvider = null) -> void
-PPDS.Dataverse.Query.Planning.QueryPlanContext.Statistics.get -> PPDS.Dataverse.Query.Planning.QueryPlanStatistics!
-PPDS.Dataverse.Query.Planning.QueryPlanContext.TdsQueryExecutor.get -> PPDS.Dataverse.Query.ITdsQueryExecutor?
-PPDS.Dataverse.Query.Planning.QueryPlanContext.VariableScope.get -> PPDS.Dataverse.Query.Execution.VariableScope?
-PPDS.Dataverse.Query.Planning.QueryPlanDescription
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.Children.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.QueryPlanDescription!>!
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.Children.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.Description.get -> string!
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.Description.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.EffectiveParallelism.get -> int?
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.EffectiveParallelism.set -> void
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.EstimatedRows.get -> long
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.EstimatedRows.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.NodeType.get -> string!
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.NodeType.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.PoolCapacity.get -> int?
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.PoolCapacity.set -> void
-PPDS.Dataverse.Query.Planning.QueryPlanDescription.QueryPlanDescription() -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.AggregateRecordLimit.get -> int
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.AggregateRecordLimit.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.CteBindings.get -> System.Collections.Generic.Dictionary<string!, PPDS.Dataverse.Query.Planning.IQueryPlanNode!>?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.CteBindings.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.DmlRowCap.get -> int?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.DmlRowCap.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.EnablePrefetch.get -> bool
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.EnablePrefetch.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.EstimatedRecordCount.get -> long?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.EstimatedRecordCount.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.ExplainOnly.get -> bool
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.ExplainOnly.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.ForceClientAggregation.get -> bool
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.ForceClientAggregation.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.IncludeCount.get -> bool
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.IncludeCount.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.MaxDate.get -> System.DateTime?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.MaxDate.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.MaxRecordsPerPartition.get -> int
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.MaxRecordsPerPartition.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.MaxRows.get -> int?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.MaxRows.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.MinDate.get -> System.DateTime?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.MinDate.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.NoLock.get -> bool
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.NoLock.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.OriginalSql.get -> string?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.OriginalSql.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.PageNumber.get -> int?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.PageNumber.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.PagingCookie.get -> string?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.PagingCookie.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.PoolCapacity.get -> int
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.PoolCapacity.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.PrefetchBufferSize.get -> int
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.PrefetchBufferSize.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.QueryPlanOptions() -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.RemoteExecutorFactory.get -> System.Func<string!, PPDS.Dataverse.Query.IQueryExecutor?>?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.RemoteExecutorFactory.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.TdsQueryExecutor.get -> PPDS.Dataverse.Query.ITdsQueryExecutor?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.TdsQueryExecutor.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.UseTdsEndpoint.get -> bool
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.UseTdsEndpoint.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.VariableScope.get -> PPDS.Dataverse.Query.Execution.VariableScope?
-PPDS.Dataverse.Query.Planning.QueryPlanOptions.VariableScope.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanResult
-PPDS.Dataverse.Query.Planning.QueryPlanResult.EntityLogicalName.get -> string!
-PPDS.Dataverse.Query.Planning.QueryPlanResult.EntityLogicalName.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanResult.FetchXml.get -> string!
-PPDS.Dataverse.Query.Planning.QueryPlanResult.FetchXml.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanResult.QueryPlanResult() -> void
-PPDS.Dataverse.Query.Planning.QueryPlanResult.RootNode.get -> PPDS.Dataverse.Query.Planning.IQueryPlanNode!
-PPDS.Dataverse.Query.Planning.QueryPlanResult.RootNode.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanResult.VirtualColumns.get -> System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Dataverse.Sql.Transpilation.VirtualColumnInfo!>!
-PPDS.Dataverse.Query.Planning.QueryPlanResult.VirtualColumns.init -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.AddExecutionTimeMs(long ms) -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.AddRowsOutput(long count) -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.AddRowsRead(long count) -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.ExecutionTimeMs.get -> long
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.IncrementPagesFetched() -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.IncrementRowsOutput() -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.IncrementRowsRead() -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.LastMoreRecords.get -> bool
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.LastMoreRecords.set -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.LastPageNumber.get -> int
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.LastPageNumber.set -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.LastPagingCookie.get -> string?
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.LastPagingCookie.set -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.LastTotalCount.get -> int?
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.LastTotalCount.set -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.NodeStats.get -> System.Collections.Concurrent.ConcurrentDictionary<string!, PPDS.Dataverse.Query.Planning.NodeStatistics!>!
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.PagesFetched.get -> long
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.QueryPlanStatistics() -> void
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.RowsOutput.get -> long
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.RowsRead.get -> long
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.SuppressPagingMetadata.get -> bool
-PPDS.Dataverse.Query.Planning.QueryPlanStatistics.SuppressPagingMetadata.set -> void
-PPDS.Dataverse.Query.Planning.QueryRow
-PPDS.Dataverse.Query.Planning.QueryRow.EntityLogicalName.get -> string!
-PPDS.Dataverse.Query.Planning.QueryRow.QueryRow(System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Dataverse.Query.QueryValue!>! values, string! entityLogicalName) -> void
-PPDS.Dataverse.Query.Planning.QueryRow.Values.get -> System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Dataverse.Query.QueryValue!>!
 PPDS.Dataverse.Query.QueryColumn
 PPDS.Dataverse.Query.QueryColumn.AggregateFunction.get -> string?
 PPDS.Dataverse.Query.QueryColumn.AggregateFunction.init -> void
@@ -2018,13 +842,6 @@ PPDS.Dataverse.Query.QueryExecutionOptions.BypassPlugins.get -> bool
 PPDS.Dataverse.Query.QueryExecutionOptions.BypassPlugins.init -> void
 PPDS.Dataverse.Query.QueryExecutionOptions.Equals(PPDS.Dataverse.Query.QueryExecutionOptions? other) -> bool
 PPDS.Dataverse.Query.QueryExecutionOptions.QueryExecutionOptions() -> void
-PPDS.Dataverse.Query.QueryExecutor
-PPDS.Dataverse.Query.QueryExecutor.ExecuteFetchXmlAllPagesAsync(string! fetchXml, int maxRecords = 5000, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
-PPDS.Dataverse.Query.QueryExecutor.ExecuteFetchXmlAsync(string! fetchXml, int? pageNumber = null, string? pagingCookie = null, bool includeCount = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
-PPDS.Dataverse.Query.QueryExecutor.ExecuteFetchXmlAsync(string! fetchXml, int? pageNumber, string? pagingCookie, bool includeCount, PPDS.Dataverse.Query.QueryExecutionOptions? executionOptions, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
-PPDS.Dataverse.Query.QueryExecutor.GetMinMaxCreatedOnAsync(string! entityLogicalName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<(System.DateTime? Min, System.DateTime? Max)>!
-PPDS.Dataverse.Query.QueryExecutor.GetTotalRecordCountAsync(string! entityLogicalName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long?>!
-PPDS.Dataverse.Query.QueryExecutor.QueryExecutor(PPDS.Dataverse.Pooling.IDataverseConnectionPool! connectionPool, Microsoft.Extensions.Logging.ILogger<PPDS.Dataverse.Query.QueryExecutor!>? logger = null) -> void
 PPDS.Dataverse.Query.QueryResult
 PPDS.Dataverse.Query.QueryResult.Columns.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.QueryColumn!>!
 PPDS.Dataverse.Query.QueryResult.Columns.init -> void
@@ -2063,16 +880,6 @@ PPDS.Dataverse.Query.QueryValue.LookupEntityType.init -> void
 PPDS.Dataverse.Query.QueryValue.QueryValue() -> void
 PPDS.Dataverse.Query.QueryValue.Value.get -> object?
 PPDS.Dataverse.Query.QueryValue.Value.init -> void
-PPDS.Dataverse.Query.TdsCompatibility
-PPDS.Dataverse.Query.TdsCompatibility.Compatible = 0 -> PPDS.Dataverse.Query.TdsCompatibility
-PPDS.Dataverse.Query.TdsCompatibility.IncompatibleDml = 3 -> PPDS.Dataverse.Query.TdsCompatibility
-PPDS.Dataverse.Query.TdsCompatibility.IncompatibleEntity = 1 -> PPDS.Dataverse.Query.TdsCompatibility
-PPDS.Dataverse.Query.TdsCompatibility.IncompatibleFeature = 2 -> PPDS.Dataverse.Query.TdsCompatibility
-PPDS.Dataverse.Query.TdsCompatibilityChecker
-PPDS.Dataverse.Query.TdsQueryExecutor
-PPDS.Dataverse.Query.TdsQueryExecutor.ExecuteSqlAsync(string! sql, int? maxRows = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Dataverse.Query.QueryResult!>!
-PPDS.Dataverse.Query.TdsQueryExecutor.TdsQueryExecutor(string! orgUrl, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<string!>!>! tokenProvider, Microsoft.Extensions.Logging.ILogger<PPDS.Dataverse.Query.TdsQueryExecutor!>? logger = null) -> void
-PPDS.Dataverse.Resilience.AuthenticationErrorDetector
 PPDS.Dataverse.Resilience.DataverseAuthenticationException
 PPDS.Dataverse.Resilience.DataverseAuthenticationException.ConnectionName.get -> string?
 PPDS.Dataverse.Resilience.DataverseAuthenticationException.DataverseAuthenticationException(string! userMessage, bool requiresReauthentication, System.Exception? innerException = null) -> void
@@ -2122,239 +929,46 @@ PPDS.Dataverse.Resilience.ThrottleState.RetryAfter.set -> void
 PPDS.Dataverse.Resilience.ThrottleState.ThrottleState() -> void
 PPDS.Dataverse.Resilience.ThrottleState.ThrottledAt.get -> System.DateTime
 PPDS.Dataverse.Resilience.ThrottleState.ThrottledAt.set -> void
-PPDS.Dataverse.Resilience.ThrottleTracker
-PPDS.Dataverse.Resilience.ThrottleTracker.ClearThrottle(string! connectionName) -> void
-PPDS.Dataverse.Resilience.ThrottleTracker.GetShortestExpiry() -> System.TimeSpan
-PPDS.Dataverse.Resilience.ThrottleTracker.GetThrottleExpiry(string! connectionName) -> System.DateTime?
-PPDS.Dataverse.Resilience.ThrottleTracker.IsThrottled(string! connectionName) -> bool
-PPDS.Dataverse.Resilience.ThrottleTracker.RecordThrottle(string! connectionName, System.TimeSpan retryAfter) -> void
-PPDS.Dataverse.Resilience.ThrottleTracker.ThrottleTracker(Microsoft.Extensions.Logging.ILogger<PPDS.Dataverse.Resilience.ThrottleTracker!>! logger) -> void
-PPDS.Dataverse.Resilience.ThrottleTracker.ThrottledConnectionCount.get -> int
-PPDS.Dataverse.Resilience.ThrottleTracker.ThrottledConnections.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
-PPDS.Dataverse.Resilience.ThrottleTracker.TotalBackoffTime.get -> System.TimeSpan
-PPDS.Dataverse.Resilience.ThrottleTracker.TotalThrottleEvents.get -> long
-PPDS.Dataverse.Security.ConnectionStringRedactor
 PPDS.Dataverse.Security.DataverseConnectionException
 PPDS.Dataverse.Security.DataverseConnectionException.ConnectionName.get -> string?
 PPDS.Dataverse.Security.DataverseConnectionException.DataverseConnectionException() -> void
 PPDS.Dataverse.Security.DataverseConnectionException.DataverseConnectionException(string! connectionName, string! message, System.Exception! innerException) -> void
 PPDS.Dataverse.Security.DataverseConnectionException.DataverseConnectionException(string! message) -> void
 PPDS.Dataverse.Security.DataverseConnectionException.DataverseConnectionException(string! message, System.Exception! innerException) -> void
-PPDS.Dataverse.Security.SensitiveDataAttribute
-PPDS.Dataverse.Security.SensitiveDataAttribute.DataType.get -> string?
-PPDS.Dataverse.Security.SensitiveDataAttribute.DataType.set -> void
-PPDS.Dataverse.Security.SensitiveDataAttribute.Reason.get -> string?
-PPDS.Dataverse.Security.SensitiveDataAttribute.Reason.set -> void
-PPDS.Dataverse.Security.SensitiveDataAttribute.SensitiveDataAttribute() -> void
-PPDS.Dataverse.Security.SensitiveDataAttribute.SensitiveDataAttribute(string! reason) -> void
-PPDS.Dataverse.Sql.Intellisense.ISourceTokenizer
-PPDS.Dataverse.Sql.Intellisense.ISourceTokenizer.Tokenize(string! text) -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Sql.Intellisense.SourceToken>!
-PPDS.Dataverse.Sql.Intellisense.SourceToken
-PPDS.Dataverse.Sql.Intellisense.SourceToken.Deconstruct(out int Start, out int Length, out PPDS.Dataverse.Sql.Intellisense.SourceTokenType Type) -> void
-PPDS.Dataverse.Sql.Intellisense.SourceToken.Equals(PPDS.Dataverse.Sql.Intellisense.SourceToken other) -> bool
-PPDS.Dataverse.Sql.Intellisense.SourceToken.Length.get -> int
-PPDS.Dataverse.Sql.Intellisense.SourceToken.Length.init -> void
-PPDS.Dataverse.Sql.Intellisense.SourceToken.SourceToken() -> void
-PPDS.Dataverse.Sql.Intellisense.SourceToken.SourceToken(int Start, int Length, PPDS.Dataverse.Sql.Intellisense.SourceTokenType Type) -> void
-PPDS.Dataverse.Sql.Intellisense.SourceToken.Start.get -> int
-PPDS.Dataverse.Sql.Intellisense.SourceToken.Start.init -> void
-PPDS.Dataverse.Sql.Intellisense.SourceToken.Type.get -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceToken.Type.init -> void
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType.Comment = 4 -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType.Error = 9 -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType.Function = 1 -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType.Identifier = 6 -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType.Keyword = 0 -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType.NumericLiteral = 3 -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType.Operator = 5 -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType.Punctuation = 7 -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType.StringLiteral = 2 -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SourceTokenType.Variable = 8 -> PPDS.Dataverse.Sql.Intellisense.SourceTokenType
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Deconstruct(out string! Label, out string! InsertText, out PPDS.Dataverse.Sql.Intellisense.SqlCompletionKind Kind, out string? Description, out string? Detail, out int SortOrder) -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Description.get -> string?
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Description.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Detail.get -> string?
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Detail.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.InsertText.get -> string!
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.InsertText.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Kind.get -> PPDS.Dataverse.Sql.Intellisense.SqlCompletionKind
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Kind.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Label.get -> string!
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Label.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.SortOrder.get -> int
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.SortOrder.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.SqlCompletion(PPDS.Dataverse.Sql.Intellisense.SqlCompletion! original) -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCompletion.SqlCompletion(string! Label, string! InsertText, PPDS.Dataverse.Sql.Intellisense.SqlCompletionKind Kind, string? Description = null, string? Detail = null, int SortOrder = 0) -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCompletionContextKind
-PPDS.Dataverse.Sql.Intellisense.SqlCompletionContextKind.Attribute = 3 -> PPDS.Dataverse.Sql.Intellisense.SqlCompletionContextKind
-PPDS.Dataverse.Sql.Intellisense.SqlCompletionContextKind.Entity = 2 -> PPDS.Dataverse.Sql.Intellisense.SqlCompletionContextKind
-PPDS.Dataverse.Sql.Intellisense.SqlCompletionContextKind.Keyword = 1 -> PPDS.Dataverse.Sql.Intellisense.SqlCompletionContextKind
-PPDS.Dataverse.Sql.Intellisense.SqlCompletionContextKind.None = 0 -> PPDS.Dataverse.Sql.Intellisense.SqlCompletionContextKind
-PPDS.Dataverse.Sql.Intellisense.SqlCompletionKind
-PPDS.Dataverse.Sql.Intellisense.SqlCompletionKind.Attribute = 2 -> PPDS.Dataverse.Sql.Intellisense.SqlCompletionKind
-PPDS.Dataverse.Sql.Intellisense.SqlCompletionKind.Entity = 1 -> PPDS.Dataverse.Sql.Intellisense.SqlCompletionKind
-PPDS.Dataverse.Sql.Intellisense.SqlCompletionKind.Keyword = 0 -> PPDS.Dataverse.Sql.Intellisense.SqlCompletionKind
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.AliasMap.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.AliasMap.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.CurrentEntity.get -> string?
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.CurrentEntity.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.KeywordSuggestions.get -> System.Collections.Generic.IReadOnlyList<string!>?
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.KeywordSuggestions.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.Kind.get -> PPDS.Dataverse.Sql.Intellisense.SqlCompletionContextKind
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.Kind.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.Prefix.get -> string!
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.Prefix.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.SqlCursorContextResult() -> void
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Deconstruct(out int Start, out int Length, out PPDS.Dataverse.Sql.Intellisense.SqlDiagnosticSeverity Severity, out string! Message) -> void
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Length.get -> int
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Length.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Message.get -> string!
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Message.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Severity.get -> PPDS.Dataverse.Sql.Intellisense.SqlDiagnosticSeverity
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Severity.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.SqlDiagnostic(PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic! original) -> void
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.SqlDiagnostic(int Start, int Length, PPDS.Dataverse.Sql.Intellisense.SqlDiagnosticSeverity Severity, string! Message) -> void
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Start.get -> int
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Start.init -> void
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnosticSeverity
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnosticSeverity.Error = 0 -> PPDS.Dataverse.Sql.Intellisense.SqlDiagnosticSeverity
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnosticSeverity.Info = 2 -> PPDS.Dataverse.Sql.Intellisense.SqlDiagnosticSeverity
-PPDS.Dataverse.Sql.Intellisense.SqlDiagnosticSeverity.Warning = 1 -> PPDS.Dataverse.Sql.Intellisense.SqlDiagnosticSeverity
-PPDS.Dataverse.Sql.Transpilation.TranspileResult
-PPDS.Dataverse.Sql.Transpilation.TranspileResult.FetchXml.get -> string!
-PPDS.Dataverse.Sql.Transpilation.TranspileResult.FetchXml.init -> void
-PPDS.Dataverse.Sql.Transpilation.TranspileResult.TranspileResult() -> void
-PPDS.Dataverse.Sql.Transpilation.TranspileResult.VirtualColumns.get -> System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Dataverse.Sql.Transpilation.VirtualColumnInfo!>!
-PPDS.Dataverse.Sql.Transpilation.TranspileResult.VirtualColumns.init -> void
-PPDS.Dataverse.Sql.Transpilation.VirtualColumnInfo
-PPDS.Dataverse.Sql.Transpilation.VirtualColumnInfo.Alias.get -> string?
-PPDS.Dataverse.Sql.Transpilation.VirtualColumnInfo.Alias.init -> void
-PPDS.Dataverse.Sql.Transpilation.VirtualColumnInfo.BaseColumnExplicitlyQueried.get -> bool
-PPDS.Dataverse.Sql.Transpilation.VirtualColumnInfo.BaseColumnExplicitlyQueried.init -> void
-PPDS.Dataverse.Sql.Transpilation.VirtualColumnInfo.BaseColumnName.get -> string!
-PPDS.Dataverse.Sql.Transpilation.VirtualColumnInfo.BaseColumnName.init -> void
-PPDS.Dataverse.Sql.Transpilation.VirtualColumnInfo.VirtualColumnInfo() -> void
-const PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.DefaultSuccessThreshold = 5 -> int
+PPDS.Dataverse.Security.DataverseConnectionException.PartialResult.get -> PPDS.Dataverse.BulkOperations.BulkOperationResult?
 const PPDS.Dataverse.BulkOperations.BulkOperationErrorCode.InvalidBatchSize = "BulkOperation.InvalidBatchSize" -> string!
 const PPDS.Dataverse.BulkOperations.BulkOperationOptions.MaxBatchSize = 1000 -> int
 const PPDS.Dataverse.BulkOperations.BulkOperationOptions.MinBatchSize = 1 -> int
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.CannotDeleteManaged = "CANNOT_DELETE_MANAGED" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DependencyConflict = "DEPENDENCY_CONFLICT" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DuplicateOptionValue = "DUPLICATE_OPTION_VALUE" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DuplicateSchemaName = "DUPLICATE_SCHEMA_NAME" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.EntityNotFound = "ENTITY_NOT_FOUND" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidConstraint = "INVALID_CONSTRAINT" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidKeyAttribute = "INVALID_KEY_ATTRIBUTE" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidKeyAttributeCount = "INVALID_KEY_ATTRIBUTE_COUNT" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidPrefix = "INVALID_PREFIX" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidSchemaName = "INVALID_SCHEMA_NAME" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.KeyLimitExceeded = "KEY_LIMIT_EXCEEDED" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.MissingRequiredField = "MISSING_REQUIRED_FIELD" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.OptionNotFound = "OPTION_NOT_FOUND" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.SdkOperationFailed = "SDK_OPERATION_FAILED" -> string!
-const PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.UseRelationshipForLookup = "USE_RELATIONSHIP_FOR_LOOKUP" -> string!
-const PPDS.Dataverse.Query.Execution.QueryErrorCode.AggregateLimitExceeded = "Query.AggregateLimitExceeded" -> string!
-const PPDS.Dataverse.Query.Execution.QueryErrorCode.DmlBlocked = "Query.DmlBlocked" -> string!
-const PPDS.Dataverse.Query.Execution.QueryErrorCode.DmlRowCapExceeded = "Query.DmlRowCapExceeded" -> string!
 const PPDS.Dataverse.Query.Execution.QueryErrorCode.ExecutionFailed = "Query.ExecutionFailed" -> string!
-const PPDS.Dataverse.Query.Execution.QueryErrorCode.MemoryLimitExceeded = "Query.MemoryLimitExceeded" -> string!
-const PPDS.Dataverse.Query.Execution.QueryErrorCode.ParseError = "Query.ParseError" -> string!
-const PPDS.Dataverse.Query.Execution.QueryErrorCode.PlanTimeout = "Query.PlanTimeout" -> string!
-const PPDS.Dataverse.Query.Execution.QueryErrorCode.SubqueryMultipleRows = "Query.SubqueryMultipleRows" -> string!
 const PPDS.Dataverse.Query.Execution.QueryErrorCode.TdsConnectionFailed = "Query.TdsConnectionFailed" -> string!
 const PPDS.Dataverse.Query.Execution.QueryErrorCode.TdsIncompatible = "Query.TdsIncompatible" -> string!
-const PPDS.Dataverse.Query.Execution.QueryErrorCode.TypeMismatch = "Query.TypeMismatch" -> string!
-const PPDS.Dataverse.Query.Planning.Nodes.AdaptiveAggregateScanNode.MaxDepth = 15 -> int
-const PPDS.Dataverse.Query.TdsQueryExecutor.TdsPort = 5558 -> int
 const PPDS.Dataverse.Resilience.ServiceProtectionException.ErrorCodeConcurrentRequestsExceeded = -2147015898 -> int
 const PPDS.Dataverse.Resilience.ServiceProtectionException.ErrorCodeExecutionTimeExceeded = -2147015903 -> int
 const PPDS.Dataverse.Resilience.ServiceProtectionException.ErrorCodeRequestsExceeded = -2147015902 -> int
-const PPDS.Dataverse.Security.ConnectionStringRedactor.RedactedPlaceholder = "***REDACTED***" -> string!
 override PPDS.Dataverse.BulkOperations.BulkOperationResult.Equals(object? obj) -> bool
 override PPDS.Dataverse.BulkOperations.BulkOperationResult.GetHashCode() -> int
 override PPDS.Dataverse.BulkOperations.BulkOperationResult.ToString() -> string!
+override PPDS.Dataverse.BulkOperations.RefusedBatch.Equals(object? obj) -> bool
+override PPDS.Dataverse.BulkOperations.RefusedBatch.GetHashCode() -> int
+override PPDS.Dataverse.BulkOperations.RefusedBatch.ToString() -> string!
 override PPDS.Dataverse.Configuration.ConfigurationException.Message.get -> string!
 override PPDS.Dataverse.Pooling.DataverseConnection.ToString() -> string!
-override PPDS.Dataverse.Query.Execution.VariableInfo.Equals(object? obj) -> bool
-override PPDS.Dataverse.Query.Execution.VariableInfo.GetHashCode() -> int
-override PPDS.Dataverse.Query.Execution.VariableInfo.ToString() -> string!
-override PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.Equals(object? obj) -> bool
-override PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.GetHashCode() -> int
-override PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.ToString() -> string!
-override PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.Equals(object? obj) -> bool
-override PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.GetHashCode() -> int
-override PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.ToString() -> string!
 override PPDS.Dataverse.Query.QueryExecutionOptions.Equals(object? obj) -> bool
 override PPDS.Dataverse.Query.QueryExecutionOptions.GetHashCode() -> int
 override PPDS.Dataverse.Query.QueryExecutionOptions.ToString() -> string!
 override PPDS.Dataverse.Security.DataverseConnectionException.ToString() -> string!
-override PPDS.Dataverse.Sql.Intellisense.SourceToken.GetHashCode() -> int
-override PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Equals(object? obj) -> bool
-override PPDS.Dataverse.Sql.Intellisense.SqlCompletion.GetHashCode() -> int
-override PPDS.Dataverse.Sql.Intellisense.SqlCompletion.ToString() -> string!
-override PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Equals(object? obj) -> bool
-override PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.GetHashCode() -> int
-override PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.ToString() -> string!
-static PPDS.Dataverse.BulkOperations.BulkOperationExecutor.AnalyzeBatchFailure(System.Collections.Generic.IReadOnlyList<Microsoft.Xrm.Sdk.Entity!>! batch, System.Exception! exception) -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.BulkOperations.BatchFailureDiagnostic!>!
 static PPDS.Dataverse.BulkOperations.BulkOperationResult.operator !=(PPDS.Dataverse.BulkOperations.BulkOperationResult? left, PPDS.Dataverse.BulkOperations.BulkOperationResult? right) -> bool
 static PPDS.Dataverse.BulkOperations.BulkOperationResult.operator ==(PPDS.Dataverse.BulkOperations.BulkOperationResult? left, PPDS.Dataverse.BulkOperations.BulkOperationResult? right) -> bool
+static PPDS.Dataverse.BulkOperations.RefusedBatch.operator !=(PPDS.Dataverse.BulkOperations.RefusedBatch? left, PPDS.Dataverse.BulkOperations.RefusedBatch? right) -> bool
+static PPDS.Dataverse.BulkOperations.RefusedBatch.operator ==(PPDS.Dataverse.BulkOperations.RefusedBatch? left, PPDS.Dataverse.BulkOperations.RefusedBatch? right) -> bool
 static PPDS.Dataverse.Configuration.ConfigurationException.InvalidValue(string! connectionName, string! propertyName, string! reason) -> PPDS.Dataverse.Configuration.ConfigurationException!
 static PPDS.Dataverse.Configuration.ConfigurationException.MissingRequired(string! connectionName, string! propertyName) -> PPDS.Dataverse.Configuration.ConfigurationException!
 static PPDS.Dataverse.Configuration.ConfigurationException.MissingRequiredWithHints(string! propertyName, string! connectionName, int connectionIndex, string? environmentName, string! sectionName = "Dataverse") -> PPDS.Dataverse.Configuration.ConfigurationException!
 static PPDS.Dataverse.Configuration.ConfigurationException.NoConnectionsConfigured(string? environmentName, string! sectionName = "Dataverse") -> PPDS.Dataverse.Configuration.ConfigurationException!
 static PPDS.Dataverse.Configuration.ConfigurationException.SecretResolutionFailed(string! connectionName, string! propertyName, string! source, System.Exception! innerException) -> PPDS.Dataverse.Configuration.ConfigurationException!
-static PPDS.Dataverse.Configuration.ConnectionStringBuilder.Build(PPDS.Dataverse.Pooling.DataverseConnection! connection, string? resolvedSecret = null) -> string!
-static PPDS.Dataverse.Configuration.EnvironmentResolver.GetDefaultEnvironment(PPDS.Dataverse.DependencyInjection.DataverseOptions! options) -> PPDS.Dataverse.Configuration.DataverseEnvironmentOptions!
-static PPDS.Dataverse.Configuration.EnvironmentResolver.GetEnvironment(PPDS.Dataverse.DependencyInjection.DataverseOptions! options, string! environmentName) -> PPDS.Dataverse.Configuration.DataverseEnvironmentOptions!
-static PPDS.Dataverse.Configuration.EnvironmentResolver.GetEnvironmentNames(PPDS.Dataverse.DependencyInjection.DataverseOptions! options) -> System.Collections.Generic.IEnumerable<string!>!
-static PPDS.Dataverse.Configuration.EnvironmentResolver.HasEnvironment(PPDS.Dataverse.DependencyInjection.DataverseOptions! options, string! environmentName) -> bool
-static PPDS.Dataverse.Configuration.SecretResolver.ResolveAsync(string? keyVaultUri, string? directValue, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string?>!
-static PPDS.Dataverse.Configuration.SecretResolver.ResolveSync(string? keyVaultUri, string? directValue) -> string?
 static PPDS.Dataverse.DependencyInjection.ServiceCollectionExtensions.AddDataverseConnectionPool(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string? environment = null, string! sectionName = "Dataverse") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PPDS.Dataverse.DependencyInjection.ServiceCollectionExtensions.AddDataverseConnectionPool(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PPDS.Dataverse.DependencyInjection.DataverseOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PPDS.Dataverse.DependencyInjection.ServiceCollectionExtensions.RegisterDataverseServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PPDS.Dataverse.Diagnostics.CorrelationIdScope.Current.get -> string?
-static PPDS.Dataverse.Diagnostics.CorrelationIdScope.NewId() -> string!
-static PPDS.Dataverse.Diagnostics.CorrelationIdScope.Push(string? correlationId) -> System.IDisposable!
-static PPDS.Dataverse.Metadata.Authoring.OptionValueDeriver.Derive(int? explicitValue, int? publisherOptionPrefix, System.Collections.Generic.IReadOnlyCollection<int>! existingValues) -> int
-static PPDS.Dataverse.Metadata.MetadataTableDefinitions.GetColumns(string! tableName) -> System.Collections.Generic.IReadOnlyList<string!>?
-static PPDS.Dataverse.Metadata.MetadataTableDefinitions.GetTableName(string! schemaQualifiedName) -> string!
-static PPDS.Dataverse.Metadata.MetadataTableDefinitions.IsMetadataTable(string! name) -> bool
-static PPDS.Dataverse.Pooling.PooledClientExtensions.PublishAllXmlAsync(this PPDS.Dataverse.Pooling.IPooledClient! client, string! environmentKey, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-static PPDS.Dataverse.Pooling.PooledClientExtensions.PublishXmlAsync(this PPDS.Dataverse.Pooling.IPooledClient! client, string! parameterXml, string! environmentKey, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-static PPDS.Dataverse.Pooling.PooledClientExtensions.RetrieveUnpublishedAsync(this PPDS.Dataverse.Pooling.IPooledClient! client, string! entityLogicalName, System.Guid id, Microsoft.Xrm.Sdk.Query.ColumnSet! columnSet, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Microsoft.Xrm.Sdk.Entity!>!
-static PPDS.Dataverse.Query.DmlValueCoercer.Coerce(object? value, PPDS.Dataverse.Metadata.Models.AttributeMetadataDto? attribute) -> object?
-static PPDS.Dataverse.Query.Execution.Functions.CastConverter.Convert(object? value, string! targetType, int? style = null) -> object?
-static PPDS.Dataverse.Query.Execution.Functions.CastConverter.TryConvert(object? value, string! targetType, int? style = null) -> object?
-static PPDS.Dataverse.Query.Execution.Functions.DataverseFunctions.RegisterAll(PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry! registry) -> void
-static PPDS.Dataverse.Query.Execution.Functions.DateFunctions.RegisterAll(PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry! registry) -> void
-static PPDS.Dataverse.Query.Execution.Functions.ErrorFunctions.RegisterAll(PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry! registry, System.Func<PPDS.Dataverse.Query.Execution.VariableScope?>! scopeAccessor) -> void
-static PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry.CreateDefault() -> PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry!
-static PPDS.Dataverse.Query.Execution.Functions.JsonFunctions.RegisterAll(PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry! registry) -> void
-static PPDS.Dataverse.Query.Execution.Functions.MathFunctions.RegisterAll(PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry! registry) -> void
-static PPDS.Dataverse.Query.Execution.Functions.NullFunctions.RegisterAll(PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry! registry) -> void
-static PPDS.Dataverse.Query.Execution.Functions.StringFunctions.RegisterAll(PPDS.Dataverse.Query.Execution.Functions.FunctionRegistry! registry) -> void
-static PPDS.Dataverse.Query.Execution.VariableInfo.operator !=(PPDS.Dataverse.Query.Execution.VariableInfo? left, PPDS.Dataverse.Query.Execution.VariableInfo? right) -> bool
-static PPDS.Dataverse.Query.Execution.VariableInfo.operator ==(PPDS.Dataverse.Query.Execution.VariableInfo? left, PPDS.Dataverse.Query.Execution.VariableInfo? right) -> bool
-static PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.operator !=(PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem? left, PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem? right) -> bool
-static PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem.operator ==(PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem? left, PPDS.Dataverse.Query.Planning.Nodes.CompiledOrderByItem? right) -> bool
-static PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.operator !=(PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause? left, PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause? right) -> bool
-static PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause.operator ==(PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause? left, PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause? right) -> bool
-static PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.Delete(string! entityLogicalName, PPDS.Dataverse.Query.Planning.IQueryPlanNode! sourceNode, int rowCap = 2147483647) -> PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode!
-static PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.InsertSelect(string! entityLogicalName, System.Collections.Generic.IReadOnlyList<string!>! columns, PPDS.Dataverse.Query.Planning.IQueryPlanNode! sourceNode, System.Collections.Generic.IReadOnlyList<string!>? sourceColumns = null, int rowCap = 2147483647) -> PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode!
-static PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.InsertValues(string! entityLogicalName, System.Collections.Generic.IReadOnlyList<string!>! columns, System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Execution.CompiledScalarExpression!>!>! valueRows, int rowCap = 2147483647) -> PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode!
-static PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode.Update(string! entityLogicalName, PPDS.Dataverse.Query.Planning.IQueryPlanNode! sourceNode, System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.Query.Planning.Nodes.CompiledSetClause!>! setClauses, int rowCap = 2147483647) -> PPDS.Dataverse.Query.Planning.Nodes.DmlExecuteNode!
-static PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn.Computed(string! outputName, PPDS.Dataverse.Query.Execution.CompiledScalarExpression! expression) -> PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn!
-static PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn.PassThrough(string! name) -> PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn!
-static PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn.Rename(string! sourceName, string! outputName) -> PPDS.Dataverse.Query.Planning.Nodes.ProjectColumn!
-static PPDS.Dataverse.Query.Planning.PlanFormatter.Format(PPDS.Dataverse.Query.Planning.IQueryPlanNode! rootNode) -> string!
-static PPDS.Dataverse.Query.Planning.PlanFormatter.Format(PPDS.Dataverse.Query.Planning.QueryPlanDescription! plan) -> string!
-static PPDS.Dataverse.Query.Planning.QueryPlanDescription.FromNode(PPDS.Dataverse.Query.Planning.IQueryPlanNode! node) -> PPDS.Dataverse.Query.Planning.QueryPlanDescription!
-static PPDS.Dataverse.Query.Planning.QueryRow.FromRecord(System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Dataverse.Query.QueryValue!>! record, string! entityLogicalName) -> PPDS.Dataverse.Query.Planning.QueryRow!
 static PPDS.Dataverse.Query.QueryExecutionOptions.operator !=(PPDS.Dataverse.Query.QueryExecutionOptions? left, PPDS.Dataverse.Query.QueryExecutionOptions? right) -> bool
 static PPDS.Dataverse.Query.QueryExecutionOptions.operator ==(PPDS.Dataverse.Query.QueryExecutionOptions? left, PPDS.Dataverse.Query.QueryExecutionOptions? right) -> bool
 static PPDS.Dataverse.Query.QueryResult.Empty(string! entityLogicalName) -> PPDS.Dataverse.Query.QueryResult!
@@ -2362,49 +976,11 @@ static PPDS.Dataverse.Query.QueryValue.Lookup(System.Guid id, string! entityType
 static PPDS.Dataverse.Query.QueryValue.Null.get -> PPDS.Dataverse.Query.QueryValue!
 static PPDS.Dataverse.Query.QueryValue.Simple(object? value) -> PPDS.Dataverse.Query.QueryValue!
 static PPDS.Dataverse.Query.QueryValue.WithFormatting(object? value, string? formatted) -> PPDS.Dataverse.Query.QueryValue!
-static PPDS.Dataverse.Query.TdsCompatibilityChecker.CheckCompatibility(string! sql, string? entityLogicalName = null) -> PPDS.Dataverse.Query.TdsCompatibility
-static PPDS.Dataverse.Query.TdsCompatibilityChecker.IsDmlStatement(string! sql) -> bool
-static PPDS.Dataverse.Query.TdsCompatibilityChecker.IsIncompatibleEntity(string! entityLogicalName) -> bool
-static PPDS.Dataverse.Query.TdsQueryExecutor.BuildConnectionString(string! orgHost) -> string!
-static PPDS.Dataverse.Query.TdsQueryExecutor.ExtractColumnsFromReader(Microsoft.Data.SqlClient.SqlDataReader! reader) -> System.Collections.Generic.List<PPDS.Dataverse.Query.QueryColumn!>!
-static PPDS.Dataverse.Query.TdsQueryExecutor.InferEntityName(string! sql) -> string?
-static PPDS.Dataverse.Query.TdsQueryExecutor.MapClrTypeToColumnType(System.Type? clrType) -> PPDS.Dataverse.Query.QueryColumnType
-static PPDS.Dataverse.Query.TdsQueryExecutor.MapReaderRow(Microsoft.Data.SqlClient.SqlDataReader! reader, System.Collections.Generic.List<PPDS.Dataverse.Query.QueryColumn!>! columns) -> System.Collections.Generic.Dictionary<string!, PPDS.Dataverse.Query.QueryValue!>!
-static PPDS.Dataverse.Query.TdsQueryExecutor.MapSqlValue(object? value) -> PPDS.Dataverse.Query.QueryValue!
-static PPDS.Dataverse.Resilience.AuthenticationErrorDetector.GetUserMessage(System.Exception! exception) -> string!
-static PPDS.Dataverse.Resilience.AuthenticationErrorDetector.IsAuthenticationFailure(System.Exception! exception) -> bool
-static PPDS.Dataverse.Resilience.AuthenticationErrorDetector.RequiresReauthentication(System.Exception! exception) -> bool
 static PPDS.Dataverse.Resilience.DataverseAuthenticationException.FromException(System.Exception! exception, string? connectionName = null, string? failedOperation = null) -> PPDS.Dataverse.Resilience.DataverseAuthenticationException!
 static PPDS.Dataverse.Resilience.ServiceProtectionException.IsServiceProtectionError(int errorCode) -> bool
-static PPDS.Dataverse.Security.ConnectionStringRedactor.ContainsSensitiveData(string? value) -> bool
-static PPDS.Dataverse.Security.ConnectionStringRedactor.Redact(string? connectionString) -> string!
-static PPDS.Dataverse.Security.ConnectionStringRedactor.RedactExceptionMessage(string? message) -> string!
 static PPDS.Dataverse.Security.DataverseConnectionException.CreateAuthenticationFailed(string! connectionName, System.Exception! innerException) -> PPDS.Dataverse.Security.DataverseConnectionException!
 static PPDS.Dataverse.Security.DataverseConnectionException.CreateConnectionFailed(string! connectionName, System.Exception! innerException) -> PPDS.Dataverse.Security.DataverseConnectionException!
-static PPDS.Dataverse.Sql.Intellisense.SourceToken.operator !=(PPDS.Dataverse.Sql.Intellisense.SourceToken left, PPDS.Dataverse.Sql.Intellisense.SourceToken right) -> bool
-static PPDS.Dataverse.Sql.Intellisense.SourceToken.operator ==(PPDS.Dataverse.Sql.Intellisense.SourceToken left, PPDS.Dataverse.Sql.Intellisense.SourceToken right) -> bool
-static PPDS.Dataverse.Sql.Intellisense.SqlCompletion.operator !=(PPDS.Dataverse.Sql.Intellisense.SqlCompletion? left, PPDS.Dataverse.Sql.Intellisense.SqlCompletion? right) -> bool
-static PPDS.Dataverse.Sql.Intellisense.SqlCompletion.operator ==(PPDS.Dataverse.Sql.Intellisense.SqlCompletion? left, PPDS.Dataverse.Sql.Intellisense.SqlCompletion? right) -> bool
-static PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult.None() -> PPDS.Dataverse.Sql.Intellisense.SqlCursorContextResult!
-static PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.operator !=(PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic? left, PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic? right) -> bool
-static PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.operator ==(PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic? left, PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic? right) -> bool
-static PPDS.Dataverse.Sql.Transpilation.TranspileResult.Simple(string! fetchXml) -> PPDS.Dataverse.Sql.Transpilation.TranspileResult!
-static readonly PPDS.Dataverse.BulkOperations.AdaptiveThrottleManager.DefaultCooldownPeriod -> System.TimeSpan
-static readonly PPDS.Dataverse.Metadata.MetadataTableDefinitions.Tables -> System.Collections.Generic.IReadOnlyDictionary<string!, System.Collections.Generic.IReadOnlyList<string!>!>!
 virtual PPDS.Dataverse.BulkOperations.BulkOperationResult.<Clone>$() -> PPDS.Dataverse.BulkOperations.BulkOperationResult!
 virtual PPDS.Dataverse.BulkOperations.BulkOperationResult.EqualityContract.get -> System.Type!
 virtual PPDS.Dataverse.BulkOperations.BulkOperationResult.Equals(PPDS.Dataverse.BulkOperations.BulkOperationResult? other) -> bool
 virtual PPDS.Dataverse.BulkOperations.BulkOperationResult.PrintMembers(System.Text.StringBuilder! builder) -> bool
-virtual PPDS.Dataverse.Client.DataverseClient.Dispose(bool disposing) -> void
-virtual PPDS.Dataverse.Query.Execution.CompiledPredicate.Invoke(System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Dataverse.Query.QueryValue!>! row) -> bool
-virtual PPDS.Dataverse.Query.Execution.CompiledScalarExpression.Invoke(System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Dataverse.Query.QueryValue!>! row) -> object?
-virtual PPDS.Dataverse.Sql.Intellisense.SqlCompletion.<Clone>$() -> PPDS.Dataverse.Sql.Intellisense.SqlCompletion!
-virtual PPDS.Dataverse.Sql.Intellisense.SqlCompletion.EqualityContract.get -> System.Type!
-virtual PPDS.Dataverse.Sql.Intellisense.SqlCompletion.Equals(PPDS.Dataverse.Sql.Intellisense.SqlCompletion? other) -> bool
-virtual PPDS.Dataverse.Sql.Intellisense.SqlCompletion.PrintMembers(System.Text.StringBuilder! builder) -> bool
-virtual PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.<Clone>$() -> PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic!
-virtual PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.EqualityContract.get -> System.Type!
-virtual PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.Equals(PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic? other) -> bool
-virtual PPDS.Dataverse.Sql.Intellisense.SqlDiagnostic.PrintMembers(System.Text.StringBuilder! builder) -> bool
-~override PPDS.Dataverse.Sql.Intellisense.SourceToken.Equals(object obj) -> bool
-~override PPDS.Dataverse.Sql.Intellisense.SourceToken.ToString() -> string
