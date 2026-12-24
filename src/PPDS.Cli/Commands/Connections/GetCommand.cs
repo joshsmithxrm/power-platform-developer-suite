@@ -124,13 +124,6 @@ public static class GetCommand
 
             return ExitCodes.Success;
         }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("Service principals"))
-        {
-            writer.WriteError(new StructuredError(
-                ErrorCodes.Auth.InsufficientPermissions,
-                ex.Message));
-            return ExitCodes.AuthError;
-        }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "getting connection", debug: globalOptions.Debug);

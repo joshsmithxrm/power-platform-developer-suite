@@ -100,6 +100,16 @@ internal static class WebResourceReadFailure
         }
     }
 
+    /// <summary>
+    /// Like <see cref="Translate"/>, but only for a failure that already has the code
+    /// <see cref="ErrorCodes.Connection.Failed"/>: it changes the message and never the code. Null for any other failure.
+    /// </summary>
+    internal static Exception? TranslateUnreachable(Exception ex, string what, CancellationToken cancellationToken)
+        => ExceptionMapper.Map(ex).Code == ErrorCodes.Connection.Failed
+           && Translate(ex, what, cancellationToken) is PpdsException { ErrorCode: ErrorCodes.Connection.Failed } failure
+            ? failure
+            : null;
+
     private static PpdsException Unreachable(string what, Exception ex)
         => new(ErrorCodes.Connection.Failed,
             $"Could not reach Dataverse, so {what} could not be read. Check the connection and try again.", ex);
