@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
-- `ppds docs`, `ppds --help` and the message about a removed or renamed command give the new address of the documentation, https://joshsmithxrm.github.io/power-platform-developer-suite/. The old one forwards there. (#PRNO)
+- `ppds docs`, `ppds --help` and the message about a removed or renamed command give the new address of the documentation, https://joshsmithxrm.github.io/power-platform-developer-suite/. The old one forwards there. (#2591)
 
 #### Fixed
 
