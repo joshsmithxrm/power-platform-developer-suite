@@ -72,8 +72,9 @@ namespace PPDS.Migration.Progress
         public const string SchemaMismatch = "SCHEMA_MISMATCH";
 
         /// <summary>
-        /// Records came with a user who is not in the user mapping, and the importing user stood in. For an owner, only
-        /// new records belong to the importing user, and existing ones kept their owner. At most two warnings per table,
+        /// Records came with a user who is not in the user mapping, and were sent without that user. Existing records
+        /// kept their owner and their values. New records belong to the importing user, and have no value in any other
+        /// such column. At most two warnings per table,
         /// one for owners and one for other user columns, with the number of written records and no ids.
         /// </summary>
         public const string UserMappingFallback = "USER_MAPPING_FALLBACK";

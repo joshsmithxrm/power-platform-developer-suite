@@ -185,6 +185,9 @@ namespace PPDS.Migration.Import
 
         internal List<MigrationError> RejectedBeforeWrite { get; } = new();
 
+        // By record: the columns Dataverse requires for a new record that were sent without their unmapped user.
+        internal Dictionary<Guid, IReadOnlyList<string>> RequiredUsersLeftOut { get; } = new();
+
         internal int PlannedWrites { get; set; }
 
         /// <summary>

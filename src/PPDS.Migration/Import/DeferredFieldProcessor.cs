@@ -67,7 +67,7 @@ namespace PPDS.Migration.Import
             var skipUnresolved = context.Options.SkipUnresolvedLookups;
             var unresolvedErrors = new List<MigrationError>();
             var onlyNotStarted = true; // every unresolved lookup names a row of a table that was never started
-            var pending = new List<(string EntityName, string FieldList, List<Entity> Updates, List<Guid> SourceIds, Dictionary<int, List<string>> Importers)>();
+            var pending = new List<(string EntityName, string FieldList, List<Entity> Updates, List<Guid> SourceIds)>();
 
             // Pass 1: build every entity's updates and find unresolved lookups before anything is written,
             // so that a run that must stop on an unresolved lookup writes no deferred lookup at all.
@@ -86,7 +86,6 @@ namespace PPDS.Migration.Import
 
                 var updates = new List<Entity>();
                 var sourceIds = new List<Guid>();
-                var importers = new Dictionary<int, List<string>>(); // by position in updates: the columns that get the importing user
                 foreach (var record in records)
                 {
                     // A record the entity phase did not write (a filter skipped it or its write failed)
@@ -106,7 +105,7 @@ namespace PPDS.Migration.Import
                     var update = new Entity(entityName, newId);
                     var hasUpdates = false;
                     List<string>? unresolved = null;
-                    List<string>? importerFields = null;
+                    List<string>? usersLeftOut = null;
                     var requiredMissing = false;
                     var notStarted = true;
 
@@ -137,11 +136,16 @@ namespace PPDS.Migration.Import
                             }
                             else if (context.WrittenRecords?.HasUnconfirmedAttempt(er.LogicalName, er.Id) == false)
                             {
-                                // The same rule as the first write: this import did not try to write the record
+                                // The same rules as the first write. An unmapped user is left out.
+                                if (context.Lookups?.LeavesUserOut(er) == true)
+                                {
+                                    (usersLeftOut ??= new List<string>()).Add(fieldName);
+                                    continue;
+                                }
+
+                                // This import did not try to write the record
                                 // (a filter left it out), so the lookup is sent and Dataverse decides.
                                 update[fieldName] = context.Lookups?.ForUnwritten(er) ?? new EntityReference(er.LogicalName, er.Id);
-                                if (context.Lookups?.SendsImporter(er) == true)
-                                    (importerFields ??= new List<string>()).Add(fieldName);
                                 hasUpdates = true;
                             }
                             else
@@ -153,6 +157,10 @@ namespace PPDS.Migration.Import
                             }
                         }
                     }
+
+                    // The record itself was written, so this holds whatever happens to its deferred update.
+                    if (usersLeftOut != null)
+                        context.UserFallbacks.AddOther(entityName, record.Id, usersLeftOut);
 
                     if (unresolved != null)
                     {
@@ -204,8 +212,6 @@ namespace PPDS.Migration.Import
 
                     if (hasUpdates)
                     {
-                        if (importerFields != null)
-                            importers[updates.Count] = importerFields;
                         updates.Add(update);
                         sourceIds.Add(record.Id);
                     }
@@ -217,7 +223,7 @@ namespace PPDS.Migration.Import
                     continue;
                 }
 
-                pending.Add((entityName, fieldList, updates, sourceIds, importers));
+                pending.Add((entityName, fieldList, updates, sourceIds));
             }
 
             if (unresolvedErrors.Count > 0 && !context.Options.ContinueOnError)
@@ -237,7 +243,7 @@ namespace PPDS.Migration.Import
             {
                 for (var group = 0; group < pending.Count; group++)
                 {
-                    var (entityName, fieldList, updates, sourceIds, importers) = pending[group];
+                    var (entityName, fieldList, updates, sourceIds) = pending[group];
                     _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
                         updates.Count, entityName, fieldList);
 
@@ -254,16 +260,6 @@ namespace PPDS.Migration.Import
 
                     var result = await ExecuteUpdatesAsync(
                         entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
-
-                    var rejected = result.Errors.Where(error => !error.IsUnconfirmed).Select(error => error.Index).ToHashSet();
-                    var uncertain = result.Errors.Where(error => error.IsUnconfirmed).Select(error => error.Index).ToHashSet();
-                    foreach (var (index, importerFields) in importers)
-                    {
-                        // Which updates never ran is not known, only their number.
-                        if (!rejected.Contains(index))
-                            context.UserFallbacks.AddDeferred(entityName, sourceIds[index], importerFields,
-                                unconfirmed: uncertain.Contains(index) || result.NotAttemptedCount > 0);
-                    }
 
                     if (result.WasCancelled)
                         throw new OperationCanceledException(cancellationToken);

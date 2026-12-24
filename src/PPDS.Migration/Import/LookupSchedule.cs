@@ -46,7 +46,7 @@ internal sealed class LookupSchedule
     }
 
     /// <param name="context">The import, with its plan, data and target metadata.</param>
-    /// <param name="mapUser">Applies the user mapping and its fallbacks, or returns null.</param>
+    /// <param name="mapUser">Applies the user mapping, or returns null.</param>
     /// <param name="notSent">True for a column the import options remove from every write.</param>
     /// <param name="canWrite">Whether the target lets a table's column be set by an operation.</param>
     /// <param name="token">Cancels the scan.</param>
@@ -242,8 +242,12 @@ internal sealed class LookupSchedule
         target.LogicalName.Equals(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase) &&
         _context.Options.UserMappings?.FallsBackToImporter(target.Id) == true;
 
-    /// <summary>True when the importing user is sent in place of this user.</summary>
-    internal bool SendsImporter(EntityReference target) =>
+    /// <summary>
+    /// True for a user who is not in the user mapping, when the importing user is the default and known. No write
+    /// carries that user: an existing record keeps its value, and a new record gets none (#2521). Without
+    /// <see cref="ImportOptions.CurrentUserId"/>, as in data copy, the source user is sent, except for an owner.
+    /// </summary>
+    internal bool LeavesUserOut(EntityReference target) =>
         target.LogicalName.Equals(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase) &&
         _context.Options.CurrentUserId.HasValue && _context.Options.UserMappings?.FallsBackToImporter(target.Id) == true;
 

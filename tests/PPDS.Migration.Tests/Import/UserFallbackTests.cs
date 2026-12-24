@@ -17,8 +17,8 @@ namespace PPDS.Migration.Tests.Import;
 
 /// <summary>
 /// A user who is not in the user mapping (#2061). An owner is left out of the write, so that Dataverse gives a new
-/// record to the importing user and an existing record keeps its owner. Any other user column gets the importing
-/// user, if the import knows who that is. The result says how many written records this affected.
+/// record to the importing user and an existing record keeps its owner. Any other user column is left out too, if
+/// the import knows the importing user (#2521). The result says how many written records this affected.
 /// </summary>
 [Trait("Category", "Unit")]
 public class UserFallbackTests
@@ -45,6 +45,9 @@ public class UserFallbackTests
     private string? _failingTable;
     private bool _splitKnown = true;
 
+    // The columns of account that the fake target requires.
+    private readonly Dictionary<string, FieldValidity> _accountFields = new();
+
     public UserFallbackTests()
     {
         _pool.Setup(p => p.Statistics).Returns(new PoolStatistics());
@@ -58,7 +61,7 @@ public class UserFallbackTests
 
         _validator.Setup(v => v.LoadTargetFieldMetadataAsync(
                 It.IsAny<IEnumerable<string>>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new FieldMetadataCollection(new Dictionary<string, Dictionary<string, FieldValidity>>()));
+            .ReturnsAsync(() => new FieldMetadataCollection(new Dictionary<string, Dictionary<string, FieldValidity>> { ["account"] = _accountFields }));
         _validator.Setup(v => v.DetectMissingColumns(It.IsAny<MigrationData>(), It.IsAny<FieldMetadataCollection>()))
             .Returns(new SchemaMismatchResult(new Dictionary<string, List<string>>()));
         _validator.Setup(v => v.ShouldIncludeField(It.IsAny<string>(), It.IsAny<ImportMode>(),
@@ -242,23 +245,139 @@ public class UserFallbackTests
         Fallbacks(result).Should().ContainSingle().Which.Message.Should().StartWith("1 record(s) came with an owner");
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OtherUserColumn_GetsTheImportingUserOnlyWhenKnown(bool importerKnown)
+    private const string ReviewerLeftOut = "record(s) came with a user who is not in the user mapping, in new_reviewerid. No value was sent there. ";
+
+    private Entity ReviewedRow(Guid reviewer, bool existing = false)
     {
-        var row = Row(MappedUser, existing: true);
-        row["new_reviewerid"] = new EntityReference("systemuser", UnmappedUser);
-        row["new_approverid"] = new EntityReference("systemuser", UnmappedUser);
+        var row = Row(MappedUser, existing);
+        row["new_reviewerid"] = new EntityReference("systemuser", reviewer);
+        return row;
+    }
+
+    private void RequireReviewer() => _accountFields["new_reviewerid"] = new FieldValidity(true, true) { IsSystemRequired = true };
+
+    [Theory]
+    [InlineData(ImportMode.Create, "All are new and were created without that user.")]
+    [InlineData(ImportMode.Update, "All existed already and kept their value.")]
+    [InlineData(ImportMode.Upsert, "1 new record(s) were created without that user, and 1 existing record(s) kept their value.")]
+    public async Task OtherUserColumn_IsLeftOut_AndReported(ImportMode mode, string outcome)
+    {
+        var first = ReviewedRow(UnmappedUser, existing: mode != ImportMode.Create);
+        var second = ReviewedRow(UnmappedUser, existing: mode == ImportMode.Update);
 
         var result = await ImportAsync(
-            new ImportOptions { UserMappings = Mapping(), CurrentUserId = importerKnown ? ImportingUser : null }, row);
+            new ImportOptions { Mode = mode, UserMappings = Mapping(), CurrentUserId = ImportingUser }, first, second);
 
-        Sent(row).GetAttributeValue<EntityReference>("new_reviewerid").Id.Should().Be(importerKnown ? ImportingUser : UnmappedUser);
-        Fallbacks(result).Select(w => w.Message).Should().Equal(importerKnown
-            ? ["1 record(s) came with a user who is not in the user mapping, in new_approverid, new_reviewerid. " +
-               "The importing user was written there instead."]
-            : Array.Empty<string>());
+        result.Success.Should().BeTrue();
+        foreach (var row in new[] { first, second })
+        {
+            Sent(row).Contains("new_reviewerid").Should().BeFalse("a null would clear the value of an existing record");
+            Sent(row).GetAttributeValue<string>("name").Should().Be("Contoso");
+        }
+        Fallbacks(result).Should().ContainSingle().Which.Message.Should().Be($"2 {ReviewerLeftOut}{outcome}");
+    }
+
+    [Fact]
+    public async Task OtherUserColumns_AreNamedOnce_AndMappedOnesAreSent()
+    {
+        var row = ReviewedRow(UnmappedUser, existing: true);
+        row["new_approverid"] = new EntityReference("systemuser", UnmappedUser);
+        row["new_sponsorid"] = new EntityReference("systemuser", MappedUser);
+
+        var result = await ImportAsync(new ImportOptions { UserMappings = Mapping(), CurrentUserId = ImportingUser }, row);
+
+        Sent(row).GetAttributeValue<EntityReference>("new_sponsorid").Id.Should().Be(TargetUser);
+        Fallbacks(result).Should().ContainSingle().Which.Message.Should().StartWith(
+            "1 record(s) came with a user who is not in the user mapping, in new_approverid, new_reviewerid. ");
+    }
+
+    [Theory]
+    [InlineData("copy")] // data copy doesn't say who the importing user is
+    [InlineData("off")]
+    [InlineData("default")]
+    public async Task OtherUserColumn_DecidedOtherwise_IsSent(string setting)
+    {
+        RequireReviewer();
+        var users = Mapping();
+        if (setting == "off") users.UseCurrentUserAsDefault = false;
+        if (setting == "default") users.DefaultUserId = DefaultUser;
+        var row = ReviewedRow(UnmappedUser);
+
+        var result = await ImportAsync(new ImportOptions
+        {
+            Mode = ImportMode.Create, UserMappings = users, CurrentUserId = setting == "copy" ? null : ImportingUser
+        }, row);
+
+        result.Success.Should().BeTrue();
+        Sent(row).GetAttributeValue<EntityReference>("new_reviewerid").Id.Should().Be(setting == "default" ? DefaultUser : UnmappedUser);
+        Fallbacks(result).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RequiredUserColumn_Create_IsLeftToDataverse()
+    {
+        // Dataverse can fill a column that it marks as required, so the import doesn't refuse the record itself.
+        RequireReviewer();
+        var row = ReviewedRow(UnmappedUser);
+
+        var result = await ImportAsync(
+            new ImportOptions { Mode = ImportMode.Create, UserMappings = Mapping(), CurrentUserId = ImportingUser }, row);
+
+        result.Success.Should().BeTrue();
+        Sent(row).Contains("new_reviewerid").Should().BeFalse();
+        Fallbacks(result).Should().ContainSingle().Which.Message.Should().Be($"1 {ReviewerLeftOut}All are new and were created without that user.");
+    }
+
+    [Fact]
+    public async Task RequiredUserColumn_Update_KeepsTheValue()
+    {
+        RequireReviewer();
+        var row = ReviewedRow(UnmappedUser, existing: true);
+
+        var result = await ImportAsync(
+            new ImportOptions { Mode = ImportMode.Update, UserMappings = Mapping(), CurrentUserId = ImportingUser }, row);
+
+        result.Success.Should().BeTrue();
+        Sent(row).Contains("new_reviewerid").Should().BeFalse();
+        Fallbacks(result).Should().ContainSingle().Which.Message.Should().Be($"1 {ReviewerLeftOut}All existed already and kept their value.");
+    }
+
+    [Fact]
+    public async Task OptionalUserColumn_IsNotBlamedForARefusal()
+    {
+        var row = ReviewedRow(UnmappedUser);
+        _refused.Add(row.Id);
+
+        var result = await ImportAsync(
+            new ImportOptions { UserMappings = Mapping(), CurrentUserId = ImportingUser, ContinueOnError = true }, row);
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Be("Refused");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RequiredUserColumn_Upsert_KeepsExistingValues_AndExplainsTheRefusedNewRecord(bool impersonate)
+    {
+        RequireReviewer();
+        var existing = ReviewedRow(UnmappedUser, existing: true);
+        var created = ReviewedRow(UnmappedUser);
+        var otherwiseRefused = ReviewedRow(MappedUser);
+        _refused.Add(created.Id);
+        _refused.Add(otherwiseRefused.Id);
+
+        var result = await ImportAsync(new ImportOptions
+        {
+            UserMappings = Mapping(), CurrentUserId = ImportingUser, ContinueOnError = true, ImpersonateOwners = impersonate
+        }, existing, created, otherwiseRefused);
+
+        Sent(existing).Contains("new_reviewerid").Should().BeFalse();
+        result.RecordsImported.Should().Be(1);
+        result.Errors.Should().HaveCount(2);
+        result.Errors.Single(e => e.RecordId == created.Id).Message.Should().StartWith("Refused The import sent no value for new_reviewerid")
+            .And.Contain("not in the user mapping");
+        result.Errors.Single(e => e.RecordId == otherwiseRefused.Id).Message.Should().Be("Refused");
+        Fallbacks(result).Should().ContainSingle().Which.Message.Should().Be($"1 {ReviewerLeftOut}All existed already and kept their value.");
     }
 
     [Fact]

@@ -15,6 +15,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.0.2] - Unreleased
 
+### PPDS.Cli
+
+#### Fixed
+
+- **Breaking: with a user mapping, `data import` no longer overwrites a user column of an existing record because its user is not in the file** (#2521). This is a data-safety fix under docs/VERSIONING.md 3.4. In a column other than the owner, such as a reviewer, it wrote the user who ran the import. Now it leaves the column out: an existing record keeps its value, and a new record has none there. If Dataverse requires the column and refuses a new record, the error names the column and the reason. The progress output and the `warnings` of the JSON result say how many records this affected, and in which columns. To write a user there, map the user or set `defaultUserId`. `useCurrentUserAsDefault="false"` and `data copy` work as before. If you ran `data import --user-mapping` over existing records with an earlier version, check their user columns.
+
+### PPDS.Migration
+
+#### Fixed
+
+- **Breaking: with `UserMappingCollection.UseCurrentUserAsDefault` and `ImportOptions.CurrentUserId`, an import leaves out every user column whose user is not in the mapping** (#2521). This is a data-safety fix under docs/VERSIONING.md 3.4. It wrote `CurrentUserId` there, also over the value of an existing record. If Dataverse refuses a record that lacks a required column for this reason, the error says so. Without `CurrentUserId` the source user is sent, as before.
+
 ## [2.0.1] - 2026-12-24
 
 Only texts, links and icons changed. The CLI, the MCP server and the libraries work as in 2.0.0, except that the CLI gives the new address of the documentation: https://joshsmithxrm.github.io/power-platform-developer-suite/.

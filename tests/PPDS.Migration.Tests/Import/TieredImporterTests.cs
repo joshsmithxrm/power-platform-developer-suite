@@ -4531,7 +4531,8 @@ public class TieredImporterTests
             Assert.Equal(logicalName, actual.LogicalName);
             Assert.Equal(choice switch { "explicit" => target, "team" => source, _ => current }, actual.Id);
         }
-        Assert.Equal(choice == "copy" ? other : current, ((EntityReference)captured["new_user"]).Id);
+        // Another user column without a mapping is sent only when the importing user is not known (#2521).
+        Assert.Equal(choice == "copy" ? other : null, captured.GetAttributeValue<EntityReference>("new_user")?.Id);
         _connectionPool.Verify(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
             It.IsAny<CancellationToken>()), choice is "copy" or "acknowledged" ? Times.Once() : Times.Never());
         if (choice == "copy")
