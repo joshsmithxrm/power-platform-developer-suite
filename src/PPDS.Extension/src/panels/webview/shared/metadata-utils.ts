@@ -10,3 +10,8 @@ import type { MetadataAttributeDto } from '../../../types.js';
 export function isAuxiliaryAttribute(a: MetadataAttributeDto): boolean {
     return typeof a.attributeOf === 'string' && a.attributeOf.length > 0;
 }
+
+/** The Max Length cell. The daemon leaves the field out for a column without a length. */
+export function maxLengthText(a: MetadataAttributeDto): string {
+    return String(a.maxLength ?? '\u2014');
+}

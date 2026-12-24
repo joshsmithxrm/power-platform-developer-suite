@@ -394,35 +394,27 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
             InteractiveSignInGuard.ThrowIfBlocked("browser");
             AuthDebugLog.WriteLine("  Starting interactive browser authentication...");
             AuthenticationOutput.WriteLine();
-            AuthenticationOutput.WriteLine($"Opening browser for authentication to {resource}...");
+            AuthenticationOutput.WriteLine($"Authentication required for {resource}");
 
-            try
+            var interactiveBuilder = _msalClient!
+                .AcquireTokenInteractive(scopes)
+                .WithUseEmbeddedWebView(false)
+                .WithPrompt(Prompt.SelectAccount);
+            if (!string.IsNullOrWhiteSpace(Account.Username))
+                interactiveBuilder = interactiveBuilder.WithLoginHint(Account.Username);
+            result = MsalAccountHelper.RequireAccount(
+                await BrowserSignIn.RunAsync(Account.Username, interactiveBuilder.ExecuteAsync, cancellationToken).ConfigureAwait(false), Account);
+
+            AuthenticationOutput.WriteLine($"Authenticated as: {result.Account?.Username}");
+            AuthenticationOutput.WriteLine();
+
+            return new PowerPlatformToken
             {
-                var interactiveBuilder = _msalClient!
-                    .AcquireTokenInteractive(scopes)
-                    .WithUseEmbeddedWebView(false)
-                    .WithPrompt(Prompt.SelectAccount);
-                if (!string.IsNullOrWhiteSpace(Account.Username))
-                    interactiveBuilder = interactiveBuilder.WithLoginHint(Account.Username);
-                result = MsalAccountHelper.RequireAccount(await interactiveBuilder
-                    .ExecuteAsync(cancellationToken)
-                    .ConfigureAwait(false), Account);
-
-                AuthenticationOutput.WriteLine($"Authenticated as: {result.Account?.Username}");
-                AuthenticationOutput.WriteLine();
-
-                return new PowerPlatformToken
-                {
-                    AccessToken = result.AccessToken,
-                    ExpiresOn = result.ExpiresOn,
-                    Resource = resource,
-                    Identity = result.Account?.Username
-                };
-            }
-            catch (MsalClientException ex) when (ex.ErrorCode == "authentication_canceled")
-            {
-                throw new OperationCanceledException("Authentication was canceled by the user.", ex);
-            }
+                AccessToken = result.AccessToken,
+                ExpiresOn = result.ExpiresOn,
+                Resource = resource,
+                Identity = result.Account?.Username
+            };
         }
 
         // Fall back to device code

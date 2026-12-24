@@ -600,6 +600,11 @@ describe('DaemonClient shadow copies of a debug build (#2099)', () => {
         expect(delivered).toEqual(['deviceCode', 'who', 'deviceCode', 'list']);
         expect(list).toEqual({ settled: true, value: LIST });
         await expect(who).resolves.toEqual(WHO);
+
+        // The new daemon's notices arrive too.
+        second.daemon.stdout.write(deviceCode());
+        await until(() => delivered.length === 5);
+        expect(delivered.at(-1)).toBe('deviceCode');
         expect(first.daemon.kill).toHaveBeenCalledTimes(1);
         expect(disk.removals).toEqual([]); // the old copy was never touched while it was locked
 

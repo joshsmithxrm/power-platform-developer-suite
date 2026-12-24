@@ -412,7 +412,7 @@ export class DaemonClient implements vscode.Disposable {
     /** Connections of daemons that died, kept only to deliver the replies already written (see {@link retireConnection}). */
     private readonly draining = new Set<MessageConnection>();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    private pendingNotificationHandlers: Array<{ method: string; handler: (...args: any[]) => void }> = [];
+    private readonly notificationHandlers: Array<{ method: string; handler: (...args: any[]) => void }> = [];
     private _disposed = false;
     private _state: DaemonState = 'stopped';
     private _heartbeatTimer: ReturnType<typeof setInterval> | undefined;
@@ -742,11 +742,10 @@ export class DaemonClient implements vscode.Disposable {
         if (!attempt.isOpen() || attempt.outputEnded) return;
         if (this._disposed) throw new DaemonDisposedError();
 
-        // Flush any notification handlers that were registered before the daemon was accepted
-        for (const pending of this.pendingNotificationHandlers) {
-            connection.onNotification(pending.method, pending.handler);
+        // Every connection gets them, also the one after a restart of the daemon
+        for (const { method, handler } of this.notificationHandlers) {
+            connection.onNotification(method, handler);
         }
-        this.pendingNotificationHandlers = [];
 
         attempt.close();
         this.connection = connection;
@@ -1116,11 +1115,13 @@ export class DaemonClient implements vscode.Disposable {
         certificateThumbprint?: string;
         username?: string;
         password?: string;
-    }): Promise<ProfileCreateResponse> {
+    }, token?: CancellationToken): Promise<ProfileCreateResponse> {
         await this.ensureConnected();
 
         this.log.info(`Calling profiles/create (method=${params.authMethod})...`);
-        const result = await this.connection!.sendRequest<ProfileCreateResponse>('profiles/create', params);
+        const result = token
+            ? await this.connection!.sendRequest<ProfileCreateResponse>('profiles/create', params, token)
+            : await this.connection!.sendRequest<ProfileCreateResponse>('profiles/create', params);
         this.log.debug(`Profile created: index=${result.index}, name=${result.name ?? '(auto)'}`);
 
         return result;
@@ -1940,13 +1941,32 @@ export class DaemonClient implements vscode.Disposable {
      * The daemon sends these when interactive browser-based auth is required.
      */
     onDeviceCode(handler: (params: { userCode: string; verificationUrl: string; message: string; profileName?: string }) => void): void {
-        const method = 'auth/deviceCode';
-        if (this.connection) {
-            this.connection.onNotification(method, handler);
-        } else {
-            this.pendingNotificationHandlers.push({ method, handler });
-        }
-        this.log.debug('Registered auth/deviceCode notification handler');
+        this.onDaemonNotification('auth/deviceCode', handler);
+    }
+
+    /** The daemon opened a browser window for a sign-in and waits for it. */
+    onBrowserSignIn(handler: (params: { id: string; username?: string; timeLimitMinutes: number }) => void): void {
+        this.onDaemonNotification('auth/browserSignIn', handler);
+    }
+
+    /** The wait that `auth/browserSignIn` announced is over, whatever the outcome. */
+    onBrowserSignInEnded(handler: (params: { id: string }) => void): void {
+        this.onDaemonNotification('auth/browserSignInEnded', handler);
+    }
+
+    /** Stops that wait. The request that needed the sign-in then fails with `Operation.Cancelled`. */
+    async cancelBrowserSignIn(id: string): Promise<void> {
+        await this.ensureConnected();
+
+        this.log.info('Calling auth/cancelBrowserSignIn...');
+        await this.connection!.sendRequest('auth/cancelBrowserSignIn', { id });
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    private onDaemonNotification(method: string, handler: (params: any) => void): void {
+        this.notificationHandlers.push({ method, handler });
+        this.connection?.onNotification(method, handler);
+        this.log.debug(`Registered ${method} notification handler`);
     }
 
     // ── Diagnostic accessors ────────────────────────────────────────────────

@@ -106,15 +106,15 @@ public static class ExceptionMapper
     }
 
     /// <summary>
-    /// PPDS's own refusal to sign in (blocked, unreadable cache, another account), wherever it is in the chain. Its
-    /// message says what to do, so every host shows it. Null when the failure is something else.
+    /// PPDS's own refusal to sign in (blocked, unreadable cache, another account), or a sign-in that was cancelled or not
+    /// finished in time, wherever it is in the chain. Its message says what to do, so every host shows it. Null when the failure is something else.
     /// </summary>
     public static AuthenticationException? FindSignInRefusal(Exception exception)
     {
         for (var cause = exception; cause != null; cause = cause.InnerException)
         {
             if (cause is AuthenticationException { ErrorCode: ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable
-                    or ErrorCodes.Auth.WrongAccount } refusal)
+                    or ErrorCodes.Auth.WrongAccount or ErrorCodes.Auth.SignInTimedOut or ErrorCodes.Operation.Cancelled } refusal)
                 return refusal;
             // PPDS.Dataverse can also refuse an SDK OAuth prompt. It does not reference PPDS.Auth.
             if (cause.Data["PPDS.DoNotRetrySignIn"] as string == ErrorCodes.Auth.InteractiveSignInBlocked)

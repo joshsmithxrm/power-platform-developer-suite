@@ -1,8 +1,9 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient, AuthWhoResponse } from '../daemonClient.js';
-import type { ProfileInfo } from '../types.js';
+import type { ProfileCreateResponse, ProfileInfo } from '../types.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
+import { isCancelled } from '../utils/errorUtils.js';
 import { profileSelector } from '../utils/profileSelector.js';
 
 /** What a command needs of the profile the user chose in the tree. */
@@ -431,21 +432,31 @@ async function runCreateProfileWizard(
         return; // User cancelled during param collection
     }
 
-    // Create the profile via daemon with progress indicator
-    const created = await vscode.window.withProgress(
-        {
-            location: vscode.ProgressLocation.Notification,
-            title: 'Creating authentication profile...',
-            cancellable: false,
-        },
-        async () => {
-            return daemonClient.profilesCreate({
-                name: profileName.trim() || undefined,
-                authMethod: selectedMethod.authMethodId,
-                ...params,
-            });
-        },
-    );
+    // A browser sign-in has its own notification with Cancel (registerBrowserSignInNotice), so this one is in the
+    // status bar. A device code can be waited for here. The other methods wait for nobody.
+    const usesBrowser = selectedMethod.authMethodId === 'InteractiveBrowser';
+    const usesDeviceCode = selectedMethod.authMethodId === 'DeviceCode';
+    let created: ProfileCreateResponse;
+    try {
+        created = await vscode.window.withProgress(
+            {
+                location: usesBrowser ? vscode.ProgressLocation.Window : vscode.ProgressLocation.Notification,
+                title: 'Creating authentication profile...',
+                cancellable: usesDeviceCode,
+            },
+            async (_progress, token) => {
+                return daemonClient.profilesCreate({
+                    name: profileName.trim() || undefined,
+                    authMethod: selectedMethod.authMethodId,
+                    ...params,
+                }, usesDeviceCode ? token : undefined);
+            },
+        );
+    } catch (error) {
+        if (!isCancelled(error)) throw error;
+        vscode.window.showInformationMessage('Sign-in cancelled. No profile was created.');
+        return;
+    }
 
     refreshProfiles();
     vscode.window.showInformationMessage(

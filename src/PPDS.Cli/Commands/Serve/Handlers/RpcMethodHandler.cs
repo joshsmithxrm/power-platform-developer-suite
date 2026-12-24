@@ -93,6 +93,8 @@ public partial class RpcMethodHandler : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
+        if (BrowserSignIn.Opening is { } announce && announce.Target == this)
+            BrowserSignIn.Opening = null;
         _daemonCts.Cancel();
         _daemonCts.Dispose();
     }
@@ -110,6 +112,7 @@ public partial class RpcMethodHandler : IDisposable
         {
             throw new InvalidOperationException("RPC context has already been set.");
         }
+        BrowserSignIn.Opening = AnnounceBrowserSignIn;
     }
 
     #region Daemon Health

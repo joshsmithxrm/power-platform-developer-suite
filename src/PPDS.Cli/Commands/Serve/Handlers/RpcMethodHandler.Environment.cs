@@ -104,6 +104,7 @@ public partial class RpcMethodHandler
         else
         {
             discovered = new List<EnvironmentInfo>();
+            var signInStopped = false;
             try
             {
                 using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
@@ -129,8 +130,11 @@ public partial class RpcMethodHandler
             {
                 // Discovery may fail for SPNs or when offline — continue with configured only
                 _logger.LogDebug(ex, "Environment discovery failed, using configured environments only");
+                signInStopped = ExceptionMapper.FindSignInRefusal(ex)?.ErrorCode is ErrorCodes.Auth.SignInTimedOut or ErrorCodes.Operation.Cancelled;
             }
-            CacheDiscoveredEnvironments(profileKey, identity, discovered);
+            // The next request then asks for the sign-in again, instead of showing an empty list for a while.
+            if (!signInStopped)
+                CacheDiscoveredEnvironments(profileKey, identity, discovered);
         }
 
         // 2. Get configured environments from environments.json and tag discovered envs with profile

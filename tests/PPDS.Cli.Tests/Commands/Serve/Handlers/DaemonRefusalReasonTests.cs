@@ -49,6 +49,8 @@ public class DaemonRefusalReasonTests
     [InlineData(ErrorCodes.Auth.WrongAccount)]
     [InlineData(ErrorCodes.Auth.InteractiveSignInBlocked)]
     [InlineData(ErrorCodes.Auth.TokenCacheUnavailable)]
+    [InlineData(ErrorCodes.Auth.SignInTimedOut)]
+    [InlineData(ErrorCodes.Operation.Cancelled)]
     public async Task ASignInThatPpdsRefused_SaysWhy(string code)
     {
         var refusal = new AuthenticationException("What to do.", code);
