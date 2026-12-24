@@ -50,7 +50,7 @@ Default: true
 
 `Nullable<Guid> CurrentUserId { get; set; }`
 
-Gets or sets the current user's ID for fallback when user mappings can't resolve a reference.
+Gets or sets the ID of the importing user. Set it so that an import leaves out users who are not in the mapping.
 
 #### ErrorCallback
 
@@ -139,4 +139,4 @@ Default: true
 `UserMappingCollection UserMappings { get; set; }`
 
 Gets or sets the user mappings for remapping user references.
-Mappings and configured fallbacks apply to owners and other user references.
+Mappings and the default user apply to owners and other user references.

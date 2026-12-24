@@ -57,6 +57,6 @@ Key is source user ID, value is the mapping.
 
 `bool UseCurrentUserAsDefault { get; set; }`
 
-Gets or sets whether to use the current user as the default when no mapping is found.
+Gets or sets whether a user without a mapping is left out of the write, so that the importing user owns new records.
 Checked by import logic after `PPDS.Migration.Models.UserMappingCollection.DefaultUserId`: it applies only when the user has no
 entry in `PPDS.Migration.Models.UserMappingCollection.Mappings` and `PPDS.Migration.Models.UserMappingCollection.DefaultUserId` is not set.

@@ -14,7 +14,7 @@ ppds data truncate [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--batch-size` |  | `int` |  | Records per delete batch (default: 1000) |
+| `--batch-size` |  | `int` |  | Records per delete batch (default: 100) |
 | `--bypass-flows` |  | `bool` |  | Bypass Power Automate flow triggers |
 | `--bypass-plugins` |  | `string` |  | Bypass custom plugin execution: sync, async, or all (requires prvBypassCustomBusinessLogic privilege) |
 | `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
