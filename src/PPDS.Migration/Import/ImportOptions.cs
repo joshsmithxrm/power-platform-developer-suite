@@ -123,7 +123,7 @@ namespace PPDS.Migration.Import
         /// <para>
         /// When <see cref="UserMappings"/> has <see cref="UserMappingCollection.UseCurrentUserAsDefault"/> set to true,
         /// and this ID is set, a user column other than the owner whose user is not in the mapping is left out of the
-        /// write. The ID itself is not written there. An owner is left out with or without it: see
+        /// write, unless this import wrote that user. The ID itself is not written there. An owner is left out with or without it: see
         /// <see cref="UserMappingCollection.UseCurrentUserAsDefault"/>.
         /// </para>
         /// <para>
