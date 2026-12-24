@@ -395,7 +395,7 @@ This is about records whose owner is not in the file of `--user-mapping`. You do
 
 Both commands now say how many records came with such an owner. To give existing records a new owner, map the old owner in the file, or set `defaultUserId`. With `useCurrentUserAsDefault="false"` the owner of the source is sent.
 
-If you ran `data import --user-mapping` over existing records with PPDS 1.x, check who owns them.
+If you ran `data import --user-mapping` over existing records with PPDS 1.x, check who owns them. Other user columns can have changed too: read the [notice](../reference/releases/user-columns-import.md).
 
 ## Exit codes that match the error
 
