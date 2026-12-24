@@ -11,12 +11,12 @@ namespace PPDS.Migration.Models
     /// <list type="number">
     ///   <item>Explicit mapping in <see cref="Mappings"/> dictionary</item>
     ///   <item><see cref="DefaultUserId"/> if set</item>
-    ///   <item>The importing user, when <see cref="UseCurrentUserAsDefault"/> is true</item>
+    ///   <item>Left out of the write, when <see cref="UseCurrentUserAsDefault"/> is true</item>
     ///   <item>Original user ID unchanged if none applies</item>
     /// </list>
     /// <para>Note: <see cref="UseCurrentUserAsDefault"/> is checked by the import logic,
-    /// not by <see cref="TryGetMappedUserId"/>. It never changes the owner of a record that already exists.</para>
-    /// <para>The importer applies the mapping, <see cref="DefaultUserId"/> and the current-user fallback
+    /// not by <see cref="TryGetMappedUserId"/>. It never changes a user on a record that already exists.</para>
+    /// <para>The importer applies the mapping, <see cref="DefaultUserId"/> and this setting
     /// to <c>systemuser</c> references only. A <c>team</c> reference never goes through it.</para>
     /// </remarks>
     public class UserMappingCollection
@@ -49,15 +49,16 @@ namespace PPDS.Migration.Models
         public Guid? DefaultUserId { get; set; }
 
         /// <summary>
-        /// Gets or sets whether to use the current user as the default when no mapping is found.
+        /// Gets or sets whether a user without a mapping is left out of the write, so that the importing user owns new records.
         /// Checked by import logic after <see cref="DefaultUserId"/>: it applies only when the user has no
         /// entry in <see cref="Mappings"/> and <see cref="DefaultUserId"/> is not set.
         /// </summary>
         /// <remarks>
         /// <para>An owner is left out of the write: Dataverse gives a new record to the user that writes it, and a
         /// record that already exists keeps its owner.</para>
-        /// <para>Any other user column is set to <see cref="Import.ImportOptions.CurrentUserId"/>. Without that ID it is
-        /// sent unchanged.</para>
+        /// <para>Any other user column is left out too, if <see cref="Import.ImportOptions.CurrentUserId"/> is set: a new
+        /// record has no value there, and a record that already exists keeps its value. A new record fails if Dataverse
+        /// needs the value. Without that ID the source user is sent.</para>
         /// <para>The import reports both with the warning <see cref="Progress.ImportWarningCodes.UserMappingFallback"/>.</para>
         /// </remarks>
         public bool UseCurrentUserAsDefault { get; set; } = true;

@@ -75,10 +75,13 @@ environments.
 it is left out of the write, unless the file names a default user or sets `useCurrentUserAsDefault="false"`.
 Dataverse then gives a new record to the user that writes it, and an existing record keeps its owner. An
 upsert does not know beforehand which of the two a record is, so leaving the owner out is the only way to get
-both right in one request. With several profiles, the user that writes a new record is any of them. In other user
-columns `data import` enters the importing user. `data copy` sends the source user, because that rule covers only
-owners. The import counts both kinds in the warning `USER_MAPPING_FALLBACK`
-([#2061](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2061)).
+both right in one request. With several profiles, the user that writes a new record is any of them. `data import`
+treats every other user column the same way: an existing record keeps its value, and a new record has none. Only
+Dataverse knows whether it fills a required column itself, and whether an upsert creates the record. The import
+therefore never refuses such a record itself. If Dataverse does, the import adds to the error which column it left
+out. `data copy` sends the source user in these columns. The import counts both kinds in the warning `USER_MAPPING_FALLBACK`
+([#2061](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2061),
+[#2521](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2521)).
 
 Impersonation is a setting of the client, not of a request. The importer therefore groups records by
 owner and gets a pooled client for each group with `CallerId` set. The pool clears it when the client

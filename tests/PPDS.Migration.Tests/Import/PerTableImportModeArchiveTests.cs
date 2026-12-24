@@ -264,7 +264,9 @@ public sealed class PerTableImportModeArchiveTests : IDisposable
         Assert.True(result.Success);
         var submitted = Assert.Single(Assert.Single(fake.Requests.OfType<UpsertMultipleRequest>()).Targets.Entities);
         Assert.Equal(row.Id, submitted.Id);
-        Assert.Equal(target, submitted.GetAttributeValue<EntityReference>(field).Id);
+        // An unmapped user is left out, never replaced by the importing user (#2521).
+        Assert.Equal(scenario == "current" ? null : target, submitted.GetAttributeValue<EntityReference>(field)?.Id);
+        Assert.Equal(scenario != "current", submitted.Contains(field));
     }
 
     private static TieredImporter CreateImporter(FakeBulkDataverse fake)

@@ -10,6 +10,8 @@ sidebar_position: 1
 
 **Affected:** PPDS CLI 1.4.3 and earlier, the VS Code extension 1.6.3 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. There is no fixed 1.x version.
 
+The SQL translator in PPDS.Dataverse 1.0.0-beta.3 to 1.0.0-beta.5 can return the wrong rows too. It only reads. Later betas and the stable 1.x versions of PPDS.Dataverse do not contain it, so update to 2.0.1 or later if you use one of these three.
+
 ## What is wrong
 
 SQL run through PPDS can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. In some cases the filter is dropped entirely, so the statement applies to every row in the table. PPDS does not report an error when this happens.

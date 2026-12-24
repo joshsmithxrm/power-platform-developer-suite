@@ -67,7 +67,7 @@ Usage:
     #    "labels": [...], "body": "...", "author": "..."}
     python scripts/ci/check_changelog_entry.py --input-json pr.json
 
-    # Before a release: the shared changelog has a dated section for this version, and
+    # Before a release: the shared changelog has a dated section with entries for this version, and
     # no breaking change is in the section of a version that is not a new major.
     python scripts/ci/check_changelog_entry.py --tag v2.0.0
 
@@ -121,6 +121,8 @@ SHARED_VERSION_RE = re.compile(r"^## \[(?P<version>(?P<core>\d+\.\d+\.\d+)(?:-[0
 BREAKING_ENTRY_RE = re.compile(r"^\s*(?:[-*+]\s+)?\*\*Breaking\b", re.IGNORECASE)
 EXCEPTION_RE = re.compile(r"VERSIONING\.md(?:\)|,)? (?:rule )?3\.[45]\b")
 RELEASE_DATE_RE = re.compile(r"\] - \d{4}-\d{2}-\d{2}\s*$")
+# What scripts/ci/verify_release_inputs.py accepts as release notes: a list item at the start of a line.
+RELEASE_ENTRY_RE = re.compile(r"^[-*] \S", re.MULTILINE)
 TAG_RE = re.compile(r"^v(?P<version>(?P<core>\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?)$")
 BREAKING_HEADING_RE = re.compile(r"^#{2,3}\s+Breaking(\s+changes?)?\s*:?\s*$", re.IGNORECASE)
 BREAKING_LINE_RE = re.compile(r"^\s*[-*]?\s*\**Breaking\**\s*:\**\s*(?P<rest>.*)$", re.IGNORECASE)
@@ -195,10 +197,25 @@ def breaking_version_errors(changelog: str) -> list[str]:
     return errors
 
 
+def section_has_entry(changelog: str, version: str) -> bool:
+    """Whether the shared section of ``version`` has a list item outside HTML comments."""
+    body: list[str] = []
+    inside = False
+    for line in changelog.splitlines():
+        if SECTION_HEADING_RE.match(line):
+            match = SHARED_VERSION_RE.match(line)
+            inside = bool(match) and match.group("version") == version
+        elif inside:
+            body.append(line)
+    return bool(RELEASE_ENTRY_RE.search(HTML_COMMENT_RE.sub("", "\n".join(body))))
+
+
 def check_release(changelog: str, tag: str) -> Result:
     """The shared changelog fits the release of ``tag``.
 
-    A stable version needs a release date. A pre-release may use the open section of its version.
+    A stable version needs a release date. A pre-release may use the open section of its version. Both need an
+    entry: the GitHub release takes its notes from the section and is refused without one, and by then the packages
+    can already be on nuget.org (#2595).
     """
     result = Result()
     match = TAG_RE.match(tag)
@@ -207,16 +224,25 @@ def check_release(changelog: str, tag: str) -> Result:
         return result
     sections = {found.group("version"): line for line in changelog.splitlines()
                 if (found := SHARED_VERSION_RE.match(line))}
-    if not sections.keys() & {match.group("version"), match.group("core")}:
+    # A pre-release without a section of its own uses the one of its version, as its release notes do.
+    version = next((v for v in match.group("version", "core") if v in sections), None)
+    if version is None:
         result.failures.append(
             f"{SHARED_CHANGELOG} has no section for {match.group('version')}. Its newest changes are "
             "under another version, or the section is missing."
         )
-    elif tag == f"v{match.group('core')}" and not RELEASE_DATE_RE.search(sections[tag[1:]]):
-        result.failures.append(
-            f"The section of {tag[1:]} in {SHARED_CHANGELOG} has no release date: \"{sections[tag[1:]].strip()}\". "
-            "End its heading with the date (release runbook, step 2)."
-        )
+    else:
+        if tag == f"v{match.group('core')}" and not RELEASE_DATE_RE.search(sections[version]):
+            result.failures.append(
+                f"The section of {version} in {SHARED_CHANGELOG} has no release date: \"{sections[version].strip()}\". "
+                "End its heading with the date (release runbook, step 2)."
+            )
+        if not section_has_entry(changelog, version):
+            result.failures.append(
+                f"The section of {version} in {SHARED_CHANGELOG} has no entry, so the release would have no notes. "
+                "Under the heading of each package that changed, add a line that starts with \"- \" and says what "
+                "changed for its users (release runbook, step 2)."
+            )
     result.failures.extend(breaking_version_errors(changelog))
     if result.passed:
         result.notes.append(f"{SHARED_CHANGELOG} fits {tag}.")

@@ -901,7 +901,7 @@ public class CycleImportTests
     [InlineData("defaultFiltered")]
     public async Task Import_LookupToAUserInTheData_FollowsTheUserMapping(string kind)
     {
-        // A user's own mapping applies at once. The default user stands in only when this import does not write the user.
+        // A user's own mapping applies at once. A user without one is left out only when this import does not write the user.
         var manager = Record("systemuser", Guid.NewGuid(), "Manager");
         var user = Record("systemuser", Guid.NewGuid(), "User", ("parentsystemuserid", "systemuser", manager.Id));
         var other = Guid.NewGuid();
@@ -917,7 +917,15 @@ public class CycleImportTests
 
         result.Success.Should().BeTrue(target.Report(result));
         target.FirstWriteLookups("systemuser", user.Id).ContainsKey("parentsystemuserid").Should().Be(kind == "mapped");
-        target.FinalLookups()[$"systemuser:{user.Id}.parentsystemuserid"].Should().Be(kind == "default" ? manager.Id : other);
+        if (kind == "defaultFiltered")
+        {
+            target.FinalLookups().Should().BeEmpty();
+            target.DeferredUpdates().Should().BeEmpty("the update would have nothing to set");
+        }
+        else
+        {
+            target.FinalLookups()[$"systemuser:{user.Id}.parentsystemuserid"].Should().Be(kind == "default" ? manager.Id : other);
+        }
         result.Warnings.Count(w => w.Code == ImportWarningCodes.UserMappingFallback).Should().Be(kind == "defaultFiltered" ? 1 : 0);
     }
 
@@ -941,6 +949,32 @@ public class CycleImportTests
         target.FinalLookups().Should().NotContainKey($"account:{account.Id}.ownerid");
         target.FinalLookups().Should().ContainKey($"systemuser:{owner.Id}.new_accountid");
         result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.UserMappingFallback && w.Entity == "account");
+    }
+
+    [Theory]
+    [InlineData(ImportMode.Upsert, true, true)]
+    [InlineData(ImportMode.Upsert, false, true)]
+    [InlineData(ImportMode.Upsert, false, false)]
+    [InlineData(ImportMode.Create, true, true)]
+    [InlineData(ImportMode.Create, false, false)]
+    public async Task Import_RefusedRecordWithoutARequiredUser_SaysThatTheColumnWasLeftOut(ImportMode mode, bool bulk, bool continueOnError)
+    {
+        // The fake refuses the record. What matters is that every way to send it adds the reason.
+        (_useBulkApis, _continueOnError) = (bulk, continueOnError);
+        RequireInTarget("account", "new_reviewerid");
+        _currentUserId = Guid.NewGuid();
+        _userMappings = new UserMappingCollection();
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("account", ("new_reviewerid", "lookup", "systemuser")));
+        var target = new SimulatedTarget(schema);
+        target.Fake.FailingNames.Add("A");
+        target.Fake.SingleWriteFault = _ => new OrganizationServiceFault { ErrorCode = NonRetryableErrorCode, Message = "Value missing" };
+        var account = Record("account", Guid.NewGuid(), "A", ("new_reviewerid", "systemuser", Guid.NewGuid()));
+
+        var result = await RunImportAsync(schema, target, mode, new List<Entity> { account });
+
+        result.RecordsImported.Should().Be(0);
+        result.Errors.Should().ContainSingle(e => e.RecordId == account.Id).Which.Message.Should()
+            .Contain(" The import sent no value for new_reviewerid, because the user there is not in the user mapping");
     }
 
     [Fact]

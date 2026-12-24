@@ -288,6 +288,30 @@ class TestBreakingNeedsANewMajor:
             assert len(result.failures) == 1 and "has no release date" in result.failures[0]
         assert cce.check_release(self.changelog("2.0.0"), "v2.0.0-rc.1").passed
 
+    @pytest.mark.parametrize("body", [
+        "",
+        "### PPDS.Cli\n\n#### Added\n\n### PPDS.Dataverse\n\n#### Fixed\n",
+        "Only an introduction.\n",
+        "### PPDS.Cli\n\n- \n",
+        "### PPDS.Cli\n\n<!--\n- An example entry.\n-->\n",
+    ], ids=["empty", "only headings", "only text", "bare marker", "only a comment"])
+    @pytest.mark.parametrize("tag,version", [
+        ("v2.0.2", "2.0.2"), ("v2.0.2-rc.1", "2.0.2"), ("v2.0.2-rc.1", "2.0.2-rc.1"),
+    ])
+    def test_a_release_needs_an_entry(self, tmp_path, capsys, tag, version, body):
+        # The sections around it have entries, which must not count for this one.
+        text = (f"# Changelog\n\n## [2.1.0] - Unreleased\n\n- Next (#5).\n\n## [{version}] - 2026-12-25\n\n{body}\n"
+                "## [2.0.1] - 2026-12-24\n\n### PPDS.Cli\n\n- Earlier (#1).\n")
+        path = tmp_path / "CHANGELOG.md"
+        path.write_text(text, encoding="utf-8")
+        assert cce.main(["--tag", tag, "--repo-root", str(tmp_path)]) == 1
+        failures = cce.check_release(text, tag).failures
+        assert len(failures) == 1 and f"The section of {version} in CHANGELOG.md has no entry" in failures[0]
+        assert 'add a line that starts with "- "' in capsys.readouterr().out
+
+        path.write_text(text.replace("\n## [2.0.1]", "\n- Fixed the thing (#4).\n\n## [2.0.1]"), encoding="utf-8")
+        assert cce.main(["--tag", tag, "--repo-root", str(tmp_path)]) == 0
+
     def test_release_mode_without_a_changelog_exits_2(self, tmp_path):
         assert cce.main(["--tag", "v2.0.0", "--repo-root", str(tmp_path)]) == 2
 

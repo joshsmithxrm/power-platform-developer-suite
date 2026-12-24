@@ -1685,14 +1685,19 @@ namespace PPDS.Migration.Import
                 try
                 {
                     var teams = new List<(string Field, EntityReference Team)>();
-                    var importerFields = new List<string>();
+                    var usersLeftOut = new List<string>();
                     var prepared = PrepareRecordForImport(
                         source, transformed, deferredSet, fieldMetadata, context, options, effectiveMode, teams,
-                        importerFields, out var ownerLeftOut);
+                        usersLeftOut, out var ownerLeftOut);
                     if (ownerLeftOut)
                         context.UserFallbacks.AddOwner(entityName, prepared.Id);
-                    if (importerFields.Count > 0)
-                        context.UserFallbacks.AddOther(entityName, prepared.Id, importerFields);
+                    if (usersLeftOut.Count > 0)
+                    {
+                        context.UserFallbacks.AddOther(entityName, prepared.Id, usersLeftOut);
+                        var required = usersLeftOut.Where(field => context.Lookups!.IsRequired(entityName, field)).ToArray();
+                        if (required.Length > 0 && prepared.Id != Guid.Empty)
+                            result.RequiredUsersLeftOut[prepared.Id] = required;
+                    }
                     // A row refused above is not sent, so its team references are not counted.
                     foreach (var (field, team) in teams)
                         teamsNotImported.Add(preparedRecords.Count, field, team);
@@ -1857,7 +1862,7 @@ namespace PPDS.Migration.Import
                 : effectiveMode == ImportMode.Update ? result.SuccessCount : 0;
             if (result.Errors.Count == 0 && bulkResult.Errors.Count > 0)
             {
-                result.Errors = WriteErrors(entityName, effectiveMode, bulkResult.Errors);
+                result.Errors = WriteErrors(result, effectiveMode, bulkResult.Errors);
             }
             result.Success = !result.LaterPhasesSkipped && bulkResult.FailureCount == 0 && bulkResult.SuccessCount == preparedRecords.Count;
         }
@@ -1879,7 +1884,7 @@ namespace PPDS.Migration.Import
 
             if (completed.Errors.Count > 0)
             {
-                var errors = WriteErrors(result.EntityLogicalName, mode, completed.Errors);
+                var errors = WriteErrors(result, mode, completed.Errors);
                 if (indices != null)
                 {
                     foreach (var error in errors)
@@ -1895,8 +1900,10 @@ namespace PPDS.Migration.Import
         }
 
         private static List<MigrationError> WriteErrors(
-            string entityName, ImportMode effectiveMode, IReadOnlyList<BulkOperationError> errors)
+            EntityImportResult result, ImportMode effectiveMode, IReadOnlyList<BulkOperationError> errors)
         {
+            var entityName = result.EntityLogicalName;
+
             // Only the failed request can establish that the named target was in its batch.
             // The prepared input also contains other probes, batches and impersonated groups.
             // Project the shared batch evidence once, before discarding unsupported advice.
@@ -1917,20 +1924,31 @@ namespace PPDS.Migration.Import
                         .ToHashSet();
                 }
 
-                allErrors.Add(WriteError(entityName, effectiveMode, error, confirmedSiblingIds, evidence));
+                allErrors.Add(WriteError(result, effectiveMode, error, confirmedSiblingIds, evidence));
             }
 
             return allErrors;
         }
 
         private static MigrationError WriteError(
-            string entityName,
+            EntityImportResult result,
             ImportMode mode,
             BulkOperationError error,
             ISet<Guid>? confirmedSiblingIds = null,
             IReadOnlyList<BatchFailureDiagnostic>? diagnostics = null,
             int? inputIndex = null)
         {
+            var entityName = result.EntityLogicalName;
+            var message = error.Message;
+            // Only Dataverse knows whether it needs the value: the record can exist already, and
+            // Dataverse can fill a required column itself. It cannot say that the import left the value out.
+            if (!error.IsUnconfirmed && error.RecordId is Guid id &&
+                result.RequiredUsersLeftOut.TryGetValue(id, out var leftOut))
+            {
+                message += $" The import sent no value for {string.Join(", ", leftOut)}, because the user there is not in the " +
+                    "user mapping. A new record can need it: the target marks it as required. Map the user or set a default user.";
+            }
+
             return new MigrationError
             {
                 Phase = MigrationPhase.Importing,
@@ -1940,7 +1958,7 @@ namespace PPDS.Migration.Import
                 RecordId = error.RecordId,
                 ErrorCode = error.ErrorCode,
                 Operation = mode.ToString(),
-                Message = error.Message,
+                Message = message,
                 Diagnostics = diagnostics,
                 RefusedBatch = error.RefusedBatch,
                 Pattern = mode switch
@@ -1982,7 +2000,7 @@ namespace PPDS.Migration.Import
                 if (errors.Count == 0) return;
                 result.FailureCount += errors.Count(error => !error.IsUnconfirmed);
                 result.Errors = result.Errors.Concat(errors.Select(error => WriteError(
-                    entityName, effectiveMode, error, inputIndex: inputIndices?[error.Index]))).ToArray();
+                    result, effectiveMode, error, inputIndex: inputIndices?[error.Index]))).ToArray();
             }
 
             Exception? primary = null;
@@ -2078,7 +2096,7 @@ namespace PPDS.Migration.Import
                         {
                             // A stopped owner group never reaches the normal index remapping step.
                             throw new ImportFailureException(WriteError(
-                                entityName, effectiveMode, error, inputIndex: inputIndices?[i]));
+                                result, effectiveMode, error, inputIndex: inputIndices?[i]));
                         }
 
                         failureCount++;
@@ -2253,7 +2271,7 @@ namespace PPDS.Migration.Import
                 if (groupResult.Errors.Count > 0)
                 {
                     var remapped = allErrors.GetRange(allErrors.Count - groupResult.Errors.Count, groupResult.Errors.Count);
-                    mappedErrors.AddRange(WriteErrors(entityName, effectiveMode, remapped));
+                    mappedErrors.AddRange(WriteErrors(result, effectiveMode, remapped));
                 }
                 if (groupResult.WasCancelled || (!options.ContinueOnError && !groupResult.IsSuccess))
                 {
@@ -2301,7 +2319,7 @@ namespace PPDS.Migration.Import
             ImportOptions options,
             ImportMode effectiveMode,
             List<(string Field, EntityReference Team)> teamsNotImported,
-            List<string> importerFields,
+            List<string> usersLeftOut,
             out bool ownerLeftOut)
         {
             ownerLeftOut = false;
@@ -2347,8 +2365,12 @@ namespace PPDS.Migration.Import
                         continue;
                     }
 
-                    if (context.Lookups.SendsImporter(er))
-                        importerFields.Add(attr.Key);
+                    if (context.Lookups.LeavesUserOut(er))
+                    {
+                        usersLeftOut.Add(attr.Key);
+                        continue;
+                    }
+
                     var mappedRef = RemapUser(er, options);
                     if (mappedRef == null)
                     {
@@ -2440,11 +2462,6 @@ namespace PPDS.Migration.Import
                     return new EntityReference(EntityNames.SystemUser, options.AcknowledgedUserId.Value);
                 }
 
-                // Respect the configured current-user fallback.
-                if (options.UserMappings.UseCurrentUserAsDefault && options.CurrentUserId.HasValue)
-                {
-                    return new EntityReference(EntityNames.SystemUser, options.CurrentUserId.Value);
-                }
             }
 
             return null;

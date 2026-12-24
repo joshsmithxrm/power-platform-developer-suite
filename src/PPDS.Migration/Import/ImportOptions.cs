@@ -81,7 +81,7 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Gets or sets the user mappings for remapping user references.
-        /// Mappings and configured fallbacks apply to owners and other user references.
+        /// Mappings and the default user apply to owners and other user references.
         /// </summary>
         public UserMappingCollection? UserMappings { get; set; }
 
@@ -117,13 +117,14 @@ namespace PPDS.Migration.Import
         public bool SkipMissingColumns { get; set; } = false;
 
         /// <summary>
-        /// Gets or sets the current user's ID for fallback when user mappings can't resolve a reference.
+        /// Gets or sets the ID of the importing user. Set it so that an import leaves out users who are not in the mapping.
         /// </summary>
         /// <remarks>
         /// <para>
         /// When <see cref="UserMappings"/> has <see cref="UserMappingCollection.UseCurrentUserAsDefault"/> set to true,
-        /// and a user column other than the owner cannot be resolved through explicit mappings, this ID is used as the
-        /// fallback. An owner does not need it: see <see cref="UserMappingCollection.UseCurrentUserAsDefault"/>.
+        /// and this ID is set, a user column other than the owner whose user is not in the mapping is left out of the
+        /// write. The ID itself is not written there. An owner is left out with or without it: see
+        /// <see cref="UserMappingCollection.UseCurrentUserAsDefault"/>.
         /// </para>
         /// <para>
         /// This should be set to the WhoAmI user ID of the importing service principal or user.
