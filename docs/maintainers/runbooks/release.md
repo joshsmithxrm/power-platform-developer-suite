@@ -79,8 +79,8 @@ dates, changelogs and documents. Anything else needs a new candidate.
 - While the section has a date, the Changelog Check accepts no new entry in it. If the candidate fails, the pull request
   with the fix sets the section back to `Unreleased`. Set the date again before the next candidate.
 - Run `python scripts/ci/check_changelog_entry.py --tag v<X.Y.Z>`, with the number of the stable version also when a
-  candidate comes first. It checks that the section exists, that a stable version has a date, and that a breaking change is
-  only in a new major version. The release workflows run it too, but only after the tag was pushed.
+  candidate comes first. It checks that the section exists and has an entry, that a stable version has a date, and that a
+  breaking change is only in a new major version. The release workflows run it too, but only after the tag was pushed.
 - Read the introduction of the section in the root `CHANGELOG.md`. If the section is too long for a GitHub release, the
   notes there are only this introduction, the number of changes and a link.
 - **Open the next version**: after a stable release, add the next `## [X.Y.Z] - Unreleased` section to the same
