@@ -401,6 +401,48 @@ describe('Data Explorer: Load More and Export after the panel switched environme
     });
 });
 
+// #2074: Clear emptied only the webview, so the cleared query could still be exported and run again.
+describe('Data Explorer: after Clear', () => {
+    async function runThenClear(language: 'sql' | 'xml'): Promise<ReturnType<typeof setupPanel>> {
+        const setup = setupPanel();
+        await setup.panel.handleMessage({ command: 'executeQuery', sql: language === 'xml' ? FETCH : FIRST, language });
+        expect(setup.panel.allRecords).toHaveLength(1);
+        await setup.panel.handleMessage({ command: 'clearResults' });
+        setup.daemon.querySql.mockClear();
+        setup.daemon.queryFetch.mockClear();
+        return setup;
+    }
+
+    it.each([undefined, 'csv', 'clipboard'])('Export (%s) sends nothing and asks for a query', async format => {
+        const { panel, daemon } = await runThenClear('sql');
+        await panel.handleMessage({ command: 'exportResults', format });
+        expect(daemon.queryExport).not.toHaveBeenCalled();
+        expect(host.quickPick).not.toHaveBeenCalled();
+        expect(host.warning).toHaveBeenCalledWith('No results to export for Target Env. Run a query first.');
+    });
+
+    it('Refresh and Load More send nothing', async () => {
+        const { panel, daemon } = await runThenClear('xml');
+        await panel.handleMessage({ command: 'refresh' });
+        await panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
+        expect(daemon.querySql).not.toHaveBeenCalled();
+        expect(daemon.queryFetch).not.toHaveBeenCalled();
+    });
+
+    it('a query that is still running shows its result, which can be exported', async () => {
+        const { panel, daemon, posted } = setupPanel();
+        const held = holdAnswer(daemon, FIRST);
+        const running = panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        await vi.waitFor(() => expect(held.sent()).toBe(true));
+        await panel.handleMessage({ command: 'clearResults' });
+        held.answer().resolve(response());
+        await running;
+        expect(posted().at(-1)).toMatchObject({ command: 'queryResult' });
+        await panel.handleMessage({ command: 'exportResults', format: 'clipboard' });
+        expect(daemon.queryExport).toHaveBeenCalledOnce();
+    });
+});
+
 describe('Data Explorer: Cancel during Load More', () => {
     async function holdPage(panel: any, daemon: any): Promise<{ page: () => Held; token: () => any; loading: Promise<void> }> {
         daemon.queryFetch.mockResolvedValueOnce(response({ records: [{ name: 'Page 1' }], moreRecords: true, pagingCookie: 'cookie' }));
@@ -440,6 +482,21 @@ describe('Data Explorer: Cancel during Load More', () => {
         await held.loading;
         expect(posted().at(-1)).toEqual({ command: 'loadMoreCancelled', message: expect.stringContaining('Load More cancelled') });
         expect(panel.allRecords).toEqual([{ name: 'Page 1' }]);
+    });
+
+    it.each(['arrives', 'fails'])('Clear cancels the page request, and nothing is shown when the page still %s', async outcome => {
+        const { panel, daemon, posted } = setupPanel();
+        const held = await holdPage(panel, daemon);
+        await panel.handleMessage({ command: 'clearResults' });
+        expect(held.token().isCancellationRequested).toBe(true);
+        expect(posted().at(-1)).toEqual({ command: 'queryCancelled', message: 'Run a query to see results' });
+        const afterClear = posted().length;
+        if (outcome === 'arrives') held.page().resolve(response({ records: [{ name: 'Page 2' }] }));
+        else held.page().reject(new ResponseError(-32800, 'The request was cancelled.'));
+        await held.loading;
+        expect(posted().slice(afterClear)).toEqual([]);
+        expect(panel.allRecords).toEqual([]);
+        expect(panel.lastResult).toBeUndefined();
     });
 
     it('a page that arrives without a cancel is appended', async () => {

@@ -55,8 +55,8 @@ public static class TruncateCommand
 
         var batchSizeOption = new Option<int>("--batch-size")
         {
-            Description = "Records per delete batch (default: 1000)",
-            DefaultValueFactory = _ => 1000
+            Description = "Records per delete batch (default: 100)",
+            DefaultValueFactory = _ => 100
         };
         batchSizeOption.Validators.Add(result =>
         {
@@ -397,7 +397,7 @@ public static class TruncateCommand
             $"Stopped: a read or a delete failed ({result.InterruptionCode}); the counts are what was deleted " +
             "before it, and any records after it were not attempted and remain.",
         DataTruncateStopReason.StoppedOnError =>
-            "Stopped at the first error; the records after it were not attempted and remain. Use --continue-on-error " +
+            "Stopped at the first error; the records not attempted by then remain. Use --continue-on-error " +
             "to go on with the other records.",
         DataTruncateStopReason.DeletedRecordReadAgain =>
             "Stopped: a record already attempted was read again, so the counts are not certain. Records remain.",

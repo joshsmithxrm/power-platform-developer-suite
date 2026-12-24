@@ -268,6 +268,9 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             case 'cancelQuery':
                 this.cancelQuery();
                 break;
+            case 'clearResults':
+                this.clearResults();
+                break;
             case 'convertQuery': {
                 const { sql, toLanguage } = message;
                 if (toLanguage === 'xml') {
@@ -371,6 +374,20 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         this.lastResult = undefined;
         this.lastResultTarget = undefined;
         this.allRecords = [];
+    }
+
+    /**
+     * Clear was clicked. A Load More page belongs to the cleared result, so it is cancelled and not shown when it
+     * still arrives. A query that is running keeps running: its answer is a new result.
+     */
+    private clearResults(): void {
+        this.clearLastResult();
+        const page = this.pageCts;
+        if (!page) return;
+        this.pageCts = undefined;
+        page.cancel();
+        // While a new query runs, the webview shows that one.
+        if (!this.activeExecution) this.postMessage({ command: 'queryCancelled', message: 'Run a query to see results' });
     }
 
     // QueryPanel uses its own initEnvironment() flow — these hooks are unused

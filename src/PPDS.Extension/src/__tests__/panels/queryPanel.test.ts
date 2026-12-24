@@ -31,6 +31,7 @@ describe('QueryPanel message types', () => {
                 { command: 'requestCompletions', requestId: 1, sql: 'SELECT ', cursorOffset: 7, language: 'sql' },
                 { command: 'webviewError', error: 'test', stack: 'trace' },
                 { command: 'cancelQuery' },
+                { command: 'clearResults' },
                 { command: 'convertQuery', sql: '<fetch><entity name="account"/></fetch>', toLanguage: 'sql' },
                 { command: 'refresh' },
                 { command: 'requestEnvironmentList' },
