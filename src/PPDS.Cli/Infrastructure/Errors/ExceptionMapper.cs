@@ -198,7 +198,7 @@ public static class ExceptionMapper
                 or HttpRequestException or System.Net.Sockets.SocketException or TimeoutException or TaskCanceledException);
 
     /// <summary>On Linux, the library of the keyring that holds the secret is not installed (#2547).</summary>
-    private static AuthenticationException? FindMissingKeyringLibrary(Exception ex)
+    public static AuthenticationException? FindMissingKeyringLibrary(Exception ex)
         => Chain(ex).OfType<AuthenticationException>().FirstOrDefault(cause =>
             cause is { ErrorCode: ErrorCodes.Auth.CredentialStoreFailure, InnerException: DllNotFoundException });
 

@@ -321,6 +321,7 @@ public sealed class ProfileConnectionSource : IDisposable
     /// <summary>The code of what stopped the connection: the sign-in's own, or <c>Connection.Failed</c>.</summary>
     internal static string ErrorCodeOf(Exception ex) => ex switch
     {
+        _ when NativeCredentialStore.IsKeyringLibraryMissing(ex) => "Connection.Failed",
         AuthenticationException auth => auth.ErrorCode ?? "Auth.InvalidCredentials",
         Microsoft.Identity.Client.MsalException => "Auth.InvalidCredentials",
         _ => ex.Data[ErrorCodeData.Key] as string ?? "Connection.Failed"

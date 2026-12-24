@@ -180,7 +180,8 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
         }
         catch (DllNotFoundException ex) when (_plaintextStore != null)
         {
-            throw KeyringLibraryMissing(ex);
+            throw KeyringLibraryMissing(ex, "A secret that was saved in the keyring may still be there. If you never saved one there, there is nothing left to do. "
+                + $"Otherwise {InstallKeyringLibrary}, and delete the entry for the account '{key}' from the keyring.");
         }
         catch (AuthenticationException ex) when (removedPlaintext)
         {
@@ -285,16 +286,28 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
     /// The error for Linux without libsecret. The runtime's own message lists every path it tried and not what to install (#2547).
     /// Trying again does not help, so the connection pool does not.
     /// </summary>
-    private static AuthenticationException KeyringLibraryMissing(DllNotFoundException ex)
+    /// <param name="ex">What the runtime said.</param>
+    /// <param name="whatToDo">The advice, when it is not how to save or read a secret.</param>
+    internal static AuthenticationException KeyringLibraryMissing(DllNotFoundException ex, string? whatToDo = null)
         => new(
-            "The keyring cannot be used, because the library libsecret is not installed. "
-                + "Install the package libsecret-1-0 (Debian, Ubuntu) or libsecret (Fedora); it needs a keyring such as GNOME Keyring or KWallet. "
-                + "Or create the profile with 'ppds auth create --accept-cleartext-caching', which saves its secret in a plain-text file.",
+            "The keyring cannot be used, because the library libsecret is not installed. " + (whatToDo
+                ?? $"To use it, {InstallKeyringLibrary}. "
+                + "Or create the profile with 'ppds auth create --accept-cleartext-caching', which saves its secret in a plain-text file."),
             CredentialStoreFailureErrorCode,
             ex)
         {
             Data = { [InteractiveSignInGuard.NoRetryKey] = CredentialStoreFailureErrorCode }
         };
+
+    private const string InstallKeyringLibrary =
+        "install the package libsecret-1-0 (Debian, Ubuntu) or libsecret (Fedora) and a keyring such as GNOME Keyring or KWallet";
+
+    /// <summary>
+    /// Whether this is <see cref="KeyringLibraryMissing"/>. A connection or lookup that ended with it keeps the connection's
+    /// own code, as before it had a text of its own (docs/VERSIONING.md 3.6).
+    /// </summary>
+    internal static bool IsKeyringLibraryMissing(Exception ex)
+        => ex is AuthenticationException { ErrorCode: CredentialStoreFailureErrorCode, InnerException: DllNotFoundException };
 
     /// <summary>
     /// Gets the list of all applicationIds in the manifest of one store.

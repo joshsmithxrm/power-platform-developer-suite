@@ -97,7 +97,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             if (!CanUseGlobalDiscovery(_profile.AuthMethod))
             {
                 return EnvironmentResolutionResult.Failed(
-                    $"Failed to connect to environment: {directResult.ErrorMessage}", directResult.ErrorCode);
+                    $"Failed to connect to environment: {directResult.ErrorMessage}", directResult.ErrorCode, directResult.Cause);
             }
 
             // Fall through to Global Discovery for interactive profiles
@@ -169,7 +169,7 @@ public sealed class EnvironmentResolutionService : IDisposable
         }
         catch (Exception ex)
         {
-            return EnvironmentResolutionResult.Failed($"Direct connection failed: {ex.Message}", ProfileConnectionSource.ErrorCodeOf(ex));
+            return EnvironmentResolutionResult.Failed($"Direct connection failed: {ex.Message}", ProfileConnectionSource.ErrorCodeOf(ex), ex);
         }
     }
 
@@ -284,7 +284,7 @@ public sealed class EnvironmentResolutionService : IDisposable
                 $"BAP API access denied. {ex.Message}",
                 AuthErrorCodes.BapApiForbidden);
         }
-        catch (AuthenticationException ex)
+        catch (AuthenticationException ex) when (!NativeCredentialStore.IsKeyringLibraryMissing(ex))
         {
             return EnvironmentResolutionResult.Failed(
                 $"BAP Environment Discovery failed: {ex.Message}",
@@ -292,7 +292,7 @@ public sealed class EnvironmentResolutionService : IDisposable
         }
         catch (Exception ex)
         {
-            return EnvironmentResolutionResult.Failed($"BAP Environment Discovery failed: {ex.Message}", ex.Data[ErrorCodeData.Key] as string ?? "Connection.DiscoveryFailed");
+            return EnvironmentResolutionResult.Failed($"BAP Environment Discovery failed: {ex.Message}", ex.Data[ErrorCodeData.Key] as string ?? "Connection.DiscoveryFailed", ex);
         }
     }
 
@@ -413,6 +413,11 @@ public sealed class EnvironmentResolutionResult
     /// </summary>
     public string? ErrorCode { get; private init; }
 
+    /// <summary>
+    /// Gets the exception behind a failed connection or lookup, when it was one. Its text can hold the server's own.
+    /// </summary>
+    public Exception? Cause { get; private init; }
+
     private EnvironmentResolutionResult() { }
 
     /// <summary>
@@ -431,13 +436,14 @@ public sealed class EnvironmentResolutionResult
     /// <summary>
     /// Creates a failed result.
     /// </summary>
-    public static EnvironmentResolutionResult Failed(string errorMessage, string? errorCode = null)
+    public static EnvironmentResolutionResult Failed(string errorMessage, string? errorCode = null, Exception? cause = null)
     {
         return new EnvironmentResolutionResult
         {
             Success = false,
             ErrorMessage = errorMessage,
-            ErrorCode = errorCode
+            ErrorCode = errorCode,
+            Cause = cause
         };
     }
 }
