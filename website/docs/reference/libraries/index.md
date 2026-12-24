@@ -10,17 +10,15 @@ The Power Platform Developer Suite (PPDS) ships a set of focused .NET libraries 
 
 ## Packages
 
-| Package | Published stable version | Target | Description |
+| Package | Version | Target | Description |
 |---------|---------|--------|-------------|
-| [`PPDS.Dataverse`](https://www.nuget.org/packages/PPDS.Dataverse) | `1.3.2` | `net8.0;net9.0;net10.0` | Connection pooling, bulk operations, throttle-aware resilience |
-| [`PPDS.Migration`](https://www.nuget.org/packages/PPDS.Migration) | `1.2.2` | `net8.0;net9.0;net10.0` | Parallel exporter and tiered importer over CMT-format archives |
-| [`PPDS.Plugins`](https://www.nuget.org/packages/PPDS.Plugins) | `3.0.1` | `net462` | Declarative attributes for plugin steps, images, and Custom APIs |
+| [`PPDS.Dataverse`](https://www.nuget.org/packages/PPDS.Dataverse) | `2.0.0` | `net8.0;net9.0;net10.0` | Connection pooling, bulk operations, throttle-aware resilience |
+| [`PPDS.Migration`](https://www.nuget.org/packages/PPDS.Migration) | `2.0.0` | `net8.0;net9.0;net10.0` | Parallel exporter and tiered importer over CMT-format archives |
+| [`PPDS.Plugins`](https://www.nuget.org/packages/PPDS.Plugins) | `3.1.1` | `net462` | Declarative attributes for plugin steps, images, and Custom APIs |
 | [`PPDS.Auth`](https://www.nuget.org/packages/PPDS.Auth) | `1.1.2` | `net8.0;net9.0;net10.0` | Not published since PPDS 2.0: credential providers and sign-in profiles |
 | [`PPDS.Query`](https://www.nuget.org/packages/PPDS.Query) | `1.0.2` | `net8.0;net9.0;net10.0` | Retired in PPDS 2.0: SQL engine and ADO.NET provider |
 
-Versions above were verified from public packages on October 30, 2026.
-See the [maintenance release notes](../releases/maintenance-2026-10.md) for
-the changes and validation scope.
+Coming from 1.x? See [what changed in the libraries](../../guides/upgrade-to-2.0.md#net-libraries).
 
 `PPDS.Plugins` targets `net462` as a compatibility baseline; plugin consumers
 can target .NET Framework 4.6.2 through 4.8. The CLI's accepted package asset
@@ -222,7 +220,7 @@ public class ProcessOrderPlugin : IPlugin
 
 ## PPDS.Auth
 
-PPDS 2.0 does not publish this package any more. It is now a part of the CLI and the MCP server, and its types can change in any release. The published 1.x versions stay on NuGet, and 1.1.2 is the last one. It gets no further fixes once PPDS 2.0 is out.
+PPDS 2.0 does not publish this package any more. It is now a part of the CLI and the MCP server, and its types can change in any release. The published 1.x versions stay on NuGet, and 1.1.2 is the last one. It gets no further fixes.
 
 | You used it for | Use instead |
 |---|---|
