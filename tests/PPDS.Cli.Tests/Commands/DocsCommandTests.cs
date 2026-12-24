@@ -59,6 +59,6 @@ public class DocsCommandTests
     public void DocsUrl_PointsToGitHubPagesSite()
     {
         Assert.Contains("github.io", DocsCommand.DocsUrl);
-        Assert.Contains("ppds-docs", DocsCommand.DocsUrl);
+        Assert.Equal("https://joshsmithxrm.github.io/power-platform-developer-suite/", DocsCommand.DocsUrl);
     }
 }

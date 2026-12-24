@@ -4,7 +4,7 @@
 
 **Power Platform Developer Suite (PPDS)** gives developers and AI agents tools to query Microsoft Dataverse, investigate plug-in failures, and move data between environments. Explore a problem in VS Code, repeat the work from a terminal, or embed it in a C# application.
 
-[Install PPDS for VS Code](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) · [Read the docs](https://joshsmithxrm.github.io/ppds-docs/) · [Use PPDS with an AI agent](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills)
+[Install PPDS for VS Code](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) · [Read the docs](https://joshsmithxrm.github.io/power-platform-developer-suite/) · [Use PPDS with an AI agent](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/getting-started/ai-agent-skills)
 
 [![Build](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml/badge.svg)](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-486337)](LICENSE)
@@ -20,10 +20,10 @@
 | I want to… | Start with |
 | --- | --- |
 | Query records or inspect a failing plug-in in my editor | [PPDS for VS Code](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) for notebooks, traces, and registration |
-| Repeat an operation from a terminal or pipeline | [PPDS CLI](https://joshsmithxrm.github.io/ppds-docs/docs/reference/cli), the `ppds` command |
-| Give my agent tools to inspect an environment | [PPDS MCP](https://joshsmithxrm.github.io/ppds-docs/docs/reference/mcp), the Model Context Protocol server (`ppds-mcp-server`) |
-| Let my agent work with the CLI | [Use PPDS with an AI agent](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills). PPDS Skills 0.1.2 and earlier are for PPDS 1.x |
-| Use pooled connections, bulk operations, or migration in C# | [PPDS .NET SDK](https://joshsmithxrm.github.io/ppds-docs/docs/reference/libraries), available as NuGet libraries |
+| Repeat an operation from a terminal or pipeline | [PPDS CLI](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/cli), the `ppds` command |
+| Give my agent tools to inspect an environment | [PPDS MCP](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/mcp), the Model Context Protocol server (`ppds-mcp-server`) |
+| Let my agent work with the CLI | [Use PPDS with an AI agent](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/getting-started/ai-agent-skills). PPDS Skills 0.1.2 and earlier are for PPDS 1.x |
+| Use pooled connections, bulk operations, or migration in C# | [PPDS .NET SDK](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/libraries), available as NuGet libraries |
 
 ## Quick start
 
@@ -35,7 +35,7 @@ ppds auth create --environment https://yourorg.crm.dynamics.com
 ppds query sql "SELECT TOP 1 name, accountid FROM account" --environment https://yourorg.crm.dynamics.com
 ```
 
-A successful read returns up to one account visible to your identity. In VS Code you can run the same SQL in a PPDS notebook using the bundled daemon. [Authentication guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/authentication) · [CLI installation and runtime support](docs/maintainers/RELEASE.md#distributed-native-runtime)
+A successful read returns up to one account visible to your identity. In VS Code you can run the same SQL in a PPDS notebook using the bundled daemon. [Authentication guide](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/authentication) · [CLI installation and runtime support](docs/maintainers/RELEASE.md#distributed-native-runtime)
 
 ## NuGet libraries
 

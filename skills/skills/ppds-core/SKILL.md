@@ -11,7 +11,7 @@ metadata:
 
 PPDS (Power Platform Developer Suite) is a typed CLI, an MCP server, a VS Code
 extension and NuGet libraries over Microsoft Dataverse. Docs:
-https://joshsmithxrm.github.io/ppds-docs/
+https://joshsmithxrm.github.io/power-platform-developer-suite/
 
 ```bash
 dotnet tool install -g PPDS.Cli   # CLI: `ppds`   (update: dotnet tool update -g PPDS.Cli)
