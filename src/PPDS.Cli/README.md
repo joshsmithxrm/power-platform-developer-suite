@@ -540,7 +540,7 @@ Options:
 - `--dry-run` - Preview record count without deleting
 - `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
 - `--confirm-env` - Confirm a protected environment by its full URL
-- `--batch-size` - Records per delete batch (default: 1000, max: 1000)
+- `--batch-size` - Records per delete batch (default: 100, max: 1000)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
 - `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, a batch stops at its first failure and no further records are read; batches already sent finish
