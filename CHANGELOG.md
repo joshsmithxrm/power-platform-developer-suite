@@ -493,6 +493,7 @@ Version 1.5.0 was prepared but never released, so these changes are new in 2.0.0
 
 #### Fixed
 
+- A sign-in in the browser that nobody finishes stops after 5 minutes, and a tool that chooses an environment then answers with `Auth.SignInTimedOut`. One that is cancelled answers with `Operation.Cancelled`. Before, the tool waited without an end.
 - The server signs in with a user account's saved sign-in on macOS (#2567). It stopped with `Value cannot be null. (Parameter 'keyChainServiceName')`.
 - **Breaking for clients that match `Operation.Internal` on a refused read: the answer now says why.** `ppds_query_fetch`, `ppds_data_schema` and `ppds_metadata_entity` answered "An internal error occurred", so an agent could not correct its request. They now report `Query.ExecutionFailed` with Dataverse's reason, `Query.InvalidFetchXml` for FetchXML that cannot be read, and, for the two tools that take a table, `Operation.NotFound` for one that does not exist. The tools that list or show plug-in traces, plug-ins, solutions and tables give the reason too; `ppds_plugin_traces_list`, `ppds_solutions_list` and `ppds_solutions_components` keep their error code. When a saved sign-in is missing or cannot be read, every tool says how to sign in, with `Auth.InteractiveSignInBlocked` or `Auth.TokenCacheUnavailable` (#2357).
 - `ppds_plugin_traces_list` says that its name filters match a part of a name (#2364).
