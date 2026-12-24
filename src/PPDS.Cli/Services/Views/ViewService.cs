@@ -32,15 +32,6 @@ public class ViewService : IViewService
     private readonly ILogger<ViewService> _logger;
     private readonly IEnvironmentConfirmationService _confirmation;
 
-    public ViewService(
-        IDataverseConnectionPool pool,
-        ICachedMetadataProvider cachedMetadata,
-        IShakedownGuard guard,
-        ILogger<ViewService> logger)
-        : this(pool, cachedMetadata, guard, logger, MissingEnvironmentConfirmationService.Instance)
-    {
-    }
-
     /// <summary>Creates a view service with session-owned target acknowledgement for writes.</summary>
     public ViewService(
         IDataverseConnectionPool pool,

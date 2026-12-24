@@ -223,6 +223,31 @@ public class ConnectionServiceTests
         _mockTokenProvider.Verify(x => x.GetFlowApiTokenAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    public async Task ListAsync_Denied_EndsWithTheAuthExitCode(HttpStatusCode status)
+    {
+        _mockTokenProvider
+            .Setup(x => x.GetFlowApiTokenAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PowerPlatformToken
+            {
+                AccessToken = "test-token",
+                ExpiresOn = DateTimeOffset.UtcNow.AddHours(1),
+                Resource = "https://service.powerapps.com"
+            });
+        var service = new ConnectionService(
+            _mockTokenProvider.Object, _cloud, _environmentId, _mockLogger.Object, CreateMockHttpClient(status, "{}"));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => service.ListAsync());
+
+        // What 'connections list' does with it (#2515).
+        var (error, exit) = PPDS.Cli.Infrastructure.Errors.ExceptionMapper.MapWithExitCode(ex);
+        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ErrorCodes.Auth.InsufficientPermissions, error.Code);
+        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.AuthError, exit);
+        Assert.Contains("Service principals have limited access", error.Message);
+    }
+
     // Guard (#1827): GetAsync keeps the code and message it has always given a denied caller, so CLI output is unchanged.
     [Theory]
     [InlineData(HttpStatusCode.Forbidden)]

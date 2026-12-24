@@ -6,6 +6,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Solutions;
 using PPDS.Cli.Services.WebResources;
+using PPDS.Dataverse.Models;
 
 namespace PPDS.Cli.Commands.WebResources;
 
@@ -14,6 +15,9 @@ namespace PPDS.Cli.Commands.WebResources;
 /// </summary>
 public static class ListCommand
 {
+    // The real parser can use an isolated service provider in offline command tests.
+    internal static readonly AsyncLocal<Func<CancellationToken, Task<ServiceProvider>>?> ConnectOverride = new();
+
     public static Command Create()
     {
         var namePatternArgument = new Argument<string?>("name-pattern")
@@ -95,13 +99,15 @@ public static class ListCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = ConnectOverride.Value is { } connect
+                ? await connect(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken);
 
             var webResourceService = serviceProvider.GetRequiredService<IWebResourceService>();
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
@@ -117,7 +123,16 @@ public static class ListCommand
             if (solution != null)
             {
                 var solutionService = serviceProvider.GetRequiredService<ISolutionService>();
-                var solutionInfo = await solutionService.GetAsync(solution, cancellationToken);
+                SolutionInfo? solutionInfo;
+                try
+                {
+                    solutionInfo = await solutionService.GetAsync(solution, cancellationToken);
+                }
+                catch (Exception ex) when (WebResourceReadFailure.TranslateUnreachable(ex, "the solution", cancellationToken) is { } failure)
+                {
+                    throw failure;
+                }
+
                 if (solutionInfo == null)
                 {
                     var error = new StructuredError(
@@ -134,10 +149,19 @@ public static class ListCommand
             // Use textOnly if type filter is specifically "text"
             var textOnly = type != null && type.Equals("text", StringComparison.OrdinalIgnoreCase);
 
-            var listResult = await webResourceService.ListAsync(
-                solutionId: solutionId,
-                textOnly: textOnly,
-                cancellationToken: cancellationToken);
+            ListResult<WebResourceInfo> listResult;
+            try
+            {
+                listResult = await webResourceService.ListAsync(
+                    solutionId: solutionId,
+                    textOnly: textOnly,
+                    cancellationToken: cancellationToken);
+            }
+            catch (Exception ex) when (WebResourceReadFailure.TranslateUnreachable(ex, "the list of web resources", cancellationToken) is { } failure)
+            {
+                throw failure;
+            }
+
             var resources = listResult.Items.ToList();
 
             // Apply client-side top truncation if requested
