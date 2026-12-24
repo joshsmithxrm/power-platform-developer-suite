@@ -77,7 +77,8 @@ public static class PushCommand
     /// Status line after a push to an environment other than the one the folder was pulled from (#2020).
     /// </summary>
     internal const string OtherEnvironmentNotRecordedMessage =
-        "This push went to an environment other than the one this folder was pulled from; the tracking file was left unchanged.";
+        "This push went to an environment other than the one this folder was pulled from; the tracking file was left unchanged. " +
+        "The next push there compares with the times of the original environment again, so it also reports the files sent now as conflicts.";
 
     /// <summary>
     /// Runs the command. <paramref name="connect"/> builds the connected service provider;
@@ -168,6 +169,8 @@ public static class PushCommand
                         Console.Error.WriteLine($"Pushed {item.Name}");
                     if (publish && (result.Pushed.Count > 0 || result.PublishedCount > 0))
                         Console.Error.WriteLine($"Published {result.PublishedCount} web resource(s)");
+                    if (result.OtherEnvironment && result.Pushed.Count > 0)
+                        Console.Error.WriteLine(OtherEnvironmentNotRecordedMessage);
                     foreach (var error in result.Errors)
                         Console.Error.WriteLine($"  {error.Name}: {error.Error}");
                     Console.Error.WriteLine($"Conflicts detected: {summary}");
@@ -264,6 +267,11 @@ public static class PushCommand
         var changed = conflicts.Count(IsKnownServerChange);
         var unconfirmed = conflicts.Count - unknown - changed;
 
+        if (otherEnvironment)
+        {
+            return DescribeOtherEnvironmentConflicts(conflicts.Count(c => c.ChangedDuringUpload), unknown, conflicts.Count);
+        }
+
         var parts = new List<string>();
         if (changed > 0)
         {
@@ -288,17 +296,50 @@ public static class PushCommand
                 "Or use --overwrite-conflicts to push anyway: that replaces the changes on the server.");
         }
 
-        var environmentNote = otherEnvironment
-            ? "This push went to an environment other than the one this folder was pulled from; if that was not intended, connect to the environment the folder was pulled from instead."
-            : "If these changes are meant for a different environment, connect to it and push this folder there deliberately with --allow-other-environment; that push leaves this folder's tracking file unchanged.";
-
         var guidance =
             "--overwrite-conflicts cannot push a resource whose server state is unknown: an unconfirmed earlier upload still blocks the push with it, and a resource that was not found fails to upload, so it is not the way out here. " +
-            "Keep your local changes: leave the files in this folder as they are, or copy them somewhere safe. " +
-            "To see what the environment holds now, pull into a separate, new folder ('ppds webresources pull <new-folder>') and compare it with this one before deciding where your changes belong. " +
-            environmentNote;
+            KeepAndCompare +
+            "If these changes are meant for a different environment, connect to it and push this folder there deliberately with --allow-other-environment; that push leaves this folder's tracking file unchanged.";
 
         return (summary, guidance);
+    }
+
+    private const string KeepAndCompare =
+        "Keep your local changes: leave the files in this folder as they are, or copy them somewhere safe. " +
+        "To see what the environment holds now, pull into a separate, new folder ('ppds webresources pull <new-folder>') and compare it with this one before deciding where your changes belong. ";
+
+    /// <summary>
+    /// The conflicts of a push to an environment that the folder was not pulled from (#2091). Its times are compared with
+    /// those of the original environment, so a difference does not show that anyone changed the resource. Such a push
+    /// checks no earlier upload, so an unknown state always means that the recorded id was not found.
+    /// </summary>
+    private static (string Summary, string Guidance) DescribeOtherEnvironmentConflicts(int changedDuringUpload, int notFound, int total)
+    {
+        var different = total - changedDuringUpload - notFound;
+        var parts = new List<string>();
+        var guidance = "This push went to an environment other than the one this folder was pulled from; if that was not intended, connect to the environment the folder was pulled from instead. ";
+
+        if (changedDuringUpload > 0)
+        {
+            parts.Add($"{changedDuringUpload} resource(s) were changed in the connected environment during this push");
+        }
+        if (different > 0)
+        {
+            parts.Add($"{different} resource(s) have another modified time in the connected environment than the one recorded for the environment this folder was pulled from");
+            guidance += "A different time does not mean that someone changed the resource: an earlier push from this folder also changes it. ";
+        }
+        if (notFound > 0)
+        {
+            parts.Add($"{notFound} resource(s) have an unknown state on the server: {WebResourceSyncService.IdNotInOtherEnvironment}");
+            guidance += "--overwrite-conflicts cannot push a resource whose server state is unknown: it fails to upload. " + KeepAndCompare;
+        }
+        else
+        {
+            guidance += "Look at each listed resource in the connected environment first ('ppds webresources get <name> --unpublished'). " +
+                "--overwrite-conflicts replaces all of them there with your files, including any change someone made there.";
+        }
+
+        return (string.Join("; ", parts) + ".", guidance.TrimEnd());
     }
 
     /// <summary>Both times are known and differ (same 1 ms tolerance as the sync service's comparison).</summary>

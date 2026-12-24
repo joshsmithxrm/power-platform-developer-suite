@@ -186,6 +186,111 @@ public sealed class PushOtherEnvironmentTrackingTests : IDisposable
         (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(before);
     }
 
+    // ─── What the push says ─────────────────────────────────────────────────────
+
+    /// <summary>#2091: B's times are compared with A's, so the message must not claim a change or suggest a pull.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConflictsInOtherEnvironment_SayWhatIsCompared_AndSuggestNoPull(bool json)
+    {
+        await PullFromAPushToBAsync();
+
+        var run = await PushAsync(EnvB, overwriteConflicts: false, allowOtherEnvironment: true, json: json);
+
+        run.Exit.Should().Be(ExitCodes.PreconditionFailed, run.Output);
+        run.Output.Should()
+            .Contain("2 resource(s) have another modified time in the connected environment than the one recorded for the environment this folder was pulled from")
+            .And.Contain("does not mean that someone changed the resource")
+            .And.Contain("including any change someone made there")
+            .And.NotContain("since last pull")
+            .And.NotContain("webresources pull");
+    }
+
+    /// <summary>A change that Dataverse itself reports during the upload is a real one, also in another environment.</summary>
+    [Fact]
+    public void ChangeDuringThePush_IsReportedAsAChange()
+    {
+        var (summary, guidance) = PushCommand.DescribeConflicts(
+            [new ConflictResource(ResA, PulledFromAAt, null, ChangedDuringUpload: true)], otherEnvironment: true);
+
+        summary.Should().Be("1 resource(s) were changed in the connected environment during this push.");
+        guidance.Should().NotContain("does not mean that someone changed");
+    }
+
+    /// <summary>#2093: the original environment's id does not exist in B.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IdNotInOtherEnvironment_SaysSo_AndSendsTheOthers(bool faultOnWrite)
+    {
+        await PullFromAAsync();
+        await EditLocalAsync(ResA, "a-2");
+        await EditLocalAsync(ResB, "b-2");
+        _b.UpdateFault = name => name != ResA ? null
+            : faultOnWrite
+                ? new System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault>(
+                    new Microsoft.Xrm.Sdk.OrganizationServiceFault { ErrorCode = PPDS.Cli.Services.MissingRecord.ErrorCode })
+                : new PpdsException(ErrorCodes.WebResource.NotFound, "Web resource not found.");
+
+        var run = await PushAsync(EnvB, overwriteConflicts: true, allowOtherEnvironment: true);
+
+        run.Exit.Should().Be(ExitCodes.PartialSuccess, run.Output);
+        run.Stderr.Should().Contain($"{ResA}: Not uploaded: the id recorded at the pull from the original environment was not found in the connected one.")
+            .And.Contain("only for resources that have the same id in both");
+        _b.GetContent(ResB).Should().Be("b-2");
+    }
+
+    [Fact]
+    public async Task IdNotInOtherEnvironment_WithConflictCheck_SaysSoToo()
+    {
+        await PullFromAAsync();
+        await EditLocalAsync(ResA, "a-2");
+        _b.Remove(ResA);
+
+        var run = await PushAsync(EnvB, overwriteConflicts: false, allowOtherEnvironment: true);
+
+        run.Exit.Should().Be(ExitCodes.PreconditionFailed, run.Output);
+        run.Stderr.Should().Contain("the id recorded at the pull from the original environment was not found in the connected one");
+    }
+
+    /// <summary>#2057: one summary, no step about 0 resources, and no claim of a check that did not run. All of it on stderr.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PushText_ReportsOnlyWhatHappened(bool overwriteConflicts)
+    {
+        await PullFromAAsync();
+        await EditLocalAsync(ResA, "a-2");
+
+        var run = await PushAsync(EnvA, overwriteConflicts, allowOtherEnvironment: false);
+
+        run.Exit.Should().Be(ExitCodes.Success, run.Output);
+        run.Stderr.Split('\n').Count(l => l.StartsWith("Pushed ", StringComparison.Ordinal)).Should().Be(1, run.Stderr);
+        run.Stderr.Should().Contain("Uploading 1 resource(s)...");
+        if (overwriteConflicts)
+            run.Stderr.Should().Contain("Skipping the server conflict check for 1 resource(s)").And.NotContain("Checking");
+        else
+            run.Stderr.Should().Contain("Checking 1 resource(s) for server conflicts...").And.NotContain("Skipping");
+        run.Stdout.Should().BeEmpty();
+
+        // Nothing is left to push.
+        var again = await PushAsync(EnvA, overwriteConflicts, allowOtherEnvironment: false);
+        again.Stderr.Should().Contain("Pushed 0 web resource(s) (3 skipped, 0 errors)")
+            .And.NotContain("Checking").And.NotContain("Skipping").And.NotContain("Uploading");
+    }
+
+    [Fact]
+    public async Task DryRunText_HasOneSummary()
+    {
+        await PullFromAAsync();
+        await EditLocalAsync(ResA, "a-2");
+
+        var run = await PushAsync(EnvA, overwriteConflicts: false, allowOtherEnvironment: false, dryRun: true);
+
+        run.Stderr.Split('\n').Count(l => l.StartsWith("Dry run:", StringComparison.Ordinal)).Should().Be(1, run.Stderr);
+    }
+
     // ─── (3) someone changes the resource in A, then push to A ──────────────────
 
     [Fact]
@@ -310,7 +415,7 @@ public sealed class PushOtherEnvironmentTrackingTests : IDisposable
         public string Output => Stdout + Stderr;
     }
 
-    private async Task<Run> PushAsync(string connectedTo, bool overwriteConflicts, bool allowOtherEnvironment, bool json = false)
+    private async Task<Run> PushAsync(string connectedTo, bool overwriteConflicts, bool allowOtherEnvironment, bool json = false, bool dryRun = false)
     {
         var sync = connectedTo == EnvA ? _syncA : _syncB;
         using var stdout = new StringWriter();
@@ -323,7 +428,7 @@ public sealed class PushOtherEnvironmentTrackingTests : IDisposable
         {
             var exit = await PushCommand.ExecuteAsync(
                 _folder, profile: null, environment: null,
-                overwriteConflicts, allowOtherEnvironment, dryRun: false, publish: false,
+                overwriteConflicts, allowOtherEnvironment, dryRun, publish: false,
                 new GlobalOptionValues { OutputFormat = json ? OutputFormat.Json : OutputFormat.Text },
                 CancellationToken.None,
                 connect: _ =>

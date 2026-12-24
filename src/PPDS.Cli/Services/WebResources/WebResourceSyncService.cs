@@ -16,6 +16,11 @@ public class WebResourceSyncService : IWebResourceSyncService
     private const int DefaultDownloadParallelism = 8;
     private const int DefaultUploadParallelism = 4;
 
+    /// <summary>Why a push to another environment does not find a resource that has the same name there (#2093).</summary>
+    internal const string IdNotInOtherEnvironment =
+        "the id recorded at the pull from the original environment was not found in the connected one. " +
+        "A push to another environment works only for resources that have the same id in both, for example ones imported in a solution";
+
     // Path comparisons must be case-insensitive on Windows and macOS (default APFS/HFS+ are
     // case-insensitive), case-sensitive on Linux/other POSIX.
     private static readonly bool PathsAreCaseInsensitive = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
@@ -589,7 +594,12 @@ public class WebResourceSyncService : IWebResourceSyncService
 
         // Phase 2: server modifiedOn check (parallel, R2). Per-item failures are recorded so a
         // single transient error does not abort the whole push (D4 — wrap, don't propagate raw).
-        progress?.ReportStatus($"Checking {candidates.Count} resource(s) for server conflicts...");
+        if (candidates.Count > 0)
+        {
+            progress?.ReportStatus(options.OverwriteConflicts
+                ? $"Skipping the server conflict check for {candidates.Count} resource(s) (--overwrite-conflicts)."
+                : $"Checking {candidates.Count} resource(s) for server conflicts...");
+        }
         var versions = new Dictionary<string, WebResourceVersion?>(StringComparer.OrdinalIgnoreCase);
         if (!options.OverwriteConflicts && candidates.Count > 0)
         {
@@ -660,8 +670,8 @@ public class WebResourceSyncService : IWebResourceSyncService
 
         if (options.DryRun)
         {
+            // The caller writes the summary from the result, here and after a real push (#2057).
             var pushedDryRun = candidates.Select(u => new PushedResource(u.Name, u.Tracked.LocalPath)).ToList();
-            progress?.ReportComplete($"Dry run: would push {pushedDryRun.Count} resource(s) ({skipped.Count} skipped)");
             return new PushResult(
                 Pushed: pushedDryRun,
                 Conflicts: [],
@@ -693,7 +703,7 @@ public class WebResourceSyncService : IWebResourceSyncService
 
         // Phase 3: parallel uploads (R2). Per-item exceptions are recorded so partial successes
         // still flow into the read-back below.
-        progress?.ReportStatus($"Uploading {candidates.Count} resource(s)...");
+        if (candidates.Count > 0) progress?.ReportStatus($"Uploading {candidates.Count} resource(s)...");
         var pushed = new List<PushedResource>();
         var uploaded = new List<UploadItem>();
         var uploadCompleted = 0;
@@ -728,6 +738,14 @@ public class WebResourceSyncService : IWebResourceSyncService
                                 current[item.Name] = item.Tracked;
                                 trackingChanged = true;
                             }
+                        }
+                    }
+                    catch (Exception ex) when (otherEnvironment && IsNotFound(ex))
+                    {
+                        _logger.LogWarning(ex, "Web resource {Name} has no record with the tracked id in the connected environment", item.Name);
+                        lock (uploadLock)
+                        {
+                            errors.Add(new ErrorResource(item.Name, $"Not uploaded: {IdNotInOtherEnvironment}."));
                         }
                     }
                     catch (Exception ex) when (!IsStop(ex, cancellationToken))
@@ -848,7 +866,6 @@ public class WebResourceSyncService : IWebResourceSyncService
             }
         }
 
-        progress?.ReportComplete($"Pushed {pushed.Count} resource(s) ({skipped.Count} skipped, {errors.Count} errors)");
         return new PushResult(
             Pushed: pushed,
             Conflicts: conflicts,
@@ -958,6 +975,9 @@ public class WebResourceSyncService : IWebResourceSyncService
             rootAbsolute,
             tracking with { Resources = new Dictionary<string, TrackedResource>(resources, StringComparer.OrdinalIgnoreCase) },
             cancellationToken);
+
+    private static bool IsNotFound(Exception ex)
+        => ex is PpdsException { ErrorCode: ErrorCodes.WebResource.NotFound } || MissingRecord.IsReportedBy(ex);
 
     /// <summary>Why a write failed. When Dataverse did not answer, it says that the change may have been made.</summary>
     private static ErrorResource WriteFailure(string name, Exception ex)
