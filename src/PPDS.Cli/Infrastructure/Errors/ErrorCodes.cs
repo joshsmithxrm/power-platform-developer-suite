@@ -123,6 +123,9 @@ public static class ErrorCodes
         /// <summary>The user signed in with another account than the profile's.</summary>
         public const string WrongAccount = "Auth.WrongAccount";
 
+        /// <summary>Nobody finished the sign-in in the browser or with the device code in time.</summary>
+        public const string SignInTimedOut = "Auth.SignInTimedOut";
+
         /// <summary>Some of the four sign-in variables are set and some are not.</summary>
         public const string IncompleteEnvironmentConfig = "Auth.IncompleteEnvironmentConfig";
 

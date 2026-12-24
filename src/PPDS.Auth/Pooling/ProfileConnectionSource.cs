@@ -213,9 +213,9 @@ public sealed class ProfileConnectionSource : IDisposable
                 _provider = null;
                 if (attempt.Prompted)
                 {
-                    var timeout = new TimeoutException(attempt.InPrompt
-                        ? "Interactive sign-in timed out after five minutes."
-                        : "The connection timed out after interactive sign-in.");
+                    if (attempt.InPrompt)
+                        throw BrowserSignIn.TimedOut();
+                    var timeout = new TimeoutException("The connection timed out after interactive sign-in.");
                     timeout.Data[InteractiveSignInGuard.NoRetryKey] = true;
                     throw timeout;
                 }

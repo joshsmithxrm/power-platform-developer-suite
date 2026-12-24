@@ -111,7 +111,8 @@ public sealed partial class McpToolContext
             // The code the daemon uses for it (#1719).
             AuthErrorCodes.EnvironmentNotFound => ErrorCodes.Connection.EnvironmentNotFound,
             AuthErrorCodes.EnvironmentAmbiguous => ErrorCodes.Connection.AmbiguousEnvironment,
-            ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable or ErrorCodes.Auth.WrongAccount => result.ErrorCode,
+            ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable or ErrorCodes.Auth.WrongAccount
+                or ErrorCodes.Auth.SignInTimedOut or ErrorCodes.Operation.Cancelled => result.ErrorCode,
             _ => null
         };
         if (code is not null)

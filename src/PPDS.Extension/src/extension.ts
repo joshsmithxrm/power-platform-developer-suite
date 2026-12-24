@@ -6,6 +6,7 @@ import type { ProfileInfo } from './types.js';
 import { type EnvironmentTreeItem, ProfileTreeDataProvider, ProfileTreeItem, getProfileId } from './views/profileTreeView.js';
 import { ToolsTreeDataProvider } from './views/toolsTreeView.js';
 import { registerProfileCommands } from './commands/profileCommands.js';
+import { registerBrowserSignInNotice } from './utils/browserSignIn.js';
 import { registerEnvironmentConfigCommand, removeEnvironmentConfig } from './commands/environmentConfigCommand.js';
 import { registerDefaultEnvironmentCommands } from './commands/defaultEnvironmentCommands.js';
 import { registerBrowserCommands } from './commands/browserCommands.js';
@@ -296,6 +297,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // ── Profile Commands ────────────────────────────────────────────────
     registerProfileCommands(context, client, () => { profileTreeProvider.refresh(); refreshToolsState(); statusBar.refresh(); });
+    registerBrowserSignInNotice(client);
 
     // ── Default Environment Commands (confirmed, never a tree click) ────
     registerDefaultEnvironmentCommands(context, client, () => { profileTreeProvider.refresh(); refreshToolsState(); });

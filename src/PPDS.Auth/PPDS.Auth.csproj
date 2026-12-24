@@ -38,6 +38,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="PPDS.Auth.Tests" />
     <InternalsVisibleTo Include="PPDS.Auth.IntegrationTests" />
+    <InternalsVisibleTo Include="PPDS.Cli.Tests" />
     <!-- Shared with PPDS.Dataverse: blocks interactive sign-in when a test host sets the switch. -->
     <Compile Include="..\Shared\InteractiveSignInGuard.cs" Link="Shared\InteractiveSignInGuard.cs" />
     <Compile Include="..\Shared\ErrorCodeData.cs" Link="Shared\ErrorCodeData.cs" />

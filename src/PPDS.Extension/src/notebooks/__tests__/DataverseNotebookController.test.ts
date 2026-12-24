@@ -68,7 +68,7 @@ vi.mock('vscode', () => ({
     NotebookCellOutput: class { constructor(public items: any[]) {} },
     NotebookCellOutputItem: {
         text: (value: string, mime: string) => ({ value, mime }),
-        error: (error: Error) => ({ value: error.message, mime: 'application/vnd.code.notebook.error' }),
+        error: ({ name, message, stack }: Error) => ({ value: message, shown: { name, message, stack }, mime: 'application/vnd.code.notebook.error' }),
     },
 }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
@@ -540,6 +540,28 @@ describe('DataverseNotebookController environment isolation', () => {
         expect(host.window.showWarningMessage.mock.calls.filter(call => !String(call[0]).startsWith('Run this notebook'))).toEqual([]);
         expect(outputFor('write')).toContain(refusal);
         expect(host.executions.map(execution => execution.end.mock.calls[0][0])).toEqual([false, true]);
+        controller.dispose();
+    });
+
+    it.each([
+        ['a refused statement', new ResponseError(-32000, 'SQL is read-only.', { code: 'Query.TdsIncompatible' }), 'SQL is read-only.'],
+        ['a sign-in that failed', new ResponseError(-32000, 'The sign-in expired.', { code: 'Auth.Expired' }), 'The sign-in expired.\nAuthentication failed for'],
+        ['anything else', new Error('No connection.'), 'No connection.'],
+    ])('shows only the message for %s, without a stack trace', async (_what, failure, message) => {
+        const { daemon, controller, run } = setup();
+        daemon.querySql.mockRejectedValueOnce(failure);
+        await run(notebook('failed', A));
+        const shown = host.executions[0].output.flatMap((output: any) => output.items).find((item: any) => item.shown).shown;
+        // VS Code prints "name: message" when there is a name, and the stack when there is one.
+        expect(shown).toEqual({ name: '', message: expect.stringContaining(message), stack: '' });
+        controller.dispose();
+    });
+
+    it('shows only the message when the run cannot start', async () => {
+        const { daemon, controller, run } = setup();
+        daemon.authWho.mockRejectedValue(new Error('No active profile configured'));
+        await run(notebook('failed', A));
+        expect(host.executions[0].output.at(-1).items[0].shown).toEqual({ name: '', message: 'No active profile configured', stack: '' });
         controller.dispose();
     });
 
