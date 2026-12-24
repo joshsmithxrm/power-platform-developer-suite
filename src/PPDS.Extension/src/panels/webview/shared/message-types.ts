@@ -146,6 +146,8 @@ export type ImportJobsPanelWebviewToHost =
 export type ImportJobsPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'importJobsLoaded'; jobs: ImportJobViewDto[]; totalCount: number }
+    /** What the import's own result says, once a job was opened. */
+    | { command: 'importJobResult'; id: string; status: string; reason: string | null }
     | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };

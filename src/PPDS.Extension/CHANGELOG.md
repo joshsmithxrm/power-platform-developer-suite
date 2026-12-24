@@ -59,6 +59,7 @@ Versions 1.9.0 and 1.9.1 are the pre-releases of 2.0.0: they have the same chang
 - Plugin Traces: a trace without a duration has an empty **Duration** in the exported CSV, not "undefinedms".
 - Notebooks: a refused or failed cell shows only the message, without PPDS's own stack trace under it.
 - Plugin Traces: the count says how many traces there are and how many are shown, such as "newest 100 of 1,374", and **Load more** gets the next ones, up to the 5,000 that Dataverse returns at once. It says "filtered" only with a filter. The line **Stage** is gone from a trace: Dataverse does not record the stage, and the panel showed the operation type there.
+- Import Jobs: the list no longer says "Succeeded" or "Failed" on the progress alone. It says **Completed**, or **Ended early** below 100 percent. Open a job, and its row shows the import's own result: **Succeeded**, **Failed** or **Unknown**, with the reason as a tooltip.
 - Import Jobs: progress is a whole number, and a job without an operation context shows a dash, not "None".
 - Connection References: **Shared** is left out when PPDS does not know whether a connection is shared. It said "No".
 - Plugins: **Hide Microsoft** also hides Microsoft's custom APIs, data providers, data sources and service endpoints, and the counts say so.

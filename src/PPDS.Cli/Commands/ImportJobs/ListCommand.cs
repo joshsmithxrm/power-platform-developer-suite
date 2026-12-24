@@ -179,7 +179,7 @@ public static class ListCommand
         [JsonPropertyName("isComplete")]
         public bool IsComplete { get; set; }
 
-        /// <summary>Succeeded, Failed or In Progress, from the progress: reading the result of every job would be slow.</summary>
+        /// <summary>Completed, Ended early or In Progress, from the progress: reading the result of every job would be slow.</summary>
         [JsonPropertyName("status")]
         public string Status { get; set; } = string.Empty;
 

@@ -67,11 +67,11 @@ public record ImportJobInfo(
     string? OperationContext = null)
 {
     /// <summary>
-    /// Computed status: Succeeded, Failed, or In Progress.
-    /// Single code path for all surfaces (Constitution A2).
+    /// How far the import came: In Progress, Completed, or Ended early below 100 percent. The progress does not say
+    /// whether it succeeded. <see cref="ImportJobOutcome.ReadStatus"/> does, from the job's own result.
     /// </summary>
     public string Status => CompletedOn.HasValue
-        ? (Progress >= 100 ? "Succeeded" : "Failed")
+        ? (Progress >= 100 ? "Completed" : "Ended early")
         : "In Progress";
 
     /// <summary>

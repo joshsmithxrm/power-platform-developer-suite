@@ -102,6 +102,16 @@ a.solution-link:hover {
     color: var(--vscode-textLink-foreground, #3794ff);
 }
 
+.status-neutral {
+    background: color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
+    color: var(--vscode-foreground);
+}
+
+.status-ended-early {
+    background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 20%, transparent);
+    color: var(--vscode-editorWarning-foreground, #cca700);
+}
+
 /* IJ-15: Additional badge styles for Cancelled, Queued, Completed with Errors */
 
 .status-cancelled {
