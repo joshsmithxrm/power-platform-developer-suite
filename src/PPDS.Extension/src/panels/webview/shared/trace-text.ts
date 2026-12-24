@@ -25,7 +25,7 @@ export interface TraceCount {
 }
 
 /** Whether there are, or may be, older traces than the rows that were read. */
-function hasOlder({ loaded, total, limit }: TraceCount): boolean {
+export function hasOlder({ loaded, total, limit }: TraceCount): boolean {
     return total > loaded || loaded >= limit;
 }
 

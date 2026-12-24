@@ -23,7 +23,7 @@ Versions 1.9.0 and 1.9.1 are the pre-releases of 2.0.0: they have the same chang
 
 ### Changed
 
-- Metadata Browser: a table shows its schema name, primary ID and name columns, entity set name, ownership and object type code first. Relationships show all six cascade rules, and a lookup column shows the tables it points to. Yes and No replace a check mark and a dash, and required levels are in plain words.
+- Metadata Browser: a table shows its schema name, primary ID and name columns, entity set name, ownership and object type code first. Relationships show all six cascade rules, and a lookup column shows the tables it points to. Yes and No replace a check mark and a dash, and required levels are in plain words. **Bulk API Support** is gone: it said yes for every table, because Dataverse does not tell PPDS.
 - Plugin Traces: times have seconds, and the class name comes before its namespace.
 - Updated the PPDS activity bar icon and Marketplace listing with the Duplex identity. The listing links to public setup guides and includes a first notebook query. Release packages resolve listing artwork from their tagged source revision.
 - The default environment confirmation now lists the CLI and MCP server as consumers of the saved default.

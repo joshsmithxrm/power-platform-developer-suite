@@ -899,13 +899,6 @@ function renderConfigTab(): void {
                 ['Is Intersect', yesNo(currentEntity.isIntersect)],
             ],
         },
-        {
-            title: 'Bulk API Support',
-            rows: [
-                ['Can Create Multiple', yesNo(currentEntity.canCreateMultiple)],
-                ['Can Update Multiple', yesNo(currentEntity.canUpdateMultiple)],
-            ],
-        },
     ];
 
     for (const section of sections) {

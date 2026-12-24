@@ -87,3 +87,37 @@ it('keeps Last Hour the last hour when the list refreshes', async () => {
         vi.useRealTimers();
     }
 });
+
+it('still loads more when the list is refreshed meanwhile', async () => {
+    panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
+    const answers: (() => void)[] = [];
+    pluginTracesList.mockImplementation(() => new Promise(resolve => { answers.push(() => resolve({ traces: [], totalCount: 1374 })); }));
+
+    const more = panel.handleMessage({ command: 'loadMore' });
+    const refresh = panel.handleMessage({ command: 'refresh' });
+    answers.forEach(answer => answer());
+    await Promise.all([more, refresh]);
+
+    expect(pluginTracesList.mock.calls.map(([, top]) => top)).toEqual([600, 600]);
+    expect(host.post).toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded', limit: 600 }));
+});
+
+it('refreshes by itself only when no answer is on its way, so that a slow one gets through', async () => {
+    vi.useFakeTimers();
+    try {
+        panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
+        pluginTracesList.mockImplementation(() => new Promise(resolve => { setTimeout(() => resolve({ traces: [], totalCount: 1374 }), 12_000); }));
+        panel.setupAutoRefresh(5);
+        const more = panel.handleMessage({ command: 'loadMore' });
+
+        await vi.advanceTimersByTimeAsync(12_000);
+        await more;
+        expect(pluginTracesList).toHaveBeenCalledTimes(1);
+        expect(host.post).toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded', limit: 600 }));
+
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(pluginTracesList).toHaveBeenCalledTimes(2);
+    } finally {
+        vi.useRealTimers();
+    }
+});
