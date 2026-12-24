@@ -716,6 +716,7 @@
     "release:test": "npm run package && npm run vsce:package && npm run local:install",
     "bundle:cli": "node tools/bundle-cli.mjs",
     "package:win32-x64": "npm run bundle:cli -- --rid win-x64 && vsce package --target win32-x64 --pre-release",
+    "package:win32-arm64": "npm run bundle:cli -- --rid win-arm64 && vsce package --target win32-arm64 --pre-release",
     "package:linux-x64": "npm run bundle:cli -- --rid linux-x64 && vsce package --target linux-x64 --pre-release",
     "package:darwin-x64": "npm run bundle:cli -- --rid osx-x64 && vsce package --target darwin-x64 --pre-release",
     "package:darwin-arm64": "npm run bundle:cli -- --rid osx-arm64 && vsce package --target darwin-arm64 --pre-release",

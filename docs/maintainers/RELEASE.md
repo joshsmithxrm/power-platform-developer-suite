@@ -12,7 +12,7 @@ The steps of a release are in [docs/maintainers/runbooks/release.md](runbooks/re
 | Tag | Publishes | Workflow |
 |---|---|---|
 | `v2.0.0` | PPDS.Dataverse, PPDS.Migration, PPDS.Cli and PPDS.Mcp on nuget.org, all with this version; the CLI for five platforms on a GitHub release | `publish-nuget.yml` and `release-cli.yml` |
-| `Extension-v2.0.0` | PPDS for VS Code on the Marketplace, for four platforms, with the CLI of the `v*` tag on the same commit | `extension-publish.yml` |
+| `Extension-v2.0.0` | PPDS for VS Code on the Marketplace, for five platforms, with the CLI of the `v*` tag on the same commit | `extension-publish.yml` |
 | `Plugins-v3.1.1` | PPDS.Plugins on nuget.org | `publish-nuget.yml` |
 
 - MinVer reads the version of the NuGet packages from the tag, so no project file carries one. The extension's version is
@@ -177,7 +177,7 @@ comes from an unlocked restore.
 
 ## Distributed native runtime
 
-Native GitHub CLI executables and the four platform-specific VSIX payloads select
+Native GitHub CLI executables and the five platform-specific VSIX payloads select
 net10.0, self-contained/single-file with compression. Libraries and CLI/MCP tool
 packages retain their existing 8/9/10 framework assets; Plugins retains net462.
 The runtime switch adds no separate runtime install requirement for native/VSIX
@@ -203,11 +203,11 @@ Microsoft 8/10 Windows/macOS support rows match; do not present macOS14's absenc
 as a new migration-only drop. Debian12 differs between those tables, with an
 ambiguous future-dated out-of-support entry in .NET 10; confirm support before promising
 that distro. Existing linux-x64 artifacts are not musl/Alpine packages. Extension
-support intersects its four targets, the CLI runtime and VS Code requirements.
+support intersects its five targets, the CLI runtime and VS Code requirements.
 [Runtime matrix](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md),
 [VS Code requirements](https://code.visualstudio.com/docs/supporting/requirements).
 
-PR/main Test checks build four candidate VSIX archives on matching native hosts,
+PR/main Test checks build five candidate VSIX archives on matching native hosts,
 inspect the actual archived binary and execute local extraction plus a bounded
 private-stdio heartbeat. Five native CLI lanes verify the same runtime baseline;
 Linux also executes the actual payload in a network-disabled, read-only UBI8
