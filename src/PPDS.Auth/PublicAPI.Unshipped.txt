@@ -94,3 +94,4 @@ PPDS.Auth.Credentials.BrowserSignIn.Username.get -> string?
 static PPDS.Auth.Credentials.BrowserSignIn.Opening.get -> System.Action<PPDS.Auth.Credentials.BrowserSignIn!>?
 static PPDS.Auth.Credentials.BrowserSignIn.Opening.set -> void
 static PPDS.Auth.Credentials.BrowserSignIn.TimeLimit.get -> System.TimeSpan
+PPDS.Auth.Discovery.EnvironmentResolutionResult.Cause.get -> System.Exception?

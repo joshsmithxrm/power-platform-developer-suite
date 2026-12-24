@@ -34,6 +34,25 @@ public class DataverseConnectionPoolTests
         }
     }
 
+    [Fact]
+    public void AMissingKeyringLibrary_IsAFailedConnectionWithItsOwnMessage_AndIsNotTriedAgain()
+    {
+        var source = new Mock<IConnectionSource>();
+        source.SetupGet(s => s.Name).Returns("test");
+        source.SetupGet(s => s.MaxPoolSize).Returns(1);
+        var failure = new InvalidOperationException("Install the package libsecret-1-0");
+        failure.Data["PPDS.DoNotRetrySignIn"] = "Auth.CredentialStoreFailure";
+        source.Setup(s => s.GetSeedClient()).Throws(failure);
+        using var pool = new DataverseConnectionPool(new[] { source.Object }, Mock.Of<IThrottleTracker>(),
+            new ConnectionPoolOptions { Enabled = false }, NullLogger<DataverseConnectionPool>.Instance);
+
+        var error = Assert.Throws<PPDS.Dataverse.Security.DataverseConnectionException>(() => pool.GetClient());
+
+        Assert.Equal("Install the package libsecret-1-0", error.Message);
+        Assert.Same(failure, error.InnerException);
+        source.Verify(s => s.GetSeedClient(), Times.Once);
+    }
+
     #region Constructor Validation Tests
 
     [Fact]

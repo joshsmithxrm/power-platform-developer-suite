@@ -155,10 +155,27 @@ public sealed class NativeCredentialStorePlaintextTests : IDisposable
     {
         _keyring.Missing = true;
 
-        await Assert.ThrowsAsync<DllNotFoundException>(() => Later().StoreAsync(Secret("secret")));
-        await Assert.ThrowsAsync<DllNotFoundException>(() => Later().GetAsync(App));
-        await Assert.ThrowsAsync<DllNotFoundException>(() => Later().RemoveAsync(App));
+        AssertSaysWhatToInstall(await Assert.ThrowsAsync<AuthenticationException>(() => Later().StoreAsync(Secret("secret"))));
+        AssertSaysWhatToInstall(await Assert.ThrowsAsync<AuthenticationException>(() => Later().GetAsync(App)));
+        AssertSaysWhatToInstall(await Assert.ThrowsAsync<AuthenticationException>(() => Later().ExistsAsync(App)));
+        var notRemoved = await Assert.ThrowsAsync<AuthenticationException>(() => Later().RemoveAsync(App));
+        AssertSaysWhatToInstall(notRemoved, offersPlaintext: false);
+        Assert.Contains($"may still be there. If you never saved one there, there is nothing left to do. ", notRemoved.Message);
+        Assert.Contains($"delete the entry for the account '{App}'", notRemoved.Message);
         Assert.False(Directory.Exists(_root));
+    }
+
+    /// <summary>The runtime's message is ten lines of paths and never says what to install (#2547).</summary>
+    private static void AssertSaysWhatToInstall(AuthenticationException error, bool offersPlaintext = true)
+    {
+        Assert.Equal("Auth.CredentialStoreFailure", error.ErrorCode);
+        Assert.Contains("libsecret-1-0 (Debian, Ubuntu)", error.Message);
+        Assert.Contains("libsecret (Fedora)", error.Message);
+        // Not after a removal: the profile is gone by then, so nobody wants to create it.
+        Assert.Equal(offersPlaintext, error.Message.Contains("--accept-cleartext-caching"));
+        Assert.DoesNotContain("Unable to load", error.Message);
+        Assert.IsType<DllNotFoundException>(error.InnerException);
+        Assert.True(PPDS.Internal.InteractiveSignInGuard.IsFinalSignInFailure(error), "trying again does not install it");
     }
 
     /// <summary>Without libsecret nothing can be in a keyring, so there is nothing to report.</summary>

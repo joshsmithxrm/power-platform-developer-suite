@@ -676,6 +676,9 @@ namespace PPDS.Dataverse.Pooling
                     }
                     catch (Exception ex) when (InteractiveSignInGuard.IsFinalSignInFailure(ex))
                     {
+                        // No secret to connect with: a failed connection, as before, whose message says what to do (#2547).
+                        if (ex.Data[InteractiveSignInGuard.NoRetryKey] is InteractiveSignInGuard.CredentialStoreFailureCode)
+                            throw new DataverseConnectionException(connectionName, ex.Message, ex);
                         throw;
                     }
                     catch (Exception ex) when (attempt < maxAttempts && ex is not OperationCanceledException)

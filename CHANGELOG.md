@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `webresources push --allow-other-environment` says when a resource was not uploaded because its id does not exist in the connected environment, and that such a push needs the same ids in both. (#2093)
 - `webresources push` prints one summary instead of two, no longer reports checking or uploading 0 resources, and with `--overwrite-conflicts` says that the conflict check is skipped. (#2057)
 - **Breaking: with a user mapping, `data import` no longer overwrites a user column of an existing record because its user is not in the file** (#2521). This is a data-safety fix under docs/VERSIONING.md 3.4. In a column other than the owner, such as a reviewer, it wrote the user who ran the import. Now it leaves the column out: an existing record keeps its value, and in a new record the column is empty unless Dataverse fills it. If Dataverse refuses a record that lacks a required column, the error names the column and says that this can be the reason (#2604). The progress output and the `warnings` of the JSON result say how many records this affected, and in which columns. To write a user there, map the user or set `defaultUserId`. `useCurrentUserAsDefault="false"` and `data copy` work as before. If you ran `data import --user-mapping` over existing records with an earlier version, check their user columns.
+- On Linux without the library libsecret, a command that needs a secret from the keyring, or saves one there, says in one short error what to install, or to create the profile with `--accept-cleartext-caching`. Before, it listed the paths that were searched, or said only "Failed to create seed after 3 attempts". Where it exited with 2 (`Operation.Internal`), it now exits with 5 (`Auth.CredentialStoreFailure`). A failed connection still exits with 4. (#2547)
 - `webresources list` and `webresources url` say that Dataverse could not be reached when there is no connection. They said "Failed to create seed after 3 attempts". The error code and the exit code are the same as before. (#2515)
 - With a user mapping, `data import` keeps a reference to a user who is not in the file when the same import wrote that user, also when the user was written first. Before, it kept the reference only when the user was written after the record; otherwise it wrote the user who ran the import. This doesn't apply to owners: such an owner is still left out. (#2603)
 - **`data import --error-report`: the progress log no longer gives one record's error for all failed records of a table.** It says how many records failed, gives the first error as such, and names the `.errors.jsonl` file, which has the error of each record. The final message and the JSON result name the errors in the same order. (#2127)
@@ -33,6 +34,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `metadata attribute create --type DateTime --date-time-behavior DateOnly` says that it ignores `--format DateAndTime`: on stderr, or in `validationMessages` of the JSON result. The column is created with the format `DateOnly`, as before. (#2533)
 - The help of `import-jobs list` says that an import that ended below 100 percent is listed as `Ended early`. It said "failed". (#2581)
 - `data update` and `data delete` with `--output-format json` give the number of records selected as `recordCount` after a real run too, not only after a dry run. It was 0. (#2568)
+
+### PPDS.Mcp
+
+#### Fixed
+
+- On Linux without the library libsecret, a tool that needs a secret from the keyring says what to install. (#2547)
+
+### PPDS.Dataverse
+
+#### Fixed
+
+- When a connection source reports that the credential store cannot be used because a library is missing, the connection pool passes its message on in the `DataverseConnectionException` and does not try three times. (#2547)
 
 ### PPDS.Migration
 

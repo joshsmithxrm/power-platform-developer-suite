@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PPDS.Auth.Internal.CredentialStore;
 using PPDS.Auth.Internal.CredentialStore.Linux;
+using PPDS.Internal;
 
 namespace PPDS.Auth.Credentials;
 
@@ -120,8 +121,15 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
         var json = SerializeCredential(credential);
 
         var target = _allowCleartextFallback && _plaintextStore != null ? _plaintextStore : _secureStore;
-        WrapStoreCall(() => target.AddOrUpdate(ServiceName, key, json), "store");
-        AddToManifest(target, key);
+        try
+        {
+            WrapStoreCall(() => target.AddOrUpdate(ServiceName, key, json), "store");
+            AddToManifest(target, key);
+        }
+        catch (DllNotFoundException ex) when (_plaintextStore != null)
+        {
+            throw KeyringLibraryMissing(ex);
+        }
 
         // The plaintext copy is read first, so an older one would hide the secret just stored.
         if (_plaintextStore != null && target != _plaintextStore)
@@ -170,6 +178,11 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
         {
             // Without libsecret there is no keyring that could hold another copy.
         }
+        catch (DllNotFoundException ex) when (_plaintextStore != null)
+        {
+            throw KeyringLibraryMissing(ex, "A secret that was saved in the keyring may still be there. If you never saved one there, there is nothing left to do. "
+                + $"Otherwise {InstallKeyringLibrary}, and delete the entry for the account '{key}' from the keyring.");
+        }
         catch (AuthenticationException ex) when (removedPlaintext)
         {
             throw KeyringNotChecked(ex,
@@ -214,7 +227,16 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
     /// chose it, and then there is often no keyring to ask.
     /// </summary>
     private ICredential? Find(string key)
-        => _plaintextStore?.Get(ServiceName, key) ?? WrapStoreCall(() => _secureStore.Get(ServiceName, key), "read");
+    {
+        try
+        {
+            return _plaintextStore?.Get(ServiceName, key) ?? WrapStoreCall(() => _secureStore.Get(ServiceName, key), "read");
+        }
+        catch (DllNotFoundException ex) when (_plaintextStore != null)
+        {
+            throw KeyringLibraryMissing(ex);
+        }
+    }
 
     /// <summary>
     /// Removes an entry from one store and its manifest. Returns whether it was there.
@@ -259,6 +281,33 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
                 + $"Otherwise, unlock the keyring and {whatToDelete} {ex.Message}",
             CredentialStoreFailureErrorCode,
             ex);
+
+    /// <summary>
+    /// The error for Linux without libsecret. The runtime's own message lists every path it tried and not what to install (#2547).
+    /// Trying again does not help, so the connection pool does not.
+    /// </summary>
+    /// <param name="ex">What the runtime said.</param>
+    /// <param name="whatToDo">The advice, when it is not how to save or read a secret.</param>
+    internal static AuthenticationException KeyringLibraryMissing(DllNotFoundException ex, string? whatToDo = null)
+        => new(
+            "The keyring cannot be used, because the library libsecret is not installed. " + (whatToDo
+                ?? $"To use it, {InstallKeyringLibrary}. "
+                + "Or create the profile with 'ppds auth create --accept-cleartext-caching', which saves its secret in a plain-text file."),
+            CredentialStoreFailureErrorCode,
+            ex)
+        {
+            Data = { [InteractiveSignInGuard.NoRetryKey] = CredentialStoreFailureErrorCode }
+        };
+
+    private const string InstallKeyringLibrary =
+        "install the package libsecret-1-0 (Debian, Ubuntu) or libsecret (Fedora) and a keyring such as GNOME Keyring or KWallet";
+
+    /// <summary>
+    /// Whether this is <see cref="KeyringLibraryMissing"/>. A connection or lookup that ended with it keeps the connection's
+    /// own code, as before it had a text of its own (docs/VERSIONING.md 3.6).
+    /// </summary>
+    internal static bool IsKeyringLibraryMissing(Exception ex)
+        => ex is AuthenticationException { ErrorCode: CredentialStoreFailureErrorCode, InnerException: DllNotFoundException };
 
     /// <summary>
     /// Gets the list of all applicationIds in the manifest of one store.
@@ -367,7 +416,7 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
     /// Manager, macOS Keychain, libsecret) returns a native failure. Callers that need to
     /// differentiate OS-store failures from other authentication problems can match on this.
     /// </summary>
-    private const string CredentialStoreFailureErrorCode = "Auth.CredentialStoreFailure";
+    private const string CredentialStoreFailureErrorCode = InteractiveSignInGuard.CredentialStoreFailureCode;
 
     /// <summary>
     /// Serializes a credential to a compact JSON string.

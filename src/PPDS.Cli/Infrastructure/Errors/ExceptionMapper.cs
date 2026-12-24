@@ -130,6 +130,10 @@ public static class ExceptionMapper
     public static (string Code, string Message)? ForClient(Exception ex)
     {
         ArgumentNullException.ThrowIfNull(ex);
+        // PPDS's own text, which says what to install.
+        if (FindMissingKeyringLibrary(ex) is { } missing)
+            return (MapExceptionToCode(ex).Code, missing.Message);
+
         return MapExceptionToCode(ex).Code switch
         {
             ErrorCodes.Operation.Internal => null,
@@ -193,8 +197,14 @@ public static class ExceptionMapper
             && Chain(ex).Any(cause => cause is Microsoft.Identity.Client.MsalException or Azure.Identity.AuthenticationFailedException
                 or HttpRequestException or System.Net.Sockets.SocketException or TimeoutException or TaskCanceledException);
 
+    /// <summary>On Linux, the library of the keyring that holds the secret is not installed (#2547).</summary>
+    public static AuthenticationException? FindMissingKeyringLibrary(Exception ex)
+        => Chain(ex).OfType<AuthenticationException>().FirstOrDefault(cause =>
+            cause is { ErrorCode: ErrorCodes.Auth.CredentialStoreFailure, InnerException: DllNotFoundException });
+
     private static bool SignInWasRefused(Exception ex)
-        => AuthenticationErrorDetector.RequiresReauthentication(ex)
+        => FindMissingKeyringLibrary(ex) is null
+            && AuthenticationErrorDetector.RequiresReauthentication(ex)
             && (!AuthenticationErrorDetector.IsTokenFailure(ex)
                 || Chain(ex).Any(cause => cause is Microsoft.Identity.Client.MsalException or Azure.Identity.AuthenticationFailedException
                     or AuthenticationException { ErrorCode: not null }));
