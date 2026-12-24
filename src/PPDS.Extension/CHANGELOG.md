@@ -53,6 +53,7 @@ Versions 1.9.0 and 1.9.1 are the pre-releases of 2.0.0: they have the same chang
 - **When a sign-in opens a browser window, a notification says so and has Cancel.** The window can be behind VS Code or on another screen. PPDS waits up to 5 minutes. Before, Create Profile showed only "Creating authentication profile..." and waited without an end, and a panel or list that had to sign in again said nothing. Creating a profile with a device code can be cancelled too.
 - After a restart of the daemon, the notification with a device code appears again.
 - Metadata Browser: **Max Length** shows a dash for a column without a length, not "undefined".
+- Plugin Traces: a trace without a duration has an empty **Duration** in the exported CSV, not "undefinedms".
 - Notebooks: a refused or failed cell shows only the message, without PPDS's own stack trace under it.
 - Signing in with a user account works on macOS (#2567). It stopped with `Value cannot be null. (Parameter 'keyChainServiceName')`.
 - Web Resources panel: when a web resource cannot be opened, a message says why, and offers to sign in again if the session has expired. Before, the click did nothing (#2097).
