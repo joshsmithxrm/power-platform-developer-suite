@@ -728,7 +728,10 @@
     "typecheck:all": "npm run typecheck && npm run typecheck:webview && npm run typecheck:e2e && npm run typecheck:test"
   },
   "overrides": {
-    "dompurify": "$dompurify"
+    "dompurify": "$dompurify",
+    "@vscode/vsce": {
+      "minimatch": "^11.0.8"
+    }
   },
   "dependencies": {
     "@vscode/webview-ui-toolkit": "^1.4.0",
