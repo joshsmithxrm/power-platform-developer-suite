@@ -499,6 +499,7 @@ public static class DeleteCommand
                 {
                     Success = result.IsSuccess && !cancelled,
                     Cancelled = cancelled,
+                    RecordCount = idsToDelete.Count,
                     DeletedCount = result.SuccessCount,
                     FailedCount = result.FailureCount - unconfirmed,
                     UnconfirmedCount = unconfirmed,
