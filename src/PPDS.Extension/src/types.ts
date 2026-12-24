@@ -584,7 +584,6 @@ export interface PluginTraceDetailDto extends PluginTraceInfoDto {
     secureConfiguration: string | null;
     requestId: string | null;
     // Additional fields (PT-01 through PT-09)
-    stage?: string | null;
     constructorStartTime?: string | null;
     isSystemCreated?: boolean;
     createdById?: string | null;

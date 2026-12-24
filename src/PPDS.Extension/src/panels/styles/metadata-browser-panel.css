@@ -231,6 +231,11 @@
     table-layout: fixed;
 }
 
+/* Nine columns: scroll sideways in a narrow panel, rather than cut every name off. */
+.cascade-table {
+    min-width: 1200px;
+}
+
 .data-table thead {
     position: sticky;
     top: 0;

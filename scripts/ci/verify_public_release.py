@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import stat
@@ -681,6 +682,9 @@ def marketplace_version_assets(payload: Any, version: str) -> dict[str, str]:
 PANEL_FILE = re.compile(r"""\bjoinPath\(\s*[\w$.]*\bextensionUri\s*,((?:\s*(?:"[^"]*"|'[^']*'|`[^`]*`)\s*,?)+)\s*\)""")
 
 
+STYLE_FILE = re.compile(r"""\burl\(\s*["']?(?![a-zA-Z][\w+.-]*:|/|#)([^"')?#\s]+)""")
+
+
 def require_panel_files(archive: zipfile.ZipFile) -> None:
     """Every file that a panel loads from the extension's folder is in the package.
 
@@ -693,6 +697,15 @@ def require_panel_files(archive: zipfile.ZipFile) -> None:
     missing = sorted(path for path in files if f"extension/{path}" not in names)
     if missing:
         raise VerificationError(f"The panels load files that the VSIX does not contain: {', '.join(missing)}")
+    # A style names its own files, such as the editor's icon font, from the folder that it is in.
+    styles = [name for name in names if name.startswith("extension/dist/") and name.endswith(".css")]
+    style_files = {
+        posixpath.normpath(posixpath.join(posixpath.dirname(name), file))
+        for name in styles
+        for file in STYLE_FILE.findall(archive.read(name).decode("utf-8"))
+    }
+    if missing := sorted(name.removeprefix("extension/") for name in style_files - names):
+        raise VerificationError(f"The panels' styles load files that the VSIX does not contain: {', '.join(missing)}")
     # A panel script that no panel names means that this check no longer reads the code right.
     scripts = {name.removeprefix("extension/") for name in names if re.fullmatch(r"extension/dist/[\w-]+-panel\.js", name)}
     if not scripts or scripts - files:

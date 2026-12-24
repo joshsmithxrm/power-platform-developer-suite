@@ -5,7 +5,7 @@ import { buildPluginTree } from '../../panels/pluginTreeData.js';
 import type { PluginTreeNode } from '../../panels/webview/shared/plugin-messages.js';
 import { registerActionApplies, sameTarget } from '../../panels/webview/shared/plugin-nodes.js';
 import {
-    ancestorsOf, expandableIds, findNode, flattenTree, viewRoots, withoutNode, type PluginTreeFilter,
+    ancestorsOf, expandableIds, findNode, flattenTree, treeSummary, viewRoots, withoutNode, type PluginTreeFilter,
 } from '../../panels/webview/shared/plugin-tree-view.js';
 
 const step = (id: string, message: string, entity: string, over: object = {}) => ({
@@ -65,7 +65,7 @@ describe('the tree the panel builds', () => {
     });
 
     it('counts what it shows', () => {
-        expect(data.statusSummary).toBe('1 package \u2014 2 assemblies \u2014 1 webhook \u2014 1 service endpoint \u2014 1 custom API \u2014 2 data sources');
+        expect(treeSummary(data, NO_FILTER)).toBe('1 package \u2014 2 assemblies \u2014 1 webhook \u2014 1 service endpoint \u2014 1 custom API \u2014 2 data sources');
     });
 });
 
@@ -104,6 +104,34 @@ describe('visible rows', () => {
     it('leave out disabled steps and Microsoft assemblies when asked', () => {
         expect(rows({ hideDisabled: true }, ['a1', 't1'])).not.toContain('2 s2');
         expect(rows({ hideMicrosoft: true })).not.toContain('0 a3');
+    });
+
+    it('leave out what is Microsoft\'s of every kind, and the counts say so', () => {
+        const api = (id: string, uniqueName: string, over: object) =>
+            ({ id, uniqueName, displayName: uniqueName, isManaged: true, requestParameters: [], responseProperties: [], ...over });
+        const endpoint = (id: string, name: string) => ({ id, name, contractType: 'Queue', isWebhook: false, isManaged: true, steps: [] });
+        const tree = buildPluginTree({
+            packages: [{ id: 'k1', name: 'mspp_Microsoft.Pages', assemblies: [] }, { id: 'k2', name: 'ppds_Demo', assemblies: [] }],
+            assemblies: [
+                { id: 'a1', name: 'Microsoft.Something', version: '1.0', types: [] },
+                { id: 'a2', name: 'Microsoft.Crm.ServiceBus', version: '9.0', types: [] },
+            ],
+            serviceEndpoints: [endpoint('e1', 'Managed Data Lake'), endpoint('e2', 'partner queue')],
+            customApis: [
+                api('c1', 'AddFeedback', { pluginTypeName: 'Microsoft.PowerApps.AddFeedbackPlugin' }), api('c2', 'AIReply', {}), api('c3', 'msdyn_CreateEntity', {}),
+                api('c4', 'isv_Quote', { pluginTypeName: 'Isv.Quote' }), api('c5', 'isv_Event', {}), api('c6', 'new_Own', { isManaged: false }),
+            ],
+            dataSources: [{ id: 'd1', name: 'Insights Store Data Source' }, { id: 'd2', name: 'Orders' }],
+        } as unknown as PluginsListResponse, [
+            { id: 'v1', name: 'Insights Store Data Provider', dataSourceName: 'msdyn_datalakeds', isManaged: true },
+            { id: 'v2', name: 'Partner Data Provider', dataSourceName: 'isv_orders', isManaged: true },
+        ]);
+        const filter = { ...NO_FILTER, hideMicrosoft: true };
+        expect(flattenTree(viewRoots(tree, 'assembly'), new Set(), filter).map(row => row.node.id)).toEqual([
+            'k2', 'a2', 'serviceendpoint:e2', 'customapi:c4', 'customapi:c5', 'customapi:c6', 'datasource:d2', 'dataprovider:v2',
+        ]);
+        expect(treeSummary(tree, filter)).toBe('1 of 2 packages \u2014 1 of 2 assemblies \u2014 1 of 2 service endpoints'
+            + ' \u2014 3 of 6 custom APIs \u2014 2 of 4 data sources (Microsoft hidden)');
     });
 
     it('show a search\'s matches with their parents open', () => {

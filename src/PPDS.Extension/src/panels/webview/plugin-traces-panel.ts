@@ -2,7 +2,7 @@
 // External webview script for the Plugin Traces panel.
 // Built by esbuild as IIFE for browser, loaded via <script src="...">.
 
-import { escapeHtml, escapeAttr, formatDateTime } from './shared/dom-utils.js';
+import { escapeHtml, escapeAttr, formatDateTimeSeconds } from './shared/dom-utils.js';
 import type {
     PluginTracesPanelWebviewToHost,
     PluginTracesPanelHostToWebview,
@@ -15,8 +15,9 @@ import type {
 import { assertNever } from './shared/assert-never.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
-import { DataTable, formatStatusCount } from './shared/data-table.js';
+import { DataTable } from './shared/data-table.js';
 import { TRACE_FILTER_FIELDS } from './shared/trace-filters.js';
+import { canLoadMore, MORE_TRACES, splitTypeName, traceCountText, type TraceCount } from './shared/trace-text.js';
 
 const vscode = getVsCodeApi<PluginTracesPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -25,6 +26,7 @@ installErrorHandler((msg) => vscode.postMessage(msg));
 const tablePane = document.getElementById('table-pane') as HTMLElement;
 const detailPane = document.getElementById('detail-pane') as HTMLElement;
 const statusText = document.getElementById('status-text') as HTMLElement;
+const loadMoreBtn = document.getElementById('load-more-btn') as HTMLButtonElement;
 const requestError = document.getElementById('request-error') as HTMLElement;
 const refreshBtn = document.getElementById('refresh-btn') as HTMLElement;
 const deleteBtn = document.getElementById('delete-btn') as HTMLElement;
@@ -67,7 +69,7 @@ function formatDuration(ms: number | null): string {
 let selectedTraceId: string | null = null;
 /** `null` until the environment's traces have arrived. */
 let currentTraces: PluginTraceViewDto[] | null = null;
-let totalTraceCount = 0;
+let traceCount: TraceCount | null = null;
 
 const table = new DataTable<PluginTraceViewDto>({
     container: tablePane,
@@ -85,9 +87,9 @@ const table = new DataTable<PluginTraceViewDto>({
         {
             key: 'createdOn',
             label: 'Time',
-            render: (item) => escapeHtml(formatDateTime(item.createdOn)),
+            render: (item) => escapeHtml(formatDateTimeSeconds(item.createdOn)),
             sortValue: (item) => new Date(item.createdOn).getTime(),
-            className: '140px',
+            className: '170px',
         },
         {
             key: 'durationMs',
@@ -111,7 +113,11 @@ const table = new DataTable<PluginTraceViewDto>({
         {
             key: 'typeName',
             label: 'Plugin',
-            render: (item) => '<span title="' + escapeAttr(item.typeName) + '">' + escapeHtml(item.typeName) + '</span>',
+            render: (item) => {
+                const { className, namespace } = splitTypeName(item.typeName);
+                return '<span title="' + escapeAttr(item.typeName) + '">' + escapeHtml(className)
+                    + (namespace ? ' <span class="trace-namespace">' + escapeHtml(namespace) + '</span>' : '') + '</span>';
+            },
             className: '200px',
         },
         {
@@ -154,20 +160,6 @@ const table = new DataTable<PluginTraceViewDto>({
     },
     defaultSortKey: 'createdOn',
     defaultSortDirection: 'desc',
-    statusEl: statusText,
-    formatStatus: (items) => {
-        const exceptions = items.filter(t => t.hasException).length;
-        // V-21: Show "X of Y traces" when search or filter is active
-        const searchActive = searchInput.value.trim().length > 0;
-        let base: string;
-        if (searchActive || items.length < totalTraceCount) {
-            base = formatStatusCount(items.length, totalTraceCount, 'trace');
-        } else {
-            base = items.length + ' trace' + (items.length !== 1 ? 's' : '');
-        }
-        if (exceptions > 0) base += ' \u2014 ' + exceptions + ' exception' + (exceptions !== 1 ? 's' : '');
-        return base;
-    },
     emptyMessage: 'No plugin traces found',
 });
 
@@ -177,6 +169,25 @@ function selectTraceRow(traceId: string): void {
     showRequestError(null);
     table.select(traceId, true);
 }
+
+/** Says how many traces the list shows, and offers the older ones. */
+function showTraceCount(): void {
+    loadMoreBtn.hidden = !traceCount || !canLoadMore(traceCount);
+    loadMoreBtn.disabled = false;
+    loadMoreBtn.textContent = `Load ${MORE_TRACES} more`;
+    if (!traceCount) return;
+    const shown = table.getItems();
+    const exceptions = shown.filter(t => t.hasException).length;
+    statusText.textContent = traceCountText(traceCount, searchInput.value.trim() ? shown.length : undefined)
+        + (exceptions > 0 ? ' \u2014 ' + exceptions + ' exception' + (exceptions !== 1 ? 's' : '') : '');
+}
+
+loadMoreBtn.addEventListener('click', () => {
+    loadMoreBtn.disabled = true;
+    loadMoreBtn.textContent = 'Loading...';
+    showRequestError(null);
+    vscode.postMessage({ command: 'loadMore' });
+});
 
 /** Apply client-side search filter and re-render the table. */
 function applySearchFilter(): void {
@@ -196,6 +207,7 @@ function applySearchFilter(): void {
         table.setItems(filtered);
     }
     applyRowClasses();
+    showTraceCount();
 }
 
 function applyRowClasses(): void {
@@ -322,7 +334,8 @@ function renderOverviewTab(trace: PluginTraceDetailViewDto): void {
     metaEl.style.marginLeft = '12px';
     metaEl.style.fontSize = '12px';
     metaEl.style.color = 'var(--vscode-descriptionForeground)';
-    metaEl.textContent = trace.typeName + ' / ' + (trace.messageName || '\u2014')
+    metaEl.title = trace.typeName;
+    metaEl.textContent = splitTypeName(trace.typeName).className + ' / ' + (trace.messageName || '\u2014')
         + ' (' + (trace.primaryEntity || '\u2014') + ') \u2014 '
         + formatDuration(trace.durationMs);
 
@@ -380,15 +393,14 @@ function renderDetailsTab(trace: PluginTraceDetailViewDto): void {
         ['Entity', trace.primaryEntity || '\u2014'],
         ['Mode', trace.mode],
         ['Operation', trace.operationType],
-        ['Stage', trace.stage || trace.operationType],
         ['Depth', String(trace.depth)],
         ['Duration', formatDuration(trace.durationMs)],
-        ['Created', formatDateTime(trace.createdOn)],
+        ['Created', formatDateTimeSeconds(trace.createdOn)],
         ['Correlation ID', trace.correlationId || '\u2014'],
         ['Request ID', trace.requestId || '\u2014'],
         ['Constructor Duration', formatDuration(trace.constructorDurationMs)],
-        ['Execution Start', formatDateTime(trace.executionStartTime)],
-        ['Constructor Start', formatDateTime(trace.constructorStartTime)],
+        ['Execution Start', formatDateTimeSeconds(trace.executionStartTime) || '\u2014'],
+        ['Constructor Start', formatDateTimeSeconds(trace.constructorStartTime) || '\u2014'],
         ['Is System Created', trace.isSystemCreated ? 'Yes' : 'No'],
         ['Created By', trace.createdById || '\u2014'],
         ['Created On Behalf By', trace.createdOnBehalfById || '\u2014'],
@@ -526,7 +538,8 @@ function renderTimeline(nodes: TimelineNodeViewDto[]): void {
         header.className = 'timeline-item-header';
         const titleEl = document.createElement('span');
         titleEl.className = 'timeline-item-title';
-        titleEl.textContent = n.typeName;
+        titleEl.textContent = splitTypeName(n.typeName).className;
+        titleEl.title = n.typeName;
         header.appendChild(titleEl);
         if (n.messageName) {
             const msgEl = document.createElement('span');
@@ -940,7 +953,9 @@ function showRequestError(message: string | null): void {
 /** Replaces the list, and with it the rows and the selection: what is not on the page cannot be deleted or searched. */
 function showInPlaceOfTraces(html: string): void {
     currentTraces = null;
+    traceCount = null;
     table.forget();
+    showTraceCount();
     tablePane.innerHTML = html;
 }
 
@@ -948,7 +963,7 @@ function showInPlaceOfTraces(html: string): void {
 /** Drops everything the page holds of the previous environment, so that no trace selected there is deleted here. */
 function forgetEnvironment(): void {
     currentTraces = null;
-    totalTraceCount = 0;
+    traceCount = null;
     table.forget();
     closeDetail();
     detailTabContents.forEach(tab => { tab.innerHTML = ''; });
@@ -989,10 +1004,14 @@ onHostMessage<PluginTracesPanelHostToWebview>(msg => {
             (refreshBtn as HTMLButtonElement).disabled = false;
             refreshBtn.textContent = 'Refresh';
             currentTraces = msg.traces;
-            totalTraceCount = msg.totalCount;
+            traceCount = { loaded: msg.traces.length, total: msg.totalCount, limit: msg.limit, filtered: msg.filtered };
             {
                 const previousSelectedId = selectedTraceId;
+                // After "Load more" the rows that were on the page are still in view.
+                const scrolled = tablePane.querySelector('.data-table-scroll')?.scrollTop ?? 0;
                 applySearchFilter();
+                const list = tablePane.querySelector('.data-table-scroll');
+                if (list) list.scrollTop = scrolled;
                 if (previousSelectedId) {
                     const stillExists = msg.traces.some(t => t.id === previousSelectedId);
                     if (stillExists) {
@@ -1078,6 +1097,7 @@ onHostMessage<PluginTracesPanelHostToWebview>(msg => {
 
         case 'requestFailed':
             showRequestError(msg.message);
+            if (loadMoreBtn.disabled) showTraceCount();
             if (msg.closeDetail) {
                 // Otherwise the details of another trace would stay beside the one that is highlighted.
                 detailPane.classList.remove('visible');

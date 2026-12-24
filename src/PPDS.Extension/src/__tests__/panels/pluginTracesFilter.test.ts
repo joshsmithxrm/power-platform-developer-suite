@@ -47,6 +47,34 @@ it('shows why a filter cannot apply and asks the daemon for nothing, also when i
     expect(host.post).toHaveBeenLastCalledWith({ command: 'error', message: expect.stringContaining('two different values for Plugin Name') });
 });
 
+it('loads more traces with the same filter, and keeps the list when that fails', async () => {
+    panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
+    const trace = { id: '1', typeName: 'A.B', createdOn: '2026-11-25T10:00:00Z' };
+    pluginTracesList.mockResolvedValue({ traces: [trace], totalCount: 1374 });
+    const asked = () => pluginTracesList.mock.calls.map(([filter, top]) => [filter, top]);
+    const sync = { quickFilterIds: ['sync'], conditions: [] };
+
+    await panel.handleMessage({ command: 'applyAdvancedFilter', query: sync });
+    expect(host.post).toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded', totalCount: 1374, limit: 100, filtered: true }));
+
+    host.post.mockClear();
+    pluginTracesList.mockRejectedValueOnce(new Error('refused'));
+    await panel.handleMessage({ command: 'loadMore' });
+    expect(host.post.mock.calls).toEqual([[{ command: 'requestFailed', message: 'Failed to load more traces: refused' }]]);
+    expect(panel.lastLoadedTraces).toHaveLength(1);
+
+    host.post.mockClear();
+    await panel.handleMessage({ command: 'loadMore' });
+    expect(host.post).toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded', limit: 600 }));
+    expect(host.post).not.toHaveBeenCalledWith({ command: 'loading' });
+
+    // A refresh keeps the longer list; another filter starts again.
+    await panel.handleMessage({ command: 'refresh' });
+    await panel.handleMessage({ command: 'applyAdvancedFilter', query: { quickFilterIds: [], conditions: [] } });
+    expect(asked()).toEqual([[{ mode: 'Sync' }, 100], [{ mode: 'Sync' }, 600], [{ mode: 'Sync' }, 600], [{ mode: 'Sync' }, 600], [{}, 100]]);
+    expect(host.post).toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded', limit: 100, filtered: false }));
+});
+
 it('keeps Last Hour the last hour when the list refreshes', async () => {
     vi.useFakeTimers({ now: new Date('2026-11-25T10:00:00Z') });
     try {

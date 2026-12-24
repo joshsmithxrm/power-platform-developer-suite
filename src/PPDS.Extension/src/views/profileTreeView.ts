@@ -31,7 +31,8 @@ export class ProfileTreeItem extends vscode.TreeItem {
         }
 
         this.tooltip = buildTooltip(profile);
-        this.contextValue = 'profile';
+        // "Select Profile" is offered on 'profile' only; every other profile action on both (package.json).
+        this.contextValue = profile.isActive ? 'activeProfile' : 'profile';
 
         if (profile.isActive) {
             this.iconPath = new vscode.ThemeIcon('pass-filled');

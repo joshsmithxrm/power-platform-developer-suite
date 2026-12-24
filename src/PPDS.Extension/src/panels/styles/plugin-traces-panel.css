@@ -228,6 +228,10 @@
     gap: 6px;
 }
 
+.trace-namespace {
+    color: var(--vscode-descriptionForeground);
+}
+
 .trace-status-label {
     font-size: 11px;
 }

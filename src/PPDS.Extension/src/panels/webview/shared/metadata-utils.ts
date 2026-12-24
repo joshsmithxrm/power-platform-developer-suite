@@ -15,3 +15,25 @@ export function isAuxiliaryAttribute(a: MetadataAttributeDto): boolean {
 export function maxLengthText(a: MetadataAttributeDto): string {
     return String(a.maxLength ?? '\u2014');
 }
+
+/** Yes or No; a dash when the daemon did not send the value. */
+export function yesNo(value: boolean | null | undefined): string {
+    return value == null ? '\u2014' : value ? 'Yes' : 'No';
+}
+
+const REQUIRED_LEVELS: Readonly<Record<string, string>> = {
+    None: 'Optional',
+    Recommended: 'Business recommended',
+    ApplicationRequired: 'Business required',
+    SystemRequired: 'System required',
+};
+
+/** The required level in the words of the maker portal; a level without such words as Dataverse names it. */
+export function requiredLevelText(level: string | null | undefined): string {
+    return level ? REQUIRED_LEVELS[level] ?? level : '\u2014';
+}
+
+/** The tables a lookup points to. */
+export function lookupTargetText(a: MetadataAttributeDto): string {
+    return a.targets?.length ? a.targets.join(', ') : '\u2014';
+}

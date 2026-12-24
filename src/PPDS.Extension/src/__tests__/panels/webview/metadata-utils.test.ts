@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { isAuxiliaryAttribute, maxLengthText } from '../../../panels/webview/shared/metadata-utils.js';
+import { isAuxiliaryAttribute, lookupTargetText, maxLengthText, requiredLevelText, yesNo } from '../../../panels/webview/shared/metadata-utils.js';
 import type { MetadataAttributeDto } from '../../../types.js';
 
 /**
@@ -113,5 +113,21 @@ describe('maxLengthText', () => {
         const fromDaemon = JSON.parse('{"logicalName":"createdon","attributeType":"DateTime"}') as MetadataAttributeDto;
         expect(maxLengthText(fromDaemon)).toBe('\u2014');
         expect(maxLengthText(makeAttr({ maxLength: null }))).toBe('\u2014');
+    });
+});
+
+describe('the words of the Metadata Browser', () => {
+    it('are No for false, and a dash only for a value that was not sent', () => {
+        expect([true, false, null, undefined].map(yesNo)).toEqual(['Yes', 'No', '\u2014', '\u2014']);
+    });
+
+    it('name the required level as the maker portal does', () => {
+        expect(['None', 'Recommended', 'ApplicationRequired', 'SystemRequired', 'Later', null].map(requiredLevelText))
+            .toEqual(['Optional', 'Business recommended', 'Business required', 'System required', 'Later', '\u2014']);
+    });
+
+    it('name every table a lookup points to', () => {
+        expect(lookupTargetText(makeAttr({ targets: ['account', 'contact'] }))).toBe('account, contact');
+        expect([null, [], undefined].map(targets => lookupTargetText(makeAttr({ targets: targets as null })))).toEqual(['\u2014', '\u2014', '\u2014']);
     });
 });

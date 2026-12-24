@@ -187,6 +187,8 @@ export interface PluginTreeNode {
     badge?: string;
     isEnabled?: boolean;
     isManaged?: boolean;
+    /** Part of Microsoft's own solutions, as far as the lists tell. "Hide Microsoft" leaves it out. */
+    isMicrosoft?: boolean;
     children?: PluginTreeNode[];
     /** A step's message and table, which the Message and Entity views group by. */
     step?: { message: string; entity: string };
@@ -203,8 +205,6 @@ export interface PluginTreeData {
     serviceEndpoints: PluginTreeNode[];
     customApis: PluginTreeNode[];
     dataSources: PluginTreeNode[];
-    /** Human-readable summary e.g. "2 packages — 3 assemblies — 336 custom APIs" */
-    statusSummary?: string;
 }
 
 // ── Messages ─────────────────────────────────────────────────────────────────

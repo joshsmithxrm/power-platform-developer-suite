@@ -16,7 +16,8 @@ import type {
     TimelineNodeViewDto,
 } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
-import { formatDateTime } from './webview/shared/format-date.js';
+import { formatDateTimeSeconds } from './webview/shared/format-date.js';
+import { FIRST_TRACES, MAX_TRACES, MORE_TRACES } from './webview/shared/trace-text.js';
 import { convertAdvancedQuery } from './pluginTracesQuery.js';
 
 export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebviewToHost, PluginTracesPanelHostToWebview> {
@@ -31,6 +32,8 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     private currentQuery: AdvancedQueryViewDto | undefined;
     private autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
     private lastLoadedTraces: PluginTraceViewDto[] = [];
+    /** The most traces the list asks for. "Load more" raises it. */
+    private limit = FIRST_TRACES;
 
     /**
      * Returns the number of open PluginTracesPanel instances.
@@ -94,6 +97,9 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             case 'refresh':
                 await this.loadTraces();
                 break;
+            case 'loadMore':
+                await this.loadTraces(Math.min(this.limit + MORE_TRACES, MAX_TRACES));
+                break;
             case 'selectTrace':
                 await this.loadTraceDetail(message.id);
                 break;
@@ -126,6 +132,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 break;
             case 'applyAdvancedFilter':
                 this.currentQuery = message.query;
+                this.limit = FIRST_TRACES;
                 await this.loadTraces();
                 break;
             case 'persistState':
@@ -166,6 +173,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     }
 
     protected override async onEnvironmentChanged(): Promise<void> {
+        this.limit = FIRST_TRACES;
         await this.loadTraces();
     }
 
@@ -179,14 +187,18 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         }
     }
 
-    private async loadTraces(isRetry = false): Promise<void> {
+    /** Reads the newest traces. With a higher `limit` than now, the rows on the page stay until the longer list is there. */
+    private async loadTraces(limit = this.limit, isRetry = false): Promise<void> {
         const isCurrent = this.beginRequest('list');
-        this.lastLoadedTraces = []; // The page shows no rows now, so Export has none either.
+        const more = limit > this.limit;
         try {
-            this.postMessage({ command: 'loading' });
+            if (!more) {
+                this.lastLoadedTraces = []; // The page shows no rows now, so Export has none either.
+                this.postMessage({ command: 'loading' });
+            }
             // Converted for every load, so that "Last Hour" stays the last hour when the list refreshes.
             const filter = this.currentQuery && convertAdvancedQuery(this.currentQuery);
-            const result = await this.daemon.pluginTracesList(filter, undefined, this.environmentUrl, this.profileName);
+            const result = await this.daemon.pluginTracesList(filter, limit, this.environmentUrl, this.profileName);
             if (!isCurrent()) return;
 
             const traces: PluginTraceViewDto[] = result.traces.map(t => ({
@@ -204,7 +216,11 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             }));
 
             this.lastLoadedTraces = traces;
-            this.postMessage({ command: 'tracesLoaded', traces, totalCount: result.totalCount ?? traces.length });
+            this.limit = limit;
+            this.postMessage({
+                command: 'tracesLoaded', traces, totalCount: result.totalCount ?? traces.length,
+                limit, filtered: Object.keys(filter ?? {}).length > 0,
+            });
 
             // Also check trace level to inform the user if tracing is Off
             void this.loadTraceLevel();
@@ -212,12 +228,14 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadTraces(true), this.profileName)) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadTraces(limit, true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
 
-            this.postMessage({ command: 'error', message: msg });
+            this.postMessage(more
+                ? { command: 'requestFailed', message: `Failed to load more traces: ${msg}` }
+                : { command: 'error', message: msg });
         }
     }
 
@@ -247,7 +265,6 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 secureConfiguration: t.secureConfiguration,
                 requestId: t.requestId,
                 // Additional fields (PT-01 through PT-09)
-                stage: t.stage ?? t.operationType,
                 constructorStartTime: t.constructorStartTime ?? null,
                 isSystemCreated: t.isSystemCreated ?? false,
                 createdById: t.createdById ?? null,
@@ -297,7 +314,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         if (!trace) return `the trace with ID ${id}`;
         const step = [trace.messageName, trace.primaryEntity].filter(Boolean).join(' of ');
         // Dataverse stores "Namespace.Class, Assembly, Version=...".
-        return `the trace of ${trace.typeName.split(',')[0]}${step && ` (${step})`} from ${formatDateTime(trace.createdOn)}`;
+        return `the trace of ${trace.typeName.split(',')[0]}${step && ` (${step})`} from ${formatDateTimeSeconds(trace.createdOn)}`;
     }
 
     private async confirmAndDeleteByIds(ids: string[]): Promise<void> {
@@ -566,6 +583,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
 <div class="status-bar">
     <span id="status-text">Loading...</span>
+    <button id="load-more-btn" class="filter-action-btn" title="Read older traces too" hidden>Load more</button>
 </div>
 
 <script nonce="${nonce}" src="${panelJsUri}"></script>

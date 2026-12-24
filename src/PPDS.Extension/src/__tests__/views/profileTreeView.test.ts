@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ProfileInfo } from '../../types.js';
 
@@ -114,10 +117,18 @@ describe('ProfileTreeItem', () => {
         expect(item.description).toBe('(no environment)');
     });
 
-    it('sets contextValue to "profile"', () => {
-        const profile = makeProfile();
-        const item = new ProfileTreeItem(profile);
-        expect(item.contextValue).toBe('profile');
+    it('offers Select Profile on inactive profiles only, and every other profile action on both', () => {
+        const { menus } = JSON.parse(readFileSync(resolve(__dirname, '../../../package.json'), 'utf8')).contributes;
+        const offered = (isActive: boolean) => {
+            const { contextValue } = new ProfileTreeItem(makeProfile({ isActive }));
+            return menus['view/item/context'].filter(({ when }: { when: string }) => {
+                const [, equal, pattern] = /viewItem (?:== (\w+)|=~ \/(.+)\/)$/.exec(when) ?? [];
+                return equal ? equal === contextValue : pattern && new RegExp(pattern).test(contextValue ?? '');
+            }).map(({ command }: { command: string }) => command);
+        };
+        const others = ['profileDetails', 'renameProfile', 'deleteProfile', 'invalidateProfile', 'moveProfileUp', 'moveProfileDown'].map(c => `ppds.${c}`);
+        expect(offered(true)).toEqual(others);
+        expect(offered(false)).toEqual(['ppds.selectProfile', ...others]);
     });
 
     it('active profile gets pass-filled icon', () => {

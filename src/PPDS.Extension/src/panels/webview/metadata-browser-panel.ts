@@ -11,6 +11,7 @@ import type {
 import type {
     MetadataEntityDetailDto,
     MetadataAttributeDto,
+    MetadataRelationshipDto,
     MetadataGlobalChoiceSummaryDto,
     MetadataOptionSetDto,
 } from '../../types.js';
@@ -18,7 +19,7 @@ import { assertNever } from './shared/assert-never.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable } from './shared/data-table.js';
-import { isAuxiliaryAttribute, maxLengthText } from './shared/metadata-utils.js';
+import { isAuxiliaryAttribute, lookupTargetText, maxLengthText, requiredLevelText, yesNo } from './shared/metadata-utils.js';
 
 const vscode = getVsCodeApi<MetadataBrowserPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -383,7 +384,7 @@ function applyFilter(): void {
     const totalShown = filteredEntities.length + filteredGlobalChoices.length;
     const totalAll = allEntities.length + allGlobalChoices.length;
     if (totalShown !== totalAll) {
-        filterCount.textContent = `${totalShown} of ${totalAll}`;
+        filterCount.textContent = `${totalShown} of ${totalAll} entities and choices`;
     } else {
         filterCount.textContent = '';
     }
@@ -596,7 +597,8 @@ function getFilteredAttributes(attrs: MetadataAttributeDto[]): MetadataAttribute
     return result.filter(a =>
         (a.displayName ?? '').toLowerCase().includes(term) ||
         a.logicalName.toLowerCase().includes(term) ||
-        a.attributeType.toLowerCase().includes(term)
+        a.attributeType.toLowerCase().includes(term) ||
+        (a.targets ?? []).some(target => target.toLowerCase().includes(term))
     );
 }
 
@@ -628,8 +630,9 @@ function renderAttributeTable(container: HTMLElement, attrs: MetadataAttributeDt
             },
             { key: 'logicalName', label: 'Logical Name', render: (a) => escapeHtml(a.logicalName) },
             { key: 'attributeType', label: 'Type', render: (a) => escapeHtml(a.attributeType) },
-            { key: 'requiredLevel', label: 'Required', render: (a) => escapeHtml(a.requiredLevel ?? '\u2014') },
-            { key: 'isCustomAttribute', label: 'Custom', render: (a) => a.isCustomAttribute ? '\u2713' : '\u2014' },
+            { key: 'targets', label: 'Lookup Target', render: (a) => escapeHtml(lookupTargetText(a)) },
+            { key: 'requiredLevel', label: 'Required', render: (a) => escapeHtml(requiredLevelText(a.requiredLevel)) },
+            { key: 'isCustomAttribute', label: 'Custom', render: (a) => yesNo(a.isCustomAttribute) },
             { key: 'maxLength', label: 'Max Length', render: (a) => escapeHtml(maxLengthText(a)) },
             { key: 'description', label: 'Description', render: (a) => escapeHtml(a.description ?? '\u2014') },
         ],
@@ -711,7 +714,7 @@ function showAttributePropertiesPanel(attr: MetadataAttributeDto, container: HTM
             ['Attribute Of', fmt(attr.attributeOf)],
             ['Type', fmt(attr.attributeType)],
             ['Type Name', fmt(attr.attributeTypeName)],
-            ['Required Level', fmt(attr.requiredLevel)],
+            ['Required Level', attr.requiredLevel ? requiredLevelText(attr.requiredLevel) : null],
             ['Source Type', sourceType],
             ['Description', fmt(attr.description)],
         ]],
@@ -859,6 +862,12 @@ function renderConfigTab(): void {
         {
             title: 'Identity',
             rows: [
+                ['Schema Name', currentEntity.schemaName || '\u2014'],
+                ['Primary Id Column', currentEntity.primaryIdAttribute ?? '\u2014'],
+                ['Primary Name Column', currentEntity.primaryNameAttribute ?? '\u2014'],
+                ['Entity Set Name', currentEntity.entitySetName ?? '\u2014'],
+                ['Ownership', currentEntity.ownershipType ?? '\u2014'],
+                ['Object Type Code', String(currentEntity.objectTypeCode ?? '\u2014')],
                 ['Plural Name', currentEntity.pluralName ?? '\u2014'],
                 ['Logical Collection Name', currentEntity.logicalCollectionName ?? '\u2014'],
                 ['Primary Image Attribute', currentEntity.primaryImageAttribute ?? '\u2014'],
@@ -867,34 +876,34 @@ function renderConfigTab(): void {
         {
             title: 'Features',
             rows: [
-                ['Quick Create Enabled', currentEntity.isQuickCreateEnabled ? '\u2713' : '\u2014'],
-                ['Duplicate Detection Enabled', currentEntity.isDuplicateDetectionEnabled ? '\u2713' : '\u2014'],
-                ['Valid for Queue', currentEntity.isValidForQueue ? '\u2713' : '\u2014'],
-                ['Valid for Advanced Find', currentEntity.isValidForAdvancedFind ? '\u2713' : '\u2014'],
-                ['Business Process Enabled', currentEntity.isBusinessProcessEnabled ? '\u2713' : '\u2014'],
+                ['Quick Create Enabled', yesNo(currentEntity.isQuickCreateEnabled)],
+                ['Duplicate Detection Enabled', yesNo(currentEntity.isDuplicateDetectionEnabled)],
+                ['Valid for Queue', yesNo(currentEntity.isValidForQueue)],
+                ['Valid for Advanced Find', yesNo(currentEntity.isValidForAdvancedFind)],
+                ['Business Process Enabled', yesNo(currentEntity.isBusinessProcessEnabled)],
             ],
         },
         {
             title: 'Auditing & Tracking',
             rows: [
-                ['Audit Enabled', currentEntity.isAuditEnabled ? '\u2713' : '\u2014'],
-                ['Change Tracking Enabled', currentEntity.changeTrackingEnabled ? '\u2713' : '\u2014'],
+                ['Audit Enabled', yesNo(currentEntity.isAuditEnabled)],
+                ['Change Tracking Enabled', yesNo(currentEntity.changeTrackingEnabled)],
             ],
         },
         {
             title: 'Relationships',
             rows: [
-                ['Has Notes', currentEntity.hasNotes ? '\u2713' : '\u2014'],
-                ['Has Activities', currentEntity.hasActivities ? '\u2713' : '\u2014'],
-                ['Is Activity Party', currentEntity.isActivityParty ? '\u2713' : '\u2014'],
-                ['Is Intersect', currentEntity.isIntersect ? '\u2713' : '\u2014'],
+                ['Has Notes', yesNo(currentEntity.hasNotes)],
+                ['Has Activities', yesNo(currentEntity.hasActivities)],
+                ['Is Activity Party', yesNo(currentEntity.isActivityParty)],
+                ['Is Intersect', yesNo(currentEntity.isIntersect)],
             ],
         },
         {
             title: 'Bulk API Support',
             rows: [
-                ['Can Create Multiple', currentEntity.canCreateMultiple ? '\u2713' : '\u2014'],
-                ['Can Update Multiple', currentEntity.canUpdateMultiple ? '\u2713' : '\u2014'],
+                ['Can Create Multiple', yesNo(currentEntity.canCreateMultiple)],
+                ['Can Update Multiple', yesNo(currentEntity.canUpdateMultiple)],
             ],
         },
     ];
@@ -925,6 +934,17 @@ function renderConfigTab(): void {
     tabContent.appendChild(wrapper);
 }
 
+// ── Cascade rules, for 1:N and N:1 ──
+type CascadeRules = Pick<MetadataRelationshipDto,
+    'cascadeDelete' | 'cascadeAssign' | 'cascadeShare' | 'cascadeUnshare' | 'cascadeReparent' | 'cascadeMerge'>;
+
+const CASCADE_COLUMNS = (['Delete', 'Assign', 'Share', 'Unshare', 'Reparent', 'Merge'] as const).map(action => ({
+    key: `cascade${action}`,
+    label: `Cascade ${action}`,
+    render: (row: { cascade: CascadeRules }) => escapeHtml(row.cascade[`cascade${action}`] ?? '\u2014'),
+    className: '120px',
+}));
+
 // ── 1:N Relationships tab ──
 function renderOneToManyTab(): void {
     if (!currentEntity) return;
@@ -941,7 +961,7 @@ interface OneToManyRow {
     schemaName: string;
     referencingEntity: string;
     referencingAttribute: string;
-    cascadeDelete: string;
+    cascade: CascadeRules;
 }
 
 function getFiltered1N(): OneToManyRow[] {
@@ -950,7 +970,7 @@ function getFiltered1N(): OneToManyRow[] {
         schemaName: rel.schemaName,
         referencingEntity: rel.referencingEntity ?? '\u2014',
         referencingAttribute: rel.referencingAttribute ?? '\u2014',
-        cascadeDelete: rel.cascadeDelete ?? '\u2014',
+        cascade: rel,
     }));
 
     const term = (tabSearchTerms['1n'] ?? '').toLowerCase().trim();
@@ -981,8 +1001,9 @@ function renderOneToManyTable(container: HTMLElement): void {
                     : '\u2014',
             },
             { key: 'referencingAttribute', label: 'Referencing Attribute', render: (r) => escapeHtml(r.referencingAttribute) },
-            { key: 'cascadeDelete', label: 'Cascade Delete', render: (r) => escapeHtml(r.cascadeDelete) },
+            ...CASCADE_COLUMNS,
         ],
+        tableClass: 'data-table cascade-table',
         getRowId: (r) => r.schemaName,
         defaultSortKey: 'schemaName',
         defaultSortDirection: 'asc',
@@ -1010,7 +1031,7 @@ interface ManyToOneRow {
     schemaName: string;
     referencedEntity: string;
     referencingAttribute: string;
-    cascadeDelete: string;
+    cascade: CascadeRules;
 }
 
 function getFilteredN1(): ManyToOneRow[] {
@@ -1019,7 +1040,7 @@ function getFilteredN1(): ManyToOneRow[] {
         schemaName: rel.schemaName,
         referencedEntity: rel.referencedEntity ?? '\u2014',
         referencingAttribute: rel.referencingAttribute ?? '\u2014',
-        cascadeDelete: rel.cascadeDelete ?? '\u2014',
+        cascade: rel,
     }));
 
     const term = (tabSearchTerms['n1'] ?? '').toLowerCase().trim();
@@ -1049,8 +1070,9 @@ function renderManyToOneTable(container: HTMLElement): void {
                     : '\u2014',
             },
             { key: 'referencingAttribute', label: 'Referencing Attribute', render: (r) => escapeHtml(r.referencingAttribute) },
-            { key: 'cascadeDelete', label: 'Cascade Delete', render: (r) => escapeHtml(r.cascadeDelete) },
+            ...CASCADE_COLUMNS,
         ],
+        tableClass: 'data-table cascade-table',
         getRowId: (r) => r.schemaName,
         defaultSortKey: 'schemaName',
         defaultSortDirection: 'asc',
@@ -1276,10 +1298,10 @@ function renderPrivilegesTable(container: HTMLElement): void {
         columns: [
             { key: 'name', label: 'Name', render: (p) => escapeHtml(p.name) },
             { key: 'privilegeType', label: 'Type', render: (p) => escapeHtml(p.privilegeType) },
-            { key: 'canBeLocal', label: 'Local', render: (p) => p.canBeLocal ? '\u2713' : '\u2014' },
-            { key: 'canBeDeep', label: 'Deep', render: (p) => p.canBeDeep ? '\u2713' : '\u2014' },
-            { key: 'canBeGlobal', label: 'Global', render: (p) => p.canBeGlobal ? '\u2713' : '\u2014' },
-            { key: 'canBeBasic', label: 'Basic', render: (p) => p.canBeBasic ? '\u2713' : '\u2014' },
+            { key: 'canBeLocal', label: 'Local', render: (p) => yesNo(p.canBeLocal) },
+            { key: 'canBeDeep', label: 'Deep', render: (p) => yesNo(p.canBeDeep) },
+            { key: 'canBeGlobal', label: 'Global', render: (p) => yesNo(p.canBeGlobal) },
+            { key: 'canBeBasic', label: 'Basic', render: (p) => yesNo(p.canBeBasic) },
         ],
         getRowId: (p) => p.name,
         defaultSortKey: 'name',

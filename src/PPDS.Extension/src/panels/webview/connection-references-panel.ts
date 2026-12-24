@@ -340,7 +340,7 @@ function insertInlineDetail(logicalName: string, detail: ConnectionReferenceDeta
     html += '<div class="cr-detail-item"><span class="detail-label">Managed:</span> <span>' + escapeHtml(detail.isManaged ? 'Yes' : 'No') + '</span></div>';
 
     // Shared
-    if (detail.connectionIsShared !== null) {
+    if (detail.connectionIsShared != null) {
         html += '<div class="cr-detail-item"><span class="detail-label">Shared:</span> <span>' + escapeHtml(detail.connectionIsShared ? 'Yes' : 'No') + '</span></div>';
     }
 

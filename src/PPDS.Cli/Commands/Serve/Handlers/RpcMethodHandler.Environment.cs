@@ -73,6 +73,21 @@ public partial class RpcMethodHandler
     internal void CacheDiscoveredEnvironments(string profileKey, string identity, List<EnvironmentInfo> environments)
         => _envCacheByProfile[profileKey] = (environments, (DateTime.UtcNow + DiscoveryCacheTtl).Ticks, identity);
 
+    /// <summary>Asks Global Discovery. Tests replace it, so that none signs in.</summary>
+    internal Func<AuthProfile, string, CancellationToken, Task<IReadOnlyList<DiscoveredEnvironment>>> DiscoverEnvironments
+    {
+        get => _discoverEnvironments ?? AskGlobalDiscoveryAsync;
+        set => _discoverEnvironments = value;
+    }
+
+    private Func<AuthProfile, string, CancellationToken, Task<IReadOnlyList<DiscoveredEnvironment>>>? _discoverEnvironments;
+
+    private async Task<IReadOnlyList<DiscoveredEnvironment>> AskGlobalDiscoveryAsync(AuthProfile profile, string profileKey, CancellationToken cancellationToken)
+    {
+        using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
+        return await gds.DiscoverEnvironmentsAsync(cancellationToken);
+    }
+
     #region Environment Methods
 
     /// <summary>
@@ -107,8 +122,7 @@ public partial class RpcMethodHandler
             var signInStopped = false;
             try
             {
-                using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
-                var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
+                var environments = await DiscoverEnvironments(profile, profileKey, cancellationToken);
                 discovered = environments.Select(e => new EnvironmentInfo
                 {
                     Id = e.Id,
