@@ -7,27 +7,28 @@ Delete plugin trace logs
 ## Usage
 
 ```
-ppds plugin-traces delete [options]
+ppds plugin-traces delete [<trace-id>] [options]
 ```
 
 ## Arguments
 
 | Name | Required | Description |
 | --- | --- | --- |
-| `trace-id` | yes | The plugin trace ID to delete |
+| `trace-id` | no | The plugin trace ID to delete |
 
 ## Options
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--all` |  | `bool` |  | Delete ALL plugin traces (requires --force) |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--dry-run` |  | `bool` |  | Preview count without deleting |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--force` |  | `bool` |  | Skip confirmation prompt |
-| `--ids` |  | `string` |  | Comma-separated list of trace IDs to delete |
-| `--older-than` |  | `string` |  | Delete traces older than this duration (e.g., 7d, 24h, 30m) |
+| `--ids` |  | `string` |  | Comma-separated list of trace IDs to delete (commas only, no spaces) |
+| `--older-than` |  | `string` |  | Delete traces created before now minus this age, with now read from this machine's clock in UTC: a whole number from 1 followed by d, h or m (7d, 24h, 30m); nothing else is accepted. Shows the cut-off and the count, then asks to confirm unless --force |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

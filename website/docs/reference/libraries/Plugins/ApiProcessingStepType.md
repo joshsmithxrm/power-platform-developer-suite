@@ -36,4 +36,3 @@ Use when the Custom API handler plugin is sufficient and no additional steps are
 
 Sync and async (2). Both synchronous and asynchronous processing steps are allowed.
 Use when additional processing may need to run before the response is returned.
-

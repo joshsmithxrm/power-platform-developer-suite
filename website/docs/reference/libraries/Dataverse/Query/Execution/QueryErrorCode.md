@@ -14,53 +14,11 @@ Structured error codes for query execution failures.
 
 ### Fields
 
-#### AggregateLimitExceeded
-
-`string AggregateLimitExceeded`
-
-Aggregate query exceeded the Dataverse 50,000-record limit.
-
-#### DmlBlocked
-
-`string DmlBlocked`
-
-DML statement blocked by safety guard.
-
-#### DmlRowCapExceeded
-
-`string DmlRowCapExceeded`
-
-DML operation would affect more rows than the configured cap.
-
 #### ExecutionFailed
 
 `string ExecutionFailed`
 
 Query execution failed.
-
-#### MemoryLimitExceeded
-
-`string MemoryLimitExceeded`
-
-Query exceeded the in-memory working set limit.
-
-#### ParseError
-
-`string ParseError`
-
-SQL parse error.
-
-#### PlanTimeout
-
-`string PlanTimeout`
-
-Query plan generation timed out.
-
-#### SubqueryMultipleRows
-
-`string SubqueryMultipleRows`
-
-Scalar subquery returned more than one row.
 
 #### TdsConnectionFailed
 
@@ -72,11 +30,4 @@ TDS Endpoint connection failed (endpoint may be disabled on environment).
 
 `string TdsIncompatible`
 
-Query is incompatible with TDS Endpoint (DML, unsupported entity, unsupported feature).
-
-#### TypeMismatch
-
-`string TypeMismatch`
-
-Expression type mismatch (e.g., comparing string to int).
-
+Query is incompatible with TDS Endpoint (it writes, for example).

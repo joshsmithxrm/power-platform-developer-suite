@@ -12,6 +12,15 @@ Options for schema generation.
 
 ## Members
 
+### Constructors
+
+#### SchemaGeneratorOptions()
+
+`SchemaGeneratorOptions()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Methods
 
 #### ShouldIncludeAttribute
@@ -74,4 +83,3 @@ Takes precedence over ExcludeAttributes. Primary key is always included.
 `bool IncludeAuditFields { get; set; }`
 
 Gets or sets whether to include audit fields (createdon, createdby, modifiedon, modifiedby, etc.). Default: false.
-

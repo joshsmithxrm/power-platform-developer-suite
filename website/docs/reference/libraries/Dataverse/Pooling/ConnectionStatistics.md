@@ -12,6 +12,15 @@ Statistics for a specific connection configuration.
 
 ## Members
 
+### Constructors
+
+#### ConnectionStatistics()
+
+`ConnectionStatistics()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### ActiveConnections
@@ -43,4 +52,3 @@ Gets the connection name.
 `long RequestsServed { get; set; }`
 
 Gets the requests served by this connection.
-

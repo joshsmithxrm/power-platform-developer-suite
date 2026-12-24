@@ -139,4 +139,3 @@ Gets the path to the progress log file (.progress.log).
 `string SummaryPath { get; }`
 
 Gets the path to the summary file (.summary.json).
-

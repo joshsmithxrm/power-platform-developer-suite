@@ -29,18 +29,9 @@ More secure than ClientSecret for high-security environments.
 Client ID and client secret authentication (Service Principal).
 Recommended for production server-to-server scenarios.
 
-#### ManagedIdentity
-
-`DataverseAuthType ManagedIdentity`
-
-Azure Managed Identity authentication.
-For Azure-hosted workloads (VMs, App Service, AKS, etc.).
-No credentials needed - identity is provided by Azure.
-
 #### OAuth
 
 `DataverseAuthType OAuth`
 
 OAuth interactive authentication.
 For development and user-context scenarios.
-

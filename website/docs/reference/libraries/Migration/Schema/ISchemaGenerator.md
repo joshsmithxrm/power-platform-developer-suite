@@ -18,7 +18,8 @@ Interface for generating migration schemas from Dataverse metadata.
 
 `Task<MigrationSchema> GenerateAsync(IEnumerable<string> entityLogicalNames, SchemaGeneratorOptions options, IProgressReporter progress, CancellationToken cancellationToken)`
 
-Generates a migration schema for the specified entities.
+Generates a migration schema for the specified entities. An entity that does not exist, or that the user is not
+allowed to read, is left out and named in `PPDS.Migration.Models.MigrationSchema.EntitiesNotRead`. Any other failure is thrown.
 
 - Param `entityLogicalNames`: The logical names of entities to include.
 
@@ -39,4 +40,3 @@ Gets available entities from Dataverse.
 - Param `cancellationToken`: Cancellation token.
 
 - Returns: List of entity logical names and display names.
-

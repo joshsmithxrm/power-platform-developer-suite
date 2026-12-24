@@ -8,7 +8,8 @@
 
 ## Summary
 
-Transforms records before they are imported.
+Transforms records before they are imported. The import checks beforehand that the target keeps all decimal places of
+the data's numbers, so a number that a transformer sets is not checked, and Dataverse may round it.
 
 ## Members
 
@@ -35,4 +36,3 @@ Transforms a record before import.
 - Param `context`: The import context.
 
 - Returns: The transformed record.
-

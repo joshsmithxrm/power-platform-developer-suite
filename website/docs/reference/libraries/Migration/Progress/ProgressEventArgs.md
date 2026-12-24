@@ -13,6 +13,15 @@ Progress event data for migration operations.
 
 ## Members
 
+### Constructors
+
+#### ProgressEventArgs()
+
+`ProgressEventArgs()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Current
@@ -153,4 +162,3 @@ Gets or sets the total number of entities to process.
 `Nullable<int> TotalTiers { get; set; }`
 
 Gets or sets the total number of tiers in the import plan.
-

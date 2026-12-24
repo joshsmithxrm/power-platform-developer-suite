@@ -39,4 +39,3 @@ Whether the field can be set during create operations.
 `bool IsValidForUpdate { get; set; }`
 
 Whether the field can be set during update operations.
-

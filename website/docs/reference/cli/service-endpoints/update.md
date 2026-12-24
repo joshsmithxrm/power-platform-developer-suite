@@ -7,7 +7,7 @@ Update an existing service endpoint
 ## Usage
 
 ```
-ppds service-endpoints update [options]
+ppds service-endpoints update <name-or-id> [options]
 ```
 
 ## Arguments
@@ -20,12 +20,13 @@ ppds service-endpoints update [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--auth-type` |  | `string` |  | New authentication type |
+| `--auth-type` |  | `string` |  | New authentication type. Webhooks: WebhookKey, HttpHeader or HttpQueryString. Service Bus: SASKey or SASToken |
 | `--auth-value` |  | `string` |  | New auth secret value |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--description` |  | `string` |  | New description for the endpoint |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--name` |  | `string` |  | New display name for the endpoint |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |

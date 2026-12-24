@@ -14,17 +14,18 @@ ppds forms add-field [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--entity` |  | `string` |  | Entity logical name |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--field` |  | `String[]` |  | Field logical name to add. Repeat for multiple fields. |
-| `--form` |  | `string` |  | Name or ID of the form |
+| `--entity` |  | `string` |  | [Required] Entity logical name |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--field` |  | `String[]` |  | Field logical name to add. Repeat for multiple fields; existing bindings in this section are kept. |
+| `--form` |  | `string` |  | [Required] Name or ID of the form |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
-| `--publish` |  | `bool` |  | Publish customizations after writing |
+| `--publish` |  | `bool` |  | Publish all pending customizations for this table after writing |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
-| `--section` |  | `string` |  | Label or name of the section to add the field(s) to |
+| `--section` |  | `string` |  | [Required] Label or name of the section to add the field(s) to |
 | `--solution` |  | `string` |  | Solution unique name to associate the change with |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

@@ -14,24 +14,25 @@ ppds forms add-subgrid [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--default-view` |  | `Guid` |  | GUID of the default view (savedqueries record) to display in the sub-grid |
-| `--entity` |  | `string` |  | Entity logical name |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--form` |  | `string` |  | Name or ID of the form |
+| `--default-view` |  | `string` |  | [Required] GUID of the default view (savedqueries record) to display in the sub-grid |
+| `--entity` |  | `string` |  | [Required] Entity logical name |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--form` |  | `string` |  | [Required] Name or ID of the form |
 | `--hide-label` |  | `bool?` |  | Whether to hide the sub-grid label |
 | `--hide-on-phone` |  | `bool?` |  | Whether to hide the sub-grid on phone |
 | `--hide-search-box` |  | `bool?` |  | Whether to hide the search box in the sub-grid |
-| `--label` |  | `string` |  | Display label for the sub-grid |
+| `--label` |  | `string` |  | [Required] Display label for the sub-grid |
 | `--max-rows` |  | `int?` |  | Maximum number of rows to display in the sub-grid |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
-| `--publish` |  | `bool` |  | Publish customizations after writing |
+| `--publish` |  | `bool` |  | Publish all pending customizations for this table after writing |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--relationship` |  | `string` |  | Relationship schema name used to filter the sub-grid records |
-| `--section` |  | `string` |  | Label or name of the section to add the sub-grid to |
+| `--section` |  | `string` |  | [Required] Label or name of the section to add the sub-grid to |
 | `--solution` |  | `string` |  | Solution unique name to associate the change with |
-| `--target-entity` |  | `string` |  | Logical name of the entity displayed in the sub-grid |
+| `--target-entity` |  | `string` |  | [Required] Logical name of the entity displayed in the sub-grid |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

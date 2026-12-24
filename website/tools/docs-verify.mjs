@@ -195,7 +195,7 @@ async function cmdLaunch(opts) {
     child.unref();
     devPid = child.pid || 0;
 
-    const devUrl = new URL(process.env.DOCS_URL || 'http://localhost:3000/ppds-docs');
+    const devUrl = new URL(process.env.DOCS_URL || 'http://localhost:3000/power-platform-developer-suite');
     const devPort = parseInt(devUrl.port, 10) || (devUrl.protocol === 'https:' ? 443 : 80);
     try {
       await waitForPort(devUrl.hostname, devPort, 90000);
@@ -302,7 +302,7 @@ async function runDaemon(opts) {
     process.exit(1);
   }
 
-  const docsUrl = process.env.DOCS_URL || 'http://localhost:3000/ppds-docs';
+  const docsUrl = process.env.DOCS_URL || 'http://localhost:3000/power-platform-developer-suite';
 
   browser = await chromium.launch({ headless: true });
   context = await browser.newContext({

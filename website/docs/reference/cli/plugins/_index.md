@@ -4,9 +4,9 @@
 
 | Command | Description |
 | --- | --- |
-| `clean` | Remove orphaned registrations not in configuration |
-| `deploy` | Deploy plugin registrations to environment |
-| `diff` | Compare configuration against environment state |
+| `clean` | Remove registrations that are not in the configuration. Version 1.0/missing: delete orphaned steps and now-empty unconfigured types. Version 2.0: delete only owned images not listed on configured steps (every configured step needs an explicit images list); steps and types are never deleted, and orphaned steps stay drift (deploy verification exits 1) until removed with 'ppds plugins unregister step &lt;step-id&gt;' (add --cascade if it has images). Secure configuration of configured steps is never read or changed; version 1.0 removes an orphaned step's secure configuration record together with that step. |
+| `deploy` | Deploy plugin registrations to environment. The registration file "version" selects the contract: missing or 1.0 preserves omitted optional step/image properties on update (diff compares an omitted step filteringAttributes or image attributes against none, as 1.4.2 did, and does not compare the others; to have deploy clear a field, remove it from the step or image and list it in resetFields); 2.0 resets omitted optional properties to PPDS defaults and re-reads the result with diff after a real deploy (verification drift exits 1; verification that could not be completed exits 12; a failed deploy exits with its own non-zero code, see the exit code table in the CLI README). secureConfiguration is write-only under both versions: written when supplied, preserved when omitted, never read back or compared, and it cannot be cleared by omitting it (supplying "" writes an empty value). |
+| `diff` | Compare managed registration fields against environment state. Under a missing or 1.0 registration version, step filteringAttributes and image attributes are always compared, an unset value as none (as in PPDS 1.4.2), so a stored value the file does not set is drift (exit 1); other omitted optional properties are not compared and are listed in a notice. Exit codes: 0 match, 1 drift, 12 incomplete (the comparison could not be completed; the result is unknown); other failures exit with their own non-zero code (see the exit code table in the CLI README). |
 | `disable` | Disable a plugin processing step |
 | `download` | Download plugin assembly or package binary from Dataverse |
 | `enable` | Enable a plugin processing step |

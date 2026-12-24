@@ -12,6 +12,24 @@ Schema definition for a field.
 
 ## Members
 
+### Constructors
+
+#### FieldSchema()
+
+`FieldSchema()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
+### Methods
+
+#### ToString
+
+`string ToString()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### DateMode
@@ -111,4 +129,3 @@ Gets or sets the precision for decimal/money fields.
 `string Type { get; set; }`
 
 Gets or sets the field type (e.g., "string", "lookup", "datetime").
-

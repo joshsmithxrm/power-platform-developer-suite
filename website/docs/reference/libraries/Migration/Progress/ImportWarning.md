@@ -12,6 +12,15 @@ Represents a warning that occurred during import.
 
 ## Members
 
+### Constructors
+
+#### ImportWarning()
+
+`ImportWarning()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Code
@@ -37,4 +46,3 @@ Gets or sets the impact assessment (optional).
 `string Message { get; set; }`
 
 Gets or sets the human-readable warning message.
-

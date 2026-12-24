@@ -127,12 +127,19 @@ def test_release_builds_restore_no_shared_cache(workflow: dict) -> None:
 
 
 def test_every_job_with_a_publishing_identity_uses_the_release_environment() -> None:
-    """The release environment accepts release tags only, so a branch cannot reach a publishing identity."""
+    """The release environment accepts release tags only, so a branch cannot reach a publishing identity.
+
+    GitHub Pages also needs an identity. NuGet and the Marketplace accept only the release environment,
+    so the one from github-pages is worth nothing there. That job runs GitHub's deploy action and no script.
+    """
     checked = []
     for path in sorted(WORKFLOW_PATH.parent.glob("*.yml")):
         loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
         for name, job in loaded["jobs"].items():
-            if "id-token" in (job.get("permissions") or {}):
+            if (path.name, name) == ("website-deploy.yml", "deploy"):
+                assert job["environment"]["name"] == "github-pages"
+                assert [step.get("uses") for step in job["steps"]] == ["actions/deploy-pages@v5"]
+            elif "id-token" in (job.get("permissions") or {}):
                 assert job.get("environment") == "release", (path.name, name)
                 checked.append((path.name, name))
     assert checked == [

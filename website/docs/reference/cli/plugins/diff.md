@@ -2,7 +2,7 @@
 
 # diff
 
-Compare configuration against environment state
+Compare managed registration fields against environment state. Under a missing or 1.0 registration version, step filteringAttributes and image attributes are always compared, an unset value as none (as in PPDS 1.4.2), so a stored value the file does not set is drift (exit 1); other omitted optional properties are not compared and are listed in a notice. Exit codes: 0 match, 1 drift, 12 incomplete (the comparison could not be completed; the result is unknown); other failures exit with their own non-zero code (see the exit code table in the CLI README).
 
 ## Usage
 
@@ -14,10 +14,11 @@ ppds plugins diff [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--config` | `-c` | `FileInfo` |  | Path to registrations.json |
+| `--config` |  | `FileInfo` |  | [Required] Path to registrations.json |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--include-hidden` |  | `bool` |  | Include hidden registration steps in this read-only comparison |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

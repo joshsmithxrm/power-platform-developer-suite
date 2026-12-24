@@ -60,4 +60,3 @@ Gets the number of currently available batch slots.
 
 Gets the current batch slot capacity.
 May expand during throttle recovery as pool DOP increases.
-

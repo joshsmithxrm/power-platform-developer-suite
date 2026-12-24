@@ -28,4 +28,3 @@ Use for values that the caller provides when invoking the API.
 
 Output (1). The parameter is a response parameter returned from the Custom API.
 Use for values that the API returns to the caller.
-

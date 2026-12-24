@@ -12,6 +12,15 @@ Represents a many-to-many relationship.
 
 ## Members
 
+### Constructors
+
+#### ManyToManyRelationshipDto()
+
+`ManyToManyRelationshipDto()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Entity1IntersectAttribute
@@ -91,4 +100,3 @@ Gets the schema name of the relationship.
 `string SecurityTypes { get; set; }`
 
 Gets the security types for this relationship.
-

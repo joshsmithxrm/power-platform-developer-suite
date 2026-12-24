@@ -13,6 +13,15 @@ Result of a bulk operation.
 
 ## Members
 
+### Constructors
+
+#### BulkOperationResult()
+
+`BulkOperationResult()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### CreatedCount
@@ -45,13 +54,24 @@ Gets the errors that occurred during the operation.
 
 `int FailureCount { get; set; }`
 
-Gets the number of failed operations.
+Gets the number of unsuccessful operations, including writes marked unconfirmed in Errors.
 
 #### IsSuccess
 
 `bool IsSuccess { get; }`
 
-Gets a value indicating whether all operations succeeded.
+Gets a value indicating whether all operations succeeded: none failed and none were left unexecuted
+(`PPDS.Dataverse.BulkOperations.BulkOperationResult.NotAttemptedCount`).
+
+#### NotAttemptedCount
+
+`int NotAttemptedCount { get; set; }`
+
+Gets the number of records known not to have run: the tail of a standard delete batch stopped at the first
+fault, and, with `PPDS.Dataverse.BulkOperations.BulkOperationOptions.ContinueOnError` off, the batches not sent after a failed one,
+and the batches not sent before the caller cancelled.
+A request that timed out is not counted here, because Dataverse may have applied it. Dispatched writes without confirmation
+are included in `PPDS.Dataverse.BulkOperations.BulkOperationResult.FailureCount` and marked `PPDS.Dataverse.BulkOperations.BulkOperationError.IsUnconfirmed`.
 
 #### SuccessCount
 
@@ -63,7 +83,7 @@ Gets the number of successful operations.
 
 `int TotalCount { get; }`
 
-Gets the total number of operations attempted.
+Gets the total number of operations attempted, including unconfirmed writes.
 
 #### UpdatedCount
 
@@ -72,3 +92,10 @@ Gets the total number of operations attempted.
 Gets the number of records that were updated during an UpsertMultiple operation.
 Only populated for upsert operations; null for create/update/delete.
 
+#### WasCancelled
+
+`bool WasCancelled { get; set; }`
+
+Gets whether caller cancellation cut the run short. The other counts then say what was done until then, also when
+batches were sent in parallel. A cancellation before the first batch throws, because nothing was sent. An SDK timeout alone is not
+caller cancellation. Completed results remain valid when cancellation arrives later.

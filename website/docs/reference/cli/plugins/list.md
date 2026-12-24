@@ -18,7 +18,7 @@ ppds plugins list [options]
 | `--assembly` | `-a` | `string` |  | Filter by assembly name (classic DLL plugins) |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--include-hidden` |  | `bool` |  | Include hidden steps (excluded by default) |
 | `--include-microsoft` |  | `bool` |  | Include Microsoft.* assemblies (excluded by default, except Microsoft.Crm.ServiceBus) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |

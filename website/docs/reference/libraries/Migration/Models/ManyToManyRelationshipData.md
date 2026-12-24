@@ -13,6 +13,15 @@ Matches CMT data.xml format where each source has a list of targets.
 
 ## Members
 
+### Constructors
+
+#### ManyToManyRelationshipData()
+
+`ManyToManyRelationshipData()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### RelationshipName
@@ -50,4 +59,3 @@ Gets or sets the target entity's primary key field name.
 `List<Guid> TargetIds { get; set; }`
 
 Gets or sets the target record IDs.
-

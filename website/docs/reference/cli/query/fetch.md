@@ -7,30 +7,31 @@ Execute a FetchXML query against Dataverse
 ## Usage
 
 ```
-ppds query fetch [options]
+ppds query fetch [<fetchxml>] [options]
 ```
 
 ## Arguments
 
 | Name | Required | Description |
 | --- | --- | --- |
-| `fetchxml` | yes | FetchXML query string. Can be omitted if using --file or --stdin. |
+| `fetchxml` | no | FetchXML query string. Can be omitted if using --file or --stdin. |
 
 ## Options
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
-| `--count` | `-c` | `bool` |  | Include total record count in results |
+| `--count` |  | `bool` |  | Include total record count in results |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--file` |  | `FileInfo` |  | Read FetchXML from a file |
+| `--output` | `-o` | `string` |  | Save the CSV to this new file as UTF-8 instead of writing it to stdout. Needs --output-format Csv |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--page` |  | `int?` |  | Page number (1-based) for paged results |
 | `--paging-cookie` |  | `string` |  | Paging cookie from previous query for continuation |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--stdin` |  | `bool` |  | Read FetchXML from standard input |
-| `--top` | `-t` | `int?` |  | Limit the number of results returned |
+| `--top` |  | `int?` |  | Limit the number of results returned (at most 5000 per request; use --page to read further) |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

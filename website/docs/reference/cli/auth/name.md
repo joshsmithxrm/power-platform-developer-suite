@@ -14,6 +14,6 @@ ppds auth name [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--index` | `-i` | `int` |  | The index of the profile to be named/renamed |
-| `--name` | `-n` | `string` |  | The name you want to give to this authentication profile (maximum 30 characters) |
+| `--index` | `-i` | `int` |  | [Required] The index of the profile to be named/renamed |
+| `--name` | `-n` | `string` |  | [Required] The name you want to give to this authentication profile (maximum 30 characters) |
 

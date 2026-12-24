@@ -12,6 +12,15 @@ Immutable snapshot of progress state at a point in time.
 
 ## Members
 
+### Constructors
+
+#### ProgressSnapshot()
+
+`ProgressSnapshot()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Elapsed
@@ -90,4 +99,3 @@ Gets the number of successfully processed records.
 `long Total { get; set; }`
 
 Gets the total number of records to process.
-

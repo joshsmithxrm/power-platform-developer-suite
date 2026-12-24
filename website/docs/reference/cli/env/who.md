@@ -14,6 +14,7 @@ ppds env who [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--environment` | `-env` | `string` |  | Environment to query (ID, URL, unique name, or partial name). Uses profile default if not specified. |
+| `--environment` | `-e` | `string` |  | Environment to query, named exactly: URL, unique name, display name or ID. Uses profile default if not specified. |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
+| `--profile` | `-p` | `string` |  | Authentication profile name. Uses the active profile if not specified. |
 

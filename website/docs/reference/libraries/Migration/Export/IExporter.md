@@ -49,4 +49,3 @@ Exports data based on a schema file.
 - Param `cancellationToken`: Cancellation token.
 
 - Returns: The export result.
-

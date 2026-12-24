@@ -28,4 +28,3 @@ Use to restrict execution to nested/child operations only.
 
 Parent pipeline (0). Plugin is invoked from the parent execution context.
 Use to restrict execution to the top-level pipeline only.
-

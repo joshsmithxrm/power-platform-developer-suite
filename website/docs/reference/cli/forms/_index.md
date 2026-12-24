@@ -12,12 +12,14 @@
 | `find-tab` | Find a tab in a form by label and return its ID and position |
 | `get` | Get the structure of a specific Dataverse systemform |
 | `list` | List systemforms for a Dataverse entity |
+| `move-field` | Move an existing field cell without copying or replacing controls. |
 | `remove-field` | Remove a field from a Main form. Without --section, removes all occurrences of the field; with --section, removes only from the specified section. |
 | `remove-section` | Remove a section from a Main form |
 | `remove-subgrid` | Remove a sub-grid from a Main form by label or name |
 | `remove-tab` | Remove a tab from a Main form |
-| `reorder-fields` | Reorder fields in a section. Provide the authoritative ordered list; fields not in the list are removed. |
-| `set-xml` | Write raw form XML to a Dataverse systemform record. Schema validation is applied before writing. All id and labelid attributes must use brace-format GUIDs (\{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx\}). All id and labelid values must be unique within the document. |
+| `reorder-fields-strict` | Reorder all existing section fields without adding or removing cells. |
+| `repair-bindings` | Rewrite every control binding (datafieldname) on a Main form that differs from a column's logical name only by case to the exact logical name, in tab sections, tab headers/footers and the form header/footer. Only those attribute values change: the rest of the stored form XML text (control ids, cells, labels, whitespace) is sent back as it was (Dataverse may still change what it stores, for example by filling an empty cell label), and the form is read back to check that each rewritten control now holds the logical name. Reported and left unchanged: bindings that match no column or several, control ids that differ by case, controls with a relationship or isunbound, controls outside the form layout, and case-variant names in custom-control parameters, form events and hidden controls. |
+| `set-xml` | Write raw form XML to a Dataverse systemform record. Replacing the current document overwrites changes others saved since you exported your copy. Schema validation is applied before writing. GUID format is defined by the schema. Instance id and labelid GUIDs must be unique; customControl type IDs under controlDescriptions may repeat. |
 | `update-section` | Update properties of an existing section on a Main form |
 | `update-tab` | Update properties of an existing tab on a Main form |
 

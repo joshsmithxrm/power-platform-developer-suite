@@ -16,12 +16,12 @@ ppds model-driven-app add-copilot [options]
 | --- | --- | --- | --- | --- |
 | `--app` |  | `string` |  | [Required] App display name or unique name |
 | `--bot` |  | `string` |  | [Required] Copilot agent (bot) display name, schema name, or id |
-| `--confirm` |  | `bool` |  | Bypass write protection on production-flagged environments |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--dry-run` |  | `bool` |  | Preview the appelement that would be created (and the eligibility verdict); makes no changes |
 | `--environment` | `-e` | `string` |  | Environment URL override |
-| `--force` |  | `bool` |  | Wire the Copilot even if the app is reported unsupported for the app-assistant agent |
+| `--ignore-eligibility` |  | `bool` |  | Wire the Copilot even if the app is reported unsupported for the app-assistant agent |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--publish` |  | `bool` |  | Publish the app after modification |

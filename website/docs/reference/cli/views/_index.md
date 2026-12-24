@@ -10,8 +10,8 @@
 | `get` | Get detailed view configuration including columns, sort, and filter |
 | `list` | List all views for an entity |
 | `remove-column` | Remove a column from a view by attribute name |
-| `reorder-columns` | Set the authoritative column order for a view. Columns not listed are dropped. |
-| `set-fetchxml` | Apply a complete FetchXML document to a view, replacing the existing fetchxml.
+| `reorder-columns` | Reorder every existing column exactly once. Use remove-column to remove a column. |
+| `set-fetchxml` | Apply a complete FetchXML document to a view, replacing the existing fetchxml. Replacing the current document overwrites changes others saved since you exported your copy.
 
 Expected format (file must have &lt;fetch&gt; as root element):
   &lt;fetch version="1.0" output-format="xml-platform" mapping="logical" no-lock="false"&gt;

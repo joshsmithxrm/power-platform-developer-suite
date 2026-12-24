@@ -12,6 +12,24 @@ Represents a tier of entities that can be imported in parallel.
 
 ## Members
 
+### Constructors
+
+#### ImportTier()
+
+`ImportTier()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
+### Methods
+
+#### ToString
+
+`string ToString()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Entities
@@ -37,4 +55,3 @@ Gets or sets whether to wait for this tier to complete before starting next.
 `int TierNumber { get; set; }`
 
 Gets or sets the tier number (0 = first).
-

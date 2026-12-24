@@ -124,4 +124,3 @@ Gets the name of the property that is invalid.
 `IReadOnlyList<string> ResolutionHints { get; }`
 
 Gets the configuration paths where the property can be set, in order of precedence.
-

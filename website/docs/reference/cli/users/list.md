@@ -22,6 +22,6 @@ ppds users list [options]
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile to use |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
-| `--top` | `-t` | `int` |  | Maximum number of results |
+| `--top` |  | `int` |  | Maximum number of results |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

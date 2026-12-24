@@ -14,6 +14,6 @@ ppds logs tail [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--level` | `-l` | `string` |  | Filter by log level (e.g., 'error', 'warning'). Case-insensitive substring match. |
-| `--lines` | `-n` | `int` |  | Number of lines to show from each log file (default: 50, max: 10000) |
+| `--level` |  | `string` |  | Filter by log level (e.g., 'error', 'warning'). Case-insensitive substring match. |
+| `--lines` |  | `int` |  | Number of lines to show from each log file (default: 50, max: 10000) |
 

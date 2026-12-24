@@ -13,6 +13,15 @@ Used for multi-environment scenarios like source/target migrations.
 
 ## Members
 
+### Constructors
+
+#### DataverseEnvironmentOptions()
+
+`DataverseEnvironmentOptions()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Connections
@@ -47,4 +56,3 @@ Gets or sets the Azure AD tenant ID for this environment.
 
 Gets or sets the Dataverse environment URL.
 Example: https://contoso-dev.crm.dynamics.com
-

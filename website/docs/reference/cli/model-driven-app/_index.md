@@ -14,7 +14,7 @@
 | `remove-table` | Remove a table from the app's sitemap navigation and clean up its components |
 | `set-charts` | Set explicit chart visibility for a table in the app. Requires --all or at least one --chart. |
 | `set-forms` | Set explicit form visibility for a table in the app. Requires --all or at least one --form. |
-| `set-sitemap-xml` | Replace the sitemap XML for an app (validates against XSD before writing) |
+| `set-sitemap-xml` | Replace the sitemap XML for an app (validates against XSD before writing). Replacing the current document overwrites changes others saved since you exported your copy. |
 | `set-views` | Set explicit view visibility for a table in the app. Requires --all or at least one --view. |
 | `sitemap` | Display the sitemap navigation structure of an app |
 

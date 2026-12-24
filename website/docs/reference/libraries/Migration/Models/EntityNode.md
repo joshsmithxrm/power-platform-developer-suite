@@ -12,6 +12,24 @@ Represents an entity node in the dependency graph.
 
 ## Members
 
+### Constructors
+
+#### EntityNode()
+
+`EntityNode()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
+### Methods
+
+#### ToString
+
+`string ToString()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### DisplayName
@@ -37,4 +55,3 @@ Gets or sets the record count (populated during export).
 `int TierNumber { get; set; }`
 
 Gets or sets the tier number this entity is assigned to.
-

@@ -42,6 +42,6 @@ The full list is in [#1608](https://github.com/joshsmithxrm/power-platform-devel
 
 ## The fix
 
-PPDS 2.0 replaced the SQL engine. SQL is read-only and is run by Dataverse itself, and SQL writes are refused. To change records, use `ppds data update`, `ppds data delete` or `ppds data load`. The [upgrade guide](../../guides/upgrade-to-2.0.md) says what changed in them. PPDS 1.x will not receive a fix.
+PPDS 2.0 replaced the SQL engine. SQL is read-only and is run by Dataverse itself, and SQL writes are refused. To change records, use [`ppds data update`](../cli/data/update.md), [`ppds data delete`](../cli/data/delete.md) or [`ppds data load`](../cli/data/load.md). The [upgrade guide](../../guides/upgrade-to-2.0.md) says what changed in them. PPDS 1.x will not receive a fix.
 
 Updating does not repair records that a 1.x statement changed: see [What to do](#what-to-do), step 3.

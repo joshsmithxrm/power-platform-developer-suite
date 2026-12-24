@@ -94,4 +94,3 @@ Upserts multiple records using the UpsertMultiple API.
 - Param `cancellationToken`: Cancellation token.
 
 - Returns: The result of the operation.
-

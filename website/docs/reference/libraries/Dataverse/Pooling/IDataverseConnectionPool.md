@@ -159,4 +159,3 @@ This represents the number of Application Users/app registrations available.
 `PoolStatistics Statistics { get; }`
 
 Gets pool statistics and health information.
-

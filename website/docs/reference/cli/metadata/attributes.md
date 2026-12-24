@@ -7,7 +7,7 @@ List attributes for an entity
 ## Usage
 
 ```
-ppds metadata attributes [options]
+ppds metadata attributes <entity> [options]
 ```
 
 ## Arguments
@@ -22,7 +22,7 @@ ppds metadata attributes [options]
 | --- | --- | --- | --- | --- |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--exclude-auxiliary` |  | `bool` |  | Exclude auxiliary attributes (lookup name/yomi companions marked with AttributeOf) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |

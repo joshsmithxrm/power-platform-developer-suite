@@ -12,6 +12,15 @@ Configuration options for the Dataverse connection pool.
 
 ## Members
 
+### Constructors
+
+#### ConnectionPoolOptions()
+
+`ConnectionPoolOptions()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### AcquireTimeout
@@ -108,4 +117,3 @@ Default: true
 
 Gets or sets the interval for background validation.
 Default: 1 minute
-

@@ -2,7 +2,7 @@
 
 # list
 
-List import jobs in the environment
+List import jobs in the environment. An import that ended below 100 percent is listed as failed; 'get' and 'wait' read the import's own result
 
 ## Usage
 
@@ -21,6 +21,6 @@ ppds import-jobs list [options]
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--solution` | `-s` | `string` |  | Filter by solution name |
-| `--top` | `-n` | `int` |  | Maximum number of results to return |
+| `--top` |  | `int` |  | Maximum number of results to return |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

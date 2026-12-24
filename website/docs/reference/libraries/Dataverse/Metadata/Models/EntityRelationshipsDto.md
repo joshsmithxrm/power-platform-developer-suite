@@ -12,6 +12,15 @@ Container for all relationship types for an entity.
 
 ## Members
 
+### Constructors
+
+#### EntityRelationshipsDto()
+
+`EntityRelationshipsDto()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### EntityLogicalName
@@ -37,4 +46,3 @@ Gets the many-to-one relationships where this entity is the related (referencing
 `List<RelationshipMetadataDto> OneToMany { get; set; }`
 
 Gets the one-to-many relationships where this entity is the primary (referenced) entity.
-

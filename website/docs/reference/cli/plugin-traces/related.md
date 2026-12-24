@@ -7,20 +7,20 @@ Get plugin traces related by correlation ID or record
 ## Usage
 
 ```
-ppds plugin-traces related [options]
+ppds plugin-traces related [<trace-id>] [options]
 ```
 
 ## Arguments
 
 | Name | Required | Description |
 | --- | --- | --- |
-| `trace-id` | yes | The plugin trace ID (gets correlation ID from this trace) |
+| `trace-id` | no | The plugin trace ID (gets correlation ID from this trace) |
 
 ## Options
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--correlation-id` | `-c` | `Guid?` |  | The correlation ID to look up (alternative to trace-id) |
+| `--correlation-id` |  | `string` |  | The correlation ID to look up (alternative to trace-id) |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
@@ -28,6 +28,6 @@ ppds plugin-traces related [options]
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--record` |  | `string` |  | Filter by record (format: entity or entity/guid, e.g., account or account/12345678-...) |
-| `--top` | `-n` | `int` |  | Maximum number of results to return |
+| `--top` |  | `int` |  | Maximum number of results to return |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

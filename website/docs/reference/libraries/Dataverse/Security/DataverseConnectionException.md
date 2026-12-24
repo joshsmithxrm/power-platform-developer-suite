@@ -95,3 +95,9 @@ Creates a connection exception for a failed connection attempt.
 
 Gets the name of the connection configuration that failed.
 
+#### PartialResult
+
+`BulkOperationResult PartialResult { get; set; }`
+
+Gets what a bulk operation had done when this exception stopped it: the records written, failed and unconfirmed,
+and in `PPDS.Dataverse.BulkOperations.BulkOperationResult.NotAttemptedCount` the rest. Null when no bulk operation was under way.

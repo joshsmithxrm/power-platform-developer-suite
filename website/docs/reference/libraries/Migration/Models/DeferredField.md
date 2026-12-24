@@ -8,9 +8,27 @@
 
 ## Summary
 
-Represents a field that must be deferred during initial import.
+Represents a lookup column whose values may have to wait until all records are written.
 
 ## Members
+
+### Constructors
+
+#### DeferredField()
+
+`DeferredField()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
+### Methods
+
+#### ToString
+
+`string ToString()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
 
 ### Properties
 
@@ -31,4 +49,3 @@ Gets or sets the field logical name.
 `string TargetEntity { get; set; }`
 
 Gets or sets the target entity for the lookup.
-

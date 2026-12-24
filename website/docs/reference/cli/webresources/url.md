@@ -7,7 +7,7 @@ Get the Maker portal URL for a web resource
 ## Usage
 
 ```
-ppds webresources url [options]
+ppds webresources url <name> [options]
 ```
 
 ## Arguments

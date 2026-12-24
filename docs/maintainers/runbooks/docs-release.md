@@ -1,7 +1,9 @@
 # Docs release preview
 
-**Hold publication of the docs site** until its publishing path is reviewed
-and approved. Older refs can still write to the frozen site repository. Never dispatch or rerun the legacy workflow. Verify that
+The site is published from `website/` by [website-deploy.yml](../../../.github/workflows/website-deploy.yml)
+when a change reaches `main`. This runbook makes the new reference pages for it.
+
+Older refs still have a workflow that writes to the former site repository. Never dispatch or rerun it. Verify that
 both the default branch and selected release ref contain the manual-only
 [workflow](../../../.github/workflows/docs-release.yml) before any approved preview.
 
