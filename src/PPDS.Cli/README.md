@@ -338,7 +338,7 @@ A login may have changed hands. Check **both** the exit code and the generated f
 
 An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset that defaults to the importing user under the generated settings. This count describes sources, even if the archive references only some of them.
 
-With those settings, a new record that such a user owns belongs to the user who runs `data import` or `data copy`. A record that already exists keeps its owner. In other user columns `data import` sends no value, unless the same import wrote that user: a new record has none there, an existing record keeps its own, and a new record fails if Dataverse requires the column. `data copy` sends the source user. Both commands say how many records came with such an owner, and `data import` also how many with such a user in another column. Without a configured mapping or fallback, immediate references to external users keep their source IDs, including owners. Both commands require a decision for conflicted references. The count excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
+With those settings, a new record that such a user owns belongs to the user who runs `data import` or `data copy`. A record that already exists keeps its owner. In other user columns `data import` sends no value, unless the same import wrote that user: an existing record keeps its own, in a new record the column is empty unless Dataverse fills it, and a new record fails if Dataverse requires the column. `data copy` sends the source user. Both commands say how many records came with such an owner, and `data import` also how many with such a user in another column. Without a configured mapping or fallback, immediate references to external users keep their source IDs, including owners. Both commands require a decision for conflicted references. The count excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
 
 **Regenerate existing files and upgrade import and copy together.** Older files can contain an incorrect match. Older importers ignore conflict markers. For each affected source, keep its `identityConflict` entry and choose one of the following.
 
@@ -883,7 +883,7 @@ Options:
 - `--async-only` - Show only asynchronous traces
 - `--recursive` - Show only nested traces (depth > 1)
 - `--record` - Filter by record (entity name)
-- `--filter` - Path to filter file (JSON)
+- `--filter` - Path to filter file (JSON). Its properties are `typeName`, `messageName`, `primaryEntity`, `mode`, `operationType`, `minDepth`, `maxDepth`, `createdAfter`, `createdBefore`, `minDurationMs`, `maxDurationMs`, `hasException`, `correlationId`, `requestId`, `pluginStepId` and `orderBy`; any other is ignored, with a warning. `mode` takes the names that `--mode` takes, and `operationType` takes `Plugin`, `WorkflowActivity` or `Unknown`. The numbers Dataverse uses for them (`0` is synchronous) work too. An option on the command line wins over the file
 - `--top` - Maximum results (default: 50)
 - `--profile`, `-p` - Profile name
 - `--environment`, `-e` - Override environment URL
@@ -959,6 +959,7 @@ Options:
 - `--all` - Delete all traces
 - `--dry-run` - Preview without deleting
 - `--force` - Skip confirmation prompt
+- `--correlation-id` - A tracing ID for this command. It does not choose which traces are deleted: with `--older-than` or `--all`, a warning says so
 
 #### Settings
 
@@ -1041,7 +1042,7 @@ These options are available on all commands:
 | `--quiet` | `-q` | Show only warnings and errors |
 | `--verbose` | `-v` | Show debug messages |
 | `--debug` | | Show trace-level diagnostics |
-| `--correlation-id` | | Correlation ID for distributed tracing |
+| `--correlation-id` | | Correlation ID for distributed tracing. On `plugin-traces list`, `related` and `timeline` it is a filter instead |
 
 ### Short options
 

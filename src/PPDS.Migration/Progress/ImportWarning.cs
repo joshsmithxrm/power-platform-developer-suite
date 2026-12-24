@@ -73,8 +73,8 @@ namespace PPDS.Migration.Progress
 
         /// <summary>
         /// Records came with a user who is not in the user mapping, and were sent without that user. Existing records
-        /// kept their owner and their values. New records belong to the importing user, and have no value in any other
-        /// such column. At most two warnings per table,
+        /// kept their owner and their values. New records belong to the importing user. In any other such column no value
+        /// was sent, and Dataverse may have filled one in. At most two warnings per table,
         /// one for owners and one for other user columns, with the number of written records and no ids.
         /// </summary>
         public const string UserMappingFallback = "USER_MAPPING_FALLBACK";

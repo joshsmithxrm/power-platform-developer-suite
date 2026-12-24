@@ -56,9 +56,9 @@ namespace PPDS.Migration.Models
         /// <remarks>
         /// <para>An owner is left out of the write: Dataverse gives a new record to the user that writes it, and a
         /// record that already exists keeps its owner.</para>
-        /// <para>Any other user column is left out too, if <see cref="Import.ImportOptions.CurrentUserId"/> is set: a new
-        /// record has no value there, and a record that already exists keeps its value. A new record fails if Dataverse
-        /// needs the value. A user that the same import wrote is sent. Without that ID the source user is sent.</para>
+        /// <para>Any other user column is left out too, if <see cref="Import.ImportOptions.CurrentUserId"/> is set: a
+        /// record that already exists keeps its value, and in a new record the column is empty unless Dataverse fills it.
+        /// A new record fails if Dataverse needs the value. A user that the same import wrote is sent. Without that ID the source user is sent.</para>
         /// <para>The import reports both with the warning <see cref="Progress.ImportWarningCodes.UserMappingFallback"/>.</para>
         /// </remarks>
         public bool UseCurrentUserAsDefault { get; set; } = true;
