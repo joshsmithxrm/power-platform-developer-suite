@@ -80,7 +80,7 @@ public static class ImportCommand
 
         var userMappingOption = new Option<FileInfo?>("--user-mapping")
         {
-            Description = "Path to user mapping XML file for remapping user references. An owner who is not in the file: a new record belongs to the user who runs the import, and an existing record keeps its owner. Any other column with a user who is not in the file is left out, unless this import wrote that user: a new record has no value there, and an existing record keeps its value. A new record fails if Dataverse requires the column. The import says how many records this affects. useCurrentUserAsDefault=\"false\" in the file sends such users unchanged"
+            Description = "Path to user mapping XML file for remapping user references. An owner who is not in the file: a new record belongs to the user who runs the import, and an existing record keeps its owner. Any other column with a user who is not in the file is left out, unless this import wrote that user: an existing record keeps its value, and in a new record the column is empty unless Dataverse fills it. A new record fails if Dataverse requires the column. The import says how many records this affects. useCurrentUserAsDefault=\"false\" in the file sends such users unchanged"
         };
         userMappingOption.Validators.Add(result =>
         {

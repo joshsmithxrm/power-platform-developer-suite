@@ -387,6 +387,14 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         if ((request.ColumnType == SchemaColumnType.Choice || request.ColumnType == SchemaColumnType.Choices)
             && string.IsNullOrEmpty(request.OptionSetName) && options is { Length: > 0 })
             (options, warnings) = await PrepareCreateOptionValuesAsync(options, request.SolutionUniqueName, reporter, ct).ConfigureAwait(false);
+        else if (IgnoresFormat(request))
+            warnings = [new ValidationMessage
+            {
+                Field = "Format",
+                Rule = "DATE_ONLY_FORMAT",
+                Message = $"The format {request.Format!.Trim()} (--format) is ignored: a column with the date behaviour DateOnly " +
+                          "(--date-time-behavior) has the format DateOnly. If the column must hold a time, give another behaviour."
+            }];
 
         if (request.DryRun)
         {
@@ -3063,6 +3071,13 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             _ => null
         };
     }
+
+    /// <summary>True when a format other than DateOnly was given with the behaviour DateOnly, which takes no other (#2533).</summary>
+    private static bool IgnoresFormat(CreateColumnRequest request)
+        => request.ColumnType == SchemaColumnType.DateTime
+            && ParseDateTimeBehavior(request.DateTimeBehavior) == Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.DateOnly
+            && !string.IsNullOrWhiteSpace(request.Format)
+            && ParseDateTimeFormat(request.Format) != DateTimeFormat.DateOnly;
 
     private static DateTimeAttributeMetadata BuildDateTimeAttribute(CreateColumnRequest request)
     {

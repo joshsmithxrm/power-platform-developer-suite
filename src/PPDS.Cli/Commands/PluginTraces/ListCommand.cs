@@ -262,10 +262,11 @@ public static class ListCommand
         CancellationToken cancellationToken)
     {
         var json = await TextFile.ReadAsync(filterFile.FullName, cancellationToken);
-        var fileFilter = JsonSerializer.Deserialize<PluginTraceFilter>(json, new JsonSerializerOptions
+        var (fileFilter, warnings) = PluginTraceFilterFile.Parse(json);
+        foreach (var warning in warnings)
         {
-            PropertyNameCaseInsensitive = true
-        });
+            Console.Error.WriteLine($"Warning: {warning}");
+        }
 
         if (fileFilter == null)
         {

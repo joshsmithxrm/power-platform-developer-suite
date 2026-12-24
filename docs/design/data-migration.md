@@ -76,11 +76,11 @@ it is left out of the write, unless the file names a default user or sets `useCu
 Dataverse then gives a new record to the user that writes it, and an existing record keeps its owner. An
 upsert does not know beforehand which of the two a record is, so leaving the owner out is the only way to get
 both right in one request. With several profiles, the user that writes a new record is any of them. `data import`
-treats every other user column the same way: an existing record keeps its value, and a new record has none. A
+treats every other user column the same way: it sends no value, so an existing record keeps its own. A
 user that this import wrote is the exception, because that user exists in the target: the column gets it. Only
 Dataverse knows whether it fills a required column itself, and whether an upsert creates the record. The import
 therefore never refuses such a record itself. If Dataverse does, the import adds to the error which column it left
-out. `data copy` sends the source user in these columns. The import counts both kinds in the warning `USER_MAPPING_FALLBACK`
+out, as a possible reason. `data copy` sends the source user in these columns. The import counts both kinds in the warning `USER_MAPPING_FALLBACK`
 ([#2061](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2061),
 [#2521](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2521)).
 

@@ -345,17 +345,20 @@ namespace PPDS.Migration.Progress
         }
 
         /// <summary>
-        /// Logs an entity-level error summary.
+        /// Logs how many records of an entity failed, with the text of one error as an example, and names the errors
+        /// file for the others: the records can have failed for different reasons.
         /// Thread-safe.
         /// </summary>
         /// <param name="entityLogicalName">Entity logical name.</param>
         /// <param name="failedRecords">Number of failed records.</param>
-        /// <param name="errorSummary">Brief error description.</param>
+        /// <param name="errorSummary">The text of the first error.</param>
         public void LogEntityError(string entityLogicalName, int failedRecords, string errorSummary)
         {
             ThrowIfDisposed();
 
-            var message = $"[{entityLogicalName}] ERROR: {errorSummary} ({failedRecords} records)";
+            var message = failedRecords == 1
+                ? $"[{entityLogicalName}] ERROR: 1 record failed: {errorSummary}"
+                : $"[{entityLogicalName}] ERROR: {failedRecords:N0} records failed. {Path.GetFileName(ErrorsPath)} has the error of each one. The first error: {errorSummary}";
 
             LogProgress(message);
         }
