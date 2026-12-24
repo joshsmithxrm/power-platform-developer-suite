@@ -29,7 +29,7 @@ def small_vsix_evidence_contract(vsix):
     assert len(actual) == len(expected) and set(actual) == expected
     assert ".vsix" not in small["with"]["path"] and "src/" not in small["with"]["path"]
     assert {row["target"] for row in vsix["strategy"]["matrix"]["include"]} == {
-        "win32-x64", "linux-x64", "darwin-x64", "darwin-arm64"}
+        "win32-x64", "win32-arm64", "linux-x64", "darwin-x64", "darwin-arm64"}
 
 
 def contract(sources):
@@ -56,11 +56,12 @@ def contract(sources):
         assert len(setup) == 1
         versions = setup[0]["with"]["dotnet-version"].splitlines()
         assert [v.strip() for v in versions if v.strip().startswith("10.")] == ["10.0.116"]
-    target_map = {"win32-x64": "win-x64", "linux-x64": "linux-x64", "darwin-x64": "osx-x64", "darwin-arm64": "osx-arm64"}
+    target_map = {"win32-x64": "win-x64", "win32-arm64": "win-arm64", "linux-x64": "linux-x64", "darwin-x64": "osx-x64",
+                  "darwin-arm64": "osx-arm64"}
     assert {r["target"]: r["rid"] for r in vsix["strategy"]["matrix"]["include"]} == target_map
     assert {r["target"]: r["rid"] for r in extension["jobs"]["package"]["strategy"]["matrix"]["include"]} == target_map
     assert {r["rid"]: r["os"] for r in vsix["strategy"]["matrix"]["include"]} == {
-        "win-x64": "windows-latest", "linux-x64": "ubuntu-latest", "osx-x64": "macos-15-intel", "osx-arm64": "macos-15"}
+        "win-x64": "windows-latest", "win-arm64": "windows-11-arm", "linux-x64": "ubuntu-latest", "osx-x64": "macos-15-intel", "osx-arm64": "macos-15"}
     assert vsix["permissions"] == {"contents": "read"}
     assert "environment" not in vsix and "secrets." not in str(vsix) and "id-token" not in str(vsix)
     assert all(s.get("with", {}).get("persist-credentials") is False for s in vsix["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
@@ -159,7 +160,7 @@ def test_small_vsix_evidence_artifact_excludes_large_or_wrong_scope(mutation):
         small_vsix_evidence_contract(vsix)
 
 
-def test_four_small_vsix_evidence_artifacts_keep_the_existing_archive_upload():
+def test_five_small_vsix_evidence_artifacts_keep_the_existing_archive_upload():
     workflow = yaml.safe_load(sources()[PATHS[1]])
     vsix = workflow["jobs"]["vsix-artifacts"]
     small_vsix_evidence_contract(vsix)

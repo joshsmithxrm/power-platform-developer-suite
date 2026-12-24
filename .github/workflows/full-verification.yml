@@ -172,6 +172,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, target: win32-x64, rid: win-x64, binary: ppds.exe }
+          - { os: windows-11-arm, target: win32-arm64, rid: win-arm64, binary: ppds.exe }
           - { os: ubuntu-latest, target: linux-x64, rid: linux-x64, binary: ppds }
           - { os: macos-15-intel, target: darwin-x64, rid: osx-x64, binary: ppds }
           - { os: macos-15, target: darwin-arm64, rid: osx-arm64, binary: ppds }

@@ -100,12 +100,12 @@ def test_resolve_tag_step_exists_with_tag_guard() -> None:
 
 
 def test_matrix_targets_exact_set() -> None:
-    """AC-25: matrix targets equal exactly the four platform-specific values."""
+    """AC-25: matrix targets equal exactly the five platform-specific values."""
     workflow = _load_workflow()
     matrix = workflow["jobs"]["package"]["strategy"]["matrix"]
     include = matrix.get("include", [])
     targets = {entry["target"] for entry in include}
-    expected = {"win32-x64", "linux-x64", "darwin-x64", "darwin-arm64"}
+    expected = {"win32-x64", "win32-arm64", "linux-x64", "darwin-x64", "darwin-arm64"}
     assert targets == expected, (
         f"Matrix targets {targets} != expected {expected}. "
         "Generic targets are forbidden (breaks self-contained-install claim)."
