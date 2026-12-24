@@ -47,13 +47,13 @@ Not covered by the approval: another tag, version or commit, and hiding or depre
    candidate, against a development environment. The release tracker lists them. Record there, for each one, the
    candidate's version, the date, the result and a link to the evidence.
 6. No open product decision affects the release: what is in it, what is held back, and which addresses its texts link to.
-   Published text can only change with a new version.
+   The text of a published package or extension can only change with a new version.
 7. Somebody looked at the release as a new user would. This comes before the release commit is chosen, and is repeated for
    what changed since:
    - Read the README of each package and of the extension. They become the pages on nuget.org and the Marketplace. Open
      every link, and check that nothing is offered that is not part of the release.
-   - Install the packages, and the packaged extension in VS Code, on each platform they are published for. Connect, and
-     open the main screens. Name in the release notes the platforms that nobody could try.
+   - Install the packages and the packaged extension, from a candidate or built from `main`, on each platform they are
+     published for. Connect, and open the main screens. Name in the changelog the platforms that nobody could try.
 
 ### Release candidates
 
