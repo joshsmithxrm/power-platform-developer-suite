@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.1.2] - Unreleased
+## [3.1.2] - 2026-12-24
+
+Only the package's icon and readme changed.
 
 ### Fixed
 
@@ -112,7 +114,8 @@ Promotes the `2.1.0-beta.1` annotation surface to stable, aligned with the broad
 - Full XML documentation
 - Comprehensive unit test suite
 
-[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.1...HEAD
+[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.2...HEAD
+[3.1.2]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.1...Plugins-v3.1.2
 [3.1.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.0...Plugins-v3.1.1
 [3.1.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.0.1...Plugins-v3.1.0
 [3.0.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.0.0...Plugins-v3.0.1

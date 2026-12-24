@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [2.0.1] - Unreleased
+## [2.0.1] - 2026-12-24
+
+Only texts and links changed. The extension works as in 2.0.0.
 
 ### Changed
 
@@ -346,7 +348,8 @@ Complete ground-up rebuild of the extension. The new architecture uses a thin VS
 
 _Last stable release of the legacy architecture. See [archived repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/archived) for full history._
 
-[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v2.0.0...HEAD
+[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v2.0.1...HEAD
+[2.0.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v2.0.0...Extension-v2.0.1
 [2.0.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.3...Extension-v2.0.0
 [1.6.3]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.2...Extension-v1.6.3
 [1.6.2]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.1...Extension-v1.6.2

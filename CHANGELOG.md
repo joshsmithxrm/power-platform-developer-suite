@@ -13,7 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [2.0.1] - Unreleased
+## [2.0.1] - 2026-12-24
+
+Only texts, links and icons changed. The CLI, the MCP server and the libraries work as in 2.0.0, except that the CLI gives the new address of the documentation: https://joshsmithxrm.github.io/power-platform-developer-suite/.
+
+PPDS for VS Code 2.0.1 and PPDS.Plugins 3.1.2 belong to this release. They have their own changelogs.
 
 ### PPDS.Cli
 
@@ -1086,7 +1090,8 @@ First stable release. Consolidates features developed across the `1.0.0-beta.1` 
 - **DI integration** — `AddDataverseMigration()` extension method.
 - **Security-first design** — Connection string redaction, no PII in logs.
 
-[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/releases/tag/v2.0.0
 [PPDS.Cli 1.4.3]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Cli-v1.4.2...Cli-v1.4.3
 [PPDS.Cli 1.4.2]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Cli-v1.4.1...Cli-v1.4.2
