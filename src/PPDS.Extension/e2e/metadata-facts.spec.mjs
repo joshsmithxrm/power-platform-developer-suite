@@ -17,7 +17,7 @@ const DETAIL = {
     manyToOneRelationships: [], manyToManyRelationships: [], keys: [], privileges: [], globalOptionSets: [],
 };
 
-test('A table shows its facts, cascade rules, lookup targets and plain words', async ({ page }) => {
+async function openAccount(page) {
     const { api, state } = createVsCode(EXTENSION);
     const { Panel } = await loadPanel('MetadataBrowserPanel', api);
     const answers = {
@@ -32,6 +32,10 @@ test('A table shows its facts, cascade rules, lookup targets and plain words', a
     await showInPage(page, state.panels.at(-1));
 
     await page.locator('.entity-row[data-name="account"]').click();
+}
+
+test('A table shows its facts, cascade rules, lookup targets and plain words', async ({ page }) => {
+    await openAccount(page);
     await page.locator('#tab-bar').getByText('Attributes').click();
     const cells = id => page.locator(`.data-table-row[data-id="${id}"] td`);
     await expect(cells('primarycontactid')).toHaveText(['primarycontactid', 'primarycontactid', 'Lookup', 'contact', 'Optional', 'No', '\u2014', '\u2014']);
@@ -54,4 +58,41 @@ test('A table shows its facts, cascade rules, lookup targets and plain words', a
     await page.locator('#entity-search').fill('contact');
     await expect(page.locator('#filter-count')).toHaveText('1 of 3 entities and choices');
     await expect(page.locator('#status-text')).toContainText('1 of 2 entities');
+});
+
+test('A search does not draw its table into the tab that was opened meanwhile', async ({ page }) => {
+    await openAccount(page);
+    await page.locator('#tab-bar').getByText('Attributes').click();
+    // Both at once, so that the tab changes within the pause that the search waits for.
+    await page.evaluate(() => {
+        const search = document.querySelector('.tab-search-input');
+        search.value = 'name';
+        search.dispatchEvent(new Event('input'));
+        [...document.querySelectorAll('#tab-bar *')].find(tab => tab.textContent === '1:N').click();
+    });
+    await page.waitForTimeout(400);
+    await expect(page.locator('#tab-content table')).toHaveCount(1);
+    await expect(page.locator('.data-table-row')).toHaveAttribute('data-id', 'account_orders');
+
+    // The search is still there when its tab opens again.
+    await page.locator('#tab-bar').getByText('Attributes').click();
+    await expect(page.locator('.tab-search-input')).toHaveValue('name');
+    await expect(page.locator('.data-table-row')).toHaveAttribute('data-id', 'name');
+});
+
+test('In a narrow panel the columns can be read, and the details of a column stay in view', async ({ page }) => {
+    await page.setViewportSize({ width: 700, height: 700 });
+    await openAccount(page);
+    for (const tab of await page.locator('#tab-bar .tab-button').all()) await expect(tab).toBeInViewport({ ratio: 1 });
+    for (const tab of ['Attributes', '1:N']) {
+        await page.locator('#tab-bar').getByText(tab).click();
+        const cut = await page.locator('.data-table th').evaluateAll(heads => heads.filter(head => head.scrollWidth > head.clientWidth).map(head => head.textContent));
+        expect(cut, tab).toEqual([]);
+    }
+    await page.locator('#tab-bar').getByText('Attributes').click();
+    await page.locator('.data-table-row').first().click();
+    await page.locator('.attribute-table').evaluate(table => { for (let e = table; e; e = e.parentElement) e.scrollLeft = 9999; });
+    const pane = await page.locator('.attr-properties-panel').boundingBox();
+    expect(pane.x + pane.width).toBeLessThanOrEqual(700);
+    expect(pane.x + pane.width).toBeGreaterThan(660);
 });
