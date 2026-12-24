@@ -32,6 +32,7 @@ async function openAccount(page) {
     await showInPage(page, state.panels.at(-1));
 
     await page.locator('.entity-row[data-name="account"]').click();
+    return answers;
 }
 
 test('A table shows its facts, cascade rules, lookup targets and plain words', async ({ page }) => {
@@ -95,4 +96,36 @@ test('In a narrow panel the columns can be read, and the details of a column sta
     const pane = await page.locator('.attr-properties-panel').boundingBox();
     expect(pane.x + pane.width).toBeLessThanOrEqual(700);
     expect(pane.x + pane.width).toBeGreaterThan(660);
+});
+
+test('Refresh loads the open table or choice again, and lets go of a table that is gone', async ({ page }) => {
+    const answers = await openAccount(page);
+    const refresh = page.locator('#refresh-btn');
+    await page.locator('#tab-bar').getByText('Attributes').click();
+    await expect(page.locator('.data-table-row')).toHaveCount(2);
+
+    answers.metadataEntity = () => ({ entity: { ...DETAIL, attributes: [column('added'), ...DETAIL.attributes] } });
+    await refresh.click();
+    await expect(page.locator('.data-table-row')).toHaveCount(3); // Fresh, and in the same tab.
+
+    // A refresh that fails, and one that works again.
+    const list = answers.metadataEntities;
+    answers.metadataEntities = () => { throw new Error('No connection'); };
+    await refresh.click();
+    await expect(page.locator('#tab-content')).toHaveText('No connection');
+    answers.metadataEntities = list;
+    await refresh.click();
+    await expect(page.locator('.data-table-row')).toHaveCount(3);
+
+    answers.metadataEntities = () => ({ entities: [{ ...TABLE, logicalName: 'contact' }] });
+    await refresh.click();
+    await expect(page.locator('#tab-content')).toHaveText('Select an entity to view details');
+    await expect(page.locator('#tab-bar')).toBeEmpty();
+
+    answers.metadataGlobalOptionSet = () => ({ optionSet: { name: 'color', displayName: 'Color', options: [{ value: 1, label: 'Red' }] } });
+    await page.locator('.choice-row[data-name="color"], [data-name="color"]').first().click();
+    await expect(page.locator('#tab-content')).toContainText('Red');
+    answers.metadataGlobalOptionSet = () => ({ optionSet: { name: 'color', displayName: 'Color', options: [{ value: 1, label: 'Blue' }] } });
+    await refresh.click();
+    await expect(page.locator('#tab-content')).toContainText('Blue');
 });

@@ -273,7 +273,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     }
 
     private async runAnalysis(): Promise<void> {
-        const isCurrent = this.beginRequest('analysis');
+        const isCurrent = this.beginRequest('list'); // The analysis takes the place of the list.
         try {
             this.postMessage({ command: 'loading' });
             const result = await this.daemon.connectionReferencesAnalyze(this.environmentUrl, this.profileName);

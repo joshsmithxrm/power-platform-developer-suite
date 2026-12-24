@@ -52,6 +52,9 @@ Versions 1.9.0 and 1.9.1 are the pre-releases of 2.0.0: they have the same chang
 
 ### Fixed
 
+- Metadata Browser: **Refresh** with a table or choice open loads it again and keeps its tab. Before, the right side stayed at "Loading entities...".
+- Connection References: after **Analyze** and then **Refresh**, a late analysis no longer replaces the list, nor the other way round. An analysis or refresh that fails shows the error in place of "Loading...".
+- Plugin Traces: every tab of an open trace is in view at half the width of a screen.
 - Panels at half the width of a screen: toolbars take more lines instead of squeezing or cutting off their buttons, lists scroll sideways instead of overlapping their headings, and the Metadata Browser keeps all its tabs and its status line in view.
 - A slow answer no longer lands in the wrong place: a search in one tab of the Metadata Browser in the tab opened after it, a table in the place of a choice selected after it, or a plug-in timeline in the next trace. Opening several connection references quickly shows the details of each.
 - **The toolbar buttons of every panel look like buttons**, and Tab reaches them. Published versions showed them as plain text that only a mouse could use, because the package left out the library that draws them. The package now has that file and its license texts.

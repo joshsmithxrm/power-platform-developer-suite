@@ -49,6 +49,8 @@ let selectedChoiceName: string | null = null;
 let currentEntity: MetadataEntityDetailDto | null = null;
 let currentGlobalChoice: MetadataOptionSetDto | null = null;
 let activeTab = 'config';
+/** The right side shows that the list is loading, or an error, in place of what is selected. */
+let detailReplaced = false;
 let hideSystem = false;
 let intersectHiddenCount = 0;
 // #1368: auxiliary attributes (attributeOf != null) are hidden by default because
@@ -1650,6 +1652,23 @@ function forgetEnvironment(): void {
     document.querySelector('.context-menu')?.remove();
 }
 
+/** After the list was loaded again: gets what is selected again too, or lets go of a table that is gone. */
+function reloadSelection(): void {
+    detailReplaced = false;
+    if (selectedChoiceName) {
+        vscode.postMessage({ command: 'selectGlobalChoice', name: selectedChoiceName });
+    } else if (selectedEntityName && allEntities.some(e => e.logicalName === selectedEntityName)) {
+        vscode.postMessage({ command: 'selectEntity', logicalName: selectedEntityName });
+    } else {
+        selectedEntityName = null;
+        currentEntity = null;
+        currentGlobalChoice = null;
+        tabBar.innerHTML = '';
+        updateBreadcrumb();
+        renderTabContent();
+    }
+}
+
 // ── Message handling ──
 onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
     switch (msg.command) {
@@ -1679,13 +1698,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
             intersectHiddenCount = msg.intersectHiddenCount;
             entitySearchEl.value = '';
             applyFilter();
-            if (!currentEntity && !currentGlobalChoice) {
-                tabContent.innerHTML = '';
-                const empty = document.createElement('div');
-                empty.className = 'empty-state';
-                empty.textContent = 'Select an entity to view details';
-                tabContent.appendChild(empty);
-            }
+            if (detailReplaced) reloadSelection();
             {
                 const reconnectBanner = document.getElementById('reconnect-banner');
                 if (reconnectBanner) reconnectBanner.style.display = 'none';
@@ -1697,6 +1710,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
             applyFilter();
             break;
         case 'entityDetailLoading':
+            detailReplaced = false;
             tabContent.innerHTML = '';
             {
                 const loadingDiv = document.createElement('div');
@@ -1711,6 +1725,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
             }
             break;
         case 'globalChoiceDetailLoading':
+            detailReplaced = false;
             tabContent.innerHTML = '';
             {
                 const loadingDiv = document.createElement('div');
@@ -1725,14 +1740,17 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
             }
             break;
         case 'entityDetailLoaded':
+            detailReplaced = false;
+            // The same table again, after a refresh or a change to a column: its tab stays open.
+            if (currentEntity?.logicalName !== msg.entity.logicalName) activeTab = 'config';
             currentEntity = msg.entity;
             currentGlobalChoice = null;
-            activeTab = 'config';
             updateBreadcrumb();
             renderTabBar();
             renderTabContent();
             break;
         case 'globalChoiceDetailLoaded':
+            detailReplaced = false;
             currentGlobalChoice = msg.choice;
             currentEntity = null;
             activeTab = 'choice-detail';
@@ -1766,6 +1784,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
             break;
         case 'loading':
             if (msg.environmentChanged) forgetEnvironment();
+            detailReplaced = true;
             entityListEl.innerHTML = '';
             tabContent.innerHTML = '';
             {
@@ -1785,6 +1804,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
         case 'error':
             (refreshBtn as HTMLButtonElement).disabled = false;
             refreshBtn.textContent = 'Refresh';
+            detailReplaced = true;
             tabContent.innerHTML = '';
             {
                 const errorDiv = document.createElement('div');
