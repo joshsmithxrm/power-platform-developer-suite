@@ -19,7 +19,7 @@ PPDS.Query and PPDS.Auth are no longer published, and their 1.x versions are not
 
 ### When a new major version ships
 
-The earlier major gets no further releases: no security fixes, no data-correctness fixes and no backports ([docs/VERSIONING.md](docs/VERSIONING.md), section 7; for 1.x, [decided on 2026-11-19](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1746#issuecomment-7020941110)). If you use PPDS 1.x, read the notices about [SQL](website/docs/reference/releases/data-correctness-1x.md), [plug-in trace deletion](website/docs/reference/releases/trace-deletion-1x.md) and [saved profiles](website/docs/reference/releases/saved-profiles-1x.md), and the [upgrade guide](website/docs/guides/upgrade-to-2.0.md).
+The earlier major gets no further releases: no security fixes, no data-correctness fixes and no backports ([docs/VERSIONING.md](docs/VERSIONING.md), section 7; for 1.x, [decided on 2026-11-19](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1746#issuecomment-7020941110)). If you use PPDS 1.x, read the notices about [SQL](website/docs/reference/releases/data-correctness-1x.md), [plug-in trace deletion](website/docs/reference/releases/trace-deletion-1x.md) and [saved profiles](website/docs/reference/releases/saved-profiles-1x.md), and the [upgrade guide](website/docs/guides/upgrade-to-2.0.md). If you ran `ppds data import` with any version before 2.0.2, read the notice about [user columns](website/docs/reference/releases/user-columns-import.md).
 
 **Recommendation:** Always use the latest version for best security and features.
 

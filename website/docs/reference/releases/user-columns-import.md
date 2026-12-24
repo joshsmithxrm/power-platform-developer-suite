@@ -18,7 +18,7 @@ This happens in every column that refers to a user, for example a reviewer, an a
 
 **Versions before 2.0.0 do more:**
 
-- They also replace the owner of an existing record, and they treat a team as a user who is not in the file.
+- They also replace the owner of an existing record, and they treat a team like a user. If the file doesn't name the team, the user who runs the import is written in its place. With `defaultUserId`, the column gets the ID of that user as if it were a team.
 - They also do it without a mapping file, if you use `--strip-owner-fields`. The owner is then left out, but other columns that refer to a user or a team get the user who runs the import.
 
 From 2.0.0 the import says how many records this affected, and in which columns ("The importing user was written there instead."). Earlier versions say nothing.
@@ -27,7 +27,7 @@ From 2.0.0 the import says how many records this affected, and in which columns 
 
 You can be if you ran `ppds data import` with an affected version, over records that already existed, and one of these is true:
 
-- You used `--user-mapping`, and the data had users that are not in the file.
+- You used `--user-mapping`, and the data had users that are not in the file. Before 2.0.0, this applies to teams too.
 - You used `--strip-owner-fields` with a version before 2.0.0.
 
 In your own code, it applies if you call the importer of PPDS.Migration with `ImportOptions.UserMappings` and `ImportOptions.CurrentUserId`, and don't turn off `UseCurrentUserAsDefault`.
@@ -35,7 +35,7 @@ In your own code, it applies if you call the importer of PPDS.Migration with `Im
 ## What to check
 
 1. Find the user who ran the import: your account, or the application user of your pipeline.
-2. In each table that you imported, look for records in which a user column names that user, and that were modified when the import ran. Before 2.0.0, check the owner too.
+2. In each table that you imported, look for records in which a user column names that user, and that were modified when the import ran or later. Before 2.0.0, check the owner too.
 3. If auditing was on for the table and the column, the audit history of the record shows the earlier value. PPDS cannot bring it back. Without auditing, use a backup of the environment, or an export from before the import.
 
 New records can have the wrong user too: they got the user who ran the import instead of no user.
@@ -44,7 +44,7 @@ New records can have the wrong user too: they got the user who ran the import in
 
 Do one of these before you import:
 
-- **Map every user** who appears in the data, or set `defaultUserId` in the mapping file to a user that you choose. That user is then also written to existing records.
+- **Map every user** who appears in the data, or set `defaultUserId` in the mapping file to a user that you choose. That user is then also written to existing records. **Before 2.0.0 this is not enough if the data refers to teams:** add every team by hand too, as `<mapping sourceId="..." targetId="..." />` with the ID of the team in the source and in the target. Otherwise use one of the other two ways.
 - **Leave the columns out of the data.** Name them in `--exclude-attributes` when you run `ppds data schema`, and export again.
 - **Set `useCurrentUserAsDefault="false"`** in the mapping file. The import then sends the user of the source, also as owner. A record fails if the target doesn't have that user. With `--strip-owner-fields` and a version before 2.0.0, use a mapping file that contains only `<mappings useCurrentUserAsDefault="false" />`.
 
