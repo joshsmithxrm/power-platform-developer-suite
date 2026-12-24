@@ -18,6 +18,9 @@
 > [!WARNING]
 > **Did you use `ppds data import` before 2.0.2?** With a user mapping, it can replace the user in a column of an existing record, such as a reviewer, with the user who ran the import. Update to 2.0.2 and [read the notice](website/docs/reference/releases/user-columns-import.md), which says what to check.
 
+> [!WARNING]
+> **Did you ever use an environment address that starts with `http://`?** Before 2.0.2, this could expose the access token or the client secret. Update, create a new secret and delete the old one: [read the notice](website/docs/reference/releases/http-addresses.md). **Did you ever run `ppds webresources push` on a folder that someone else prepared?** It could upload a text file from outside that folder: [read the notice](website/docs/reference/releases/webresources-push-outside-folder.md).
+
 ## Choose your starting point
 
 | I want to… | Start with |
