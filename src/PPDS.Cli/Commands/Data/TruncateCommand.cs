@@ -289,6 +289,7 @@ public static class TruncateCommand
                     }).ToList(),
                     ErrorsOmitted = Math.Max(0, result.Errors.Count - MaxFailedIdsInOutput),
                     Entity = entity,
+                    RecordCount = count,
                     DeletedCount = result.DeletedCount,
                     FailedCount = result.FailedCount,
                     NotAttemptedCount = result.NotAttemptedCount,
