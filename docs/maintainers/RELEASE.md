@@ -177,6 +177,9 @@ comes from an unlocked restore.
 
 ## Distributed native runtime
 
+PPDS for VS Code has packages for Windows x64 and Arm64, macOS x64 and Arm64, and Linux x64. There is no extension
+package for Linux on ARM yet ([#2582](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2582)).
+
 Native GitHub CLI executables and the five platform-specific VSIX payloads select
 net10.0, self-contained/single-file with compression. Libraries and CLI/MCP tool
 packages retain their existing 8/9/10 framework assets; Plugins retains net462.
