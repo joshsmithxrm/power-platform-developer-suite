@@ -394,6 +394,8 @@ class TestCliReleasePlan:
     def test_the_notes_of_the_next_release_fit(self, tmp_path):
         # The runbook leaves the section of the next version open, so the newest section is the next release.
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        # Right after a release that section is still empty. A release needs an entry, so give it one.
+        text = re.sub(r"(?m)^(## \[\d[^\]]*\] - Unreleased\n)\n*(?=## \[)", r"\1\n- An entry.\n\n", text, count=1)
         version = re.search(r"(?m)^## \[(\d[^\]]*)\]", text).group(1)
         notes = guard.changelog_notes(text, version)
         cli_assets(tmp_path)
