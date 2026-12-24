@@ -46,6 +46,25 @@ public class ExceptionMapperTests
         Assert.Equal(ExitCodes.AuthError, exitCode);
     }
 
+    /// <summary>
+    /// Without libsecret, a failed connection stays one, and every host gets the text that says what to install (#2547).
+    /// </summary>
+    [Theory]
+    [InlineData(true, ErrorCodes.Connection.Failed, ExitCodes.ConnectionError)]
+    [InlineData(false, ErrorCodes.Auth.CredentialStoreFailure, ExitCodes.AuthError)]
+    public void AMissingKeyringLibrary_SaysWhatToInstall(bool whileConnecting, string code, int expectedExitCode)
+    {
+        Exception ex = new AuthenticationException("Install the package libsecret-1-0", ErrorCodes.Auth.CredentialStoreFailure,
+            new DllNotFoundException("Unable to load shared library"));
+        if (whileConnecting)
+            ex = new DataverseConnectionException("test", ex.Message, ex);
+
+        var (error, exitCode) = ExceptionMapper.MapWithExitCode(ex);
+
+        Assert.Equal((code, "Install the package libsecret-1-0", expectedExitCode), (error.Code, error.Message, exitCode));
+        Assert.Equal((code, error.Message), ExceptionMapper.ForClient(ex));
+    }
+
     [Fact]
     public void Map_DataverseConnectionException_ReturnsConnectionFailed()
     {
