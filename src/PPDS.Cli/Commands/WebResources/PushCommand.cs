@@ -77,7 +77,10 @@ public static class PushCommand
     /// Status line after a push to an environment other than the one the folder was pulled from (#2020).
     /// </summary>
     internal const string OtherEnvironmentNotRecordedMessage =
-        "This push went to an environment other than the one this folder was pulled from; the tracking file was left unchanged. " +
+        "This push went to an environment other than the one this folder was pulled from; the tracking file was left unchanged.";
+
+    /// <summary>Follows <see cref="OtherEnvironmentNotRecordedMessage"/> when files were sent (#2091).</summary>
+    internal const string OtherEnvironmentNextPushMessage =
         "The next push there compares with the times of the original environment again, so it also reports the files sent now as conflicts.";
 
     /// <summary>
@@ -143,8 +146,16 @@ public static class PushCommand
                 DryRun: dryRun,
                 Publish: publish);
 
-            IOperationProgress? progress = globalOptions.IsJsonMode ? null : new StderrOperationProgress();
-            var result = await sync.PushAsync(pushOptions, progress, cancellationToken);
+            var progress = globalOptions.IsJsonMode ? null : new StderrOperationProgress();
+            PushResult result;
+            try
+            {
+                result = await sync.PushAsync(pushOptions, progress, cancellationToken);
+            }
+            finally
+            {
+                progress?.EndInlineLine();
+            }
 
             var notAnswered = DescribeNotAnswered(result.Errors, path);
             if (result.Conflicts.Count > 0)
@@ -170,7 +181,7 @@ public static class PushCommand
                     if (publish && (result.Pushed.Count > 0 || result.PublishedCount > 0))
                         Console.Error.WriteLine($"Published {result.PublishedCount} web resource(s)");
                     if (result.OtherEnvironment && result.Pushed.Count > 0)
-                        Console.Error.WriteLine(OtherEnvironmentNotRecordedMessage);
+                        Console.Error.WriteLine($"{OtherEnvironmentNotRecordedMessage} {OtherEnvironmentNextPushMessage}");
                     foreach (var error in result.Errors)
                         Console.Error.WriteLine($"  {error.Name}: {error.Error}");
                     Console.Error.WriteLine($"Conflicts detected: {summary}");
@@ -215,7 +226,9 @@ public static class PushCommand
 
                     if (result.OtherEnvironment)
                     {
-                        Console.Error.WriteLine(OtherEnvironmentNotRecordedMessage);
+                        Console.Error.WriteLine(result.Pushed.Count > 0
+                            ? $"{OtherEnvironmentNotRecordedMessage} {OtherEnvironmentNextPushMessage}"
+                            : OtherEnvironmentNotRecordedMessage);
                     }
                 }
 

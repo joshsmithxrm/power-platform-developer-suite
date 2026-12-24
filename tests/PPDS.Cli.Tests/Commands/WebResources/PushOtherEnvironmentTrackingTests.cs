@@ -280,6 +280,48 @@ public sealed class PushOtherEnvironmentTrackingTests : IDisposable
             .And.NotContain("Checking").And.NotContain("Skipping").And.NotContain("Uploading");
     }
 
+    /// <summary>Nothing follows the uploads there, so the progress line must be ended before the summary.</summary>
+    [Fact]
+    public async Task PushTextToOtherEnvironment_StartsTheSummaryOnItsOwnLine_AndSaysWhatTheNextPushReports()
+    {
+        await PullFromAAsync();
+        await EditLocalAsync(ResA, "a-2");
+        await EditLocalAsync(ResB, "b-2");
+
+        var run = await PushAsync(EnvB, overwriteConflicts: true, allowOtherEnvironment: true);
+
+        run.Exit.Should().Be(ExitCodes.Success, run.Output);
+        run.Stderr.Split('\n').Where(l => l.Contains("Pushed ", StringComparison.Ordinal))
+            .Should().ContainSingle().Which.Should().StartWith("Pushed 2 web resource(s)");
+        run.Stderr.Should().Contain(PushCommand.OtherEnvironmentNextPushMessage);
+    }
+
+    [Fact]
+    public async Task ConflictDuringThePushToOtherEnvironment_StartsItsListOnItsOwnLine()
+    {
+        await PullFromAAsync();
+        await EditLocalAsync(ResA, "a-2");
+        await EditLocalAsync(ResB, "b-2");
+        _b.UpdateFault = name => name == ResA ? new PpdsException(ErrorCodes.WebResource.Conflict, "Concurrent edit") : null;
+
+        var run = await PushAsync(EnvB, overwriteConflicts: true, allowOtherEnvironment: true);
+
+        run.Exit.Should().Be(ExitCodes.PreconditionFailed, run.Output);
+        run.Stderr.Split('\n').Select(l => l.TrimEnd('\r')).Should().Contain($"Pushed {ResB}");
+    }
+
+    [Fact]
+    public async Task PushTextToOtherEnvironment_WithNothingSent_DoesNotSpeakOfSentFiles()
+    {
+        await PullFromAAsync();
+
+        var run = await PushAsync(EnvB, overwriteConflicts: true, allowOtherEnvironment: true);
+
+        run.Stderr.Should().Contain("Pushed 0 web resource(s)")
+            .And.Contain(PushCommand.OtherEnvironmentNotRecordedMessage)
+            .And.NotContain(PushCommand.OtherEnvironmentNextPushMessage);
+    }
+
     [Fact]
     public async Task DryRunText_HasOneSummary()
     {
