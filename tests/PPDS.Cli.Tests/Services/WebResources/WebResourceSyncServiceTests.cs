@@ -1662,8 +1662,8 @@ internal sealed class FakeWebResourceService : IWebResourceService
         return Task.FromResult(new CreateWebResourceResult(IdOf(request.Name), []));
     }
 
-    public Task UpdateContentAsync(Guid id, byte[] content, CancellationToken cancellationToken = default) =>
-        UpdateContentAsync(id, System.Text.Encoding.UTF8.GetString(content), cancellationToken);
+    public Task UpdateContentAsync(Guid id, byte[] content, CancellationToken cancellationToken = default, string? expectedRowVersion = null) =>
+        UpdateContentAsync(id, System.Text.Encoding.UTF8.GetString(content), cancellationToken, expectedRowVersion);
 
     public Task UpdateContentAsync(Guid id, string content, CancellationToken cancellationToken = default, string? expectedRowVersion = null)
     {

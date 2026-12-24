@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.0.2] - Unreleased
 
+### Fixed
+
+- Saving a web resource no longer overwrites a change that someone else saves at the same moment (#2278). You get the same choice as for an earlier change: compare, overwrite, or discard your work.
+
 ## [2.0.1] - 2026-12-24
 
 Only texts and links changed. The extension works as in 2.0.0.
