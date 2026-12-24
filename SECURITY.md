@@ -90,8 +90,8 @@ With the four `PPDS_*` sign-in variables, the CLI needs no profile and saves no 
 
 ### CLI Input Validation (PPDS.Cli)
 
-- All user inputs are validated before use
-- File paths are validated to prevent path traversal
+- Command options are validated before use
+- Paths inside plug-in packages are checked before anything is extracted
 - URLs are validated for proper format
 
 ---

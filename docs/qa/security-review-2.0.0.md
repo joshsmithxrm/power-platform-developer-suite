@@ -47,7 +47,7 @@ Two more were open and were read as proposed. Neither changes product code: **#2
 
 ### Up to 2.0.0-rc.3
 
-On 2026-12-24 a separate review looked at the changes to signing in between the reviewed commit and `62ceb2837`. It found nothing that blocks 2.0.0. `v2.0.0-rc.3` (`865b6a509`) follows directly after that commit and only sets the version of the extension to 1.9.2.
+On 2026-12-24 a separate review looked at the changes to signing in between the reviewed commit and `62ceb2837`. It found nothing that blocks 2.0.0. It also checked how the panels changed since then insert values into their HTML, and found nothing. `v2.0.0-rc.3` (`865b6a509`) follows directly after that commit and only sets the version of the extension to 1.9.2.
 
 ## Areas
 
@@ -58,7 +58,7 @@ On 2026-12-24 a separate review looked at the changes to signing in between the 
 - `ppds auth clear` removes the profiles, the tokens and the stored credentials, also the tokens in the macOS Keychain or the Linux keyring (#2566). It says so when something could not be removed.
 - A sign-in that returns another account than the profile's is refused.
 - Sign-in through environment variables needs all four variables and an `https` address.
-- Error text from sign-in servers is redacted before it is shown.
+- Error text from a sign-in with a client secret, a certificate or a managed identity is redacted before it is shown.
 
 Read: `src/PPDS.Auth/Credentials/`, `src/PPDS.Auth/EnvironmentVariableAuth.cs`, and parts of `src/PPDS.Auth/Profiles/`.
 
@@ -76,7 +76,7 @@ Read: `src/PPDS.Cli/Services/Environment/`, `src/PPDS.Cli/Services/WebApi/`.
 
 - It talks only to the program that started it, over standard input and output. It opens no network port.
 - Every method that writes to Dataverse goes through the same confirmation before it writes.
-- Protocol tracing is off, because secrets pass through the protocol. An unexpected error reaches the client as a general message with an identifier.
+- Protocol tracing is off, because secrets pass through the protocol. An unexpected error in a request that works with Dataverse reaches the client as a general message with an identifier.
 
 Read: `src/PPDS.Cli/Commands/Serve/`.
 
