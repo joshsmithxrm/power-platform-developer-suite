@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.1] - Unreleased
+
+### Changed
+
+- The Marketplace page no longer recommends PPDS Skills, which are for PPDS 1.x. It links to the page about using PPDS with an AI agent. (#2584)
+
 ## [2.0.0] - 2026-12-24
 
 Versions 1.9.0, 1.9.1 and 1.9.2 were the pre-releases of 2.0.0. Each has the changes made up to it, and they are only on the Marketplace's pre-release channel. Version 1.8.0 was prepared but never released.

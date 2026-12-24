@@ -10,10 +10,15 @@ CLI and MCP server with Microsoft Dataverse. Each `SKILL.md` describes
 workflows and safety rules. The reference tables come directly from
 captured `ppds <command> --help` output.
 
+> [!IMPORTANT]
+> **Not published for PPDS 2.0.** The skills in this folder are work in progress.
+> [PPDS Skills 0.1.2](https://github.com/joshsmithxrm/ppds-skills) and earlier are for
+> PPDS 1.x: don't use them with 2.0. [Use PPDS with an AI
+> agent](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills)
+> says how an agent works without them.
+
 [Contribute changes](CONTRIBUTING.md) under `skills/` in the product
-repository. The installation commands below cover **0.1.2** from
-[joshsmithxrm/ppds-skills](https://github.com/joshsmithxrm/ppds-skills),
-which is frozen for retirement. Future packages will come from the product repository.
+repository.
 
 The package contains Markdown and reference files.
 
@@ -38,61 +43,6 @@ frontmatter and enforced by the eval suite.
 [Capture provenance](skills/ppds-core/references/candidate-provenance.json)
 records public package URLs, package and installed binary hashes, the verified
 source commit, and the isolated offline recapture procedure.
-
-## Prerequisite
-
-```bash
-dotnet tool install -g PPDS.Cli    # the `ppds` CLI
-dotnet tool install -g PPDS.Mcp    # optional: `ppds-mcp-server`
-```
-
-Update later with `dotnet tool update -g PPDS.Cli`. These commands install the
-published tools. Prefer the installed tool's live `--help` when versions differ.
-
-## Install — Claude Code
-
-As a plugin (recommended):
-
-```
-/plugin marketplace add joshsmithxrm/ppds-skills
-/plugin install ppds@ppds-skills
-```
-
-Or without the plugin system, copy the skill directories:
-
-```bash
-git clone https://github.com/joshsmithxrm/ppds-skills
-mkdir -p ~/.claude/skills
-cp -r ppds-skills/skills/* ~/.claude/skills/          # personal, all projects
-# or into a repo:  cp -r ppds-skills/skills/* <your-repo>/.claude/skills/
-```
-
-## Install — GitHub Copilot CLI
-
-Copilot CLI reads Agent Skills from `~/.copilot/skills/` (personal) or, per
-repo, from `.github/skills/`, `.claude/skills/`, or `.agents/skills/`:
-
-```bash
-git clone https://github.com/joshsmithxrm/ppds-skills
-mkdir -p ~/.copilot/skills && cp -r ppds-skills/skills/* ~/.copilot/skills/
-```
-
-Then in a Copilot session: `/skills list` should show the seven `ppds-*`
-skills (`/skills reload` after copying mid-session).
-
-Copy all seven folders, including their `references/` files. The core skill
-contains the capture provenance, so it remains available after a copy-only
-installation; the other skills refer to core and to one another by name.
-
-## Smoke test
-
-1. Create an auth profile once: `ppds auth create`
-2. Ask your agent: **"List my Dataverse environments."**
-
-The agent should load `ppds-core` and run `ppds env list` or the
-`ppds_env_list` MCP tool. Follow up with "How many accounts are in
-this environment?" and it should route to
-`ppds query sql` with a `COUNT(*)`.
 
 ## Verification
 
