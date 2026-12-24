@@ -215,6 +215,17 @@ describe('Data Explorer without a known profile', () => {
     });
 });
 
+describe('Clear in a Data Explorer that does not know its profile', () => {
+    it('gives no warning, because it only empties the panel', async () => {
+        authList.mockRejectedValue(new Error('not reachable'));
+        opened.push(QueryPanel.show(uri, daemon)!);
+        await send({ command: 'ready' });
+        await send({ command: 'clearResults' });
+        expect(host.warning).not.toHaveBeenCalled();
+        expect(authList).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('a panel that is still reading the profile list', () => {
     it('runs a query after that, on the profile and environment it shows', async () => {
         let answer!: (list: unknown) => void;

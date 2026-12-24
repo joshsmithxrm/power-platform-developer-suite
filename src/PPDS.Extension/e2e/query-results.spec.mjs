@@ -44,3 +44,43 @@ test('A joined column is shown, sorted, filtered and copied as its own, not as t
     await page.locator('#filter-input').fill('zoe');
     await expect(rows).toHaveCount(1);
 });
+
+test('After Clear, Export and Refresh do not run the cleared query again (#2074)', async ({ page }) => {
+    const { api, state } = createVsCode(EXTENSION);
+    const { Panel } = await loadPanel('QueryPanel', api);
+    const calls = [];
+    const queryResult = {
+        success: true, entityName: 'account', count: 1, totalCount: null, moreRecords: false, pagingCookie: null, pageNumber: 1,
+        isAggregate: false, executedFetchXml: null, executionTimeMs: 1, columns: [column('name')], records: [{ name: 'Contoso' }],
+    };
+    const target = {
+        onDidReconnect: () => ({ dispose() {} }),
+        authList: async () => ({ profiles: [{ index: 1, name: 'main', isActive: true, environment: { url: 'https://a.crm.dynamics.com', displayName: 'Env A' } }] }),
+        querySql: async ({ sql }) => { calls.push(sql); return queryResult; },
+        queryExport: async () => { calls.push('export'); return { content: 'name', rowCount: 1, format: 'csv' }; },
+    };
+    const daemon = new Proxy(target, { get: (known, method) => known[method] ?? (async () => ({ items: [], diagnostics: [] })) });
+    const sql = 'SELECT name FROM account';
+    showPanel('QueryPanel', Panel, daemon, 'https://a.crm.dynamics.com', 'Env A');
+    const webview = state.panels.at(-1);
+    await showInPage(page, webview);
+    await expect(page.locator('#env-picker-name')).toContainText('Env A');
+
+    await webview.deliver({ command: 'loadQuery', sql });
+    await page.locator('#execute-btn').click();
+    await expect(page.locator('.results-table tbody tr')).toHaveCount(1);
+    expect(calls).toEqual([sql]);
+
+    await page.locator('#clear-btn').click();
+    await expect(page.locator('#empty-state, .empty-state')).toHaveText('Run a query to see results');
+    await page.locator('#export-btn').click();
+    await page.getByText('Results as CSV').click();
+    await expect.poll(() => state.dialogs.map(dialog => dialog.message)).toEqual(['No results to export for Env A. Run a query first.']);
+    await webview.deliver({ command: 'daemonReconnected' });
+    await page.locator('#reconnect-refresh').click();
+    await expect(page.locator('#reconnect-banner')).toBeHidden();
+    await webview.deliver({ command: 'loadQuery', sql });
+    await page.locator('#execute-btn').click();
+    await expect(page.locator('.results-table tbody tr')).toHaveCount(1);
+    expect(calls, 'Refresh and Export sent nothing').toEqual([sql, sql]);
+});

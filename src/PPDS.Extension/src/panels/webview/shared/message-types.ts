@@ -35,6 +35,8 @@ export type QueryPanelWebviewToHost =
     | { command: 'requestValidation'; requestId: number; sql: string; language: string }
     | { command: 'webviewError'; error: string; stack?: string }
     | { command: 'cancelQuery' }
+    /** Clear was clicked: the webview has dropped its result, and the host forgets it too. */
+    | { command: 'clearResults' }
     | { command: 'convertQuery'; sql: string; toLanguage: string }
     | { command: 'refresh' }
     | { command: 'requestEnvironmentList' };

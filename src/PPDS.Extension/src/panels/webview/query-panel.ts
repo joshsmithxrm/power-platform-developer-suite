@@ -505,6 +505,7 @@ clearBtn.addEventListener('click', () => {
     statusText.textContent = 'Ready';
     rowCountEl.textContent = '';
     executionTimeEl.textContent = '';
+    vscode.postMessage({ command: 'clearResults' });
 });
 
 // ── Import button ──

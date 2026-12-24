@@ -22,7 +22,7 @@ function organizationUrlKey(value: string | undefined): string | undefined {
 /** Messages that reach no environment, choose one, or only help to write a query. All others need the panel's profile and environment. */
 const NEEDS_NO_TARGET: ReadonlySet<string> = new Set([
     'ready', 'webviewError', 'copyToClipboard', 'requestClipboard', 'requestEnvironmentList', 'openHelp', 'persistState',
-    'cancelQuery', 'saveQuery', 'loadQueryFromFile', 'openInNotebook', 'showHistory', 'openRecordUrl',
+    'cancelQuery', 'clearResults', 'saveQuery', 'loadQueryFromFile', 'openInNotebook', 'showHistory', 'openRecordUrl',
     'convertQuery', 'requestCompletions', 'requestValidation',
 ]);
 
