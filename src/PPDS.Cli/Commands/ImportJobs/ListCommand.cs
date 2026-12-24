@@ -26,7 +26,7 @@ public static class ListCommand
             DefaultValueFactory = _ => 50
         };
 
-        var command = new Command("list", "List import jobs in the environment. An import that ended below 100 percent is listed as failed; 'get' and 'wait' read the import's own result")
+        var command = new Command("list", "List import jobs in the environment. An import that ended below 100 percent is listed as 'Ended early', which does not say whether it failed; 'get' and 'wait' read the import's own result")
         {
             ImportJobsCommandGroup.ProfileOption,
             ImportJobsCommandGroup.EnvironmentOption,
