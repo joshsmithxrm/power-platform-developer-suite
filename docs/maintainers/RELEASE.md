@@ -36,9 +36,9 @@ There is no calendar, and nothing is published by a merge. Releases are made fro
 
 Every release workflow first runs `scripts/ci/require_full_verification.py`. It stops unless the tagged commit is on
 `main` and Full verification passed on exactly that commit, in a run that was started by hand. Only a dry run of the
-extension skips it. A `v*` tag also stops when the root `CHANGELOG.md` has no section for its version, when the section of
-a stable version has no date, or when a breaking change is in a version that is not a new major
-(`scripts/ci/check_changelog_entry.py --tag`). The jobs that upload use the GitHub environment `release`, which accepts
+extension skips it. A `v*` tag also stops when the root `CHANGELOG.md` has no section for its version, when that section
+has no entry, when the section of a stable version has no date, or when a breaking change is in a version that is not a
+new major (`scripts/ci/check_changelog_entry.py --tag`). The jobs that upload use the GitHub environment `release`, which accepts
 `v*`, `Extension-v*`, `Plugins-v*` and the tag names of 1.x. A tag that the environment does not accept fails before
 anything is uploaded.
 
