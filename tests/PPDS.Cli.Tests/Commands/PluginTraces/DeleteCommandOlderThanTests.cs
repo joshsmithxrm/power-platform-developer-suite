@@ -176,6 +176,47 @@ public sealed class DeleteCommandOlderThanTests
         counted.Ticks.Should().Be(counted.Ticks - counted.Ticks % TimeSpan.TicksPerSecond);
     }
 
+    /// <summary>#2565: on list the same option is a filter.</summary>
+    [Theory]
+    [InlineData("7d", false, false, "run-1", true)]
+    [InlineData("7d", false, true, "run-1", true)]
+    [InlineData(null, true, false, "run-1", true)]
+    [InlineData(null, true, true, "run-1", true)]
+    [InlineData("7d", false, false, null, false)]
+    [InlineData(null, false, false, "run-1", false)] // by ID
+    public async Task TracingId_WithADeleteOfManyTraces_WarnsBeforeConnecting(
+        string? age, bool all, bool dryRun, string? correlationId, bool warns)
+    {
+        var (oldOut, oldErr) = (Console.Out, Console.Error);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        string? atConnect = null;
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            await DeleteCommand.ExecuteAsync(
+                traceId: age == null && !all ? Guid.NewGuid() : null, ids: null, olderThan: age, all: all, dryRun: dryRun, force: true,
+                profile: null, environment: null,
+                new GlobalOptionValues { OutputFormat = OutputFormat.Json, CorrelationId = correlationId },
+                CancellationToken.None,
+                connect: _ =>
+                {
+                    atConnect = stderr.ToString();
+                    throw new InvalidOperationException("stop here");
+                });
+        }
+        finally
+        {
+            Console.SetOut(oldOut);
+            Console.SetError(oldErr);
+        }
+
+        Assert.NotNull(atConnect);
+        Assert.Equal(warns, atConnect.Contains("Warning: --correlation-id does not filter a delete."));
+        Assert.DoesNotContain("--correlation-id", stdout.ToString());
+    }
+
     // ─── Running the command ────────────────────────────────────────────────────
 
     private sealed record Run(int Exit, int Connects, string Stdout, string Stderr);

@@ -157,6 +157,18 @@ public sealed class ImportOutputManagerTests : IDisposable
         Assert.Contains("ready", ReadStreaming(Report + ".progress.log"));
     }
 
+    [Theory]
+    [InlineData(1, "[account] ERROR: 1 record failed: No privilege.")]
+    [InlineData(3, "[account] ERROR: 3 records failed. run.errors.jsonl has the error of each one. The first error: No privilege.")]
+    public async Task EntityError_DoesNotGiveOneErrorForEveryRecord(int failed, string expected)
+    {
+        await using var output = new ImportOutputManager(Path.Combine(_directory, "run"));
+
+        output.LogEntityError("account", failed, "No privilege.");
+
+        Assert.EndsWith(expected, ReadStreaming(output.ProgressPath).TrimEnd());
+    }
+
     [Fact]
     public async Task RefusedArchive_LeavesNoReportFiles()
     {

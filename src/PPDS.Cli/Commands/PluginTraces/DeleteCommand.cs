@@ -47,6 +47,10 @@ public static class DeleteCommand
             Description = "Skip confirmation prompt"
         };
 
+        // On list, related and timeline this name is a filter (#2565).
+        var tracingIdOption = GlobalOptions.CreateCorrelationIdOption(
+            "Correlation ID for distributed tracing of this command. It does not choose which traces are deleted");
+
         var command = new Command("delete", "Delete plugin trace logs")
         {
             traceIdArgument,
@@ -55,6 +59,7 @@ public static class DeleteCommand
             allOption,
             dryRunOption,
             forceOption,
+            tracingIdOption,
             PluginTracesCommandGroup.ProfileOption,
             EnvironmentConfirmation.Option,
             PluginTracesCommandGroup.EnvironmentOption
@@ -204,6 +209,13 @@ public static class DeleteCommand
                 }
                 return error.Code == ErrorCodes.Operation.ConfirmationRequired ? ExitCodes.ConfirmationRequired : ExitCodes.InvalidArguments;
             }
+        }
+
+        // On list, related and timeline the same option is a filter, so a forced delete could take more than was meant.
+        if (globalOptions.CorrelationId != null && (all || olderThanAge != null))
+        {
+            Console.Error.WriteLine("Warning: --correlation-id does not filter a delete. It is only the tracing ID of this command, " +
+                (all ? "so --all covers every trace." : "so --older-than covers every trace of that age."));
         }
 
         if (!string.IsNullOrEmpty(ids) && !force && !dryRun && redirected && ParseIds(ids) is { Count: > 1 } toConfirm)

@@ -263,6 +263,41 @@ public class CreateColumnTypeTests
         attr.Format.Should().Be(DateTimeFormat.DateOnly);
     }
 
+    /// <summary>#2533: Dataverse has no DateOnly column with a time format, and the format used to be ignored without a word.</summary>
+    [Theory]
+    [InlineData(SchemaColumnType.DateTime, "DateOnly", "DateAndTime", true)]
+    [InlineData(SchemaColumnType.DateTime, "dateonly", " dateandtime ", true)]
+    [InlineData(SchemaColumnType.DateTime, "DateOnly", "DateOnly", false)]
+    [InlineData(SchemaColumnType.DateTime, "DateOnly", null, false)]
+    [InlineData(SchemaColumnType.DateTime, "DateOnly", " ", false)]
+    [InlineData(SchemaColumnType.DateTime, "TimeZoneIndependent", "DateAndTime", false)]
+    [InlineData(SchemaColumnType.DateTime, null, "DateAndTime", false)]
+    [InlineData(SchemaColumnType.String, "DateOnly", "Email", false)]
+    public async Task DateTime_AFormatThatDateOnlyIgnores_IsNamedInAWarning(SchemaColumnType type, string? behavior, string? format, bool warns)
+    {
+        var response = new CreateAttributeResponse();
+        response.Results["AttributeId"] = Guid.NewGuid();
+        _client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is CreateAttributeRequest), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(response);
+
+        foreach (var dryRun in new[] { true, false })
+        {
+            var request = MakeRequest(type);
+            request.DateTimeBehavior = behavior;
+            request.Format = format;
+            request.DryRun = dryRun;
+
+            var result = await _service.CreateColumnAsync(request);
+
+            result.WasDryRun.Should().Be(dryRun);
+            if (warns)
+                result.ValidationMessages.Should().ContainSingle(m => m.Field == "Format")
+                    .Which.Message.Should().ContainEquivalentOf("DateAndTime (--format) is ignored").And.Contain("--date-time-behavior");
+            else
+                result.ValidationMessages.Should().BeEmpty();
+        }
+    }
+
     [Fact]
     public async Task Choice_WithLocalOptions_CreatesPicklistAttributeMetadata()
     {
