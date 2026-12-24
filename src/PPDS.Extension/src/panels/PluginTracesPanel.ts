@@ -34,6 +34,9 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     private lastLoadedTraces: PluginTraceViewDto[] = [];
     /** The most traces the list asks for. "Load more" raises it. */
     private limit = FIRST_TRACES;
+    /** The limit of the list on the page. It is lower than `limit` while "Load more" waits for its answer. */
+    private shownLimit = FIRST_TRACES;
+    private listRequests = 0;
 
     /**
      * Returns the number of open PluginTracesPanel instances.
@@ -98,7 +101,8 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 await this.loadTraces();
                 break;
             case 'loadMore':
-                await this.loadTraces(Math.min(this.limit + MORE_TRACES, MAX_TRACES));
+                this.limit = Math.min(this.shownLimit + MORE_TRACES, MAX_TRACES);
+                await this.loadTraces(true);
                 break;
             case 'selectTrace':
                 await this.loadTraceDetail(message.id);
@@ -187,10 +191,14 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         }
     }
 
-    /** Reads the newest traces. With a higher `limit` than now, the rows on the page stay until the longer list is there. */
-    private async loadTraces(limit = this.limit, isRetry = false): Promise<void> {
+    /**
+     * Reads the newest traces, up to `limit`. With `more`, the rows on the page stay until the longer list is there.
+     * A refresh that overtakes "Load more" asks for the longer list too.
+     */
+    private async loadTraces(more = false, isRetry = false): Promise<void> {
         const isCurrent = this.beginRequest('list');
-        const more = limit > this.limit;
+        const limit = this.limit;
+        this.listRequests++;
         try {
             if (!more) {
                 this.lastLoadedTraces = []; // The page shows no rows now, so Export has none either.
@@ -216,7 +224,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             }));
 
             this.lastLoadedTraces = traces;
-            this.limit = limit;
+            this.shownLimit = limit;
             this.postMessage({
                 command: 'tracesLoaded', traces, totalCount: result.totalCount ?? traces.length,
                 limit, filtered: Object.keys(filter ?? {}).length > 0,
@@ -228,14 +236,17 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadTraces(limit, true), this.profileName)) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadTraces(more, true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
 
+            if (more) this.limit = this.shownLimit;
             this.postMessage(more
                 ? { command: 'requestFailed', message: `Failed to load more traces: ${msg}` }
                 : { command: 'error', message: msg });
+        } finally {
+            this.listRequests--;
         }
     }
 
@@ -391,7 +402,8 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         }
         if (seconds !== null && seconds > 0) {
             this.autoRefreshTimer = setInterval(() => {
-                void this.loadTraces();
+                // An answer that takes longer than the interval would otherwise be overtaken every time.
+                if (this.listRequests === 0) void this.loadTraces();
             }, seconds * 1000);
         }
     }

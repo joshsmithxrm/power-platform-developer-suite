@@ -17,7 +17,7 @@ import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable } from './shared/data-table.js';
 import { TRACE_FILTER_FIELDS } from './shared/trace-filters.js';
-import { canLoadMore, MORE_TRACES, splitTypeName, traceCountText, type TraceCount } from './shared/trace-text.js';
+import { canLoadMore, hasOlder, MORE_TRACES, splitTypeName, traceCountText, type TraceCount } from './shared/trace-text.js';
 
 const vscode = getVsCodeApi<PluginTracesPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -179,7 +179,7 @@ function showTraceCount(): void {
     const shown = table.getItems();
     const exceptions = shown.filter(t => t.hasException).length;
     statusText.textContent = traceCountText(traceCount, searchInput.value.trim() ? shown.length : undefined)
-        + (exceptions > 0 ? ' \u2014 ' + exceptions + ' exception' + (exceptions !== 1 ? 's' : '') : '');
+        + (exceptions > 0 ? ' \u2014 ' + exceptions + ' exception' + (exceptions !== 1 ? 's' : '') + (hasOlder(traceCount) ? ' among those shown' : '') : '');
 }
 
 loadMoreBtn.addEventListener('click', () => {
