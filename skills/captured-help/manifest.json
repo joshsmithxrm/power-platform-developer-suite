@@ -1,7 +1,7 @@
 {
   "tool": "ppds",
-  "cli_version": "2.0.0-rc.1",
-  "cli_version_raw": "2.0.0-rc.1+e848c371410b193e5bfe119f21315d25d09d1ae5",
+  "cli_version": "2.0.0-rc.3",
+  "cli_version_raw": "2.0.0-rc.3+865b6a509e25f7bd872dacc661df057219f0aa89",
   "command_tree": {
     "ppds": [
       "api",

@@ -31,8 +31,8 @@ How prompts and results are processed depends on the agent host you choose.
 | `ppds-data` | Schema-driven bulk export/import/copy, CSV load, bulk update/delete/truncate, user mapping |
 | `ppds-webresources` | Pull/edit/push/publish loop with conflict detection |
 
-The flag tables were captured from the published CLI **2.0.0-rc.1** and MCP
-**2.0.0-rc.1** packages, release commit `e848c371410b193e5bfe119f21315d25d09d1ae5`
+The flag tables were captured from the published CLI **2.0.0-rc.3** and MCP
+**2.0.0-rc.3** packages, release commit `865b6a509e25f7bd872dacc661df057219f0aa89`
 (257 CLI command nodes, 15 MCP tools). The exact versions are in each skill's
 frontmatter and enforced by the eval suite.
 [Capture provenance](skills/ppds-core/references/candidate-provenance.json)

@@ -1,53 +1,53 @@
 {
   "status": "verified-public-package-capture",
   "repository": "https://github.com/joshsmithxrm/power-platform-developer-suite",
-  "commit": "e848c371410b193e5bfe119f21315d25d09d1ae5",
-  "source_tree": "721df190fb44f24bb4326461b762edb2314105cb",
+  "commit": "865b6a509e25f7bd872dacc661df057219f0aa89",
+  "source_tree": "ea1ced16e8e5abec54513ed4c641bbf5a7a121e2",
   "runtime": "Public NuGet .NET global tools installed into an isolated tool directory; no source-build substitution.",
-  "cli_version": "2.0.0-rc.1+e848c371410b193e5bfe119f21315d25d09d1ae5",
-  "mcp_version": "2.0.0-rc.1",
+  "cli_version": "2.0.0-rc.3+865b6a509e25f7bd872dacc661df057219f0aa89",
+  "mcp_version": "2.0.0-rc.3",
   "packages": [
     {
       "id": "PPDS.Cli",
-      "version": "2.0.0-rc.1",
-      "url": "https://api.nuget.org/v3-flatcontainer/ppds.cli/2.0.0-rc.1/ppds.cli.2.0.0-rc.1.nupkg",
-      "sha256": "f81113e0ca9aeb17900fc9be52ab8e0d99ed47978b604c856ad73ccb37c87f50",
-      "nuspec_repository_commit": "e848c371410b193e5bfe119f21315d25d09d1ae5"
+      "version": "2.0.0-rc.3",
+      "url": "https://api.nuget.org/v3-flatcontainer/ppds.cli/2.0.0-rc.3/ppds.cli.2.0.0-rc.3.nupkg",
+      "sha256": "78ca03ed62118574ef410a6090a5a90b6ab18df89078d920b58d9eb78b579a28",
+      "nuspec_repository_commit": "865b6a509e25f7bd872dacc661df057219f0aa89"
     },
     {
       "id": "PPDS.Mcp",
-      "version": "2.0.0-rc.1",
-      "url": "https://api.nuget.org/v3-flatcontainer/ppds.mcp/2.0.0-rc.1/ppds.mcp.2.0.0-rc.1.nupkg",
-      "sha256": "eabd359250cfe185421fcf11bc362714fb58370cb901c86f83f4c4d53fc9214f",
-      "nuspec_repository_commit": "e848c371410b193e5bfe119f21315d25d09d1ae5"
+      "version": "2.0.0-rc.3",
+      "url": "https://api.nuget.org/v3-flatcontainer/ppds.mcp/2.0.0-rc.3/ppds.mcp.2.0.0-rc.3.nupkg",
+      "sha256": "44d6c96f2026e7f98766cd008cd5df400bdd61d16803651572ae0d340a11c1d0",
+      "nuspec_repository_commit": "865b6a509e25f7bd872dacc661df057219f0aa89"
     }
   ],
   "binary_sha256": {
-    "net10.0/ppds.dll": "82824fe9d1608662a3d49188147349bb7d144a91c613fdf3b673f614163a4ac3",
-    "net9.0/ppds.dll": "5b5df3b53ce7aeb53c697a8f1651bf40752b23892db5f935e65feb5a8dd05de7",
-    "net8.0/ppds.dll": "06e498406a784bab468cfd04df87c01020be8aadf3e807b29eae3aeca08e1da2",
-    "net10.0/ppds-mcp-server.dll": "a5649533a387c2c15695b16a21a758c9b81af80d74a9927a4acbef872b0c46ac",
-    "net9.0/ppds-mcp-server.dll": "d5e5157d59711673d1e26c7abf7abad7701b8656640c94cc28b9c7d14f062733",
-    "net8.0/ppds-mcp-server.dll": "b46bce481a29859cd5eda3f23dd7eef4f535988e2b4c0458c3599e4c35fcb087"
+    "net10.0/ppds.dll": "65d09b8a9d1b58484e0dbdd26dce79759e47112ee7c38b620c9d5ad8a7ab22b5",
+    "net8.0/ppds.dll": "ae6945eaf789ed988042eafe52ccd34af1b8dbeae83386655c262ad342d43552",
+    "net9.0/ppds.dll": "6a3b053975b6c4478bb7e43d90a76e94986cfe352a7c2e56f891ce95eacb56e1",
+    "net10.0/ppds-mcp-server.dll": "d27b2c46f2b0d9a991196fda987da35f038ae420ee86956431751bf4d2ea4fe0",
+    "net8.0/ppds-mcp-server.dll": "775ecc7eecb346046bb7c4717573b65f21a412729cd5cf18585129bc95463c98",
+    "net9.0/ppds-mcp-server.dll": "e9033204e68a91a7d949d6c7fd680db849c966ca2ecfa6d36c362abf9416b2a7"
   },
   "capture": "Full tools/recapture.py: 257 CLI command nodes and 15 MCP tool names/descriptions. MCP input schemas are not retained by this capture script and were not checked.",
   "isolation": "Empty PPDS_CONFIG_DIR; inherited PPDS/DATAVERSE/POWERPLATFORM/AZURE variables removed. CLI --version/--help and MCP initialize/tools/list only; no tools/call or Dataverse operations.",
   "recapture_comparison": {
-    "previous_source_commit": "60dbd696d28c79447fe6490924a462c91f9b2d35",
-    "previous_versions": "CLI 1.4.2, MCP 1.2.2",
-    "command_nodes_added": 5,
-    "command_nodes_removed": 19,
+    "previous_source_commit": "e848c371410b193e5bfe119f21315d25d09d1ae5",
+    "previous_versions": "CLI 2.0.0-rc.1, MCP 2.0.0-rc.1",
+    "command_nodes_added": 0,
+    "command_nodes_removed": 0,
     "command_nodes": 257,
     "mcp_tools": 15,
     "comparison_method": "Command trees of both captured manifests compared by name. Captured files of removed commands were deleted."
   },
   "previous_public_capture": {
-    "commit": "60dbd696d28c79447fe6490924a462c91f9b2d35",
-    "cli_version": "1.4.2",
-    "mcp_version": "1.2.2",
+    "commit": "e848c371410b193e5bfe119f21315d25d09d1ae5",
+    "cli_version": "2.0.0-rc.1",
+    "mcp_version": "2.0.0-rc.1",
     "package_sha256": {
-      "PPDS.Cli": "d16f876bc018c4b2e180b46a931e1c4744f6800de2e7e35faf415ccc45772755",
-      "PPDS.Mcp": "d1960c0555ec1c7a11222ea78eb525874f6816ef998e3280970bae2f474c11e9"
+      "PPDS.Cli": "f81113e0ca9aeb17900fc9be52ab8e0d99ed47978b604c856ad73ccb37c87f50",
+      "PPDS.Mcp": "eabd359250cfe185421fcf11bc362714fb58370cb901c86f83f4c4d53fc9214f"
     },
     "retained_in": "Git history of this file."
   }

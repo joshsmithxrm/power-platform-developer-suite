@@ -10,7 +10,12 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 ### Changed
 
 - The flag tables, the MCP tool list and the tested versions come from the published
-  release candidate, CLI and MCP `2.0.0-rc.1`: 257 commands and 15 tools.
+  release candidate, CLI and MCP `2.0.0-rc.3`: 257 commands and 15 tools.
+- The core skill says that a browser sign-in ends after 5 minutes, and what
+  `ppds auth clear` removes: the profiles, and every secret and saved sign-in of the
+  user account.
+  The solutions skill says that `Completed` in `ppds import-jobs list` does not mean
+  that the import succeeded.
 - `ppds data update` and `ppds data delete` name a refused record with
   `Data.RowRefused`, no longer with a number of Dataverse. The core skill also says
   what to do when an address cannot be reached.

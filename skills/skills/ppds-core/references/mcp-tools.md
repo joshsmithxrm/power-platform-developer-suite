@@ -1,9 +1,9 @@
 # `ppds-mcp-server` — tool reference
 
-<!-- GENERATED from a live tools/list call against ppds-mcp-server 2.0.0-rc.1. -->
+<!-- GENERATED from a live tools/list call against ppds-mcp-server 2.0.0-rc.3. -->
 <!-- Do not edit by hand. Regenerate: python tools/capture_mcp_tools.py && python tools/generate_flag_tables.py -->
 
-Captured from the released **ppds-mcp-server 2.0.0-rc.1** (15 tools). Any `ppds_*` tool not listed here does not exist on this server version.
+Captured from the released **ppds-mcp-server 2.0.0-rc.3** (15 tools). Any `ppds_*` tool not listed here does not exist on this server version.
 
 | Tool | Description |
 |------|-------------|

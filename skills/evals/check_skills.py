@@ -57,6 +57,8 @@ MCP_TOOL_RE = re.compile(r"\bppds_[a-z0-9_]+\b")
 SEMVER_RC_RE = re.compile(r"\d+\.\d+\.\d+-rc\.\d+")
 SHELL_OPERATORS = {"|", "||", "&&", ";", ">", ">>", "<", "2>&1", "&"}
 MCP_SERVER_FLAGS = {
+    "--help",
+    "--version",
     "--read-only",
     "--allowed-env",
     "--profile",

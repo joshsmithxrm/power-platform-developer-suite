@@ -3,8 +3,8 @@ name: ppds-solutions-alm
 description: Dataverse solution ALM with PPDS — export/import solutions, watch import jobs, inspect components, manage environment variables and connection references, and generate/sync/validate deployment settings files for target environments. Use when the user wants to export or import a solution, move customizations between environments, check why a solution import failed, fix orphaned connection references, set environment variables, or prepare deployment settings for a pipeline. Read ppds-core first for auth and safety rules.
 license: MIT
 metadata:
-  ppds_cli_version_tested: "2.0.0-rc.1"
-  ppds_mcp_version_tested: "2.0.0-rc.1"
+  ppds_cli_version_tested: "2.0.0-rc.3"
+  ppds_mcp_version_tested: "2.0.0-rc.3"
 ---
 
 # PPDS Solutions ALM — move customizations, keep the receipts
@@ -57,6 +57,9 @@ ppds solutions publish --environment <url>
 - Import failed? `ppds import-jobs list --environment <target-url>`, then
   `ppds import-jobs get <id> --environment <target-url>` for the reason
   (`ppds import-jobs data` in the same way for the raw result XML).
+- `Completed` in `import-jobs list` means only that the import came to its end. Whether it
+  succeeded is the `status` of `import-jobs get`: `Succeeded`, `Failed`, `Unknown` or
+  `In Progress`. Never report `Unknown` as a success.
 
 ## Target-environment configuration
 
