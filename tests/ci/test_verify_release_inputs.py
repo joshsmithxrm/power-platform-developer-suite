@@ -281,7 +281,7 @@ class TestVacancy:
             guard.marketplace_vacant("1.8.0", "linux-x64", fetch=lambda *args: json.dumps(gallery([{"version":"1.8.0","targetPlatform":target}])).encode())
 
 
-def vsix_fixture(root, *, version="1.8.0", cli="1.5.0", source=SHA, target="linux-x64", xml_target=None, binary=b"same CLI", package_version=None):
+def vsix_fixture(root, *, version="1.8.0", cli="1.5.0", source=SHA, target="linux-x64", xml_target=None, binary=b"same CLI", package_version=None, panel_files=("jobs-panel.js", "kit.js")):
     (root / "bin").mkdir()
     (root / "bin/ppds").write_bytes(b"same CLI")
     package = {"name":public.MARKETPLACE_EXTENSION,"publisher":public.MARKETPLACE_PUBLISHER,"version":version}
@@ -293,6 +293,9 @@ def vsix_fixture(root, *, version="1.8.0", cli="1.5.0", source=SHA, target="linu
         archive.writestr("extension/bin/ppds.version.json", json.dumps({"schemaVersion":1,"rid":public.MARKETPLACE_TARGETS[target],"releaseVersion":cli,"informationalVersion":cli+"+"+source}))
         archive.writestr("extension/bin/ppds", binary)
         archive.writestr("extension.vsixmanifest", f'<PackageManifest><Metadata><Identity Id="{public.MARKETPLACE_EXTENSION}" Publisher="{public.MARKETPLACE_PUBLISHER}" Version="{version}" TargetPlatform="{xml_target or target}" /></Metadata></PackageManifest>')
+        archive.writestr("extension/dist/extension.js", 'let r=o.Uri.joinPath(this.extensionUri,"dist","jobs-panel.js"),n=o.Uri.joinPath(this.extensionUri,"dist","kit.js");')
+        for file in panel_files:
+            archive.writestr(f"extension/dist/{file}", "")
     return path
 
 
@@ -332,6 +335,7 @@ class TestVsixInputs:
         ({"cli":"1.4.2"}, "CLI version"),
         ({"xml_target":"darwin-arm64"}, "XML identity"),
         ({"package_version":"1.6.2"}, "VSIX version"),
+        ({"panel_files":("jobs-panel.js",)}, "does not contain: dist/kit.js"),
     ])
     def test_payload_mismatch_is_rejected(self, tmp_path, changes, match):
         path = vsix_fixture(tmp_path, **changes)

@@ -50,6 +50,7 @@ Versions 1.9.0 and 1.9.1 are the pre-releases of 2.0.0: they have the same chang
 
 ### Fixed
 
+- **The toolbar buttons of every panel look like buttons**, and Tab reaches them. Published versions showed them as plain text that only a mouse could use, because the package left out the library that draws them. The package now has that file and its license texts.
 - **When a sign-in opens a browser window, a notification says so and has Cancel.** The window can be behind VS Code or on another screen. PPDS waits up to 5 minutes. Before, Create Profile showed only "Creating authentication profile..." and waited without an end, and a panel or list that had to sign in again said nothing. Creating a profile with a device code can be cancelled too.
 - After a restart of the daemon, the notification with a device code appears again.
 - Metadata Browser: **Max Length** shows a dash for a column without a length, not "undefined".

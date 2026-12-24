@@ -678,6 +678,27 @@ def marketplace_version_assets(payload: Any, version: str) -> dict[str, str]:
     return assets
 
 
+PANEL_FILE = re.compile(r"""\bjoinPath\(\s*[\w$.]*\bextensionUri\s*,((?:\s*(?:"[^"]*"|'[^']*'|`[^`]*`)\s*,?)+)\s*\)""")
+
+
+def require_panel_files(archive: zipfile.ZipFile) -> None:
+    """Every file that a panel loads from the extension's folder is in the package.
+
+    VS Code says nothing when one is missing: the panel opens without it, as 1.9.1 did without its button library.
+    """
+    names = set(archive.namelist())
+    code = archive.read("extension/dist/extension.js").decode("utf-8")
+    paths = ["/".join(re.findall(r"""["'`]([^"'`]*)["'`]""", segments)) for segments in PANEL_FILE.findall(code)]
+    files = {path for path in paths if "." in path.rsplit("/", 1)[-1]}  # The others are folders that a panel may read.
+    missing = sorted(path for path in files if f"extension/{path}" not in names)
+    if missing:
+        raise VerificationError(f"The panels load files that the VSIX does not contain: {', '.join(missing)}")
+    # A panel script that no panel names means that this check no longer reads the code right.
+    scripts = {name.removeprefix("extension/") for name in names if re.fullmatch(r"extension/dist/[\w-]+-panel\.js", name)}
+    if not scripts or scripts - files:
+        raise VerificationError(f"Cannot tell which files the panels load: {', '.join(sorted(scripts - files)) or 'no panel script'}")
+
+
 def verify_vsix(
     contents: bytes,
     *,
@@ -693,6 +714,7 @@ def verify_vsix(
                 archive.read("extension/bin/ppds.version.json").decode("utf-8")
             )
             bundled_cli = archive.read(f"extension/bin/{binary_name}")
+            require_panel_files(archive)
     except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise VerificationError(f"Marketplace VSIX for {target} is invalid: {error}") from error
 
