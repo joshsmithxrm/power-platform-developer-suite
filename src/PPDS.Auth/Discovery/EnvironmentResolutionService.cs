@@ -323,7 +323,7 @@ public sealed class EnvironmentResolutionService : IDisposable
     }
 
     /// <summary>
-    /// Normalizes a URL to ensure it has https:// prefix.
+    /// Adds https:// to an address without a scheme, and uses https in place of http.
     /// </summary>
     private static string NormalizeUrl(string url)
     {
@@ -335,7 +335,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             url = "https://" + url;
         }
 
-        return url;
+        return EnvironmentAddress.Accept(url);
     }
 
     /// <summary>

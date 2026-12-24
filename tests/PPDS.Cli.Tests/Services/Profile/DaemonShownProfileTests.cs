@@ -108,6 +108,23 @@ public sealed class DaemonShownProfileTests : IDisposable
     }
 
     [Fact]
+    public async Task AFailedSignInForANewProfile_ReachesTheClientWithACodeAndWithoutAStackTrace()
+    {
+        var service = new Mock<IProfileService>();
+        service.Setup(s => s.CreateProfileAsync(It.IsAny<ProfileCreateRequest>(), It.IsAny<Action<DeviceCodeInfo>?>(),
+                It.IsAny<Func<Action<DeviceCodeInfo>?, PreAuthDialogResult>?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Microsoft.Identity.Client.MsalServiceException("invalid_grant", "AADSTS50105: Not assigned.", 400));
+        await using var services = new ServiceCollection().AddSingleton(_store).AddSingleton(service.Object).BuildServiceProvider();
+        using var daemon = new RpcMethodHandler(_pools.Object, services);
+
+        var failed = await FluentActions.Awaiting(() => daemon.ProfilesCreateAsync("DeviceCode")).Should().ThrowAsync<RpcException>();
+
+        failed.Which.StructuredErrorCode.Should().Be(ErrorCodes.Auth.InvalidCredentials);
+        failed.Which.Message.Should().Be("AADSTS50105: Not assigned.");
+        failed.Which.InnerException.Should().BeNull();
+    }
+
+    [Fact]
     public async Task TwoProfilesWithOneIdentity_AreNotTakenForARemovedOne()
     {
         var shown = await ShowSecondAsync("dev");

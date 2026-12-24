@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Microsoft.Identity.Client;
+using Microsoft.Identity.Client.Extensibility;
 using PPDS.Auth.Credentials;
 using PPDS.Internal;
 using Xunit;
@@ -93,7 +94,42 @@ public sealed class BrowserSignInTests : IDisposable
     [Fact]
     public async Task AnotherFailureStaysAsItIs()
         => await Assert.ThrowsAsync<MsalServiceException>(() => BrowserSignIn.RunAsync<string>(
-            null, _ => throw new MsalServiceException("server_error", "No."), CancellationToken.None));
+            null, _ => throw new MsalServiceException("invalid_client", "AADSTS7000218: No.", 401), CancellationToken.None));
+
+    /// <summary>What the browser passes on is shown as such: with Microsoft's number if it has one, never as PPDS's own words.</summary>
+    [Theory]
+    [InlineData("error=access_denied&error_description=AADSTS65004%3A+Some+text.", true, "(AADSTS65004)")]
+    [InlineData("error=temporarily_unavailable&error_description=Some+text.", true, "The browser reported")]
+    [InlineData("error=login_required&error_description=Some+text.", true, "The browser reported")]
+    [InlineData("code=made-up", false, "did not belong to this sign-in")]
+    public async Task TheTextOfTheBrowsersAnswerIsNotRepeated(string answer, bool rightState, string message)
+    {
+        var app = PublicClientApplicationBuilder.Create("00000000-0000-0000-0000-000000000001")
+            .WithAuthority("https://login.microsoftonline.com/organizations").WithInstanceDiscovery(false)
+            .WithRedirectUri("http://localhost").Build();
+        var browser = new Browser(answer, rightState);
+
+        var failed = await Assert.ThrowsAsync<AuthenticationException>(() => BrowserSignIn.RunAsync(
+            null, app.AcquireTokenInteractive(["https://org.example.test/.default"]).WithCustomWebUi(browser).ExecuteAsync, CancellationToken.None));
+
+        Assert.NotNull(browser.State);
+        Assert.Contains(message, failed.Message);
+        Assert.DoesNotContain("Some text", failed.Message);
+        Assert.DoesNotContain(browser.State, failed.Message);
+        Assert.IsAssignableFrom<MsalException>(failed.InnerException);
+    }
+
+    /// <summary>MSAL's own handling of an answer, without a browser or a network.</summary>
+    private sealed class Browser(string answer, bool rightState) : ICustomWebUi
+    {
+        public string? State { get; private set; }
+
+        public Task<Uri> AcquireAuthorizationCodeAsync(Uri authorizationUri, Uri redirectUri, CancellationToken cancellationToken)
+        {
+            State = Regex.Match(authorizationUri.Query, "[?&]state=([^&]+)").Groups[1].Value;
+            return Task.FromResult(new Uri($"{redirectUri.GetLeftPart(UriPartial.Path)}?{answer}&state={(rightState ? State : "another")}"));
+        }
+    }
 
     /// <summary>A new way to open the browser must not wait without a limit again.</summary>
     [Fact]

@@ -6,6 +6,7 @@ using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Auth;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -326,7 +327,7 @@ public static class AuthCommandGroup
                     return ErrorExitCodes.Of(ErrorCodes.Connection.InvalidEnvironmentUrl);
                 }
 
-                targetUrl = options.Environment;
+                targetUrl = EnvironmentAddress.Accept(options.Environment);
             }
             else
             {

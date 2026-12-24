@@ -1,4 +1,5 @@
 using PPDS.Auth.Profiles;
+using PPDS.Auth;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.Security;
@@ -179,7 +180,10 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
         return environment;
     }
 
-    /// <summary>Canonicalizes only harmless URL variations, without fuzzy environment matching.</summary>
+    /// <summary>
+    /// Canonicalizes only harmless URL variations, without fuzzy environment matching. An http address is the same
+    /// environment as its https address, which is the one PPDS connects to (<see cref="EnvironmentAddress"/>).
+    /// </summary>
     public static string NormalizeUrl(string value)
         => NormalizeOrganizationUrl(value) ?? throw new PpdsException(EnvironmentConfirmationErrorCodes.InvalidUrl,
             "Environment acknowledgement must be an absolute organization URL without credentials, query, or fragment.");
@@ -191,7 +195,7 @@ public sealed class EnvironmentConfirmationService : IEnvironmentConfirmationSer
     internal static string? NormalizeOrganizationUrl(string value)
     {
         if (string.IsNullOrWhiteSpace(value) ||
-            !Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
+            !Uri.TryCreate(EnvironmentAddress.Secure(value), UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
             !string.IsNullOrEmpty(uri.UserInfo) ||
             !string.IsNullOrEmpty(uri.Query) ||

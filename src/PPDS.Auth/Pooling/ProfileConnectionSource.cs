@@ -89,7 +89,7 @@ public sealed class ProfileConnectionSource : IDisposable
         if (string.IsNullOrWhiteSpace(environmentUrl))
             throw new ArgumentNullException(nameof(environmentUrl));
 
-        _environmentUrl = environmentUrl.TrimEnd('/');
+        _environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
         _maxPoolSize = maxPoolSize;
         _deviceCodeCallback = deviceCodeCallback;
         _beforeInteractiveAuth = beforeInteractiveAuth;

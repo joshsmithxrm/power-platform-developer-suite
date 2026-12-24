@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -728,6 +729,28 @@ public class DataverseConnectionPoolTests
                 options,
                 throttleTracker,
                 logger));
+    }
+
+    [Fact]
+    public void AnHttpAddressInTheConfiguration_IsReportedAsAWarning_WithTheAddressThatIsUsed()
+    {
+        var logger = new Mock<ILogger<DataverseConnectionPool>>();
+        var options = new DataverseOptions();
+        foreach (var (name, url) in new[]
+                 {
+                     ("Plain", "http://contoso.crm.dynamics.com"),
+                     ("Encrypted", "https://contoso.crm.dynamics.com"),
+                     ("Local", "http://localhost:5555")
+                 })
+        {
+            options.Connections.Add(new DataverseConnection(name) { Url = url, ClientId = "client" });
+        }
+
+        DataverseConnectionPool.CreateSourcesFromOptions(options, logger.Object).Should().HaveCount(3);
+
+        var logged = logger.Invocations.Should().ContainSingle().Which.Arguments;
+        logged[0].Should().Be(LogLevel.Warning);
+        logged[2].ToString().Should().Contain("Connection Plain").And.Contain("uses https://contoso.crm.dynamics.com instead");
     }
 
     #endregion

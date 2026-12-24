@@ -144,7 +144,7 @@ public sealed class ClientSecretCredentialProvider : ICredentialProvider
             throw new ArgumentNullException(nameof(environmentUrl));
 
         // Normalize URL
-        environmentUrl = environmentUrl.TrimEnd('/');
+        environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
 
         // Build connection string
         var connectionString = BuildConnectionString(environmentUrl);

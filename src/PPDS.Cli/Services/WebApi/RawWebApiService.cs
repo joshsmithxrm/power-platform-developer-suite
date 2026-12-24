@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using PPDS.Auth.Credentials;
+using PPDS.Auth;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Services.Environment;
@@ -36,14 +37,15 @@ public sealed class RawWebApiService : IRawWebApiService, IDisposable
         if (WebApiWriteGuard.IsMutating(request.Method))
             await _confirmation.EnsureConfirmedAsync("api.request", cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        var baseUrl = request.EnvironmentUrl.TrimEnd('/');
+        var environmentUrl = EnvironmentAddress.Secure(request.EnvironmentUrl);
+        var baseUrl = environmentUrl.TrimEnd('/');
         var path = request.Path.StartsWith('/') ? request.Path : "/" + request.Path;
         var url = baseUrl + path;
 
         PowerPlatformToken token;
         try
         {
-            token = await _tokenProvider.GetTokenForResourceAsync(request.EnvironmentUrl, cancellationToken)
+            token = await _tokenProvider.GetTokenForResourceAsync(environmentUrl, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -52,7 +54,7 @@ public sealed class RawWebApiService : IRawWebApiService, IDisposable
             var code = ExceptionMapper.Map(ex).Code;
             throw new PpdsException(
                 code.StartsWith("Connection.", StringComparison.Ordinal) ? code : ErrorCodes.Api.AuthFailed,
-                $"Failed to acquire token for '{request.EnvironmentUrl}': {ex.Message}",
+                $"Failed to acquire token for '{environmentUrl}': {ex.Message}",
                 ex);
         }
 

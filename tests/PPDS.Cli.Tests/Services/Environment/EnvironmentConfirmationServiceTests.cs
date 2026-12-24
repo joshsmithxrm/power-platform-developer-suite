@@ -209,7 +209,6 @@ public sealed class EnvironmentConfirmationServiceTests
     [InlineData(Api, Target, EnvironmentType.Production, null)]
     [InlineData(Target + "/main.aspx", Target, EnvironmentType.Production, null)]
     [InlineData(Target + "/main.aspx", Api, EnvironmentType.Production, null)]
-    [InlineData(Target + ":443", Target, EnvironmentType.Production, null)]
     [InlineData(Target, Api, EnvironmentType.Unknown, null)]
     [InlineData(Target, Api, null, ProtectionLevel.Production)]
     [InlineData(Api, Target, null, ProtectionLevel.Test)]
@@ -329,7 +328,8 @@ public sealed class EnvironmentConfirmationServiceTests
 
     [Theory]
     [InlineData("https://other.crm.dynamics.com")]
-    [InlineData("http://org.crm.dynamics.com")]
+    [InlineData("http://other.crm.dynamics.com")]
+    [InlineData("http://org.crm.dynamics.com:8080")]
     public async Task Mismatch_IsRejectedEvenForDevelopment(string supplied)
     {
         var (service, _) = Create(EnvironmentType.Development);

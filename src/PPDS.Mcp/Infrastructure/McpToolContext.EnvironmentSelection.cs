@@ -118,6 +118,8 @@ public sealed partial class McpToolContext
         if (code is not null)
             return new PpdsException(code, result.ErrorMessage!);
 
+        // The address that was tried, not the one that was given.
+        environment = EnvironmentAddress.Secure(environment);
         // PPDS's own text, which says what to install (#2547).
         if (result.Cause is { } cause && ExceptionMapper.FindMissingKeyringLibrary(cause) is { } missing)
             return new PpdsException(ErrorCodes.Connection.Failed,

@@ -191,15 +191,17 @@ namespace PPDS.Dataverse.Pooling
             IThrottleTracker throttleTracker,
             ILogger<DataverseConnectionPool> logger)
             : this(
-                CreateSourcesFromOptions(options?.Value ?? throw new ArgumentNullException(nameof(options))),
+                CreateSourcesFromOptions(options?.Value ?? throw new ArgumentNullException(nameof(options)), logger),
                 throttleTracker,
                 options.Value.Pool,
                 logger)
         {
         }
 
-        private static IEnumerable<IConnectionSource> CreateSourcesFromOptions(DataverseOptions options)
+        internal static IEnumerable<IConnectionSource> CreateSourcesFromOptions(DataverseOptions options, ILogger<DataverseConnectionPool> logger)
         {
+            ArgumentNullException.ThrowIfNull(logger);
+
             if (options.Connections == null || options.Connections.Count == 0)
             {
                 var environmentName = options.Connections?.FirstOrDefault()?.SourceEnvironment;
@@ -210,6 +212,15 @@ namespace PPDS.Dataverse.Pooling
             foreach (var connection in options.Connections)
             {
                 ValidateConnection(connection);
+
+                var address = HttpsAddress.Secure(connection.Url!);
+                if (!string.Equals(address, connection.Url, StringComparison.Ordinal))
+                {
+                    logger.LogWarning(
+                        "Connection {ConnectionName} is configured with an http address. PPDS uses {Address} instead, because http is not encrypted. Write https in the configuration.",
+                        connection.Name,
+                        address);
+                }
             }
 
             return options.Connections.Select(c => new ConnectionStringSource(c));

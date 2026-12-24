@@ -341,6 +341,27 @@ public sealed class McpEnvironmentSelectionTests
         (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectionToAnHttpAddressThatFailed_NamesTheHttpsAddressThatWasTried(bool keyringLibraryIsMissing)
+    {
+        using var fixture = new Fixture
+        {
+            DirectFailure = "SENTINEL",
+            DirectFailureCause = keyringLibraryIsMissing
+                ? new AuthenticationException("Install the package libsecret-1-0", "Auth.CredentialStoreFailure", new DllNotFoundException("paths"))
+                : null
+        };
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync(Next.Replace("https://", "http://", StringComparison.Ordinal)));
+
+        code.Should().Be("Connection.Failed");
+        message.Should().Contain($"Could not connect to '{Next}'").And.NotContain("http://");
+        fixture.Log.Messages.Should().NotContain(m => m.Contains("http://", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task ConnectionThatFailedForWantOfTheKeyringLibrary_SaysWhatToInstall()
     {

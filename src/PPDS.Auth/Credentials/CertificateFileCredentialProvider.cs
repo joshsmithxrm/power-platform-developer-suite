@@ -147,7 +147,7 @@ public sealed class CertificateFileCredentialProvider : ICredentialProvider
             throw new ArgumentNullException(nameof(environmentUrl));
 
         // Normalize URL
-        environmentUrl = environmentUrl.TrimEnd('/');
+        environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
 
         // Load certificate
         LoadCertificate();

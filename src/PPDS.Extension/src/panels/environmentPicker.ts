@@ -1,6 +1,7 @@
 import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { acceptEnvironmentUrl } from '../utils/environmentAddress.js';
 import { profileSelector, selectorLabel, selects } from '../utils/profileSelector.js';
 import type { ProfileInfo, EnvironmentInfo } from '../types.js';
 
@@ -194,7 +195,7 @@ async function promptManualUrl(
         },
     });
     if (!url) return undefined;
-    const trimmed = url.trim();
+    const trimmed = acceptEnvironmentUrl(url.trim(), vscode.window);
 
     const profileItems = profiles.map(p => ({
         label: profileLabel(p),

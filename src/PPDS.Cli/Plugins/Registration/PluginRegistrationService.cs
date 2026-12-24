@@ -2347,8 +2347,15 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             ? name
             : $"{name}.dll";
 
-        return (bytes, fileName);
+        return (bytes, SafeFileName(fileName));
     }
+
+    /// <summary>
+    /// The name of a record as a file name. The characters that Windows refuses are replaced on every system, so that the
+    /// name is the same everywhere and never holds a path.
+    /// </summary>
+    private static string SafeFileName(string name)
+        => string.Concat(name.Select(c => char.IsControl(c) || "\\/:*?\"<>|".Contains(c) ? '_' : c));
 
     /// <summary>
     /// Downloads the binary content of a plugin package.
@@ -2421,7 +2428,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             // Preserve the established NuGet filename, independent of storage format.
             var fileName = !string.IsNullOrEmpty(version) ? $"{name}.{version}.nupkg" : $"{name}.nupkg";
             cancellationToken.ThrowIfCancellationRequested();
-            return (bytes, fileName);
+            return (bytes, SafeFileName(fileName));
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }

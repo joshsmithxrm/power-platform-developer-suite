@@ -143,11 +143,11 @@ public sealed class ConnectionResolver : IDisposable
             // Validate all profiles target the same environment
             if (resolvedEnvironment == null)
             {
-                resolvedEnvironment = envUrl.TrimEnd('/').ToLowerInvariant();
+                resolvedEnvironment = EnvironmentAddress.Secure(envUrl).TrimEnd('/').ToLowerInvariant();
             }
             else
             {
-                var normalizedUrl = envUrl.TrimEnd('/').ToLowerInvariant();
+                var normalizedUrl = EnvironmentAddress.Secure(envUrl).TrimEnd('/').ToLowerInvariant();
                 if (normalizedUrl != resolvedEnvironment)
                 {
                     throw new InvalidOperationException(

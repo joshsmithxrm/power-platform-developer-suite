@@ -68,6 +68,21 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         Assert.Equal(new[] { "env-target" }, fixture.CreatedFor);
     }
 
+    /// <summary>The daemon connects over https when a request names the http address: the pool is asked for <see cref="TargetUrl"/> only.</summary>
+    [Fact]
+    public async Task ConnectionsList_ForAnHttpAddress_UsesTheHttpsAddress()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.Connections.Setup(c => c.ListAsync("conn-x", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ConnectionInfo> { Connection("target-1") });
+
+        await fixture.Handler.ConnectionsListAsync(connectorId: "conn-x", environmentUrl: "http://target.crm.dynamics.com");
+
+        fixture.Pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<AuthProfile>(), TargetUrl,
+            It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()));
+        Assert.Equal(new[] { "env-target" }, fixture.CreatedFor);
+    }
+
     [Fact]
     public async Task ConnectionsList_DiscoveryFails_IsRefusedWithDiscoveryFailed()
     {

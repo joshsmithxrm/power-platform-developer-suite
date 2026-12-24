@@ -32,14 +32,7 @@ public static class WriteProtectionResolver
     /// Production: it never resolves weaker than Production (#1829).
     /// </summary>
     public static ProtectionLevel Resolve(EnvironmentType envType, ProtectionLevel? configuredProtection)
-    {
-        if (configuredProtection is { } explicitProtection)
-            return Enum.IsDefined(explicitProtection) ? explicitProtection : ProtectionLevel.Production;
-
-        return envType is EnvironmentType.Production or EnvironmentType.Unknown || !Enum.IsDefined(envType)
-            ? ProtectionLevel.Production
-            : ProtectionLevel.Development;
-    }
+        => EnvironmentConfig.ResolveProtection(envType, configuredProtection);
 
     /// <summary>
     /// The protection that every write reads: <see cref="Resolve"/> of the saved type and the protection set for the

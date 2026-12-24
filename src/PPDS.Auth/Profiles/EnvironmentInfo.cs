@@ -10,10 +10,25 @@ public sealed class EnvironmentInfo
 {
     /// <summary>
     /// Gets or sets the environment URL.
-    /// Example: https://contoso.crm.dynamics.com/
+    /// Example: https://contoso.crm.dynamics.com/. An http address is read and kept as https
+    /// (<see cref="EnvironmentAddress"/>), so the profile gets the https address the next time it is saved.
     /// </summary>
     [JsonPropertyName("url")]
-    public string Url { get; set; } = string.Empty;
+    public string Url
+    {
+        get => _url;
+        set
+        {
+            _url = EnvironmentAddress.Secure(value);
+            SavedWithHttp = !string.Equals(_url, value, StringComparison.Ordinal);
+        }
+    }
+
+    private string _url = string.Empty;
+
+    /// <summary>Whether <see cref="Url"/> was set from an http address.</summary>
+    [JsonIgnore]
+    internal bool SavedWithHttp { get; private set; }
 
     /// <summary>
     /// Gets or sets the display name (friendly name).
@@ -91,7 +106,8 @@ public sealed class EnvironmentInfo
             OrganizationId = OrganizationId,
             EnvironmentId = EnvironmentId,
             Type = Type,
-            Region = Region
+            Region = Region,
+            SavedWithHttp = SavedWithHttp
         };
     }
 }

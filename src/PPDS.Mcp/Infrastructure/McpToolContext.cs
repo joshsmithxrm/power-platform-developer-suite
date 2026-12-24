@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Pooling;
 using PPDS.Auth.Profiles;
+using PPDS.Auth;
 using PPDS.Cli.Services;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -141,7 +142,9 @@ public sealed partial class McpToolContext : IDisposable
             else
             {
                 _lockedProfile = CloneProfile(profile);
-                var url = _sessionOptions.Environment ?? profile.Environment?.Url;
+                var url = _sessionOptions.Environment is { } given ? EnvironmentAddress.Accept(given) : profile.Environment?.Url;
+                if (_sessionOptions.Environment is null)
+                    EnvironmentAddress.AnnounceSaved(profile.Environment, profile.DisplayIdentifier);
                 _currentEnvironmentUrl = url is null ? null : EnvironmentConfirmationService.NormalizeUrl(url);
                 _currentEnvironment = _currentEnvironmentUrl is null ? null :
                     profile.Environment is not null && EnvironmentConfirmationService.NormalizeUrl(profile.Environment.Url) == _currentEnvironmentUrl
