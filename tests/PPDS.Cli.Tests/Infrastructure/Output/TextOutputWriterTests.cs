@@ -191,24 +191,63 @@ public class TextOutputWriterTests
     }
 
     [Fact]
-    public void WriteWarning_IncludesWarningPrefix()
+    public void WriteWarning_WritesToStderr_AndLeavesStdoutEmpty()
     {
         var oldOut = Console.Out;
-        using var sw = new StringWriter();
-        Console.SetOut(sw);
+        var oldError = Console.Error;
+        using var outWriter = new StringWriter();
+        using var errWriter = new StringWriter();
+        Console.SetOut(outWriter);
+        Console.SetError(errWriter);
 
         try
         {
             var writer = new TextOutputWriter();
             writer.WriteWarning("This might be a problem");
 
-            var output = sw.ToString();
-            Assert.Contains("Warning:", output);
-            Assert.Contains("This might be a problem", output);
+            Assert.Empty(outWriter.ToString());
+            var stderr = errWriter.ToString();
+            Assert.Contains("Warning:", stderr);
+            Assert.Contains("This might be a problem", stderr);
         }
         finally
         {
             Console.SetOut(oldOut);
+            Console.SetError(oldError);
+        }
+    }
+
+    [Fact]
+    public void WritePartialSuccess_WritesStatusAndFailuresToStderr_AndOnlyDataToStdout()
+    {
+        var oldOut = Console.Out;
+        var oldError = Console.Error;
+        using var outWriter = new StringWriter();
+        using var errWriter = new StringWriter();
+        Console.SetOut(outWriter);
+        Console.SetError(errWriter);
+
+        try
+        {
+            var writer = new TextOutputWriter();
+            var results = new[]
+            {
+                ItemResult.Ok("item-1"),
+                new ItemResult("item-2", Success: false, Error: new StructuredError(ErrorCodes.Operation.Internal, "Boom"))
+            };
+
+            writer.WritePartialSuccess("exported-data", results);
+
+            Assert.Equal("exported-data" + Environment.NewLine, outWriter.ToString());
+            var stderr = errWriter.ToString();
+            Assert.Contains("Partial success: 1 succeeded, 1 failed", stderr);
+            Assert.Contains("Failed items:", stderr);
+            Assert.Contains("item-2: Boom", stderr);
+        }
+        finally
+        {
+            Console.SetOut(oldOut);
+            Console.SetError(oldError);
         }
     }
 }

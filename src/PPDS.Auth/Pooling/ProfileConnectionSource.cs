@@ -89,7 +89,7 @@ public sealed class ProfileConnectionSource : IDisposable
         if (string.IsNullOrWhiteSpace(environmentUrl))
             throw new ArgumentNullException(nameof(environmentUrl));
 
-        _environmentUrl = environmentUrl.TrimEnd('/');
+        _environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
         _maxPoolSize = maxPoolSize;
         _deviceCodeCallback = deviceCodeCallback;
         _beforeInteractiveAuth = beforeInteractiveAuth;
@@ -321,6 +321,7 @@ public sealed class ProfileConnectionSource : IDisposable
     /// <summary>The code of what stopped the connection: the sign-in's own, or <c>Connection.Failed</c>.</summary>
     internal static string ErrorCodeOf(Exception ex) => ex switch
     {
+        _ when NativeCredentialStore.IsKeyringLibraryMissing(ex) => "Connection.Failed",
         AuthenticationException auth => auth.ErrorCode ?? "Auth.InvalidCredentials",
         Microsoft.Identity.Client.MsalException => "Auth.InvalidCredentials",
         _ => ex.Data[ErrorCodeData.Key] as string ?? "Connection.Failed"

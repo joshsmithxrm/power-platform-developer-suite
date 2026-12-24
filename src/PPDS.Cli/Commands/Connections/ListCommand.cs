@@ -123,14 +123,6 @@ public static class ListCommand
 
             return ExitCodes.Success;
         }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("Service principals"))
-        {
-            // Special handling for SPN limitation
-            writer.WriteError(new StructuredError(
-                ErrorCodes.Auth.InsufficientPermissions,
-                ex.Message));
-            return ExitCodes.AuthError;
-        }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "listing connections", debug: globalOptions.Debug);

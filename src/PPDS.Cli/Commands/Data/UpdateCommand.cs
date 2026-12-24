@@ -565,6 +565,7 @@ public static class UpdateCommand
                 {
                     Success = result.IsSuccess && !cancelled,
                     Cancelled = cancelled,
+                    RecordCount = entitiesToUpdate.Count,
                     UpdatedCount = result.SuccessCount,
                     FailedCount = result.FailureCount - unconfirmed,
                     UnconfirmedCount = unconfirmed,

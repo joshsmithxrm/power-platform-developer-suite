@@ -139,10 +139,11 @@ public class DataTruncateServiceTests
         return new DataTruncateService(pool.Object, metadata.Object, bulk.Object, NullLogger<DataTruncateService>.Instance);
     }
 
+    /// <summary>With a page of one batch, so that a few records make several passes.</summary>
     private static Task<DataTruncateResult> Truncate(FakeTable table, int batchSize = 2, bool continueOnError = true,
         CancellationToken cancellationToken = default)
         => CreateService(table).TruncateAsync("account",
-            new DataTruncateOptions { BatchSize = batchSize, ContinueOnError = continueOnError },
+            new DataTruncateOptions { BatchSize = batchSize, PageSize = batchSize, ContinueOnError = continueOnError },
             cancellationToken: cancellationToken);
 
     [Fact]

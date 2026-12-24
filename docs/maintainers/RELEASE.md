@@ -67,7 +67,7 @@ introduction, the number of changes of each package and a link to the whole sect
 replaces nothing. Afterwards it downloads and checks the public files.
 
 **Extension.** `extension-publish.yml` checks the manifest, the channel, each VSIX and the CLI inside it, and publishes
-exactly those files. Afterwards it downloads and checks all four from the Marketplace. A stable extension never bundles a
+exactly those files. Afterwards it downloads and checks all five from the Marketplace. A stable extension never bundles a
 pre-release CLI.
 
 **Rehearsal.** Full verification contains the job `release-rehearsal`. It builds, checks and installs the packages of an
@@ -109,7 +109,7 @@ References: [NuGet trusted publishing](https://learn.microsoft.com/en-us/nuget/n
 | NuGet packages and symbols | Temporary API key from NuGet trusted publishing (OIDC via `NuGet/login`, [above](#nuget-trusted-publishing)). There is no stored NuGet key: the `NUGET_API_KEY` secret was deleted on 2026-12-22. A rerun of a tag from before this workflow fails, because its publisher used that secret | `.github/workflows/publish-nuget.yml` |
 | PPDS.Plugins assembly strong name | No secret (`PLUGINS_SNK_BASE64` was deleted on 2026-12-22): the committed `src/PPDS.Plugins/PPDS.Plugins.snk`, public on purpose ([Strong-Name Keys](#strong-name-keys)) | Every build |
 | Other .NET assemblies | Not strong-name signed | n/a |
-| VS Code Extension | Short-lived credential from [Marketplace trusted publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) (`vsce publish --oidc`). The Marketplace policy names this repository, `extension-publish.yml` and the `release` environment. The workflow uses no stored token. The `ADO_MARKETPLACE_PAT` secret, which older tags use, stays until the first extension release through trusted publishing has worked. Delete it then. A rerun of an older tag fails after that; release a new version instead | `.github/workflows/extension-publish.yml` |
+| VS Code Extension | Short-lived credential from [Marketplace trusted publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) (`vsce publish --oidc`). The Marketplace policy names this repository, `extension-publish.yml` and the `release` environment. There is no stored token: the `ADO_MARKETPLACE_PAT` secret, which older tags use, was deleted on 2026-12-24. A rerun of such a tag fails; release a new version instead | `.github/workflows/extension-publish.yml` |
 | CLI GitHub release and binaries | The workflow's `GITHUB_TOKEN` | `.github/workflows/release-cli.yml` |
 | Windows code signing of CLI `.exe` files | **Not implemented.** `release-cli.yml` ships unsigned executables, so users may see SmartScreen warnings. There is no `signtool` step and no signing-certificate secret; adding Authenticode signing is a follow-up. | n/a |
 | macOS notarization | Not implemented. If added, it would run as a post-sign step in `release-cli.yml`, which builds the macOS binaries. | n/a |
@@ -176,6 +176,9 @@ comes from an unlocked restore.
 - Public artifact verifier: `scripts/ci/verify_public_release.py`
 
 ## Distributed native runtime
+
+PPDS for VS Code has packages for Windows x64 and Arm64, macOS x64 and Arm64, and Linux x64. There is no extension
+package for Linux on ARM yet ([#2582](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2582)).
 
 Native GitHub CLI executables and the five platform-specific VSIX payloads select
 net10.0, self-contained/single-file with compression. Libraries and CLI/MCP tool

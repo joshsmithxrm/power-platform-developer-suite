@@ -118,6 +118,13 @@ public sealed partial class McpToolContext
         if (code is not null)
             return new PpdsException(code, result.ErrorMessage!);
 
+        // The address that was tried, not the one that was given.
+        environment = EnvironmentAddress.Secure(environment);
+        // PPDS's own text, which says what to install (#2547).
+        if (result.Cause is { } cause && ExceptionMapper.FindMissingKeyringLibrary(cause) is { } missing)
+            return new PpdsException(ErrorCodes.Connection.Failed,
+                $"Could not connect to '{environment}', so the environment was not changed. {missing.Message}", cause);
+
         // The message can carry the server's own text, which stays out of the answer.
         LogReason($"Could not connect to '{environment}'", result.ErrorMessage);
         return new PpdsException(ErrorCodes.Connection.Failed,

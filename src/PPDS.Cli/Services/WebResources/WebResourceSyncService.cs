@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.Extensions.Logging;
+using PPDS.Auth;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Models;
@@ -15,6 +16,11 @@ public class WebResourceSyncService : IWebResourceSyncService
 {
     private const int DefaultDownloadParallelism = 8;
     private const int DefaultUploadParallelism = 4;
+
+    /// <summary>Why a push to another environment does not find a resource that has the same name there (#2093).</summary>
+    internal const string IdNotInOtherEnvironment =
+        "the id recorded at the pull from the original environment was not found in the connected one. " +
+        "A push to another environment works only for resources that have the same id in both, for example ones imported in a solution";
 
     // Path comparisons must be case-insensitive on Windows and macOS (default APFS/HFS+ are
     // case-insensitive), case-sensitive on Linux/other POSIX.
@@ -122,6 +128,17 @@ public class WebResourceSyncService : IWebResourceSyncService
             if (!IsDescendantOf(absolutePath, rootAbsolute))
             {
                 errors.Add(new ErrorResource(resource.Name, "name resolves outside target folder"));
+                continue;
+            }
+
+            // A top-level name with a leading dot belongs to a tool (.git, .vscode, .ppds), not to a web resource.
+            // A file that an earlier pull wrote there is still updated.
+            if (resource.IsTextType && Path.GetRelativePath(rootAbsolute, absolutePath).StartsWith('.')
+                && !IsTrackedAt(existingTracking, resource.Name, rootAbsolute, absolutePath))
+            {
+                errors.Add(new ErrorResource(resource.Name, options.StripPrefix
+                    ? "local path would start with a dot, as the folders of Git and other tools do (omit --strip-prefix)"
+                    : "local path would start with a dot, as the folders of Git and other tools do"));
                 continue;
             }
 
@@ -387,6 +404,37 @@ public class WebResourceSyncService : IWebResourceSyncService
         var arrived = new List<UploadItem>();
         var damaged = new List<string>();
 
+        // Pull never records such a path, so the tracking file was changed by something else.
+        var outside = tracking.Resources
+            .Where(r => !IsDescendantOf(Path.GetFullPath(Path.Combine(rootAbsolute, r.Value.LocalPath)), rootAbsolute))
+            .Select(r => r.Key)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (outside.Count > 0)
+        {
+            throw new PpdsException(ErrorCodes.Validation.SchemaInvalid,
+                $"Nothing was pushed, because the tracking file '{WebResourceTrackingFile.TrackingFileRelativePath}' names files outside the folder for {outside.Count} web resource(s): {string.Join(", ", outside)}. " +
+                "Pull into a new folder and make your changes there.");
+        }
+
+        // The text of a linked file would be sent too, so the file must really be in the folder. The folder itself may be a link.
+        var realRoot = RealPath.Resolve(rootAbsolute);
+        var linkedOut = tracking.Resources
+            .Where(r => IsTextType(r.Value.WebResourceType))
+            .Where(r => realRoot is null
+                || RealPath.Resolve(Path.Combine(rootAbsolute, r.Value.LocalPath)) is not { } real
+                || !IsDescendantOf(real, realRoot))
+            .Select(r => r.Key)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (linkedOut.Count > 0)
+        {
+            throw new PpdsException(ErrorCodes.Validation.PathOutsideWorkspace,
+                $"Nothing was pushed, because {linkedOut.Count} web resource(s) have a local file that is not really in the folder: {string.Join(", ", linkedOut)}. " +
+                "The file, or a folder above it, is a link to a place outside, or a link that cannot be followed. " +
+                "Replace the link with a copy of the files, or have your build write into the folder.");
+        }
+
         // The entries as they will be written back. Only used for a push to the recorded environment.
         var current = new Dictionary<string, TrackedResource>(tracking.Resources, StringComparer.OrdinalIgnoreCase);
         var trackingChanged = false;
@@ -589,7 +637,12 @@ public class WebResourceSyncService : IWebResourceSyncService
 
         // Phase 2: server modifiedOn check (parallel, R2). Per-item failures are recorded so a
         // single transient error does not abort the whole push (D4 — wrap, don't propagate raw).
-        progress?.ReportStatus($"Checking {candidates.Count} resource(s) for server conflicts...");
+        if (candidates.Count > 0)
+        {
+            progress?.ReportStatus(options.OverwriteConflicts
+                ? $"Skipping the server conflict check for {candidates.Count} resource(s) (--overwrite-conflicts)."
+                : $"Checking {candidates.Count} resource(s) for server conflicts...");
+        }
         var versions = new Dictionary<string, WebResourceVersion?>(StringComparer.OrdinalIgnoreCase);
         if (!options.OverwriteConflicts && candidates.Count > 0)
         {
@@ -660,8 +713,8 @@ public class WebResourceSyncService : IWebResourceSyncService
 
         if (options.DryRun)
         {
+            // The caller writes the summary from the result, here and after a real push (#2057).
             var pushedDryRun = candidates.Select(u => new PushedResource(u.Name, u.Tracked.LocalPath)).ToList();
-            progress?.ReportComplete($"Dry run: would push {pushedDryRun.Count} resource(s) ({skipped.Count} skipped)");
             return new PushResult(
                 Pushed: pushedDryRun,
                 Conflicts: [],
@@ -693,7 +746,7 @@ public class WebResourceSyncService : IWebResourceSyncService
 
         // Phase 3: parallel uploads (R2). Per-item exceptions are recorded so partial successes
         // still flow into the read-back below.
-        progress?.ReportStatus($"Uploading {candidates.Count} resource(s)...");
+        if (candidates.Count > 0) progress?.ReportStatus($"Uploading {candidates.Count} resource(s)...");
         var pushed = new List<PushedResource>();
         var uploaded = new List<UploadItem>();
         var uploadCompleted = 0;
@@ -728,6 +781,14 @@ public class WebResourceSyncService : IWebResourceSyncService
                                 current[item.Name] = item.Tracked;
                                 trackingChanged = true;
                             }
+                        }
+                    }
+                    catch (Exception ex) when (otherEnvironment && IsNotFound(ex))
+                    {
+                        _logger.LogWarning(ex, "Web resource {Name} has no record with the tracked id in the connected environment", item.Name);
+                        lock (uploadLock)
+                        {
+                            errors.Add(new ErrorResource(item.Name, $"Not uploaded: {IdNotInOtherEnvironment}."));
                         }
                     }
                     catch (Exception ex) when (!IsStop(ex, cancellationToken))
@@ -848,7 +909,6 @@ public class WebResourceSyncService : IWebResourceSyncService
             }
         }
 
-        progress?.ReportComplete($"Pushed {pushed.Count} resource(s) ({skipped.Count} skipped, {errors.Count} errors)");
         return new PushResult(
             Pushed: pushed,
             Conflicts: conflicts,
@@ -959,6 +1019,9 @@ public class WebResourceSyncService : IWebResourceSyncService
             tracking with { Resources = new Dictionary<string, TrackedResource>(resources, StringComparer.OrdinalIgnoreCase) },
             cancellationToken);
 
+    private static bool IsNotFound(Exception ex)
+        => ex is PpdsException { ErrorCode: ErrorCodes.WebResource.NotFound } || MissingRecord.IsReportedBy(ex);
+
     /// <summary>Why a write failed. When Dataverse did not answer, it says that the change may have been made.</summary>
     private static ErrorResource WriteFailure(string name, Exception ex)
         => ExceptionMapper.Map(ex) is { Code: ErrorCodes.Operation.WriteNotConfirmed } unconfirmed
@@ -991,8 +1054,17 @@ public class WebResourceSyncService : IWebResourceSyncService
     {
         if (string.IsNullOrEmpty(a) && string.IsNullOrEmpty(b)) return true;
         if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
-        return string.Equals(a.TrimEnd('/'), b.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+        return string.Equals(EnvironmentAddress.Secure(a).TrimEnd('/'), EnvironmentAddress.Secure(b).TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Whether an earlier pull wrote the web resource to this path. PPDS's own folder never counts: a pull doesn't write there.
+    /// </summary>
+    private static bool IsTrackedAt(WebResourceTrackingFile? tracking, string name, string rootAbsolute, string absolutePath)
+        => tracking is not null
+            && tracking.Resources.TryGetValue(name, out var tracked)
+            && !IsDescendantOf(absolutePath, Path.Combine(rootAbsolute, ".ppds"))
+            && string.Equals(Path.GetFullPath(Path.Combine(rootAbsolute, tracked.LocalPath)), absolutePath, PathComparison);
 
     private static bool IsDescendantOf(string candidate, string root)
     {

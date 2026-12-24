@@ -186,6 +186,25 @@ public class TruncateCommandOutputTests
         Assert.Equal(0, output.GetProperty("data").GetProperty("failedIdsOmitted").GetInt32());
     }
 
+    /// <summary>A real run reported a record count of 0; only the dry run gave the number of records (#2609).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecordCount_IsTheNumberOfRecordsCountedBeforeTheRun(bool dryRun)
+    {
+        // A record created during the run is deleted too, so the count before the run differs from the deleted count.
+        var result = new DataTruncateResult { DeletedCount = 14, RemainingCount = 0, Passes = 1, StopReason = DataTruncateStopReason.Completed };
+
+        var (exit, stdout, _) = await RunAs(13, result, json: true, dryRun ? ["--dry-run"] : []);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        using var output = JsonDocument.Parse(stdout);
+        var data = output.RootElement.GetProperty("data");
+        Assert.Equal(dryRun, data.GetProperty("dryRun").GetBoolean());
+        Assert.Equal(13, data.GetProperty("recordCount").GetInt32());
+        Assert.Equal(dryRun ? 0 : 14, data.GetProperty("deletedCount").GetInt32());
+    }
+
     [Theory]
     [InlineData(ErrorCodes.Query.ExecutionFailed, 0, 2)]
     [InlineData(ErrorCodes.Connection.Failed, 0, 4)]

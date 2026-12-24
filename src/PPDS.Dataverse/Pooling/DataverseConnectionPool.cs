@@ -191,15 +191,17 @@ namespace PPDS.Dataverse.Pooling
             IThrottleTracker throttleTracker,
             ILogger<DataverseConnectionPool> logger)
             : this(
-                CreateSourcesFromOptions(options?.Value ?? throw new ArgumentNullException(nameof(options))),
+                CreateSourcesFromOptions(options?.Value ?? throw new ArgumentNullException(nameof(options)), logger),
                 throttleTracker,
                 options.Value.Pool,
                 logger)
         {
         }
 
-        private static IEnumerable<IConnectionSource> CreateSourcesFromOptions(DataverseOptions options)
+        internal static IEnumerable<IConnectionSource> CreateSourcesFromOptions(DataverseOptions options, ILogger<DataverseConnectionPool> logger)
         {
+            ArgumentNullException.ThrowIfNull(logger);
+
             if (options.Connections == null || options.Connections.Count == 0)
             {
                 var environmentName = options.Connections?.FirstOrDefault()?.SourceEnvironment;
@@ -210,6 +212,15 @@ namespace PPDS.Dataverse.Pooling
             foreach (var connection in options.Connections)
             {
                 ValidateConnection(connection);
+
+                var address = HttpsAddress.Secure(connection.Url!);
+                if (!string.Equals(address, connection.Url, StringComparison.Ordinal))
+                {
+                    logger.LogWarning(
+                        "Connection {ConnectionName} is configured with an http address. PPDS uses {Address} instead, because http is not encrypted. Write https in the configuration.",
+                        connection.Name,
+                        address);
+                }
             }
 
             return options.Connections.Select(c => new ConnectionStringSource(c));
@@ -676,6 +687,9 @@ namespace PPDS.Dataverse.Pooling
                     }
                     catch (Exception ex) when (InteractiveSignInGuard.IsFinalSignInFailure(ex))
                     {
+                        // No secret to connect with: a failed connection, as before, whose message says what to do (#2547).
+                        if (ex.Data[InteractiveSignInGuard.NoRetryKey] is InteractiveSignInGuard.CredentialStoreFailureCode)
+                            throw new DataverseConnectionException(connectionName, ex.Message, ex);
                         throw;
                     }
                     catch (Exception ex) when (attempt < maxAttempts && ex is not OperationCanceledException)

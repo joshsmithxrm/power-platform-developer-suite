@@ -2,6 +2,7 @@ using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Auth.Credentials;
@@ -332,6 +333,45 @@ public sealed class WebResourcesReadFailureRpcTests
         }
 
         client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // ---- #2278: the save sends the row version of its conflict check ----
+
+    private static Entity VersionedScript() => new(WebResource.EntityLogicalName, Guid.Parse(Id))
+    {
+        RowVersion = "444",
+        [WebResource.Fields.Name] = "new_/app.js",
+        [WebResource.Fields.WebResourceType] = new OptionSetValue(3),
+        [WebResource.Fields.ModifiedOn] = new DateTime(2026, 12, 24, 10, 0, 0, DateTimeKind.Utc),
+    };
+
+    [Fact]
+    public async Task Update_SendsTheRowVersionThatGetModifiedOnReturned()
+    {
+        var client = ClientReturning(VersionedScript(), published: true);
+        using var rpc = await RpcFixture.CreateAsync(client);
+
+        var check = await rpc.Handler.WebResourcesGetModifiedOnAsync(Id);
+        await rpc.Handler.WebResourcesUpdateAsync(Id, "x", expectedRowVersion: check.RowVersion);
+
+        Assert.Equal("444", check.RowVersion);
+        client.Verify(c => c.ExecuteAsync(It.Is<UpdateRequest>(r => r.Target.RowVersion == "444"
+            && r.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches), It.IsAny<CancellationToken>()), Times.Once);
+        client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Update_RefusedForAnOutOfDateRowVersion_IsWebResourceConflict()
+    {
+        var client = ClientReturning(VersionedScript(), published: true);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = PPDS.Cli.Services.ConditionalUpdate.ConcurrencyVersionMismatch }));
+        using var rpc = await RpcFixture.CreateAsync(client);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => rpc.Handler.WebResourcesUpdateAsync(Id, "x", expectedRowVersion: "443"));
+
+        Assert.Equal(ErrorCodes.WebResource.Conflict, ex.StructuredErrorCode);
     }
 
     private sealed class RpcFixture : IDisposable

@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
 
 namespace PPDS.Auth.Profiles;
@@ -63,11 +65,58 @@ public sealed class EnvironmentConfig
     public List<string> Profiles { get; set; } = new();
 
     /// <summary>
-    /// Normalizes a URL for use as a lookup key (lowercase, ensures trailing slash).
+    /// The protection that a saved type and an explicit protection value give: the explicit value wins, and only
+    /// Production is protected. An unknown type, and a value that is not a defined member, is Production.
+    /// </summary>
+    public static ProtectionLevel ResolveProtection(EnvironmentType type, ProtectionLevel? explicitProtection)
+    {
+        if (explicitProtection is { } level)
+            return Enum.IsDefined(level) ? level : ProtectionLevel.Production;
+
+        return type is EnvironmentType.Production or EnvironmentType.Unknown || !Enum.IsDefined(type)
+            ? ProtectionLevel.Production
+            : ProtectionLevel.Development;
+    }
+
+    /// <summary>
+    /// Takes over what another entry for the same environment has and this one lacks. Of two saved choices (a type or a
+    /// protection) the stricter one stays, so that putting two entries together never lowers the protection.
+    /// </summary>
+    internal void MergeFrom(EnvironmentConfig other)
+    {
+        static ProtectionLevel? Saved(EnvironmentConfig entry)
+            => entry.Type is null && entry.Protection is null
+                ? null
+                : ResolveProtection(entry.Type ?? EnvironmentType.Unknown, entry.Protection);
+
+        if (Saved(other) is { } theirs && (Saved(this) is not { } ours || theirs > ours))
+        {
+            Type = other.Type ?? Type;
+            Protection = other.Protection;
+        }
+
+        Label ??= other.Label;
+        Color ??= other.Color;
+        DiscoveredType ??= other.DiscoveredType;
+        foreach (var profile in other.Profiles)
+        {
+            if (!Profiles.Contains(profile, StringComparer.OrdinalIgnoreCase))
+                Profiles.Add(profile);
+        }
+    }
+
+    /// <summary>
+    /// Normalizes a URL for use as a lookup key (lowercase, ensures trailing slash). http and https, with or without the
+    /// default port, name the same environment, so its saved type and protection are found under either.
     /// </summary>
     public static string NormalizeUrl(string url)
     {
-        var normalized = url.Trim().ToLowerInvariant();
+        var secured = EnvironmentAddress.Secure(url.Trim());
+        if (Uri.TryCreate(secured, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+            && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0)
+            secured = uri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped) + uri.AbsolutePath;
+
+        var normalized = secured.ToLowerInvariant();
         if (!normalized.EndsWith('/'))
             normalized += '/';
         return normalized;

@@ -6,6 +6,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.WebResources;
+using PPDS.Dataverse.Models;
 
 namespace PPDS.Cli.Commands.WebResources;
 
@@ -14,6 +15,9 @@ namespace PPDS.Cli.Commands.WebResources;
 /// </summary>
 public static class UrlCommand
 {
+    // The real parser can use an isolated service provider in offline command tests.
+    internal static readonly AsyncLocal<Func<CancellationToken, Task<ServiceProvider>>?> ConnectOverride = new();
+
     public static Command Create()
     {
         var nameArgument = RecordIdValues.IdOrName(new Argument<string>("name")
@@ -54,13 +58,15 @@ public static class UrlCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = ConnectOverride.Value is { } connect
+                ? await connect(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken);
 
             var webResourceService = serviceProvider.GetRequiredService<IWebResourceService>();
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
@@ -72,8 +78,17 @@ public static class UrlCommand
             }
 
             // Resolve name to ID
-            var resources = (await webResourceService.ListAsync(cancellationToken: cancellationToken)).Items;
-            var resolveResult = WebResourceNameResolver.Resolve(name, resources);
+            ListResult<WebResourceInfo> lookup;
+            try
+            {
+                lookup = await webResourceService.ListAsync(cancellationToken: cancellationToken);
+            }
+            catch (Exception ex) when (WebResourceReadFailure.TranslateUnreachable(ex, "the list of web resources", cancellationToken) is { } failure)
+            {
+                throw failure;
+            }
+
+            var resolveResult = WebResourceNameResolver.Resolve(name, lookup.Items);
 
             if (!resolveResult.IsSuccess)
             {

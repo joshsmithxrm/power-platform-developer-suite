@@ -109,6 +109,6 @@ The rules above are the policy. The checks below are not built yet; until one is
 
 | Rule | Not built yet | Issue |
 |---|---|---|
-| 3.1 to 3.3 | The version of a release is checked against the entries that the shared changelog marks as breaking, not against the `breaking-change` label; the [runbook](maintainers/runbooks/release.md#1-prepare) has the search for it. The versions of the extension and PPDS.Plugins are not checked. The Changelog Check, which compares the "Breaking" statement, the label and the entry, is not a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
+| 3.1 to 3.3 | The version of a release is checked against the entries that the shared changelog marks as breaking, not against the `breaking-change` label; the [runbook](maintainers/runbooks/release.md#1-prepare) has the search for it. The versions of the extension and PPDS.Plugins are not checked. The Changelog Check, which compares the "Breaking" statement, the label and the entry, is not a required status check, so a failure does not stop a merge | None yet |
 | 3.7 | The frozen example files catch a change only to the values they contain, and no check compares the registration or mapping schema with the schema of the previous CLI release or refuses an edit to a frozen file | None yet |
 | 8.2 | Nothing rolls the baseline over when a stable version is tagged. The [runbook](maintainers/runbooks/docs-release.md#separate-product-baseline-review) has the steps | None yet |

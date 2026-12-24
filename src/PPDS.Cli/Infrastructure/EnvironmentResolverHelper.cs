@@ -1,5 +1,6 @@
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Auth;
 using PPDS.Cli.Infrastructure.Errors;
 
 namespace PPDS.Cli.Infrastructure;
@@ -61,7 +62,7 @@ public static class EnvironmentResolverHelper
         {
             return new ResolvedEnvironment
             {
-                Url = environmentIdentifier.TrimEnd('/'),
+                Url = EnvironmentAddress.Accept(environmentIdentifier).TrimEnd('/'),
                 DisplayName = uri.Host
             };
         }
@@ -106,8 +107,8 @@ public static class EnvironmentResolverHelper
         if (sourceIsUrl && targetIsUrl)
         {
             return (
-                new ResolvedEnvironment { Url = sourceEnvIdentifier.TrimEnd('/'), DisplayName = sourceUri!.Host },
-                new ResolvedEnvironment { Url = targetEnvIdentifier.TrimEnd('/'), DisplayName = targetUri!.Host }
+                new ResolvedEnvironment { Url = EnvironmentAddress.Accept(sourceEnvIdentifier).TrimEnd('/'), DisplayName = sourceUri!.Host },
+                new ResolvedEnvironment { Url = EnvironmentAddress.Accept(targetEnvIdentifier).TrimEnd('/'), DisplayName = targetUri!.Host }
             );
         }
 
@@ -143,7 +144,7 @@ public static class EnvironmentResolverHelper
         {
             return new ResolvedEnvironment
             {
-                Url = identifier.TrimEnd('/'),
+                Url = EnvironmentAddress.Accept(identifier).TrimEnd('/'),
                 DisplayName = uri.Host
             };
         }

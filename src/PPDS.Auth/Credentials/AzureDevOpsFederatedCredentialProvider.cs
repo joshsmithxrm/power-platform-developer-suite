@@ -78,7 +78,7 @@ public sealed class AzureDevOpsFederatedCredentialProvider : ICredentialProvider
         if (string.IsNullOrWhiteSpace(environmentUrl))
             throw new ArgumentNullException(nameof(environmentUrl));
 
-        environmentUrl = environmentUrl.TrimEnd('/');
+        environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
 
         EnsureCredentialInitialized();
 

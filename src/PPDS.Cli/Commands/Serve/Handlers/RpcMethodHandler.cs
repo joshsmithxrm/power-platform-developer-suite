@@ -10,6 +10,7 @@ using Microsoft.Xrm.Sdk.Query;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Auth;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Plugins.Models;
@@ -341,7 +342,7 @@ public partial class RpcMethodHandler : IDisposable
             string resolvedUrl;
             if (environmentUrl is not null)
             {
-                resolvedUrl = environmentUrl;
+                resolvedUrl = EnvironmentAddress.Accept(environmentUrl);
             }
             else
             {
@@ -349,6 +350,7 @@ public partial class RpcMethodHandler : IDisposable
                     ?? throw new RpcException(
                         ErrorCodes.Connection.EnvironmentNotFound,
                         "No environment selected. Use env/select first.");
+                EnvironmentAddress.AnnounceSaved(env, profile.DisplayIdentifier);
                 resolvedUrl = env.Url;
             }
 

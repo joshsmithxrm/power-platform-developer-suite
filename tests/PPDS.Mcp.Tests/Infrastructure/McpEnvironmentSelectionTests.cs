@@ -341,6 +341,45 @@ public sealed class McpEnvironmentSelectionTests
         (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectionToAnHttpAddressThatFailed_NamesTheHttpsAddressThatWasTried(bool keyringLibraryIsMissing)
+    {
+        using var fixture = new Fixture
+        {
+            DirectFailure = "SENTINEL",
+            DirectFailureCause = keyringLibraryIsMissing
+                ? new AuthenticationException("Install the package libsecret-1-0", "Auth.CredentialStoreFailure", new DllNotFoundException("paths"))
+                : null
+        };
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync(Next.Replace("https://", "http://", StringComparison.Ordinal)));
+
+        code.Should().Be("Connection.Failed");
+        message.Should().Contain($"Could not connect to '{Next}'").And.NotContain("http://");
+        fixture.Log.Messages.Should().NotContain(m => m.Contains("http://", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ConnectionThatFailedForWantOfTheKeyringLibrary_SaysWhatToInstall()
+    {
+        using var fixture = new Fixture
+        {
+            DirectFailure = "SENTINEL",
+            DirectFailureCode = "Connection.Failed",
+            DirectFailureCause = new AuthenticationException("Install the package libsecret-1-0", "Auth.CredentialStoreFailure", new DllNotFoundException("paths"))
+        };
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var (code, message) = await ErrorOf(() => new EnvSelectTool(context).ExecuteAsync(Next));
+
+        code.Should().Be("Connection.Failed");
+        message.Should().Contain("the environment was not changed. Install the package libsecret-1-0").And.NotContain("paths").And.NotContain("SENTINEL");
+        (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "ppds-env-selection-" + Guid.NewGuid().ToString("N"));
@@ -356,6 +395,7 @@ public sealed class McpEnvironmentSelectionTests
         public string? ReturnedUrl { get; set; }
         public string? DirectFailure { get; init; }
         public string? DirectFailureCode { get; init; }
+        public Exception? DirectFailureCause { get; init; }
         public RecordingLoggerFactory Log { get; } = new();
         public Action? DuringDirectResolution { get; set; }
         public Action? DuringDiscovery { get; set; }
@@ -379,7 +419,7 @@ public sealed class McpEnvironmentSelectionTests
                     ObservedUrl = url;
                     DuringDirectResolution?.Invoke();
                     if (DirectFailure is not null)
-                        return Task.FromResult(EnvironmentResolutionResult.Failed(DirectFailure, DirectFailureCode));
+                        return Task.FromResult(EnvironmentResolutionResult.Failed(DirectFailure, DirectFailureCode, DirectFailureCause));
                     return Task.FromResult(EnvironmentResolutionResult.Succeeded(new ProfileEnvironment { Url = ReturnedUrl ?? url }, ResolutionMethod.DirectConnection));
                 },
                 EnvironmentDiscovery = (_, _) =>

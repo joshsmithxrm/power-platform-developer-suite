@@ -495,7 +495,7 @@ public sealed class UpdateCheckService : IUpdateCheckService
 
         var psi = new ProcessStartInfo
         {
-            FileName = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh",
+            FileName = SystemPrograms.Shell,
             Arguments = OperatingSystem.IsWindows()
                 ? $"/c \"{scriptPath}\""
                 : scriptPath,

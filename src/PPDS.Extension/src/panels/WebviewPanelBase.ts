@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import type { ProfileInfo } from '../types.js';
 import type { WriteTarget } from '../utils/confirmedWrite.js';
+import { secureEnvironmentUrl } from '../utils/environmentAddress.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import { profileSelector, sameProfile, selectorLabel, selects } from '../utils/profileSelector.js';
 
@@ -11,7 +12,7 @@ import { type ContextPickerResult, showContextPicker } from './environmentPicker
 function organizationUrlKey(value: string | undefined): string | undefined {
     if (!value) return undefined;
     try {
-        const url = new URL(value);
+        const url = new URL(secureEnvironmentUrl(value));
         if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.search || url.hash) return undefined;
         return url.origin + url.pathname.replace(/\/+$/, '');
     } catch {
@@ -22,7 +23,7 @@ function organizationUrlKey(value: string | undefined): string | undefined {
 /** Messages that reach no environment, choose one, or only help to write a query. All others need the panel's profile and environment. */
 const NEEDS_NO_TARGET: ReadonlySet<string> = new Set([
     'ready', 'webviewError', 'copyToClipboard', 'requestClipboard', 'requestEnvironmentList', 'openHelp', 'persistState',
-    'cancelQuery', 'saveQuery', 'loadQueryFromFile', 'openInNotebook', 'showHistory', 'openRecordUrl',
+    'cancelQuery', 'clearResults', 'saveQuery', 'loadQueryFromFile', 'openInNotebook', 'showHistory', 'openRecordUrl',
     'convertQuery', 'requestCompletions', 'requestValidation',
 ]);
 

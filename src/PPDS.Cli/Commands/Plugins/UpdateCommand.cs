@@ -485,14 +485,6 @@ public static class UpdateCommand
 
             return ExitCodes.Success;
         }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("is managed"))
-        {
-            writer.WriteError(new StructuredError(
-                ErrorCodes.Operation.NotSupported,
-                ex.Message,
-                Target: nameOrId));
-            return ExitCodes.Failure;
-        }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "updating step", debug: globalOptions.Debug);
@@ -661,14 +653,6 @@ public static class UpdateCommand
             }
 
             return ExitCodes.Success;
-        }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("is managed"))
-        {
-            writer.WriteError(new StructuredError(
-                ErrorCodes.Operation.NotSupported,
-                ex.Message,
-                Target: nameOrId));
-            return ExitCodes.Failure;
         }
         catch (Exception ex)
         {

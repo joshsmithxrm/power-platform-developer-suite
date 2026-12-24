@@ -94,3 +94,9 @@ PPDS.Auth.Credentials.BrowserSignIn.Username.get -> string?
 static PPDS.Auth.Credentials.BrowserSignIn.Opening.get -> System.Action<PPDS.Auth.Credentials.BrowserSignIn!>?
 static PPDS.Auth.Credentials.BrowserSignIn.Opening.set -> void
 static PPDS.Auth.Credentials.BrowserSignIn.TimeLimit.get -> System.TimeSpan
+PPDS.Auth.Discovery.EnvironmentResolutionResult.Cause.get -> System.Exception?
+PPDS.Auth.EnvironmentAddress
+static PPDS.Auth.EnvironmentAddress.Accept(string! address) -> string!
+static PPDS.Auth.EnvironmentAddress.AnnounceSaved(PPDS.Auth.Profiles.EnvironmentInfo? environment, string! profile) -> void
+static PPDS.Auth.EnvironmentAddress.Secure(string! address) -> string!
+static PPDS.Auth.Profiles.EnvironmentConfig.ResolveProtection(PPDS.Auth.Profiles.EnvironmentType type, PPDS.Auth.Profiles.ProtectionLevel? explicitProtection) -> PPDS.Auth.Profiles.ProtectionLevel

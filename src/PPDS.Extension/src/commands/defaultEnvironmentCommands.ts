@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { acceptEnvironmentUrl, secureEnvironmentUrl } from '../utils/environmentAddress.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import { profileSelector } from '../utils/profileSelector.js';
 
@@ -30,7 +31,7 @@ type DefaultEnvironmentClient = Pick<DaemonClient, 'authList' | 'envSelect'>;
 export type ConfirmChange = (message: string, detail: string) => Promise<boolean>;
 
 function normalizeUrl(url: string): string {
-    return url.trim().replace(/\/+$/, '').toLowerCase();
+    return secureEnvironmentUrl(url.trim()).replace(/\/+$/, '').toLowerCase();
 }
 
 function describeEnvironment(displayName: string | null | undefined, url: string): string {
@@ -126,7 +127,7 @@ export function registerDefaultEnvironmentCommands(
                 },
             });
             if (!url) return;
-            const trimmedUrl = url.trim();
+            const trimmedUrl = acceptEnvironmentUrl(url.trim(), vscode.window);
             try {
                 // Saved to environments.json only once the change of default is confirmed.
                 const outcome = await setDefaultEnvironment(

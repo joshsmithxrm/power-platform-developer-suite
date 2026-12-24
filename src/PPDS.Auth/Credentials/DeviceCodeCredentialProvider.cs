@@ -112,7 +112,7 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
             throw new ArgumentNullException(nameof(environmentUrl));
 
         // Normalize URL
-        environmentUrl = environmentUrl.TrimEnd('/');
+        environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
 
         // Ensure MSAL client is initialized
         await EnsureMsalClientInitializedAsync(forceInteractive).ConfigureAwait(false);
@@ -281,7 +281,7 @@ public sealed class DeviceCodeCredentialProvider : ICredentialProvider
         if (string.IsNullOrWhiteSpace(environmentUrl))
             return null;
 
-        environmentUrl = environmentUrl.TrimEnd('/');
+        environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
         var scopes = new[] { $"{environmentUrl}/.default" };
 
         AuthDebugLog.WriteLine($"[DeviceCode] GetCachedTokenInfoAsync: url={environmentUrl}");

@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Identity.Client;
@@ -96,6 +97,18 @@ public sealed class BrowserSignIn
         {
             // Declined on the sign-in page.
             throw Cancelled(ex);
+        }
+        catch (MsalClientException ex) when (ex.ErrorCode == MsalError.StateMismatchError)
+        {
+            throw new AuthenticationException(
+                "The answer from the browser did not belong to this sign-in, so PPDS did not accept it. Try again.", ex);
+        }
+        catch (MsalServiceException ex) when (ex is { StatusCode: 0, InnerException: null })
+        {
+            // Not an answer of the sign-in service, but what the browser passed on. Its text is not PPDS's to repeat.
+            var number = Regex.Match(ex.Message, @"\bAADSTS\d{5,8}\b");
+            throw new AuthenticationException(
+                $"The browser reported that the sign-in failed{(number.Success ? $" ({number.Value})" : "")}. The page in the browser gives the reason. Try again.", ex);
         }
         finally
         {

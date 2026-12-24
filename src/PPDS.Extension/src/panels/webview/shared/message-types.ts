@@ -35,6 +35,8 @@ export type QueryPanelWebviewToHost =
     | { command: 'requestValidation'; requestId: number; sql: string; language: string }
     | { command: 'webviewError'; error: string; stack?: string }
     | { command: 'cancelQuery' }
+    /** Clear was clicked: the webview has dropped its result, and the host forgets it too. */
+    | { command: 'clearResults' }
     | { command: 'convertQuery'; sql: string; toLanguage: string }
     | { command: 'refresh' }
     | { command: 'requestEnvironmentList' };
@@ -45,7 +47,8 @@ export type QueryPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; url: string | null; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'executionStarted' }
     | { command: 'queryResult'; data: QueryResultResponse; sentTopN?: SentTopN }
-    | { command: 'queryCancelled' }
+    /** `message` replaces "Query cancelled" when the user did not ask to cancel, such as after Clear. */
+    | { command: 'queryCancelled'; message?: string }
     /** The cancel was sent to the daemon, which has not answered yet; message states no outcome. */
     | { command: 'queryCancelling'; message: string }
     | { command: 'queryError'; error: string; diagnostics?: Array<{ start: number; length: number; severity: string; message: string }> }

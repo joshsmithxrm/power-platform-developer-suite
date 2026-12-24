@@ -123,6 +123,7 @@ public static class ProfileServiceFactory
                     "  1. Select an environment: ppds env select <name>\n" +
                     "  2. Specify on command: --environment <url>");
             }
+            EnvironmentAddress.AnnounceSaved(profile.Environment, profile.DisplayIdentifier);
             return (profile.Environment.Url, profile.Environment.DisplayName, profile.Environment.EnvironmentId);
         }
 
@@ -131,7 +132,7 @@ public static class ProfileServiceFactory
             (uri.Scheme == "https" || uri.Scheme == "http"))
         {
             // URL override - we don't have the environment ID
-            return (environmentOverride.TrimEnd('/'), uri.Host, null);
+            return (EnvironmentAddress.Accept(environmentOverride).TrimEnd('/'), uri.Host, null);
         }
 
         // Resolve name/ID to URL using GlobalDiscoveryService

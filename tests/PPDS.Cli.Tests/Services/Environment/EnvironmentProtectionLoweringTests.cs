@@ -222,7 +222,7 @@ public sealed class EnvironmentProtectionLoweringTests : IDisposable
 
     [Theory]
     [InlineData("https://other.crm.dynamics.com")]
-    [InlineData("http://org.crm.dynamics.com")]
+    [InlineData("http://other.crm.dynamics.com")]
     [InlineData("https://org")]                                // a prefix of the address
     [InlineData("https://org.crm.dynamics.co")]                // a shorter prefix ending inside the host
     [InlineData("https://org.crm.dynamics.com.example.test")]  // the address as a prefix

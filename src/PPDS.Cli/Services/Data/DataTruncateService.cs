@@ -36,8 +36,8 @@ public interface IDataTruncateService
     Task<int> CountRecordsAsync(string entity, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Deletes the records of <paramref name="entity"/>, reading pages of <see cref="DataTruncateOptions.BatchSize"/>
-    /// records after the last primary id read, until the end of the table or until
+    /// Deletes the records of <paramref name="entity"/>, reading pages of up to 5,000 ids after the last primary id read and
+    /// deleting each page in batches of <see cref="DataTruncateOptions.BatchSize"/>, several at a time, until the end of the table or until
     /// <see cref="DataTruncateResult.StopReason"/> says why it stopped earlier; then counts the records left.
     /// </summary>
     /// <param name="entity">Logical name of the table.</param>
@@ -59,10 +59,15 @@ public interface IDataTruncateService
 /// <summary>Options for <see cref="IDataTruncateService.TruncateAsync"/>.</summary>
 public sealed record DataTruncateOptions
 {
-    /// <summary>Records read and deleted per pass (1 to 1000).</summary>
-    public int BatchSize { get; init; } = 1000;
+    /// <summary>Records per delete request (1 to 1000).</summary>
+    public int BatchSize { get; init; } = 100;
 
-    /// <summary>When false, the run stops after the first pass with a failure.</summary>
+    /// <summary>Records read per pass. A pass has to hold several batches, or nothing is deleted in parallel (#2552).</summary>
+    internal int PageSize { get; init; } = 5000;
+
+    /// <summary>
+    /// When false, no batch is sent after a failure and the run stops after that pass. Batches already sent finish.
+    /// </summary>
     public bool ContinueOnError { get; init; } = true;
 
     /// <summary>Custom business logic to bypass.</summary>
@@ -258,7 +263,7 @@ public sealed class DataTruncateService : IDataTruncateService
 
                 // Each read continues after the last primary id of the previous one (the paging cookie), so a record that
                 // failed is behind the read and cannot fill it, and every record is read once.
-                var read = await ReadPageAsync(entity, primaryId, options.BatchSize, page, pagingCookie, cancellationToken);
+                var read = await ReadPageAsync(entity, primaryId, options.PageSize, page, pagingCookie, cancellationToken);
                 var fetched = read.Ids;
 
                 if (fetched.Any(attempted.Contains))

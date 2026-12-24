@@ -189,6 +189,13 @@ public partial class RpcMethodHandler
         {
             throw MapPpdsToRpcException(ex);
         }
+        catch (Microsoft.Identity.Client.MsalException ex)
+        {
+            // Unhandled, it would reach the client with its stack trace.
+            _logger.LogWarning(ex, "The sign-in for a new profile failed.");
+            var error = ExceptionMapper.Map(ex);
+            throw new RpcException(error.Code, error.Message);
+        }
         catch (ProfileStoreException ex)
         {
             throw ToRpcException(ex);
