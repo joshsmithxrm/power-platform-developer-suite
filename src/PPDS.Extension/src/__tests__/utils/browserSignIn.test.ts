@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const host = vi.hoisted(() => ({ notices: [] as { options: any; closed: boolean; cancel: () => void }[] }));
@@ -15,6 +18,11 @@ vi.mock('vscode', () => ({
 
 import type { DaemonClient } from '../../daemonClient.js';
 import { registerBrowserSignInNotice } from '../../utils/browserSignIn.js';
+
+it('is registered when the extension starts', () => {
+    const start = readFileSync(resolve(__dirname, '../../extension.ts'), 'utf8');
+    expect(start).toMatch(/^\s*registerBrowserSignInNotice\(client\);/m);
+});
 
 describe('the notice of a browser sign-in', () => {
     let started: (params: { id: string; username?: string; timeLimitMinutes: number }) => void;

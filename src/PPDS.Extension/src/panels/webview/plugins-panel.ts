@@ -17,7 +17,7 @@ import type {
 import { EMPTY_DETAIL_STATE, editSource, receiveDetail, writeSettled, type PluginDetailState } from './shared/plugin-detail-state.js';
 import { isReadableNodeType, recordIdOf, registerActionApplies, sameTarget, stepHandlerOf, type RegisterAction } from './shared/plugin-nodes.js';
 import {
-    ancestorsOf, expandableIds, findNode, flattenTree, viewRoots, withoutNode, type PluginTreeFilter, type PluginViewMode,
+    ancestorsOf, expandableIds, findNode, flattenTree, treeSummary, viewRoots, withoutNode, type PluginTreeFilter, type PluginViewMode,
 } from './shared/plugin-tree-view.js';
 import { button } from './plugins/form-controls.js';
 import { DetailPane } from './plugins/detail-pane.js';
@@ -65,7 +65,9 @@ const treePane = new TreePane(byId('tree-container'), {
 const roots = (): PluginTreeNode[] => treeData ? viewRoots(treeData, viewMode) : [];
 
 function renderTree(): void {
-    if (treeData) treePane.show(flattenTree(roots(), expandedIds, filter), selectedId, treeTarget);
+    if (!treeData) return;
+    treePane.show(flattenTree(roots(), expandedIds, filter), selectedId, treeTarget);
+    statusText.textContent = treeSummary(treeData, filter);
 }
 
 // ── Selection and detail ─────────────────────────────────────────────────────
@@ -221,7 +223,6 @@ function handleTreeLoaded(data: PluginTreeData, target: PluginDetailTarget | nul
     treeData = data;
     treeTarget = target;
     choices.clear();
-    statusText.textContent = data.statusSummary ?? '';
     const wanted = findNode(data, selectNodeId ?? null) ?? findNode(data, selectedId);
     select(wanted?.id ?? null);
     if (selectNodeId === undefined || wanted?.id !== selectNodeId) return;

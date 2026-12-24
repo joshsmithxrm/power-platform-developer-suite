@@ -29,6 +29,7 @@ Thanks to [@jklosinski](https://github.com/jklosinski), whose contributions and 
 
 #### Changed
 
+- `ppds serve`: the answer of `pluginTraces/get` has no `stage` any more. It repeated the operation type, because Dataverse does not record the stage of a trace.
 - The code for tables and choices, metadata changes, SQL queries and query completion is part of the CLI (#1738). It was public in PPDS.Dataverse. The commands work as before.
 - **Breaking for scripts that download the CLI from GitHub:** the release tag is `v2.0.0` instead of `Cli-v2.0.0`. From 2.0.0 the CLI, the MCP server, PPDS.Dataverse and PPDS.Migration are released together with one version.
 - **Breaking:** Before 2.0.0, a job with all four sign-in variables and a saved active profile ran against the saved profile’s environment when no target was specified. Connecting commands now use the variables when you omit `--profile` and refuse conflicting explicit settings. For unattended jobs, set all four variables and omit `--profile` or select a matching client-secret profile. If you pass `--environment`, use the full URL from `PPDS_ENVIRONMENT_URL`. To use saved credentials or discover an environment by name, clear the four variables. For pooled imports, remove empty entries and duplicate identities and select a common target with `--environment` (`--target-env` for `data copy`) when saved URLs differ. (#1822)

@@ -519,6 +519,28 @@ def test_every_file_that_a_panel_loads_must_be_in_the_package(code: str) -> None
             verifier.require_panel_files(panel_archive(code=code, files=others))
 
 
+def test_every_file_that_a_packed_style_loads_must_be_in_the_package() -> None:
+    style = (
+        '@font-face{src:url("./icons-AB12.ttf") format("truetype")}.a{background:url(img/a.png?v=1)}'
+        ".b{background:url(data:image/png;base64,AAAA)}.c{background:url('https://example.test/x.png')}.d{fill:url(#mask)}"
+    )
+
+    def archive(*files: str) -> zipfile.ZipFile:
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as package:
+            write_panels(package)
+            package.writestr("extension/dist/traces-panel.css", style)
+            for file in files:
+                package.writestr(f"extension/{file}", "")
+        return zipfile.ZipFile(stream)
+
+    verifier.require_panel_files(archive("dist/icons-AB12.ttf", "dist/img/a.png"))
+    with pytest.raises(verifier.VerificationError, match=r"styles load .* does not contain: dist/icons-AB12\.ttf$"):
+        verifier.require_panel_files(archive("dist/img/a.png"))
+    with pytest.raises(verifier.VerificationError, match=r"does not contain: dist/img/a\.png$"):
+        verifier.require_panel_files(archive("dist/icons-AB12.ttf"))
+
+
 def test_a_check_that_no_longer_finds_the_files_of_a_panel_fails() -> None:
     with pytest.raises(verifier.VerificationError, match="Cannot tell .*dist/traces-panel.js"):
         verifier.require_panel_files(panel_archive(code="let r=t.asWebviewUri(where(name));"))

@@ -300,6 +300,27 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", profile));
     }
 
+    [Theory]
+    [InlineData("Operation.Cancelled", 2)]
+    [InlineData("Auth.SignInTimedOut", 2)]
+    [InlineData("Auth.InteractiveSignInBlocked", 1)]
+    public async Task EnvList_AfterASignInThatWasStopped_AsksAgain(string code, int asked)
+    {
+        using var fixture = await Fixture.CreateAsync();
+        var calls = 0;
+        fixture.Handler.DiscoverEnvironments = (_, _, _) =>
+        {
+            calls++;
+            throw new AuthenticationException("The sign-in did not finish.", code);
+        };
+
+        await fixture.Handler.EnvListAsync();
+        await fixture.Handler.EnvListAsync();
+
+        // Any other failure is remembered for a while, so that a list does not repeat it.
+        Assert.Equal(asked, calls);
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly string _directory;
@@ -317,7 +338,8 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         {
             _directory = directory;
             Collection = collection;
-            _authServices = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
+            _authServices = new ServiceCollection().AddSingleton(store)
+                .AddSingleton(new EnvironmentConfigStore(Path.Combine(directory, "environments.json"))).AddUnprotectedEnvironments().BuildServiceProvider();
             if (manager is null)
             {
                 References.Setup(r => r.GetFlowsUsingAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))

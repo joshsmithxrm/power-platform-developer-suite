@@ -15,6 +15,7 @@ vi.mock('vscode', () => ({
         showInputBox: vi.fn(), showQuickPick: vi.fn(),
         withProgress: vi.fn((_options: unknown, run: (progress: unknown, token: unknown) => Promise<unknown>) => run({}, host.token)),
     },
+    QuickPickItemKind: { Separator: -1 },
     ProgressLocation: { Window: 10, Notification: 15 },
 }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
@@ -70,6 +71,42 @@ describe.each([
         vi.mocked(vscode.window.showWarningMessage).mockResolvedValue('Invalidate' as never);
         await host.handlers.get('ppds.invalidateProfile')!({ profile });
         expect(daemon.profilesInvalidate).toHaveBeenCalledExactlyOnceWith(sent);
+    });
+});
+
+describe('Profile Details', () => {
+    const profile = (name: string, isActive: boolean) => ({ index: 1, name, isActive, profileIdentity: `id-${name}`, identity: `${name}@contoso.com`,
+        authMethod: 'DeviceCode', cloud: 'Public', environment: null, createdAt: null, lastUsedAt: null });
+    const who = { ...profile('active', true), username: 'active@contoso.com', tokenStatus: 'valid' };
+
+    async function details(item?: unknown) {
+        vi.clearAllMocks();
+        const daemon = { onDeviceCode: vi.fn(), authWho: vi.fn().mockResolvedValue(who) };
+        registerProfileCommands({ subscriptions: [] } as unknown as vscodeTypes.ExtensionContext, daemon as unknown as DaemonClient, vi.fn());
+        vi.mocked(vscode.window.showQuickPick).mockResolvedValue(undefined);
+        await host.handlers.get('ppds.profileDetails')!(item);
+        const [items, options] = vi.mocked(vscode.window.showQuickPick).mock.calls[0] as unknown as [{ label: string; detail?: string }[], { title: string }];
+        return { title: options.title, text: JSON.stringify(items) };
+    }
+
+    it.each([
+        ['the active profile without a clicked one', undefined],
+        ['the active profile when it was clicked', { profile: profile('active', true) }],
+    ])('show %s, with its token', async (_what, item) => {
+        const { title, text } = await details(item);
+        expect(title).toBe('Profile Details: active');
+        expect(text).toContain('valid');
+    });
+
+    it.each([
+        ['an inactive profile', false],
+        ['a profile that was active when the tree was drawn', true],
+    ])('show %s that was clicked, not the active one', async (_what, isActive) => {
+        const { title, text } = await details({ profile: profile('other', isActive) });
+        expect(title).toBe('Profile Details: other');
+        expect(text).toContain('other@contoso.com');
+        expect(text).toContain('Shown for the active profile only');
+        expect(text).not.toContain('active@contoso.com');
     });
 });
 

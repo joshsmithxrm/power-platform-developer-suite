@@ -91,13 +91,29 @@ export function viewRoots(data: PluginTreeData, mode: PluginViewMode): PluginTre
 /** Whether the filters leave this node in the tree, whatever its descendants are. */
 function passesFilters(node: PluginTreeNode, filter: PluginTreeFilter): boolean {
     if (filter.hideDisabled && node.nodeType === 'step' && node.isEnabled === false) return false;
-    if (filter.hideMicrosoft) {
-        // Microsoft's assemblies are named "Microsoft." and its packages "mspp_microsoft".
-        const name = node.name.toLowerCase();
-        if (node.nodeType === 'assembly' && name.startsWith('microsoft.') && name !== 'microsoft.crm.servicebus') return false;
-        if (node.nodeType === 'package' && name.startsWith('mspp_microsoft')) return false;
-    }
-    return true;
+    return !(filter.hideMicrosoft && node.isMicrosoft);
+}
+
+/** The counts under the tree: "2 packages \u2014 336 custom APIs". What "Hide Microsoft" leaves out is said. */
+export function treeSummary(data: PluginTreeData, filter: PluginTreeFilter): string {
+    let hidden = false;
+    const count = (nodes: readonly PluginTreeNode[], one: string, many = `${one}s`): string[] => {
+        if (nodes.length === 0) return [];
+        const left = nodes.filter(node => passesFilters(node, filter)).length;
+        if (left < nodes.length) hidden = true;
+        return [`${left < nodes.length ? `${left} of ` : ''}${nodes.length} ${nodes.length === 1 ? one : many}`];
+    };
+    const isWebhook = (endpoint: PluginTreeNode): boolean => endpoint.contractType === 'Webhook';
+    const parts = [
+        ...count(data.packages, 'package'),
+        ...count(data.assemblies, 'assembly', 'assemblies'),
+        ...count(data.serviceEndpoints.filter(isWebhook), 'webhook'),
+        ...count(data.serviceEndpoints.filter(e => !isWebhook(e)), 'service endpoint'),
+        ...count(data.customApis, 'custom API'),
+        ...count(data.dataSources, 'data source'),
+    ];
+    if (parts.length === 0) return 'No registrations';
+    return parts.join(' \u2014 ') + (hidden ? ' (Microsoft hidden)' : '');
 }
 
 function matchesSearch(node: PluginTreeNode, search: string): boolean {

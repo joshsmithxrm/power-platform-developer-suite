@@ -23,6 +23,8 @@ Versions 1.9.0 and 1.9.1 are the pre-releases of 2.0.0: they have the same chang
 
 ### Changed
 
+- Metadata Browser: a table shows its schema name, primary ID and name columns, entity set name, ownership and object type code first. Relationships show all six cascade rules, and a lookup column shows the tables it points to. Yes and No replace a check mark and a dash, and required levels are in plain words. **Bulk API Support** is gone: it said yes for every table, because Dataverse does not tell PPDS.
+- Plugin Traces: times have seconds, and the class name comes before its namespace.
 - Updated the PPDS activity bar icon and Marketplace listing with the Duplex identity. The listing links to public setup guides and includes a first notebook query. Release packages resolve listing artwork from their tagged source revision.
 - The default environment confirmation now lists the CLI and MCP server as consumers of the saved default.
 - **Breaking: a joined table's column in the Data Explorer and notebooks is headed `alias.column` and shows its own value** (#2456). For FetchXML, the grid, sorting, the filter, copies and exports showed the main table's value when both tables have a column of that name, and nothing otherwise.
@@ -50,12 +52,21 @@ Versions 1.9.0 and 1.9.1 are the pre-releases of 2.0.0: they have the same chang
 
 ### Fixed
 
+- Panels at half the width of a screen: toolbars take more lines instead of squeezing or cutting off their buttons, lists scroll sideways instead of overlapping their headings, and the Metadata Browser keeps all its tabs and its status line in view.
+- A slow answer no longer lands in the wrong place: a search in one tab of the Metadata Browser in the tab opened after it, a table in the place of a choice selected after it, or a plug-in timeline in the next trace. Opening several connection references quickly shows the details of each.
 - **The toolbar buttons of every panel look like buttons**, and Tab reaches them. Published versions showed them as plain text that only a mouse could use, because the package left out the library that draws them. The package now has that file and its license texts.
 - **When a sign-in opens a browser window, a notification says so and has Cancel.** The window can be behind VS Code or on another screen. PPDS waits up to 5 minutes. Before, Create Profile showed only "Creating authentication profile..." and waited without an end, and a panel or list that had to sign in again said nothing. Creating a profile with a device code can be cancelled too.
 - After a restart of the daemon, the notification with a device code appears again.
 - Metadata Browser: **Max Length** shows a dash for a column without a length, not "undefined".
 - Plugin Traces: a trace without a duration has an empty **Duration** in the exported CSV, not "undefinedms".
 - Notebooks: a refused or failed cell shows only the message, without PPDS's own stack trace under it.
+- Plugin Traces: the count says how many traces there are and how many are shown, such as "newest 100 of 1,374", and **Load more** gets the next ones, up to the 5,000 that Dataverse returns at once. It says "filtered" only with a filter. The line **Stage** is gone from a trace: Dataverse does not record the stage, and the panel showed the operation type there.
+- Import Jobs: progress is a whole number, and a job without an operation context shows a dash, not "None".
+- Connection References: **Shared** is left out when PPDS does not know whether a connection is shared. It said "No".
+- Plugins: **Hide Microsoft** also hides Microsoft's custom APIs, data providers, data sources and service endpoints, and the counts say so.
+- Profiles: **Select Profile** is offered only for a profile that is not active, and **Profile Details** shows the profile that you clicked, not the active one. Token status and tenant are shown for the active profile only.
+- The message for a sign-in with a device code says that the code is in a notification, not in the terminal.
+- The four **PPDS Debug** commands show in the Command Palette only while the extension is being developed.
 - Signing in with a user account works on macOS (#2567). It stopped with `Value cannot be null. (Parameter 'keyChainServiceName')`.
 - Web Resources panel: when a web resource cannot be opened, a message says why, and offers to sign in again if the session has expired. Before, the click did nothing (#2097).
 - Web Resources panel: a web resource that is not stored as UTF-8, such as a script in an old Windows encoding, is not opened, and a message says why. Before, its special characters were replaced without a message, and a save stored the damage (#2534).

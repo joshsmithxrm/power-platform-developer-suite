@@ -275,3 +275,20 @@ test('Connection References names the environment of a bind that finishes after 
     });
     expect(panel.state.dialogs.map(dialog => dialog.message)).toEqual(['Connection bound to old_reference in Env A.']);
 });
+
+// The daemon leaves out what it does not know.
+const { connectionIsShared: _unknown, ...unknownSharing } = reference;
+for (const { title, answer, shown } of [
+    { title: 'leaves Shared out when the daemon does not know', answer: unknownSharing, shown: 0 },
+    { title: 'says that a connection is not shared', answer: { ...reference, connectionIsShared: false }, shown: 1 },
+]) {
+    test(`Connection References ${title}`, async ({ page }) => {
+        const panel = await open(page, 'ConnectionReferencesPanel');
+        const daemon = panel.host.daemon;
+        panel.host.daemon = new Proxy(daemon, { get: (_, method) => method === 'connectionReferencesGet'
+            ? async () => ({ reference: answer }) : daemon[method] });
+        await page.locator('.data-table-row').click();
+        await expect(page.locator('.cr-detail-item', { hasText: 'Managed:' })).toBeVisible();
+        await expect(page.locator('.cr-detail-item', { hasText: 'Shared:' })).toHaveCount(shown);
+    });
+}

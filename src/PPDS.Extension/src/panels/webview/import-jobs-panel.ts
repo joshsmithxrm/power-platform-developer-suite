@@ -8,6 +8,7 @@ import { assertNever } from './shared/assert-never.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable, formatStatusCount } from './shared/data-table.js';
+import { operationContextText, progressText } from './shared/import-job-text.js';
 
 const vscode = getVsCodeApi<ImportJobsPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -71,7 +72,7 @@ const table = new DataTable<ImportJobViewDto>({
         {
             key: 'progress',
             label: 'Progress',
-            render: (j) => escapeHtml(j.progress + '%'),
+            render: (j) => escapeHtml(progressText(j.progress)),
             sortValue: (j) => j.progress,
             className: '80px',
         },
@@ -95,7 +96,7 @@ const table = new DataTable<ImportJobViewDto>({
         {
             key: 'operationContext',
             label: 'Operation Context',
-            render: (j) => escapeHtml(j.operationContext ?? '\u2014'),
+            render: (j) => escapeHtml(operationContextText(j.operationContext)),
         },
     ],
     getRowId: (j) => j.id,

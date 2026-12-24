@@ -200,7 +200,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
     }
 
     private async loadGlobalChoiceDetail(name: string, isRetry = false): Promise<void> {
-        const isCurrent = this.beginRequest('globalChoiceDetail');
+        const isCurrent = this.beginRequest('detail'); // One scope with tables: the page shows one or the other.
         try {
             this.postMessage({ command: 'globalChoiceDetailLoading', name });
             const result = await this.daemon.metadataGlobalOptionSet(name, this.environmentUrl, this.profileName);
@@ -223,7 +223,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
     }
 
     private async loadEntityDetail(logicalName: string, isRetry = false): Promise<void> {
-        const isCurrent = this.beginRequest('entityDetail');
+        const isCurrent = this.beginRequest('detail');
         try {
             this.postMessage({ command: 'entityDetailLoading', logicalName });
             const result = await this.daemon.metadataEntity(logicalName, true, this.environmentUrl, this.profileName);

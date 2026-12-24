@@ -16,8 +16,12 @@ import type {
     TimelineNodeViewDto,
 } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
-import { formatDateTime } from './webview/shared/format-date.js';
+import { formatDateTimeSeconds } from './webview/shared/format-date.js';
+import { FIRST_TRACES, MAX_TRACES, MORE_TRACES } from './webview/shared/trace-text.js';
 import { convertAdvancedQuery } from './pluginTracesQuery.js';
+
+/** How long auto refresh waits for an answer that is on its way. */
+const LIST_WAIT_MS = 120_000;
 
 export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebviewToHost, PluginTracesPanelHostToWebview> {
     private static instances: PluginTracesPanel[] = [];
@@ -31,6 +35,12 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     private currentQuery: AdvancedQueryViewDto | undefined;
     private autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
     private lastLoadedTraces: PluginTraceViewDto[] = [];
+    /** The most traces the list asks for. "Load more" raises it. */
+    private limit = FIRST_TRACES;
+    /** The limit of the list on the page. It is lower than `limit` while "Load more" waits for its answer. */
+    private shownLimit = FIRST_TRACES;
+    /** The newest request for the list, until it ends. */
+    private listRequest: { startedAt: number } | null = null;
 
     /**
      * Returns the number of open PluginTracesPanel instances.
@@ -94,6 +104,10 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             case 'refresh':
                 await this.loadTraces();
                 break;
+            case 'loadMore':
+                this.limit = Math.min(this.shownLimit + MORE_TRACES, MAX_TRACES);
+                await this.loadTraces(true);
+                break;
             case 'selectTrace':
                 await this.loadTraceDetail(message.id);
                 break;
@@ -126,6 +140,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 break;
             case 'applyAdvancedFilter':
                 this.currentQuery = message.query;
+                this.limit = FIRST_TRACES;
                 await this.loadTraces();
                 break;
             case 'persistState':
@@ -166,6 +181,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     }
 
     protected override async onEnvironmentChanged(): Promise<void> {
+        this.limit = FIRST_TRACES;
         await this.loadTraces();
     }
 
@@ -179,14 +195,23 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         }
     }
 
-    private async loadTraces(isRetry = false): Promise<void> {
+    /**
+     * Reads the newest traces, up to `limit`. With `more`, the rows on the page stay until the longer list is there.
+     * A refresh that overtakes "Load more" asks for the longer list too.
+     */
+    private async loadTraces(more = false, isRetry = false): Promise<void> {
         const isCurrent = this.beginRequest('list');
-        this.lastLoadedTraces = []; // The page shows no rows now, so Export has none either.
+        const limit = this.limit;
+        const request = { startedAt: Date.now() };
+        this.listRequest = request;
         try {
-            this.postMessage({ command: 'loading' });
+            if (!more) {
+                this.lastLoadedTraces = []; // The page shows no rows now, so Export has none either.
+                this.postMessage({ command: 'loading' });
+            }
             // Converted for every load, so that "Last Hour" stays the last hour when the list refreshes.
             const filter = this.currentQuery && convertAdvancedQuery(this.currentQuery);
-            const result = await this.daemon.pluginTracesList(filter, undefined, this.environmentUrl, this.profileName);
+            const result = await this.daemon.pluginTracesList(filter, limit, this.environmentUrl, this.profileName);
             if (!isCurrent()) return;
 
             const traces: PluginTraceViewDto[] = result.traces.map(t => ({
@@ -204,7 +229,11 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             }));
 
             this.lastLoadedTraces = traces;
-            this.postMessage({ command: 'tracesLoaded', traces, totalCount: result.totalCount ?? traces.length });
+            this.shownLimit = limit;
+            this.postMessage({
+                command: 'tracesLoaded', traces, totalCount: result.totalCount ?? traces.length,
+                limit, filtered: Object.keys(filter ?? {}).length > 0,
+            });
 
             // Also check trace level to inform the user if tracing is Off
             void this.loadTraceLevel();
@@ -212,12 +241,17 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadTraces(true), this.profileName)) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadTraces(more, true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
 
-            this.postMessage({ command: 'error', message: msg });
+            if (more) this.limit = this.shownLimit;
+            this.postMessage(more
+                ? { command: 'requestFailed', message: `Failed to load more traces: ${msg}` }
+                : { command: 'error', message: msg });
+        } finally {
+            if (this.listRequest === request) this.listRequest = null;
         }
     }
 
@@ -247,7 +281,6 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 secureConfiguration: t.secureConfiguration,
                 requestId: t.requestId,
                 // Additional fields (PT-01 through PT-09)
-                stage: t.stage ?? t.operationType,
                 constructorStartTime: t.constructorStartTime ?? null,
                 isSystemCreated: t.isSystemCreated ?? false,
                 createdById: t.createdById ?? null,
@@ -257,6 +290,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 organizationId: t.organizationId ?? null,
                 profile: t.profile ?? null,
             };
+            this.beginRequest('timeline'); // One still on its way belongs to the trace shown before.
             this.postMessage({ command: 'traceDetailLoaded', trace });
         } catch (error) {
             if (!isCurrent()) return;
@@ -297,7 +331,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         if (!trace) return `the trace with ID ${id}`;
         const step = [trace.messageName, trace.primaryEntity].filter(Boolean).join(' of ');
         // Dataverse stores "Namespace.Class, Assembly, Version=...".
-        return `the trace of ${trace.typeName.split(',')[0]}${step && ` (${step})`} from ${formatDateTime(trace.createdOn)}`;
+        return `the trace of ${trace.typeName.split(',')[0]}${step && ` (${step})`} from ${formatDateTimeSeconds(trace.createdOn)}`;
     }
 
     private async confirmAndDeleteByIds(ids: string[]): Promise<void> {
@@ -374,6 +408,9 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         }
         if (seconds !== null && seconds > 0) {
             this.autoRefreshTimer = setInterval(() => {
+                // An answer that takes longer than the interval would otherwise be overtaken every time. One may never
+                // come, or wait for a sign-in that nobody finishes, so the wait has an end.
+                if (this.listRequest && Date.now() - this.listRequest.startedAt < LIST_WAIT_MS) return;
                 void this.loadTraces();
             }, seconds * 1000);
         }
@@ -566,6 +603,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
 <div class="status-bar">
     <span id="status-text">Loading...</span>
+    <button id="load-more-btn" class="filter-action-btn" title="Read older traces too" hidden>Load more</button>
 </div>
 
 <script nonce="${nonce}" src="${panelJsUri}"></script>
