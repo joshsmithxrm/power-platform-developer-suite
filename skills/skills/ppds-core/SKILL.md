@@ -52,7 +52,7 @@ federation (`--githubFederated`, `--azureDevOpsFederated`).
 `PPDS_TENANT_ID` and `PPDS_ENVIRONMENT_URL`. They win over the active profile.
 
 Manage: `ppds auth list`, `ppds auth select --index <n>` (or `--name <n>`), `ppds auth who`, `ppds auth update`, `ppds auth delete`.
-**Never run `ppds auth clear` to fix a sign-in problem:** it removes the profiles, and every secret and saved sign-in of the user account, also those used with another `PPDS_CONFIG_DIR`. Only the user can ask for it.
+**Never run `ppds auth clear` to fix a sign-in problem:** it removes the profiles, every saved secret of the user account, and saved sign-ins, on macOS and Linux also those used with another `PPDS_CONFIG_DIR`. Only the user can ask for it.
 
 ## Environment selection
 

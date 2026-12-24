@@ -54,12 +54,13 @@ ppds solutions publish --environment <url>
   `--allow-outside-workspace` is required to write outside the working dir.
 - `wait` exits 2 when the import failed and 12 when it stopped waiting: then the
   import can still be running, so wait again and do not import again.
-- Import failed? `ppds import-jobs list --environment <target-url>`, then
+- Import failed? `ppds import-jobs list --environment <target-url> --output-format Json`, then
   `ppds import-jobs get <id> --environment <target-url>` for the reason
   (`ppds import-jobs data` in the same way for the raw result XML).
 - `Completed` in `import-jobs list` means only that the import came to its end. Whether it
   succeeded is the `status` of `import-jobs get`: `Succeeded`, `Failed`, `Unknown` or
   `In Progress`. Never report `Unknown` as a success.
+  `Ended early` in the list does not prove a failure either.
 
 ## Target-environment configuration
 
