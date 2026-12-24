@@ -2368,7 +2368,8 @@ namespace PPDS.Migration.Import
                         continue;
                     }
 
-                    if (context.Lookups.LeavesUserOut(er))
+                    // As in the deferred phase, a user this import wrote is sent (#2603).
+                    if (context.Lookups.LeavesUserOut(er) && !context.TryGetWrittenId(er.LogicalName, er.Id, out _))
                     {
                         usersLeftOut.Add(attr.Key);
                         continue;

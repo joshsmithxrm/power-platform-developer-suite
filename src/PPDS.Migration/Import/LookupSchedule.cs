@@ -244,7 +244,8 @@ internal sealed class LookupSchedule
 
     /// <summary>
     /// True for a user who is not in the user mapping, when the importing user is the default and known. No write
-    /// carries that user: an existing record keeps its value, and Dataverse decides about a new record (#2521). Without
+    /// carries that user, unless this import wrote it, which the caller checks first (#2603): an existing record
+    /// keeps its value, and Dataverse decides about a new record (#2521). Without
     /// <see cref="ImportOptions.CurrentUserId"/>, as in data copy, the source user is sent, except for an owner.
     /// </summary>
     internal bool LeavesUserOut(EntityReference target) =>
