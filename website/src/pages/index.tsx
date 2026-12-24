@@ -6,7 +6,7 @@ import styles from './index.module.css';
 
 const guides = [
   ['Investigate a plug-in failure', 'Trace a failed operation back to the plug-in that ran.', '/docs/guides/investigate-plugin'],
-  ['Work with an AI agent', 'Give your agent PPDS Skills and connect it to Dataverse.', '/docs/getting-started/ai-agent-skills'],
+  ['Work with an AI agent', 'Let your agent use the CLI or the MCP server.', '/docs/getting-started/ai-agent-skills'],
   ['Build a .NET integration', 'Choose a library for your worker, service, or Azure Function.', '/docs/reference/libraries'],
 ];
 
@@ -14,7 +14,6 @@ const references = [
   ['PPDS CLI', '/docs/reference/cli'],
   ['PPDS for VS Code', '/docs/reference/extension/commands'],
   ['PPDS MCP', '/docs/reference/mcp'],
-  ['PPDS Skills', '/docs/getting-started/ai-agent-skills'],
   ['PPDS .NET SDK', '/docs/reference/libraries'],
 ];
 

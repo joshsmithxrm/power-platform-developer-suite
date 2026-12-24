@@ -41,9 +41,9 @@ The extension starts its bundled daemon and communicates with it over local RPC.
 
 ## Work with an AI agent through PPDS MCP
 
-Configure the companion **PPDS MCP** server (`ppds-mcp-server`) in your agent host to give it Dataverse tools. **PPDS Skills** supply workflow instructions for agents that use the CLI or MCP. With a profile selected, try asking, “Which environment am I connected to, and which columns identify an account?” Check the result in Metadata Browser.
+Configure the companion **PPDS MCP** server (`ppds-mcp-server`) in your agent host to give it Dataverse tools. With a profile selected, try asking, “Which environment am I connected to, and which columns identify an account?” Check the result in Metadata Browser.
 
-[Configure the MCP server](https://joshsmithxrm.github.io/ppds-docs/docs/reference/mcp) · [Install PPDS Skills](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills)
+[Configure the MCP server](https://joshsmithxrm.github.io/ppds-docs/docs/reference/mcp) · [Use PPDS with an AI agent](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills)
 
 ## Part of PPDS
 

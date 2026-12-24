@@ -1,86 +1,33 @@
 ---
 sidebar_position: 2
-title: Skills for AI agents
-description: Install PPDS Skills in Claude Code or GitHub Copilot CLI
+title: Use PPDS with an AI agent
+description: How an AI agent works with PPDS 2.0, and why the skills for PPDS 1.x don't fit it
 ---
 
-# Skills for AI agents
+# Use PPDS with an AI agent
 
-Install [PPDS Skills](https://github.com/joshsmithxrm/ppds-skills) to give your
-AI coding agent guidance for Power Platform Developer Suite (PPDS). The seven
-skills cover authentication and environment selection, queries, plugins,
-solutions, metadata, data migration, and web resources.
+:::warning[PPDS Skills are not for PPDS 2.0]
 
-The skills include command references generated from actual CLI `--help`
-output and captured MCP tool names and descriptions. Static checks reject
-commands and flags absent from those captures. This reduces invented syntax;
-you should still review the selected environment and proposed changes before
-authorizing a write.
+[PPDS Skills](https://github.com/joshsmithxrm/ppds-skills) 0.1.2 and earlier were written for PPDS 1.x. They name
+commands that PPDS 2.0 removed or renamed, so don't use them with 2.0.
 
-## Prerequisites
+:::
 
-Install the [PPDS CLI](installation.md) and either Claude Code or GitHub
-Copilot CLI. Skills supply instructions; they do not install the CLI,
-configure authentication, or connect an MCP server for you. The CLI works
-without MCP; see the [MCP reference](../reference/mcp/index.md) if your host
-needs that integration.
+## Without skills
 
-Use the installation source below for the published skills. Each skill includes a record of the CLI and MCP inputs used to write its references. Check the installed CLI's `--help` if your tools differ.
+Your agent can work with PPDS without skills:
 
-## Claude Code
+- **Command line:** tell your agent to read `ppds --help`, and `ppds <command> --help` before it uses a command. The
+  [CLI reference](../reference/cli/index.md) has the same information.
+- **MCP server:** it describes its tools to your agent and only reads. See the
+  [MCP reference](../reference/mcp/index.md).
 
-Run these commands inside Claude Code to add the PPDS marketplace and install
-its plugin:
+Check the selected environment and the proposed changes before you let an agent write.
 
-```text
-/plugin marketplace add joshsmithxrm/ppds-skills
-/plugin install ppds@ppds-skills
-```
+## Remove the skills
 
-Use `/plugin` to inspect the installation. See Claude Code's
-[plugin installation guide](https://code.claude.com/docs/en/discover-plugins)
-for install scopes and updates. If you prefer copying skill directories,
-follow the [PPDS Skills README](https://github.com/joshsmithxrm/ppds-skills#install--claude-code).
+If you installed them, remove them before you use PPDS 2.0:
 
-## GitHub Copilot CLI
-
-Copy all seven skill folders into your personal skills directory. Run from
-a directory that does not already contain a `ppds-skills` checkout.
-
-On Windows, use PowerShell:
-
-```powershell
-git clone https://github.com/joshsmithxrm/ppds-skills
-$skillsDestination = Join-Path $HOME '.copilot/skills'
-New-Item -ItemType Directory -Path $skillsDestination -Force | Out-Null
-Copy-Item -Path './ppds-skills/skills/*' -Destination $skillsDestination -Recurse -Force
-```
-
-On macOS or Linux, use Bash:
-
-```bash
-git clone https://github.com/joshsmithxrm/ppds-skills
-mkdir -p ~/.copilot/skills
-cp -r ppds-skills/skills/* ~/.copilot/skills/
-```
-
-Keep every folder's `SKILL.md` and `references/` together. The skills link to
-one another, so copying only individual Markdown files loses required context.
-For project-only installation, use `.github/skills/` in your project instead.
-See GitHub's [skill installation guide](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills)
-for supported locations.
-
-In a Copilot session, run `/skills reload` if it was already open, then
-`/skills list`. Confirm that all seven `ppds-*` skills appear.
-
-## Check the installation
-
-Ask your agent: **"Use PPDS core guidance to explain how I select a Dataverse
-environment. Do not authenticate or change any records."** It should load
-the core skill and refer to PPDS commands. This checks discovery without
-requiring a live environment.
-
-When you are ready to connect, follow the [authentication guide](../guides/authentication.md).
-For skill corrections and reference updates, edit
-[`skills/` in the product repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/skills)
-and open a pull request against `main`.
+- **Claude Code, with the plugin:** `/plugin uninstall ppds@ppds-skills`
+- **Copied folders:** delete the seven `ppds-*` folders from `~/.claude/skills/` or `~/.copilot/skills/`, or from the
+  `skills` folder in your project.

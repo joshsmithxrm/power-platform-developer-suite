@@ -79,7 +79,7 @@ Use the package feed for current package versions and supported frameworks. When
 
 ## Next Steps
 
-- [Install skills for AI agents](ai-agent-skills.md) for Claude Code or GitHub Copilot CLI
+- [Use PPDS with an AI agent](ai-agent-skills.md)
 - [Configure authentication](/docs/guides/authentication) to connect to your environment
 - [Explore the CLI commands](/docs/reference/cli)
 - [Learn the libraries](/docs/reference/libraries)
