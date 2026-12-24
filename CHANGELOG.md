@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- `data truncate` with `--output-format json` gives the number of records counted before the run as `recordCount` after a real run too, not only after a dry run. It was 0. (#2609)
 - **Breaking: with a user mapping, `data import` no longer overwrites a user column of an existing record because its user is not in the file** (#2521). This is a data-safety fix under docs/VERSIONING.md 3.4. In a column other than the owner, such as a reviewer, it wrote the user who ran the import. Now it leaves the column out: an existing record keeps its value, and a new record has none there. If Dataverse requires the column and refuses a new record, the error names the column and the reason. The progress output and the `warnings` of the JSON result say how many records this affected, and in which columns. To write a user there, map the user or set `defaultUserId`. `useCurrentUserAsDefault="false"` and `data copy` work as before. If you ran `data import --user-mapping` over existing records with an earlier version, check their user columns.
 
 ### PPDS.Migration
