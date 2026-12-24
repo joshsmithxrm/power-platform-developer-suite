@@ -46,6 +46,14 @@ Not covered by the approval: another tag, version or commit, and hiding or depre
 5. A stable release with a new major version cannot proceed until its demonstrations have passed on the published release
    candidate, against a development environment. The release tracker lists them. Record there, for each one, the
    candidate's version, the date, the result and a link to the evidence.
+6. No open product decision affects the release: what is in it, what is held back, and which addresses its texts link to.
+   Published text can only change with a new version.
+7. Somebody looked at the release as a new user would. This comes before the release commit is chosen, and is repeated for
+   what changed since:
+   - Read the README of each package and of the extension. They become the pages on nuget.org and the Marketplace. Open
+     every link, and check that nothing is offered that is not part of the release.
+   - Install the packages, and the packaged extension in VS Code, on each platform they are published for. Connect, and
+     open the main screens. Name in the release notes the platforms that nobody could try.
 
 ### Release candidates
 
@@ -146,7 +154,8 @@ Each workflow ends with a job that takes the public files like a user would and 
 gh run list --commit <release-commit-full-sha> --json status,conclusion,workflowName,url
 ```
 
-Then look at what no workflow can judge: the notes on the GitHub release, and the extension's page on the Marketplace.
+Then look at what no workflow can judge: the notes on the GitHub release, and the public pages on nuget.org and the
+Marketplace. They should show the texts that were read in [step 1](#1-prepare).
 Install the extension once and connect.
 
 `release-cli.yml` creates the GitHub release for the `v*` tag. For the extension and PPDS.Plugins, create one
