@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Claude%20Code%20%7C%20Copilot%20CLI-8A2BE2)](https://agentskills.io)
-[![Docs](https://img.shields.io/badge/docs-ppds--docs-blue)](https://joshsmithxrm.github.io/ppds-docs/)
+[![Docs](https://img.shields.io/badge/docs-PPDS-blue)](https://joshsmithxrm.github.io/power-platform-developer-suite/)
 
 PPDS Skills teaches coding agents to use the [Power Platform Developer
 Suite](https://github.com/joshsmithxrm/power-platform-developer-suite)
@@ -14,7 +14,7 @@ captured `ppds <command> --help` output.
 > **Not published for PPDS 2.0.** The skills in this folder are work in progress.
 > [PPDS Skills 0.1.2](https://github.com/joshsmithxrm/ppds-skills) and earlier are for
 > PPDS 1.x: don't use them with 2.0. [Use PPDS with an AI
-> agent](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills)
+> agent](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/getting-started/ai-agent-skills)
 > says how an agent works without them.
 
 [Contribute changes](CONTRIBUTING.md) under `skills/` in the product
@@ -68,7 +68,7 @@ use a separate, optional billed model run.
 | Project | Description |
 |---------|-------------|
 | [power-platform-developer-suite](https://github.com/joshsmithxrm/power-platform-developer-suite) | The PPDS CLI, MCP server, VS Code extension, and NuGet libraries these skills drive |
-| [ppds-docs](https://joshsmithxrm.github.io/ppds-docs/) | PPDS documentation site |
+| [PPDS documentation](https://joshsmithxrm.github.io/power-platform-developer-suite/) | Guides and reference |
 | [VS Code extension](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) | PPDS in the editor — profiles, solutions browser, `.ppdsnb` notebooks |
 
 ## Contributing

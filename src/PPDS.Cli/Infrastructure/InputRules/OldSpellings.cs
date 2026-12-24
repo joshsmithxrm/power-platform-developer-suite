@@ -11,7 +11,7 @@ namespace PPDS.Cli.Infrastructure.InputRules;
 internal static class OldSpellings
 {
     /// <summary>The guide that lists every old spelling.</summary>
-    internal const string GuideUrl = "https://joshsmithxrm.github.io/ppds-docs/docs/guides/upgrade-to-2.0";
+    internal const string GuideUrl = "https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/upgrade-to-2.0";
 
     /// <param name="Command">The command that had it, without <c>ppds</c>; empty for a top-level command.</param>
     /// <param name="Names">The option with its aliases, or the name of the subcommand.</param>

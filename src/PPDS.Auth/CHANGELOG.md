@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.1] - Not published
 
-**Breaking: PPDS.Auth is no longer published.** 1.1.2 is the last version on NuGet. The changes below, and those of 1.2.0, reach users with the CLI and the MCP server 2.0.0, which contain this library. A program that connects to Dataverse can use PPDS.Dataverse, which signs in by itself with a client secret, a certificate or OAuth. For a managed identity and other ways, [get the token yourself](https://joshsmithxrm.github.io/ppds-docs/docs/guides/authentication#sign-in-from-c).
+**Breaking: PPDS.Auth is no longer published.** 1.1.2 is the last version on NuGet. The changes below, and those of 1.2.0, reach users with the CLI and the MCP server 2.0.0, which contain this library. A program that connects to Dataverse can use PPDS.Dataverse, which signs in by itself with a client secret, a certificate or OAuth. For a managed identity and other ways, [get the token yourself](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/authentication#sign-in-from-c).
 
 ### Added
 

@@ -67,7 +67,7 @@ ppds                       (default: shows help)
 
 > **Removed in 2.0:** the old names `plugintraces`, `environmentvariables`, `connectionreferences` and
 > `importjobs`, and the groups `metadata table`, `metadata column` and `metadata choice`. The command says what
-> to use instead, and the [upgrade guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/upgrade-to-2.0) lists them all.
+> to use instead, and the [upgrade guide](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/upgrade-to-2.0) lists them all.
 
 ---
 
@@ -243,7 +243,7 @@ Import and copy refuse the whole data, before anything is written, if the target
 
 Import and copy do not support elastic tables. If the schema has one, or a table that is missing in the environment, nothing is written and the message names it. Set `importMode="skip"` on the table to go on without it.
 
-The data commands that write (`load`, `update`, `delete`, `truncate`, `import` and `copy`) stop at the first error unless you add `--continue-on-error`. They exit 0 when every record was written, 1 when records failed, 12 when Dataverse did not answer for a write, and 2 when the run was cancelled. When something other than a record stopped it, the [exit code is the one of the error](https://joshsmithxrm.github.io/ppds-docs/docs/reference/exit-codes), such as 4 for a lost connection. An archive or schema that is refused before the first write exits 3. After a 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
+The data commands that write (`load`, `update`, `delete`, `truncate`, `import` and `copy`) stop at the first error unless you add `--continue-on-error`. They exit 0 when every record was written, 1 when records failed, 12 when Dataverse did not answer for a write, and 2 when the run was cancelled. When something other than a record stopped it, the [exit code is the one of the error](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/exit-codes), such as 4 for a lost connection. An archive or schema that is refused before the first write exits 3. After a 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 
 Options:
 - `--data`, `-d` (required) - Path to data.zip
@@ -1047,7 +1047,7 @@ These options are available on all commands:
 
 A short option means the same on every command: `-e` (or `-env`) is `--environment`, `-p` is `--profile`,
 `-f` is `--output-format`, `-s` is `--solution` and `-v` is `--verbose`. Before 2.0 some stood for other options
-on some commands. The [upgrade guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/upgrade-to-2.0#short-options-with-one-meaning) lists them.
+on some commands. The [upgrade guide](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/upgrade-to-2.0#short-options-with-one-meaning) lists them.
 
 A mistyped option, or an empty `--environment` or `--profile`, stops the command with exit code 3 before it connects.
 To pass a value that starts with a dash, put the options first, then `--` and the value:
@@ -1058,7 +1058,7 @@ Short options cannot be joined: write `-f json`, not `-fjson`.
 
 ## Exit Codes
 
-The error code decides the exit code. [Exit codes and error codes](https://joshsmithxrm.github.io/ppds-docs/docs/reference/exit-codes) lists the exit code of every error code, and the results that have an exit code without an error.
+The error code decides the exit code. [Exit codes and error codes](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/exit-codes) lists the exit code of every error code, and the results that have an exit code without an error.
 
 | Code | Name | Description |
 |------|------|-------------|
@@ -1141,7 +1141,7 @@ Partial success (batch operations):
 }
 ```
 
-A failed run can have both `error` and `data`, for example the counts of a `data import` that lost its connection, with the records that were refused in `data.errors`. A field without a value is left out. `version` goes up only when a field is removed or changes its type. In 2.0 the last commands that wrote their own JSON moved to the envelope: see the [upgrade guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/upgrade-to-2.0#json-output-in-one-format).
+A failed run can have both `error` and `data`, for example the counts of a `data import` that lost its connection, with the records that were refused in `data.errors`. A field without a value is left out. `version` goes up only when a field is removed or changes its type. In 2.0 the last commands that wrote their own JSON moved to the envelope: see the [upgrade guide](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/upgrade-to-2.0#json-output-in-one-format).
 
 A command line that is refused before the command starts (exit code 3) writes only text to stderr. `api request` prints the response of Dataverse as it is, and `environment-variables export` with text output prints the content of a deployment settings file.
 

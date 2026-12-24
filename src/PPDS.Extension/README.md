@@ -4,7 +4,7 @@
 
 Query Microsoft Dataverse in a VS Code notebook. When a Power Platform plug-in fails, inspect its trace and registration in the same editor. **PPDS for VS Code** is the editor extension in Power Platform Developer Suite (PPDS).
 
-[Read the docs](https://joshsmithxrm.github.io/ppds-docs/) · [Set up authentication](https://joshsmithxrm.github.io/ppds-docs/docs/guides/authentication) · [Connect an AI agent](https://joshsmithxrm.github.io/ppds-docs/docs/reference/mcp)
+[Read the docs](https://joshsmithxrm.github.io/power-platform-developer-suite/) · [Set up authentication](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/authentication) · [Connect an AI agent](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/mcp)
 
 ## Zero-config install
 
@@ -37,18 +37,18 @@ Use **Select Notebook Environment** to bind each notebook independently. **Use s
 
 ## PPDS CLI
 
-The extension starts its bundled daemon and communicates with it over local RPC. To repeat a task from a terminal or CI job, use the standalone [PPDS CLI](https://joshsmithxrm.github.io/ppds-docs/docs/reference/cli). Check the active profile and environment before running the command.
+The extension starts its bundled daemon and communicates with it over local RPC. To repeat a task from a terminal or CI job, use the standalone [PPDS CLI](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/cli). Check the active profile and environment before running the command.
 
 ## Work with an AI agent through PPDS MCP
 
 Configure the companion **PPDS MCP** server (`ppds-mcp-server`) in your agent host to give it Dataverse tools. With a profile selected, try asking, “Which environment am I connected to, and which columns identify an account?” Check the result in Metadata Browser.
 
-[Configure the MCP server](https://joshsmithxrm.github.io/ppds-docs/docs/reference/mcp) · [Use PPDS with an AI agent](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills)
+[Configure the MCP server](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/mcp) · [Use PPDS with an AI agent](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/getting-started/ai-agent-skills)
 
 ## Part of PPDS
 
-- [PPDS CLI](https://joshsmithxrm.github.io/ppds-docs/docs/reference/cli) runs commands in a shell or pipeline.
-- [PPDS MCP](https://joshsmithxrm.github.io/ppds-docs/docs/reference/mcp) exposes Dataverse tools to an MCP client.
-- [PPDS .NET SDK](https://joshsmithxrm.github.io/ppds-docs/docs/reference/libraries) provides NuGet libraries for C# applications.
+- [PPDS CLI](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/cli) runs commands in a shell or pipeline.
+- [PPDS MCP](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/mcp) exposes Dataverse tools to an MCP client.
+- [PPDS .NET SDK](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/libraries) provides NuGet libraries for C# applications.
 
 [Source code](https://github.com/joshsmithxrm/power-platform-developer-suite) · [Report an issue](https://github.com/joshsmithxrm/power-platform-developer-suite/issues) · [MIT license](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/LICENSE)

@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - The Marketplace page no longer recommends PPDS Skills, which are for PPDS 1.x. It links to the page about using PPDS with an AI agent. (#2584)
+- Links to the documentation go to its new address, https://joshsmithxrm.github.io/power-platform-developer-suite/. The old one forwards there. (#2591)
 
 ## [2.0.0] - 2026-12-24
 

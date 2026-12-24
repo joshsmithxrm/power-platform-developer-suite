@@ -759,7 +759,7 @@
   "bugs": {
     "url": "https://github.com/joshsmithxrm/power-platform-developer-suite/issues"
   },
-  "homepage": "https://joshsmithxrm.github.io/ppds-docs/",
+  "homepage": "https://joshsmithxrm.github.io/power-platform-developer-suite/",
   "license": "MIT",
   "icon": "images/icon.png"
 }
