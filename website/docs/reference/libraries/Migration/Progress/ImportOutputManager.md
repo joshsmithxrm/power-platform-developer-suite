@@ -43,14 +43,15 @@ Creates a new output manager for the specified base path.
 
 `void LogEntityError(string entityLogicalName, int failedRecords, string errorSummary)`
 
-Logs an entity-level error summary.
+Logs how many records of an entity failed, with the text of one error as an example, and names the errors
+file for the others: the records can have failed for different reasons.
 Thread-safe.
 
 - Param `entityLogicalName`: Entity logical name.
 
 - Param `failedRecords`: Number of failed records.
 
-- Param `errorSummary`: Brief error description.
+- Param `errorSummary`: The text of the first error.
 
 #### LogEntityProgress
 

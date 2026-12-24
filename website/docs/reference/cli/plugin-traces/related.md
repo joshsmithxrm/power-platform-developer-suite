@@ -21,7 +21,6 @@ ppds plugin-traces related [<trace-id>] [options]
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--correlation-id` |  | `string` |  | The correlation ID to look up (alternative to trace-id) |
-| `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |

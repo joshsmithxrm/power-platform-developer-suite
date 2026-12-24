@@ -6,7 +6,7 @@
 | --- | --- |
 | `data` | Get the raw XML data for an import job |
 | `get` | Get details for a specific import job |
-| `list` | List import jobs in the environment. An import that ended below 100 percent is listed as failed; 'get' and 'wait' read the import's own result |
+| `list` | List import jobs in the environment. An import that ended below 100 percent is listed as 'Ended early', which does not say whether it failed; 'get' and 'wait' read the import's own result |
 | `url` | Get the Maker portal URL for an import job |
 | `wait` | Wait for an import job to complete, and fail when the import failed |
 

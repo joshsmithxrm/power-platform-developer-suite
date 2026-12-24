@@ -132,3 +132,4 @@ Optional - defaults to common tenant.
 
 Gets or sets the Dataverse environment URL.
 Example: https://contoso.crm.dynamics.com
+An address that starts with http:// is connected to over https, except on this computer (loopback).

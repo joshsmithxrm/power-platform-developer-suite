@@ -91,6 +91,7 @@ so it is not known whether the record was written. One warning per lookup.
 
 `string UserMappingFallback`
 
-Records came with a user who is not in the user mapping, and the importing user stood in. For an owner, only
-new records belong to the importing user, and existing ones kept their owner. At most two warnings per table,
+Records came with a user who is not in the user mapping, and were sent without that user. Existing records
+kept their owner and their values. New records belong to the importing user. In any other such column no value
+was sent, and Dataverse may have filled one in. At most two warnings per table,
 one for owners and one for other user columns, with the number of written records and no ids.

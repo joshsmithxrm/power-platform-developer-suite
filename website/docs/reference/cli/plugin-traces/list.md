@@ -16,7 +16,6 @@ ppds plugin-traces list [options]
 | --- | --- | --- | --- | --- |
 | `--async-only` |  | `bool` |  | Show only asynchronous traces |
 | `--correlation-id` |  | `string` |  | Filter by correlation ID |
-| `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--entity` |  | `string` |  | Filter by primary entity (contains) |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |

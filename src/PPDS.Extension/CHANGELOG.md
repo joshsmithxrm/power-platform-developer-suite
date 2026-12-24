@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.3] - Unreleased
+
 ## [2.0.2] - 2026-12-24
 
 **If you ever used an `http://` environment address with a client secret, create a new secret and delete the old one.** Every earlier version is affected; 2.0.2 uses https instead. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/http-addresses.md). It is also in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
