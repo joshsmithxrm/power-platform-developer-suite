@@ -69,7 +69,7 @@ Multiple attributes can be applied to the same class for plugins that handle mul
 - **Source-controlled.** Registration configuration lives in C#, versioned alongside the plugin logic it describes.
 - **Reviewable.** Changes to registrations show up in pull request diffs — no out-of-band configuration drift.
 - **Deterministic deployments.** The same assembly deploys identically across dev, test, and prod environments.
-- **CI-friendly.** `ppds plugins deploy` runs headless with a service principal; no interactive UI required. From CLI 2.0.0, add `--confirm-env <url>` when the environment is Production.
+- **CI-friendly.** `ppds plugins deploy` runs headless with a service principal; no interactive UI required. From CLI 2.0.0, add `--confirm-env <url>`. Only a sandbox, developer or trial environment does not need it, unless you saved it as Production.
 - **Diff-aware.** `ppds plugins diff` shows exactly what will change before you deploy.
 
 ## Related CLI Commands
@@ -80,7 +80,7 @@ Multiple attributes can be applied to the same class for plugins that handle mul
 | `ppds plugins diff` | Compare attribute metadata against what's registered in Dataverse |
 | `ppds plugins deploy` | Apply attribute metadata to the connected environment |
 | `ppds plugins list` | List registered plugin assemblies and steps |
-| `ppds plugins clean` | Remove plugin registrations no longer present in the assembly |
+| `ppds plugins clean` | Remove what is registered but not in `registrations.json`. With file version 2.0 it removes only images of configured steps, never steps or types |
 
 ## Target Frameworks
 
