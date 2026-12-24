@@ -50,6 +50,7 @@ Versions 1.9.0 and 1.9.1 are the pre-releases of 2.0.0: they have the same chang
 
 ### Fixed
 
+- **The toolbar buttons of every panel look like buttons**, and Tab reaches them. Published versions showed them as plain text that only a mouse could use, because the package left out the library that draws them. The package now has that file and its license texts.
 - Signing in with a user account works on macOS (#2567). It stopped with `Value cannot be null. (Parameter 'keyChainServiceName')`.
 - Web Resources panel: when a web resource cannot be opened, a message says why, and offers to sign in again if the session has expired. Before, the click did nothing (#2097).
 - Web Resources panel: a web resource that is not stored as UTF-8, such as a script in an old Windows encoding, is not opened, and a message says why. Before, its special characters were replaced without a message, and a save stored the damage (#2534).
