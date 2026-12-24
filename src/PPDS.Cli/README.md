@@ -711,7 +711,7 @@ Monitor solution import jobs.
 
 | Command | Description |
 |---------|-------------|
-| `ppds import-jobs list` | List recent import jobs (supports `--solution`, `--top`). An import that ended below 100 percent is listed as failed |
+| `ppds import-jobs list` | List recent import jobs (supports `--solution`, `--top`). It shows how far an import came: `Completed`, or `Ended early` below 100 percent. `get` says whether it succeeded |
 | `ppds import-jobs get <id>` | Get import job details, with the status from the import's own result |
 | `ppds import-jobs data <id>` | Get raw XML data for an import job |
 | `ppds import-jobs wait <id>` | Wait for import job to complete; exits 2 when the import failed |

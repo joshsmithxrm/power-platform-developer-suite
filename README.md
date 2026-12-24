@@ -10,12 +10,10 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-486337)](LICENSE)
 
 > [!NOTE]
-> **This branch is PPDS 2.0, which is not released yet.** The Marketplace and NuGet have PPDS 1.x. For the source and guides that match them, use the [Extension-v1.6.3](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Extension-v1.6.3) or [Cli-v1.4.3](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Cli-v1.4.3) tag.
+> **Coming from PPDS 1.x?** Read the [upgrade guide](website/docs/guides/upgrade-to-2.0.md) first. For the source and guides of 1.x, use the [Extension-v1.6.3](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Extension-v1.6.3) or [Cli-v1.4.3](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Cli-v1.4.3) tag.
 
 > [!WARNING]
-> **Data-correctness notice: SQL in PPDS 1.x.** SQL run through PPDS can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. This affects PPDS CLI 1.4.3 and earlier, the VS Code extension 1.6.3 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. There is no fixed 1.x version. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions. [Read the full notice](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1678#issuecomment-7927497135).
->
-> **Notice: plug-in trace deletion in PPDS.Mcp 1.x.** If you use PPDS.Mcp 1.2.2 or earlier, start it with `--read-only`, or turn off `ppds_plugin_traces_delete` in your MCP client. This tool can delete more plug-in traces than the call asks for, in some cases every trace in the environment. The PPDS CLI and the VS Code extension can also delete too many when they delete by age, and "Delete selected" in the extension can delete another trace than the one shown. Only trace logs are lost. [Read the full notice](website/docs/reference/releases/trace-deletion-1x.md).
+> **Using PPDS 1.x? Update to 2.0.** SQL in 1.x can return or change the wrong rows, deleting plug-in traces can remove more than you asked for, and a profiles file that 1.x cannot read is deleted. All three are fixed in 2.0.0. Read the notices about [SQL](website/docs/reference/releases/data-correctness-1x.md), [plug-in traces](website/docs/reference/releases/trace-deletion-1x.md) and [saved profiles](website/docs/reference/releases/saved-profiles-1x.md).
 
 ## Choose your starting point
 

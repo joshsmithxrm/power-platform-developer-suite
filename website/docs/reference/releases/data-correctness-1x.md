@@ -6,7 +6,9 @@ sidebar_position: 1
 
 # Data-correctness notice: SQL in PPDS 1.x
 
-**Affected:** PPDS CLI 1.4.3 and earlier, the VS Code extension 1.6.3 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. These are the current releases. There is no fixed 1.x version.
+> **Fixed in 2.0.0.** Update PPDS CLI, PPDS for VS Code and PPDS.Mcp to 2.0.0 or later. PPDS.Query is no longer published and has no fixed version. Read the [upgrade guide](../../guides/upgrade-to-2.0.md) before you update.
+
+**Affected:** PPDS CLI 1.4.3 and earlier, the VS Code extension 1.6.3 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. There is no fixed 1.x version.
 
 ## What is wrong
 
@@ -33,10 +35,13 @@ The full list is in [#1608](https://github.com/joshsmithxrm/power-platform-devel
 
 ## What to do
 
-1. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions.
-2. If you have run SQL writes against an environment that matters, check its audit history for changes you did not intend. If a statement named another environment, check the environment you were connected to as well.
-3. Do not rely on a SQL result for a decision without checking it another way, such as a FetchXML query.
+1. Update to PPDS 2.0. Read the [upgrade guide](../../guides/upgrade-to-2.0.md) first.
+2. Until then, do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions.
+3. If you have run SQL writes against an environment that matters, check its audit history for changes you did not intend. If a statement named another environment, check the environment you were connected to as well.
+4. Do not rely on a SQL result of these versions for a decision without checking it another way, such as a FetchXML query.
 
 ## The fix
 
-PPDS 2.0 replaces the SQL engine. SQL becomes read-only and is run by Dataverse itself, and SQL writes are refused. PPDS 1.x will not receive a fix.
+PPDS 2.0 replaced the SQL engine. SQL is read-only and is run by Dataverse itself, and SQL writes are refused. To change records, use `ppds data update`, `ppds data delete` or `ppds data load`. The [upgrade guide](../../guides/upgrade-to-2.0.md) says what changed in them. PPDS 1.x will not receive a fix.
+
+Updating does not repair records that a 1.x statement changed: see [What to do](#what-to-do), step 3.

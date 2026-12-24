@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-24
 
-Versions 1.9.0, 1.9.1 and 1.9.2 are the pre-releases of 2.0.0. Each has the changes made up to it, and they are only on the Marketplace's pre-release channel. Version 1.8.0 was prepared but never released.
+Versions 1.9.0, 1.9.1 and 1.9.2 were the pre-releases of 2.0.0. Each has the changes made up to it, and they are only on the Marketplace's pre-release channel. Version 1.8.0 was prepared but never released.
 
 ### Added
 
@@ -72,7 +72,7 @@ Versions 1.9.0, 1.9.1 and 1.9.2 are the pre-releases of 2.0.0. Each has the chan
 - Profiles: **Select Profile** is offered only for a profile that is not active, and **Profile Details** shows the profile that you clicked, not the active one. Token status and tenant are shown for the active profile only.
 - The message for a sign-in with a device code says that the code is in a notification, not in the terminal.
 - The four **PPDS Debug** commands show in the Command Palette only while the extension is being developed.
-- Signing in with a user account works on macOS (#2567). It stopped with `Value cannot be null. (Parameter 'keyChainServiceName')`.
+- Signing in with a user account on macOS no longer stops with `Value cannot be null. (Parameter 'keyChainServiceName')` (#2567). Tested automatically on macOS without an account; a complete sign-in was not tried.
 - Web Resources panel: when a web resource cannot be opened, a message says why, and offers to sign in again if the session has expired. Before, the click did nothing (#2097).
 - Web Resources panel: a web resource that is not stored as UTF-8, such as a script in an old Windows encoding, is not opened, and a message says why. Before, its special characters were replaced without a message, and a save stored the damage (#2534).
 - **The profile you choose is the one that is used.** If another PPDS window or command deleted a profile while the extension still showed it, its number or name could belong to another account, and Delete, Rename, Select, Set Default Environment or an open panel then acted on that account's profile. The extension now says exactly which profile it means, and shows a message to refresh the list if that profile is gone. After you create a profile, the environment you pick is saved in that profile (#2156).
@@ -339,8 +339,8 @@ Complete ground-up rebuild of the extension. The new architecture uses a thin VS
 
 _Last stable release of the legacy architecture. See [archived repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/archived) for full history._
 
-[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.9.0...HEAD
-[2.0.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.3...Extension-v1.9.0
+[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v2.0.0...HEAD
+[2.0.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.3...Extension-v2.0.0
 [1.6.3]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.2...Extension-v1.6.3
 [1.6.2]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.1...Extension-v1.6.2
 [1.6.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Extension-v1.6.0...Extension-v1.6.1

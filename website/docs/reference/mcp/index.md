@@ -103,7 +103,7 @@ The server has 15 tools, and all of them only read. For everything else, and for
 | Plugin traces | List and show traces, and build execution timelines | `ppds_plugin_traces_list`, `ppds_plugin_traces_get`, `ppds_plugin_traces_timeline` |
 | Solutions | List solutions and their components | `ppds_solutions_list`, `ppds_solutions_components` |
 
-This page describes PPDS 2.0, which is unreleased. PPDS.Mcp 1.2.2 has more tools, and some of them write: start it with `--read-only`. The [upgrade guide](../../guides/upgrade-to-2.0.md#removed-mcp-tools) lists the removed tools and what to use instead.
+This page describes PPDS 2.0. PPDS.Mcp 1.2.2 has more tools, and some of them write: start it with `--read-only`. The [upgrade guide](../../guides/upgrade-to-2.0.md#removed-mcp-tools) lists the removed tools and what to use instead.
 
 ## Authentication
 

@@ -13,13 +13,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-24
 
 From this version the CLI, the MCP server, PPDS.Dataverse and PPDS.Migration are released together with one version. The changes are those since CLI 1.4.3, MCP server 1.2.2, PPDS.Dataverse 1.3.2 and PPDS.Migration 1.2.2.
 
-PPDS for VS Code 2.0.0 (its pre-releases are 1.9.0, 1.9.1 and 1.9.2) and PPDS.Plugins 3.1.1 belong to this release. They have their own numbers and changelogs.
+PPDS for VS Code 2.0.0 (its pre-releases were 1.9.0, 1.9.1 and 1.9.2) and PPDS.Plugins 3.1.1 belong to this release. They have their own numbers and changelogs.
 
 **Read before upgrading:** the [upgrade guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/upgrade-to-2.0.md) lists the commands, options and MCP tools that were removed or renamed, with what to use instead. In the changelog, an entry that starts with "Breaking" can need a change on your side.
+
+**Faults in 1.x that 2.0 fixes.** There is no fixed 1.x version. They affect CLI 1.4.3, MCP server 1.2.2 and VS Code extension 1.6.3, and earlier versions:
+
+- SQL can return or change the wrong rows. This affects PPDS.Query 1.0.2 and earlier too. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/data-correctness-1x.md).
+- Deleting plug-in traces can delete more or other traces than you chose. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/trace-deletion-1x.md).
+- A `profiles.json` that PPDS cannot read is deleted with every profile in it, and one PPDS program can undo the environment that you selected in another. This affects PPDS.Auth 1.1.2 and earlier too. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/saved-profiles-1x.md).
+
+**On a Mac, signing in with a user account no longer stops with an error about `keyChainServiceName`.** The CLI 1.0.0 to 1.4.3 has this fault. It is fixed in the CLI, the MCP server and the extension (#2567). Tested automatically on macOS without an account; a complete sign-in was not tried.
+
+**Not tested live: labels when the base language of an environment is not English.** PPDS now writes them in the base language instead of always in English. For forms this was only tested automatically (#1758). For tables, columns and choices, an environment that has English enabled beside another base language was not tried (#1611). Check the labels after your first change in such an environment.
+
+**PPDS for VS Code now has a package for Windows on ARM (#2583), but none yet for Linux on ARM.** That one is planned for 2.1 (#2582).
 
 PPDS.Auth and PPDS.Query are no longer published. The [PPDS.Auth changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Auth/CHANGELOG.md) says what changed in signing in and in saved profiles.
 
@@ -130,7 +142,7 @@ Thanks to [@jklosinski](https://github.com/jklosinski), whose contributions and 
 #### Fixed
 
 - **A sign-in in the browser no longer waits forever.** The command says that a browser window opens, which can be on another screen, and stops after 5 minutes with `Auth.SignInTimedOut` (exit code 5). Ctrl+C stops it earlier. This applies to `ppds auth create` and to every command that has to sign in again.
-- Signing in with a user account works on macOS (#2567). With the browser, a device code or a user name and password, it stopped with `Value cannot be null. (Parameter 'keyChainServiceName')`. The tokens are kept in the Keychain. Versions 1.0.0 to 1.4.3 have the same fault.
+- Signing in with a user account on macOS no longer stops with `Value cannot be null. (Parameter 'keyChainServiceName')` (#2567). It did with the browser, a device code, and a user name and password. The tokens are kept in the Keychain. Versions 1.0.0 to 1.4.3 have the same fault.
 - `ppds auth clear` now also removes the tokens kept in the system's keyring (#2566), on Linux and macOS, and it works when no profile is left. It deleted only the token cache file, and without a profile it removed nothing. When something cannot be removed, it says so and still clears the rest. **The tokens in the keyring and the saved client secrets and passwords belong to your user account, not to a configuration folder.** `auth clear` in one folder set with `PPDS_CONFIG_DIR` removes them for all folders, on every system. The secrets now go also when that folder has no profile. On Linux without libsecret the command no longer ends with an error after it has removed everything.
 - **Breaking: with a user mapping, `data import` and `data copy` no longer change who owns an existing record because its owner is not in the file** (#2061). `data import` gave every such record to the user who ran it, new or existing, and said so only in a debug log line. `data copy` sent the source user's ID, which failed when the target had no such user. Now both give a new record to the user who runs the command, and an existing record keeps its owner. The progress output and the `warnings` of the JSON result say how many records came with such an owner, and how many with such a user in another column. Mapping files you already have work without a change. An owner that the file maps, its `defaultUserId` and `useCurrentUserAsDefault="false"` work as before. In other user columns `data import` still enters the user who runs it, and `data copy` still sends the source user.
 - A refused command line no longer repeats a secret (#1711). `auth create -p<password>` without a space, a password with a space and no quotes, or a password that starts with `@` was shown in the error message. A secret that starts with `@` is now taken as typed. **`--password @secret.txt` used to read the secret from that file, which was never documented; let the shell read it instead,** for example `--password "$(cat secret.txt)"`. This covers every option that takes a secret: `--password`, `--clientSecret`, `--certificatePassword`, `--auth-value`, `--sas-key` and `--secure-config`.
@@ -495,7 +507,7 @@ Version 1.5.0 was prepared but never released, so these changes are new in 2.0.0
 #### Fixed
 
 - A sign-in in the browser that nobody finishes stops after 5 minutes, and a tool that chooses an environment then answers with `Auth.SignInTimedOut`. One that is cancelled answers with `Operation.Cancelled`. Before, the tool waited without an end.
-- The server signs in with a user account's saved sign-in on macOS (#2567). It stopped with `Value cannot be null. (Parameter 'keyChainServiceName')`.
+- On macOS the server no longer stops with `Value cannot be null. (Parameter 'keyChainServiceName')` when it uses a user account's saved sign-in (#2567).
 - **Breaking for clients that match `Operation.Internal` on a refused read: the answer now says why.** `ppds_query_fetch`, `ppds_data_schema` and `ppds_metadata_entity` answered "An internal error occurred", so an agent could not correct its request. They now report `Query.ExecutionFailed` with Dataverse's reason, `Query.InvalidFetchXml` for FetchXML that cannot be read, and, for the two tools that take a table, `Operation.NotFound` for one that does not exist. The tools that list or show plug-in traces, plug-ins, solutions and tables give the reason too; `ppds_plugin_traces_list`, `ppds_solutions_list` and `ppds_solutions_components` keep their error code. When a saved sign-in is missing or cannot be read, every tool says how to sign in, with `Auth.InteractiveSignInBlocked` or `Auth.TokenCacheUnavailable` (#2357).
 - `ppds_plugin_traces_list` says that its name filters match a part of a name (#2364).
 - `ppds-mcp-server --help` prints the accepted arguments and exits 0 without starting the server (#2546). The documentation gives it as the check of an installation, but the server refused it.
