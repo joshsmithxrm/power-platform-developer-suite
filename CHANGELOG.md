@@ -13,6 +13,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.2] - Unreleased
+
+### PPDS.Cli
+
+#### Fixed
+
+- `data update` and `data delete` with `--output-format json` give the number of records selected as `recordCount` after a real run too, not only after a dry run. It was 0. (#2568)
+
 ## [2.0.1] - 2026-12-24
 
 Only texts, links and icons changed. The CLI, the MCP server and the libraries work as in 2.0.0, except that the CLI gives the new address of the documentation: https://joshsmithxrm.github.io/power-platform-developer-suite/.

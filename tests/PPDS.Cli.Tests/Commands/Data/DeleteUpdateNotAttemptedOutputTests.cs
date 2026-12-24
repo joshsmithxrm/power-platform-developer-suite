@@ -422,6 +422,29 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.DoesNotContain("-2147220891", stdout + text);
     }
 
+    /// <summary>A real run reported a record count of 0; only the dry run gave the number of records selected (#2568).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Json_RecordCount_IsTheNumberOfRecordsSelected(bool delete)
+    {
+        var ids = Ids(13);
+        SetUpFilter(ids);
+        _fake.FailingIds.Add(ids[5]); // Refuses that delete; the update of every record succeeds
+
+        var (exit, stdout, _) = delete
+            ? await RunDeleteAsync(ids, json: true, "--continue-on-error")
+            : await RunUpdateAsync(json: true, CancellationToken.None, "--continue-on-error");
+
+        Assert.Equal(delete ? ExitCodes.PartialSuccess : ExitCodes.Success, exit);
+        using var output = JsonDocument.Parse(stdout);
+        var data = output.RootElement.GetProperty("data");
+        Assert.False(data.GetProperty("dryRun").GetBoolean());
+        Assert.Equal(13, data.GetProperty("recordCount").GetInt32());
+        Assert.Equal(delete ? 12 : 13, data.GetProperty(delete ? "deletedCount" : "updatedCount").GetInt32());
+        Assert.Equal(delete ? 1 : 0, data.GetProperty("failedCount").GetInt32());
+    }
+
     private void CancelOnAttempt(int attempt, CancellationTokenSource cts) =>
         _fake.BeforeAnswer = (_, n) =>
         {
