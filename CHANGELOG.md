@@ -31,6 +31,8 @@ PPDS for VS Code 2.0.0 (its pre-releases were 1.9.0, 1.9.1 and 1.9.2) and PPDS.P
 
 **Not tested live: labels when the base language of an environment is not English.** PPDS now writes them in the base language instead of always in English. For forms this was only tested automatically (#1758). For tables, columns and choices, an environment that has English enabled beside another base language was not tried (#1611). Check the labels after your first change in such an environment.
 
+**PPDS for VS Code now has a package for Windows on ARM (#2583), but none yet for Linux on ARM.** That one is planned for 2.1 (#2582).
+
 PPDS.Auth and PPDS.Query are no longer published. The [PPDS.Auth changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Auth/CHANGELOG.md) says what changed in signing in and in saved profiles.
 
 Thanks to [@jklosinski](https://github.com/jklosinski), whose contributions and detailed reports shaped the changes to forms, views and metadata.
