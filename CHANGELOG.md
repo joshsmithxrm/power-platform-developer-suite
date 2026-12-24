@@ -13,6 +13,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.1] - Unreleased
+
+### PPDS.Cli
+
+#### Fixed
+
+- The package has the PPDS icon on nuget.org, and every link in its readme works there.
+
+### PPDS.Mcp
+
+#### Fixed
+
+- The package has the PPDS icon on nuget.org.
+
+### PPDS.Dataverse
+
+#### Fixed
+
+- The package has the PPDS icon on nuget.org, and its page shows the readme of this package. It showed the readme of the whole toolkit, with a missing picture and links that led nowhere.
+
+### PPDS.Migration
+
+#### Fixed
+
+- The package has the PPDS icon on nuget.org, and its page shows the readme of this package. It showed the readme of the whole toolkit, with a missing picture and links that led nowhere.
+
 ## [2.0.0] - 2026-12-24
 
 From this version the CLI, the MCP server, PPDS.Dataverse and PPDS.Migration are released together with one version. The changes are those since CLI 1.4.3, MCP server 1.2.2, PPDS.Dataverse 1.3.2 and PPDS.Migration 1.2.2.

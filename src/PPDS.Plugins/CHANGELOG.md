@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.2] - Unreleased
+
+### Fixed
+
+- The package has the PPDS icon on nuget.org, and its page shows the readme of this package. It showed the readme of the whole toolkit, with a missing picture and links that led nowhere.
+
 ## [3.1.1] - 2026-12-24
 
 The first published 3.1.x version. 3.1.0 was tagged but never published to NuGet, so this release also carries the 3.1.0 changes listed below. Upgrading from 3.0.1 gets both.

@@ -1,6 +1,6 @@
 # PPDS CLI
 
-Unified command-line tool for Dataverse operations. Part of [PPDS](../../README.md).
+Unified command-line tool for Dataverse operations. Part of [PPDS](https://github.com/joshsmithxrm/power-platform-developer-suite).
 
 ## Installation
 
@@ -19,7 +19,7 @@ and Linux x64. No separate runtime installation is needed. The NuGet tool keeps
 net8.0/net9.0/net10.0 assets; choose a supported runtime because .NET 8/9 servicing
 ends November 10, 2026. Linux native executables require glibc 2.27 or later;
 meeting that ABI floor does not establish vendor support for an old distro.
-See [distribution support and validation](../../docs/maintainers/RELEASE.md#distributed-native-runtime).
+See [distribution support and validation](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/maintainers/RELEASE.md#distributed-native-runtime).
 
 ## Quick Start
 
@@ -1179,6 +1179,6 @@ The folder does not isolate what the operating system keeps for your user accoun
 
 ## Related
 
-- [PPDS.Auth](../PPDS.Auth/) - Authentication library used by the CLI
-- [PPDS.Migration](../PPDS.Migration/) - Migration engine library
-- [PPDS.Dataverse](../PPDS.Dataverse/) - Connection pooling and bulk operations
+- [PPDS.Auth](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/src/PPDS.Auth) - Authentication library used by the CLI
+- [PPDS.Migration](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/src/PPDS.Migration) - Migration engine library
+- [PPDS.Dataverse](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/src/PPDS.Dataverse) - Connection pooling and bulk operations
