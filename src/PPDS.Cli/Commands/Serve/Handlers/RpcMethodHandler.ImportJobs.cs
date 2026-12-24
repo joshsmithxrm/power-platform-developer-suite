@@ -129,13 +129,14 @@ public partial class RpcMethodHandler
         };
     }
 
-    private static ImportJobDetailDto MapImportJobToDetailDto(ImportJobInfo job, string? data)
+    internal static ImportJobDetailDto MapImportJobToDetailDto(ImportJobInfo job, string? data)
     {
+        var (status, reason) = ImportJobOutcome.ReadStatus(job, data);
         return new ImportJobDetailDto
         {
             Id = job.Id.ToString(),
             SolutionName = job.SolutionName,
-            Status = job.Status,
+            Status = status,
             Progress = job.Progress,
             CreatedBy = job.CreatedByName,
             CreatedOn = job.CreatedOn?.ToString("o"),
@@ -143,6 +144,7 @@ public partial class RpcMethodHandler
             CompletedOn = job.CompletedOn?.ToString("o"),
             Duration = job.FormattedDuration,
             OperationContext = job.OperationContext,
+            Reason = reason,
             Data = data
         };
     }
@@ -207,6 +209,11 @@ public class ImportJobInfoDto
 
 public class ImportJobDetailDto : ImportJobInfoDto
 {
+    /// <summary>Why the import failed, or why its result is unknown.</summary>
+    [JsonPropertyName("reason")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Reason { get; set; }
+
     [JsonPropertyName("data")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Data { get; set; }

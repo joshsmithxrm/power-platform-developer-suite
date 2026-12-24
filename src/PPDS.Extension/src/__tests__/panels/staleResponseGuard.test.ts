@@ -395,6 +395,26 @@ describe('what the page shows now', () => {
         expect(commands(posted, 'traceDetailLoaded', 'timelineLoaded')).toEqual(['traceDetailLoaded', 'traceDetailLoaded']);
     });
 
+    it.each([
+        ['analysis', 'refresh', ['analyze', 'refresh'], 'connectionReferencesLoaded'],
+        ['refresh', 'analysis', ['refresh', 'analyze'], 'analyzeResult'],
+    ])('a slow %s does not replace the %s of connection references that was asked for after it', async (_first, _second, [first, second], shown) => {
+        const list = deferred();
+        const analysis = deferred();
+        const { panel, posted } = show(ConnectionReferencesPanel, { connectionReferencesList: () => list.promise, connectionReferencesAnalyze: () => analysis.promise });
+        const answerList = () => list.resolve({ references: [], totalCount: 0 });
+        const answerAnalysis = () => analysis.resolve({ orphanedReferences: [], orphanedFlows: [], totalReferences: 0, totalFlows: 0 });
+
+        void panel.handleMessage({ command: first });
+        void panel.handleMessage({ command: second });
+        for (const answer of first === 'analyze' ? [answerList, answerAnalysis] : [answerAnalysis, answerList]) {
+            answer();
+            await flush();
+        }
+
+        expect(commands(posted, 'connectionReferencesLoaded', 'analyzeResult')).toEqual([shown]);
+    });
+
     it('shows the details of every opened connection reference, not only the last one', async () => {
         const answers: Record<string, Deferred<any>> = { a: deferred(), b: deferred() };
         const { panel, posted } = show(ConnectionReferencesPanel, { connectionReferencesGet: (name: string) => answers[name].promise });

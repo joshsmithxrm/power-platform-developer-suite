@@ -30,18 +30,19 @@ describe('ImportJobsPanel message types', () => {
         const messages: ImportJobsPanelHostToWebview[] = [
             { command: 'updateEnvironment', name: 'test', envType: null, envColor: null },
             { command: 'importJobsLoaded', jobs: [], totalCount: 0 },
+            { command: 'importJobResult', id: 'job-1', status: 'Failed', reason: 'Why' },
             { command: 'loading' },
             { command: 'error', message: 'test' },
             { command: 'daemonReconnected' },
         ];
-        expect(messages).toHaveLength(5);
+        expect(messages).toHaveLength(6);
     });
 
     it('ImportJobViewDto has all required fields', () => {
         const dto: ImportJobViewDto = {
             id: '00000000-0000-0000-0000-000000000001',
             solutionName: 'TestSolution',
-            status: 'Succeeded',
+            status: 'Completed',
             progress: 100,
             createdBy: 'admin@test.com',
             createdOn: '2026-03-16T00:00:00Z',
@@ -50,7 +51,7 @@ describe('ImportJobsPanel message types', () => {
             duration: '1m 0s',
             operationContext: 'Import',
         };
-        expect(dto.status).toBe('Succeeded');
+        expect(dto.status).toBe('Completed');
         expect(dto.progress).toBe(100);
     });
 

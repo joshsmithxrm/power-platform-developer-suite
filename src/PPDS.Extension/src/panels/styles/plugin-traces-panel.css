@@ -164,7 +164,7 @@
 .detail-tabs-bar {
     display: flex;
     flex: 1;
-    overflow-x: auto;
+    flex-wrap: wrap;
 }
 
 .detail-tab {

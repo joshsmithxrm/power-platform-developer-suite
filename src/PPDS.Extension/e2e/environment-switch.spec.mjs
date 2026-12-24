@@ -16,7 +16,7 @@ const DATE = '2026-01-02T03:04:05Z';
 test.use({ channel: process.platform === 'win32' ? 'msedge' : 'chrome' });
 
 const resource = { id: 'wr-1', name: 'Old.js', type: 3, typeName: 'Script', fileExtension: 'js', isManaged: false, isTextType: false };
-const job = { id: 'job-1', solutionName: 'Old job', status: 'Succeeded', progress: 100, createdBy: null, createdOn: DATE };
+const job = { id: 'job-1', solutionName: 'Old job', status: 'Completed', progress: 100, createdBy: null, createdOn: DATE };
 const variable = { schemaName: 'old_variable', displayName: 'Old variable', type: 'String', defaultValue: null, currentValue: 'Old value',
     isManaged: false, isRequired: false, modifiedOn: DATE, hasOverride: true, isMissing: false, description: null, createdOn: DATE };
 const trace = { id: 'trace-1', typeName: 'Old.Plugin', messageName: 'Update', primaryEntity: 'account', mode: 'Synchronous',

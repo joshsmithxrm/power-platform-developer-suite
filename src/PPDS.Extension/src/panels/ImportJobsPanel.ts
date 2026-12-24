@@ -167,6 +167,7 @@ export class ImportJobsPanel extends WebviewPanelBase<ImportJobsPanelWebviewToHo
         try {
             const result = await this.daemon.importJobsGet(id, this.environmentUrl, this.profileName);
             if (!isCurrent()) return;
+            this.postMessage({ command: 'importJobResult', id, status: result.job.status, reason: result.job.reason ?? null });
             const raw = result.job.data;
             if (!raw) {
                 void vscode.window.showInformationMessage('No import log data available for this job.');
