@@ -79,6 +79,8 @@ jobs:
         include:
           - target: win32-x64
             rid: win-x64
+          - target: win32-arm64
+            rid: win-arm64
           - target: linux-x64
             rid: linux-x64
           - target: darwin-x64
@@ -217,7 +219,7 @@ jobs:
       # One failed upload must not cancel the others halfway.
       fail-fast: false
       matrix:
-        target: [win32-x64, linux-x64, darwin-x64, darwin-arm64]
+        target: [win32-x64, win32-arm64, linux-x64, darwin-x64, darwin-arm64]
     steps:
       - uses: actions/checkout@v6
         with:

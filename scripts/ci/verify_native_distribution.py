@@ -21,8 +21,9 @@ import ci_images
 import verify_public_release as public
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGETS = {"win32-x64": "win-x64", "linux-x64": "linux-x64", "darwin-x64": "osx-x64", "darwin-arm64": "osx-arm64"}
-RIDS = set(TARGETS.values()) | {"win-arm64"}
+TARGETS = {"win32-x64": "win-x64", "win32-arm64": "win-arm64", "linux-x64": "linux-x64", "darwin-x64": "osx-x64",
+           "darwin-arm64": "osx-arm64"}
+RIDS = set(TARGETS.values())
 IMAGE = ci_images.UBI8_DOTNET8_RUNTIME
 OS_KEYS = {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "PROGRAMFILES",
            "PROGRAMFILES(X86)", "PROGRAMDATA", "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64"}

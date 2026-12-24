@@ -446,7 +446,7 @@ def test_github_release_checksum_mismatch_fails_before_execution() -> None:
         )
 
 
-def test_marketplace_requires_all_four_public_targets() -> None:
+def test_marketplace_requires_all_five_public_targets() -> None:
     targets = list(verifier.MARKETPLACE_TARGETS)[:-1]
     with pytest.raises(verifier.ArtifactPending, match="missing public targets"):
         verifier.marketplace_version_assets(marketplace_payload("1.6.1", targets), "1.6.1")
