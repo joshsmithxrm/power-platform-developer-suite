@@ -52,6 +52,8 @@ Versions 1.9.0 and 1.9.1 are the pre-releases of 2.0.0: they have the same chang
 
 ### Fixed
 
+- Panels at half the width of a screen: toolbars take more lines instead of squeezing or cutting off their buttons, lists scroll sideways instead of overlapping their headings, and the Metadata Browser keeps all its tabs and its status line in view.
+- A slow answer no longer lands in the wrong place: a search in one tab of the Metadata Browser in the tab opened after it, a table in the place of a choice selected after it, or a plug-in timeline in the next trace. Opening several connection references quickly shows the details of each.
 - **The toolbar buttons of every panel look like buttons**, and Tab reaches them. Published versions showed them as plain text that only a mouse could use, because the package left out the library that draws them. The package now has that file and its license texts.
 - **When a sign-in opens a browser window, a notification says so and has Cancel.** The window can be behind VS Code or on another screen. PPDS waits up to 5 minutes. Before, Create Profile showed only "Creating authentication profile..." and waited without an end, and a panel or list that had to sign in again said nothing. Creating a profile with a device code can be cancelled too.
 - After a restart of the daemon, the notification with a device code appears again.

@@ -538,9 +538,10 @@ function buildTabSearchBar(tabId: TabId, placeholder: string, onSearch: (term: s
 
     let searchTimer: ReturnType<typeof setTimeout> | null = null;
     input.addEventListener('input', () => {
+        tabSearchTerms[tabId] = input.value;
         if (searchTimer) clearTimeout(searchTimer);
         searchTimer = setTimeout(() => {
-            tabSearchTerms[tabId] = input.value;
+            if (!input.isConnected) return; // Another tab or table is on the page now.
             onSearch(input.value.toLowerCase().trim());
             // Update tab label to show search indicator
             renderTabBar();
@@ -640,6 +641,7 @@ function renderAttributeTable(container: HTMLElement, attrs: MetadataAttributeDt
         defaultSortKey: 'displayName',
         defaultSortDirection: 'asc',
         emptyMessage: 'No attributes',
+        tableClass: 'data-table attribute-table',
         // MB-05: click to show properties panel
         onRowClick: (a) => showAttributePropertiesPanel(a, wrapper),
         // #1368: mark auxiliary rows so they read as plumbing, not broken fields

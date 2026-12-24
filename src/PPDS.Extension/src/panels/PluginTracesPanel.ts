@@ -290,6 +290,7 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 organizationId: t.organizationId ?? null,
                 profile: t.profile ?? null,
             };
+            this.beginRequest('timeline'); // One still on its way belongs to the trace shown before.
             this.postMessage({ command: 'traceDetailLoaded', trace });
         } catch (error) {
             if (!isCurrent()) return;

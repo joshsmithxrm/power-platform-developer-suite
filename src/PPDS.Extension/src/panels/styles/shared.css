@@ -28,6 +28,12 @@ input, textarea, pre, code, .selectable, [contenteditable], .data-table td {
     border-bottom: 1px solid var(--vscode-panel-border);
     flex-shrink: 0;
     align-items: center;
+    /* In a narrow panel the toolbar goes on to more lines instead of being squeezed or cut off. */
+    flex-wrap: wrap;
+}
+
+.toolbar > :is(vscode-button, .toolbar-segmented, .segmented-control) {
+    flex-shrink: 0;
 }
 
 /* ── Environment type accent ──────────────────────────────────────────────── */
