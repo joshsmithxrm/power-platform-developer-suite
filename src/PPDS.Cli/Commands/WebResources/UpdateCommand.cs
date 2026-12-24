@@ -61,16 +61,29 @@ public static class UpdateCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAsync(
+    /// <summary>
+    /// Runs the command. <paramref name="connect"/> builds the connected service provider;
+    /// tests pass a stand-in so no sign-in can start.
+    /// </summary>
+    internal static async Task<int> ExecuteAsync(
         string name,
         string file,
         bool publish,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? connect = null)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+
+        connect ??= ct => ProfileServiceFactory.CreateFromProfilesAsync(
+            profile,
+            environment,
+            globalOptions.Verbose,
+            globalOptions.Debug,
+            ProfileServiceFactory.DefaultDeviceCodeCallback,
+            ct);
 
         // Validate the file exists before authenticating — avoids a wasted auth round-trip.
         if (!File.Exists(file))
@@ -84,13 +97,7 @@ public static class UpdateCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = await connect(cancellationToken);
             await EnvironmentConfirmation.EnsureAsync(serviceProvider, "webresources.update", globalOptions, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
@@ -149,7 +156,9 @@ public static class UpdateCommand
                 Console.Error.WriteLine($"Updating web resource '{resource.Name}' ({content.Length} bytes)...");
             }
 
-            await webResourceService.UpdateContentAsync(resource.Id, content, cancellationToken);
+            // A change made since the resource was read above is refused, not overwritten (#2278). Null would mean an update
+            // without that check; the service refuses a blank version before it writes.
+            await webResourceService.UpdateContentAsync(resource.Id, content, cancellationToken, resource.RowVersion ?? string.Empty);
 
             if (publish)
             {

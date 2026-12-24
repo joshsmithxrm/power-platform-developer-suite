@@ -47,6 +47,9 @@ public class WebResourceService : IWebResourceService
         WebResource.Fields.ModifiedOn
     ];
 
+    // One resource is read to change it, so its row version comes along for the update.
+    private static readonly string[] SingleColumns = [.. ListColumns, "versionnumber"];
+
     /// <summary>
     /// Initializes a new instance of the <see cref="WebResourceService"/> class.
     /// </summary>
@@ -166,7 +169,7 @@ public class WebResourceService : IWebResourceService
 
         var query = new QueryExpression(WebResource.EntityLogicalName)
         {
-            ColumnSet = new ColumnSet(ListColumns),
+            ColumnSet = new ColumnSet(SingleColumns),
             TopCount = 1
         };
         query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
@@ -189,7 +192,7 @@ public class WebResourceService : IWebResourceService
 
         var query = new QueryExpression(WebResource.EntityLogicalName)
         {
-            ColumnSet = new ColumnSet(ListColumns),
+            ColumnSet = new ColumnSet(SingleColumns),
             TopCount = 1
         };
         query.Criteria.AddCondition(WebResource.Fields.Name, ConditionOperator.Equal, name);
@@ -544,16 +547,13 @@ public class WebResourceService : IWebResourceService
             [WebResource.Fields.Content] = base64Content
         };
 
-        if (expectedRowVersion is null)
-            await client.UpdateAsync(update, cancellationToken);
-        else
-            await ConditionalUpdate.SendAsync(client, update, expectedRowVersion, "web resource", ErrorCodes.WebResource.Conflict, cancellationToken);
+        await SendUpdateAsync(client, update, expectedRowVersion, cancellationToken);
 
         _logger.LogInformation("Updated web resource content: {Name} ({Id})", info.Name, id);
     }
 
     /// <inheritdoc />
-    public async Task UpdateContentAsync(Guid id, byte[] content, CancellationToken cancellationToken = default)
+    public async Task UpdateContentAsync(Guid id, byte[] content, CancellationToken cancellationToken = default, string? expectedRowVersion = null)
     {
         ArgumentNullException.ThrowIfNull(content);
 
@@ -568,9 +568,18 @@ public class WebResourceService : IWebResourceService
             [WebResource.Fields.Content] = Convert.ToBase64String(content)
         };
 
-        await client.UpdateAsync(update, cancellationToken);
+        await SendUpdateAsync(client, update, expectedRowVersion, cancellationToken);
 
         _logger.LogInformation("Updated web resource content from file payload: {Id}", id);
+    }
+
+    private static async Task SendUpdateAsync(
+        IPooledClient client, Entity update, string? expectedRowVersion, CancellationToken cancellationToken)
+    {
+        if (expectedRowVersion is null)
+            await client.UpdateAsync(update, cancellationToken);
+        else
+            await ConditionalUpdate.SendAsync(client, update, expectedRowVersion, "web resource", ErrorCodes.WebResource.Conflict, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -624,6 +633,7 @@ public class WebResourceService : IWebResourceService
             createdByRef?.Name,
             entity.GetAttributeValue<DateTime?>(WebResource.Fields.CreatedOn),
             modifiedByRef?.Name,
-            entity.GetAttributeValue<DateTime?>(WebResource.Fields.ModifiedOn));
+            entity.GetAttributeValue<DateTime?>(WebResource.Fields.ModifiedOn),
+            entity.RowVersion);
     }
 }

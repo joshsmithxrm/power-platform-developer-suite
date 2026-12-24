@@ -126,6 +126,13 @@ export function unknownModifiedOnError(filename: string): Error {
     );
 }
 
+export function unknownVersionError(filename: string): Error {
+    return vscode.FileSystemError.Unavailable(
+        `Cannot save "${filename}": the server did not report its version, ` +
+        'so a change made during the save could be overwritten. Your changes were not saved.',
+    );
+}
+
 export function notAcceptedError(filename: string): Error {
     return vscode.FileSystemError.Unavailable(
         `The server did not accept the save of "${filename}". Your changes were not saved.`,
