@@ -386,7 +386,8 @@ public class UpdateCheckServiceTests : IDisposable
         var jsonOpts = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         File.WriteAllText(_cacheFile, JsonSerializer.Serialize(oldResult, jsonOpts));
 
-        var handler = BuildHandler(MakeVersionsJson("1.0.0", "2.0.0"));
+        // The cache compares with the version of this build, so the newest version must stay out of its reach.
+        var handler = BuildHandler(MakeVersionsJson("1.0.0", "999.0.0"));
         var svc = new UpdateCheckService(handler: handler, cachePath: _cacheFile) { Clock = clock };
 
         svc.RefreshCacheInBackgroundIfStale("1.0.0");
