@@ -929,6 +929,58 @@ public class CycleImportTests
         result.Warnings.Count(w => w.Code == ImportWarningCodes.UserMappingFallback).Should().Be(kind == "defaultFiltered" ? 1 : 0);
     }
 
+    [Theory]
+    [InlineData("before", ImportMode.Create)]
+    [InlineData("before", ImportMode.Upsert)]
+    [InlineData("after", ImportMode.Create)]
+    [InlineData("after", ImportMode.Upsert)]
+    [InlineData("mapped", ImportMode.Upsert)]
+    [InlineData("failed", ImportMode.Upsert)]
+    public async Task Import_UserColumn_UsesAUserThisImportWrote_WhateverTheTableOrder(string kind, ImportMode mode)
+    {
+        // The user's table is written before or after the account. Only a confirmed write of the user counts,
+        // a mapping goes first, and an owner is left out in any case.
+        var user = Record("systemuser", Guid.NewGuid(), "Reviewer");
+        var account = Record("account", Guid.NewGuid(), "Contoso", ("new_reviewerid", "systemuser", user.Id), ("ownerid", "systemuser", user.Id));
+        var other = Guid.NewGuid();
+        _currentUserId = Guid.NewGuid();
+        _userMappings = new UserMappingCollection();
+        if (kind == "mapped")
+            _userMappings.Mappings[user.Id] = new PPDS.Migration.Models.UserMapping { SourceUserId = user.Id, TargetUserId = other };
+        var schema = CyclePlanTests.Schema(
+            CyclePlanTests.Table("account", ("new_reviewerid", "lookup", "systemuser"), ("ownerid", "owner", "systemuser")),
+            CyclePlanTests.Table("systemuser"));
+        var plan = kind != "after" ? null : new ExecutionPlan
+        {
+            Tiers = new List<ImportTier>
+            {
+                new() { TierNumber = 0, Entities = new List<string> { "account" } },
+                new() { TierNumber = 1, Entities = new List<string> { "systemuser" } }
+            },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new List<string> { "new_reviewerid" } }
+        };
+        var target = new SimulatedTarget(schema, ("systemuser", other));
+        if (kind == "failed")
+        {
+            target.Fake.FailingNames.Add("Reviewer");
+            target.Fake.SingleWriteFault = _ => new OrganizationServiceFault { ErrorCode = NonRetryableErrorCode, Message = "Refused" };
+        }
+
+        var result = await RunImportAsync(schema, target, mode, plan, Array.Empty<IRecordFilter>(),
+            new List<Entity> { account }, new List<Entity> { user });
+
+        result.Success.Should().Be(kind != "failed", target.Report(result));
+        target.Rejections.Should().BeEmpty(target.Report(result));
+        target.FirstWriteLookups("account", account.Id).ContainsKey("new_reviewerid").Should().Be(kind is "before" or "mapped");
+        var lookups = target.FinalLookups();
+        lookups.GetValueOrDefault($"account:{account.Id}.new_reviewerid")
+            .Should().Be(kind == "failed" ? Guid.Empty : kind == "mapped" ? other : user.Id);
+        lookups.ContainsKey($"account:{account.Id}.ownerid").Should().Be(kind == "mapped");
+        var fallbacks = result.Warnings.Where(w => w.Code == ImportWarningCodes.UserMappingFallback).Select(w => w.Message).ToArray();
+        fallbacks.Count(m => m.Contains("with an owner")).Should().Be(kind == "mapped" ? 0 : 1);
+        fallbacks.Count(m => m.Contains("in new_reviewerid")).Should().Be(kind == "failed" ? 1 : 0);
+    }
+
     [Fact]
     public async Task Import_UpdateOfARecordWithAnUnmappedOwner_NeverSendsTheOwner()
     {
