@@ -1012,7 +1012,7 @@ namespace PPDS.Migration.Import
 
                         if (result.FailureCount > 0)
                         {
-                            var errorSummary = result.Errors.FirstOrDefault()?.Message ?? "Multiple errors";
+                            var errorSummary = result.Errors.FirstOrDefault()?.Message ?? "no error text was returned";
                             context.OutputManager?.LogEntityError(entityName, result.FailureCount, errorSummary);
                         }
                     }).ConfigureAwait(false);
@@ -1945,8 +1945,10 @@ namespace PPDS.Migration.Import
             if (!error.IsUnconfirmed && error.RecordId is Guid id &&
                 result.RequiredUsersLeftOut.TryGetValue(id, out var leftOut))
             {
-                message += $" The import sent no value for {string.Join(", ", leftOut)}, because the user there is not in the " +
-                    "user mapping. A new record can need it: the target marks it as required. Map the user or set a default user.";
+                message = message.TrimEnd();
+                message += (message.Length == 0 || message[^1] is '.' or '!' or '?' ? "" : ".") +
+                    $" The import sent no value for {string.Join(", ", leftOut)}, because the user there is not in the " +
+                    "user mapping. This can be the reason, because the target marks it as required. If it is, map the user or set a default user.";
             }
 
             return new MigrationError

@@ -54,10 +54,16 @@ public static class GlobalOptions
     /// <summary>
     /// Correlation ID for distributed tracing. Auto-generated if not provided.
     /// </summary>
-    public static readonly Option<string?> CorrelationId = new("--correlation-id")
-    {
-        Description = "Correlation ID for distributed tracing"
-    };
+    public static readonly Option<string?> CorrelationId = CreateCorrelationIdOption("Correlation ID for distributed tracing");
+
+    /// <summary>
+    /// Creates a tracing <c>--correlation-id</c> with its own description, for a command on which the shared one could
+    /// be taken for a filter. Add it before <see cref="AddToCommand"/>.
+    /// </summary>
+    internal static Option<string?> CreateCorrelationIdOption(string description) => new TracingIdOption { Description = description };
+
+    // The type tells the tracing ID from a command's own --correlation-id, which filters plug-in traces.
+    private sealed class TracingIdOption() : Option<string?>("--correlation-id");
 
     /// <summary>
     /// Creates an --output-format option with a clean parse error for invalid values (#1076)
@@ -150,21 +156,22 @@ public static class GlobalOptions
     }
 
     /// <summary>
-    /// Adds the global options to a command.
+    /// Adds the global options to a command, except those whose name the command already uses for an option of its
+    /// own. Call it after the command's own options were added.
     /// </summary>
     /// <param name="command">The command to add options to.</param>
     /// <param name="includeOutputFormat">Whether to include --output-format (skip if command has its own).</param>
     /// <param name="supportsCsv">Whether the command implements CSV rendering for --output-format Csv.</param>
     public static void AddToCommand(Command command, bool includeOutputFormat = true, bool supportsCsv = false)
     {
-        command.Options.Add(Quiet);
-        command.Options.Add(Verbose);
-        command.Options.Add(Debug);
-        command.Options.Add(CorrelationId);
+        AddUnlessDeclared(command, Quiet);
+        AddUnlessDeclared(command, Verbose);
+        AddUnlessDeclared(command, Debug);
+        AddUnlessDeclared(command, CorrelationId);
 
         if (includeOutputFormat)
         {
-            command.Options.Add(supportsCsv ? CsvCapableOutputFormat : OutputFormat);
+            AddUnlessDeclared(command, supportsCsv ? CsvCapableOutputFormat : OutputFormat);
         }
 
         // Add validator for mutually exclusive verbosity options
@@ -183,6 +190,14 @@ public static class GlobalOptions
         });
     }
 
+    private static void AddUnlessDeclared(Command command, Option option)
+    {
+        if (command.Options.All(own => own.Name != option.Name))
+        {
+            command.Options.Add(option);
+        }
+    }
+
     /// <summary>
     /// Gets the global option values from a parse result.
     /// </summary>
@@ -196,7 +211,8 @@ public static class GlobalOptions
             Verbose = parseResult.GetValue(Resolve(parseResult.CommandResult.Command, Verbose)),
             Debug = parseResult.GetValue(Resolve(parseResult.CommandResult.Command, Debug)),
             OutputFormat = GetOutputFormatValue(parseResult),
-            CorrelationId = parseResult.GetValue(Resolve(parseResult.CommandResult.Command, CorrelationId)),
+            CorrelationId = parseResult.GetValue(
+                parseResult.CommandResult.Command.Options.OfType<TracingIdOption>().FirstOrDefault() ?? CorrelationId),
             ConfirmEnvironment = parseResult.GetValue(EnvironmentConfirmation.Option)
         };
     }

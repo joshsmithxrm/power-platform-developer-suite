@@ -257,9 +257,9 @@ public class UserFallbackTests
     private void RequireReviewer() => _accountFields["new_reviewerid"] = new FieldValidity(true, true) { IsSystemRequired = true };
 
     [Theory]
-    [InlineData(ImportMode.Create, "All are new and were created without that user.")]
+    [InlineData(ImportMode.Create, "All are new, and Dataverse may have filled in a user.")]
     [InlineData(ImportMode.Update, "All existed already and kept their value.")]
-    [InlineData(ImportMode.Upsert, "1 new record(s) were created without that user, and 1 existing record(s) kept their value.")]
+    [InlineData(ImportMode.Upsert, "1 new record(s) may have a user that Dataverse filled in, and 1 existing record(s) kept their value.")]
     public async Task OtherUserColumn_IsLeftOut_AndReported(ImportMode mode, string outcome)
     {
         var first = ReviewedRow(UnmappedUser, existing: mode != ImportMode.Create);
@@ -325,7 +325,7 @@ public class UserFallbackTests
 
         result.Success.Should().BeTrue();
         Sent(row).Contains("new_reviewerid").Should().BeFalse();
-        Fallbacks(result).Should().ContainSingle().Which.Message.Should().Be($"1 {ReviewerLeftOut}All are new and were created without that user.");
+        Fallbacks(result).Should().ContainSingle().Which.Message.Should().Be($"1 {ReviewerLeftOut}All are new, and Dataverse may have filled in a user.");
     }
 
     [Fact]
@@ -374,8 +374,9 @@ public class UserFallbackTests
         Sent(existing).Contains("new_reviewerid").Should().BeFalse();
         result.RecordsImported.Should().Be(1);
         result.Errors.Should().HaveCount(2);
-        result.Errors.Single(e => e.RecordId == created.Id).Message.Should().StartWith("Refused The import sent no value for new_reviewerid")
-            .And.Contain("not in the user mapping");
+        result.Errors.Single(e => e.RecordId == created.Id).Message.Should().Be("Refused. The import sent no value for new_reviewerid, " +
+            "because the user there is not in the user mapping. This can be the reason, because the target marks it as required. " +
+            "If it is, map the user or set a default user.");
         result.Errors.Single(e => e.RecordId == otherwiseRefused.Id).Message.Should().Be("Refused");
         Fallbacks(result).Should().ContainSingle().Which.Message.Should().Be($"1 {ReviewerLeftOut}All existed already and kept their value.");
     }

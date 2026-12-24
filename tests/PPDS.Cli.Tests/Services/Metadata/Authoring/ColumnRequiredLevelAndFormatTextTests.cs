@@ -143,6 +143,44 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
         Assert.Empty(env.Requests);
     }
 
+    /// <summary>#2533: the format used to be ignored without a word. CreateColumnTypeTests has the cases that are sent.</summary>
+    [Theory]
+    [InlineData("DateOnly", "DateAndTime")]
+    [InlineData("dateonly", " dateandtime ")]
+    public async Task Create_DateOnlyBehaviorWithATimeFormat_IsRefusedBeforeAnyRead(string behavior, string format)
+    {
+        var env = new FakeColumnEnvironment(Column("DateTime"));
+
+        var ex = await Assert.ThrowsAsync<MetadataValidationException>(() => env.Service.CreateColumnAsync(new CreateColumnRequest
+        {
+            SolutionUniqueName = "SyntheticSolution",
+            EntityLogicalName = "new_table",
+            SchemaName = "new_Day",
+            DisplayName = "Day",
+            ColumnType = SchemaColumnType.DateTime,
+            DateTimeBehavior = behavior,
+            Format = format
+        }));
+
+        Assert.Equal("Format", ex.Field);
+        Assert.Contains("--date-time-behavior", ex.Message);
+        Assert.Contains("--format", ex.Message);
+        Assert.Empty(env.Requests);
+    }
+
+    [Fact]
+    public async Task Cli_CreateDateOnlyWithATimeFormat_ExitsValidationError_AndReadsNothing()
+    {
+        var env = new FakeColumnEnvironment(Column("DateTime"));
+
+        var (exit, _) = await RunCliAsync(env,
+            ["attribute", "create", "--solution", "SyntheticSolution", "--entity", "new_table", "--name", "new_Day", "--display-name", "Day",
+             "--type", "DateTime", "--date-time-behavior", "DateOnly", "--format", "DateAndTime", "--output-format", "json"]);
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Empty(env.Requests);
+    }
+
     /// <summary>#1947: such text used to create the column with UserLocal and report success.</summary>
     public static TheoryData<string> TextThatNamesNoDateBehavior() => ["Date Only", "DateOnl", "1", "DateOnly,TimeZoneIndependent", "", "  "];
 

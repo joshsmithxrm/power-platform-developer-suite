@@ -974,7 +974,7 @@ public class CycleImportTests
 
         result.RecordsImported.Should().Be(0);
         result.Errors.Should().ContainSingle(e => e.RecordId == account.Id).Which.Message.Should()
-            .Contain(" The import sent no value for new_reviewerid, because the user there is not in the user mapping");
+            .Contain(". The import sent no value for new_reviewerid, because the user there is not in the user mapping");
     }
 
     [Fact]

@@ -47,6 +47,10 @@ public static class DeleteCommand
             Description = "Skip confirmation prompt"
         };
 
+        // On list, related and timeline this name is a filter (#2565).
+        var tracingIdOption = GlobalOptions.CreateCorrelationIdOption(
+            "Correlation ID for distributed tracing of this command. It does not choose which traces are deleted");
+
         var command = new Command("delete", "Delete plugin trace logs")
         {
             traceIdArgument,
@@ -55,6 +59,7 @@ public static class DeleteCommand
             allOption,
             dryRunOption,
             forceOption,
+            tracingIdOption,
             PluginTracesCommandGroup.ProfileOption,
             EnvironmentConfirmation.Option,
             PluginTracesCommandGroup.EnvironmentOption

@@ -97,8 +97,8 @@ internal sealed class UserFallbackTally
         "belong to the importing user", "kept their owner");
 
     private static readonly Texts ColumnTexts = new(
-        "All are new and were created without that user.", "All existed already and kept their value.",
-        "were created without that user", "kept their value");
+        "All are new, and Dataverse may have filled in a user.", "All existed already and kept their value.",
+        "may have a user that Dataverse filled in", "kept their value");
 
     // The target says how many rows of a table it created, not which ones.
     private static string Outcome(Tally left, EntityImportResult[] results, int succeeded, Texts texts)
