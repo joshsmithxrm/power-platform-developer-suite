@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.Extensions.Logging;
+using PPDS.Auth;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Models;
@@ -127,6 +128,17 @@ public class WebResourceSyncService : IWebResourceSyncService
             if (!IsDescendantOf(absolutePath, rootAbsolute))
             {
                 errors.Add(new ErrorResource(resource.Name, "name resolves outside target folder"));
+                continue;
+            }
+
+            // A top-level name with a leading dot belongs to a tool (.git, .vscode, .ppds), not to a web resource.
+            // A file that an earlier pull wrote there is still updated.
+            if (resource.IsTextType && Path.GetRelativePath(rootAbsolute, absolutePath).StartsWith('.')
+                && !IsTrackedAt(existingTracking, resource.Name, rootAbsolute, absolutePath))
+            {
+                errors.Add(new ErrorResource(resource.Name, options.StripPrefix
+                    ? "local path would start with a dot, as the folders of Git and other tools do (omit --strip-prefix)"
+                    : "local path would start with a dot, as the folders of Git and other tools do"));
                 continue;
             }
 
@@ -391,6 +403,37 @@ public class WebResourceSyncService : IWebResourceSyncService
         // Files that an earlier push uploaded but did not publish (#2098). Only filled when this push publishes.
         var arrived = new List<UploadItem>();
         var damaged = new List<string>();
+
+        // Pull never records such a path, so the tracking file was changed by something else.
+        var outside = tracking.Resources
+            .Where(r => !IsDescendantOf(Path.GetFullPath(Path.Combine(rootAbsolute, r.Value.LocalPath)), rootAbsolute))
+            .Select(r => r.Key)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (outside.Count > 0)
+        {
+            throw new PpdsException(ErrorCodes.Validation.SchemaInvalid,
+                $"Nothing was pushed, because the tracking file '{WebResourceTrackingFile.TrackingFileRelativePath}' names files outside the folder for {outside.Count} web resource(s): {string.Join(", ", outside)}. " +
+                "Pull into a new folder and make your changes there.");
+        }
+
+        // The text of a linked file would be sent too, so the file must really be in the folder. The folder itself may be a link.
+        var realRoot = RealPath.Resolve(rootAbsolute);
+        var linkedOut = tracking.Resources
+            .Where(r => IsTextType(r.Value.WebResourceType))
+            .Where(r => realRoot is null
+                || RealPath.Resolve(Path.Combine(rootAbsolute, r.Value.LocalPath)) is not { } real
+                || !IsDescendantOf(real, realRoot))
+            .Select(r => r.Key)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (linkedOut.Count > 0)
+        {
+            throw new PpdsException(ErrorCodes.Validation.PathOutsideWorkspace,
+                $"Nothing was pushed, because {linkedOut.Count} web resource(s) have a local file that is not really in the folder: {string.Join(", ", linkedOut)}. " +
+                "The file, or a folder above it, is a link to a place outside, or a link that cannot be followed. " +
+                "Replace the link with a copy of the files, or have your build write into the folder.");
+        }
 
         // The entries as they will be written back. Only used for a push to the recorded environment.
         var current = new Dictionary<string, TrackedResource>(tracking.Resources, StringComparer.OrdinalIgnoreCase);
@@ -1011,8 +1054,17 @@ public class WebResourceSyncService : IWebResourceSyncService
     {
         if (string.IsNullOrEmpty(a) && string.IsNullOrEmpty(b)) return true;
         if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
-        return string.Equals(a.TrimEnd('/'), b.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+        return string.Equals(EnvironmentAddress.Secure(a).TrimEnd('/'), EnvironmentAddress.Secure(b).TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Whether an earlier pull wrote the web resource to this path. PPDS's own folder never counts: a pull doesn't write there.
+    /// </summary>
+    private static bool IsTrackedAt(WebResourceTrackingFile? tracking, string name, string rootAbsolute, string absolutePath)
+        => tracking is not null
+            && tracking.Resources.TryGetValue(name, out var tracked)
+            && !IsDescendantOf(absolutePath, Path.Combine(rootAbsolute, ".ppds"))
+            && string.Equals(Path.GetFullPath(Path.Combine(rootAbsolute, tracked.LocalPath)), absolutePath, PathComparison);
 
     private static bool IsDescendantOf(string candidate, string root)
     {

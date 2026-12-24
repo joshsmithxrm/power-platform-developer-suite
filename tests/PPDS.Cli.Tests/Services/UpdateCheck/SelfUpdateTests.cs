@@ -82,6 +82,20 @@ public sealed class SelfUpdateTests
         Assert.Contains("; then\n", script, StringComparison.Ordinal);
     }
 
+    /// <summary>The script runs the programs of Windows, whatever the current folder holds.</summary>
+    [Fact]
+    public void GenerateWindowsScript_NamesTheProgramsOfWindowsByFullPath()
+    {
+        var script = UpdateScriptWriter.GenerateWindowsScript(
+            @"C:\Program Files\dotnet\dotnet.exe", "tool update PPDS.Cli -g", "1.0.0", 12345, "status.json", "update.lock", @"C:\Windows\System32");
+
+        foreach (var program in new[] { "tasklist", "find", "timeout" })
+        {
+            var uses = System.Text.RegularExpressions.Regex.Matches(script, $@"\S*\b{program}\b\S*");
+            Assert.Equal($"\"C:\\Windows\\System32\\{program}.exe\"", Assert.Single(uses).Value);
+        }
+    }
+
     [Fact]
     public void UpdateScriptWriter_NullTargetVersion_UsesUnknown()
     {

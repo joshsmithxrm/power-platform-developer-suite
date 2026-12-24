@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace PPDS.Cli.Infrastructure;
@@ -23,11 +24,12 @@ public sealed class DefaultBrowserLauncher : IBrowserLauncher
             }
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {
-                Process.Start("open", url);
+                Process.Start("/usr/bin/open", url);
             }
             else
             {
-                Process.Start("xdg-open", url);
+                Process.Start(
+                    SystemPrograms.FindOnPath("xdg-open") ?? throw new FileNotFoundException("xdg-open was not found."), url);
             }
             return true;
         }

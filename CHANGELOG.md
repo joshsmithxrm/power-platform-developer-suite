@@ -15,6 +15,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.0.2] - Unreleased
 
+**Check your data if you used `ppds data import` with a user mapping or, before 2.0.0, with `--strip-owner-fields`.** Up to 2.0.1 it can replace the user in a column of an existing record, such as a reviewer, with the user who ran the import. This affects CLI 1.0.0-beta.10 and later and PPDS.Migration 1.0.0-beta.5 and later. 2.0.2 fixes it. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/user-columns-import.md), which says what to check.
+
+**If you ever used an `http://` environment address with a client secret, create a new secret and delete the old one.** Someone in the network could read or change the traffic to such an address, and so could obtain the access token or the secret. This affects every earlier version of the CLI, the MCP server, PPDS.Dataverse and PPDS for VS Code. 2.0.2 uses https instead. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/http-addresses.md).
+
+**Look at your web resources if you ever pushed a folder that someone else prepared.** `ppds webresources push` in CLI 1.1.0 to 2.0.1 could upload a text file from outside that folder. 2.0.2 refuses to. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/webresources-push-outside-folder.md).
+
+The last two are also in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
+
+This release only has fixes. Two of them can need a change on your side and are marked "Breaking": what `data import` with a user mapping writes (#2521), and `webresources push` with links to files outside the folder. PPDS for VS Code 2.0.2 belongs to it and has its own changelog. PPDS.Plugins has not changed and stays at 3.1.2.
+
+Thanks to [@Anilduz](https://github.com/Anilduz) (#2130) and [@mvanhorn](https://github.com/mvanhorn) (#2568) for their fixes.
+
 ### PPDS.Cli
 
 #### Fixed
@@ -37,17 +49,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The help of `import-jobs list` says that an import that ended below 100 percent is listed as `Ended early`. It said "failed". (#2581)
 - `data update` and `data delete` with `--output-format json` give the number of records selected as `recordCount` after a real run too, not only after a dry run. It was 0. (#2568)
 
+#### Security
+
+- `webresources push` sends only files inside the folder you name. If the tracking file `.ppds/webresources.json` names a file outside it, the push sends nothing and names the web resources, with `Validation.SchemaInvalid` (exit code 3). A pull never writes such a tracking file.
+- **Breaking: `webresources push` refuses a file that is really outside the folder because of a link.** If a tracked file, or a folder above it, is a symbolic link or a Windows junction to a place outside the folder, the push sends nothing and names the web resources, with `Validation.PathOutsideWorkspace` (exit code 3). This is a data-safety fix under docs/VERSIONING.md 3.4: a push sends only what is in the folder. If you link your build output into the folder, copy the files there before you push, or have the build write into the folder. Links that stay inside the folder still work, and so does a folder that is a link itself.
+- `webresources pull` no longer creates files or folders whose name starts with a dot at the top of the folder. It reports such a web resource, for example `new_/.config/app.js` with `--strip-prefix`, as an error, pulls the others and ends with exit code 1. Leave out `--strip-prefix` to pull it. A file that an earlier pull wrote there is still updated.
+- `plugins download assembly` and `plugins download package` make a file name that never contains a path from the name in Dataverse: `\ / : * ? " < > |` and control characters become `_`. An output file that you name yourself keeps its name.
+- `logs dump`, the update of the CLI and the commands that open a browser start the programs of the system by their full path, whatever the current folder is.
+- When a sign-in in the browser fails, the message is PPDS's own, with Microsoft's error number if there is one; the page in the browser gives the reason. A failed sign-in for a new profile now reaches the extension with an error code and without a stack trace.
+- An environment address that starts with `http://` is used as `https://`, because the access token goes with every request. This holds for an address that you type and for one saved in a profile. A command that connects to such an address says so on stderr. Loopback addresses such as `http://localhost` stay as they are. In `environments.json` and for `--confirm-env`, both forms name the same environment. If the file has an entry for each, they become one with the stricter protection of the two.
+
 ### PPDS.Mcp
 
 #### Fixed
 
 - On Linux without the library libsecret, a tool that needs a secret from the keyring says what to install. (#2547)
 
+#### Security
+
+- `--environment`, `--allowed-env` and `ppds_env_select` treat an `http://` address as the `https://` address of the same environment, except for loopback addresses, and connect over https. For `--environment` and the environment saved in the profile, a line in the server's log says so.
+
 ### PPDS.Dataverse
 
 #### Fixed
 
 - When a connection source reports that the credential store cannot be used because a library is missing, the connection pool passes its message on in the `DataverseConnectionException` and does not try three times. (#2547)
+
+#### Security
+
+- A connection whose `Url` starts with `http://` connects over https, because the access token goes with every request. The connection pool writes a warning to its log. Loopback addresses such as `http://localhost` stay as they are. A `ServiceClient` that you create yourself is not changed.
 
 ### PPDS.Migration
 

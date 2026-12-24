@@ -1,6 +1,7 @@
 using System.CommandLine;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
+using PPDS.Auth;
 using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
@@ -435,6 +436,8 @@ public static class EnvCommandGroup
                     return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
                 }
 
+                // The connection below gets the https address, so it can't tell that the saved one said http.
+                EnvironmentAddress.AnnounceSaved(env, profile.DisplayIdentifier);
                 environmentUrl = env.Url;
                 environmentName = env.DisplayName;
                 environmentId = env.EnvironmentId;

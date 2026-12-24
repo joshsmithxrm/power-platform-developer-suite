@@ -5,6 +5,7 @@ using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Auth;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 
@@ -274,7 +275,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
 
         profile.Environment = new EnvironmentInfo
         {
-            Url = environmentUrl.TrimEnd('/'),
+            Url = EnvironmentAddress.Accept(environmentUrl).TrimEnd('/'),
             DisplayName = displayName ?? ExtractEnvironmentName(environmentUrl)
         };
 
@@ -376,7 +377,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
                         "Service principals require a full environment URL (e.g., https://org.crm.dynamics.com).");
                 }
 
-                targetUrl = request.Environment;
+                targetUrl = EnvironmentAddress.Accept(request.Environment);
             }
             else
             {

@@ -179,7 +179,7 @@ public sealed class ServiceClientFactory : IDisposable
         // Override URL takes precedence
         if (!string.IsNullOrWhiteSpace(overrideUrl))
         {
-            return overrideUrl.TrimEnd('/');
+            return EnvironmentAddress.Accept(overrideUrl).TrimEnd('/');
         }
 
         // Find profiles with environments

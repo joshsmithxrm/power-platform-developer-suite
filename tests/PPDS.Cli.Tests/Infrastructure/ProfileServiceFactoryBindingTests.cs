@@ -131,6 +131,37 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         await AssertBindingAsync(provider, A, AppP, AppQ);
     }
 
+    /// <summary>A typed or saved http address is used as https, and the user is told on stderr.</summary>
+    [Theory]
+    [InlineData("typed")]
+    [InlineData("saved")]
+    public async Task AnHttpAddress_IsUsedAsHttps_WithANotice(string where)
+    {
+        await SaveProfilesAsync();
+        if (where == "saved")
+        {
+            var file = Path.Combine(_directory.FullName, "profiles.json");
+            await File.WriteAllTextAsync(file, (await File.ReadAllTextAsync(file)).Replace(A, "http://a.invalid"));
+        }
+        EnvironmentAddress.ResetAnnounced();
+        using var output = new StringWriter();
+        var previous = Console.Error;
+        Console.SetError(output);
+        try
+        {
+            await using var provider = await ProfileServiceFactory.CreateFromProfileAsync("p", where == "typed" ? "http://a.invalid/" : null);
+            Assert.Equal(A, provider.GetRequiredService<ResolvedConnectionInfo>().EnvironmentUrl);
+            Assert.Equal(A, provider.GetRequiredService<IEnvironmentConfirmationService>().Context.EnvironmentUrl);
+        }
+        finally
+        {
+            Console.SetError(previous);
+        }
+
+        Assert.Contains($"PPDS uses {A} instead", output.ToString());
+        Assert.Contains(where == "saved" ? "The environment of profile '[1] p' is saved" : "instead of the http address", output.ToString());
+    }
+
     [Fact]
     public async Task NamedPool_RetainsItsBindingWhenTheAmbientTargetChanges()
     {

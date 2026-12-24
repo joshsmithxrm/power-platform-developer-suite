@@ -52,6 +52,8 @@
     <Compile Include="..\Shared\ErrorCodeData.cs" Link="Shared\ErrorCodeData.cs" />
     <!-- Shared with PPDS.Auth: blocks interactive sign-in when a test host sets the switch. -->
     <Compile Include="..\Shared\InteractiveSignInGuard.cs" Link="Shared\InteractiveSignInGuard.cs" />
+    <!-- Shared with PPDS.Auth: uses https for an environment address that says http. -->
+    <Compile Include="..\Shared\HttpsAddress.cs" Link="Shared\HttpsAddress.cs" />
   </ItemGroup>
 
   <ItemGroup>

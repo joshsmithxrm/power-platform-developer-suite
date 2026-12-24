@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient, AuthWhoResponse } from '../daemonClient.js';
 import type { ProfileCreateResponse, ProfileInfo } from '../types.js';
+import { acceptEnvironmentUrl } from '../utils/environmentAddress.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import { isCancelled } from '../utils/errorUtils.js';
 import { profileSelector } from '../utils/profileSelector.js';
@@ -558,7 +559,7 @@ async function collectAuthMethodParams(authMethodId: string): Promise<AuthParams
         if (envUrl === undefined) {
             return null;
         }
-        params.environmentUrl = envUrl.trim();
+        params.environmentUrl = acceptEnvironmentUrl(envUrl.trim(), vscode.window);
     }
 
     switch (authMethodId) {

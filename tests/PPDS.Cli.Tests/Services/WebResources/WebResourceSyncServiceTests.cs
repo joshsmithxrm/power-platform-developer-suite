@@ -250,6 +250,240 @@ public class WebResourceSyncServiceTests : IDisposable
         result.Errors[0].Error.Should().Contain("collides with");
     }
 
+    /// <summary>Without its publisher prefix, a web resource must not land among the files of Git or another tool.</summary>
+    [Theory]
+    [InlineData("new_/.tool/settings.json", true)]
+    [InlineData("new_/.settings.js", true)]
+    [InlineData("new_/../.tool/settings.json", false)]
+    public async Task PullRefusesATopLevelNameWithALeadingDot(string name, bool stripPrefix)
+    {
+        _fake.AddText(name, "x");
+        _fake.AddText("new_/scripts/app.js", "y");
+
+        var result = await _service.PullAsync(PullOpts(stripPrefix), null);
+
+        result.Errors.Should().ContainSingle(e => e.Name == name && e.Error.Contains("start with a dot"));
+        result.Pulled.Should().ContainSingle(p => p.Name == "new_/scripts/app.js");
+        Directory.EnumerateFileSystemEntries(_folder).Select(Path.GetFileName).Should().NotContain(e => e!.StartsWith('.') && e != ".ppds");
+    }
+
+    /// <summary>A file that an earlier version wrote to such a path is still updated; only a new one is an error.</summary>
+    [Theory]
+    [InlineData("new_/.config/app.js", ".config/app.js", true)]
+    [InlineData("new_/.config/app.js", "other/app.js", false)]
+    [InlineData("new_/.ppds/app.js", ".ppds/app.js", false)]
+    public async Task PullUpdatesATopLevelDotPathOnlyWhenItIsAlreadyTrackedThere(string name, string trackedPath, bool updated)
+    {
+        _fake.AddText("new_/scripts/app.js", "y");
+        await _service.PullAsync(PullOpts(stripPrefix: true), null);
+        var local = Path.Combine(_folder, trackedPath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(local)!);
+        await File.WriteAllTextAsync(local, "old");
+        var tracking = (await WebResourceTrackingFile.ReadAsync(_folder))!;
+        var resources = new Dictionary<string, TrackedResource>(tracking.Resources);
+        resources[name] = resources["new_/scripts/app.js"] with
+        {
+            LocalPath = trackedPath,
+            Hash = await WebResourceTrackingFile.ComputeHashAsync(local, CancellationToken.None)
+        };
+        await WebResourceTrackingFile.WriteAsync(_folder, tracking with { Resources = resources });
+        _fake.AddText(name, "new");
+
+        var result = await _service.PullAsync(PullOpts(stripPrefix: true), null);
+
+        result.Errors.Select(e => e.Name).Should().Equal(updated ? [] : [name]);
+        (await File.ReadAllTextAsync(local)).Should().Be(updated ? "new" : "old");
+    }
+
+    /// <summary>With its prefix the same web resource has a folder of its own, and is pulled as before.</summary>
+    [Fact]
+    public async Task PullKeepsADottedFolderBelowThePublisherPrefix()
+    {
+        _fake.AddText("new_/.tool/settings.json", "x");
+
+        var result = await _service.PullAsync(PullOpts(), null);
+
+        result.Errors.Should().BeEmpty();
+        File.Exists(Path.Combine(_folder, "new_", ".tool", "settings.json")).Should().BeTrue();
+    }
+
+    /// <summary>Push sends only files of its own folder, whatever the tracking file says, and then sends nothing at all.</summary>
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task PushRefusesATrackingFileThatNamesAFileOutsideTheFolder(bool fullPath, bool dryRun, bool overwriteConflicts)
+    {
+        const string name = "new_/scripts/app.js";
+        _fake.AddText(name, "original");
+        _fake.AddText("new_/scripts/other.js", "original");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "other.js"), "edited");
+        // A sibling whose name starts with the folder's name: a comparison without the separator would accept it.
+        var outside = _folder + "-outside.txt";
+        await File.WriteAllTextAsync(outside, "not for upload");
+        try
+        {
+            var tracking = (await WebResourceTrackingFile.ReadAsync(_folder))!;
+            var resources = new Dictionary<string, TrackedResource>(tracking.Resources);
+            resources[name] = resources[name] with { LocalPath = fullPath ? outside : Path.Combine("..", Path.GetFileName(outside)) };
+            await WebResourceTrackingFile.WriteAsync(_folder, tracking with { Resources = resources });
+
+            var refused = await Assert.ThrowsAsync<PpdsException>(
+                () => _service.PushAsync(PushOpts(dryRun: dryRun, overwriteConflicts: overwriteConflicts), null));
+
+            refused.ErrorCode.Should().Be(ErrorCodes.Validation.SchemaInvalid);
+            refused.UserMessage.Should().Contain(name).And.NotContain("other.js").And.Contain("Nothing was pushed");
+            _fake.UpdateContentCallCount.Should().Be(0);
+        }
+        finally
+        {
+            File.Delete(outside);
+        }
+    }
+
+    /// <summary>Push sends nothing when a link takes a tracked file out of the folder, on the file or on a folder above it.</summary>
+    [Theory]
+    [InlineData("file", false, false)]
+    [InlineData("file", true, false)]
+    [InlineData("file", false, true)]
+    [InlineData("folder", false, false)]
+    [InlineData("chain", false, false)]
+    [InlineData("circle", false, false)]
+    public async Task PushRefusesAFileThatALinkTakesOutOfTheFolder(string kind, bool dryRun, bool overwriteConflicts)
+    {
+        const string name = "new_/scripts/app.js";
+        _fake.AddText(name, "original");
+        _fake.AddText("new_/other.js", "original");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "other.js"), "edited");
+        var scripts = Path.Combine(_folder, "new_", "scripts");
+        var file = Path.Combine(scripts, "app.js");
+        // A sibling whose name starts with the folder's name: a comparison without the separator would accept it.
+        var outside = Directory.CreateDirectory(_folder + "-outside").FullName;
+        await File.WriteAllTextAsync(Path.Combine(outside, "app.js"), "not for upload");
+        try
+        {
+            File.Delete(file);
+            switch (kind)
+            {
+                case "file":
+                    if (!TryLink(() => File.CreateSymbolicLink(file, Path.Combine(outside, "app.js")))) return;
+                    break;
+                case "folder":
+                    Directory.Delete(scripts);
+                    if (!TryLink(() => Directory.CreateSymbolicLink(scripts, outside))) return;
+                    break;
+                case "chain":
+                    // Out of the folder only in the second step, and with a relative target.
+                    if (!TryLink(() => Directory.CreateSymbolicLink(Path.Combine(_folder, "hop"), Path.Combine("..", Path.GetFileName(outside))))) return;
+                    File.CreateSymbolicLink(file, Path.Combine("..", "..", "hop", "app.js"));
+                    break;
+                case "circle":
+                    if (!TryLink(() => File.CreateSymbolicLink(file, "app.js"))) return;
+                    break;
+            }
+
+            var refused = await Assert.ThrowsAsync<PpdsException>(
+                () => _service.PushAsync(PushOpts(dryRun: dryRun, overwriteConflicts: overwriteConflicts), null));
+
+            refused.ErrorCode.Should().Be(ErrorCodes.Validation.PathOutsideWorkspace);
+            refused.UserMessage.Should().Contain(name).And.NotContain("other.js").And.Contain("Nothing was pushed");
+            _fake.UpdateContentCallCount.Should().Be(0);
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    /// <summary>A junction needs no special rights, so it is the link that a Windows user makes most often.</summary>
+    [WindowsOnlyFact]
+    public async Task PushRefusesAFileBelowAJunctionOutOfTheFolder()
+    {
+        _fake.AddText("new_/scripts/app.js", "original");
+        await _service.PullAsync(PullOpts(), null);
+        var scripts = Path.Combine(_folder, "new_", "scripts");
+        Directory.Delete(scripts, recursive: true);
+        var outside = Directory.CreateDirectory(_folder + "-outside").FullName;
+        await File.WriteAllTextAsync(Path.Combine(outside, "app.js"), "not for upload");
+        try
+        {
+            using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(System.Environment.SystemDirectory, "cmd.exe"), $"/c mklink /J \"{scripts}\" \"{outside}\"") { UseShellExecute = false })!)
+            {
+                await mklink.WaitForExitAsync();
+                mklink.ExitCode.Should().Be(0);
+            }
+
+            var refused = await Assert.ThrowsAsync<PpdsException>(() => _service.PushAsync(PushOpts(), null));
+
+            refused.ErrorCode.Should().Be(ErrorCodes.Validation.PathOutsideWorkspace);
+            _fake.UpdateContentCallCount.Should().Be(0);
+        }
+        finally
+        {
+            if (Directory.Exists(scripts)) Directory.Delete(scripts);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    /// <summary>The folder itself may be a link, and so may a file or folder in it that stays in it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PushSendsAFileThatLinksKeepInTheFolder(bool absoluteTarget)
+    {
+        const string name = "new_/scripts/app.js";
+        _fake.AddText(name, "original");
+        await _service.PullAsync(PullOpts(), null);
+        var file = Path.Combine(_folder, "new_", "scripts", "app.js");
+        File.Delete(file);
+        Directory.CreateDirectory(Path.Combine(_folder, "dist"));
+        await File.WriteAllTextAsync(Path.Combine(_folder, "dist", "app.js"), "built");
+        var alias = _folder + "-alias";
+        if (!TryLink(() => Directory.CreateSymbolicLink(alias, _folder))) return;
+        try
+        {
+            File.CreateSymbolicLink(file, absoluteTarget ? Path.Combine(alias, "dist", "app.js") : Path.Combine("..", "..", "dist", "app.js"));
+
+            foreach (var folder in new[] { alias, _folder })
+            {
+                var result = await _service.PushAsync(PushOpts(dryRun: true) with { Folder = folder }, null);
+
+                result.Pushed.Should().ContainSingle(p => p.Name == name);
+            }
+        }
+        finally
+        {
+            Directory.Delete(alias);
+        }
+    }
+
+    private sealed class WindowsOnlyFactAttribute : FactAttribute
+    {
+        public WindowsOnlyFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows())
+                Skip = "Junctions exist on Windows only.";
+        }
+    }
+
+    // On Windows, making a symbolic link needs developer mode or administrator rights.
+    private static bool TryLink(Action create)
+    {
+        try
+        {
+            create();
+            return true;
+        }
+        catch (Exception ex) when (OperatingSystem.IsWindows() && ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>AC-WR-55: tracking-file merge retains skipped entries and prunes resources removed from server.</summary>
     [Fact]
     public async Task PullMergesTrackingFile()
@@ -666,6 +900,7 @@ public class WebResourceSyncServiceTests : IDisposable
     [InlineData("https://org-A.crm.dynamics.com", false)]
     [InlineData("https://org-A.crm.dynamics.com", true)]
     [InlineData("https://ORG-a.crm.dynamics.com/", true)]
+    [InlineData("http://org-A.crm.dynamics.com", false)]
     public async Task PushToRecordedEnvironment_UpdatesTrackingFile(string connectedUrl, bool allowOtherEnvironment)
     {
         _fake.AddText("new_/scripts/app.js", "v1");

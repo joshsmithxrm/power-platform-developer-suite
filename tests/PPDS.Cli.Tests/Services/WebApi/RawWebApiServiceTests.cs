@@ -96,6 +96,23 @@ public class RawWebApiServiceTests
         Assert.True((await service.SendAsync(Request(HttpMethod.Get))).IsSuccess);
     }
 
+    /// <summary>The token never goes to an http address, whoever calls the service.</summary>
+    [Fact]
+    public async Task AnHttpAddress_IsCalledOverHttps()
+    {
+        var service = CreateService(CreateCapturingHttpClient(HttpStatusCode.OK, "{}", out var getLastRequest));
+
+        await service.SendAsync(new RawWebApiRequest
+        {
+            EnvironmentUrl = "http://org.crm.dynamics.com",
+            Path = "/api/data/v9.2/accounts",
+            Method = HttpMethod.Get
+        });
+
+        Assert.Equal("https://org.crm.dynamics.com/api/data/v9.2/accounts", getLastRequest()!.RequestUri!.ToString());
+        _tokenProvider.Verify(p => p.GetTokenForResourceAsync(EnvironmentUrl, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // AC-01: GET valid path returns response body
     [Fact]
     public async Task Get_ValidPath_ReturnsBody()

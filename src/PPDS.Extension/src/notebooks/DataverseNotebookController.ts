@@ -3,6 +3,7 @@ import { CancellationTokenSource } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
 import type { QueryResultResponse } from '../types.js';
+import { secureEnvironmentUrl } from '../utils/environmentAddress.js';
 import { isAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import { profileSelector } from '../utils/profileSelector.js';
@@ -55,7 +56,7 @@ interface CachedCellResult {
 
 /** URL validation never falls back to a different environment. The daemon owns access checks. */
 function normalizeEnvironmentUrl(value: string): string {
-    const url = new URL(value);
+    const url = new URL(secureEnvironmentUrl(value));
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
         throw new Error('Notebook environment must be an organization URL without credentials, query, or fragment.');
     }

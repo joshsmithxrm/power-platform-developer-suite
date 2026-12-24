@@ -8,11 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.0.2] - Unreleased
 
+**If you ever used an `http://` environment address with a client secret, create a new secret and delete the old one.** Every earlier version is affected; 2.0.2 uses https instead. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/http-addresses.md). It is also in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
+
 ### Fixed
 
 - Saving a web resource no longer overwrites a change that someone else saves at the same moment (#2278). You get the same choice as for an earlier change: compare, overwrite, or discard your work.
 - If you use `ppds.daemon.allowPathFallback`, update the extension and the `ppds` on your PATH together: the daemon protocol goes to version 4 (#2278), and the extension refuses a `ppds` with another one. Otherwise the extension uses the `ppds` it comes with, and you need to do nothing.
 - Data Explorer: after **Clear**, Export says that there are no results and asks for a query, and Refresh in the "Connection restored" bar does nothing. Before, both ran the cleared query again. **Clear** while Load More is running cancels it. (#2074)
+
+### Security
+
+- When the sign-in for a new profile fails, the message says so without internal details. If the browser reported the failure, it has Microsoft's error number, if there is one, and the page in the browser gives the reason.
+- The suggested file name for a downloaded plug-in assembly or package never contains a path.
+- An environment address that starts with `http://` is used as `https://`, because the access token goes with every request. If you type such an address, a message says so. Loopback addresses such as `http://localhost` stay as they are.
 
 ## [2.0.1] - 2026-12-24
 

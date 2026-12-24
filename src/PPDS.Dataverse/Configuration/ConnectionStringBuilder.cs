@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using PPDS.Dataverse.Pooling;
+using PPDS.Internal;
 
 namespace PPDS.Dataverse.Configuration
 {
@@ -42,7 +43,7 @@ namespace PPDS.Dataverse.Configuration
 
             var sb = new StringBuilder();
             sb.Append("AuthType=ClientSecret;");
-            sb.Append($"Url={connection.Url};");
+            sb.Append($"Url={HttpsAddress.Secure(connection.Url!)};");
             sb.Append($"ClientId={connection.ClientId};");
             sb.Append($"ClientSecret={resolvedSecret};");
 
@@ -62,7 +63,7 @@ namespace PPDS.Dataverse.Configuration
 
             var sb = new StringBuilder();
             sb.Append("AuthType=Certificate;");
-            sb.Append($"Url={connection.Url};");
+            sb.Append($"Url={HttpsAddress.Secure(connection.Url!)};");
             sb.Append($"ClientId={connection.ClientId};");
             sb.Append($"Thumbprint={connection.CertificateThumbprint};");
 
@@ -92,7 +93,7 @@ namespace PPDS.Dataverse.Configuration
 
             var sb = new StringBuilder();
             sb.Append("AuthType=OAuth;");
-            sb.Append($"Url={connection.Url};");
+            sb.Append($"Url={HttpsAddress.Secure(connection.Url!)};");
             sb.Append($"ClientId={connection.ClientId};");
             sb.Append($"RedirectUri={connection.RedirectUri};");
 

@@ -17,7 +17,7 @@ internal static class UpdateScriptWriter
             : Path.Combine(scriptDir, $"ppds-update-{Guid.NewGuid():N}.sh");
 
         var content = OperatingSystem.IsWindows()
-            ? GenerateWindowsScript(dotnetPath, updateArgs, targetVersion, parentPid, statusPath, lockPath, scriptPath)
+            ? GenerateWindowsScript(dotnetPath, updateArgs, targetVersion, parentPid, statusPath, lockPath, System.Environment.SystemDirectory)
             : GenerateUnixScript(dotnetPath, updateArgs, targetVersion, parentPid, statusPath, lockPath, scriptPath);
 
         File.WriteAllText(scriptPath, content);
@@ -29,9 +29,10 @@ internal static class UpdateScriptWriter
         return scriptPath;
     }
 
-    private static string GenerateWindowsScript(
+    /// <summary>The script for Windows. It names the programs of Windows by their full path.</summary>
+    internal static string GenerateWindowsScript(
         string dotnetPath, string updateArgs, string? targetVersion,
-        int parentPid, string statusPath, string lockPath, string scriptPath)
+        int parentPid, string statusPath, string lockPath, string systemDirectory)
     {
         var safeTarget = targetVersion ?? "unknown";
         // Use tasklist to poll for parent PID exit, then run update.
@@ -39,9 +40,9 @@ internal static class UpdateScriptWriter
         return $$"""
             @echo off
             :wait
-            tasklist /FI "PID eq {{parentPid}}" 2>NUL | find /I "{{parentPid}}" >NUL
+            "{{systemDirectory}}\tasklist.exe" /FI "PID eq {{parentPid}}" 2>NUL | "{{systemDirectory}}\find.exe" /I "{{parentPid}}" >NUL
             if not errorlevel 1 (
-                timeout /t 1 /nobreak >NUL
+                "{{systemDirectory}}\timeout.exe" /t 1 /nobreak >NUL
                 goto wait
             )
             "{{dotnetPath}}" {{updateArgs}}

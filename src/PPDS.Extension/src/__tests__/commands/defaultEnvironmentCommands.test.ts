@@ -255,6 +255,19 @@ describe('ppds.switchProfileEnvironmentManual', () => {
         expect(onChanged).toHaveBeenCalledOnce();
     });
 
+    it('saves and selects the https address when an http address is typed, and says so', async () => {
+        const daemon = fakeDaemon();
+        registerDefaultEnvironmentCommands(makeContext(), daemon as never, vi.fn());
+        vi.mocked(vscode.window.showInputBox).mockResolvedValue('http://other.crm.dynamics.com');
+        vi.mocked(vscode.window.showWarningMessage).mockResolvedValue(CHANGE_DEFAULT_BUTTON as never);
+
+        await handlers.get('ppds.switchProfileEnvironmentManual')!();
+
+        expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(expect.stringContaining(`PPDS uses ${NEW_URL}`));
+        expect(daemon.envConfigSet).toHaveBeenCalledExactlyOnceWith({ environmentUrl: NEW_URL });
+        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(NEW_URL, SHOWN);
+    });
+
     it('writes nothing when the user declines the confirmation', async () => {
         const daemon = fakeDaemon();
         registerDefaultEnvironmentCommands(makeContext(), daemon as never, vi.fn());

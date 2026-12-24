@@ -340,6 +340,15 @@ public sealed class McpSessionOptionsTests
         result.Should().BeTrue();
     }
 
+    /// <summary>http and https name the same environment, except on this computer.</summary>
+    [Theory]
+    [InlineData("http://org.crm.dynamics.com", "https://org.crm.dynamics.com", true)]
+    [InlineData("https://org.crm.dynamics.com", "http://org.crm.dynamics.com/", true)]
+    [InlineData("http://org.crm.dynamics.com", "https://other.crm.dynamics.com", false)]
+    [InlineData("http://localhost:5555", "https://localhost:5555", false)]
+    public void IsEnvironmentAllowed_HttpAndHttps(string allowed, string target, bool expected)
+        => new McpSessionOptions { AllowedEnvironments = [allowed] }.IsEnvironmentAllowed(target).Should().Be(expected);
+
     [Fact]
     public void IsEnvironmentAllowed_NonMatchingUrl_ReturnsFalse()
     {
