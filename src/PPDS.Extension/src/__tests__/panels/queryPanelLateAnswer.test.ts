@@ -489,7 +489,7 @@ describe('Data Explorer: Cancel during Load More', () => {
         const held = await holdPage(panel, daemon);
         await panel.handleMessage({ command: 'clearResults' });
         expect(held.token().isCancellationRequested).toBe(true);
-        expect(posted().at(-1)).toEqual({ command: 'queryCancelled' });
+        expect(posted().at(-1)).toEqual({ command: 'queryCancelled', message: 'Run a query to see results' });
         const afterClear = posted().length;
         if (outcome === 'arrives') held.page().resolve(response({ records: [{ name: 'Page 2' }] }));
         else held.page().reject(new ResponseError(-32800, 'The request was cancelled.'));

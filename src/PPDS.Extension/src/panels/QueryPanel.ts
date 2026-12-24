@@ -387,7 +387,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         this.pageCts = undefined;
         page.cancel();
         // While a new query runs, the webview shows that one.
-        if (!this.activeExecution) this.postMessage({ command: 'queryCancelled' });
+        if (!this.activeExecution) this.postMessage({ command: 'queryCancelled', message: 'Run a query to see results' });
     }
 
     // QueryPanel uses its own initEnvironment() flow — these hooks are unused

@@ -84,3 +84,39 @@ test('After Clear, Export and Refresh do not run the cleared query again (#2074)
     await expect(page.locator('.results-table tbody tr')).toHaveCount(1);
     expect(calls, 'Refresh and Export sent nothing').toEqual([sql, sql]);
 });
+
+test('Clear while Load More runs ends the wait and shows the empty grid (#2074)', async ({ page }) => {
+    const { api, state } = createVsCode(EXTENSION);
+    const { Panel } = await loadPanel('QueryPanel', api);
+    const pageRequests = [];
+    const target = {
+        onDidReconnect: () => ({ dispose() {} }),
+        authList: async () => ({ profiles: [{ index: 1, name: 'main', isActive: true, environment: { url: 'https://a.crm.dynamics.com', displayName: 'Env A' } }] }),
+        queryFetch: params => params.page > 1
+            ? new Promise((_, reject) => { pageRequests.push(reject); })
+            : Promise.resolve({
+                success: true, entityName: 'account', count: 1, totalCount: null, moreRecords: true, pagingCookie: 'cookie', pageNumber: 1,
+                isAggregate: false, queryMode: 'dataverse', executedFetchXml: null, executionTimeMs: 1, columns: [column('name')], records: [{ name: 'Contoso' }],
+            }),
+    };
+    const daemon = new Proxy(target, { get: (known, method) => known[method] ?? (async () => ({ items: [], diagnostics: [] })) });
+    showPanel('QueryPanel', Panel, daemon, 'https://a.crm.dynamics.com', 'Env A');
+    const webview = state.panels.at(-1);
+    await showInPage(page, webview);
+    await expect(page.locator('#env-picker-name')).toContainText('Env A');
+    await webview.deliver({ command: 'loadQuery', sql: '<fetch><entity name="account"><attribute name="name"/><order attribute="name"/></entity></fetch>' });
+    await page.locator('#execute-btn').click();
+    await expect(page.locator('.results-table tbody tr')).toHaveCount(1);
+
+    await page.locator('#load-more-btn').click();
+    await expect.poll(() => pageRequests.length).toBe(1);
+    await expect(page.locator('#execute-btn')).toBeHidden();
+    await page.locator('#clear-btn').click();
+    await expect(page.locator('#execute-btn')).toBeVisible();
+    await expect(page.locator('.empty-state')).toHaveText('Run a query to see results');
+    await expect(page.locator('#status-text')).toHaveText('Ready');
+
+    // The daemon's answer to the cancelled request comes later and changes nothing.
+    pageRequests[0](new Error('The request was cancelled.'));
+    await expect(page.locator('.empty-state')).toHaveText('Run a query to see results');
+});

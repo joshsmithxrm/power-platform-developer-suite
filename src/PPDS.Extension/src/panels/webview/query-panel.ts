@@ -868,8 +868,8 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
             setCancelling(false);
             cancelBtn.style.display = 'none';
             executeBtn.style.display = '';
-            statusText.textContent = 'Query cancelled';
-            resultsWrapper.innerHTML = '<div class="empty-state">Query cancelled</div>';
+            statusText.textContent = msg.message ? 'Ready' : 'Query cancelled';
+            resultsWrapper.innerHTML = '<div class="empty-state">' + escapeHtml(msg.message ?? 'Query cancelled') + '</div>';
             break;
         case 'queryCancelling':
             // Still executing: the final text comes with the daemon's answer.
