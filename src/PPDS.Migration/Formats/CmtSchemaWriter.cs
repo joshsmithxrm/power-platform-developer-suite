@@ -125,6 +125,12 @@ namespace PPDS.Migration.Formats
                 await writer.WriteAttributeStringAsync(null, "importMode", null, importModeStr).ConfigureAwait(false);
             }
 
+            // Kept, so that an import of the package still warns about it
+            if (entity.SkipUpdate)
+            {
+                await writer.WriteAttributeStringAsync(null, "skipupdate", null, "true").ConfigureAwait(false);
+            }
+
             // Write fields
             await writer.WriteStartElementAsync(null, "fields", null).ConfigureAwait(false);
             foreach (var field in entity.Fields)

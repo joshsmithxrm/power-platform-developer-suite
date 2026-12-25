@@ -189,6 +189,7 @@ namespace PPDS.Migration.Formats
                 DisablePlugins = disablePlugins,
                 ObjectTypeCode = objectTypeCode,
                 ImportMode = importMode,
+                SkipUpdate = ParseBool(element.Attribute("skipupdate")?.Value.Trim()),
                 Fields = fields,
                 Relationships = relationships,
                 FetchXmlFilter = fetchXmlFilter

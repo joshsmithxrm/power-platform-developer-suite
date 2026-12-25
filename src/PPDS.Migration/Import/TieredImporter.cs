@@ -250,6 +250,8 @@ namespace PPDS.Migration.Import
             // Only the lookup schedule knows whether a record's currency is in the write that carries its amounts.
             await DecimalPlacesGuard.EnsureKeptAsync(context, _schemaValidator, _connectionPool, cancellationToken).ConfigureAwait(false);
 
+            WarnSkipUpdateIgnored(data.Schema, options, warnings, progress);
+
             // Opening the report set can fail. Do it after validation and before changing the target.
             options.OutputManager?.BeginImport();
 
@@ -706,6 +708,30 @@ namespace PPDS.Migration.Import
             });
 
             return targetFieldMetadata;
+        }
+
+        /// <summary>
+        /// Warns before the first write that existing records are updated in the tables the package marks with the
+        /// Configuration Migration Tool's "Do not update existing records".
+        /// </summary>
+        private static void WarnSkipUpdateIgnored(
+            MigrationSchema schema, ImportOptions options, IWarningCollector warnings, IProgressReporter progress)
+        {
+            var tables = schema.Entities
+                .Where(table => table.SkipUpdate && (table.ImportMode ?? options.Mode) is ImportMode.Upsert or ImportMode.Update)
+                .Select(table => table.LogicalName).ToArray();
+            if (tables.Length == 0)
+                return;
+
+            var message = $"The import does not apply the package's setting \"Do not update existing records\" (skipupdate). Records " +
+                $"that already exist in the target will be updated in: {string.Join(", ", tables)}.";
+            warnings.AddWarning(new ImportWarning
+            {
+                Code = ImportWarningCodes.SkipUpdateIgnored,
+                Message = message,
+                Impact = $"Existing records of {tables.Length} table(s) are updated"
+            });
+            progress.Report(new ProgressEventArgs { Phase = MigrationPhase.Analyzing, Message = $"Warning: {message}" });
         }
 
         /// <summary>
