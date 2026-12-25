@@ -227,6 +227,13 @@ namespace PPDS.Migration.Import
                             RelatedEntities = relatedEntities,
                             Relationship = new Relationship(resolvedRelationshipName)
                         };
+                        // A link between two rows of one table must say which end the target is. The source of an
+                        // exported link is the row in the link table's "one" column (ParallelExporter), and this
+                        // assumes that Referenced stands for that column. ServiceClient sends the same role for its
+                        // reflexive associations. The assumption has not been checked against Dataverse: if it is
+                        // wrong, links arrive with their two ends swapped.
+                        if (string.Equals(entityName, m2mData.TargetEntityName, StringComparison.OrdinalIgnoreCase))
+                            request.Relationship.PrimaryEntityRole = EntityRole.Referenced;
                         request.ApplyBypassOptions(context.Options);
 
                         context.Links.Start(targetIds.Count);

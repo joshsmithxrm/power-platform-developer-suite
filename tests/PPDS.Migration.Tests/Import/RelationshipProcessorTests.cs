@@ -232,6 +232,43 @@ public class RelationshipProcessorTests
         capturedRequest.RelatedEntities.Should().HaveCount(1);
         capturedRequest.RelatedEntities[0].LogicalName.Should().Be("contact");
         capturedRequest.RelatedEntities[0].Id.Should().Be(targetNewId);
+        capturedRequest.Relationship.PrimaryEntityRole.Should().BeNull("only a table linked to itself needs a role");
+    }
+
+    [Theory]
+    [InlineData("account")]
+    [InlineData("Account")]
+    public async Task ProcessAsync_LinkBetweenRowsOfOneTable_SendsTheSourceAsReferenced(string targetTable)
+    {
+        var (source, first, second) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var ids = new IdMappingCollection();
+        foreach (var id in new[] { source, first, second }) ids.AddMapping("account", id, id);
+        var context = CreateContext(new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+        {
+            ["account"] =
+            [
+                new ManyToManyRelationshipData
+                {
+                    RelationshipName = "new_account_account", SourceEntityName = "account", SourceId = source,
+                    TargetEntityName = targetTable, TargetIds = [first, second]
+                }
+            ]
+        }, ids);
+        var made = new List<Guid>();
+        SetupLinks(request =>
+        {
+            if (request.Relationship.PrimaryEntityRole is null)
+                throw new InvalidOperationException("Entity role must be specified for reflexive relationship 'new_account_account'.");
+            request.Relationship.PrimaryEntityRole.Should().Be(EntityRole.Referenced);
+            request.Target.Id.Should().Be(source);
+            made.AddRange(request.RelatedEntities.Select(r => r.Id));
+        });
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        result.Errors.Should().BeEmpty();
+        result.Success.Should().BeTrue();
+        made.Should().Equal(first, second);
     }
 
     #endregion
