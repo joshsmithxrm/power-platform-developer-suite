@@ -116,6 +116,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     readonly onDidChangeFile = this._onDidChangeFile.event;
 
     // Custom event for panel auto-refresh
+    /** Fires after a save, and again after the save was published from its message. */
     private readonly _onDidSaveWebResource = new vscode.EventEmitter<{ environmentId: string; webResourceId: string }>();
     readonly onDidSaveWebResource = this._onDidSaveWebResource.event;
 
@@ -651,13 +652,12 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
 
         // Fire events
         this._onDidChangeFile.fire([{ type: vscode.FileChangeType.Changed, uri }]);
-        this._onDidSaveWebResource.fire({
-            environmentId: parsed.environmentId,
-            webResourceId: parsed.webResourceId,
-        });
+        const { environmentId, webResourceId } = parsed;
+        const changed = (): void => this._onDidSaveWebResource.fire({ environmentId, webResourceId });
+        changed();
 
         // Detached: its outcome must never turn a confirmed save into a failed one.
-        void announceSave(this.daemon, parsed, target.url, outcome, target.profileName);
+        void announceSave(this.daemon, parsed, target.url, outcome, target.profileName, changed);
         return true;
     }
 
