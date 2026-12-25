@@ -823,6 +823,12 @@ public static class ErrorCodes
 
         /// <summary>View has no layoutxml and cannot be modified (e.g. system-generated "My" views).</summary>
         public const string NoLayout = "View.NoLayout";
+
+        /// <summary>Find columns are nested in an ordinary filter or sit on a related table, so a filter command cannot change one kind alone.</summary>
+        public const string FilterKindsMixed = "View.FilterKindsMixed";
+
+        /// <summary>Find columns were given for a view that is not a Quick Find view.</summary>
+        public const string NotQuickFind = "View.NotQuickFind";
     }
 
     /// <summary>

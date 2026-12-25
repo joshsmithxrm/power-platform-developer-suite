@@ -154,10 +154,12 @@ public class ViewService : IViewService
         IReadOnlyList<ViewColumn> columns;
         IReadOnlyList<ViewSortOrder> sorts;
         ViewFilter? filter;
+        IReadOnlyList<ViewFilterEntry> filters;
         try
         {
             columns = ParseLayoutXml(layoutXml, fetchXml);
             (sorts, filter) = ParseFetchXml(fetchXml);
+            filters = ListFilters(XDocument.Parse(fetchXml));
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
         {
@@ -175,7 +177,8 @@ public class ViewService : IViewService
             sorts,
             filter,
             fetchXml,
-            layoutXml);
+            layoutXml,
+            filters);
     }
 
     // ─── Column mutations ───────────────────────────────────────────────────────
@@ -413,7 +416,7 @@ public class ViewService : IViewService
     // ─── Filter mutations ───────────────────────────────────────────────────────
 
     /// <inheritdoc />
-    public async Task SetFilterAsync(
+    public async Task<ViewFilterSummary> SetFilterAsync(
         string entityLogicalName, string viewName,
         string filterXmlFragment,
         bool publish = false, string? solution = null,
@@ -428,14 +431,23 @@ public class ViewService : IViewService
         if (filterElement.Name.LocalName != "filter")
             throw new PpdsException(ErrorCodes.Validation.SchemaInvalid,
                 "Filter XML must have <filter> as the root element.");
+        var newKind = GetFilterKind(filterElement);
+        if (newKind == ViewFilterKind.Mixed)
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                "The new filter has find columns (isquickfindfields) nested in an ordinary filter, so it cannot replace only one of the two. " +
+                "Set the ordinary filter and the find columns separately, or use set-fetchxml to write the whole query. Nothing was changed.");
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
             client, entityLogicalName, viewName,
-            new ColumnSet("savedqueryid", "fetchxml", "ismanaged", "returnedtypecode"), cancellationToken);
+            new ColumnSet("savedqueryid", "fetchxml", "ismanaged", "returnedtypecode", "querytype"), cancellationToken);
 
         var fetchXml = entity.GetAttributeValue<string>("fetchxml") ?? "<fetch><entity /></fetch>";
         var fetchDoc = XDocument.Parse(fetchXml);
+        var before = ListFilters(fetchDoc);
+        if (newKind == ViewFilterKind.FindColumns)
+            GuardCanSetFindColumns(entity.GetAttributeValue<int>("querytype"), before, viewName);
+        GuardFilterKindsSeparable(before, viewName);
         fetchDoc = SetFilterElement(fetchDoc, filterElement);
 
         var update = new Entity("savedquery", savedQueryId);
@@ -446,10 +458,11 @@ public class ViewService : IViewService
             update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
+        return Summarize(before);
     }
 
     /// <inheritdoc />
-    public async Task ClearFilterAsync(
+    public async Task<ViewFilterSummary> ClearFilterAsync(
         string entityLogicalName, string viewName,
         bool publish = false, string? solution = null,
         IProgressReporter? progressReporter = null,
@@ -466,6 +479,8 @@ public class ViewService : IViewService
 
         var fetchXml = entity.GetAttributeValue<string>("fetchxml") ?? "<fetch><entity /></fetch>";
         var fetchDoc = XDocument.Parse(fetchXml);
+        var before = ListFilters(fetchDoc);
+        GuardFilterKindsSeparable(before, viewName);
         fetchDoc = RemoveFilterElement(fetchDoc);
 
         var update = new Entity("savedquery", savedQueryId);
@@ -476,6 +491,7 @@ public class ViewService : IViewService
             update, entity, rowVersion, cancellationToken);
 
         await PostMutationAsync(client, savedQueryId, entityLogicalName, publish, solution, cancellationToken);
+        return Summarize(before);
     }
 
     /// <inheritdoc />
@@ -677,6 +693,28 @@ public class ViewService : IViewService
             throw new PpdsException(ErrorCodes.View.NotFound,
                 $"Entity '{entityLogicalName}' not found in metadata.");
         return meta.ObjectTypeCode;
+    }
+
+    private static void GuardFilterKindsSeparable(IReadOnlyList<ViewFilterEntry> filters, string viewName)
+    {
+        // A filter on a related table is never written, so only the view's own filters count.
+        if (filters.Any(f => !f.IsRelated && f.Kind == ViewFilterKind.Mixed))
+            throw new PpdsException(ErrorCodes.View.FilterKindsMixed,
+                $"View '{viewName}' has find columns (isquickfindfields) nested in an ordinary filter, so one cannot be changed without the other. " +
+                "Use set-fetchxml to write the whole query. Nothing was changed.");
+    }
+
+    private static void GuardCanSetFindColumns(int queryType, IReadOnlyList<ViewFilterEntry> filters, string viewName)
+    {
+        if (queryType != QuickFindQueryType)
+            throw new PpdsException(ErrorCodes.View.NotQuickFind,
+                $"View '{viewName}' is not a Quick Find view ({GetQueryTypeLabel(queryType)}), so it has no find columns (isquickfindfields) to set. " +
+                "Name the table's Quick Find view, or use set-fetchxml to write the whole query. Nothing was changed.");
+
+        if (filters.Any(f => f.IsRelated && f.Kind != ViewFilterKind.Ordinary))
+            throw new PpdsException(ErrorCodes.View.FilterKindsMixed,
+                $"View '{viewName}' has find columns (isquickfindfields) on a related table, which set-filter does not replace. " +
+                "Use set-fetchxml to write the whole query. Nothing was changed.");
     }
 
     private static void GuardHasLayout(string? layoutXml, string viewName)
@@ -919,12 +957,49 @@ public class ViewService : IViewService
         return (sorts, filter);
     }
 
+    private const int QuickFindQueryType = 4;
+
+    /// <summary>
+    /// Every outermost filter of the view, in document order: those of its own table, and those of the related tables.
+    /// </summary>
+    internal static List<ViewFilterEntry> ListFilters(XDocument fetch)
+    {
+        var filters = new List<ViewFilterEntry>();
+        if (fetch.Descendants("entity").FirstOrDefault() is { } entityElem)
+            Collect(entityElem, null, null);
+        return filters;
+
+        void Collect(XElement table, string? relatedName, string? relatedAlias)
+        {
+            foreach (var child in table.Elements())
+            {
+                if (child.Name == "filter")
+                    filters.Add(new ViewFilterEntry(GetFilterKind(child), child.ToString(SaveOptions.DisableFormatting), relatedName, relatedAlias));
+                else if (child.Name == "link-entity")
+                    Collect(child, (string?)child.Attribute("name") ?? "", (string?)child.Attribute("alias"));
+            }
+        }
+    }
+
+    private static ViewFilterKind GetFilterKind(XElement filter)
+        => IsFindColumns(filter) ? ViewFilterKind.FindColumns
+            : filter.Descendants("filter").Any(IsFindColumns) ? ViewFilterKind.Mixed
+            : ViewFilterKind.Ordinary;
+
+    internal static bool IsFindColumns(XElement filter)
+        => ((string?)filter.Attribute("isquickfindfields"))?.Trim().ToLowerInvariant() is "1" or "true";
+
+    private static ViewFilterSummary Summarize(IReadOnlyList<ViewFilterEntry> filters) => new(
+        FindColumns: filters.Any(f => !f.IsRelated && f.Kind == ViewFilterKind.FindColumns),
+        Ordinary: filters.Any(f => !f.IsRelated && f.Kind == ViewFilterKind.Ordinary),
+        Related: filters.Any(f => f.IsRelated));
+
     internal static string GetQueryTypeLabel(int queryType) => queryType switch
     {
         0 => "Standard",
         1 => "Advanced Find Default",
         2 => "Associated",
-        4 => "Quick Find",
+        QuickFindQueryType => "Quick Find",
         _ => $"QueryType({queryType})"
     };
 
@@ -1038,14 +1113,26 @@ public class ViewService : IViewService
         var entityElem = fetch.Descendants("entity").FirstOrDefault();
         if (entityElem == null) return fetch;
 
-        entityElem.Element("filter")?.Remove();
-        entityElem.Add(filter);
+        var existing = entityElem.Elements("filter").ToList();
+        var isFindColumns = IsFindColumns(filter);
+        var sameKind = existing.Where(f => IsFindColumns(f) == isFindColumns).ToList();
+
+        // The new filter takes the place of the old one, so that the order of the filters does not change.
+        // Without an old one, an ordinary filter goes before the find columns, as in the view Dataverse creates.
+        if (sameKind.Count > 0)
+            sameKind[0].AddBeforeSelf(filter);
+        else if (!isFindColumns && existing.Count > 0)
+            existing[0].AddBeforeSelf(filter);
+        else
+            entityElem.Add(filter);
+
+        sameKind.Remove();
         return fetch;
     }
 
     internal static XDocument RemoveFilterElement(XDocument fetch)
     {
-        fetch.Descendants("entity").FirstOrDefault()?.Element("filter")?.Remove();
+        fetch.Descendants("entity").FirstOrDefault()?.Elements("filter").Where(f => !IsFindColumns(f)).Remove();
         return fetch;
     }
 
