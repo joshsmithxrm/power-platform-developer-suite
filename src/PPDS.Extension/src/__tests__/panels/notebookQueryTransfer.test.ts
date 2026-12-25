@@ -101,10 +101,18 @@ describe('Notebook to Data Explorer target transfer', () => {
         const posted = host.panels.at(-1).webview.postMessage;
         await panel.handleMessage({ command: 'convertQuery', sql: '<fetch><entity name="account"><attribute name="name"/></entity></fetch>', toLanguage: 'sql' });
         expect(posted).toHaveBeenLastCalledWith({ command: 'queryConverted', language: 'sql', content: expect.stringMatching(/select\s+name\s+from\s+account/i) });
+        expect(host.warning).not.toHaveBeenCalled();
         posted.mockClear();
         await panel.handleMessage({ command: 'convertQuery', sql: 'SELECT name FROM account', toLanguage: 'xml' });
         expect(posted).not.toHaveBeenCalled();
         expect(host.warning).toHaveBeenLastCalledWith(expect.stringContaining('cannot be converted to FetchXML'));
+    });
+
+    it('says what the converted SQL leaves out', async () => {
+        const { panel } = setupPanel();
+        await panel.handleMessage({ command: 'convertQuery', toLanguage: 'sql', sql: '<fetch><entity name="account"><link-entity name="contact" from="a" to="b" alias="c"><filter><condition attribute="x" operator="eq" value="1"/></filter></link-entity></entity></fetch>' });
+        expect(host.panels.at(-1).webview.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ command: 'queryConverted' }));
+        expect(host.warning).toHaveBeenCalledWith(expect.stringContaining('leaves out the filter on the joined table c'));
     });
 
     it.each(['environment', 'profile'])('refuses mismatched %s reuse at the panel cap', kind => {

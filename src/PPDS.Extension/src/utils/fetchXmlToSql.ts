@@ -28,6 +28,21 @@ interface TranspilationWarning {
 	readonly feature: string;
 }
 
+/** The attributes of a tag, as regex source: a quoted value may hold '>'. */
+const TAG_ATTRIBUTES = `(?:[^>"']|"[^"]*"|'[^']*')*?`;
+
+/** The condition operators that buildConditionSql can write. */
+const SQL_OPERATORS = new Set([
+	'eq', 'ne', 'lt', 'le', 'gt', 'ge', 'like', 'not-like', 'begins-with', 'not-begin-with',
+	'ends-with', 'not-end-with', 'null', 'not-null', 'in', 'not-in',
+]);
+
+/** A link-entity element of the main entity: its attribute string and what is inside it. */
+interface LinkElement {
+	readonly attributes: string;
+	readonly content: string;
+}
+
 /**
  * Parsed attribute from FetchXML.
  */
@@ -67,6 +82,8 @@ interface ParsedCondition {
 	operator: string;
 	value?: string;
 	values?: string[];
+	/** Whether it compares with another column (valueof) instead of a value */
+	comparesColumns: boolean;
 	/** End position in XML for comment association */
 	endPosition?: number | undefined;
 	/** Trailing comment text */
@@ -74,13 +91,11 @@ interface ParsedCondition {
 }
 
 /**
- * Parsed filter from FetchXML.
- * Note: Nested filters are not supported due to regex parsing limitations.
- * All conditions are flattened into a single AND/OR group.
+ * Parsed filter from FetchXML, with its conditions and nested filters in document order.
  */
 interface ParsedFilter {
 	type: 'and' | 'or';
-	conditions: ParsedCondition[];
+	children: (ParsedCondition | ParsedFilter)[];
 	/** End position in XML for comment association */
 	endPosition?: number | undefined;
 	/** Trailing comment text */
@@ -135,18 +150,23 @@ export class FetchXmlToSqlTranspiler {
 			}
 
 			// Check for unsupported features (paging only now - we support aggregates)
-			this.checkUnsupportedFeatures(trimmed, warnings);
-
-			// Parse XML comments
+			// Parse XML comments, then blank them, so that a commented-out element is not read. Positions stay.
 			const comments = this.parseXmlComments(trimmed);
+			const code = trimmed.replace(/<!--[\s\S]*?-->/g, (comment) => ' '.repeat(comment.length));
 
-			// Parse fetch element attributes
-			const top = this.extractAttribute(trimmed, 'fetch', 'top');
-			const distinctStr = this.extractAttribute(trimmed, 'fetch', 'distinct');
+			// The main entity's own elements, and its link-entities apart from them
+			const { own, links } = this.splitLinkEntities(code);
+
+			this.checkUnsupportedFeatures(code, links, warnings);
+
+			// Parse fetch element attributes; count is the page size, so TOP returns the same first page
+			const top = this.extractAttribute(code, 'fetch', 'top')
+				?? this.extractAttribute(code, 'fetch', 'count');
+			const distinctStr = this.extractAttribute(code, 'fetch', 'distinct');
 			const distinct = distinctStr?.toLowerCase() === 'true';
 
 			// Parse entity
-			const entityName = this.extractAttribute(trimmed, 'entity', 'name');
+			const entityName = this.extractAttribute(own, 'entity', 'name');
 			if (!entityName) {
 				return {
 					success: false,
@@ -157,19 +177,20 @@ export class FetchXmlToSqlTranspiler {
 			}
 
 			// Parse attributes
-			const hasAllAttributes = this.hasAllAttributes(trimmed);
+			const hasAllAttributes = this.hasAllAttributes(own);
 			const attributes = hasAllAttributes
 				? []
-				: this.parseAttributes(trimmed);
+				: this.parseAttributes(own);
 
 			// Parse link-entities
-			const linkEntities = this.parseLinkEntities(trimmed);
+			const linkEntities = this.parseLinkEntities(links);
 
 			// Parse filters
-			const filter = this.parseFilter(trimmed);
+			const filter = this.parseFilter(own);
+			this.checkConditions(filter, warnings);
 
 			// Parse orders
-			const orders = this.parseOrders(trimmed);
+			const orders = this.parseOrders(own);
 
 			// Associate comments with their nearest preceding elements
 			const leadingComments = this.associateComments(
@@ -213,6 +234,7 @@ export class FetchXmlToSqlTranspiler {
 	 */
 	private checkUnsupportedFeatures(
 		fetchXml: string,
+		links: readonly LinkElement[],
 		warnings: TranspilationWarning[]
 	): void {
 		// Check for paging - this is genuinely unsupported
@@ -230,12 +252,85 @@ export class FetchXmlToSqlTranspiler {
 		// Check for count attribute on fetch - will be converted to TOP
 		if (this.hasAttribute(fetchXml, 'fetch', 'count')) {
 			warnings.push({
-				message: 'Count attribute will be converted to TOP.',
+				message: this.hasAttribute(fetchXml, 'fetch', 'top')
+					? 'The count attribute is left out; TOP comes from the top attribute.'
+					: 'Count attribute will be converted to TOP.',
 				feature: 'count',
 			});
 		}
 
+		for (const link of links) {
+			const { own, links: nested } = this.splitLinkEntities(link.content);
+			const table = this.extractAttrValue(link.attributes, 'alias')
+				?? this.extractAttrValue(link.attributes, 'name') ?? 'without a name';
+			const leftOut = (what: string, feature: string): void => {
+				warnings.push({ message: `The SQL leaves out ${what} the joined table ${table}, so it can return other rows. Add it yourself.`, feature });
+			};
+			if (/<condition\s/i.test(own)) leftOut('the filter on', 'link-entity-filter');
+			if (nested.length > 0) leftOut('the join inside', 'nested-link-entity');
+			if (/<order\s/i.test(own)) leftOut('the sort order of', 'link-entity-order');
+			if (['name', 'from', 'to'].some((name) => !this.extractAttrValue(link.attributes, name))) {
+				leftOut('the join to', 'link-entity-columns');
+			}
+			const linkType = this.extractAttrValue(link.attributes, 'link-type')?.toLowerCase() ?? 'inner';
+			if (!['inner', 'outer', 'natural'].includes(linkType)) {
+				warnings.push({ message: `The SQL has a plain JOIN for the joined table ${table}, not its link type '${linkType}', so it can return other rows.`, feature: 'link-type' });
+			}
+		}
+
 		// Note: aggregate, distinct, groupby, and aggregate functions are now supported
+	}
+
+	/** Warns for conditions that have no SQL form here. */
+	private checkConditions(filter: ParsedFilter | null, warnings: TranspilationWarning[]): void {
+		for (const item of filter ? this.flatten(filter) : []) {
+			if ('children' in item) continue;
+			const what = item.comparesColumns ? 'comparison with another column'
+				: SQL_OPERATORS.has(item.operator.toLowerCase()) ? undefined : `operator '${item.operator}'`;
+			if (what) {
+				warnings.push({ message: `The ${what} in the condition on ${item.attribute} has no SQL form here. Correct that condition before you run the SQL.`, feature: 'condition' });
+			}
+		}
+	}
+
+	/** A filter with everything inside it, at any depth. */
+	private flatten(filter: ParsedFilter): (ParsedCondition | ParsedFilter)[] {
+		return [filter, ...filter.children.flatMap((child) => ('children' in child ? this.flatten(child) : [child]))];
+	}
+
+	/**
+	 * Separates the link-entity elements at the top level of the XML from the rest. In the rest they are
+	 * blanked with spaces, so that positions stay as they are.
+	 */
+	private splitLinkEntities(xml: string): { own: string; links: LinkElement[] } {
+		const links: LinkElement[] = [];
+		const tags = new RegExp(`<(/?)link-entity(?=[\\s/>])(${TAG_ATTRIBUTES})(/?)>`, 'gi');
+		let own = '';
+		let copied = 0;
+		let depth = 0;
+		let attributes = '';
+		let contentStart = 0;
+		for (const tag of xml.matchAll(tags)) {
+			const end = tag.index + tag[0].length;
+			if (tag[1] === '/') {
+				if (depth === 0) continue;
+				depth--;
+			} else {
+				if (depth === 0) {
+					own += xml.slice(copied, tag.index);
+					copied = tag.index;
+					attributes = tag[2] ?? '';
+					contentStart = end;
+				}
+				if (tag[3] !== '/') depth++;
+			}
+			if (depth === 0) {
+				links.push({ attributes, content: xml.slice(contentStart, tag.index) });
+				own += ' '.repeat(end - copied);
+				copied = end;
+			}
+		}
+		return { own: own + xml.slice(copied), links };
 	}
 
 	/**
@@ -345,7 +440,7 @@ export class FetchXmlToSqlTranspiler {
 		);
 		const doubleMatch = attrString.match(doubleQuotePattern);
 		if (doubleMatch) {
-			return doubleMatch[1];
+			return this.decodeXml(doubleMatch[1] ?? '');
 		}
 
 		const singleQuotePattern = new RegExp(
@@ -353,23 +448,29 @@ export class FetchXmlToSqlTranspiler {
 			'i'
 		);
 		const singleMatch = attrString.match(singleQuotePattern);
-		return singleMatch?.[1];
+		return singleMatch ? this.decodeXml(singleMatch[1] ?? '') : undefined;
+	}
+
+	/** Replaces XML character references, such as &amp; and &#39;, by their characters. */
+	private decodeXml(text: string): string {
+		const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+		return text.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|(amp|lt|gt|quot|apos));/gi, (whole, decimal?: string, hex?: string, name?: string) => {
+			if (name) return named[name.toLowerCase()] ?? whole;
+			const code = decimal ? parseInt(decimal, 10) : parseInt(hex ?? '', 16);
+			return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+		});
 	}
 
 	/**
 	 * Parses link-entity elements.
 	 */
-	private parseLinkEntities(xml: string): ParsedLinkEntity[] {
+	private parseLinkEntities(links: readonly LinkElement[]): ParsedLinkEntity[] {
 		const linkEntities: ParsedLinkEntity[] = [];
 
-		// Find all link-entity elements (simplified - doesn't handle nesting)
-		const linkPattern =
-			/<link-entity\s+([^>]*)>([\s\S]*?)<\/link-entity>/gi;
-		let match;
-
-		while ((match = linkPattern.exec(xml)) !== null) {
-			const attrString = match[1] ?? '';
-			const content = match[2] ?? '';
+		for (const link of links) {
+			const attrString = link.attributes;
+			// Joins inside this one are left out, with a warning
+			const content = this.splitLinkEntities(link.content).own;
 
 			const name = this.extractAttrValue(attrString, 'name');
 			const from = this.extractAttrValue(attrString, 'from');
@@ -424,93 +525,67 @@ export class FetchXmlToSqlTranspiler {
 	}
 
 	/**
-	 * Parses filter element from FetchXML.
-	 * Note: Nested filters are flattened - all conditions are extracted
-	 * and joined with the parent filter's type (AND/OR).
-	 * Captures end position for comment association.
-	 * Limitation: Lazy match stops at the first </filter>, so conditions
-	 * after a nested </filter> within the same parent are not captured.
-	 * This is a trade-off — greedy match incorrectly spans across separate
-	 * entity filters in multi-entity FetchXML, which is worse.
-	 */
-	private parseFilter(xml: string): ParsedFilter | null {
-		// Find the first filter element — lazy match to avoid spanning across
-		// separate entity filters in multi-entity FetchXML
-		const filterMatch = xml.match(
-			/<filter([^>]*)>([\s\S]*?)<\/filter>/i
-		);
-
-		if (!filterMatch) {
-			return null;
-		}
-
-		const attrString = filterMatch[1] ?? '';
-		const content = filterMatch[2] ?? '';
-
-		const filterType =
-			(this.extractAttrValue(attrString, 'type')?.toLowerCase() as
-				| 'and'
-				| 'or') ?? 'and';
-
-		// Calculate filter start position for condition offsets
-		const filterStartIndex = filterMatch.index ?? 0;
-		const contentStart = xml.indexOf(content, filterStartIndex);
-
-		// Parse all conditions (including those in nested filters)
-		const conditions = this.parseConditions(content, contentStart);
-
-		// Calculate end position (after </filter>)
-		const endPosition = filterStartIndex + filterMatch[0].length;
-
-		return {
-			type: filterType,
-			conditions,
-			endPosition,
-		};
-	}
-
-	/**
-	 * Parses condition elements.
+	 * Parses the filters of the main entity, with nested filters as a tree.
+	 * Several filters next to each other all apply, so they are joined with AND.
 	 * Captures end positions for comment association.
 	 */
-	private parseConditions(content: string, contentOffset: number = 0): ParsedCondition[] {
-		const conditions: ParsedCondition[] = [];
+	private parseFilter(xml: string): ParsedFilter | null {
+		const root: ParsedFilter = { type: 'and', children: [] };
+		const open = [root];
+		const tags = new RegExp(
+			`<condition\\s(${TAG_ATTRIBUTES})(?:/>|>([\\s\\S]*?)</condition\\s*>)|<filter(?=[\\s/>])(${TAG_ATTRIBUTES})(/?)>|</filter\\s*>`,
+			'gi'
+		);
 
-		// Parse simple conditions (not inside nested filters)
-		const conditionPattern =
-			/<condition\s+([^>]*?)(?:\/>|>([\s\S]*?)<\/condition>)/gi;
-		let match;
-
-		while ((match = conditionPattern.exec(content)) !== null) {
-			const attrString = match[1] ?? '';
-			const innerContent = match[2];
-
-			const attribute = this.extractAttrValue(attrString, 'attribute');
-			const operator = this.extractAttrValue(attrString, 'operator');
-			const value = this.extractAttrValue(attrString, 'value');
-
-			if (attribute && operator) {
-				// Calculate end position in original XML
-				const endPosition = contentOffset + match.index + match[0].length;
-				const condition: ParsedCondition = { attribute, operator, endPosition };
-
-				if (value !== undefined) {
-					condition.value = value;
-				}
-
-				// Parse values for IN operator
-				if (innerContent) {
-					const values = this.parseConditionValues(innerContent);
-					if (values.length > 0) {
-						condition.values = values;
-					}
-				}
-
-				conditions.push(condition);
+		for (const tag of xml.matchAll(tags)) {
+			const parent = open[open.length - 1] ?? root;
+			const endPosition = tag.index + tag[0].length;
+			if (tag[1] !== undefined) {
+				const condition = this.parseCondition(tag[1], tag[2], endPosition);
+				if (condition) parent.children.push(condition);
+			} else if (tag[3] !== undefined) {
+				const type = this.extractAttrValue(tag[3], 'type')?.toLowerCase() === 'or' ? 'or' : 'and';
+				const filter: ParsedFilter = { type, children: [], endPosition };
+				parent.children.push(filter);
+				if (tag[4] !== '/') open.push(filter);
+			} else if (open.length > 1) {
+				parent.endPosition = endPosition;
+				open.pop();
 			}
 		}
 
-		return conditions;
+		const [only] = root.children;
+		if (root.children.length === 1 && only && 'children' in only) return only;
+		return root.children.length > 0 ? root : null;
+	}
+
+	/**
+	 * Parses a condition element from its attributes and what is inside it.
+	 */
+	private parseCondition(attrString: string, content: string | undefined, endPosition: number): ParsedCondition | null {
+		const attribute = this.extractAttrValue(attrString, 'attribute');
+		const operator = this.extractAttrValue(attrString, 'operator');
+		if (!attribute || !operator) return null;
+
+		// entityname puts a condition of the main filter on a joined table
+		const table = this.extractAttrValue(attrString, 'entityname');
+		const condition: ParsedCondition = {
+			attribute: table ? `${table}.${attribute}` : attribute,
+			operator,
+			comparesColumns: this.extractAttrValue(attrString, 'valueof') !== undefined,
+			endPosition,
+		};
+		const value = this.extractAttrValue(attrString, 'value');
+		if (value !== undefined) {
+			condition.value = value;
+		}
+
+		// Parse values for IN operator
+		const values = this.parseConditionValues(content ?? '');
+		if (values.length > 0) {
+			condition.values = values;
+		}
+		return condition;
 	}
 
 	/**
@@ -524,7 +599,7 @@ export class FetchXmlToSqlTranspiler {
 		while ((match = valuePattern.exec(content)) !== null) {
 			const value = match[1];
 			if (value !== undefined) {
-				values.push(value);
+				values.push(this.decodeXml(value));
 			}
 		}
 
@@ -625,15 +700,11 @@ export class FetchXmlToSqlTranspiler {
 		}
 
 		if (filter) {
-			// Add individual conditions
-			for (const condition of filter.conditions) {
-				if (condition.endPosition !== undefined) {
-					elements.push({ endPosition: condition.endPosition, element: condition });
+			// The conditions, and the filters themselves (for comments after </filter>)
+			for (const item of this.flatten(filter)) {
+				if (item.endPosition !== undefined) {
+					elements.push({ endPosition: item.endPosition, element: item });
 				}
-			}
-			// Also add the filter itself (for comments after </filter>)
-			if (filter.endPosition !== undefined) {
-				elements.push({ endPosition: filter.endPosition, element: filter });
 			}
 		}
 
@@ -822,31 +893,21 @@ export class FetchXmlToSqlTranspiler {
 	private buildMultilineWhereClause(filter: ParsedFilter): string[] {
 		const lines: string[] = [];
 
-		if (filter.conditions.length === 0) {
-			return lines;
-		}
-
 		const connector = filter.type === 'or' ? 'OR' : 'AND';
 
-		for (let i = 0; i < filter.conditions.length; i++) {
-			const condition = filter.conditions[i];
-			if (condition === undefined) continue;
-
-			const conditionSql = this.buildConditionSql(condition);
+		for (const child of filter.children) {
+			// A nested filter goes on one line, so its comments follow at the end of that line
+			const nested = 'children' in child;
+			const conditionSql = nested ? this.buildFilterGroup(child) : this.buildConditionSql(child);
 			if (!conditionSql) continue;
 
-			let line: string;
-			if (i === 0) {
-				// First condition starts with WHERE
-				line = `WHERE ${conditionSql}`;
-			} else {
-				// Subsequent conditions with AND/OR
-				line = `  ${connector} ${conditionSql}`;
-			}
+			// First condition starts with WHERE, subsequent conditions with AND/OR
+			let line = lines.length === 0 ? `WHERE ${conditionSql}` : `  ${connector} ${conditionSql}`;
 
-			// Add trailing comment if present
-			if (condition.trailingComment) {
-				line += ` -- ${condition.trailingComment}`;
+			for (const item of nested ? this.flatten(child) : [child]) {
+				if (item.trailingComment) {
+					line += ` -- ${item.trailingComment}`;
+				}
 			}
 
 			lines.push(line);
@@ -859,6 +920,16 @@ export class FetchXmlToSqlTranspiler {
 		}
 
 		return lines;
+	}
+
+	/**
+	 * Builds a nested filter as one expression, in parentheses when it joins several parts.
+	 */
+	private buildFilterGroup(filter: ParsedFilter): string {
+		const parts = filter.children
+			.map((child) => ('children' in child ? this.buildFilterGroup(child) : this.buildConditionSql(child)))
+			.filter((part) => part !== '');
+		return parts.length > 1 ? `(${parts.join(filter.type === 'or' ? ' OR ' : ' AND ')})` : parts[0] ?? '';
 	}
 
 	/**
