@@ -126,16 +126,19 @@ const table = new DataTable<WebResourceInfoDto>({
                 }
                 return escapeHtml(r.name);
             },
+            sortValue: (r) => r.name,
         },
         {
             key: 'displayName',
             label: 'Display Name',
             render: (r) => escapeHtml(r.displayName ?? '\u2014'),
+            sortValue: (r) => r.displayName ?? '\u2014',
         },
         {
             key: 'typeName',
             label: 'Type',
             render: (r) => typeBadgeHtml(r.typeName),
+            sortValue: (r) => r.typeName,
         },
         {
             key: 'isManaged',
@@ -253,7 +256,9 @@ textOnlyCb.addEventListener('change', () => {
 });
 
 // ── Search filter ──
-function applySearchFilter(): void {
+/** `grown` says that the list has only grown, so the table keeps its place. */
+function applySearchFilter(grown = false): void {
+    cancelPageDraw();
     if (!allResources) return;
     const term = searchTerm.toLowerCase();
     const filtered = term.length === 0
@@ -263,9 +268,19 @@ function applySearchFilter(): void {
             || (r.displayName ?? '').toLowerCase().includes(term)
             || r.typeName.toLowerCase().includes(term)
         );
-    table.setItems(filtered);
+    if (grown) table.updateItems(filtered);
+    else table.setItems(filtered);
     // WR-03: Update server-search banner visibility
     updateServerSearchBanner();
+}
+
+/** Pages arrive faster than a long list can be sorted and drawn, so several share one drawing (#2632). */
+const PAGE_DRAW_DELAY_MS = 200;
+let pageDrawTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelPageDraw(): void {
+    if (pageDrawTimer !== null) clearTimeout(pageDrawTimer);
+    pageDrawTimer = null;
 }
 
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -347,21 +362,22 @@ onHostMessage<WebResourcesPanelHostToWebview>(msg => {
             serverTotalCount = msg.totalCount;
             isLoadingMore = msg.loadedSoFar < msg.totalCount;
             allResources = (allResources ?? []).concat(msg.resources);
-            applySearchFilter();
+            pageDrawTimer ??= setTimeout(() => applySearchFilter(true), PAGE_DRAW_DELAY_MS);
             break;
         case 'webResourcesLoadComplete':
             // WR-04: All pages received for this request
             if (msg.requestId !== lastRequestId) break;
             serverTotalCount = msg.totalCount;
             isLoadingMore = false;
-            // Re-render status bar and hide the server-search banner if showing
-            applySearchFilter();
+            // Draw what is still waiting, and hide the server-search banner if showing
+            applySearchFilter(true);
             break;
         case 'filterState':
             solutionFilter.setSelectedId(msg.solutionId);
             textOnlyCb.checked = msg.textOnly;
             break;
         case 'loading':
+            cancelPageDraw();
             if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading web resources...</div></div>';
             statusText.textContent = 'Loading...';
@@ -373,6 +389,7 @@ onHostMessage<WebResourcesPanelHostToWebview>(msg => {
         case 'error':
             (refreshBtn as HTMLButtonElement).disabled = false;
             refreshBtn.textContent = 'Refresh';
+            cancelPageDraw();
             content.innerHTML = '<div class="error-state">' + escapeHtml(msg.message) + '</div>';
             statusText.textContent = 'Error';
             isLoadingMore = false;
