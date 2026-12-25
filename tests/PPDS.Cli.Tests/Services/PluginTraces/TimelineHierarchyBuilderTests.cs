@@ -376,6 +376,31 @@ public class TimelineHierarchyBuilderTests
 
     #endregion
 
+    /// <summary>
+    /// Dataverse writes a trace when the plugin is done, so the one that caused another can be written after it.
+    /// </summary>
+    [Fact]
+    public void BuildWithPositioning_OrdersByWhenThePluginsStarted()
+    {
+        var parent = CreateTraceInfo(depth: 1, createdOn: BaseTime.AddSeconds(9), durationMs: 1000) with { ExecutionStartTime = BaseTime };
+        var child = CreateTraceInfo(depth: 2, createdOn: BaseTime.AddSeconds(8), durationMs: 100) with { ExecutionStartTime = BaseTime.AddMilliseconds(500) };
+
+        var root = TimelineHierarchyBuilder.BuildWithPositioning([child, parent]).Should().ContainSingle().Subject;
+
+        root.Trace.Should().Be(parent);
+        root.Children.Should().ContainSingle().Which.OffsetPercent.Should().Be(50);
+        TimelineHierarchyBuilder.GetTotalDuration([child, parent]).Should().Be(1000);
+    }
+
+    [Fact]
+    public void Build_OrdersByWhenTheTracesWereWritten_WhenOneHasNoStart()
+    {
+        var first = CreateTraceInfo(depth: 1, createdOn: BaseTime);
+        var second = CreateTraceInfo(depth: 1, createdOn: BaseTime.AddSeconds(1)) with { ExecutionStartTime = BaseTime.AddSeconds(-5) };
+
+        TimelineHierarchyBuilder.Build([second, first]).Select(n => n.Trace).Should().Equal(first, second);
+    }
+
     #region Helper Methods
 
     private static PluginTraceInfo CreateTraceInfo(

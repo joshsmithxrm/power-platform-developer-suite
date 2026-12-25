@@ -20,7 +20,8 @@ internal sealed record FakeTraceRow(
     int Mode = 0,
     int? DurationMs = null,
     string? ExceptionDetails = null,
-    Guid? CorrelationId = null)
+    Guid? CorrelationId = null,
+    Guid? StepId = null)
 {
     public Guid Id { get; } = Guid.NewGuid();
 }
@@ -36,6 +37,9 @@ internal sealed class PluginTraceTableFake
     private readonly object _gate = new();
     private readonly Dictionary<Guid, FakeTraceRow> _rows;
     private readonly Mock<IPooledClient> _client = new(MockBehavior.Loose);
+
+    /// <summary>The steps that exist, by ID, with their stage.</summary>
+    public Dictionary<Guid, int> StepStages { get; } = new();
 
     public PluginTraceTableFake(IEnumerable<FakeTraceRow> rows)
     {
@@ -119,6 +123,12 @@ internal sealed class PluginTraceTableFake
             }
 
             var expression = (QueryExpression)query;
+            if (expression.EntityName == "sdkmessageprocessingstep")
+            {
+                return new EntityCollection(expression.Criteria.Conditions.Single().Values.Cast<Guid>().Where(StepStages.ContainsKey)
+                    .Select(id => new Entity("sdkmessageprocessingstep", id) { ["stage"] = new OptionSetValue(StepStages[id]) }).ToList());
+            }
+
             if (expression.Criteria.FilterOperator != LogicalOperator.And ||
                 expression.Criteria.Filters.Any(f => f.FilterOperator != LogicalOperator.Or || f.Filters.Count > 0))
             {
@@ -132,7 +142,7 @@ internal sealed class PluginTraceTableFake
                 .Where(r => conditions.All(c => Matches(r, c)))
                 .Where(r => expression.Criteria.Filters.All(f => f.Conditions.Any(c => Matches(r, c))))
                 .Take(top)
-                .Select(r => new Entity("plugintracelog", r.Id) { ["createdon"] = r.CreatedOnUtc, ["typename"] = r.TypeName })
+                .Select(r => new Entity("plugintracelog", r.Id) { ["createdon"] = r.CreatedOnUtc, ["typename"] = r.TypeName, ["pluginstepid"] = r.StepId })
                 .ToList();
             return new EntityCollection(matches);
         }
