@@ -238,7 +238,7 @@ public class RelationshipProcessorTests
     [Theory]
     [InlineData("account")]
     [InlineData("Account")]
-    public async Task ProcessAsync_LinkBetweenRowsOfOneTable_SendsTheSourceAsReferenced(string targetTable)
+    public async Task ProcessAsync_LinkBetweenRowsOfOneTable_SendsTheSourceAsReferencing(string targetTable)
     {
         var (source, first, second) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var ids = new IdMappingCollection();
@@ -259,7 +259,7 @@ public class RelationshipProcessorTests
         {
             if (request.Relationship.PrimaryEntityRole is null)
                 throw new InvalidOperationException("Entity role must be specified for reflexive relationship 'new_account_account'.");
-            request.Relationship.PrimaryEntityRole.Should().Be(EntityRole.Referenced);
+            request.Relationship.PrimaryEntityRole.Should().Be(EntityRole.Referencing);
             request.Target.Id.Should().Be(source);
             made.AddRange(request.RelatedEntities.Select(r => r.Id));
         });
