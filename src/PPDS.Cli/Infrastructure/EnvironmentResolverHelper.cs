@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
 using PPDS.Auth;
@@ -37,6 +38,23 @@ public sealed class ResolvedEnvironment
 /// </summary>
 public static class EnvironmentResolverHelper
 {
+    // A complete Dataverse host in any cloud. It matches the whole value, so no other host can contain it.
+    private static readonly Regex DataverseHost = new(
+        @"^[a-z0-9-]+(\.api)?\.crm[0-9]*\.(dynamics\.com|dynamics\.cn|microsoftdynamics\.us|appsplatform\.us)\z",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The https address of a Dataverse host typed without a scheme, for a profile that cannot use Global Discovery, such
+    /// as a service principal: a complete host needs no lookup. Any other value comes back unchanged.
+    /// </summary>
+    internal static string HostToUrl(AuthProfile profile, string environmentIdentifier)
+    {
+        var host = environmentIdentifier.Trim().TrimEnd('/');
+        return !GlobalDiscoveryService.SupportsGlobalDiscovery(profile.AuthMethod) && DataverseHost.IsMatch(host)
+            ? "https://" + host
+            : environmentIdentifier;
+    }
+
     /// <summary>
     /// Resolves an environment identifier to a URL using the profile's discovered environments.
     /// </summary>

@@ -127,6 +127,8 @@ public static class ProfileServiceFactory
             return (profile.Environment.Url, profile.Environment.DisplayName, profile.Environment.EnvironmentId);
         }
 
+        environmentOverride = EnvironmentResolverHelper.HostToUrl(profile, environmentOverride);
+
         // Check if it's already a URL
         if (Uri.TryCreate(environmentOverride, UriKind.Absolute, out var uri) &&
             (uri.Scheme == "https" || uri.Scheme == "http"))

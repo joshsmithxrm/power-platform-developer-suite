@@ -179,6 +179,31 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Assert.Equal(expected, provider.GetRequiredService<ResolvedConnectionInfo>().EnvironmentId);
     }
 
+    /// <summary>A service principal cannot use Global Discovery, but a complete host needs no lookup.</summary>
+    [Theory]
+    [InlineData("dev.crm.dynamics.com", "https://dev.crm.dynamics.com")]
+    [InlineData("Dev.api.crm4.dynamics.com/", "https://dev.api.crm4.dynamics.com")]
+    [InlineData("dev.crm.microsoftdynamics.us", "https://dev.crm.microsoftdynamics.us")]
+    public async Task ServicePrincipal_TheHostWithoutAScheme_ConnectsToItsHttpsAddress(string typed, string expected)
+    {
+        await SaveProfilesAsync();
+
+        await using var provider = await ProfileServiceFactory.CreateFromProfileAsync("p", typed);
+
+        await AssertBindingAsync(provider, expected, AppP);
+    }
+
+    [Theory]
+    [InlineData("Dev")]
+    [InlineData("dev.crm.dynamics.com.example.test")]
+    [InlineData("example.test/dev.crm.dynamics.com")]
+    public async Task ServicePrincipal_AnythingElse_IsStillRefused(string typed)
+    {
+        await SaveProfilesAsync();
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => ProfileServiceFactory.CreateFromProfileAsync("p", typed));
+    }
+
     [Fact]
     public async Task NamedPool_RetainsItsBindingWhenTheAmbientTargetChanges()
     {
