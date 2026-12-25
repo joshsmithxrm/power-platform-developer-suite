@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Xrm.Sdk.Messages;
 using Moq;
+using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Import;
 using PPDS.Migration.Import.Handlers;
@@ -198,6 +199,45 @@ public class StateTransitionProcessorTests
         _client.Verify(
             c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("CloseIncident", true)]
+    [InlineData(null, false)]
+    [InlineData("CloseIncident", false)]
+    public async Task StateChange_CarriesTheBypassOptionsOnlyWhenGiven(string? message, bool bypass)
+    {
+        var recordId = Guid.NewGuid();
+        var context = CreateContext();
+        if (bypass)
+        {
+            context.Options.BypassCustomPlugins = CustomLogicBypass.All;
+            context.Options.BypassPowerAutomateFlows = true;
+        }
+        context.StateTransitions.Add("incident", recordId, new StateTransitionData
+        {
+            EntityName = "incident",
+            RecordId = recordId,
+            StateCode = 1,
+            StatusCode = 5,
+            SdkMessage = message
+        });
+        SetupRetrieveState(recordId, stateCode: 0);
+        OrganizationRequest? sent = null;
+        _client.Setup(c => c.ExecuteAsync(
+                It.Is<OrganizationRequest>(r => r.RequestName == (message ?? "SetState")),
+                It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((r, _) => sent = r)
+            .ReturnsAsync(new OrganizationResponse());
+
+        await _sut.ProcessAsync(context, CancellationToken.None);
+
+        sent.Should().NotBeNull();
+        sent!.Parameters.TryGetValue("BypassBusinessLogicExecution", out var plugins);
+        sent.Parameters.TryGetValue("SuppressCallbackRegistrationExpanderJob", out var flows);
+        plugins.Should().Be(bypass ? "CustomSync,CustomAsync" : null);
+        flows.Should().Be(bypass ? true : null);
     }
 
     [Theory]
