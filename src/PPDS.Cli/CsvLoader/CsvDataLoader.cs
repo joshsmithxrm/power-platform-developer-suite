@@ -870,7 +870,7 @@ public sealed class CsvDataLoader
             {
                 var keyHeaders = keyFields.Select(k => FindHeaderForField(headers, mappings, k)!).Distinct().ToList();
                 problems.Add(new DataValueProblem(rowNumber, keyHeaders is [var single] ? single : null,
-                    $"The alternate key {string.Join(", ", keyHeaders.Select(h => ShownKey(h, Cell(h))))} is also on row " +
+                    $"The alternate key ({string.Join(", ", keyHeaders)}) of this row is also on row " +
                     $"{rowOfKey[KeyText(entity.KeyAttributes)]}, and only one of the rows could stay in the record. Leave one of them out."));
                 hasError = true;
             }
@@ -965,19 +965,6 @@ public sealed class CsvDataLoader
         };
         return $"{text.Length}:{text}";
     }));
-
-    /// <summary>A key column with its value for a message: short, on one line, and without the value when that is an id.</summary>
-    private static string ShownKey(string header, string cell)
-    {
-        const int maxShown = 50;
-        if (Guid.TryParse(cell, out _))
-        {
-            return header;
-        }
-
-        var text = string.Concat(cell.Take(maxShown).Select(c => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format ? ' ' : c));
-        return $"{header} '{text}{(cell.Length > maxShown ? "..." : "")}'";
-    }
 
     /// <summary>Whether the header is mapped to a column and not skipped; if so, its mapping and that column's name.</summary>
     private static bool TryGetMappedColumn(

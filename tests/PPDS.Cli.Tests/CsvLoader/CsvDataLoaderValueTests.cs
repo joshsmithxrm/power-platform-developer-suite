@@ -520,7 +520,9 @@ public sealed class CsvDataLoaderValueTests : IDisposable
         // Batches run in parallel, so which of the two rows stayed in the record changed from run to run.
         var run = await LoadAsync(Csv("test_code,test_name\nK1,first\nK2,second\nk1,third\n"), dryRun, key: "test_code");
         AssertRefused(run, "3:test_code");
-        Assert.Contains("'k1' is also on row 1", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
+        Assert.Contains("(test_code) of this row is also on row 1", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
+        // No refusal repeats the content of a cell, the key included.
+        Assert.DoesNotContain("k1", run.Refusal.UserMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -528,7 +530,8 @@ public sealed class CsvDataLoaderValueTests : IDisposable
     {
         var run = await LoadAsync(Csv("test_code,test_rate,test_name\nK1,1.5,first\nK1,2,second\nK1,1.50,third\n"), key: "test_code,test_rate");
         AssertRefused(run, "3:");
-        Assert.Contains("test_code 'K1', test_rate '1.50' is also on row 1", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
+        Assert.Contains("(test_code, test_rate) of this row is also on row 1", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("1.50", run.Refusal.UserMessage, StringComparison.Ordinal);
 
         var distinct = await LoadAsync(Csv("test_code,test_rate,test_name\nK1,1.5,first\nK1,2,second\nK11,0.5,third\n"), key: "test_code,test_rate");
         Assert.Null(distinct.Refusal);
