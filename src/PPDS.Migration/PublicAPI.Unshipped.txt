@@ -1,1 +1,2 @@
 #nullable enable
+const PPDS.Migration.Progress.ImportWarningCodes.InactiveInTarget = "INACTIVE_IN_TARGET" -> string!

@@ -270,6 +270,7 @@ namespace PPDS.Migration.Import
             var fileErrors = new List<MigrationError>();
             var fileWarningAdded = false;
             var fileErrorsRecorded = false;
+            var statusReasonsReturned = false;
             var stateChangesReturned = false;
             Queue<(IPostImportHandler Handler, string Table)>? handlerWork = null;
             var step = LaterStep.None;
@@ -360,6 +361,11 @@ namespace PPDS.Migration.Import
                     rejections = Array.Empty<MigrationError>();
 
                 // State changes refused before the phase stopped keep their errors. Once it returned, they are in errors.
+                if (step == LaterStep.StatusReasons && !statusReasonsReturned)
+                {
+                    foreach (var error in context.StatusReasons.Errors)
+                        errors.Enqueue(error);
+                }
                 if (step == LaterStep.StateChanges && !stateChangesReturned)
                 {
                     foreach (var error in context.StateChanges.Errors)
@@ -475,7 +481,17 @@ namespace PPDS.Migration.Import
                     fileColumnResult = PhaseResult.Skipped();
                 }
 
-                // Phase 3: Process state transitions
+                // Phase 3a: Set the status reasons of active records, before a state change makes another record read-only
+                step = LaterStep.StatusReasons;
+                if (!context.ActiveStatusReasons.IsEmpty)
+                    observers.Observe(() => context.OutputManager?.LogProgress("Starting status reasons phase"),
+                        ObserverSource.Progress);
+                var statusReasonResult = await new StatusReasonProcessor(_connectionPool, _prober, _logger)
+                    .ProcessAsync(context, cancellationToken).ConfigureAwait(false);
+                statusReasonsReturned = true;
+                ReportPhaseErrors(statusReasonResult);
+
+                // Phase 3b: Process state transitions
                 step = LaterStep.StateChanges;
                 PhaseResult stateTransitionResult;
                 if (_stateTransitionProcessor != null)
@@ -576,7 +592,7 @@ namespace PPDS.Migration.Import
                 return BuildImportResult(
                     completedTiers, entityResults, errors, warnings,
                     totalImported, data.TotalRecordCount, CountSkipTableRecords(data), deferredResult, stateTransitionResult, relationshipResult,
-                    fileColumnResult.FailureCount + handlerErrors.Count, data,
+                    fileColumnResult.FailureCount + statusReasonResult.FailureCount + handlerErrors.Count, data,
                     stopwatch.Elapsed, phase1Duration, phase2Duration, phase4Duration,
                     options, context.TrackedProgress);
             }
@@ -1134,7 +1150,7 @@ namespace PPDS.Migration.Import
         }
 
         // The steps that run after all records are written, in order.
-        private enum LaterStep { None, DeferredLookups, Files, StateChanges, PostImportHandlers, Associations }
+        private enum LaterStep { None, DeferredLookups, Files, StatusReasons, StateChanges, PostImportHandlers, Associations }
 
         /// <summary>
         /// Says what an import that stopped after writing its records left undone, in the step it stopped in and in the
@@ -1168,6 +1184,9 @@ namespace PPDS.Migration.Import
             if (stoppedAt <= LaterStep.Files)
                 AddStep(data.FileData.Sum(table => table.Value.Count(file => context.TryGetWrittenId(table.Key, file.RecordId, out _))),
                     context.FileUploads, "file upload(s)");
+            if (stoppedAt <= LaterStep.StatusReasons)
+                AddStep(context.ActiveStatusReasons.Sum(table => table.Value.Keys.Count(id => context.TryGetWrittenId(table.Key, id, out _))),
+                    context.StatusReasons, "status reason(s) of active records");
             if (stoppedAt <= LaterStep.StateChanges)
                 AddStep(context.StateTransitions.GetEntityNames().Sum(table => context.StateTransitions.GetTransitions(table)
                     .Count(change => context.TryGetWrittenId(table, change.RecordId, out _))), context.StateChanges, "state or status change(s)");
@@ -1584,6 +1603,7 @@ namespace PPDS.Migration.Import
             List<Guid?>? ownerMappingList = options.ImpersonateOwners ? new List<Guid?>() : null;
             var teamsNotImported = new TeamReferenceTally(entityName, tierNumber);
             var pendingStates = new List<(Guid Id, StateTransitionData Transition)>();
+            var activeReasons = new List<(Guid Id, int Reason)>();
             foreach (var source in records)
             {
                 // Keep the caller's payload intact for verification and resume.
@@ -1608,6 +1628,7 @@ namespace PPDS.Migration.Import
 
                 // Step 2: Collect state transitions (before stripping statecode/statuscode)
                 // Use first matching handler only — each entity has at most one handler by design.
+                var statesBefore = pendingStates.Count;
                 var stateHandler = _stateTransitionHandlers.FirstOrDefault(h => h.CanHandle(entityName));
                 if (stateHandler != null)
                 {
@@ -1633,6 +1654,17 @@ namespace PPDS.Migration.Import
                             StatusCode = stc
                         }));
                     }
+                }
+
+                // Step 2c: The status reason of an active record is set after the write, when the target's state is known.
+                // A duplicate detection rule is left out: its state 0 is "unpublished", and publishing sets its reason.
+                if (pendingStates.Count == statesBefore
+                    && record.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0
+                    && record.GetAttributeValue<OptionSetValue>("statuscode") is { } reason
+                    && !entityName.Equals("duplicaterule", StringComparison.OrdinalIgnoreCase)
+                    && TargetHas(fieldMetadata, "statecode") && TargetHas(fieldMetadata, "statuscode"))
+                {
+                    activeReasons.Add((record.Id, reason.Value));
                 }
 
                 // Step 3: Strip statecode and statuscode from ALL records (AC-05)
@@ -1843,6 +1875,13 @@ namespace PPDS.Migration.Import
                 if (written.Contains(entityName, id))
                     context.StateTransitions.Add(entityName, id, transition);
             }
+            // A record that the file lists twice, and that has a state change too, gets only the state change.
+            var changesState = pendingStates.Select(pending => pending.Id).ToHashSet();
+            foreach (var (id, reason) in activeReasons)
+            {
+                if (written.Contains(entityName, id) && !changesState.Contains(id))
+                    context.ActiveStatusReasons.GetOrAdd(entityName, _ => new Dictionary<Guid, int>())[id] = reason;
+            }
             if (result.LaterPhasesSkipped)
                 warnings.AddWarning(new ImportWarning
                 {
@@ -1868,6 +1907,10 @@ namespace PPDS.Migration.Import
             }
             result.Success = !result.LaterPhasesSkipped && bulkResult.FailureCount == 0 && bulkResult.SuccessCount == preparedRecords.Count;
         }
+
+        // A column that the target lacks was reported before the first write. Without metadata, Dataverse decides.
+        private static bool TargetHas(IReadOnlyDictionary<string, FieldValidity> fields, string column) =>
+            fields.Count == 0 || fields.ContainsKey(column);
 
         // The shared SDK counts all unsuccessful operations. Only migration separates
         // confirmed row failures from writes that still require target verification.
@@ -2311,7 +2354,7 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>The key column of a table. For activities, such as a task, it is not named after the table (#2447).</summary>
-        private static string PrimaryKeyOf(MigrationSchema schema, string table) =>
+        internal static string PrimaryKeyOf(MigrationSchema schema, string table) =>
             schema.Entities.FirstOrDefault(e => e.LogicalName.Equals(table, StringComparison.OrdinalIgnoreCase))?.PrimaryIdField
                 is { Length: > 0 } key ? key : $"{table}id";
 

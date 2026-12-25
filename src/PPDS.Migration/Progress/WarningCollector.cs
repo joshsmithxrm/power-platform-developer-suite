@@ -9,12 +9,12 @@ namespace PPDS.Migration.Progress
     /// </summary>
     internal class WarningCollector : IWarningCollector
     {
-        private readonly ConcurrentBag<ImportWarning> _warnings = new();
+        private readonly ConcurrentQueue<ImportWarning> _warnings = new();
 
         /// <inheritdoc />
         public void AddWarning(ImportWarning warning)
         {
-            _warnings.Add(warning);
+            _warnings.Enqueue(warning);
         }
 
         /// <inheritdoc />
