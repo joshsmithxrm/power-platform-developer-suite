@@ -405,35 +405,24 @@ export class DataverseNotebookController implements vscode.Disposable {
             vscode.workspace.onDidChangeTextDocument(event => {
                 if (event.document.uri.scheme !== 'vscode-notebook-cell') return;
 
-                const notebook = vscode.workspace.notebookDocuments.find(
-                    nb => nb.notebookType === 'ppdsnb' &&
-                          nb.getCells().some(c => c.document.uri.toString() === event.document.uri.toString())
-                );
-                if (!notebook) return;
+                const cell = vscode.workspace.notebookDocuments
+                    .filter(nb => nb.notebookType === 'ppdsnb')
+                    .flatMap(nb => nb.getCells())
+                    .find(c => c.document.uri.toString() === event.document.uri.toString());
+                if (cell?.kind !== vscode.NotebookCellKind.Code) return;
 
                 const content = event.document.getText().trim();
                 if (!content) return;
 
-                let contentToAnalyze: string;
-                if (event.contentChanges.length === 1) {
-                    const change = event.contentChanges[0];
-                    if (change && change.text.length > AUTO_SWITCH_THRESHOLD && change.text.trim().length > 0) {
-                        contentToAnalyze = change.text.trim();
-                    } else if (content.length <= AUTO_SWITCH_THRESHOLD) {
-                        contentToAnalyze = content;
-                    } else {
-                        return;
-                    }
-                } else if (content.length <= AUTO_SWITCH_THRESHOLD) {
-                    contentToAnalyze = content;
-                } else {
-                    return;
-                }
+                // Only a paste, or an edit of a cell that is still short, can change the language
+                const pasted = event.contentChanges.length === 1 ? event.contentChanges[0].text : '';
+                const isPaste = pasted.length > AUTO_SWITCH_THRESHOLD && pasted.trim().length > 0;
+                if (!isPaste && content.length > AUTO_SWITCH_THRESHOLD) return;
 
                 const currentLanguage = event.document.languageId;
-                // Heuristic: content starting with '<' is likely FetchXML.
+                // Heuristic: a cell starting with '<' is likely FetchXML. The whole cell counts, not only the pasted part.
                 // May misfire for SQL with leading comments, but user can manually toggle.
-                const shouldBeFetchXml = contentToAnalyze.charAt(0) === '<';
+                const shouldBeFetchXml = content.charAt(0) === '<';
 
                 const targetLanguage = shouldBeFetchXml ? 'fetchxml' : 'sql';
                 if (currentLanguage === targetLanguage) return;
