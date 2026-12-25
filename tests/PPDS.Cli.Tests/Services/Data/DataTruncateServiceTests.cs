@@ -1,3 +1,4 @@
+using System.ServiceModel;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
@@ -41,6 +42,8 @@ public class DataTruncateServiceTests
         public bool EmptyPagesClaimMore { get; set; }
         public bool RepeatTheCookieReadWith { get; set; }
         public bool FailCounts { get; set; }
+        /// <summary>The aggregate count refuses a table larger than this, as Dataverse does over 50,000.</summary>
+        public int AggregateLimit { get; set; } = 50_000;
         public int? ThrowOnRead { get; set; }
         public Func<Exception> ReadFailure { get; set; } = () => new InvalidOperationException("the service is unavailable");
         public Func<Exception>? CountFailure { get; set; }
@@ -64,6 +67,12 @@ public class DataTruncateServiceTests
             {
                 if (CountFailure is not null) throw CountFailure();
                 if (FailCounts) throw new InvalidOperationException("aggregate limit exceeded");
+                if (Rows.Count > AggregateLimit)
+                {
+                    const string text = "AggregateQueryRecordLimit exceeded. Cannot perform this operation.";
+                    throw new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = unchecked((int)0x8004E023), Message = text }, text);
+                }
                 // The aggregate count.
                 var counted = new Entity("account") { ["count"] = new AliasedValue("account", PrimaryId, Rows.Count) };
                 return new EntityCollection([counted]);
@@ -356,6 +365,29 @@ public class DataTruncateServiceTests
 
         (await read.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be("Connection.Failed");
         (await count.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be("Connection.Failed");
+    }
+
+    // Dataverse refuses an aggregate over more than 50,000 records; the count then goes page by page.
+    [Theory]
+    [InlineData(50_000)]
+    [InlineData(50_001)]
+    public async Task ATableTooLargeForAnAggregate_IsStillCounted(int rows)
+    {
+        var table = new FakeTable().Add(rows);
+
+        var count = await CreateService(table).CountRecordsAsync("account");
+
+        count.Should().Be(rows);
+    }
+
+    [Fact]
+    public async Task ALargeTableThatCannotBePaged_HasNoCount()
+    {
+        var table = new FakeTable { AggregateLimit = 0, ReturnCookies = false }.Add(5001);
+
+        var count = () => CreateService(table).CountRecordsAsync("account");
+
+        (await count.Should().ThrowAsync<PpdsException>()).Which.Message.Should().Contain("unknown");
     }
 
     [Fact]

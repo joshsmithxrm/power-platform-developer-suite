@@ -30,8 +30,7 @@ internal static class CustomApiDeploymentPlanner
 {
     private static readonly string[] BindingTypes = ["Global", "Entity", "EntityCollection"];
     private static readonly string[] ProcessingStepTypes = ["None", "AsyncOnly", "SyncAndAsync"];
-    private static readonly string[] EntityParameterTypes = ["Entity", "EntityCollection", "EntityReference"];
-    private static readonly string[] ParameterTypes = ["Boolean", "DateTime", "Decimal", .. EntityParameterTypes,
+    private static readonly string[] ParameterTypes = ["Boolean", "DateTime", "Decimal", "Entity", "EntityCollection", "EntityReference",
         "Float", "Integer", "Money", "Picklist", "String", "StringArray", "Guid"];
 
     /// <summary>A Custom API that a file has more than once, with the assembly of each entry; null is the root of the file.</summary>
@@ -151,7 +150,8 @@ internal static class CustomApiDeploymentPlanner
                 string.Equals(p.Info.UniqueName, parameter.UniqueName, StringComparison.OrdinalIgnoreCase));
             if (index < 0)
             {
-                if (EntityParameterTypes.Contains(parameter.Type) && string.IsNullOrWhiteSpace(parameter.LogicalEntityName))
+                // Entity and EntityCollection without a logical entity name are open types.
+                if (parameter.Type == "EntityReference" && string.IsNullOrWhiteSpace(parameter.LogicalEntityName))
                     problems.Add($"{path}: logicalEntityName is required when type is '{parameter.Type}'.");
                 added.Add(parameter);
                 continue;

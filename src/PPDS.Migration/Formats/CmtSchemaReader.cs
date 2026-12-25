@@ -218,6 +218,7 @@ namespace PPDS.Migration.Formats
                 LookupEntity = lookupEntity,
                 IsCustomField = isCustomField,
                 IsRequired = isRequired,
+                StatesRequired = element.Attribute("isrequired") != null,
                 IsPrimaryKey = isPrimaryKey,
                 IsValidForCreate = isValidForCreate,
                 IsValidForUpdate = isValidForUpdate,

@@ -133,7 +133,12 @@ public sealed partial class McpToolContext : IDisposable
             var profile = _sessionOptions.Profile is not null
                 ? collection.GetByNameOrIndex(_sessionOptions.Profile)
                 : collection.ActiveProfile;
-            if (profile is null && _sessionOptions.Profile is not null)
+            // The value may be a name or an index. When it is one profile's name and another's index, refuse as the CLI does.
+            var named = _sessionOptions.Profile is { } selector ? collection.GetByName(selector) : null;
+            if (profile is not null && named is not null && named.Index != profile.Index)
+                FailStartup(ErrorCodes.Validation.InvalidArguments,
+                    $"Profile '{_sessionOptions.Profile}' given with --profile is ambiguous: it is the index of one profile and the name of another. Restart this MCP server with an index in brackets: [{profile.Index}] or [{named.Index}] (the one with that name).");
+            else if (profile is null && _sessionOptions.Profile is not null)
                 FailStartup(ErrorCodes.Auth.ProfileNotFound,
                     $"Profile '{_sessionOptions.Profile}' given with --profile was not found at session startup. Run 'ppds auth list' to see profiles, then restart this MCP server with a listed name or index.");
             else if (profile is null)

@@ -162,6 +162,48 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Assert.Contains(where == "saved" ? "The environment of profile '[1] p' is saved" : "instead of the http address", output.ToString());
     }
 
+    /// <summary>The connections commands need the environment ID, which the profile has for its own saved environment.</summary>
+    [Theory]
+    [InlineData(A, "env-id")]
+    [InlineData("https://A.invalid/", "env-id")]
+    [InlineData("http://a.invalid", "env-id")]
+    [InlineData(null, "env-id")]
+    [InlineData(B, null)]
+    [InlineData(A + "/other", null)]
+    public async Task TheUrlOfTheSavedEnvironment_KeepsItsEnvironmentId(string? typed, string? expected)
+    {
+        await SaveProfilesAsync(savedEnvironmentId: "env-id");
+
+        await using var provider = await ProfileServiceFactory.CreateFromProfileAsync("p", typed);
+
+        Assert.Equal(expected, provider.GetRequiredService<ResolvedConnectionInfo>().EnvironmentId);
+    }
+
+    /// <summary>A service principal cannot use Global Discovery, but a complete host needs no lookup.</summary>
+    [Theory]
+    [InlineData("dev.crm.dynamics.com", "https://dev.crm.dynamics.com")]
+    [InlineData("Dev.api.crm4.dynamics.com/", "https://dev.api.crm4.dynamics.com")]
+    [InlineData("dev.crm.microsoftdynamics.us", "https://dev.crm.microsoftdynamics.us")]
+    public async Task ServicePrincipal_TheHostWithoutAScheme_ConnectsToItsHttpsAddress(string typed, string expected)
+    {
+        await SaveProfilesAsync();
+
+        await using var provider = await ProfileServiceFactory.CreateFromProfileAsync("p", typed);
+
+        await AssertBindingAsync(provider, expected, AppP);
+    }
+
+    [Theory]
+    [InlineData("Dev")]
+    [InlineData("dev.crm.dynamics.com.example.test")]
+    [InlineData("example.test/dev.crm.dynamics.com")]
+    public async Task ServicePrincipal_AnythingElse_IsStillRefused(string typed)
+    {
+        await SaveProfilesAsync();
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => ProfileServiceFactory.CreateFromProfileAsync("p", typed));
+    }
+
     [Fact]
     public async Task NamedPool_RetainsItsBindingWhenTheAmbientTargetChanges()
     {
@@ -373,7 +415,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Assert.Equal(EnvironmentConfirmationErrorCodes.TargetMismatch, error.ErrorCode);
     }
 
-    private static async Task SaveProfilesAsync(string? secondUrl = null)
+    private static async Task SaveProfilesAsync(string? secondUrl = null, string? savedEnvironmentId = null)
     {
         var collection = new ProfileCollection();
         void Add(string name, int index, string app, string url) =>
@@ -384,6 +426,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
             }, setAsActive: index == 1);
 
         Add("p", 1, AppP, A);
+        collection.All.Single().Environment!.EnvironmentId = savedEnvironmentId;
         if (secondUrl != null)
             Add("q", 2, AppQ, secondUrl);
         using var store = new ProfileStore();

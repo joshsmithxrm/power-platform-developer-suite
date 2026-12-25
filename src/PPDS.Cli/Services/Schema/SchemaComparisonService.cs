@@ -47,7 +47,12 @@ public sealed class SchemaComparisonService : ISchemaComparisonService
                 continue;
             }
 
-            CompareAttributes(entity, targetEntity, source.IncludesOptionSetValues && target.IncludesOptionSetValues, diffs);
+            CompareAttributes(
+                entity,
+                targetEntity,
+                source.IncludesOptionSetValues && target.IncludesOptionSetValues,
+                source.DistinguishesLookupKinds && target.DistinguishesLookupKinds,
+                diffs);
             CompareRelationships(entity, targetEntity, diffs);
         }
 
@@ -78,6 +83,7 @@ public sealed class SchemaComparisonService : ISchemaComparisonService
         EntitySnapshot source,
         EntitySnapshot target,
         bool compareOptionSetValues,
+        bool compareLookupKinds,
         List<SchemaDifference> diffs)
     {
         var targetAttrs = target.Attributes.ToDictionary(a => a.LogicalName, NameComparer);
@@ -102,7 +108,8 @@ public sealed class SchemaComparisonService : ISchemaComparisonService
                 continue;
             }
 
-            if (!string.Equals(attr.AttributeType, targetAttr.AttributeType, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(attr.AttributeType, targetAttr.AttributeType, StringComparison.OrdinalIgnoreCase) &&
+                (compareLookupKinds || !IsLookupKind(attr.AttributeType) || !IsLookupKind(targetAttr.AttributeType)))
             {
                 diffs.Add(new SchemaDifference
                 {
@@ -143,6 +150,8 @@ public sealed class SchemaComparisonService : ISchemaComparisonService
             }
         }
     }
+
+    private static bool IsLookupKind(string type) => type.ToLowerInvariant() is "lookup" or "customer" or "owner";
 
     private static void CompareRequiredLevel(
         string entity,

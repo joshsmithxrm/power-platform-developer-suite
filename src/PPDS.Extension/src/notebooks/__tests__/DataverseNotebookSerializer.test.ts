@@ -33,9 +33,6 @@ vi.mock('vscode', () => {
         NotebookCellKind,
         NotebookCellData,
         NotebookData,
-        window: {
-            showWarningMessage: vi.fn(),
-        },
         workspace: {
             registerNotebookSerializer: vi.fn(),
         },
@@ -191,13 +188,12 @@ describe('DataverseNotebookSerializer', () => {
         expect(notebook.cells[0].value).toContain('SELECT TOP 10 * FROM account');
     });
 
-    it('handles corrupt JSON gracefully', async () => {
-        const notebook = await serializer.deserializeNotebook(encode('{ broken json !!!'), token);
-
-        expect(notebook.cells).toHaveLength(1);
-        expect(notebook.cells[0].kind).toBe(CellKindCode);
-        expect(notebook.cells[0].languageId).toBe('sql');
-        expect(notebook.cells[0].value).toContain('SELECT TOP 10 * FROM account');
+    // Any notebook returned for an unreadable file is written over that file by the next save.
+    it.each([
+        ['corrupt JSON', '{ broken json !!!'],
+        ['merge conflict markers', '{ "cells": [\n<<<<<<< HEAD\n{ "kind": "sql", "source": "SELECT 1" }\n>>>>>>> feature\n] }'],
+    ])('refuses a file with %s', async (_what, text) => {
+        await expect(serializer.deserializeNotebook(encode(text), token)).rejects.toThrow('not valid JSON');
     });
 
     it('ensures at least one cell exists when cells array is empty', async () => {
@@ -244,18 +240,7 @@ describe('DataverseNotebookSerializer', () => {
         expect(parsed.metadata.environmentUrl).toBe('https://staging.crm.dynamics.com');
     });
 
-    it('handles valid JSON with unexpected structure', async () => {
-        const notebook = await serializer.deserializeNotebook(
-            encode('{"cells": "not-an-array", "metadata": 42}'), token
-        );
-        expect(notebook.cells).toHaveLength(1);
-        expect(notebook.cells[0].languageId).toBe('sql');
-    });
-
-    it('handles JSON with null cells', async () => {
-        const notebook = await serializer.deserializeNotebook(
-            encode('{"cells": null}'), token
-        );
-        expect(notebook.cells).toHaveLength(1);
+    it.each(['{"cells": "not-an-array", "metadata": 42}', '{"cells": null}', '[]'])('refuses a file without a list of cells: %s', async text => {
+        await expect(serializer.deserializeNotebook(encode(text), token)).rejects.toThrow('no list of cells');
     });
 });
