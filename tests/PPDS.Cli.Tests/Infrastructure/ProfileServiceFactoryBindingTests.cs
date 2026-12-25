@@ -201,7 +201,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
     {
         await SaveProfilesAsync();
 
-        await Assert.ThrowsAsync<NotSupportedException>(() => ProfileServiceFactory.CreateFromProfileAsync("p", typed));
+        await Assert.ThrowsAnyAsync<NotSupportedException>(() => ProfileServiceFactory.CreateFromProfileAsync("p", typed));
     }
 
     [Fact]

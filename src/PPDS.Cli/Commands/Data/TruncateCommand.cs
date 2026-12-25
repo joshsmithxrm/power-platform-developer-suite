@@ -254,6 +254,7 @@ public static class TruncateCommand
 
             // Each record is attempted at most once: the run ends when no record is left that it has not attempted, or
             // when a pass deletes nothing (#1922).
+            using var writing = CommandCancellation.Writing();
             var result = await truncateService.TruncateAsync(
                 entity,
                 new DataTruncateOptions

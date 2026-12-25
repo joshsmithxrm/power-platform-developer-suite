@@ -21,6 +21,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - PPDS for VS Code has the same version as the CLI from now on and is released together with it, so extension 2.1.0 contains CLI 2.1.0. PPDS.Plugins keeps its own version. (#2541)
 
+#### Added
+
+- The JSON output of `data import`, `data copy` and `data export` has the `code` of each warning, such as `COLUMN_SKIPPED`, so that a script need not read the text. (#2605)
+- `plugins register assembly --output-format json` has `pluginTypesRegistered`, `pluginTypesNotRegistered` and `unclassifiedTypes`. (#2627)
+
 #### Fixed
 
 - `auth create`, and creating a profile in PPDS for VS Code, deleted the stored secret of every other profile with the same application ID or user name when the command failed, for example because `--environment` was missing. It now checks the arguments first and stores the secret only after the sign-in succeeded.
@@ -34,6 +39,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `custom-apis add-parameter` and `plugins deploy` accept an `Entity` or `EntityCollection` parameter without a table (an open type) for a Custom API that is already registered. They refused it, although the same parameter was accepted when the API was first registered. `EntityReference` still needs a table.
 - `plugins extract` warns on stderr when an image is left out because its `StepId` is not the one of any step of its class, and names the image, the class and the `StepId`. It left the image out without a word.
 - `data truncate` stopped with `AggregateQueryRecordLimit exceeded` on a table with more than 50,000 records, dry run included, and deleted nothing. It now counts such a table page by page.
+- `data load` and `data update` failed for every record of a table without bulk requests, such as `team`. They now write such records one by one. (#2606)
+- Ctrl+C during `data load`, `data update`, `data delete`, `data truncate`, `data import` and `data copy` ended the process after 2 seconds, without a word on what was written. The command now waits up to 2 minutes for the requests already sent and then reports its counts. A second Ctrl+C ends it at once. (#2620)
+- `webresources pull` wrote its summary twice, once on the line of the progress, and the progress of `webresources push` never reached the total when a file failed. (#2622)
+- `plugins register assembly` said that a new assembly has 0 plug-in types. It now names the plug-in classes in the file, says which of them are not registered and what to do next. In JSON, `pluginTypesDiscovered` counts the classes in the file. (#2627)
+- A command that names a table that doesn't exist, such as `metadata entity nosuchtable`, says so and names the table. It gave Dataverse's own text with an empty id. The error code and the exit code are the same as before. (#2621)
+- `connections list` and `connections get` say that a sign-in as an application can't look up the environment or list its connections, and which sign-in can. They gave two other reasons, one for the environment's address and one for its name. The error codes are the same as before. (#2634)
 - `data load --generate-mapping` did not recognise the record id column, such as `accountid`, and suggested skipping it. It now maps it to the primary id, as `data load` without a mapping does.
 - **Breaking:** `model-driven-app` commands changed or showed whichever app came first when `--app` matched several, because two apps had the same display name or one app's display name was another's unique name. An exact unique name now wins, and a name that still matches several apps is refused with `ModelDrivenApp.AppAmbiguous` and their unique names. This is a data-safety fix under docs/VERSIONING.md 3.4.
 - `forms add-section` reported the ID of the last section on the form instead of the new one when other tabs or tab columns followed. It now reports the ID of the section it added.
@@ -58,10 +69,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- The bulk write executor recognizes the refusal of a table without bulk requests, so that `ppds data load` and `ppds data update` can write its records one by one. For code that uses the library nothing changes. (#2606)
 - `IMetadataQueryService` marks the default option of a choice column with `IsDefault`. It was false for every option.
 - **Breaking:** `IMetadataQueryService.GetRelationshipsAsync` throws an `ArgumentException` for a relationship type that it does not know. It returned no relationships. This is a data-safety fix under docs/VERSIONING.md 3.4.
 
 ### PPDS.Migration
+
+#### Changed
+
+- The import recognizes a table without bulk requests with the same code as PPDS.Dataverse. Nothing changes for code that uses the library. (#2606)
 
 #### Fixed
 

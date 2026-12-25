@@ -53,13 +53,8 @@ public static class ListCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = await ConnectionsCommandGroup.ConnectAsync(
+                profile, environment, globalOptions, cancellationToken);
 
             var connectionService = serviceProvider.GetRequiredService<IConnectionService>();
 

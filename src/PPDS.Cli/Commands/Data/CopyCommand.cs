@@ -454,6 +454,7 @@ public static class CopyCommand
             };
 
             importStarted = true;
+            using var writing = CommandCancellation.Writing();
             reports.Result = await importer.ImportAsync(
                 tempDataFile,
                 importOptions,

@@ -318,6 +318,9 @@ function insertInlineDetail(logicalName: string, detail: ConnectionReferenceDeta
 
     // Status (CR-05: health-aware)
     html += '<div class="cr-detail-item"><span class="detail-label">Status:</span> ' + statusBadgeHtml(detail.connectionStatus, detail.connectionId, detail.hasHealthWarning) + '</div>';
+    if (detail.connectionStatusError) {
+        html += '<div class="cr-detail-item cr-detail-full">The status could not be read. ' + escapeHtml(detail.connectionStatusError) + '</div>';
+    }
 
     // Managed
     html += '<div class="cr-detail-item"><span class="detail-label">Managed:</span> <span>' + escapeHtml(detail.isManaged ? 'Yes' : 'No') + '</span></div>';
@@ -610,6 +613,14 @@ function renderAnalysis(result: ConnectionReferencesAnalyzeViewDto): void {
     statusText.textContent = 'Analysis complete';
 }
 
+// ── Missing status (#2633) ──
+/** Says that no status could be read, so that a missing one is not taken for a fact. */
+function showStatusError(reason: string | undefined): void {
+    const notice = document.getElementById('connection-status-error') as HTMLElement;
+    notice.textContent = reason ? 'The status of the connections could not be read. ' + reason : '';
+    notice.style.display = reason ? '' : 'none';
+}
+
 // ── Environment change ──
 /** Drops everything the page holds of the previous environment. */
 function forgetEnvironment(): void {
@@ -667,6 +678,7 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
                 const reconnectBanner = document.getElementById('reconnect-banner');
                 if (reconnectBanner) reconnectBanner.style.display = 'none';
             }
+            showStatusError(msg.connectionStatusError);
             break;
         case 'connectionReferenceDetailLoaded':
             // Store environment ID for deep links (CR-03)
@@ -689,6 +701,7 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
             solutionFilter.setSelectedId(msg.selectedSolutionId);
             break;
         case 'loading':
+            showStatusError(undefined);
             if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading connection references...</div></div>';
             statusText.textContent = 'Loading...';

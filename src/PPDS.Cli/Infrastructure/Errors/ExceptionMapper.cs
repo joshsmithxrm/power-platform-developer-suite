@@ -47,7 +47,12 @@ public static class ExceptionMapper
             details = details is null ? $"Matches: {matches}" : $"{details}\nMatches: {matches}";
         }
 
-        var message = ex is PpdsException ppdsEx ? ppdsEx.UserMessage : ex.Message;
+        var message = ex switch
+        {
+            PpdsException ppdsEx => ppdsEx.UserMessage,
+            FaultException<OrganizationServiceFault> fault => DataverseRefusal.UnknownTable(fault) ?? ex.Message,
+            _ => ex.Message
+        };
         if (code == ErrorCodes.Operation.WriteNotConfirmed && (ex as PpdsException)?.ErrorCode != code)
             message = $"{message.TrimEnd()} {WriteNotConfirmedMessage}";
         return StructuredError.Create(code, message, details, target, debug);
