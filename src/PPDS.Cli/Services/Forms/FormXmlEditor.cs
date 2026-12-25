@@ -326,26 +326,23 @@ internal static partial class FormXmlEditor
 
     internal static XDocument RemoveSubgrid(XDocument formXml, string labelOrName, int languageCode)
     {
-        foreach (var cell in formXml.Descendants("cell").ToList())
-        {
-            var control = cell.Element("control");
-            if (control is null) continue;
-            if (!string.Equals((string?)control.Attribute("classid"), ClassIdResolver.SubgridClassId, StringComparison.OrdinalIgnoreCase)) continue;
+        static string ControlName(XElement cell) => (string?)cell.Element("control")!.Attribute("id") ?? string.Empty;
 
-            var cellLabel = GetLabel(cell, languageCode);
-            var controlId = (string?)control.Attribute("id") ?? string.Empty;
-            var matches = string.Equals(cellLabel, labelOrName, StringComparison.OrdinalIgnoreCase)
-                       || string.Equals(controlId, labelOrName, StringComparison.OrdinalIgnoreCase);
+        var subgrids = formXml.Descendants("cell")
+            .Where(cell => string.Equals((string?)cell.Element("control")?.Attribute("classid"), ClassIdResolver.SubgridClassId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        // A control name identifies one sub-grid; labels can repeat, so they only count when no name matches.
+        var matches = subgrids.Where(cell => string.Equals(ControlName(cell), labelOrName, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0)
+            matches = subgrids.Where(cell => LabelMatches(cell, labelOrName, languageCode)).ToList();
+        if (matches.Count > 1)
+            throw new PpdsException(FormErrorCodes.AmbiguousElement,
+                $"More than one sub-grid matches '{labelOrName}'. Use its name. Candidates: {string.Join(", ", matches.Select(ControlName))}.");
 
-            if (matches)
-            {
-                // Remove only this cell; drop the row only if it becomes empty so
-                // sibling cells in a multi-column row are preserved.
-                RemoveCellAndPruneRow(cell);
-                return formXml;
-            }
-        }
-
+        // Remove only this cell; drop the row only if it becomes empty so
+        // sibling cells in a multi-column row are preserved.
+        if (matches.Count == 1)
+            RemoveCellAndPruneRow(matches[0]);
         return formXml;
     }
 
