@@ -171,6 +171,7 @@ const table = new DataTable<ConnectionReferenceViewDto>({
             key: 'modifiedOn',
             label: 'Modified On',
             render: (r) => escapeHtml(formatDateTime(r.modifiedOn)),
+            sortValue: (r) => r.modifiedOn ?? '',
         },
     ],
     getRowId: (r) => r.logicalName,

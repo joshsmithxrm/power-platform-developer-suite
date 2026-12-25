@@ -161,6 +161,7 @@ const table = new DataTable<WebResourceInfoDto>({
             key: 'createdOn',
             label: 'Created On',
             render: (r) => escapeHtml(formatDateTime(r.createdOn)),
+            sortValue: (r) => r.createdOn ?? '',
         },
         {
             key: 'modifiedBy',
@@ -171,6 +172,7 @@ const table = new DataTable<WebResourceInfoDto>({
             key: 'modifiedOn',
             label: 'Modified On',
             render: (r) => escapeHtml(formatDateTime(r.modifiedOn)),
+            sortValue: (r) => r.modifiedOn ?? '',
         },
     ],
     getRowId: (r) => r.id,

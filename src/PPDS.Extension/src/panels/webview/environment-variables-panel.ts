@@ -128,6 +128,7 @@ const table = new DataTable<EnvironmentVariableViewDto>({
             key: 'modifiedOn',
             label: 'Modified On',
             render: (v) => escapeHtml(formatDateTime(v.modifiedOn)),
+            sortValue: (v) => v.modifiedOn ?? '',
             className: '140px',
         },
         {
