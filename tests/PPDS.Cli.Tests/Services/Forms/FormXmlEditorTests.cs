@@ -700,4 +700,37 @@ public class FormXmlEditorTests
             .Where(c => (string?)c.Attribute("classid") == ClassIdResolver.SubgridClassId)
             .Should().BeEmpty("subgrid removed by control name");
     }
+
+    private static XDocument BuildFormWithTwoSubgrids(string secondName, string secondLabel)
+    {
+        static string Row(string name, string label) => $"<row><cell><labels><label description='{label}' languagecode='1033'/></labels>"
+            + $"<control id='{name}' classid='{ClassIdResolver.SubgridClassId}'/></cell></row>";
+        return XDocument.Parse("<form><tabs><tab><columns><column><sections><section><rows>"
+            + Row("PrimaryContacts", "Contacts") + Row(secondName, secondLabel) + "</rows></section></sections></column></columns></tab></tabs></form>");
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void RemoveSubgrid_LabelOnTwoSubgrids_IsRefusedAndNamesThem()
+    {
+        var formXml = BuildFormWithTwoSubgrids("BillingContacts", "Contacts");
+
+        var act = () => FormXmlEditor.RemoveSubgrid(formXml, "Contacts", 1033);
+
+        var error = act.Should().Throw<PpdsException>().Which;
+        error.ErrorCode.Should().Be("Forms.AmbiguousElement");
+        error.UserMessage.Should().Contain("PrimaryContacts").And.Contain("BillingContacts");
+        formXml.Descendants("control").Should().HaveCount(2);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void RemoveSubgrid_NameWinsOverAnotherSubgridsLabel()
+    {
+        var formXml = BuildFormWithTwoSubgrids("Contacts", "People");
+
+        FormXmlEditor.RemoveSubgrid(formXml, "Contacts", 1033);
+
+        formXml.Descendants("control").Should().ContainSingle().Which.Attribute("id")!.Value.Should().Be("PrimaryContacts");
+    }
 }

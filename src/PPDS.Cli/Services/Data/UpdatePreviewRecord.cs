@@ -14,6 +14,11 @@ namespace PPDS.Cli.Services.Data;
 /// <param name="Changes">Each column to write, with its current and its new value.</param>
 public sealed record UpdatePreviewRecord(Guid Id, string? Name, bool Found, IReadOnlyList<UpdatePreviewChange> Changes);
 
+/// <summary>One value of a record that <c>data create</c> would create.</summary>
+/// <param name="Field">The column's logical name.</param>
+/// <param name="Value">The value that would be written.</param>
+public sealed record NewRecordValue(string Field, UpdatePreviewValue Value);
+
 /// <summary>One column of an <see cref="UpdatePreviewRecord"/>.</summary>
 /// <param name="Field">The column's logical name.</param>
 /// <param name="Current">The value now.</param>
@@ -25,7 +30,7 @@ public sealed record UpdatePreviewRecord(Guid Id, string? Name, bool Found, IRea
 public sealed record UpdatePreviewChange(string Field, UpdatePreviewValue Current, UpdatePreviewValue New, bool CurrentUnknown)
 {
     /// <summary>Whether writing the new value leaves the column as it is.</summary>
-    public bool IsUnchanged => !CurrentUnknown && string.Equals(Current.Value, New.Value, StringComparison.Ordinal);
+    public bool IsUnchanged => !CurrentUnknown && Current.Value == New.Value && Current.Table == New.Table;
 }
 
 /// <summary>A column's value as text that does not depend on the machine's culture.</summary>
@@ -36,7 +41,9 @@ public sealed record UpdatePreviewChange(string Field, UpdatePreviewValue Curren
 /// <param name="Label">The label of each choice or the name of the record a lookup points to, when known.</param>
 /// <param name="IsText">Whether the column holds text.</param>
 /// <param name="IsNotShown">Whether the column holds a value that has no short text, such as an image or a list of parties.</param>
-public sealed record UpdatePreviewValue(string? Value, string? Label = null, bool IsText = false, bool IsNotShown = false)
+/// <param name="Table">The table of the record a lookup points to, when the lookup can point to several tables.</param>
+public sealed record UpdatePreviewValue(
+    string? Value, string? Label = null, bool IsText = false, bool IsNotShown = false, string? Table = null)
 {
     internal static UpdatePreviewValue From(object? value, AttributeMetadataDto? column) => value switch
     {
@@ -47,7 +54,8 @@ public sealed record UpdatePreviewValue(string? Value, string? Label = null, boo
         OptionSetValueCollection choices => new(
             string.Join(",", choices.Select(ChoiceNumber)),
             string.Join(", ", choices.Select(choice => ChoiceLabel(choice, column) ?? ChoiceNumber(choice)))),
-        EntityReference lookup => new(lookup.Id.ToString("D"), lookup.Name),
+        EntityReference lookup => new(
+            lookup.Id.ToString("D"), lookup.Name, Table: column?.Targets is { Count: > 1 } ? lookup.LogicalName : null),
         Money money => new(Number(money.Value)),
         decimal number => new(Number(number)),
         double number => new(number.ToString("R", CultureInfo.InvariantCulture)),

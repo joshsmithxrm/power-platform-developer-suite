@@ -557,6 +557,43 @@ public class BulkOperationExecutorRefusedBatchTests
         return new FaultException<OrganizationServiceFault>(fault, new FaultReason(message));
     }
 
+    /// <summary>A table such as team has no bulk message. Its records are written one at a time instead (#2606).</summary>
+    [Theory]
+    [InlineData(Operation.Create, true)]
+    [InlineData(Operation.Update, true)]
+    [InlineData(Operation.Upsert, true)]
+    [InlineData(Operation.Create, false)]
+    [InlineData(Operation.Update, false)]
+    [InlineData(Operation.Upsert, false)]
+    public async Task TableWithoutBulkMessage_ItsRecordsAreWrittenOneAtATime(Operation operation, bool continueOnError)
+    {
+        var fake = Fake(false, "r4");
+        fake.NoBulkMessageText = "UpsertMultiple is not enabled on the entity account";
+
+        var result = await RunAsync(fake, operation, options: new BulkOperationOptions
+        {
+            BatchSize = 3, ContinueOnError = continueOnError, SingleWritesWithoutBulkMessage = true
+        });
+
+        result.Errors.Select(e => (e.Index, e.IsUnconfirmed)).Should().Equal((4, false));
+        fake.WrittenNames.Should().Equal(continueOnError ? ["r0", "r1", "r2", "r3", "r5", "r6"] : ["r0", "r1", "r2", "r3"]);
+        (result.SuccessCount, result.FailureCount, result.NotAttemptedCount).Should().Be(continueOnError ? (6, 1, 0) : (4, 1, 2));
+        fake.Requests.Count(r => r is CreateMultipleRequest or UpdateMultipleRequest or UpsertMultipleRequest)
+            .Should().Be(1, "the table is not asked again");
+    }
+
+    [Fact]
+    public async Task TableWithoutBulkMessage_WithoutTheOption_IsReportedAsRefused()
+    {
+        var fake = Fake(false);
+        fake.NoBulkMessageText = "UpsertMultiple is not enabled on the entity account";
+
+        var result = await RunAsync(fake, Operation.Upsert, options: new BulkOperationOptions { BatchSize = 3, ContinueOnError = false });
+
+        (result.SuccessCount, result.FailureCount, result.NotAttemptedCount).Should().Be((0, 3, 4));
+        fake.WrittenNames.Should().BeEmpty();
+    }
+
     private static FakeBulkDataverse Fake(bool parallel, params string[] failing)
     {
         var fake = new FakeBulkDataverse(parallelism: parallel ? 4 : 1);

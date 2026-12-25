@@ -124,7 +124,8 @@ public static class RepairBindingsCommand
                 Console.Error.WriteLine();
             }
 
-            var result = await formService.RepairBindingsAsync(request, null, cancellationToken);
+            var warnings = new FormWarnings();
+            var result = await formService.RepairBindingsAsync(request, warnings, cancellationToken);
             var message = DescribeResult(result);
 
             if (globalOptions.IsJsonMode)
@@ -146,7 +147,8 @@ public static class RepairBindingsCommand
                     unchanged = result.Unchanged,
                     readBackRepairableCount = result.ReadBackRepairable.Count,
                     readBackScanComplete = result.ReadBackScanComplete,
-                    readBackRepairable = result.ReadBackRepairable
+                    readBackRepairable = result.ReadBackRepairable,
+                    warnings = warnings.ForJson
                 });
             }
             else

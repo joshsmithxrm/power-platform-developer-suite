@@ -104,6 +104,18 @@ internal static class ReviewedChange
     /// <summary>A record by its name, if it has one, and its id.</summary>
     internal static string RecordLine(Guid id, string? name) => string.IsNullOrEmpty(name) ? $"{id}" : $"{Shorten(name)} ({id})";
 
+    /// <summary>A value for a person to read. A lookup to several tables is written as <c>--set</c> takes it: <c>account:GUID</c>.</summary>
+    internal static string Describe(UpdatePreviewValue value, int start = 0) => value switch
+    {
+        { IsNotShown: true } => "(a value that cannot be shown here)",
+        { Value: null } => "(empty)",
+        { IsText: true } => $"\"{Shorten(value.Value, start)}\"",
+        { Label: { Length: > 0 } label } => $"{Shorten(label)} ({ValueWithTable(value)})",
+        _ => ValueWithTable(value)
+    };
+
+    private static string ValueWithTable(UpdatePreviewValue value) => value.Table == null ? value.Value! : $"{value.Table}:{value.Value}";
+
     /// <summary>One line of at most 100 characters from <paramref name="start"/>: a stored text can hold line breaks, and characters that change what a terminal shows.</summary>
     internal static string Shorten(string text, int start = 0)
     {

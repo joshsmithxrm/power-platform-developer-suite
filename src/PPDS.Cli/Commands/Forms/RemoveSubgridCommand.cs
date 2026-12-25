@@ -111,11 +111,12 @@ public static class RemoveSubgridCommand
             }
 
             var request = new RemoveSubgridRequest(entity, form, label, solution, publish);
-            await formService.RemoveSubgridAsync(request, null, cancellationToken);
+            var warnings = new FormWarnings();
+            await formService.RemoveSubgridAsync(request, warnings, cancellationToken);
 
             if (globalOptions.IsJsonMode)
             {
-                writer.WriteSuccess(new { label, message = "Sub-grid removed." });
+                writer.WriteSuccess(new { label, message = "Sub-grid removed.", warnings = warnings.ForJson });
             }
             else
             {

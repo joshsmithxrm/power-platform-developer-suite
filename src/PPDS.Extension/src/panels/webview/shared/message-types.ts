@@ -291,6 +291,8 @@ export interface ConnectionReferenceDetailViewDto extends ConnectionReferenceVie
     flows: { flowId: string; uniqueName: string; displayName: string | null; state: string | null }[];
     connectionOwner: string | null;
     connectionIsShared: boolean | null;
+    /** Why the connection's status could not be read. */
+    connectionStatusError?: string;
 }
 
 /** Analysis result sent after running orphan analysis. */
@@ -342,7 +344,7 @@ export type ConnectionReferencesPanelWebviewToHost =
 export type ConnectionReferencesPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
     | LoadingMessage
-    | { command: 'connectionReferencesLoaded'; references: ConnectionReferenceViewDto[]; totalCount: number; filtersApplied: string[] }
+    | { command: 'connectionReferencesLoaded'; references: ConnectionReferenceViewDto[]; totalCount: number; filtersApplied: string[]; connectionStatusError?: string }
     | { command: 'connectionReferenceDetailLoaded'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'analyzeResult'; result: ConnectionReferencesAnalyzeViewDto }
     | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[]; selectedSolutionId: string | null }

@@ -217,6 +217,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                 })),
                 totalCount: result.totalCount ?? result.references.length,
                 filtersApplied: result.filtersApplied ?? [],
+                connectionStatusError: result.connectionStatusError,
             });
         } catch (error) {
             if (signal.aborted || !isCurrent()) return;
@@ -260,6 +261,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                     })),
                     connectionOwner: ref.connectionOwner,
                     connectionIsShared: ref.connectionIsShared,
+                    connectionStatusError: result.connectionStatusError,
                     // Propagate flow count to the detail DTO for status colum update
                     flowCount: ref.flows.length,
                     hasHealthWarning: !ref.isBound || ref.connectionStatus?.toLowerCase() === 'error',
@@ -524,6 +526,8 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     </div>
     ${getEnvironmentPickerHtml()}
 </div>
+
+<div id="connection-status-error" role="status" style="display:none; background: var(--vscode-inputValidation-warningBackground, #352a05); border-bottom: 1px solid var(--vscode-inputValidation-warningBorder, #b89500); color: var(--vscode-foreground); padding: 6px 12px; font-size: 12px;"></div>
 
 <div class="content" id="content">
     <div class="empty-state" id="empty-state">Loading connection references...</div>

@@ -338,7 +338,6 @@ public class WebResourceSyncService : IWebResourceSyncService
             Resources: newResourceEntries);
 
         await WebResourceTrackingFile.WriteAsync(rootAbsolute, trackingFile, cancellationToken);
-        progress?.ReportComplete($"Pulled {pulled.Count} of {totalServerCount} resource(s) ({skipped.Count} skipped, {errors.Count} errors)");
 
         return new PullResult(totalServerCount, pulled, skipped, errors);
     }
@@ -757,6 +756,9 @@ public class WebResourceSyncService : IWebResourceSyncService
         {
             using (var uploadSemaphore = new SemaphoreSlim(DefaultUploadParallelism))
             {
+                // Counts a file that was refused or failed too. Called with uploadLock held.
+                void ReportHandled(UploadItem item) => progress?.ReportProgress(++uploadCompleted, candidates.Count, item.Name);
+
                 async Task UploadOneAsync(UploadItem item)
                 {
                     await uploadSemaphore.WaitAsync(cancellationToken);
@@ -767,8 +769,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                         {
                             pushed.Add(new PushedResource(item.Name, item.Tracked.LocalPath));
                             uploaded.Add(item);
-                            var done = Interlocked.Increment(ref uploadCompleted);
-                            progress?.ReportProgress(done, candidates.Count, item.Name);
+                            ReportHandled(item);
                         }
                     }
                     catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.WebResource.Conflict)
@@ -781,6 +782,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                                 current[item.Name] = item.Tracked;
                                 trackingChanged = true;
                             }
+                            ReportHandled(item);
                         }
                     }
                     catch (Exception ex) when (otherEnvironment && IsNotFound(ex))
@@ -789,6 +791,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                         lock (uploadLock)
                         {
                             errors.Add(new ErrorResource(item.Name, $"Not uploaded: {IdNotInOtherEnvironment}."));
+                            ReportHandled(item);
                         }
                     }
                     catch (Exception ex) when (!IsStop(ex, cancellationToken))
@@ -798,6 +801,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                         lock (uploadLock)
                         {
                             errors.Add(WriteFailure(item.Name, ex));
+                            ReportHandled(item);
                         }
                     }
                     finally

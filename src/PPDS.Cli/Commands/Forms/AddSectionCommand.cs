@@ -165,7 +165,8 @@ public static class AddSectionCommand
                 SolutionUniqueName: solution,
                 Publish: publish);
 
-            var result = await formService.AddSectionAsync(request, null, ct);
+            var warnings = new FormWarnings();
+            var result = await formService.AddSectionAsync(request, warnings, ct);
 
             if (globalOptions.IsJsonMode)
             {
@@ -173,7 +174,8 @@ public static class AddSectionCommand
                 {
                     SectionId = result.SectionId,
                     SectionLabel = result.SectionLabel,
-                    TabLabel = result.TabLabel
+                    TabLabel = result.TabLabel,
+                    Warnings = warnings.ForJson
                 });
             }
             else
@@ -203,6 +205,9 @@ public static class AddSectionCommand
 
         [JsonPropertyName("tabLabel")]
         public string TabLabel { get; set; } = string.Empty;
+
+        [JsonPropertyName("warnings")]
+        public IReadOnlyList<string>? Warnings { get; set; }
     }
 
     #endregion

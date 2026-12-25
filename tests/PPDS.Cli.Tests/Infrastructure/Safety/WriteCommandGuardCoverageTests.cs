@@ -25,7 +25,7 @@ public sealed class WriteCommandGuardCoverageTests
         connection-references: analyze=read connections=read flows=read get=read list=read
         connections: get=read list=read
         custom-apis: add-parameter=customapi.parameter.add get=read list=read register=customapi.register remove-parameter=customapi.parameter.remove set-plugin=customapi.setPluginType unregister=customapi.unregister update=customapi.update update-parameter=customapi.parameter.update
-        data: analyze=read copy=data.copy delete=data.delete export=read import=data.import load=data.load schema=read truncate=data.truncate update=data.update users=read
+        data: analyze=read copy=data.copy create=data.create delete=data.delete export=read import=data.import load=data.load schema=read truncate=data.truncate update=data.update users=read
         data-providers: get=read list=read register=dataproviders.provider.register unregister=dataproviders.provider.unregister update=dataproviders.provider.update
         data-sources: get=read list=read register=dataproviders.dataSource.register unregister=dataproviders.dataSource.unregister update=read
         deployment-settings: generate=local sync=local validate=read

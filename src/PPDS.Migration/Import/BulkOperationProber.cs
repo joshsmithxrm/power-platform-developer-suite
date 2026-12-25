@@ -246,13 +246,7 @@ namespace PPDS.Migration.Import
         /// When detected, callers should fallback to individual operations.
         /// </para>
         /// <para>
-        /// Error messages vary by entity:
-        /// <list type="bullet">
-        ///   <item>"is not enabled on the entity" (team)</item>
-        ///   <item>"does not support entities of type" (queue)</item>
-        ///   <item>"UpsertMultiple is not supported for Activity entity" (phonecall, most activities)</item>
-        ///   <item>"has a metadata inconsistency that prevents CreateMultiple or UpdateMultiple operations" (chat)</item>
-        /// </list>
+        /// Error messages vary by entity, see <see cref="BulkMessageRefusal"/>.
         /// </para>
         /// </remarks>
         /// <param name="result">The bulk operation result.</param>
@@ -268,14 +262,7 @@ namespace PPDS.Migration.Import
             // Check if first error indicates bulk operation not supported
             // Different entities return different error messages
             var firstError = result.Errors[0];
-            var message = firstError.Message;
-            if (string.IsNullOrEmpty(message))
-                return false;
-
-            return message.Contains("is not enabled on the entity", StringComparison.OrdinalIgnoreCase) ||
-                   message.Contains("does not support entities of type", StringComparison.OrdinalIgnoreCase) ||
-                   message.Contains("Multiple is not supported for", StringComparison.OrdinalIgnoreCase) ||
-                   message.Contains("prevents CreateMultiple or UpdateMultiple", StringComparison.OrdinalIgnoreCase);
+            return BulkMessageRefusal.IsMissingMessage(firstError.Message);
         }
 
         /// <summary>

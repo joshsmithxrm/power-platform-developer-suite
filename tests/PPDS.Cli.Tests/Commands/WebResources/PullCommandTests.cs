@@ -143,6 +143,35 @@ public class PullCommandTests
         errors.ToString().Should().Contain("new_/old.js").And.Contain("it is not valid UTF-8 text");
     }
 
+    // #2622
+    [Fact]
+    public async Task Summary_StartsOnALineOfItsOwn_AfterTheProgress()
+    {
+        var sync = new Mock<IWebResourceSyncService>();
+        sync.Setup(s => s.PullAsync(It.IsAny<PullOptions>(), It.IsAny<IOperationProgress?>(), It.IsAny<CancellationToken>()))
+            .Callback((PullOptions _, IOperationProgress? progress, CancellationToken _) => progress!.ReportProgress(1, 1, "new_/good.js"))
+            .ReturnsAsync(new PullResult(3, [new("new_/good.js", "new_/good.js", true)], [], []));
+        var oldError = Console.Error;
+        using var errors = new StringWriter();
+        PullCommand.ConnectOverride.Value = _ => Task.FromResult(new ServiceCollection()
+            .AddSingleton(sync.Object)
+            .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "fixture" }, EnvironmentUrl = "https://current.example.test" })
+            .BuildServiceProvider());
+        try
+        {
+            Console.SetError(errors);
+            await PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(["webresources", "pull", "folder"]).InvokeAsync();
+        }
+        finally
+        {
+            Console.SetError(oldError);
+            PullCommand.ConnectOverride.Value = null;
+        }
+
+        errors.ToString().ReplaceLineEndings("\n").Should().Contain(
+            "new_/good.js\nPulled 1 of 1 matched web resource(s) to folder (filtered from 3 total) (1 new, 0 updated, 0 skipped, 0 errors)\n");
+    }
+
     // #2473
     [Fact]
     public async Task SkippedFiles_AreNamedByReason_AndALongListSaysHowToSeeTheRest()

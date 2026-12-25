@@ -32,16 +32,17 @@ public sealed partial class FormService
             FormXmlValidator.Validate(doc);
             ct.ThrowIfCancellationRequested();
             var changed = edit(doc, canonical, await _language.GetBaseLanguageAsync(ct));
-            FormXmlValidator.Validate(doc);
+            var warnings = FormXmlValidator.Validate(doc);
             ct.ThrowIfCancellationRequested();
             if (changed)
             {
                 reporter?.ReportPhase("Writing", "Updating field layout");
                 ct.ThrowIfCancellationRequested();
-                await WriteFormXmlAsync(doc, formId, versions, logicalName, solution, publish, ct);
+                await WriteFormXmlAsync(doc, formId, versions, logicalName, solution, publish, reporter, ct);
             }
             else
             {
+                ReportWarnings(warnings, reporter);
                 reporter?.ReportPhase("Unchanged", "The requested field layout is already present.");
                 ct.ThrowIfCancellationRequested();
                 await ApplyRequestedSideEffectsAsync(formId, logicalName, solution, publish, formXmlWritten: false, ct);

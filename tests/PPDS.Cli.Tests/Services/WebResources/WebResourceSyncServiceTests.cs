@@ -1550,6 +1550,38 @@ public class WebResourceSyncServiceTests : IDisposable
         return tracked.ModifiedOn!.Value;
     }
 
+    /// <summary>The progress counts a file whose upload failed too, so it does not look as if the push had stopped (#2622).</summary>
+    [Fact]
+    public async Task Push_WhenAnUploadFails_ProgressStillReachesTheTotal()
+    {
+        const string other = "new_/scripts/other.js";
+        _fake.AddText(App, "v1");
+        _fake.AddText(other, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2");
+        await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(AppPath)!, "other.js"), "v2");
+        var failed = 0;
+        _fake.UpdateFault = _ => Interlocked.Increment(ref failed) == 1 ? Unavailable() : null;
+        var progress = new RecordingOperationProgress();
+
+        var result = await _service.PushAsync(PushOpts(), progress);
+
+        result.Pushed.Should().ContainSingle();
+        result.Errors.Should().ContainSingle();
+        progress.ProgressCalls.Select(call => (call.Current, call.Total)).Should().Equal((1, 2), (2, 2));
+    }
+
+    [Fact]
+    public async Task Pull_LeavesTheSummaryToTheCommand()
+    {
+        _fake.AddText(App, "v1");
+        var progress = new RecordingOperationProgress();
+
+        await _service.PullAsync(PullOpts(), progress);
+
+        progress.CompleteMessages.Should().BeEmpty();
+    }
+
     /// <summary>A draft that still holds the baseline's text with the baseline's time: the upload did not land and is retried.</summary>
     [Theory]
     [InlineData(false)]
@@ -1938,6 +1970,7 @@ internal sealed class FakeWebResourceService : IWebResourceService
 internal sealed class RecordingOperationProgress : IOperationProgress
 {
     public List<string> StatusMessages { get; } = new();
+    public List<string> CompleteMessages { get; } = new();
     public List<(int Current, int Total, string? Message)> ProgressCalls { get; } = new();
     private readonly object _lock = new();
 
@@ -1952,6 +1985,10 @@ internal sealed class RecordingOperationProgress : IOperationProgress
     }
 
     public void ReportProgress(double fraction, string? message = null) { }
-    public void ReportComplete(string message) { }
+    public void ReportComplete(string message)
+    {
+        lock (_lock) { CompleteMessages.Add(message); }
+    }
+
     public void ReportError(string message) { }
 }

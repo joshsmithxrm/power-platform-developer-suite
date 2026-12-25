@@ -78,6 +78,7 @@ public partial class RpcMethodHandler
 
             // Try to enrich with connection status from Power Platform API
             Dictionary<string, ConnectionInfo>? connectionMap = null;
+            string? statusError = null;
             try
             {
                 var connectionService = await ResolveTargetConnectionServiceAsync(sp, profile, env.Url, ct);
@@ -85,15 +86,17 @@ public partial class RpcMethodHandler
                 var connections = await connectionService.ListAsync(cancellationToken: ct);
                 connectionMap = connections.ToDictionary(c => c.ConnectionId, c => c);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Unable to retrieve connection status (SPN may not have access to Connections API). Continuing without connection enrichment.");
+                statusError = WhyConnectionsWereNotRead(ex);
             }
 
             return new ConnectionReferencesListResponse
             {
                 TotalCount = result.TotalCount,
                 FiltersApplied = result.FiltersApplied.ToList(),
+                ConnectionStatusError = statusError,
                 References = result.Items.Select(r => MapConnectionReferenceToDto(r, connectionMap)).ToList()
             };
         }, cancellationToken);
@@ -130,6 +133,7 @@ public partial class RpcMethodHandler
 
             // Try to get connection details (graceful degradation for SPN)
             ConnectionInfo? connectionInfo = null;
+            string? statusError = null;
             if (!string.IsNullOrEmpty(reference.ConnectionId))
             {
                 try
@@ -138,14 +142,16 @@ public partial class RpcMethodHandler
                     using var disposeConnectionService = connectionService as IDisposable;
                     connectionInfo = await connectionService.GetAsync(reference.ConnectionId, ct);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     _logger.LogWarning(ex, "Unable to retrieve connection details for '{ConnectionId}' (SPN may not have access). Continuing without connection enrichment.", reference.ConnectionId);
+                    statusError = WhyConnectionsWereNotRead(ex);
                 }
             }
 
             return new ConnectionReferencesGetResponse
             {
+                ConnectionStatusError = statusError,
                 Reference = MapConnectionReferenceToDetailDto(reference, flows, connectionInfo)
             };
         }, cancellationToken);
@@ -199,6 +205,18 @@ public partial class RpcMethodHandler
             };
         }, cancellationToken);
     }
+
+    /// <summary>
+    /// Why the status of connections is missing, for the user (#2633). Text that is not PPDS's own, such as the body of
+    /// the service's answer, stays in the log.
+    /// </summary>
+    private static string WhyConnectionsWereNotRead(Exception ex) => ex switch
+    {
+        ConnectionService.ConnectionsApiDeniedException denied => denied.AsAuthException().UserMessage,
+        PpdsException { ErrorCode: ErrorCodes.External.ServiceUnavailable } => "The Power Apps service answered with an error. The PPDS log has the details.",
+        PpdsException refusal => refusal.UserMessage,
+        _ => ExceptionMapper.ForClient(ex)?.Message ?? "The request failed. The PPDS log has the details."
+    };
 
     private static ConnectionReferenceInfoDto MapConnectionReferenceToDto(
         ConnectionReferenceInfo r,
@@ -433,12 +451,22 @@ public class ConnectionReferencesListResponse
     [JsonPropertyName("filtersApplied")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? FiltersApplied { get; set; }
+
+    /// <summary>Why no connection's status could be read. Absent when the connections were read.</summary>
+    [JsonPropertyName("connectionStatusError")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConnectionStatusError { get; set; }
 }
 
 public class ConnectionReferencesGetResponse
 {
     [JsonPropertyName("reference")]
     public ConnectionReferenceDetailDto Reference { get; set; } = null!;
+
+    /// <summary>Why the connection's status could not be read. Absent when it was read or the reference has no connection.</summary>
+    [JsonPropertyName("connectionStatusError")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConnectionStatusError { get; set; }
 }
 
 public class ConnectionReferencesAnalyzeResponse

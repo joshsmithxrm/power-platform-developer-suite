@@ -120,12 +120,13 @@ public static class RemoveFieldCommand
             }
 
             var request = new RemoveFieldRequest(entity, form, field, section, solution, publish);
-            await formService.RemoveFieldAsync(request, null, cancellationToken);
+            var warnings = new FormWarnings();
+            await formService.RemoveFieldAsync(request, warnings, cancellationToken);
 
             if (globalOptions.IsJsonMode)
             {
                 var msg = section is null ? "All occurrences removed." : $"Field removed from section '{section}'.";
-                writer.WriteSuccess(new { field, section, message = msg });
+                writer.WriteSuccess(new { field, section, message = msg, warnings = warnings.ForJson });
             }
             else
             {

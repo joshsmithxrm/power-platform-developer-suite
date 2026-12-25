@@ -48,11 +48,10 @@ export async function askConflictResolution(parsed: ParsedWebResourceUri): Promi
         { modal: true },
         'Save My Version',
         'Use Server Version',
-        'Cancel',
     );
     if (resolution === 'Save My Version') return 'overwrite';
     if (resolution === 'Use Server Version') return 'use-server';
-    return 'cancel';
+    return 'cancel'; // VS Code adds a Cancel button to every modal message
 }
 
 /**

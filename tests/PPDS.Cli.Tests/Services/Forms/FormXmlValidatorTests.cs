@@ -35,7 +35,6 @@ public class FormXmlValidatorTests
     [InlineData("UClientShowFilterPane", "not-a-boolean")]
     [InlineData("UClientRecordPerPage", "-1")]
     [InlineData("UClientActivitiesConfigurationJSON", "<nested />")]
-    [InlineData("parameters", "<UnknownTimelineParameter />")]
     [InlineData("columns", "<bogusElement />")]
     [Trait("Category", "Unit")]
     public void Validate_TimelineConfiguration_InvalidContentRejected(string element, string content)

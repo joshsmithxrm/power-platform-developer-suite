@@ -57,6 +57,18 @@ public class SchemaComparisonServiceTests
         report.Summary.Total.Should().Be(0);
     }
 
+    [Theory]
+    [InlineData("lookup", "customer")]
+    [InlineData("owner", "lookup")]
+    public void Compare_LookupKindChangedBetweenEnvironments_ProducesError(string sourceType, string targetType)
+    {
+        var report = _service.Compare(
+            Snap("a", Entity("account", Attr("new_x", sourceType))),
+            Snap("b", Entity("account", Attr("new_x", targetType))));
+
+        report.Differences.Should().ContainSingle().Which.Kind.Should().Be(DiffKind.TypeMismatch);
+    }
+
     [Fact]
     public void Compare_EntityMissingInTarget_ProducesError()
     {

@@ -67,6 +67,27 @@ public sealed class CsvDataLoaderRowNumberTests : IDisposable
         result.SuccessCount.Should().Be(2);
     }
 
+    /// <summary>A table without bulk requests, such as team, is loaded one record at a time (#2606).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LoadAsync_TableWithoutBulkRequests_WritesItsRowsAndReportsTheRefusedOne(bool continueOnError)
+    {
+        File.WriteAllText(_csvPath, "name,count\nr0,1\nr1,2\nr2,3\nr3,4\nr4,5\n");
+        var fake = new FakeBulkDataverse { NoBulkMessageText = "UpsertMultiple is not enabled on the entity team" };
+        fake.FailingNames.Add("r2");
+        fake.OtherRequests = _ => new RetrieveEntityResponse { Results = new ParameterCollection { ["EntityMetadata"] = AccountMetadata() } };
+
+        var result = await new CsvDataLoader(fake.Pool.Object, fake.CreateExecutor()).LoadAsync(_csvPath, new CsvLoadOptions
+        {
+            EntityLogicalName = "account", BatchSize = 2, ContinueOnError = continueOnError
+        });
+
+        result.Errors.Should().ContainSingle().Which.RowNumber.Should().Be(3);
+        fake.WrittenNames.Should().Equal(continueOnError ? ["r0", "r1", "r3", "r4"] : ["r0", "r1"]);
+        (result.SuccessCount, result.FailureCount, result.NotAttemptedCount).Should().Be(continueOnError ? (4, 1, 0) : (2, 1, 2));
+    }
+
     private static EntityMetadata AccountMetadata()
     {
         var metadata = new EntityMetadata { LogicalName = "account" };

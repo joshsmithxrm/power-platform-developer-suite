@@ -28,6 +28,18 @@ public sealed record ColumnValueOptions
 
     /// <summary>The currency the same row or <c>--set</c> gives the record, or null when it gives none.</summary>
     public Guid? RecordCurrency { get; init; }
+
+    /// <summary>
+    /// The table a lookup's GUIDs belong to (a mapping file's <c>lookup.entity</c>), or null. It must be one the lookup can
+    /// point to.
+    /// </summary>
+    public string? LookupTable { get; init; }
+
+    /// <summary>
+    /// Whether a lookup's text can name the table before the GUID, as in <c>account:GUID</c>. True for <c>--set</c>; a file
+    /// names the table in its mapping.
+    /// </summary>
+    public bool TableInLookupText { get; init; }
 }
 
 /// <summary>
@@ -74,8 +86,9 @@ public readonly record struct ColumnValueResult(bool IsAdmitted, object? Value, 
 /// <item>Unique identifier: a GUID by <see cref="RecordIdText"/> (8-4-4-4-12, optionally in braces, nothing around it, not all zeros).</item>
 /// <item>Choice, status and status reason: a label from <see cref="ColumnValueOptions.OptionLabels"/>, or the integer
 /// value of one of the column's options. A column whose options are not in the metadata is refused.</item>
-/// <item>Lookup with exactly one target table: a GUID, sent as a reference to that table. A lookup that can point to
-/// more than one table (customer, owner, regarding) is refused: the table cannot be known from a GUID.</item>
+/// <item>Lookup: a GUID, sent as a reference to the lookup's only table. One that can point to more than one table
+/// (customer, owner, regarding) also needs the table (<see cref="ColumnValueOptions.LookupTable"/> or
+/// <see cref="ColumnValueOptions.TableInLookupText"/>) and is refused without it: a GUID does not say which.</item>
 /// <item>Every other type (multi-select choice, party list, file, image, ...) is refused.</item>
 /// </list>
 /// When the shared exact-admission family of SQL writes is on <c>main</c>, this function is to be replaced by it; the
@@ -128,7 +141,7 @@ public static class ColumnValueConverter
             AttributeTypeCode.Picklist or AttributeTypeCode.State or AttributeTypeCode.Status =>
                 ConvertChoice(text, column as EnumAttributeMetadata, options?.OptionLabels),
             AttributeTypeCode.Lookup or AttributeTypeCode.Customer or AttributeTypeCode.Owner =>
-                ConvertLookup(text, column as LookupAttributeMetadata),
+                ConvertLookup(text, column as LookupAttributeMetadata, options),
             null => ColumnValueResult.Refuse("The column's type is not known from its metadata."),
             _ => ColumnValueResult.Refuse($"A column of type {column.AttributeType} cannot be written by this command."),
         };
@@ -625,17 +638,48 @@ public static class ColumnValueConverter
         return ColumnValueResult.Admit(new OptionSetValue(value));
     }
 
-    private static ColumnValueResult ConvertLookup(string text, LookupAttributeMetadata? column)
+    private static ColumnValueResult ConvertLookup(string text, LookupAttributeMetadata? column, ColumnValueOptions? options)
     {
-        var targets = column?.Targets;
-        if (targets is not { Length: 1 } || string.IsNullOrEmpty(targets[0]))
+        var targets = (column?.Targets ?? []).Where(t => !string.IsNullOrEmpty(t)).ToList();
+        if (targets.Count == 0)
+        {
+            return ColumnValueResult.Refuse("The tables the lookup can point to are not in its metadata, so a GUID does not say which record.");
+        }
+
+        var named = options?.LookupTable;
+        if (options?.TableInLookupText == true && text.IndexOf(':') is var colon and >= 0)
+        {
+            named = text[..colon];
+            text = text[(colon + 1)..];
+        }
+
+        string table;
+        if (named != null)
+        {
+            // Sent as the metadata spells it.
+            var target = targets.FirstOrDefault(t => string.Equals(t, named, StringComparison.OrdinalIgnoreCase));
+            if (target == null)
+            {
+                return ColumnValueResult.Refuse($"The table named for the lookup is not one it can point to ({string.Join(", ", targets)}).");
+            }
+
+            table = target;
+        }
+        else if (targets is [var only])
+        {
+            table = only;
+        }
+        else
         {
             return ColumnValueResult.Refuse(
-                "The lookup can point to more than one table (or its table is not known), so a GUID does not say which record.");
+                $"The lookup can point to several tables ({string.Join(", ", targets)}) and a GUID does not say which. " +
+                (options?.TableInLookupText == true
+                    ? $"Write the table and a colon before the GUID: {column!.LogicalName}={targets[0]}:<GUID>."
+                    : "Name the table in a mapping file (lookup.entity)."));
         }
 
         return RecordIdText.TryParse(text, out var id)
-            ? ColumnValueResult.Admit(new EntityReference(targets[0], id))
+            ? ColumnValueResult.Admit(new EntityReference(table, id))
             : ColumnValueResult.Refuse($"A lookup column takes the GUID of the record: {RecordIdText.Rule}; not the empty (all-zero) GUID.");
     }
 }

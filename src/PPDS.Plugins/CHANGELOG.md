@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.1.3] - Unreleased
 
+### Fixed
+
+- The documentation of `CustomApiParameterAttribute.LogicalEntityName` says that an `Entity` or `EntityCollection` parameter may leave it out (an open type). It said that these types need it. The code has not changed.
+
 ## [3.1.2] - 2026-12-24
 
 Only the package's icon and readme changed.

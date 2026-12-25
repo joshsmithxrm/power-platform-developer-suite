@@ -1303,7 +1303,7 @@ describe('WebResourceFileSystemProvider', () => {
             });
             mockShowWarningMessage
                 .mockResolvedValueOnce('Compare First')
-                .mockResolvedValueOnce('Cancel');
+                .mockResolvedValueOnce(undefined);
 
             await expect(fsp.writeFile(FILE as any, enc('mine'))).rejects.toThrow(/cancelled/);
 
@@ -1314,6 +1314,9 @@ describe('WebResourceFileSystemProvider', () => {
                 expect.stringContaining('file.js'),
             );
             expect(localDuringDiff).toBe('mine');
+            // VS Code adds the Cancel button itself
+            expect(mockShowWarningMessage).toHaveBeenLastCalledWith(
+                expect.any(String), { modal: true }, 'Save My Version', 'Use Server Version');
             await expect(fsp.readFile(LOCAL_PENDING_FILE as any)).rejects.toThrow('FileNotFound');
             expect(fake.webResourcesUpdate).not.toHaveBeenCalled();
         });
@@ -1335,7 +1338,7 @@ describe('WebResourceFileSystemProvider', () => {
             const { fake, fsp, doc } = await setupConflict();
             mockShowWarningMessage
                 .mockResolvedValueOnce('Compare First')
-                .mockResolvedValueOnce('Cancel');
+                .mockResolvedValueOnce(undefined);
             const getsBefore = fake.webResourcesGet.mock.calls.length;
 
             await expect(fsp.writeFile(FILE as any, enc('mine'))).rejects.toThrow(/cancelled/);

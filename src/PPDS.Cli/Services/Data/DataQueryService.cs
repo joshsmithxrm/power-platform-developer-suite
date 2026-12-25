@@ -271,6 +271,28 @@ public sealed class DataQueryService : IDataQueryService
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<NewRecordValue>> PreviewNewRecordAsync(Entity record, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+
+        try
+        {
+            var columns = (await _metadata.GetAttributesAsync(record.LogicalName, cancellationToken))
+                .ToDictionary(c => c.LogicalName, StringComparer.OrdinalIgnoreCase);
+            return record.Attributes
+                .Select(value => new NewRecordValue(value.Key, UpdatePreviewValue.From(value.Value, columns.GetValueOrDefault(value.Key))))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Failed to read the columns of entity {Entity}", record.LogicalName);
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex),
+                $"The columns of '{record.LogicalName}' could not be read, so there is no preview of the new record: " +
+                $"{ex.Message} Nothing was created.", ex);
+        }
+    }
+
+    /// <inheritdoc />
     public async Task EnsureUnchangedAsync(DataChangePreview preview, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(preview);

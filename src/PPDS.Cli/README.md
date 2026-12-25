@@ -226,6 +226,7 @@ Data migration operations.
 | `ppds data schema` | Generate migration schema from metadata |
 | `ppds data users` | Generate user mapping for cross-environment migrations |
 | `ppds data load` | Load CSV data into an entity |
+| `ppds data create` | Create one record in an entity |
 | `ppds data update` | Update records in an entity |
 | `ppds data delete` | Delete records from an entity |
 | `ppds data truncate` | Delete ALL records from an entity |
@@ -400,7 +401,7 @@ Options:
 - `--environment`, `-e` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
 
-##### Values in `data load` and `data update`
+##### Values in `data load`, `data create` and `data update`
 
 Each value is converted by its column's type, read from the table's metadata, in the invariant culture; it is never guessed from its text. Anything that is not exact is refused before anything is written: `data load` checks the whole file first and writes no row if any problem is found, listing each by row and column (exit 3). A refusal names the row and the column header, not the cell's content; a refused control character is named by its code point and position.
 
@@ -415,7 +416,7 @@ The files that `data load` loads and `data update --file` updates must be UTF-8,
 | Yes/no | `true`/`false`, `yes`/`no`, `y`/`n`, `1`/`0` |
 | Choice, status, status reason | the option's integer value, or a label from the mapping file's `optionsetMap` |
 | Lookup to one table, unique identifier | the record's GUID (`8-4-4-4-12`, optionally in braces; not all zeros) |
-| Lookup to several tables (customer, owner) | refused, unless a `data load` mapping file names the table in `lookup.entity` |
+| Lookup to several tables (customer, owner, regarding) | in `--set`, the table, a colon and the record's GUID: `customerid=account:<GUID>`. In a file, the GUID, with the table in the mapping file's `lookup.entity`. Without a table it is refused |
 | Lookup matched by a key field (`data load` mapping, `matchBy: field`) | the key field's text, compared ignoring case (`p-1` finds `P-1`); the key field must be a text column of the lookup's table, and the text must match exactly one record, also counting records whose key differs only in case (a GUID-shaped cell is text here) |
 | Date and time (user local) | `2024-01-15T09:30:00Z` or `2024-01-15T09:30:00+01:00` |
 | Date only | `2024-01-15` |
@@ -423,11 +424,43 @@ The files that `data load` loads and `data update --file` updates must be UTF-8,
 
 A mapping file's `dateFormat` replaces the date forms for its column, read in the invariant culture. It must name a four-digit year (`yyyy`), a month and a day (such as `dd/MM/yyyy`), so that no part is taken from the machine; a two-digit year (`yy`), a fraction of a second and a one-letter format are refused. For a user-local column it must include a time zone (`K` or `zzz`).
 
-A mapping file (`data load --mapping`, `data update --mapping`) is read strictly: its column names match the header ignoring case; two entries with the same name, or names equal ignoring case, are refused; property names are case-sensitive, and a name that is not one of the mapping's (such as `"Skip"`, `"Columns"` or a typo) or that is given twice is refused, as is a file without `columns` or of another major `version` (names that start with `_` are annotations and are allowed). `defaults` is not applied, so a file that gives any is refused: add the values to the CSV file as a column. A `dateFormat` on a column that is not a date and time, or an `optionsetMap` on a column that is not a choice, is refused. In `data update --mapping`, `skip` leaves a column out, `dateFormat` and `optionsetMap` work as in `data load`, and an entry that names no column of the file is refused. A `lookup` there takes the record's GUID only: `matchBy` other than `guid`, or an `entity` that is not the lookup's only table, is refused.
+A mapping file (`data load --mapping`, `data update --mapping`) is read strictly: its column names match the header ignoring case; two entries with the same name, or names equal ignoring case, are refused; property names are case-sensitive, and a name that is not one of the mapping's (such as `"Skip"`, `"Columns"` or a typo) or that is given twice is refused, as is a file without `columns` or of another major `version` (names that start with `_` are annotations and are allowed). `defaults` is not applied, so a file that gives any is refused: add the values to the CSV file as a column. A `dateFormat` on a column that is not a date and time, or an `optionsetMap` on a column that is not a choice, is refused. In `data update --mapping`, `skip` leaves a column out, `dateFormat` and `optionsetMap` work as in `data load`, and an entry that names no column of the file is refused. A `lookup` there takes the record's GUID only: `matchBy` other than `guid`, or an `entity` that the lookup cannot point to, is refused. The `entity` counts for the whole column, so put records that point to different tables in separate files.
 
 In `data load`, a column that takes no value when a record is created and none when it is updated (such as `createdon`) is refused. A column that takes a value in only one of the two (such as `statecode` in many tables) is also refused, because a load may do either: skip it in the mapping file. The primary id column (for example `accountid`) is the record's id: the load updates the record with that id, or creates it with that id. It must not be empty or repeat, and it cannot be combined with `--key`. A key column that the mapping skips is not used: the load is refused unless another column gives that key. Auto-mapping refuses a header whose name matches two columns, by the table's prefix or once case, spaces, underscores and hyphens are ignored. An empty cell is not sent, except in an alternate key column (`--key`), where it refuses the whole load.
 
-`data update --set` takes `field=value` pairs separated by commas. Write a value unquoted when it holds no comma and no double quote; otherwise wrap the whole value in double quotes and double each quote in it: `--set 'name="Smith, ""Jr""",rate=1.5'`. Unquoted `null` clears a column, and a column named twice is refused. In `data update --file`, the id column is the table's primary id column from metadata (for example `accountid`) unless `--id-column` names another, and an empty cell clears its column (sends null). `data update --id` takes a GUID written 8-4-4-4-12, optionally in braces, not all zeros (the same rule as `data delete`). A column that cannot be updated is refused.
+`--set` of `data create` and `data update` takes `field=value` pairs separated by commas. Write a value unquoted when it holds no comma and no double quote; otherwise wrap the whole value in double quotes and double each quote in it: `--set 'name="Smith, ""Jr""",rate=1.5'`. Unquoted `null` clears a column, and a column named twice is refused. In `data update --file`, the id column is the table's primary id column from metadata (for example `accountid`) unless `--id-column` names another, and an empty cell clears its column (sends null). `data update --id` takes a GUID written 8-4-4-4-12, optionally in braces, not all zeros (the same rule as `data delete`). A column that cannot be updated is refused, and in `data create` one that cannot be set when a record is created.
+
+#### Create
+
+Create one record. For many records, use `data load` with a CSV file.
+
+```bash
+# Create a record; its ID is written to stdout
+ppds data create --entity account --set "name=Contoso,revenue=1500.50"
+
+# A lookup that can point to several tables needs the table before the GUID
+ppds data create --entity contact --set "lastname=Smith,parentcustomerid=account:00000000-0000-0000-0000-000000000001"
+
+# Check the values and show the record, without creating it
+ppds data create --entity account --set "name=Contoso" --dry-run
+
+# Non-interactive (for CI/CD)
+ppds data create --entity account --set "name=Contoso" --force
+```
+
+Options:
+- `--entity` (required) - Target entity logical name
+- `--set` (required) - Field values to set (field=value, comma-separated), as in `data update`
+- `--force` - Skip the question (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
+- `--dry-run` - Check the values and show the record, without creating it
+- `--bypass-plugins` - Bypass plugins: sync, async, or all
+- `--bypass-flows` - Bypass Power Automate flows
+- `--profile`, `-p` - Profile name
+- `--environment`, `-e` - Override environment URL
+- `--output-format`, `-f` - Output format (Text or Json). In JSON, the ID is `recordId`
+
+Without `--force`, the command shows the record and asks you to type `create 1`. When Dataverse does not answer (exit code 12), the record may exist: look for it before you run the command again.
 
 #### Update
 
@@ -442,6 +475,9 @@ ppds data update --entity account --key accountnumber=ACCT001 --set "description
 
 # Update multiple fields
 ppds data update --entity account --id 00000000-0000-0000-0000-000000000001 --set "description=Updated,websiteurl=https://example.com"
+
+# Set a customer or owner: the table, a colon and the GUID
+ppds data update --entity account --id 00000000-0000-0000-0000-000000000001 --set "ownerid=team:00000000-0000-0000-0000-000000000002"
 
 # Bulk update from CSV file (each row has ID + fields to update)
 ppds data update --entity account --file updates.csv --id-column accountid

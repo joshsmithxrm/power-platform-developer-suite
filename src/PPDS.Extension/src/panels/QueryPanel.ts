@@ -186,7 +186,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 await this.loadQueryFromFile();
                 break;
             case 'openInNotebook':
-                await vscode.commands.executeCommand('ppds.openQueryInNotebook', message.sql);
+                await vscode.commands.executeCommand('ppds.openQueryInNotebook', message.sql, this.environmentDisplayName, this.environmentUrl);
                 break;
             case 'showHistory': {
                 const sql = await showQueryHistory(this.daemon);
