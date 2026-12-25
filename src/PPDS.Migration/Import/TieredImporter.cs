@@ -332,7 +332,8 @@ namespace PPDS.Migration.Import
                     return;
                 userFallbacksReported = true;
                 var found = context.UserFallbacks.Warnings(context.WrittenRecords!, entityResults)
-                    .Concat(StateNotSetWarnings(context)).ToArray();
+                    .Concat(StateNotSetWarnings(context))
+                    .Concat(context.CreateDefaults.Warnings(entityResults)).ToArray();
                 foreach (var warning in found)
                     warnings.AddWarning(warning);
                 foreach (var warning in found)
@@ -1928,6 +1929,12 @@ namespace PPDS.Migration.Import
                 // The rows of a table in a cycle can come in several parts.
                 context.StatesNotSet.AddOrUpdate(entityName, (states, notSet, ids.Count),
                     (_, sum) => (states, sum.NotSet + notSet, sum.Written + ids.Count));
+            }
+            if (effectiveMode is ImportMode.Create or ImportMode.Upsert && entitySchema != null)
+            {
+                var filled = entitySchema.Fields.Select(field => field.LogicalName)
+                    .Where(field => fieldMetadata.TryGetValue(field, out var info) && info.IsValidForCreate && info.HasCreateDefault);
+                context.CreateDefaults.Add(entityName, filled, preparedRecords.Where(row => written.Contains(entityName, row.Id)));
             }
             // A record that the file lists twice, and that has a state change too, gets only the state change.
             var changesState = pendingStates.Select(pending => pending.Id).ToHashSet();

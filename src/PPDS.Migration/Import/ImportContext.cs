@@ -110,6 +110,9 @@ namespace PPDS.Migration.Import
         // Records sent without a user who is not in the user mapping.
         internal UserFallbackTally UserFallbacks { get; } = new();
 
+        // Written records without a value for a column that Dataverse fills in a new record.
+        internal CreateDefaultTally CreateDefaults { get; } = new();
+
         // The one rule for "written in this run", used by the deferred lookups and the team-reference
         // warning: the record has an ID mapping and, when the entity phase recorded its writes, its write
         // did not fail and its outcome is known. A record a filter skipped or whose write failed is not.
