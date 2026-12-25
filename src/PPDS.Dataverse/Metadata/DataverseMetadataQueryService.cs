@@ -265,6 +265,13 @@ internal class DataverseMetadataQueryService : IMetadataQueryService
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entityLogicalName);
+        if (!string.IsNullOrWhiteSpace(relationshipType)
+            && !RelationshipTypes.Contains(relationshipType, StringComparer.OrdinalIgnoreCase))
+        {
+            // No parameter name: the CLI shows the message as it is.
+            throw new ArgumentException(
+                $"Unknown relationship type '{relationshipType}'. Use OneToMany, ManyToOne or ManyToMany.");
+        }
 
         _logger?.LogInformation("Retrieving relationships for {Entity} (type={Type})",
             entityLogicalName, relationshipType ?? "(all)");
@@ -974,6 +981,8 @@ internal class DataverseMetadataQueryService : IMetadataQueryService
 
         return new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
     }
+
+    private static readonly string[] RelationshipTypes = ["OneToMany", "ManyToOne", "ManyToMany"];
 
     private static bool ShouldIncludeRelationshipType(string? filter, string type)
     {

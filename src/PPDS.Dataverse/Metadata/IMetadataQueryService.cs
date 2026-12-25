@@ -70,6 +70,7 @@ public interface IMetadataQueryService
     /// <param name="relationshipType">Optional filter by type (OneToMany, ManyToOne, ManyToMany).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Entity relationships grouped by type.</returns>
+    /// <exception cref="System.ArgumentException"><paramref name="relationshipType"/> is not one of the three types.</exception>
     Task<EntityRelationshipsDto> GetRelationshipsAsync(
         string entityLogicalName,
         string? relationshipType = null,
