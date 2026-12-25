@@ -61,6 +61,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `IMetadataQueryService` marks the default option of a choice column with `IsDefault`. It was false for every option.
 - `IMetadataQueryService.GetRelationshipsAsync` throws an `ArgumentException` for a relationship type that it does not know. It returned no relationships.
 
+### PPDS.Migration
+
+#### Fixed
+
+- The schema reader notes whether a package states `isrequired` for a column, which `ppds schema compare --data` needs. Nothing changes for code that uses the library.
+
 ## [2.0.2] - 2026-12-24
 
 **Check your data if you used `ppds data import` with a user mapping or, before 2.0.0, with `--strip-owner-fields`.** Up to 2.0.1 it can replace the user in a column of an existing record, such as a reviewer, with the user who ran the import. This affects CLI 1.0.0-beta.10 and later and PPDS.Migration 1.0.0-beta.5 and later. 2.0.2 fixes it. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/user-columns-import.md), which says what to check.
