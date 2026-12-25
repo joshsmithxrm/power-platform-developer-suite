@@ -312,7 +312,7 @@ body {
 .banner.error > .codicon { color: var(--vscode-errorForeground); }
 .banner.warning > .codicon { color: var(--vscode-editorWarning-foreground); }
 
-#notice:not(:empty) {
+.notice:not(:empty) {
     display: flex;
     flex: none;
     align-items: center;
@@ -323,11 +323,11 @@ body {
     user-select: text;
 }
 
-#notice .button {
+.notice .button {
     margin-left: auto;
 }
 
-#notice.failed {
+.notice.failed {
     background: var(--vscode-inputValidation-errorBackground);
 }
 
@@ -543,5 +543,6 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .busy .codicon-refresh { animation: none; }
+    .busy .codicon-refresh,
+    .codicon-modifier-spin { animation: none !important; }
 }

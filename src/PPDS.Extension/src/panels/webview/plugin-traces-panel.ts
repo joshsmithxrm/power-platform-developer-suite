@@ -49,6 +49,8 @@ let count: TraceCount | undefined;
 let openId: string | undefined;
 let isLoadingMore = false;
 let refreshSeconds: number | null = null;
+/** Whether traces are being deleted in the environment. The host refuses a second delete until that has ended. */
+let isDeleting = false;
 let loadTimer: ReturnType<typeof setInterval> | undefined;
 let openTimer: ReturnType<typeof setTimeout> | undefined;
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -120,11 +122,12 @@ function showRowMenu(trace: PluginTraceInfoDto, at: { x: number; y: number }): v
         table && { label: 'Open the table', icon: 'table', run: () => openTable(table) },
         'separator',
         { label: 'Copy the plugin name', icon: 'copy', run: () => copy(fullTypeName(trace.typeName)) },
-        { label: selected.length > 1 ? `Delete ${selected.length} traces…` : 'Delete…', icon: 'trash', run: deleteSelected },
+        { label: selected.length > 1 ? `Delete ${selected.length} traces…` : 'Delete…', icon: 'trash', disabled: whyNotDelete(), run: deleteSelected },
     ];
     openMenu(at, 'Trace', items.filter((item): item is MenuItem => !!item));
 }
 
+const whyNotDelete = (): string | undefined => isDeleting ? 'A delete is running' : undefined;
 const openStep = (stepId: string): void => vscode.postMessage({ command: 'openStep', stepId });
 const openTable = (table: string): void => vscode.postMessage({ command: 'openTable', table });
 
@@ -275,9 +278,15 @@ function showNotice(text: string, failed = false): void {
     clearTimeout(noticeTimer);
     const notice = byId('notice');
     const dismiss = (): void => notice.replaceChildren();
-    notice.className = failed ? 'failed' : '';
+    notice.classList.toggle('failed', failed);
     notice.replaceChildren(icon(failed ? 'error' : 'pass'), text, button('', dismiss, { class: 'button ghost', icon: 'close', label: 'Dismiss' }));
     if (!failed) noticeTimer = setTimeout(dismiss, 6000);
+}
+
+/** Stays until the delete has ended: Dataverse deletes traces one by one, so many of them take a while. */
+function showDeleting(what: string | null): void {
+    isDeleting = what !== null;
+    byId('deleting').replaceChildren(...(isDeleting ? [icon('loading', 'codicon-modifier-spin'), `Deleting ${what}…`] : []));
 }
 
 function startLoading(keepRows: boolean): void {
@@ -372,11 +381,11 @@ moreButton.addEventListener('click', () => {
                 label, icon: format === 'clipboard' ? 'copy' : 'export', disabled: noRows, run: () => vscode.postMessage({ command: 'exportTraces', format }),
             })),
         'separator',
-        { label: `Delete selected (${selected})…`, icon: 'trash', disabled: selected ? undefined : 'Select a trace first', run: deleteSelected },
-        { label: 'Delete older than…', icon: 'trash', run: () => vscode.postMessage({ command: 'deleteOlder' }) },
+        { label: `Delete selected (${selected})…`, icon: 'trash', disabled: whyNotDelete() ?? (selected ? undefined : 'Select a trace first'), run: deleteSelected },
+        { label: 'Delete older than…', icon: 'trash', disabled: whyNotDelete(), run: () => vscode.postMessage({ command: 'deleteOlder' }) },
         {
             label: `Delete all that match the filter${state.isFiltered ? total : ''}…`, icon: 'trash',
-            disabled: whyNotDeleteMatching(filter) ?? noRows, run: () => vscode.postMessage({ command: 'deleteMatching' }),
+            disabled: whyNotDelete() ?? whyNotDeleteMatching(filter) ?? noRows, run: () => vscode.postMessage({ command: 'deleteMatching' }),
         },
     ]);
 });
@@ -406,6 +415,7 @@ onHostMessage<PluginTracesPanelHostToWebview>(msg => {
                 filterRow.show(filter);
                 byId('trace-level').textContent = '…';
                 byId('notice').replaceChildren();
+                showDeleting(null); // The host says so when one runs in the new environment.
                 Object.assign(state, { level: undefined, stoppedAt: undefined, restartedAt: undefined } satisfies Partial<ListState>);
             }
             return startLoading(msg.keepRows ?? false);
@@ -431,6 +441,8 @@ onHostMessage<PluginTracesPanelHostToWebview>(msg => {
             return showLevel(msg.level);
         case 'notice':
             return showNotice(msg.text, msg.failed);
+        case 'deleting':
+            return showDeleting(msg.what);
         case 'daemonStopped':
             state.stoppedAt ??= timeText(new Date().toISOString());
             state.restartedAt = undefined;

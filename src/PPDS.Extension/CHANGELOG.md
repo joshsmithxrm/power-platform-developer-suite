@@ -24,6 +24,7 @@ Plugin Traces has a new design, the first of the screens that get one (#2577).
 - Plugin Traces: the filter panel is replaced by a search box, buttons for exceptions, slow traces and the time, and the menu of a row. The filters for traces without an exception and for synchronous or asynchronous ones, conditions with other operators, and the preview of the query are gone. `ppds plugin-traces list` still filters by mode. (#2577)
 - Plugin Traces: an exported CSV file has four more columns at the end: when the plugin started, the stage of the step, the depth and the correlation ID. (#2577)
 - Plugin Traces says what is wrong and what to do when tracing is off, the sign-in expired or the background process stopped, and keeps the list on the page when a refresh fails. A load that takes long can be cancelled. (#2577)
+- Plugin Traces says what it is deleting until that has ended, and starts no second delete in the same environment meanwhile. (#2577)
 - If you use `ppds.daemon.allowPathFallback`, update the extension and the `ppds` on your PATH together: the daemon protocol goes to version 5 (#2577), and the extension refuses a `ppds` with another one.
 
 ### Fixed

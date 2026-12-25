@@ -116,6 +116,22 @@ for (const [what, method, act, where] of [
     });
 }
 
+test('A delete that takes long is said until it ends, and the menu offers no other one meanwhile', async ({ page }) => {
+    let end;
+    await open(page, { pluginTracesDelete: () => new Promise(resolve => { end = () => resolve({ deletedCount: 1 }); }) });
+    await row(page, 'First').click();
+    await deleteWithKey(page);
+    await expect(page.locator('#deleting')).toContainText(/^Deleting the trace of Contoso\.Plugins\.First .*…$/);
+    await page.locator('#more-btn').click();
+    for (const name of [/^Delete selected/, /^Delete older/, /^Delete all/]) {
+        await expect(page.getByRole('menuitem', { name })).toContainText('A delete is running');
+    }
+    await page.keyboard.press('Escape');
+    end();
+    await expect(page.locator('#deleting')).toBeEmpty();
+    await expect(page.locator('#notice')).toContainText('Deleted 1 trace.');
+});
+
 test('A trace of the operation far down a long list is scrolled to, and only the rows in view are drawn', async ({ page }) => {
     const many = Array.from({ length: 500 }, (_, i) => trace(`t${i}`, `Number${i}`));
     await open(page, { pluginTracesList: () => ({ traces: many, totalCount: 500 }), pluginTracesTimeline: () => ({ nodes: [node(many[400])] }) });

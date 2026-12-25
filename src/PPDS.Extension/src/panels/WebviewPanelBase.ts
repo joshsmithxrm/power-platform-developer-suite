@@ -9,7 +9,7 @@ import { profileSelector, sameProfile, selectorLabel, selects } from '../utils/p
 
 import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
 
-function organizationUrlKey(value: string | undefined): string | undefined {
+export function organizationUrlKey(value: string | undefined): string | undefined {
     if (!value) return undefined;
     try {
         const url = new URL(secureEnvironmentUrl(value));
@@ -197,10 +197,15 @@ export abstract class WebviewPanelBase<
      */
     protected movedFrom(target: WriteTarget, outcome: string, failed = false): boolean {
         if (this.environmentUrl === target.environmentUrl && sameProfile(this.profileName, target.profileName)) return false;
+        this.notifyAbout(target, outcome, failed);
+        return true;
+    }
+
+    /** Tells how a write ended when no page can: the panel has moved to another environment, or was closed. */
+    protected notifyAbout(target: WriteTarget, outcome: string, failed: boolean): void {
         const text = `${outcome} (environment: ${target.environmentName})`;
         if (failed) void showErrorWithReport(text);
         else void vscode.window.showInformationMessage(text);
-        return true;
     }
 
     /**

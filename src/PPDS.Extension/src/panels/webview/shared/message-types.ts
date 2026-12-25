@@ -211,6 +211,8 @@ export type PluginTracesPanelHostToWebview =
     | { command: 'traceLevelLoaded'; level: string | null }
     /** How something the user asked for has ended. */
     | { command: 'notice'; text: string; failed?: boolean }
+    /** What is being deleted in the environment now, or null when nothing is. */
+    | { command: 'deleting'; what: string | null }
     /** The daemon ended, or runs again after that. */
     | { command: 'daemonStopped' }
     | { command: 'daemonReconnected' };

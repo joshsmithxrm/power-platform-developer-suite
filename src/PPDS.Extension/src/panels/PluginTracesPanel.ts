@@ -2,13 +2,13 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
 import type { PluginTraceDetailDto, PluginTraceInfoDto, TraceFilterDto } from '../types.js';
-import { askToWrite, describeWriteError } from '../utils/confirmedWrite.js';
+import { askToWrite, describeWriteError, type WriteTarget } from '../utils/confirmedWrite.js';
 import { daemonErrorCode, isAuthError, isCancelled } from '../utils/errorUtils.js';
 
 import { getEnvironmentButtonHtml } from './environmentPicker.js';
 import { MetadataBrowserPanel } from './MetadataBrowserPanel.js';
 import { PluginsPanel } from './PluginsPanel.js';
-import { WebviewPanelBase } from './WebviewPanelBase.js';
+import { organizationUrlKey, WebviewPanelBase } from './WebviewPanelBase.js';
 import { getNonce } from './webviewUtils.js';
 import { assertNever } from './webview/shared/assert-never.js';
 import { formatDateTimeSeconds } from './webview/shared/format-date.js';
@@ -30,6 +30,8 @@ const LEVEL_EFFECTS: Readonly<Record<string, string>> = {
 };
 
 const count = (n: number): string => `${n.toLocaleString()} ${n === 1 ? 'trace' : 'traces'}`;
+/** One key for every way to write the address of an environment. */
+const environmentKey = (url: string | undefined): string => organizationUrlKey(url) ?? '';
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebviewToHost, PluginTracesPanelHostToWebview> {
@@ -38,6 +40,8 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     private readonly panelId: number;
 
     private static readonly MAX_PANELS = 5;
+    /** What is being deleted now, by environment. It outlives the panel that asked, as the delete does. */
+    private static readonly deletes = new Map<string, string>();
 
     protected readonly panelLabel = 'Plugin Traces';
 
@@ -218,11 +222,13 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     }
 
     protected override async onInitialized(): Promise<void> {
+        this.showDeleting();
         await this.loadTraces('new');
     }
 
     protected override async onEnvironmentChanged(): Promise<void> {
         this.limit = FIRST_TRACES;
+        this.showDeleting();
         await this.loadTraces('new');
     }
 
@@ -326,11 +332,14 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
     private async deleteByIds(ids: string[]): Promise<void> {
         if (ids.length === 0) return;
-        await this.confirmAndDelete(ids.length === 1 ? `Delete ${this.describeTrace(ids[0])}?` : `Delete ${count(ids.length)}?`, { ids });
+        const target = this.writeTarget();
+        if (this.isDeleting(target)) return;
+        await this.confirmAndDelete(ids.length === 1 ? this.describeTrace(ids[0]) : count(ids.length), { ids }, target);
     }
 
     private async deleteOlder(): Promise<void> {
         const target = this.writeTarget();
+        if (this.isDeleting(target)) return;
         const age = await vscode.window.showQuickPick(
             DELETE_AGES.map(([label, hours]) => ({ label: `Older than ${label}`, hours })),
             { title: `Delete plugin traces in ${target.environmentName}`, placeHolder: 'The next step says how many there are, and asks' },
@@ -346,12 +355,14 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
      */
     private async deleteMatching(): Promise<void> {
         if (whyNotDeleteMatching(this.filter) || this.traces.length === 0) return;
+        const target = this.writeTarget();
+        if (this.isDeleting(target)) return;
         const { exactNames: _alwaysInADelete, ...filter } = toTraceFilter(this.filter) ?? {};
         const newest = Math.max(...this.traces.map(t => Date.parse(t.createdOn)));
-        await this.countAndDelete({ ...filter, endDate: new Date(newest + 1000).toISOString() }, describeFilter(this.filter), this.writeTarget());
+        await this.countAndDelete({ ...filter, endDate: new Date(newest + 1000).toISOString() }, describeFilter(this.filter), target);
     }
 
-    private async countAndDelete(filter: TraceFilterDto, which: string, target: ReturnType<typeof this.writeTarget>): Promise<void> {
+    private async countAndDelete(filter: TraceFilterDto, which: string, target: WriteTarget): Promise<void> {
         const isSame = this.captureEnvironment();
         let found: string;
         try {
@@ -367,23 +378,55 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             if (isSame()) this.postMessage({ command: 'notice', failed: true, text: `Nothing was deleted, because the traces could not be counted. ${messageOf(error)}` });
             return;
         }
-        await this.confirmAndDelete(`Delete ${found} ${which}?`, { filter }, target);
+        await this.confirmAndDelete(`${found} ${which}`, { filter }, target);
     }
 
-    private async confirmAndDelete(question: string, which: { ids: string[] } | { filter: TraceFilterDto }, target = this.writeTarget()): Promise<void> {
-        if (!await askToWrite(this.daemon, target, `${question} This cannot be undone.`, 'Delete')) return;
+    /** Whether a delete runs in this environment, which the page then says. A second one could remove what the first still counts. */
+    private isDeleting(target: WriteTarget): boolean {
+        const running = PluginTracesPanel.deletes.get(environmentKey(target.environmentUrl));
+        if (!running) return false;
+        const text = `Nothing more was deleted, because a delete is still running in ${target.environmentName}. Wait until it has ended.`;
+        if (!this.movedFrom(target, text)) this.postMessage({ command: 'notice', text });
+        return true;
+    }
+
+    /** Tells the page which delete runs in its environment, or that none does. */
+    private showDeleting(): void {
+        this.postMessage({ command: 'deleting', what: PluginTracesPanel.deletes.get(environmentKey(this.environmentUrl)) ?? null });
+    }
+
+    private async confirmAndDelete(what: string, which: { ids: string[] } | { filter: TraceFilterDto }, target: WriteTarget): Promise<void> {
+        if (!await askToWrite(this.daemon, target, `Delete ${what}? This cannot be undone.`, 'Delete')) return;
+        // Another panel can have started one while the question was open.
+        if (this.isDeleting(target)) return;
+        const key = environmentKey(target.environmentUrl);
+        const panelsThere = (): PluginTracesPanel[] => PluginTracesPanel.instances.filter(p => environmentKey(p.environmentUrl) === key);
+        PluginTracesPanel.deletes.set(key, what);
+        for (const panel of panelsThere()) panel.showDeleting();
+        let outcome: string;
+        let failed = false;
         try {
             const { deletedCount } = await this.daemon.pluginTracesDelete(which, target.environmentUrl, target.profileName, target.environmentUrl);
-            const outcome = `Deleted ${count(deletedCount)}`;
-            if (this.movedFrom(target, outcome)) return;
-            this.postMessage({ command: 'notice', text: `${outcome}.` });
+            outcome = `Deleted ${count(deletedCount)}`;
         } catch (error) {
-            const outcome = `Could not delete the traces: ${describeWriteError(error)}`;
-            if (this.movedFrom(target, outcome, true)) return;
-            this.postMessage({ command: 'notice', failed: true, text: outcome });
+            outcome = `Could not delete the traces: ${describeWriteError(error)}`;
+            failed = true;
+        } finally {
+            PluginTracesPanel.deletes.delete(key);
         }
-        // Also after a failure: some of them can be gone.
-        await this.loadTraces(this.hasLoaded ? 'again' : 'new');
+        // This panel can have been closed or moved meanwhile, and another one opened.
+        const panels = panelsThere();
+        if (!PluginTracesPanel.instances.includes(this)) {
+            if (panels.length === 0) this.notifyAbout(target, outcome, failed);
+        } else {
+            this.movedFrom(target, outcome, failed);
+        }
+        // They read the list again also after a failure: some of the traces can be gone.
+        await Promise.all(panels.map(panel => {
+            panel.showDeleting();
+            panel.postMessage({ command: 'notice', failed, text: failed ? outcome : `${outcome}.` });
+            return panel.loadTraces(panel.hasLoaded ? 'again' : 'new');
+        }));
     }
 
     private async loadTraceLevel(): Promise<void> {
@@ -504,7 +547,8 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 </div>
 
 <div id="banner" hidden></div>
-<div id="notice" role="status"></div>
+<div id="deleting" class="notice" role="status"></div>
+<div id="notice" class="notice" role="status"></div>
 
 <main class="split">
     <div class="list-area">

@@ -11,14 +11,14 @@ import { NO_FILTER } from '../../panels/webview/shared/trace-filter.js';
 // What the Plugin Traces screen deletes, how it opens a step or a table and comes back, and what it says when the
 // background process ends or a sign-in is over. The questions before a write are in protectedWrites.test.ts.
 
-const host = vi.hoisted(() => ({ panels: [] as any[], ask: vi.fn(), pick: vi.fn() }));
+const host = vi.hoisted(() => ({ panels: [] as any[], ask: vi.fn(), pick: vi.fn(), info: vi.fn() }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
     ThemeIcon: class {},
     CancellationTokenSource: class { token = {}; cancel = vi.fn(); dispose = vi.fn(); },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     window: {
-        showWarningMessage: host.ask, showInformationMessage: vi.fn(), showErrorMessage: vi.fn(), showQuickPick: host.pick,
+        showWarningMessage: host.ask, showInformationMessage: host.info, showErrorMessage: vi.fn(), showQuickPick: host.pick,
         createWebviewPanel: () => {
             const panel: any = {
                 reveal: vi.fn(), title: '',
@@ -111,7 +111,7 @@ describe('deleting', () => {
         expect(argsOf('pluginTracesList')[0].slice(0, 4)).toEqual([{ ...filter, exactNames: true }, 1, ENV, 'main']);
         expect(host.ask.mock.calls[0][0]).toBe('Delete 12 traces with exceptions, of StoreValidate? This cannot be undone.');
         expect(argsOf('pluginTracesDelete')).toEqual([[{ filter }, ENV, 'main', ENV]]);
-        expect(posted(host.panels[0], 'notice')).toEqual([{ command: 'notice', text: 'Deleted 12 traces.' }]);
+        expect(posted(host.panels[0], 'notice')).toEqual([{ command: 'notice', failed: false, text: 'Deleted 12 traces.' }]);
     });
 
     it.each([
@@ -147,6 +147,99 @@ describe('deleting', () => {
         answers.pluginTracesList = () => ({ traces: [TRACE], totalCount: 1, totalIsUnknown: true });
         await traces.handleMessage({ command: 'deleteOlder' });
         expect(host.ask.mock.calls[0][0]).toBe('Delete all traces older than 1 hour? This cannot be undone.');
+    });
+});
+
+describe('while a delete runs', () => {
+    let end: (answer?: Error) => void;
+    beforeEach(() => {
+        answers.pluginTracesDelete = () => new Promise((resolve, reject) => { end = error => error ? reject(error) : resolve({ deletedCount: 380 }); });
+    });
+    /** The promise is wrapped, or the caller would wait for the delete. */
+    const start = async (): Promise<{ running: Promise<void> }> => {
+        host.pick.mockImplementation(async (items: any[]) => items[0]);
+        const running = traces.handleMessage({ command: 'deleteOlder' });
+        await vi.waitFor(() => expect(argsOf('pluginTracesDelete')).toHaveLength(1));
+        return { running };
+    };
+    const says = (panel: any) => posted(panel, 'deleting').at(-1)?.what;
+
+    it('says what it deletes until it has ended, and refuses every other delete before it asks', async () => {
+        const { running } = await start();
+        expect(says(host.panels[0])).toBe('12 traces older than 1 hour');
+        await traces.handleMessage({ command: 'setFilter', filter: { ...NO_FILTER, exceptions: true } });
+        for (const command of [{ command: 'deleteOlder' }, { command: 'deleteMatching' }, { command: 'deleteTraces', ids: ['t1'] }]) {
+            await traces.handleMessage(command);
+            expect(posted(host.panels[0], 'notice').at(-1).text).toContain('a delete is still running in Env A');
+        }
+        expect(host.ask).toHaveBeenCalledTimes(1);
+
+        end();
+        await running;
+        expect(says(host.panels[0])).toBeNull();
+        expect(posted(host.panels[0], 'notice').at(-1).text).toBe('Deleted 380 traces.');
+        const next = traces.handleMessage({ command: 'deleteTraces', ids: ['t1'] });
+        await vi.waitFor(() => expect(argsOf('pluginTracesDelete')).toHaveLength(2));
+        end();
+        await next;
+    });
+
+    it('allows the next one after a failure', async () => {
+        const { running } = await start();
+        end(new Error('refused'));
+        await running;
+        expect(says(host.panels[0])).toBeNull();
+        expect(posted(host.panels[0], 'notice').at(-1)).toMatchObject({ failed: true });
+        const next = traces.handleMessage({ command: 'deleteTraces', ids: ['t1'] });
+        await vi.waitFor(() => expect(argsOf('pluginTracesDelete')).toHaveLength(2));
+        end();
+        await next;
+    });
+
+    it('still refuses in a panel that was opened after the first was closed, which then says how it ended', async () => {
+        const { running } = await start();
+        host.panels[0].close();
+        const reopened: any = PluginTracesPanel.show(uri, daemon, `${ENV}/`, 'Env A', 'main');
+        host.panels[1].receive({ command: 'ready' });
+        await vi.waitFor(() => expect(says(host.panels[1])).toBe('12 traces older than 1 hour'));
+        await reopened.handleMessage({ command: 'deleteTraces', ids: ['t1'] });
+        expect(argsOf('pluginTracesDelete')).toHaveLength(1);
+
+        end();
+        await running;
+        expect(says(host.panels[1])).toBeNull();
+        expect(posted(host.panels[1], 'notice').at(-1).text).toBe('Deleted 380 traces.');
+        expect(host.info).not.toHaveBeenCalled();
+    });
+
+    it('says in a notification how it ended when no panel is open there any more', async () => {
+        const { running } = await start();
+        host.panels[0].close();
+        end();
+        await running;
+        expect(host.info).toHaveBeenCalledExactlyOnceWith('Deleted 380 traces (environment: Env A)');
+    });
+
+    it('does not stand in the way of another environment', async () => {
+        const { running } = await start();
+        const other: any = PluginTracesPanel.show(uri, daemon, 'https://b.crm.dynamics.com', 'Env B', 'main');
+        const endFirst = end;
+        const second = other.handleMessage({ command: 'deleteTraces', ids: ['t1'] });
+        await vi.waitFor(() => expect(argsOf('pluginTracesDelete')).toHaveLength(2));
+        end();
+        endFirst();
+        await Promise.all([running, second]);
+        expect(posted(host.panels[1], 'notice').at(-1).text).toBe('Deleted 380 traces.');
+    });
+
+    it('sends only one of two that were asked about at the same time', async () => {
+        const second: any = PluginTracesPanel.show(uri, daemon, ENV, 'Env A', 'main');
+        const both = [traces, second].map(panel => panel.handleMessage({ command: 'deleteTraces', ids: ['t1'] }));
+        await vi.waitFor(() => expect(host.ask).toHaveBeenCalledTimes(2));
+        await flush();
+        end();
+        await Promise.all(both);
+        expect(argsOf('pluginTracesDelete')).toHaveLength(1);
     });
 });
 
