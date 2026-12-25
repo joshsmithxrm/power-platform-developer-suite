@@ -185,7 +185,8 @@ maintainer chooses the next version, and breaking changes need another new major
 without it.
 
 **An upload failed or stopped halfway.** Do not push the tag again. Find the cause first: a failed sign-in points at the
-trusted publishing policy on nuget.org or on the Marketplace. Then re-run only the failed jobs, within 30
+trusted publishing policy on nuget.org or on the Marketplace. (2.1.0 is the first release that uploads the extension
+from a `v*` tag, so if the Marketplace refuses it, look at its policy first.) Then re-run only the failed jobs, within 30
 days. They upload the same files and complete what is missing:
 
 ```bash
