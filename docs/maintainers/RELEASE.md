@@ -11,16 +11,18 @@ The steps of a release are in [docs/maintainers/runbooks/release.md](runbooks/re
 
 | Tag | Publishes | Workflow |
 |---|---|---|
-| `v2.0.0` | PPDS.Dataverse, PPDS.Migration, PPDS.Cli and PPDS.Mcp on nuget.org, all with this version; the CLI for five platforms on a GitHub release | `publish-nuget.yml` and `release-cli.yml` |
-| `Extension-v2.0.0` | PPDS for VS Code on the Marketplace, for five platforms, with the CLI of the `v*` tag on the same commit | `extension-publish.yml` |
+| `v2.1.0` | PPDS.Dataverse, PPDS.Migration, PPDS.Cli and PPDS.Mcp on nuget.org, all with this version; the CLI for five platforms on a GitHub release; PPDS for VS Code on the Marketplace for the same five platforms, with this CLI inside | `publish-nuget.yml`, `release-cli.yml` and `extension-publish.yml` |
 | `Plugins-v3.1.1` | PPDS.Plugins on nuget.org | `publish-nuget.yml` |
 
-- MinVer reads the version of the NuGet packages from the tag, so no project file carries one. The extension's version is
-  in `src/PPDS.Extension/package.json` and must match its tag.
-- A suffix such as `-rc.1` makes a NuGet package and the GitHub release a pre-release. The extension has no suffix: an odd
-  minor version (1.9.0) goes to the Marketplace's pre-release channel and an even one (2.0.0) to stable.
+- The version comes from the tag, and no file in the repository carries one. MinVer reads it for the NuGet packages, and
+  `scripts/ci/pack_extension.sh` writes it into the packaged extension. `src/PPDS.Extension/package.json` always says
+  `0.0.0`, so a package with that version was built outside a release.
+- A suffix such as `-rc.1` makes a NuGet package and the GitHub release a pre-release. Such a tag does not publish the
+  extension, because the Marketplace takes only `major.minor.patch`. How a candidate of the extension reaches testers is
+  to be decided before 3.0 ([#2541](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2541)).
 - PPDS.Auth has no package of its own since 2.0. It is a part of the CLI and the MCP server.
-- 1.x releases used one tag per package, such as `Cli-v1.4.2`, and no such tag publishes from `main` any more.
+- 1.x releases used one tag per package, such as `Cli-v1.4.2`, and the extension had `Extension-v*` tags up to 2.0. No
+  such tag publishes from `main` any more.
 - To find out what shipped, trust the tag and not a branch.
 
 ## When to release
@@ -38,8 +40,9 @@ Every release workflow first runs `scripts/ci/require_full_verification.py`. It 
 `main` and Full verification passed on exactly that commit, in a run that was started by hand. Only a dry run of the
 extension skips it. A `v*` tag also stops when the root `CHANGELOG.md` has no section for its version, when that section
 has no entry, when the section of a stable version has no date, or when a breaking change is in a version that is not a
-new major (`scripts/ci/check_changelog_entry.py --tag`). The jobs that upload use the GitHub environment `release`, which accepts
-`v*`, `Extension-v*`, `Plugins-v*` and the tag names of 1.x. A tag that the environment does not accept fails before
+new major (`scripts/ci/check_changelog_entry.py --tag`). For a stable version the same goes for
+`src/PPDS.Extension/CHANGELOG.md`, where a sentence is enough. The jobs that upload use the GitHub environment `release`, which accepts
+`v*`, `Plugins-v*` and the tag names of earlier releases. A tag that the environment does not accept fails before
 anything is uploaded.
 
 **NuGet.** The `build-package` job has no credentials. It runs `scripts/ci/pack_release.sh`, which builds every package of
@@ -63,16 +66,19 @@ built, runs the tools, and compiles a small project against the libraries.
 **CLI binaries.** `release-cli.yml` owns the GitHub release: nobody creates it by hand. It drafts the release with the
 notes from the section of its version in the root `CHANGELOG.md`, uploads the five binaries and `checksums.sha256`, and
 publishes it when they are complete. GitHub allows 125,000 characters. For a longer section, the notes are its
-introduction, the number of changes of each package and a link to the whole section. A re-run continues its own draft and
+introduction, the number of changes of each package and a link to the whole section. The notes of a stable version end
+with a link to the section of the extension's changelog. A re-run continues its own draft and
 replaces nothing. Afterwards it downloads and checks the public files.
 
-**Extension.** `extension-publish.yml` checks the manifest, the channel, each VSIX and the CLI inside it, and publishes
-exactly those files. Afterwards it downloads and checks all five from the Marketplace. A stable extension never bundles a
-pre-release CLI.
+**Extension.** `extension-publish.yml` runs `scripts/ci/pack_extension.sh` for each platform. The script builds the CLI,
+packages the extension with the version of the tag and checks the VSIX: its version, platform and files, and that the CLI
+inside it has the same version and comes from the tagged commit. The workflow publishes exactly those files. Afterwards
+it downloads and checks all five from the Marketplace.
 
 **Rehearsal.** Full verification contains the job `release-rehearsal`. It builds, checks and installs the packages of an
-imaginary `v999.0.0` and `Plugins-v999.0.0` with the same scripts, on every release commit and every night. It has no
-permission to publish. What it cannot rehearse is signing in to nuget.org and the uploads.
+imaginary `v999.0.0` and `Plugins-v999.0.0` with the same scripts, on every release commit and every night. The job
+`extension-release-rehearsal` does the same for the extension on one platform. Neither has permission to publish. What
+they cannot rehearse is signing in to nuget.org and the Marketplace, and the uploads.
 
 The checks on public files look every two minutes, at most 30 times. If one fails, stop and investigate. Automation never
 unpublishes, deletes, deprecates or replaces a public artifact.

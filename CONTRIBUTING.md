@@ -214,14 +214,15 @@ The [operating rules](docs/maintainers/MERGE-POLICY.md) cover the rest. The main
    [CHANGELOG.md](CHANGELOG.md), where each has its own `### <package>` heading.
    PPDS.Auth is a part of the CLI and the MCP server, so its changes go under
    theirs. The extension and PPDS.Plugins have a `src/<package>/CHANGELOG.md`.
-   Leave version changes to the release process; NuGet package versions come
-   from git tags (MinVer). What counts as a breaking
-   change, and which release may contain one, is in [docs/VERSIONING.md](docs/VERSIONING.md).
+   Leave version changes to the release process; versions come from git tags,
+   and the `0.0.0` in the extension's `package.json` stays. What counts as
+   a breaking change, and which release may contain one, is in
+   [docs/VERSIONING.md](docs/VERSIONING.md).
 3. In **Breaking changes**, put only `Breaking: no` if nothing breaks. Otherwise
    write `Breaking: yes` followed by the impact and migration steps. Start each
-   affected breaking entry with `**Breaking:**`. In the root changelog such an
-   entry can only be in the section of a new major version. Ask a maintainer to apply
-   `breaking-change` if you cannot. A maintainer can use `internal` only for
+   affected breaking entry with `**Breaking:**`. In the root changelog and the
+   extension's, such an entry can only be in the section of a new major version.
+   Ask a maintainer to apply `breaking-change` if you cannot. A maintainer can use `internal` only for
    changes with no user-visible effect, never alongside `breaking-change`.
 4. Respond to review comments and check CI after revisions. Maintainers
    [verify and squash](docs/maintainers/MERGE-POLICY.md#every-change) the final

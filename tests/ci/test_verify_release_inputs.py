@@ -281,18 +281,22 @@ class TestVacancy:
             guard.marketplace_vacant("1.8.0", "linux-x64", fetch=lambda *args: json.dumps(gallery([{"version":"1.8.0","targetPlatform":target}])).encode())
 
 
-def vsix_fixture(root, *, version="1.8.0", cli="1.5.0", source=SHA, target="linux-x64", xml_target=None, binary=b"same CLI", package_version=None, panel_files=("jobs-panel.js", "kit.js")):
+def source_with(tags, root, tag, original=guard.tagged_source):
+    return original(root, tag, runner=lambda command, cwd=None: SHA if "rev-parse" in command else "\n".join(tags))
+
+
+def vsix_fixture(root, *, version="2.1.0", cli=None, source=SHA, target="linux-x64", xml_target=None, xml_version=None, binary=b"same CLI", package_version=None, properties="", panel_files=("jobs-panel.js", "kit.js")):
+    cli = cli or version
     (root / "bin").mkdir()
     (root / "bin/ppds").write_bytes(b"same CLI")
-    package = {"name":public.MARKETPLACE_EXTENSION,"publisher":public.MARKETPLACE_PUBLISHER,"version":version}
+    package = {"name":public.MARKETPLACE_EXTENSION,"publisher":public.MARKETPLACE_PUBLISHER,"version":"0.0.0"}
     (root / "package.json").write_text(json.dumps(package))
-    (root / "package-lock.json").write_text(json.dumps({"name":public.MARKETPLACE_EXTENSION,"version":version,"packages":{"":{"version":version}}}))
     path = root / "release.vsix"
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("extension/package.json", json.dumps({**package,"version":package_version or version}))
         archive.writestr("extension/bin/ppds.version.json", json.dumps({"schemaVersion":1,"rid":public.MARKETPLACE_TARGETS[target],"releaseVersion":cli,"informationalVersion":cli+"+"+source}))
         archive.writestr("extension/bin/ppds", binary)
-        archive.writestr("extension.vsixmanifest", f'<PackageManifest><Metadata><Identity Id="{public.MARKETPLACE_EXTENSION}" Publisher="{public.MARKETPLACE_PUBLISHER}" Version="{version}" TargetPlatform="{xml_target or target}" /></Metadata></PackageManifest>')
+        archive.writestr("extension.vsixmanifest", f'<PackageManifest><Metadata><Identity Id="{public.MARKETPLACE_EXTENSION}" Publisher="{public.MARKETPLACE_PUBLISHER}" Version="{xml_version or version}" TargetPlatform="{xml_target or target}" />{properties}</Metadata></PackageManifest>')
         archive.writestr("extension/dist/extension.js", 'let r=o.Uri.joinPath(this.extensionUri,"dist","jobs-panel.js"),n=o.Uri.joinPath(this.extensionUri,"dist","kit.js");')
         for file in panel_files:
             archive.writestr(f"extension/dist/{file}", "")
@@ -300,58 +304,42 @@ def vsix_fixture(root, *, version="1.8.0", cli="1.5.0", source=SHA, target="linu
 
 
 class TestVsixInputs:
-    @pytest.mark.parametrize("tags", [
-        ["Extension-v2.0.0"],
-        ["v2.0.0"],
-        ["Extension-v2.0.0", "v2.0.0", "v2.0.1"],
-        ["Extension-v2.0.0", "v2.0.1-rc.1"],
-        ["Extension-v2.0.0", "v2.0.0-rc.1", "v2.0.0-rc.2"],
-        ["Extension-v2.0.0", "v2garbage"],
-        ["Extension-v2.0.0", "Cli-v1.4.3"],
-    ])
-    def test_shared_tag_must_be_unique_stable_and_on_the_same_commit(self, tags):
+    @pytest.mark.parametrize("tag", ["v2.1.0", "v2.2.0", "v3.0.0", "v2.1.10"])
+    def test_the_extension_gets_the_version_of_the_shared_tag(self, tag):
+        assert guard.extension_version(tag) == tag[1:]
+
+    @pytest.mark.parametrize("tag", ["Extension-v2.1.0", "Plugins-v3.1.2", "v3.0.0-rc.1", "v2.1.0+build", "v2.1", "main"])
+    def test_no_other_tag_publishes_the_extension(self, tag):
         with pytest.raises(guard.Error):
-            guard.resolve_cli_version(tags, "Extension-v2.0.0")
+            guard.extension_version(tag)
 
-    def test_the_extension_bundles_the_shared_version(self):
-        assert guard.resolve_cli_version(["Extension-v2.0.0", "v2.0.0", "Plugins-v3.1.1"], "Extension-v2.0.0") == "2.0.0"
-        assert guard.resolve_cli_version(["Extension-v1.9.0", "v2.0.0-rc.1"], "Extension-v1.9.0") == "2.0.0-rc.1"
-
-    def test_a_stable_tag_wins_over_its_release_candidates_on_the_same_commit(self):
-        assert guard.shared_version(["v2.0.0-rc.1", "v2.0.0-rc.2", "v2.0.0"]) == "2.0.0"
+    @pytest.mark.parametrize("tags,code", [(["v2.1.0-rc.1", "v2.1.0"], 0), (["v2.1.0-rc.1"], 1), ([], 1)])
+    def test_the_tag_must_be_on_the_commit(self, monkeypatch, capsys, tags, code):
+        monkeypatch.setattr(guard, "tagged_source", lambda root, tag: source_with(tags, root, tag))
+        assert guard.main(["extension-version", "--tag", "v2.1.0"]) == code
+        # The packaging script reads the version from stdout, so nothing else may be there.
+        assert capsys.readouterr().out == ("2.1.0\n" if code == 0 else "")
 
     def test_validated_archive_matches_source_cli_bytes(self, tmp_path):
-        path = vsix_fixture(tmp_path)
-        guard.verify_vsix(path, "Extension-v1.8.0", "1.5.0", "linux-x64", SHA, tmp_path, prerelease=False)
-
-    def test_stable_archive_cannot_bundle_prerelease_cli(self, tmp_path):
-        path = vsix_fixture(tmp_path, cli="1.5.1-alpha.1")
-        with pytest.raises(guard.Error, match="Stable Extension cannot bundle"):
-            guard.verify_vsix(path, "Extension-v1.8.0", "1.5.1-alpha.1", "linux-x64", SHA, tmp_path, prerelease=False)
+        # An odd minor is an ordinary stable version.
+        guard.verify_vsix(vsix_fixture(tmp_path), "v2.1.0", "linux-x64", SHA, tmp_path)
 
     @pytest.mark.parametrize("changes,match", [
         ({"source":"b"*40}, "source commit"),
         ({"binary":b"substituted"}, "bytes differ"),
-        ({"cli":"1.4.2"}, "CLI version"),
+        ({"cli":"2.0.2"}, "CLI version"),
+        ({"cli":"2.1.0-rc.1"}, "CLI version"),
         ({"xml_target":"darwin-arm64"}, "XML identity"),
-        ({"package_version":"1.6.2"}, "VSIX version"),
+        ({"xml_version":"0.0.0"}, "XML identity"),
+        ({"package_version":"0.0.0"}, "VSIX version"),
+        ({"version":"2.0.2"}, "VSIX version"),
+        ({"properties":'<Properties><Property Id="Microsoft.VisualStudio.Code.PreRelease" Value="true" /></Properties>'}, "pre-release"),
         ({"panel_files":("jobs-panel.js",)}, "does not contain: dist/kit.js"),
     ])
     def test_payload_mismatch_is_rejected(self, tmp_path, changes, match):
         path = vsix_fixture(tmp_path, **changes)
         with pytest.raises(guard.Error, match=match):
-            guard.verify_vsix(path, "Extension-v1.8.0", "1.5.0", "linux-x64", SHA, tmp_path, prerelease=False)
-
-    @pytest.mark.parametrize("mutation", ["lock", "source", "channel"])
-    def test_source_and_channel_must_agree(self, tmp_path, mutation):
-        path = vsix_fixture(tmp_path)
-        if mutation in {"lock", "source"}:
-            file = tmp_path / ("package-lock.json" if mutation=="lock" else "package.json")
-            value = json.loads(file.read_text())
-            value["version"] = "1.6.2"
-            file.write_text(json.dumps(value))
-        with pytest.raises(guard.Error):
-            guard.verify_vsix(path, "Extension-v1.8.0", "1.5.0", "linux-x64", SHA, tmp_path, prerelease=mutation=="channel")
+            guard.verify_vsix(path, "v2.1.0", "linux-x64", SHA, tmp_path)
 
 
 def cli_assets(directory):
@@ -407,6 +395,28 @@ class TestCliReleasePlan:
     def test_missing_empty_ambiguous_or_wrong_version_notes_fail(self, text):
         with pytest.raises(guard.Error):
             guard.changelog_notes(text, "1.5.0")
+
+    def test_a_stable_release_links_the_section_of_the_extension(self, tmp_path, monkeypatch):
+        (tmp_path / "assets").mkdir()
+        cli_assets(tmp_path / "assets")
+        (tmp_path / "shared.md").write_text("## [2.1.0] - 2027-02-01\n\n- A fix.\n")
+        (tmp_path / "extension.md").write_text("## [2.1.0] - 2027-02-01\n\nNothing changed.\n\n## [2.0.2] - 2026-12-24\n")
+        monkeypatch.setattr(guard, "run", lambda command, cwd=None: "[[]]")
+
+        def body(tag):
+            code = guard.main(["cli-plan", "--tag", tag, "--source", SHA, "--run-id", "1", "--changelog", str(tmp_path / "shared.md"),
+                               "--extension-changelog", str(tmp_path / "extension.md"), "--directory", str(tmp_path / "assets"),
+                               "--output", str(tmp_path / "plan.json"), "--notes", str(tmp_path / "notes.md")])
+            return code, (tmp_path / "notes.md").read_text() if code == 0 else ""
+
+        code, text = body("v2.1.0")
+        assert code == 0 and "- A fix.\n\nPPDS for VS Code 2.1.0 is part of this release." in text
+        assert f"/blob/{SHA}/src/PPDS.Extension/CHANGELOG.md#210---2027-02-01)" in text
+        # A candidate does not publish the extension.
+        code, text = body("v2.1.0-rc.1")
+        assert code == 0 and "- A fix." in text and "VS Code" not in text
+        (tmp_path / "extension.md").write_text("## [2.0.2] - 2026-12-24\n")
+        assert body("v2.1.0")[0] == 1
 
     def test_new_release_plans_all_assets_and_pins_notes(self, tmp_path):
         cli_assets(tmp_path)
@@ -495,7 +505,7 @@ class TestPublisherOrdering:
         workflow = self.workflow("extension-publish.yml")
         assert "marketplace-vacant" in json.dumps(workflow["jobs"]["preflight"])
         package = workflow["jobs"]["package"]["steps"]
-        gate = next(i for i,s in enumerate(package) if "verify_release_inputs.py vsix" in s.get("run",""))
+        gate = next(i for i,s in enumerate(package) if "pack_extension.sh" in s.get("run",""))
         saved = next(i for i,s in enumerate(package) if str(s.get("uses","")).startswith("actions/upload-artifact@"))
         assert gate < saved
         assert "vsce publish" not in json.dumps(package)

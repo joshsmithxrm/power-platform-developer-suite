@@ -8,21 +8,20 @@ Versions follow Semantic Versioning 2.0.0, applied to the contract in section 2.
 
 | Tag prefix | What gets the version | Notes |
 |---|---|---|
-| `v` | PPDS.Cli (CLI, daemon), PPDS.Mcp, PPDS.Dataverse and PPDS.Migration | One shared version, released together |
-| `Extension-v` | VS Code extension | Bundles exactly one CLI, from the `v` tag on the same commit |
+| `v` | PPDS.Cli (CLI, daemon), PPDS.Mcp, PPDS.Dataverse, PPDS.Migration and PPDS for VS Code | One shared version, released together. The extension joined it with 2.1; its earlier releases have `Extension-v` tags |
 | `Plugins-v` | PPDS.Plugins | Strong-named; its assembly identity changes only with its major |
 
-1.1 The four packages with the shared version are always released together, also when only one of them changed. When the contract of one of them breaks, all four take a new major. The extension and PPDS.Plugins take a new major when their own contract breaks.
+1.1 The four packages and the extension are always released together, also when only one of them changed. When the contract of one of them breaks, all five take a new major. PPDS.Plugins takes a new major when its own contract breaks.
 
 1.2 PPDS.Auth and PPDS.Query are not published any more; their 1.x versions on nuget.org are the last. PPDS.Auth is now a part of the CLI and the MCP server and has no contract of its own.
 
 1.3 A version number that has been tagged is never used again, whether or not it was published.
 
-1.4 A PPDS release is named after the shared version (for example "PPDS 2.0"). Its release notes name the versions of the extension and PPDS.Plugins that belong to it.
+1.4 A PPDS release is named after the shared version (for example "PPDS 2.0"). Its release notes name the version of PPDS.Plugins that belongs to it.
 
-1.5 Odd and even minor versions select the Marketplace channel for the extension only: an odd minor is a pre-release, an even minor is stable. No other package gives the minor's parity a meaning; pre-releases of the other packages carry a pre-release label.
+1.5 A pre-release carries a pre-release label, such as `3.0.0-rc.1`. An odd or even minor has no meaning. The Marketplace takes only `major.minor.patch`, so a release candidate does not publish the extension. (Up to 2.0 an odd minor of the extension, such as 1.9.0, was a pre-release.)
 
-1.6 A stable tag may share a commit with its own release candidate tags: the stable release is the last candidate that passed.
+1.6 A stable tag may share a commit with its own release candidate tags: the stable release is the last candidate that passed. No file in the repository holds the version of a package or of the extension: it comes from the tag.
 
 ## 2. What the contract is
 
@@ -45,7 +44,7 @@ Versions follow Semantic Versioning 2.0.0, applied to the contract in section 2.
 
 3.3 Only a major removes or changes something in the contract.
 
-Rules 3.1 to 3.3 are applied to every pull request: its description carries the required "Breaking" line, a pull request that is breaking carries the `breaking-change` label, and whoever prepares a release looks for that label before choosing the version. In the changelog of the shared version, an entry that starts with "Breaking" can only be in the section of a new major version. An entry that ships earlier under 3.4 or 3.5 names that rule, as "docs/VERSIONING.md 3.4". The Changelog Check and the Python tests check this, and a `v` tag that does not follow it is not published.
+Rules 3.1 to 3.3 are applied to every pull request: its description carries the required "Breaking" line, a pull request that is breaking carries the `breaking-change` label, and whoever prepares a release looks for that label before choosing the version. In the changelog of the shared version and in the extension's, an entry that starts with "Breaking" can only be in the section of a new major version. An entry that ships earlier under 3.4 or 3.5 names that rule, as "docs/VERSIONING.md 3.4". The Changelog Check and the Python tests check this, and a `v` tag that does not follow it is not published.
 
 3.4 A data-safety fix is the exception to 3.1 to 3.3. A change that stops PPDS writing wrong data, changing rows the statement did not select, writing to the wrong environment, or returning a silently wrong result may ship in any release, even when it refuses something that was accepted before. It always comes with an advisory (section 6).
 
@@ -71,7 +70,7 @@ Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved p
 
 ## 5. Compatibility between packages
 
-5.1 An extension release bundles one CLI from the same commit. A stable extension never bundles a pre-release CLI.
+5.1 An extension release bundles the CLI of the same release, with the same version and from the same commit.
 
 5.2 The extension checks the daemon's protocol version when it connects and refuses a daemon with a different one. It does not fall back to a `ppds` found on PATH unless a setting says so.
 
@@ -109,6 +108,6 @@ The rules above are the policy. The checks below are not built yet; until one is
 
 | Rule | Not built yet | Issue |
 |---|---|---|
-| 3.1 to 3.3 | The version of a release is checked against the entries that the shared changelog marks as breaking, not against the `breaking-change` label; the [runbook](maintainers/runbooks/release.md#1-prepare) has the search for it. The versions of the extension and PPDS.Plugins are not checked. The Changelog Check, which compares the "Breaking" statement, the label and the entry, is not a required status check, so a failure does not stop a merge | None yet |
+| 3.1 to 3.3 | The version of a release is checked against the entries that the shared changelog and the extension's mark as breaking, not against the `breaking-change` label; the [runbook](maintainers/runbooks/release.md#1-prepare) has the search for it. The version of PPDS.Plugins is not checked. The Changelog Check, which compares the "Breaking" statement, the label and the entry, is not a required status check, so a failure does not stop a merge | None yet |
 | 3.7 | The frozen example files catch a change only to the values they contain, and no check compares the registration or mapping schema with the schema of the previous CLI release or refuses an edit to a frozen file | None yet |
 | 8.2 | Nothing rolls the baseline over when a stable version is tagged. The [runbook](maintainers/runbooks/docs-release.md#separate-product-baseline-review) has the steps | None yet |

@@ -45,27 +45,12 @@ def strict_version(value: str) -> str:
     return version
 
 
-def shared_version(tags: list[str]) -> str:
-    """Return the version of the shared release on a commit, given the commit's tags.
-
-    A stable release may sit on the commit of its last release candidate, so its tag wins over theirs.
-    """
-    versions = [public.parse_release_tag(tag, public.SHARED)[1] for tag in tags if re.match(r"v[0-9]", tag)]
-    if len(versions) > 1:
-        versions = [version for version in versions if "-" not in version]
-    if len(versions) != 1:
-        raise Error("Expected one shared vX.Y.Z tag on the release commit")
-    return strict_version(versions[0])
-
-
-def resolve_cli_version(tags: list[str], extension_tag: str) -> str:
-    _, extension_version = public.parse_release_tag(extension_tag, "Extension")
-    strict_version(extension_version)
-    if extension_tag not in tags:
-        raise Error("Extension tag does not point at the release commit")
-    version = shared_version(tags)
-    if int(extension_version.split(".")[1]) % 2 == 0 and "-" in version:
-        raise Error("Stable Extension cannot bundle a prerelease CLI")
+def extension_version(tag: str) -> str:
+    """Return the version that a tag gives the extension, which is the one of the whole release."""
+    _, version = public.parse_release_tag(tag, public.SHARED)
+    strict_version(version)
+    if "-" in version:
+        raise Error("The Marketplace takes only major.minor.patch, so a release candidate does not publish the extension")
     return version
 
 
@@ -242,33 +227,23 @@ def marketplace_vacant(version: str, target: str | None = None, *, fetch=public.
             raise Error(f"Marketplace version/target is already occupied: {version} {target or 'any'}")
 
 
-def verify_vsix(path: Path, tag: str, cli_version: str, target: str, source: str, extension_root: Path, *, prerelease: bool) -> None:
-    _, version = public.parse_release_tag(tag, "Extension")
-    strict_version(version)
-    if prerelease != (int(version.split(".")[1]) % 2 == 1):
-        raise Error("Extension tag/channel parity mismatch")
-    strict_version(cli_version)
-    if not prerelease and "-" in cli_version:
-        raise Error("Stable Extension cannot bundle a prerelease CLI")
+def verify_vsix(path: Path, tag: str, target: str, source: str, extension_root: Path) -> None:
+    version = extension_version(tag)
     if not re.fullmatch(r"[0-9a-f]{40}", source):
         raise Error("Invalid bundled CLI source commit")
     package = object_json((extension_root / "package.json").read_text(encoding="utf-8"))
-    lock = object_json((extension_root / "package-lock.json").read_text(encoding="utf-8"))
-    if package.get("publisher") != public.MARKETPLACE_PUBLISHER or package.get("name") != public.MARKETPLACE_EXTENSION or lock.get("name") != public.MARKETPLACE_EXTENSION:
+    if package.get("publisher") != public.MARKETPLACE_PUBLISHER or package.get("name") != public.MARKETPLACE_EXTENSION:
         raise Error("Extension source identity mismatch")
-    if package.get("version") != version or lock.get("version") != version or lock.get("packages", {}).get("", {}).get("version") != version:
-        raise Error("Extension source manifest/lock/tag mismatch")
-    public.verify_vsix(path.read_bytes(), target=target, extension_version=version, cli_version=cli_version)
+    public.verify_vsix(path.read_bytes(), target=target, version=version)
     with checked_zip(path) as archive:
         manifest = ET.fromstring(archive.read("extension.vsixmanifest"))
         identity = next((node for node in manifest.iter() if node.tag.rsplit("}", 1)[-1] == "Identity"), None)
         if identity is None or identity.get("Id") != public.MARKETPLACE_EXTENSION or identity.get("Publisher") != public.MARKETPLACE_PUBLISHER or identity.get("Version") != version or identity.get("TargetPlatform") != target:
             raise Error("VSIX XML identity/platform differs from tag")
-        pre = [node.get("Value") for node in manifest.iter() if node.get("Id") == "Microsoft.VisualStudio.Code.PreRelease"]
-        if pre != (["true"] if prerelease else []):
-            raise Error("VSIX prerelease channel mismatch")
+        if any(node.get("Id") == "Microsoft.VisualStudio.Code.PreRelease" for node in manifest.iter()):
+            raise Error("VSIX is marked as a pre-release")
         bundled = object_json(archive.read("extension/bin/ppds.version.json"))
-        if bundled.get("informationalVersion") != f"{cli_version}+{source}":
+        if bundled.get("informationalVersion") != f"{version}+{source}":
             raise Error("Bundled CLI source commit differs from release source")
         binary = "ppds.exe" if target.startswith("win32-") else "ppds"
         if archive.read(f"extension/bin/{binary}") != (extension_root / "bin" / binary).read_bytes():
@@ -310,13 +285,26 @@ def short_notes(notes: str, heading: str) -> str:
         entries = re.findall(r"(?m)^[-*] .*$", part)
         breaking = sum(1 for entry in entries if re.match(r"[-*] \*\*Breaking\b", entry))
         counts.append(f"- {part.splitlines()[0].strip()}: {len(entries)} changes, {breaking} of them breaking")
-    # The anchor GitHub gives the heading. cli_release_plan points the link at the released commit.
-    anchor = re.sub(r"[^\w\- ]", "", heading.removeprefix("## ").strip().lower()).replace(" ", "-")
-    link = f"https://github.com/{public.REPOSITORY}/blob/main/CHANGELOG.md#{anchor}"
+    link = section_link("CHANGELOG.md", heading)
     short = "\n".join([intro.strip(), "", f"The full list is too long for this page. [Read it in the changelog]({link}):", "", *counts]).strip()
     if len(short) > MAX_NOTES:
         raise Error("The introduction of the CHANGELOG section is too long for a GitHub release")
     return short
+
+
+def section_link(path: str, heading: str) -> str:
+    """Link to a changelog section by the anchor GitHub gives it. cli_release_plan points it at the released commit."""
+    anchor = re.sub(r"[^\w\- ]", "", heading.removeprefix("## ").strip().lower()).replace(" ", "-")
+    return f"https://github.com/{public.REPOSITORY}/blob/main/{path}#{anchor}"
+
+
+def extension_notes(text: str, version: str) -> str:
+    """The extension has a changelog of its own, which the Marketplace shows. The release page links to it."""
+    headings = re.findall(rf"^## \[{re.escape(version)}\][^\r\n]*$", text, re.MULTILINE)
+    if len(headings) != 1:
+        raise Error("Expected one exact-version section in the extension's changelog")
+    link = section_link("src/PPDS.Extension/CHANGELOG.md", headings[0])
+    return f"PPDS for VS Code {version} is part of this release. [Read what changed in it]({link}).\n"
 
 
 def cli_release_plan(pages: Any, tag: str, sha: str, run_id: str, notes: str, directory: Path, *, require_complete: bool = False) -> dict:
@@ -372,12 +360,10 @@ def main(argv: list[str] | None = None) -> int:
     vacant = commands.add_parser("marketplace-vacant")
     vacant.add_argument("--tag", required=True)
     vacant.add_argument("--target", choices=list(public.MARKETPLACE_TARGETS))
-    resolve = commands.add_parser("resolve-cli")
-    resolve.add_argument("--tag", required=True)
-    resolve.add_argument("--source", required=True)
-    resolve.add_argument("--output", type=Path, required=True)
+    extension = commands.add_parser("extension-version", help="print the version a tag on this commit gives the extension")
+    extension.add_argument("--tag", required=True)
     vsix = commands.add_parser("vsix")
-    for arg in ("tag", "cli-version", "target", "source", "channel"):
+    for arg in ("tag", "target", "source"):
         vsix.add_argument("--" + arg, required=True)
     vsix.add_argument("--path", type=Path, required=True)
     vsix.add_argument("--extension-root", type=Path, required=True)
@@ -388,7 +374,7 @@ def main(argv: list[str] | None = None) -> int:
     cli = commands.add_parser("cli-plan")
     for arg in ("tag", "source", "run-id"):
         cli.add_argument("--" + arg, required=True)
-    for arg in ("changelog", "directory", "output", "notes"):
+    for arg in ("changelog", "extension-changelog", "directory", "output", "notes"):
         cli.add_argument("--" + arg, type=Path, required=True)
     cli.add_argument("--require-complete", action="store_true")
     args = parser.parse_args(argv)
@@ -410,18 +396,14 @@ def main(argv: list[str] | None = None) -> int:
             for package in packages:
                 nuget_vacant(package, version)
         elif args.command == "marketplace-vacant":
-            _, version = public.parse_release_tag(args.tag, "Extension")
-            marketplace_vacant(strict_version(version), args.target)
-        elif args.command == "resolve-cli":
-            if not re.fullmatch(r"[0-9a-f]{40}", args.source) or run(["git", "rev-parse", "HEAD"]).strip() != args.source:
-                raise Error("CLI resolution source does not match checkout")
-            tags = run(["git", "tag", "--points-at", args.source]).splitlines()
-            version = resolve_cli_version(tags, args.tag)
-            args.output.write_text(json.dumps({"version": version}) + "\n", encoding="utf-8")
+            marketplace_vacant(extension_version(args.tag), args.target)
+        elif args.command == "extension-version":
+            version = extension_version(args.tag)
+            tagged_source(Path.cwd(), args.tag)
+            print(version)
+            return 0
         elif args.command == "vsix":
-            if args.channel not in {"true", "false"}:
-                raise Error("Invalid channel value")
-            verify_vsix(args.path, args.tag, args.cli_version, args.target, args.source, args.extension_root, prerelease=args.channel == "true")
+            verify_vsix(args.path, args.tag, args.target, args.source, args.extension_root)
         elif args.command == "binary":
             _, version = public.parse_release_tag(args.tag, public.SHARED)
             actual = public.extract_cli_version(run([str(args.path.resolve()), "--version"]))
@@ -430,6 +412,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "cli-plan":
             _, version = public.parse_release_tag(args.tag, public.SHARED)
             notes = changelog_notes(args.changelog.read_text(encoding="utf-8"), strict_version(version))
+            if "-" not in version:
+                notes += "\n" + extension_notes(args.extension_changelog.read_text(encoding="utf-8"), version)
             pages = json.loads(run(["gh", "api", f"repos/{public.REPOSITORY}/releases?per_page=100", "--paginate", "--slurp"]))
             plan = cli_release_plan(pages, args.tag, args.source, args.run_id, notes, args.directory, require_complete=args.require_complete)
             args.notes.write_text(plan["body"], encoding="utf-8")

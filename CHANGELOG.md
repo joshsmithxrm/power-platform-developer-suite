@@ -2,7 +2,7 @@
 
 What changed for users of the CLI (PPDS.Cli), the MCP server (PPDS.Mcp), PPDS.Dataverse and PPDS.Migration. From 2.0.0 these four are released together with one version and share this file. Before that each had its own number: their 1.x releases follow after the shared ones, package by package.
 
-These have a changelog of their own:
+These have a changelog of their own. PPDS for VS Code has the shared version too, from 2.1.0:
 
 - [PPDS for VS Code](src/PPDS.Extension/CHANGELOG.md)
 - [PPDS.Plugins](src/PPDS.Plugins/CHANGELOG.md)
@@ -13,7 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [2.0.3] - Unreleased
+## [2.1.0] - Unreleased
+
+### PPDS.Cli
+
+#### Changed
+
+- PPDS for VS Code has the same version as the CLI from now on and is released together with it, so extension 2.1.0 contains CLI 2.1.0. PPDS.Plugins keeps its own version. (#2541)
 
 ## [2.0.2] - 2026-12-24
 

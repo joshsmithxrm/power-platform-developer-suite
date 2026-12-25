@@ -1,13 +1,10 @@
-"""Tests for extension-publish.yml workflow configuration (AC-14).
-
-Verifies that the workflow triggers on Extension-v* tag pushes and
-infers the release channel from the tag version's odd/even minor
-convention.
+"""Tests for extension-publish.yml: the shared tag publishes the extension, with the version of that tag.
 
 Run with: python -m pytest tests/ci/test_extension_publish_workflow.py -v
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -15,6 +12,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "extension-publish.yml"
+PACK_SCRIPT = REPO_ROOT / "scripts" / "ci" / "pack_extension.sh"
 
 
 @pytest.fixture(scope="module")
@@ -25,57 +23,42 @@ def workflow() -> dict:
     return yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
 
 
-def test_tag_push_trigger(workflow: dict) -> None:
-    """AC-14: Workflow triggers on push of Extension-v* tags."""
+def test_the_shared_tag_publishes_the_extension_and_a_candidate_does_not(workflow: dict) -> None:
+    """One tag for the whole release (docs/VERSIONING.md, 1.1). GitHub applies the patterns in order."""
     on = workflow.get("on") or workflow.get(True)
-    assert "push" in on, "Workflow must have a push trigger"
-    push = on["push"]
-    assert "tags" in push, "Push trigger must filter on tags"
-    tags = push["tags"]
-    assert any("Extension-v" in t for t in tags), (
-        f"Push tags filter must include Extension-v* pattern, got: {tags}"
-    )
+    assert set(on) == {"push", "workflow_dispatch"}
+    assert on["push"] == {"tags": ["v*", "!v*-*"]}
+    assert set(on["workflow_dispatch"]["inputs"]) == {"dry_run"}
 
 
-def test_no_release_trigger(workflow: dict) -> None:
-    """The release:published trigger is removed in favor of direct tag push."""
-    on = workflow.get("on") or workflow.get(True)
-    assert "release" not in on, (
-        "release trigger should be removed — replaced by push:tags:Extension-v*"
-    )
+def test_the_version_comes_from_the_tag_only() -> None:
+    """The repository holds no version of the extension, so a release needs no commit that changes it."""
+    extension = REPO_ROOT / "src/PPDS.Extension"
+    package = json.loads((extension / "package.json").read_text(encoding="utf-8"))
+    lock = json.loads((extension / "package-lock.json").read_text(encoding="utf-8"))
+    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == "0.0.0"
+    script = PACK_SCRIPT.read_text(encoding="utf-8")
+    assert "verify_release_inputs.py extension-version --tag" in script
+    assert '--expected-version "$version"' in script
+    assert 'vsce package "$version" --no-update-package-json' in script
+    assert "--pre-release" not in script + WORKFLOW_PATH.read_text(encoding="utf-8")
 
 
-def test_workflow_dispatch_still_available(workflow: dict) -> None:
-    """Manual dispatch keeps dry-run and channel inputs. The VSIX verifier checks channel parity."""
-    on = workflow.get("on") or workflow.get(True)
-    assert "workflow_dispatch" in on, "workflow_dispatch trigger must be preserved"
-    inputs = on["workflow_dispatch"].get("inputs", {})
-    assert "dry_run" in inputs, "dry_run input must be preserved"
-    assert "channel" in inputs, "channel input must be preserved"
-
-
-def test_publish_conditions_allow_push_events(workflow: dict) -> None:
-    """Publish steps must fire on push events (not just release/dispatch)."""
-    workflow_text = WORKFLOW_PATH.read_text(encoding="utf-8")
-    assert "github.event_name == 'push'" in workflow_text, (
-        "Publish step conditions must allow push events"
-    )
-
-
-def test_channel_inference_from_tag_version(workflow: dict) -> None:
-    """AC-14: Channel is inferred from tag version — odd minor = pre-release,
-    even minor = stable. The workflow must contain the MINOR % 2 arithmetic."""
-    workflow_text = WORKFLOW_PATH.read_text(encoding="utf-8")
-    assert "MINOR % 2" in workflow_text, (
-        "Channel determination must use MINOR % 2 to infer odd/even convention"
-    )
-    assert "Extension-v" in workflow_text and "sed" in workflow_text, (
-        "Channel determination must parse minor version from Extension-v* tag"
-    )
+def test_the_release_is_rehearsed_with_the_script_that_makes_it(workflow: dict) -> None:
+    full = yaml.safe_load((WORKFLOW_PATH.parent / "full-verification.yml").read_text(encoding="utf-8"))["jobs"]
+    rehearsal = full["extension-release-rehearsal"]
+    assert rehearsal["permissions"] == {"contents": "read"} and "environment" not in rehearsal
+    assert "extension-release-rehearsal" in full["report"]["needs"]
+    assert "bash scripts/ci/pack_extension.sh v999.0.0 linux-x64" in rehearsal["steps"][-1]["run"]
+    package = workflow["jobs"]["package"]
+    assert rehearsal["runs-on"] == package["runs-on"]
+    runs = [step.get("run", "") for step in package["steps"]]
+    assert [run for run in runs if "vsce" in run or "bundle:cli" in run] == []
+    assert 'bash scripts/ci/pack_extension.sh "$GITHUB_REF_NAME" "${{ matrix.target }}"' in runs
 
 
 def test_publish_checkout_fetches_full_history_and_tags(workflow: dict) -> None:
-    """MinVer must be able to see the shared v* tag."""
+    """MinVer must be able to see the release tag."""
     steps = workflow["jobs"]["package"]["steps"]
     checkout = next(step for step in steps if step.get("name") == "Checkout code")
     checkout_with = checkout.get("with", {})
@@ -85,20 +68,6 @@ def test_publish_checkout_fetches_full_history_and_tags(workflow: dict) -> None:
     assert checkout_with.get("fetch-tags") is True, (
         "Extension publish checkout must fetch tags for MinVer"
     )
-
-
-def test_bundle_is_pinned_to_co_release_cli_version(workflow: dict) -> None:
-    """The release must find the shared v* tag on its commit and verify the bundle."""
-    steps = workflow["jobs"]["package"]["steps"]
-    resolve_cli = next(step for step in steps if step.get("id") == "resolve-cli")
-    resolve_run = resolve_cli.get("run", "")
-    assert "verify_release_inputs.py resolve-cli" in resolve_run
-    assert "steps.resolve-tag.outputs.sha" in resolve_run
-
-    bundle = next(step for step in steps if str(step.get("name", "")).startswith("Bundle CLI"))
-    bundle_run = bundle.get("run", "")
-    assert "--expected-version" in bundle_run
-    assert "steps.resolve-cli.outputs.version" in bundle_run
 
 
 def test_only_the_publish_job_can_publish(workflow: dict) -> None:
