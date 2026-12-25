@@ -194,8 +194,9 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             }
             if (!isCurrent()) return;
 
-            // Non-fatal — choices section just stays empty
-            this.postMessage({ command: 'globalChoicesLoaded', choices: [] });
+            // Not `error`, which is for the whole page: the tables can still be used.
+            const msg = error instanceof Error ? error.message : String(error);
+            this.postMessage({ command: 'globalChoicesLoaded', choices: [], error: msg });
         }
     }
 

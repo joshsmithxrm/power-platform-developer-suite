@@ -290,7 +290,8 @@ export type MetadataBrowserPanelWebviewToHost =
 export type MetadataBrowserPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'entitiesLoaded'; entities: MetadataEntityViewDto[]; intersectHiddenCount: number }
-    | { command: 'globalChoicesLoaded'; choices: MetadataGlobalChoiceSummaryDto[] }
+    /** `error` is why the choices could not be read; `choices` is then empty. */
+    | { command: 'globalChoicesLoaded'; choices: MetadataGlobalChoiceSummaryDto[]; error?: string }
     | { command: 'globalChoiceDetailLoaded'; choice: MetadataOptionSetDto }
     | { command: 'entityDetailLoaded'; entity: MetadataEntityDetailDto }
     | { command: 'entityDetailLoading'; logicalName: string }

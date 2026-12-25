@@ -73,6 +73,12 @@
     white-space: nowrap;
 }
 
+.section-error {
+    padding: 4px 8px;
+    color: var(--vscode-errorForeground);
+    white-space: normal;
+}
+
 /* ── Entity list ───────────────────────────────────────────────────────── */
 
 .entity-list {
