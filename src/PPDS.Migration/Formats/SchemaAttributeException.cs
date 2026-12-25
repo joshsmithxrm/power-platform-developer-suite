@@ -54,7 +54,7 @@ namespace PPDS.Migration.Formats
         /// <summary>The error code: <see cref="Code"/>.</summary>
         public string ErrorCode => Code;
 
-        /// <summary>The logical name of the table whose element holds the attribute.</summary>
+        /// <summary>The logical name of the table whose element holds the attribute; empty for an attribute of the whole file.</summary>
         public string EntityName { get; }
 
         /// <summary>The logical name of the field whose element holds the attribute; null for a table attribute.</summary>
@@ -121,7 +121,8 @@ namespace PPDS.Migration.Formats
             string? archiveEntry,
             string? archiveFile)
         {
-            var subject = fieldName is null ? $"table '{entityName}'" : $"field '{fieldName}' of table '{entityName}'";
+            var subject = entityName.Length == 0 ? "the <entities> element"
+                : fieldName is null ? $"table '{entityName}'" : $"field '{fieldName}' of table '{entityName}'";
             var accepted = expectedAttributeName == "etc"
                 ? "a whole number (surrounding spaces ignored)"
                 : $"one of {string.Join(", ", acceptedValues)} (any case, surrounding spaces ignored)";
