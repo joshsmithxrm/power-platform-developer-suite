@@ -362,7 +362,9 @@ jobs:
       - name: Rehearse an extension release
         run: |
           git tag v999.0.0
-          bash scripts/ci/pack_extension.sh v999.0.0 linux-x64
+          for target in win32-x64 win32-arm64 linux-x64 darwin-x64 darwin-arm64; do
+            bash scripts/ci/pack_extension.sh v999.0.0 "$target"
+          done
 
   extension-node22:
     permissions:

@@ -17,6 +17,8 @@ print(MARKETPLACE_TARGETS[sys.argv[1]], end="")
 
 (
   cd src/PPDS.Extension
+  # The whole folder is packaged, so the CLI of another platform must not be left in it.
+  rm -rf bin
   npm run bundle:cli -- --rid "$rid" --expected-version "$version"
   # package.json in the repository has no real version. This writes the one of the tag into the package only.
   npx --no-install vsce package "$version" --no-update-package-json --target "$target" --out "ppds-$target.vsix" \

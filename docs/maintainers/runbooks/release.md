@@ -200,8 +200,13 @@ re-run refuses that platform; check the public files by hand.
 version was published by something else than this run, or everything was re-run. Nothing more is uploaded. Find out where
 the public package came from, and release a new version.
 
+**One part cannot be completed, although the others are public.** Fix the cause on `main` and release the next patch
+version of everything. The missing part stays missing under the old number. Then correct the GitHub release of the old
+version: say what is not available in it and link to the new one. Its notes say that the extension is part of the
+release, also when its upload failed.
+
 **A published package is bad.** Nothing published is replaced or deleted. Fix it on `main` and release the next patch
-version of all four packages. Until then the maintainer can mark the bad version as deprecated on nuget.org.
+version of all four packages and the extension. Until then the maintainer can mark the bad version as deprecated on nuget.org.
 
 **"tag_name was used by an immutable release" from `release-cli.yml`.** The version already has a published GitHub
 release. Keep the tag, the assets and the failed run, and find out where that release came from.

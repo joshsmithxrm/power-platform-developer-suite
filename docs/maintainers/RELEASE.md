@@ -77,7 +77,7 @@ it downloads and checks all five from the Marketplace.
 
 **Rehearsal.** Full verification contains the job `release-rehearsal`. It builds, checks and installs the packages of an
 imaginary `v999.0.0` and `Plugins-v999.0.0` with the same scripts, on every release commit and every night. The job
-`extension-release-rehearsal` does the same for the extension on one platform. Neither has permission to publish. What
+`extension-release-rehearsal` does the same for the extension on all five platforms. Neither has permission to publish. What
 they cannot rehearse is signing in to nuget.org and the Marketplace, and the uploads.
 
 The checks on public files look every two minutes, at most 30 times. If one fails, stop and investigate. Automation never

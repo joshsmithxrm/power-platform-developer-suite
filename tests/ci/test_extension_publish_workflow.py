@@ -49,8 +49,13 @@ def test_the_release_is_rehearsed_with_the_script_that_makes_it(workflow: dict) 
     rehearsal = full["extension-release-rehearsal"]
     assert rehearsal["permissions"] == {"contents": "read"} and "environment" not in rehearsal
     assert "extension-release-rehearsal" in full["report"]["needs"]
-    assert "bash scripts/ci/pack_extension.sh v999.0.0 linux-x64" in rehearsal["steps"][-1]["run"]
     package = workflow["jobs"]["package"]
+    command = rehearsal["steps"][-1]["run"]
+    assert f"for target in {' '.join(package['strategy']['matrix']['target'])}; do" in command
+    assert 'bash scripts/ci/pack_extension.sh v999.0.0 "$target"' in command
+    # Several platforms are packaged from one folder, so each starts without the CLI of the one before.
+    script = PACK_SCRIPT.read_text(encoding="utf-8")
+    assert script.index("rm -rf bin") < script.index("npm run bundle:cli")
     assert rehearsal["runs-on"] == package["runs-on"]
     runs = [step.get("run", "") for step in package["steps"]]
     assert [run for run in runs if "vsce" in run or "bundle:cli" in run] == []
