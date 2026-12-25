@@ -21,6 +21,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - PPDS for VS Code has the same version as the CLI from now on and is released together with it, so extension 2.1.0 contains CLI 2.1.0. PPDS.Plugins keeps its own version. (#2541)
 
+#### Added
+
+- The JSON output of `data import`, `data copy` and `data export` has the `code` of each warning, such as `COLUMN_SKIPPED`, so that a script need not read the text. (#2605)
+- `plugins register assembly --output-format json` has `pluginTypesRegistered`, `pluginTypesNotRegistered` and `unclassifiedTypes`. (#2627)
+
+#### Fixed
+
+- `data load` and `data update` failed for every record of a table without bulk requests, such as `team`. They now write such records one by one. (#2606)
+- Ctrl+C during `data load`, `data update`, `data delete`, `data truncate`, `data import` and `data copy` ended the process after 2 seconds, without a word on what was written. The command now waits up to 2 minutes for the requests already sent and then reports its counts. A second Ctrl+C ends it at once. (#2620)
+- `webresources pull` wrote its summary twice, once on the line of the progress, and the progress of `webresources push` never reached the total when a file failed. (#2622)
+- `plugins register assembly` said that a new assembly has 0 plug-in types. It now names the plug-in classes in the file, says which of them are not registered and what to do next. In JSON, `pluginTypesDiscovered` counts the classes in the file. (#2627)
+- `connections list` and `connections get` say that a sign-in as an application can't look up the environment or list its connections, and which sign-in can. They gave two other reasons, one for the environment's address and one for its name. The error codes are the same as before. (#2634)
+
+### PPDS.Dataverse
+
+#### Fixed
+
+- The bulk write executor recognizes the refusal of a table without bulk requests, so that `ppds data load` and `ppds data update` can write its records one by one. For code that uses the library nothing changes. (#2606)
+
+### PPDS.Migration
+
+#### Changed
+
+- The import recognizes a table without bulk requests with the same code as PPDS.Dataverse. Nothing changes for code that uses the library. (#2606)
+
 ## [2.0.2] - 2026-12-24
 
 **Check your data if you used `ppds data import` with a user mapping or, before 2.0.0, with `--strip-owner-fields`.** Up to 2.0.1 it can replace the user in a column of an existing record, such as a reviewer, with the user who ran the import. This affects CLI 1.0.0-beta.10 and later and PPDS.Migration 1.0.0-beta.5 and later. 2.0.2 fixes it. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/user-columns-import.md), which says what to check.

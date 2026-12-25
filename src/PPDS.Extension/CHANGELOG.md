@@ -12,6 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The extension has the same version as the PPDS CLI it contains from now on, and an odd middle number such as 2.1 no longer means a pre-release. There is no pre-release channel any more: if you chose **Switch to Pre-Release Version** earlier, you get the ordinary releases. (#2541)
 
+### Fixed
+
+- The Web Resources screen stopped answering for up to half a minute while it loaded a very large list. It can now be used while the rest of the list loads, and the list keeps its place. (#2632)
+- Connection References says when the status of the connections could not be read, and why, for example because an application may not list them. Only the log had the reason. (#2633)
+- The question when a web resource was changed in the environment had two **Cancel** buttons. (#2626)
+
 ## [2.0.2] - 2026-12-24
 
 **If you ever used an `http://` environment address with a client secret, create a new secret and delete the old one.** Every earlier version is affected; 2.0.2 uses https instead. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/http-addresses.md). It is also in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
