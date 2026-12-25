@@ -316,6 +316,8 @@ internal sealed record ImportReportFiles(string? ErrorsPath, string? ProgressPat
 /// <summary>A warning of an export or an import, as the JSON output shows it.</summary>
 internal sealed class DataWarning(ImportWarning warning)
 {
+    /// <summary>One of <see cref="ImportWarningCodes"/>.</summary>
+    public string Code { get; } = warning.Code;
     public string? Entity { get; } = warning.Entity;
     public string Message { get; } = ConnectionStringRedactor.RedactExceptionMessage(warning.Message);
     public string? Impact { get; } = warning.Impact;
