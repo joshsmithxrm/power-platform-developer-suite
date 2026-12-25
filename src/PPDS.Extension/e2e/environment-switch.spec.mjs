@@ -259,6 +259,27 @@ test('Metadata Browser drops the selected table', async ({ page }) => {
     expect(panel.state.dialogs).toEqual([]);
 });
 
+test('Connection References says that no status could be read, and why (#2633)', async ({ page }) => {
+    const panel = await open(page, 'ConnectionReferencesPanel');
+    const notice = page.locator('#connection-status-error');
+    await expect(page.locator('.data-table-row')).toHaveCount(1);
+    await expect(notice).toBeHidden();
+    const daemon = panel.host.daemon;
+    const refused = method => async (...args) => ({ ...await daemon[method](...args), connectionStatusError: 'Status: <b>Forbidden</b>.' });
+    panel.host.daemon = new Proxy(daemon, { get: (_, method) => ['connectionReferencesList', 'connectionReferencesGet'].includes(method)
+        ? refused(method) : daemon[method] });
+
+    await page.locator('#refresh-btn').click();
+    await expect(notice).toHaveText('The status of the connections could not be read. Status: <b>Forbidden</b>.');
+    await page.locator('.data-table-row').click();
+    await expect(page.locator('.cr-detail-card')).toContainText('The status could not be read. Status: <b>Forbidden</b>.');
+
+    panel.host.daemon = daemon;
+    await page.locator('#refresh-btn').click();
+    await expect(page.locator('.data-table-row')).toHaveCount(1);
+    await expect(notice).toBeHidden();
+});
+
 test('Connection References names the environment of a bind that finishes after the switch', async ({ page }) => {
     const panel = await open(page, 'ConnectionReferencesPanel');
     await page.locator('.data-table-row').click();

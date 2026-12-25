@@ -277,6 +277,50 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         Assert.Empty(fixture.CreatedFor);
     }
 
+    // #2633: the references are still listed, and the answer says that no status was read and why.
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "Service principals have limited access")]
+    [InlineData(HttpStatusCode.InternalServerError, "The Power Apps service answered with an error.")]
+    public async Task ListAndGet_ConnectionsRefused_SayThatTheStatusIsMissingAndWhy(HttpStatusCode status, string reason)
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.SetUpReferences();
+        fixture.UseRealConnectionService(status);
+
+        var list = await fixture.Handler.ConnectionReferencesListAsync(environmentUrl: TargetUrl);
+        var get = await fixture.Handler.ConnectionReferencesGetAsync("cr_test", TargetUrl);
+
+        Assert.Equal("N/A", Assert.Single(list.References).ConnectionStatus);
+        Assert.Contains(reason, list.ConnectionStatusError);
+        Assert.Equal(list.ConnectionStatusError, get.ConnectionStatusError);
+    }
+
+    [Fact]
+    public async Task ListAndGet_ConnectionsRead_SayNothingAboutAMissingStatus()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.SetUpReferences();
+        fixture.Connections.Setup(c => c.ListAsync(null, It.IsAny<CancellationToken>())).ReturnsAsync(new List<ConnectionInfo>());
+        fixture.Connections.Setup(c => c.GetAsync("target-1", It.IsAny<CancellationToken>())).ReturnsAsync((ConnectionInfo?)null);
+
+        Assert.Null((await fixture.Handler.ConnectionReferencesListAsync(environmentUrl: TargetUrl)).ConnectionStatusError);
+        Assert.Null((await fixture.Handler.ConnectionReferencesGetAsync("cr_test", TargetUrl)).ConnectionStatusError);
+    }
+
+    /// <summary>A call that was cancelled ends. It is not a list without a status.</summary>
+    [Fact]
+    public async Task List_CancelledWhileConnectionsAreRead_Ends()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.SetUpReferences();
+        using var cancel = new CancellationTokenSource();
+        fixture.Connections.Setup(c => c.ListAsync(null, It.IsAny<CancellationToken>()))
+            .Returns<string?, CancellationToken>((_, ct) => { cancel.Cancel(); return Task.FromCanceled<List<ConnectionInfo>>(cancel.Token); });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => fixture.Handler.ConnectionReferencesListAsync(environmentUrl: TargetUrl, cancellationToken: cancel.Token));
+    }
+
     [Fact]
     public async Task DiscoveryCache_ReusedNameOnlyReadsTheCurrentIdentitysResults()
     {
