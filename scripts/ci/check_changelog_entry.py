@@ -18,15 +18,16 @@ changelog entry must start with "**Breaking", so the release notes say it too.
 **Which changelog.** PPDS.Cli, PPDS.Mcp, PPDS.Dataverse and PPDS.Migration are
 released together with one version and share the ``CHANGELOG.md`` at the root.
 A change to one of them needs an entry under its own ``### <package>`` heading
-there. PPDS.Auth is a part of the CLI and the MCP server, so its entry goes under
+there. The extension has the same version but a changelog of its own, because the
+Marketplace shows that file. PPDS.Auth is a part of the CLI and the MCP server, so its entry goes under
 the heading of whichever package shows the change. Every other package has
 ``src/<package>/CHANGELOG.md``.
 
 **A breaking change needs a new major version** (docs/VERSIONING.md, rules 1.1
-and 3.3). In the shared changelog, an entry that starts with "**Breaking" may
+and 3.3). In the shared changelog and the extension's, an entry that starts with "**Breaking" may
 only be in the section of a version X.0.0. An entry that ships earlier under an
 exception names the rule: "docs/VERSIONING.md 3.4" or "3.5". This is checked for
-every pull request that changes the file, and with ``--tag`` before a release.
+every pull request that changes one of them, and with ``--tag`` before a release.
 
 **Reading the statement.** The statement is the whole "Breaking changes"
 section (HTML comments and a trailing "Generated with …" footer removed), or
@@ -67,8 +68,9 @@ Usage:
     #    "labels": [...], "body": "...", "author": "..."}
     python scripts/ci/check_changelog_entry.py --input-json pr.json
 
-    # Before a release: the shared changelog has a dated section with entries for this version, and
-    # no breaking change is in the section of a version that is not a new major.
+    # Before a release: the shared changelog has a dated section with entries for this version, the
+    # extension's changelog has a dated section with text, and no breaking change is in the section
+    # of a version that is not a new major.
     python scripts/ci/check_changelog_entry.py --tag v2.0.0
 
 Exit codes:
@@ -106,7 +108,8 @@ NON_BEHAVIOUR_PATHS: tuple[tuple[re.Pattern[str], str], ...] = (
 SRC_PACKAGE_RE = re.compile(r"^src/(?P<package>[^/]+)/")
 CHANGELOG_RE = re.compile(r"^src/(?P<package>[^/]+)/CHANGELOG\.md$")
 SHARED_CHANGELOG = "CHANGELOG.md"
-# Released together with one version (docs/VERSIONING.md, rule 1.1).
+EXTENSION_CHANGELOG = "src/PPDS.Extension/CHANGELOG.md"
+# Released together with one version (docs/VERSIONING.md, rule 1.1). So is the extension.
 SHARED_PACKAGES = ("PPDS.Cli", "PPDS.Mcp", "PPDS.Dataverse", "PPDS.Migration")
 # Not published; a part of the shared packages (rule 1.2).
 EMBEDDED_PACKAGES = ("PPDS.Auth",)
@@ -179,8 +182,8 @@ def package_headings(package: str) -> tuple[str, ...]:
     return SHARED_PACKAGES if package in EMBEDDED_PACKAGES else ()
 
 
-def breaking_version_errors(changelog: str) -> list[str]:
-    """Breaking entries of the shared changelog in a version that is not a new major."""
+def breaking_version_errors(changelog: str, path: str = SHARED_CHANGELOG) -> list[str]:
+    """Breaking entries of a changelog with the shared version in a version that is not a new major."""
     errors: list[str] = []
     version = core = None
     for number, line in enumerate(changelog.splitlines(), start=1):
@@ -190,15 +193,15 @@ def breaking_version_errors(changelog: str) -> list[str]:
         elif core and not core.endswith(".0.0") and BREAKING_ENTRY_RE.match(line) and not EXCEPTION_RE.search(line):
             major = int(core.split(".")[0]) + 1
             errors.append(
-                f"{SHARED_CHANGELOG}:{number}: a breaking change is in the section of {version}, which is not a "
+                f"{path}:{number}: a breaking change is in the section of {version}, which is not a "
                 f"new major version. The next version is {major}.0.0 instead (docs/VERSIONING.md, rule 3.3). If "
                 "it may ship earlier, name the rule in the entry: \"docs/VERSIONING.md 3.4\" or \"3.5\"."
             )
     return errors
 
 
-def section_has_entry(changelog: str, version: str) -> bool:
-    """Whether the shared section of ``version`` has a list item outside HTML comments."""
+def section_text(changelog: str, version: str) -> str:
+    """What the section of ``version`` says, without its HTML comments."""
     body: list[str] = []
     inside = False
     for line in changelog.splitlines():
@@ -207,7 +210,38 @@ def section_has_entry(changelog: str, version: str) -> bool:
             inside = bool(match) and match.group("version") == version
         elif inside:
             body.append(line)
-    return bool(RELEASE_ENTRY_RE.search(HTML_COMMENT_RE.sub("", "\n".join(body))))
+    return HTML_COMMENT_RE.sub("", "\n".join(body)).strip()
+
+
+def section_has_entry(changelog: str, version: str) -> bool:
+    """Whether the shared section of ``version`` has a list item."""
+    return bool(RELEASE_ENTRY_RE.search(section_text(changelog, version)))
+
+
+def extension_release_errors(changelog: str, tag: str) -> list[str]:
+    """Whether the extension's changelog fits the release of ``tag``.
+
+    A release candidate does not publish the extension. A stable release always does, also when nothing in it changed,
+    and the Marketplace shows this file. A sentence that says so is enough.
+    """
+    errors = breaking_version_errors(changelog, EXTENSION_CHANGELOG)
+    match = TAG_RE.match(tag)
+    if not match or match.group("version") != match.group("core"):
+        return errors
+    version = match.group("version")
+    heading = next((line for line in changelog.splitlines()
+                    if (found := SHARED_VERSION_RE.match(line)) and found.group("version") == version), None)
+    if heading is None:
+        errors.append(f"{EXTENSION_CHANGELOG} has no section for {version}. The extension is released with every "
+                      "stable version, also when it did not change (release runbook, step 2).")
+        return errors
+    if not RELEASE_DATE_RE.search(heading):
+        errors.append(f"The section of {version} in {EXTENSION_CHANGELOG} has no release date: \"{heading.strip()}\". "
+                      "End its heading with the date (release runbook, step 2).")
+    if not re.sub(r"(?m)^#.*$", "", section_text(changelog, version)).strip():
+        errors.append(f"The section of {version} in {EXTENSION_CHANGELOG} is empty. Say what changed for the users of "
+                      "the extension, or that nothing did (release runbook, step 2).")
+    return errors
 
 
 def check_release(changelog: str, tag: str) -> Result:
@@ -464,9 +498,10 @@ def evaluate(
     label_set = {label.strip() for label in labels if label and label.strip()}
     by_path = {change.path: change for change in changes}
 
-    shared = by_path.get(SHARED_CHANGELOG)
-    if shared and shared.after is not None:
-        result.failures.extend(breaking_version_errors(shared.after))
+    for path in (SHARED_CHANGELOG, EXTENSION_CHANGELOG):
+        versioned = by_path.get(path)
+        if versioned and versioned.after is not None:
+            result.failures.extend(breaking_version_errors(versioned.after, path))
     for package in SHARED_PACKAGES:
         old = by_path.get(f"src/{package}/CHANGELOG.md")
         if old and old.after is not None:
@@ -648,6 +683,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if args.tag:
             result = check_release((repo_root / SHARED_CHANGELOG).read_text(encoding="utf-8"), args.tag)
+            extension = (repo_root / EXTENSION_CHANGELOG).read_text(encoding="utf-8")
+            result.failures.extend(extension_release_errors(extension, args.tag))
             report(result)
             return 0 if result.passed else 1
         if args.event:

@@ -2,8 +2,11 @@ name: Publish Extension
 
 on:
   push:
+    # The tag that also publishes the NuGet packages and the CLI. A release candidate, such as v3.0.0-rc.1, does not
+    # publish the extension: the Marketplace takes only major.minor.patch.
     tags:
-      - "Extension-v*"
+      - 'v*'
+      - '!v*-*'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -11,14 +14,6 @@ on:
         required: false
         default: true
         type: boolean
-      channel:
-        description: 'Release channel'
-        required: true
-        default: 'pre-release'
-        type: choice
-        options:
-          - pre-release
-          - stable
 
 permissions:
   contents: read
@@ -33,9 +28,6 @@ jobs:
     # Prong B of the AC-29 gate: re-run the listing AC tests before any
     # package or publish step, so a release triggered by direct tag push
     # (no PR) still fails fast on drift.
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.ref, 'refs/tags/Extension-v')
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -59,6 +51,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/ci/require_full_verification.py
 
+      - name: Require a dated changelog section, with breaking changes only in a new major version
+        if: github.event_name == 'push' || !inputs.dry_run
+        run: python scripts/ci/check_changelog_entry.py --tag "$GITHUB_REF_NAME"
+
       - name: Reject an occupied Marketplace version before starting matrix
         if: github.event_name == 'push' || !inputs.dry_run
         run: python scripts/ci/verify_release_inputs.py marketplace-vacant --tag "$GITHUB_REF_NAME"
@@ -66,60 +62,25 @@ jobs:
   package:
     needs: preflight
     runs-on: ubuntu-latest
-    # Only run on Extension-v* tags or manual dispatch
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.ref, 'refs/tags/Extension-v')
-
-    outputs:
-      is_prerelease: ${{ steps.channel.outputs.is_prerelease }}
-
     strategy:
       matrix:
-        include:
-          - target: win32-x64
-            rid: win-x64
-          - target: win32-arm64
-            rid: win-arm64
-          - target: linux-x64
-            rid: linux-x64
-          - target: darwin-x64
-            rid: osx-x64
-          - target: darwin-arm64
-            rid: osx-arm64
+        target: [win32-x64, win32-arm64, linux-x64, darwin-x64, darwin-arm64]
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
         with:
           ref: ${{ github.ref }}
-          fetch-depth: 0  # Required for MinVer to find the shared v* tag on this commit
+          fetch-depth: 0  # Required for MinVer to find the tag on this commit
           fetch-tags: true
-
-      - name: Resolve release tag SHA
-        id: resolve-tag
-        run: |
-          if [[ "${{ github.ref }}" != refs/tags/Extension-v* ]]; then
-            echo "::error::Publish requires a refs/tags/Extension-v* ref. Got: ${{ github.ref }}"
-            exit 1
-          fi
-          sha="$(git rev-list -n 1 ${{ github.ref }})"
-          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Failed to resolve a 40-char commit SHA for ${{ github.ref }}. Got: '$sha'"
-            exit 1
-          fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Setup Python for release input guard
         uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
-      - name: Resolve bundled CLI release
-        id: resolve-cli
-        run: |
-          python scripts/ci/verify_release_inputs.py resolve-cli --tag "$GITHUB_REF_NAME" --source "${{ steps.resolve-tag.outputs.sha }}" --output bundled-cli.json
-          python -c 'import json,os; f=open(os.environ["GITHUB_OUTPUT"],"a"); f.write("version="+json.load(open("bundled-cli.json"))["version"]+"\n"); f.close()'
+      - name: Require a release tag on this commit
+        run: python scripts/ci/verify_release_inputs.py extension-version --tag "$GITHUB_REF_NAME"
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
@@ -153,50 +114,9 @@ jobs:
         working-directory: src/PPDS.Extension
         run: npm run compile
 
-      - name: Bundle CLI for ${{ matrix.target }}
-        working-directory: src/PPDS.Extension
-        run: npm run bundle:cli -- --rid ${{ matrix.rid }} --expected-version "${{ steps.resolve-cli.outputs.version }}"
-
-      - name: Determine release channel
-        id: channel
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "is_prerelease=${{ inputs.channel == 'pre-release' }}" >> $GITHUB_OUTPUT
-          else
-            # Infer channel from tag version: odd minor = pre-release, even minor = stable
-            TAG="${{ github.ref_name }}"
-            MINOR=$(echo "$TAG" | sed -E 's/Extension-v[0-9]+\.([0-9]+)\..*/\1/')
-            if ! [[ "$MINOR" =~ ^[0-9]+$ ]]; then
-              echo "::error::Could not parse minor version from tag $TAG"
-              exit 1
-            fi
-            if (( MINOR % 2 == 1 )); then
-              echo "is_prerelease=true" >> $GITHUB_OUTPUT
-            else
-              echo "is_prerelease=false" >> $GITHUB_OUTPUT
-            fi
-          fi
-
-      - name: Package extension (pre-release)
-        if: steps.channel.outputs.is_prerelease == 'true'
-        working-directory: src/PPDS.Extension
-        run: npx vsce package --target ${{ matrix.target }} --pre-release --out ppds-${{ matrix.target }}.vsix --baseImagesUrl https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/${{ steps.resolve-tag.outputs.sha }}/src/PPDS.Extension/
-
-      - name: Package extension (stable)
-        if: steps.channel.outputs.is_prerelease != 'true'
-        working-directory: src/PPDS.Extension
-        run: npx vsce package --target ${{ matrix.target }} --out ppds-${{ matrix.target }}.vsix --baseImagesUrl https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/${{ steps.resolve-tag.outputs.sha }}/src/PPDS.Extension/
-
-      - name: Validate exact packaged VSIX before upload
-        run: >-
-          python scripts/ci/verify_release_inputs.py vsix
-          --tag "$GITHUB_REF_NAME"
-          --cli-version "${{ steps.resolve-cli.outputs.version }}"
-          --source "${{ steps.resolve-tag.outputs.sha }}"
-          --target "${{ matrix.target }}"
-          --channel "${{ steps.channel.outputs.is_prerelease }}"
-          --extension-root src/PPDS.Extension
-          --path src/PPDS.Extension/ppds-${{ matrix.target }}.vsix
+      # The version comes from the tag, not from package.json. The rehearsal in Full verification runs the same script.
+      - name: Bundle the CLI, package the extension and check the VSIX
+        run: bash scripts/ci/pack_extension.sh "$GITHUB_REF_NAME" "${{ matrix.target }}"
 
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v7
@@ -245,7 +165,7 @@ jobs:
         run: python scripts/ci/verify_release_inputs.py marketplace-vacant --tag "$GITHUB_REF_NAME" --target "${{ matrix.target }}"
       - name: Publish to VS Code Marketplace
         working-directory: src/PPDS.Extension
-        run: npx --no-install vsce publish --oidc --packagePath ppds-${{ matrix.target }}.vsix ${{ needs.package.outputs.is_prerelease == 'true' && '--pre-release' || '' }}
+        run: npx --no-install vsce publish --oidc --packagePath ppds-${{ matrix.target }}.vsix
 
   verify-public-artifacts:
     name: Verify public Marketplace artifacts
@@ -261,8 +181,6 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ github.ref }}
-          fetch-depth: 0
-          fetch-tags: true
           persist-credentials: false
 
       - name: Setup Python
@@ -270,17 +188,8 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Resolve bundled CLI release
-        id: resolve-cli
-        shell: bash
-        run: |
-          sha="$(git rev-list -n 1 "$GITHUB_REF")"
-          python scripts/ci/verify_release_inputs.py resolve-cli --tag "$GITHUB_REF_NAME" --source "$sha" --output bundled-cli.json
-          python -c 'import json,os; f=open(os.environ["GITHUB_OUTPUT"],"a"); f.write("version="+json.load(open("bundled-cli.json"))["version"]+"\n"); f.close()'
-
       - name: Verify all public Marketplace targets
         run: >-
           python scripts/ci/verify_public_release.py
           marketplace
           --tag "$GITHUB_REF_NAME"
-          --cli-version "${{ steps.resolve-cli.outputs.version }}"

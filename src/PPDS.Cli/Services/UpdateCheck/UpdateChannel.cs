@@ -28,8 +28,8 @@ public sealed record UpdateTarget(bool UsePreRelease, string? Version);
 /// </summary>
 /// <remarks>
 /// The CLI's track comes from the installed version's SemVer pre-release label, not from the
-/// parity of its minor number: the odd/even minor convention applies to the VS Code extension only
-/// (docs/VERSIONING.md, 1.5). A version that cannot be parsed is treated as stable.
+/// parity of its minor number, which has no meaning (docs/VERSIONING.md, 1.5). A version that
+/// cannot be parsed is treated as stable.
 /// </remarks>
 public static class UpdateTrack
 {

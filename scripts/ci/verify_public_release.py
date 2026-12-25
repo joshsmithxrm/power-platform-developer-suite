@@ -717,9 +717,10 @@ def verify_vsix(
     contents: bytes,
     *,
     target: str,
-    extension_version: str,
-    cli_version: str,
+    version: str,
 ) -> None:
+    """The extension and the CLI inside it have the same version."""
+
     binary_name = "ppds.exe" if target.startswith("win32-") else "ppds"
     try:
         with zipfile.ZipFile(io.BytesIO(contents)) as archive:
@@ -739,10 +740,10 @@ def verify_vsix(
             f"Marketplace VSIX identity mismatch for {target}: "
             f"expected {expected_identity}, got {actual_identity}"
         )
-    if not versions_match(str(package.get("version", "")), extension_version):
+    if not versions_match(str(package.get("version", "")), version):
         raise VerificationError(
             f"Marketplace VSIX version mismatch for {target}: "
-            f"expected {extension_version}, got {package.get('version')!r}"
+            f"expected {version}, got {package.get('version')!r}"
         )
     if not bundled_cli:
         raise VerificationError(f"Marketplace VSIX for {target} has an empty bundled CLI")
@@ -755,16 +756,15 @@ def verify_vsix(
         )
     for field in ("releaseVersion", "informationalVersion"):
         actual = str(cli_manifest.get(field, ""))
-        if not versions_match(actual, cli_version):
+        if not versions_match(actual, version):
             raise VerificationError(
                 f"Bundled CLI version mismatch for {target}: "
-                f"expected {cli_version}, {field}={actual!r}"
+                f"expected {version}, {field}={actual!r}"
             )
 
 
 def verify_marketplace_once(
-    extension_version: str,
-    cli_version: str,
+    version: str,
     *,
     fetch: HttpFetch = default_http_fetch,
 ) -> dict[str, Any]:
@@ -779,36 +779,32 @@ def verify_marketplace_once(
         },
         body=marketplace_query_body(),
     )
-    assets = marketplace_version_assets(payload, extension_version)
+    assets = marketplace_version_assets(payload, version)
     for target, url in assets.items():
         verify_vsix(
             fetch(url, "GET", {}, None),
             target=target,
-            extension_version=extension_version,
-            cli_version=cli_version,
+            version=version,
         )
     return {
         "channel": "VS Code Marketplace",
-        "extensionVersion": extension_version,
-        "cliVersion": cli_version,
+        "version": version,
         "targets": sorted(assets),
     }
 
 
 def verify_marketplace(
     tag: str,
-    cli_version: str,
     *,
     fetch: HttpFetch = default_http_fetch,
     attempts: int = MAX_POLL_ATTEMPTS,
     interval_seconds: int = POLL_INTERVAL_SECONDS,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    _, extension_version = parse_release_tag(tag, "Extension")
-    release_version(cli_version)
+    _, version = parse_release_tag(tag, SHARED)
     return poll_until_available(
-        lambda: verify_marketplace_once(extension_version, cli_version, fetch=fetch),
-        f"Marketplace extension {extension_version}",
+        lambda: verify_marketplace_once(version, fetch=fetch),
+        f"Marketplace extension {version}",
         attempts=attempts,
         interval_seconds=interval_seconds,
         sleep=sleep,
@@ -841,7 +837,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     marketplace = subparsers.add_parser("marketplace")
     marketplace.add_argument("--tag", required=True)
-    marketplace.add_argument("--cli-version", required=True)
     return parser
 
 
@@ -876,7 +871,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             result = verify_marketplace(
                 args.tag,
-                args.cli_version,
                 attempts=args.attempts,
                 interval_seconds=args.interval_seconds,
             )

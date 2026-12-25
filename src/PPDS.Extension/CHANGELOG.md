@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [2.0.3] - Unreleased
+## [2.1.0] - Unreleased
 
 Plugin Traces has a new design, the first of the screens that get one (#2577).
 
@@ -25,6 +25,7 @@ Plugin Traces has a new design, the first of the screens that get one (#2577).
 - Plugin Traces: an exported CSV file has four more columns at the end: when the plugin started, the stage of the step, the depth and the correlation ID. (#2577)
 - Plugin Traces says what is wrong and what to do when tracing is off, the sign-in expired or the background process stopped, and keeps the list on the page when a refresh fails. A load that takes long can be cancelled. (#2577)
 - Plugin Traces says what it is deleting until that has ended, and starts no second delete in the same environment meanwhile. (#2577)
+- The extension has the same version as the PPDS CLI it contains from now on, and an odd middle number such as 2.1 no longer means a pre-release. There is no pre-release channel any more: if you chose **Switch to Pre-Release Version** earlier, you get the ordinary releases. (#2541)
 - If you use `ppds.daemon.allowPathFallback`, update the extension and the `ppds` on your PATH together: the daemon protocol goes to version 5 (#2577), and the extension refuses a `ppds` with another one.
 
 ### Fixed
