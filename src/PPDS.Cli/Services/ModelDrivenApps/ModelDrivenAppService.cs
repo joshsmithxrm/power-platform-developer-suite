@@ -1345,10 +1345,10 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var appIdArray = appModuleIds.Select(id => (object)id).ToArray();
         appLink.LinkCriteria.AddCondition("appmoduleid", ConditionOperator.In, appIdArray);
 
-        EntityCollection result;
+        List<Entity> components;
         try
         {
-            result = await client.RetrieveMultipleAsync(query, ct);
+            components = await RetrieveAllComponentsAsync(client, query, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1356,7 +1356,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         }
 
         var counts = new Dictionary<Guid, Dictionary<int, int>>();
-        foreach (var e in result.Entities)
+        foreach (var e in components)
         {
             if (e.GetAttributeValue<AliasedValue>("am.appmoduleid")?.Value is not Guid appId)
             {
@@ -1390,19 +1390,36 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var appLink = query.AddLink("appmodule", "appmoduleidunique", "appmoduleidunique", JoinOperator.Inner);
         appLink.LinkCriteria.AddCondition("appmoduleid", ConditionOperator.Equal, appModuleId);
 
-        EntityCollection result;
+        List<Entity> components;
         try
         {
-            result = await client.RetrieveMultipleAsync(query, ct);
+            components = await RetrieveAllComponentsAsync(client, query, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, "Failed to retrieve component counts.", ex);
         }
 
-        return result.Entities
+        return components
             .GroupBy(e => e.GetAttributeValue<OptionSetValue>("componenttype")?.Value ?? 0)
             .ToDictionary(g => g.Key, g => g.Count());
+    }
+
+    // Dataverse returns at most 5,000 rows per page.
+    private static async Task<List<Entity>> RetrieveAllComponentsAsync(IPooledClient client, QueryExpression query, CancellationToken ct)
+    {
+        query.AddOrder("appmodulecomponentid", OrderType.Ascending);
+        query.PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 };
+        var records = new List<Entity>();
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var page = await client.RetrieveMultipleAsync(query, ct);
+            records.AddRange(page.Entities);
+            if (!page.MoreRecords) return records;
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
     }
 
     private static SitemapStructure ParseSitemapStructure(string xml)

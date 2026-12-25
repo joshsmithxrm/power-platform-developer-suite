@@ -2334,4 +2334,32 @@ public class ModelDrivenAppServiceTests
         var removed = Assert.Single(h.ExecutedRequests, r => r.RequestName == "RemoveAppComponents");
         Assert.Equal(ThirdAppId, removed["AppId"]);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "Unit")]
+    public async Task ComponentCounts_IncludeEveryPage(bool list)
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var rows = Enumerable.Range(0, 7000).Select(_ => new Entity("appmodulecomponent")
+        {
+            ["componenttype"] = new OptionSetValue(1),
+            ["am.appmoduleid"] = new AliasedValue("appmodule", "appmoduleid", AppModuleId)
+        }).ToList();
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "appmodulecomponent"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) =>
+            {
+                // As Dataverse does: at most 5,000 rows, with MoreRecords when there are others.
+                var skip = Math.Max(((QueryExpression)query).PageInfo?.PageNumber ?? 1, 1) * 5000 - 5000;
+                return new EntityCollection(rows.Skip(skip).Take(5000).ToList()) { MoreRecords = rows.Count > skip + 5000, PagingCookie = "cookie" };
+            });
+
+        var count = list
+            ? Assert.Single(await h.Build().ListAppsAsync(default)).ComponentCount
+            : (await h.Build().GetAppAsync(AppName, default)).EntityCount;
+
+        Assert.Equal(7000, count);
+    }
 }
