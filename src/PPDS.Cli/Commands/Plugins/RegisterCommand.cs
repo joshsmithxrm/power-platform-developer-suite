@@ -76,7 +76,7 @@ public static class RegisterCommand
     {
         if (found is not { } file || notRegistered is null)
         {
-            Console.Error.WriteLine($"  Plugin types registered: {registered}. The classes in the file could not be read.");
+            Console.Error.WriteLine($"  Plugin types registered: {registered}");
             return;
         }
 
@@ -137,7 +137,9 @@ public static class RegisterCommand
 
             // The upload registers no types: 'register type' and 'deploy' do.
             var registered = await registrationService.ListTypesForAssemblyAsync(assemblyId, cancellationToken);
-            var found = PluginRegistrationService.FindPluginTypeNames(assemblyFile.FullName);
+            var found = PluginRegistrationService.FindPluginTypeNames(assemblyFile.FullName, out var unreadable);
+            if (found is null)
+                Console.Error.WriteLine($"Warning: The plug-in classes in the file could not be read. {unreadable}".TrimEnd());
             var notRegistered = found?.PluginTypeNames.Except(registered.Select(type => type.TypeName), StringComparer.Ordinal).ToList();
 
             var result = new RegisterAssemblyResult

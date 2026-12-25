@@ -72,7 +72,32 @@ public sealed class RegisterAssemblyTypesTests : IDisposable
         var (exit, _, error) = await RunAsync([1, 2, 3], json: false, "Contoso.First");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Contains("Plugin types registered: 1. The classes in the file could not be read.", error);
+        Assert.Contains("Plugin types registered: 1", error);
+        Assert.Contains("The plug-in classes in the file could not be read.", error);
+    }
+
+    /// <summary>The classes are read after the upload, so a class that PPDS does not accept must not turn it into a failure.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AClassWithoutASupportedConstructor_IsAWarning_BecauseTheAssemblyIsRegistered(bool json)
+    {
+        var assembly = PluginPackageTestFixture.CreateAssembly(Name, """
+            using System; using Microsoft.Xrm.Sdk;
+            namespace Contoso {
+                public class First : IPlugin { public void Execute(IServiceProvider p) { } }
+                public class Second : IPlugin { public Second(int x) { } public void Execute(IServiceProvider p) { } }
+            }
+            """);
+
+        var (exit, output, error) = await RunAsync(assembly, json);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Contains("could not be read. Runtime plug-in type 'Contoso.Second' does not expose a supported public instance constructor.", error);
+        if (!json) return;
+        using var answer = JsonDocument.Parse(output);
+        Assert.True(answer.RootElement.GetProperty("success").GetBoolean());
+        Assert.False(answer.RootElement.GetProperty("data").TryGetProperty("pluginTypesNotRegistered", out _));
     }
 
     private async Task<(int Exit, string Output, string Error)> RunAsync(byte[] assembly, bool json, params string[] registered)
