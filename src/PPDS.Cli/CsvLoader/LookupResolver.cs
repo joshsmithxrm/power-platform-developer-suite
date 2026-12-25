@@ -57,7 +57,7 @@ public sealed class LookupResolver
                 continue;
             }
 
-            var cache = await LoadLookupCacheAsync(client, entityName, keyField, cancellationToken);
+            var cache = await LoadLookupCacheAsync(client, LogicalName(entityName), LogicalName(keyField), cancellationToken);
             _caches[cacheKey] = cache;
         }
     }
@@ -86,7 +86,7 @@ public sealed class LookupResolver
         {
             if (RecordIdText.TryParse(value, out var guid))
             {
-                return new EntityReference(config.Entity, guid);
+                return new EntityReference(LogicalName(config.Entity), guid);
             }
 
             return Fail(rowNumber, columnName, ErrorCodes.Data.LookupNotResolved,
@@ -112,6 +112,12 @@ public sealed class LookupResolver
             "The lookup has no usable configuration: set matchBy to 'guid', or to 'field' with a keyField.");
     }
 
+    /// <summary>
+    /// The name as Dataverse has it. The loader checks the mapping's lookup names ignoring case, but the server and the
+    /// SDK compare them exactly, and logical names are always lower case.
+    /// </summary>
+    private static string LogicalName(string name) => name.ToLowerInvariant();
+
     private EntityReference? Fail(int rowNumber, string columnName, string code, string message)
     {
         // The cell's content is not kept: errors name the row and column only.
@@ -128,7 +134,7 @@ public sealed class LookupResolver
     {
         if (cache.SingleMatches.TryGetValue(value, out var id))
         {
-            return new EntityReference(config.Entity, id);
+            return new EntityReference(LogicalName(config.Entity), id);
         }
 
         if (cache.Duplicates.TryGetValue(value, out var duplicateIds))

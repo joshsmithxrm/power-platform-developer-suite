@@ -67,8 +67,11 @@ public sealed class DataQueryService : IDataQueryService
                 throw new PpdsValidationException("keyString",
                     $"Invalid key format: '{pair}'. Expected field=value.");
             }
-            keyColumns.Add(parts[0].Trim());
-            query.Criteria.AddCondition(parts[0].Trim(), ConditionOperator.Equal, parts[1].Trim());
+
+            // Logical names are always lower case; the name is accepted in any case, as in --filter and --set.
+            var column = parts[0].Trim().ToLowerInvariant();
+            keyColumns.Add(column);
+            query.Criteria.AddCondition(column, ConditionOperator.Equal, parts[1].Trim());
         }
 
         _logger.LogDebug("Resolving alternate key for entity {Entity}", entity);

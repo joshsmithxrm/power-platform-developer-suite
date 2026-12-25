@@ -841,7 +841,7 @@ public sealed class CsvDataLoader
                     var entityRef = lookupResolver.Resolve(keyValue, mapping.Lookup, rowNumber, keyHeader);
                     if (entityRef != null)
                     {
-                        entity.KeyAttributes[keyField] = entityRef;
+                        entity.KeyAttributes[keyAttr.LogicalName] = entityRef;
                     }
                     else
                     {
@@ -855,7 +855,7 @@ public sealed class CsvDataLoader
                 var (keyConverted, coercedKey, keyRefusal) = parser.TryCoerceValue(keyValue, keyAttr, mappings.GetValueOrDefault(keyHeader));
                 if (keyConverted && coercedKey != null)
                 {
-                    entity.KeyAttributes[keyField] = coercedKey;
+                    entity.KeyAttributes[keyAttr.LogicalName] = coercedKey;
                 }
                 else
                 {
@@ -884,13 +884,17 @@ public sealed class CsvDataLoader
                     continue;
                 }
 
+                // CheckMappings has refused a mapped field that is not a column. The value is written under the metadata's
+                // name: Dataverse drops a value sent under another spelling (Name for name) without an error.
+                var attrMetadata = attributesByName[field];
+
                 // Handle lookups
                 if (mapping.Lookup != null)
                 {
                     var entityRef = lookupResolver.Resolve(rawValue, mapping.Lookup, rowNumber, header);
                     if (entityRef != null)
                     {
-                        entity[field] = entityRef;
+                        entity[attrMetadata.LogicalName] = entityRef;
                         if (header == currencyHeader)
                         {
                             rowCurrency = entityRef.Id;
@@ -905,8 +909,6 @@ public sealed class CsvDataLoader
                     continue;
                 }
 
-                // CheckMappings has refused a mapped field that is not a column.
-                var attrMetadata = attributesByName[field];
                 var (success, value, errorMessage) = parser.TryCoerceValue(rawValue, attrMetadata, mapping, currencyPlaces, rowCurrency);
                 if (!success)
                 {
@@ -917,7 +919,7 @@ public sealed class CsvDataLoader
 
                 if (value != null)
                 {
-                    entity[field] = value;
+                    entity[attrMetadata.LogicalName] = value;
                 }
             }
 
