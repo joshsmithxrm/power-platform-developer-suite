@@ -81,6 +81,9 @@ documents needs a new candidate.
 - Run `python scripts/ci/check_changelog_entry.py --tag v<X.Y.Z>`, with the number of the stable version also when a
   candidate comes first. It checks that the section exists and has an entry, that a stable version has a date, and that a
   breaking change is only in a new major version. The release workflows run it too, but only after the tag was pushed.
+- A notice about a security or data-safety fix is merged after the packages are public. Link it as `blob/main/<path>`: the
+  release page keeps such a link, which works as soon as the notice is merged. Only links to a changelog are changed to the
+  released commit. Open each link on the release page once the notices are merged.
 - Read the introduction of the section in the root `CHANGELOG.md`. If the section is too long for a GitHub release, the
   notes there are only this introduction, the number of changes and a link.
 - **Open the next version**: after a stable release, add the next `## [X.Y.Z] - Unreleased` section to the same

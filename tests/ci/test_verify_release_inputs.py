@@ -389,7 +389,7 @@ class TestCliReleasePlan:
         cli_assets(tmp_path)
         body = guard.cli_release_plan([[]], f"v{version}", SHA, "123", notes, tmp_path)["body"]
         assert len(body) <= 125_000
-        assert "/blob/main/" not in body
+        assert "/blob/main/CHANGELOG.md" not in body
 
     @pytest.mark.parametrize("text", ["## [Unreleased]\n- future", "## [1.5.0]\n## [1.5.0]\n- duplicate", "## [1.5.0]\n### Added\n", "## [1.5.0-beta.1]\n- prerelease"])
     def test_missing_empty_ambiguous_or_wrong_version_notes_fail(self, text):
@@ -418,12 +418,16 @@ class TestCliReleasePlan:
         (tmp_path / "extension.md").write_text("## [2.0.2] - 2026-12-24\n")
         assert body("v2.1.0")[0] == 1
 
-    def test_new_release_plans_all_assets_and_pins_notes(self, tmp_path):
+    def test_new_release_plans_all_assets_and_pins_only_the_changelog(self, tmp_path):
         cli_assets(tmp_path)
-        plan = guard.cli_release_plan([[]], "v1.5.0", SHA, "123", "- See https://github.com/"+public.REPOSITORY+"/blob/main/docs/release.md", tmp_path)
+        blob = f"https://github.com/{public.REPOSITORY}/blob/"
+        # A notice is merged after the packages are public, so the released commit doesn't have it.
+        notice = "website/docs/reference/releases/http-addresses.md"
+        plan = guard.cli_release_plan([[]], "v1.5.0", SHA, "123",
+                                      f"- [Notice]({blob}main/{notice}), [all]({blob}main/CHANGELOG.md#150)", tmp_path)
         assert plan["existing_draft"] is False
         assert len(plan["missing_assets"]) == 6
-        assert "/blob/"+SHA+"/docs/" in plan["body"]
+        assert f"[Notice]({blob}main/{notice}), [all]({blob}{SHA}/CHANGELOG.md#150)" in plan["body"]
         assert "run=123" in plan["body"]
 
     def test_owned_partial_draft_resumes_only_missing_assets(self, tmp_path):
