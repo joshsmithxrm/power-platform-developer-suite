@@ -79,10 +79,24 @@ public sealed class EnvironmentIdLookupTests
     }
 
     [Fact]
-    public async Task WhenTheEnvironmentCannotBeAsked_ThereIsNoId_NotAFailure()
+    public async Task WhenTheEnvironmentCannotBeAsked_FindGivesNoId_AndRequireShowsTheFailure()
+    {
+        var lost = new PPDS.Dataverse.Security.DataverseConnectionException("lost");
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveCurrentOrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(lost);
+
+        Assert.Null(await EnvironmentIdLookup.FindAsync(Connection(null), _services, CancellationToken.None));
+        var shown = await Assert.ThrowsAsync<PPDS.Dataverse.Security.DataverseConnectionException>(
+            () => EnvironmentIdLookup.RequireAsync(Connection(null), _services, CancellationToken.None));
+        Assert.Same(lost, shown);
+        Assert.Equal(ExitCodes.ConnectionError, ExceptionMapper.ToExitCode(shown));
+    }
+
+    [Fact]
+    public async Task ATimeoutThatArrivesAsACancellation_DoesNotFailFind()
     {
         _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveCurrentOrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("refused"));
+            .ThrowsAsync(new TaskCanceledException("timed out"));
 
         Assert.Null(await EnvironmentIdLookup.FindAsync(Connection(null), _services, CancellationToken.None));
     }
@@ -90,10 +104,12 @@ public sealed class EnvironmentIdLookupTests
     [Fact]
     public async Task ACancelledRead_IsNotSwallowed()
     {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
         _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveCurrentOrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new OperationCanceledException());
+            .ThrowsAsync(new OperationCanceledException(cancelled.Token));
 
         await Assert.ThrowsAsync<OperationCanceledException>(
-            () => EnvironmentIdLookup.FindAsync(Connection(null), _services, CancellationToken.None));
+            () => EnvironmentIdLookup.FindAsync(Connection(null), _services, cancelled.Token));
     }
 }

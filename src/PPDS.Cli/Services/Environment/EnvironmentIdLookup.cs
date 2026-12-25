@@ -20,8 +20,34 @@ internal static class EnvironmentIdLookup
     internal const string NotKnown =
         "Environment ID is not available, so there is no Maker link: the profile has none saved, and the environment did not report one.";
 
-    /// <summary>The environment ID, or null when neither the profile nor the environment has it.</summary>
+    /// <summary>
+    /// The environment ID, or null when neither the profile nor the environment has it, or the environment could not
+    /// be asked. For a command that already has its answer and only adds the link.
+    /// </summary>
     public static async Task<string?> FindAsync(
+        ResolvedConnectionInfo connection, IServiceProvider services, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await LookUpAsync(connection, services, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Only the link is missing, and the caller says why. A timeout can arrive as a cancellation that nobody
+            // asked for, so the token decides, not the exception's type.
+            return null;
+        }
+    }
+
+    /// <summary>The environment ID, for a command that cannot do its work without it.</summary>
+    /// <exception cref="PpdsException">Neither the profile nor the environment has the ID.</exception>
+    /// <remarks>A failure to ask the environment is not hidden: a lost connection must not read as "no ID".</remarks>
+    public static async Task<string> RequireAsync(
+        ResolvedConnectionInfo connection, IServiceProvider services, CancellationToken cancellationToken) =>
+        await LookUpAsync(connection, services, cancellationToken).ConfigureAwait(false)
+        ?? throw new PpdsException(ErrorCodes.Validation.RequiredField, NotKnown);
+
+    private static async Task<string?> LookUpAsync(
         ResolvedConnectionInfo connection, IServiceProvider services, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -31,27 +57,12 @@ internal static class EnvironmentIdLookup
             : connection.EnvironmentId;
     }
 
-    /// <summary>The environment ID, for a command that cannot do its work without it.</summary>
-    /// <exception cref="PpdsException">Neither the profile nor the environment has the ID.</exception>
-    public static async Task<string> RequireAsync(
-        ResolvedConnectionInfo connection, IServiceProvider services, CancellationToken cancellationToken) =>
-        await FindAsync(connection, services, cancellationToken).ConfigureAwait(false)
-        ?? throw new PpdsException(ErrorCodes.Validation.RequiredField, NotKnown);
-
-    /// <summary>Asks the environment for its ID. Null when it gives none or cannot be asked; the caller says so.</summary>
+    /// <summary>Asks the environment for its ID. Null when it reports none.</summary>
     internal static async Task<string?> ReadAsync(IDataverseConnectionPool pool, CancellationToken cancellationToken)
     {
-        try
-        {
-            await using var client = await pool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-            var response = await client.ExecuteAsync(new RetrieveCurrentOrganizationRequest(), cancellationToken).ConfigureAwait(false);
-            var id = (response as RetrieveCurrentOrganizationResponse)?.Detail?.EnvironmentId;
-            return string.IsNullOrWhiteSpace(id) ? null : id;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // The command has its answer already; only the link is missing, and the caller says why.
-            return null;
-        }
+        await using var client = await pool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        var response = await client.ExecuteAsync(new RetrieveCurrentOrganizationRequest(), cancellationToken).ConfigureAwait(false);
+        var id = (response as RetrieveCurrentOrganizationResponse)?.Detail?.EnvironmentId;
+        return string.IsNullOrWhiteSpace(id) ? null : id;
     }
 }
