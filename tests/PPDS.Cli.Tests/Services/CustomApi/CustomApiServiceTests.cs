@@ -674,6 +674,57 @@ public class CustomApiServiceTests
         Assert.Equal(newPluginTypeId, pluginTypeRef.Id);
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task UpdateAsync_RefusesAChangedIsFunction_BeforeItWrites(bool stored, bool requested)
+    {
+        var id = Guid.NewGuid();
+        var entity = BuildApiEntity(id, "MyApi", "My API", isManaged: false);
+        entity[CustomAPI.Fields.IsFunction] = stored;
+        _retrieveMultipleResult = new EntityCollection { Entities = { entity } };
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(
+            () => _sut.UpdateAsync(id, new CustomApiUpdateRequest(DisplayName: "New Name", IsFunction: requested)));
+
+        Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ex.ErrorCode);
+        Assert.Contains($"isFunction is {stored} and cannot be changed to {requested}", ex.UserMessage);
+        Assert.Contains("only when the Custom API is created", ex.UserMessage);
+        Assert.Null(_updatedEntity);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_RefusesAChangedAllowedProcessingStepType_BeforeItWrites()
+    {
+        var id = Guid.NewGuid();
+        var entity = BuildApiEntity(id, "MyApi", "My API", isManaged: false);
+        _retrieveMultipleResult = new EntityCollection { Entities = { entity } };
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(
+            () => _sut.UpdateAsync(id, new CustomApiUpdateRequest(AllowedProcessingStepType: "SyncAndAsync")));
+
+        Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ex.ErrorCode);
+        Assert.Contains("allowedProcessingStepType is None and cannot be changed to SyncAndAsync", ex.UserMessage);
+        Assert.Null(_updatedEntity);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdateAsync_AcceptsFixedValuesThatAreAlreadyStored(bool isFunction)
+    {
+        var id = Guid.NewGuid();
+        var entity = BuildApiEntity(id, "MyApi", "My API", isManaged: false);
+        entity[CustomAPI.Fields.IsFunction] = isFunction;
+        _retrieveMultipleResult = new EntityCollection { Entities = { entity } };
+
+        await _sut.UpdateAsync(id, new CustomApiUpdateRequest(
+            DisplayName: "New Name", IsFunction: isFunction, AllowedProcessingStepType: "None"));
+
+        Assert.NotNull(_updatedEntity);
+        Assert.Equal("New Name", _updatedEntity!.GetAttributeValue<string>(CustomAPI.Fields.DisplayName));
+    }
+
     #endregion
 
     #region UnregisterAsync

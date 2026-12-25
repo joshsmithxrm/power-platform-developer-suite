@@ -200,6 +200,13 @@ public sealed class CustomApiService : ICustomApiService
                 $"Custom API with ID '{id}' was not found.");
         }
 
+        // Dataverse sets these two only when the row is created. It accepts an update of isFunction and changes nothing.
+        if (request.IsFunction.HasValue)
+            EnsureUnchanged(existing, "isFunction", existing.IsFunction.ToString(), request.IsFunction.Value.ToString());
+        if (request.AllowedProcessingStepType is not null)
+            EnsureUnchanged(existing, "allowedProcessingStepType", existing.AllowedProcessingStepType,
+                MapProcessingStepTypeFromValue(MapProcessingStepTypeToValue(request.AllowedProcessingStepType)));
+
         var update = new Entity(CustomAPI.EntityLogicalName) { Id = id };
         var hasChanges = false;
 
@@ -256,6 +263,16 @@ public sealed class CustomApiService : ICustomApiService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         await UpdateEntityAsync(update, client, cancellationToken);
+    }
+
+    private static void EnsureUnchanged(CustomApiInfo existing, string field, string stored, string requested)
+    {
+        if (stored == requested)
+            return;
+        throw new PpdsException(
+            ErrorCodes.CustomApi.ValidationFailed,
+            $"Custom API '{existing.UniqueName}' was not updated: {field} is {stored} and cannot be changed to {requested}. " +
+            "Dataverse sets it only when the Custom API is created. To change it, unregister the Custom API and register it again.");
     }
 
     #endregion
