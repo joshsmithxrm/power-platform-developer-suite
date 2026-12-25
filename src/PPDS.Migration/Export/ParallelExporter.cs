@@ -1062,16 +1062,16 @@ namespace PPDS.Migration.Export
 
                             try
                             {
-                                var data = await _fileTransferHelper!.DownloadAsync(
+                                var (data, storedName) = await _fileTransferHelper!.DownloadAsync(
                                     entitySchema.LogicalName, record.Id, fileColumn.LogicalName, ct).ConfigureAwait(false);
 
                                 if (data.Length > 0)
                                 {
                                     var filePath = $"files/{entitySchema.LogicalName}/{record.Id}_{fileColumn.LogicalName}.bin";
 
-                                    // Retrieve filename/mimetype from the download response metadata
-                                    // For now, use field name and generic type - Dataverse doesn't return these in download
-                                    var fileName = $"{fileColumn.LogicalName}.bin";
+                                    // The download gives the stored name but no type, so the type stays generic. The name
+                                    // is only data: the archive path above is made from the record and column.
+                                    var fileName = storedName.Length > 0 ? storedName : $"{fileColumn.LogicalName}.bin";
                                     var mimeType = "application/octet-stream";
 
                                     entityFileData.Add(new FileColumnData

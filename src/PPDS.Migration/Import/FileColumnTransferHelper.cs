@@ -33,8 +33,8 @@ namespace PPDS.Migration.Import
         /// <param name="recordId">The record identifier.</param>
         /// <param name="fieldName">The file column attribute name.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
-        /// <returns>The complete file data as a byte array.</returns>
-        public async Task<byte[]> DownloadAsync(
+        /// <returns>The complete file data, and the stored file's name (empty when the response has none).</returns>
+        public async Task<(byte[] Data, string FileName)> DownloadAsync(
             string entityName, Guid recordId, string fieldName,
             CancellationToken cancellationToken)
         {
@@ -52,6 +52,7 @@ namespace PPDS.Migration.Import
             var initResponse = await client.ExecuteAsync(initRequest, cancellationToken).ConfigureAwait(false);
             var fileContinuationToken = (string)initResponse["FileContinuationToken"];
             var fileSizeInBytes = (long)initResponse["FileSizeInBytes"];
+            var fileName = initResponse.Results.TryGetValue("FileName", out var name) ? name as string ?? string.Empty : string.Empty;
 
             // Step 2: Download all blocks
             var allData = new List<byte>((int)Math.Min(fileSizeInBytes, int.MaxValue));
@@ -77,7 +78,7 @@ namespace PPDS.Migration.Import
                 offset += blockData.Length;
             }
 
-            return allData.ToArray();
+            return (allData.ToArray(), fileName);
         }
 
         /// <summary>
