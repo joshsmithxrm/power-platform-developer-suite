@@ -130,10 +130,11 @@ public static class ColumnMatcher
         var normalizedHeader = NormalizeForMatching(header);
         var normalizedPrefixedHeader = prefix != null ? NormalizeForMatching(prefix + header) : null;
         var results = new List<(string Name, int Score, bool PrefixMatch)>();
+        var primaryId = CsvDataLoader.PrimaryIdOf(entityMetadata);
 
         foreach (var attr in entityMetadata.Attributes)
         {
-            if (attr.LogicalName == null || !attr.IsValidForUpdate.GetValueOrDefault())
+            if (attr.LogicalName == null || (!attr.IsValidForUpdate.GetValueOrDefault() && attr.LogicalName != primaryId))
             {
                 continue;
             }
@@ -167,7 +168,10 @@ public static class ColumnMatcher
     /// </summary>
     /// <param name="entityMetadata">Entity metadata.</param>
     /// <param name="includeDisplayNames">If true, also index by display name.</param>
-    /// <param name="filterValidForUpdate">If true, only include attributes valid for update.</param>
+    /// <param name="filterValidForUpdate">
+    /// If true, only include attributes valid for update, and the primary id: it cannot be updated, but it names the
+    /// record a row loads into. It is indexed by logical name only.
+    /// </param>
     /// <returns>Dictionary mapping attribute names to metadata.</returns>
     public static Dictionary<string, AttributeMetadata> BuildAttributeLookup(
         EntityMetadata entityMetadata,
@@ -181,6 +185,8 @@ public static class ColumnMatcher
             return lookup;
         }
 
+        var primaryId = CsvDataLoader.PrimaryIdOf(entityMetadata);
+
         foreach (var attr in entityMetadata.Attributes)
         {
             if (attr.LogicalName == null)
@@ -188,7 +194,8 @@ public static class ColumnMatcher
                 continue;
             }
 
-            if (filterValidForUpdate && !attr.IsValidForUpdate.GetValueOrDefault())
+            var isPrimaryId = attr.LogicalName == primaryId;
+            if (filterValidForUpdate && !attr.IsValidForUpdate.GetValueOrDefault() && !isPrimaryId)
             {
                 continue;
             }
@@ -197,7 +204,8 @@ public static class ColumnMatcher
             lookup[attr.LogicalName] = attr;
 
             // Also index by display name if requested
-            if (includeDisplayNames)
+            // The id's display name is usually the table's name, which a column of names would match.
+            if (includeDisplayNames && !isPrimaryId)
             {
                 var displayName = attr.DisplayName?.UserLocalizedLabel?.Label;
                 if (!string.IsNullOrEmpty(displayName))
