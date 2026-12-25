@@ -9,6 +9,7 @@
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { assertNever } from './shared/assert-never.js';
+import { showBackLink } from './shared/back-link.js';
 import { ChoiceLoader, type LoadChoices } from './shared/plugin-choices.js';
 import type {
     EditableRecord, FormResult, PluginDetailTarget, PluginsPanelHostToWebview, PluginsPanelWebviewToHost,
@@ -219,17 +220,24 @@ function handleLoading(target: PluginDetailTarget | null): void {
     treePane.showInstead(state);
 }
 
-function handleTreeLoaded(data: PluginTreeData, target: PluginDetailTarget | null, selectNodeId: string | undefined): void {
+function handleTreeLoaded(data: PluginTreeData, target: PluginDetailTarget | null, selectNodeId?: string, ifMissing = ''): void {
     treeData = data;
     treeTarget = target;
     choices.clear();
     const wanted = findNode(data, selectNodeId ?? null) ?? findNode(data, selectedId);
     select(wanted?.id ?? null);
-    if (selectNodeId === undefined || wanted?.id !== selectNodeId) return;
+    if (selectNodeId === undefined) return;
+    if (wanted?.id !== selectNodeId) return showActionError(ifMissing);
+    const isHidden = (): boolean => !flattenTree(roots(), expandedIds, filter).some(row => row.node.id === selectNodeId);
     reveal(selectNodeId);
-    // The item just saved is never left hidden behind a search for something else.
-    if (filter.search && !flattenTree(roots(), expandedIds, filter).some(row => row.node.id === selectNodeId)) {
+    // The item just saved or asked for is never left hidden behind a search for something else, or one of the filters.
+    if (filter.search && isHidden()) {
         clearSearch();
+        reveal(selectNodeId);
+    }
+    if (isHidden()) {
+        filter.hideDisabled = hideDisabledCheck.checked = false;
+        filter.hideMicrosoft = hideMicrosoftCheck.checked = false;
         reveal(selectNodeId);
     }
 }
@@ -352,7 +360,8 @@ onHostMessage<PluginsPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'updateEnvironment': return updateEnvironment(msg);
         case 'loading': return handleLoading(msg.target);
-        case 'treeLoaded': return handleTreeLoaded(msg.data, msg.target, msg.selectNodeId);
+        case 'treeLoaded': return handleTreeLoaded(msg.data, msg.target, msg.selectNodeId, msg.ifMissing);
+        case 'openedFrom': return showBackLink(msg.label, () => vscode.postMessage({ command: 'goBack' }));
         case 'error': return handleTreeError(msg.message);
         case 'actionError': return showActionError(msg.message);
         case 'formResult': return handleFormResult(msg);

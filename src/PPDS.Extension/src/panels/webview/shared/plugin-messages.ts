@@ -19,6 +19,7 @@ import type {
     ServiceEndpointDetail,
     WebhookAuthType,
 } from '../../../types.js';
+import type { OpenedFromMessage } from './message-types.js';
 
 /** The environment and profile that data was read from, and the only ones a write from it may go to. */
 export interface PluginDetailTarget {
@@ -212,6 +213,7 @@ export interface PluginTreeData {
 /** Messages the Plugins Panel webview sends to the extension host. */
 export type PluginsPanelWebviewToHost =
     | { command: 'ready' }
+    | { command: 'goBack' }
     | { command: 'selectNode'; nodeId: string; nodeType: ReadableNodeType }
     // Enable, disable, unregister and download are tree context-menu commands
     // (`ppds.pluginTree*`), run by PluginsPanel.runTreeCommand, not webview messages.
@@ -236,8 +238,9 @@ export type PluginsPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
     /** The tree is being read from `target` (null: the panel has no environment). */
     | { command: 'loading'; target: PluginDetailTarget | null }
-    /** `selectNodeId`: the item to select, such as one just registered. */
-    | { command: 'treeLoaded'; target: PluginDetailTarget | null; data: PluginTreeData; selectNodeId?: string }
+    | OpenedFromMessage
+    /** `selectNodeId`: the item to select, such as one just registered. `ifMissing`: what to say when it is not there. */
+    | { command: 'treeLoaded'; target: PluginDetailTarget | null; data: PluginTreeData; selectNodeId?: string; ifMissing?: string }
     /** The tree could not be loaded. Every other failure is an `actionError`, which leaves the tree alone. */
     | { command: 'error'; message: string }
     | { command: 'actionError'; message: string }

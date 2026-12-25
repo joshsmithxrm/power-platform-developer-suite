@@ -16,6 +16,7 @@ import type {
     MetadataOptionSetDto,
 } from '../../types.js';
 import { assertNever } from './shared/assert-never.js';
+import { showBackLink } from './shared/back-link.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable } from './shared/data-table.js';
@@ -1169,6 +1170,21 @@ function wireRelationshipEntityLinks(container: HTMLElement): void {
     });
 }
 
+/** Selects a table that another panel asked for. A search or filter that hides it is taken away. */
+function showTable(logicalName: string): void {
+    if (!allEntities.some(e => e.logicalName === logicalName)) {
+        // A many-to-many table is not in the list by default, but its details can be read all the same.
+        vscode.postMessage({ command: 'selectEntity', logicalName });
+        return;
+    }
+    if (!filteredEntities.some(e => e.logicalName === logicalName)) {
+        entitySearchEl.value = '';
+        hideSystem = hideSystemToggle.checked = false;
+        applyFilter();
+    }
+    selectEntityByName(logicalName);
+}
+
 function selectEntityByName(logicalName: string): void {
     const entity = allEntities.find(e => e.logicalName === logicalName);
     if (!entity) return;
@@ -1703,6 +1719,12 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
                 const reconnectBanner = document.getElementById('reconnect-banner');
                 if (reconnectBanner) reconnectBanner.style.display = 'none';
             }
+            break;
+        case 'openedFrom':
+            showBackLink(msg.label, () => vscode.postMessage({ command: 'goBack' }));
+            break;
+        case 'showTable':
+            showTable(msg.logicalName);
             break;
         case 'globalChoicesLoaded':
             listLoaded = true;

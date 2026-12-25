@@ -444,6 +444,11 @@ export class DaemonClient implements vscode.Disposable {
 
     get state(): DaemonState { return this._state; }
 
+    /** Opens the output channel that this client and the daemon write to. */
+    showLog(): void {
+        this.log.show();
+    }
+
     /**
      * Resolves the ppds CLI binary to start.
      * Resolution order:
@@ -1491,7 +1496,7 @@ export class DaemonClient implements vscode.Disposable {
 
     // ── Schema ──────────────────────────────────────────────────────────────
 
-    async pluginTracesList(filter?: TraceFilterDto, top?: number, environmentUrl?: string, profileName?: string): Promise<PluginTracesListResponse> {
+    async pluginTracesList(filter?: TraceFilterDto, top?: number, environmentUrl?: string, profileName?: string, token?: CancellationToken): Promise<PluginTracesListResponse> {
         await this.ensureConnected();
 
         const params: Record<string, unknown> = {};
@@ -1501,7 +1506,9 @@ export class DaemonClient implements vscode.Disposable {
         if (profileName !== undefined) params.profileName = profileName;
 
         this.log.info('Calling pluginTraces/list...');
-        const result = await this.connection!.sendRequest<PluginTracesListResponse>('pluginTraces/list', params);
+        const result = token
+            ? await this.connection!.sendRequest<PluginTracesListResponse>('pluginTraces/list', params, token)
+            : await this.connection!.sendRequest<PluginTracesListResponse>('pluginTraces/list', params);
         this.log.debug(`Got ${result.traces.length} plugin traces`);
 
         return result;
@@ -1535,12 +1542,12 @@ export class DaemonClient implements vscode.Disposable {
         return result;
     }
 
-    async pluginTracesDelete(ids?: string[], olderThanDays?: number, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginTracesDeleteResponse> {
+    async pluginTracesDelete(which: { ids: string[] } | { filter: TraceFilterDto }, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginTracesDeleteResponse> {
         await this.ensureConnected();
 
         const params: Record<string, unknown> = {};
-        if (ids !== undefined) params.ids = ids;
-        if (olderThanDays !== undefined) params.olderThanDays = olderThanDays;
+        if ('ids' in which) params.ids = which.ids;
+        else params.filter = which.filter;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
         if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;

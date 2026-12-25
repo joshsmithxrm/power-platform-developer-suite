@@ -13,6 +13,8 @@ import { showContextPicker } from '../../panels/environmentPicker.js';
 const host = vi.hoisted(() => ({ panels: [] as any[] }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
+    ThemeIcon: class {},
+    CancellationTokenSource: class { token = {}; cancel = vi.fn(); dispose = vi.fn(); },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
     window: {
@@ -30,7 +32,7 @@ vi.mock('vscode', () => ({
         }),
     },
 }));
-vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', getEnvironmentButtonHtml: () => '', showContextPicker: vi.fn() }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 
 const ENV_A = 'https://a.crm.dynamics.com';
@@ -67,6 +69,7 @@ afterEach(() => {
 function baseDaemon<T extends Record<string, unknown>>(extra: T) {
     return {
         onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
+        onDidChangeState: vi.fn(() => ({ dispose: vi.fn() })),
         authList: vi.fn().mockResolvedValue({ profiles: [{ index: 1, name: 'main', isActive: true, environment: null }] }),
         envList: vi.fn().mockResolvedValue({ environments: [] }),
         envConfigGet: vi.fn().mockResolvedValue({}),
@@ -382,17 +385,16 @@ describe('what the page shows now', () => {
         expect(commands(posted, 'entityDetailLoaded', 'globalChoiceDetailLoaded')).toEqual([shown]);
     });
 
-    it('a slow timeline does not land in the trace that was opened after it', async () => {
+    it('the traces of a slow operation do not land in the trace that was opened after it', async () => {
         const timeline = deferred();
-        const { panel, posted } = show(PluginTracesPanel, { pluginTracesGet: async (id: string) => ({ trace: { id } }), pluginTracesTimeline: () => timeline.promise });
+        const { panel, posted } = show(PluginTracesPanel, { pluginTracesGet: async (id: string) => ({ trace: { id, correlationId: id === '1' ? 'c1' : undefined } }), pluginTracesTimeline: () => timeline.promise });
 
         await panel.handleMessage({ command: 'selectTrace', id: '1' });
-        void panel.handleMessage({ command: 'loadTimeline', correlationId: 'c1' });
         await panel.handleMessage({ command: 'selectTrace', id: '2' });
         timeline.resolve({ nodes: [] });
         await flush();
 
-        expect(commands(posted, 'traceDetailLoaded', 'timelineLoaded')).toEqual(['traceDetailLoaded', 'traceDetailLoaded']);
+        expect(commands(posted, 'traceDetailLoaded', 'operationLoaded')).toEqual(['traceDetailLoaded', 'traceDetailLoaded']);
     });
 
     it.each([

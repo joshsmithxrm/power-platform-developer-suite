@@ -34,7 +34,7 @@ public sealed class PluginTraceFilterFileTests
     public void EveryPropertyOfTheFilter_IsRead_InAnyLetterCase()
     {
         var (filter, warnings) = PluginTraceFilterFile.Parse("""
-            { "typeName": "T", "MessageName": "Create", "PRIMARYENTITY": "account", "mode": "sync", "operationType": "Plugin",
+            { "typeName": "T", "typeNameContains": "t", "exactNames": true, "MessageName": "Create", "PRIMARYENTITY": "account", "mode": "sync", "operationType": "Plugin",
               "minDepth": 1, "maxDepth": 2, "createdAfter": "2026-01-01T00:00:00Z", "createdBefore": "2026-02-01T00:00:00Z",
               "minDurationMs": 3, "maxDurationMs": 4, "hasException": true, "orderBy": "createdon",
               "correlationId": "00000000-0000-0000-0000-000000000001", "requestId": "00000000-0000-0000-0000-000000000002",

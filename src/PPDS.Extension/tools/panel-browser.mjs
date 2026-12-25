@@ -49,7 +49,7 @@ export async function waitUntilLoaded(page, vscode, errors, timeout = 120_000) {
     } catch {
         throw new Error(`The panel is still loading after ${timeout / 1000} seconds: ${await status.textContent()}`);
     }
-    const problems = [...await page.locator('.error-state:visible').allTextContents(),
+    const problems = [...await page.locator('.error-state:visible, [role="alert"]:visible').allTextContents(),
         ...vscode.dialogs.filter(d => d.kind === 'error').map(d => d.message), ...errors];
     if (problems.length) throw new Error(`The panel shows an error: ${problems.join('\n')}`);
 }

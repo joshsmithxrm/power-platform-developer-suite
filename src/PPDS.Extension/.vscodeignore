@@ -37,12 +37,15 @@ playwright.config.*
 
 # -----------------------------------------------------------------------------
 # Node Modules (bundled by esbuild)
-# The panels load one library as a file, so it is packed, with its license texts.
+# The panels load one library as a file, so it is packed, with its license texts. The icon font is copied to dist/,
+# and its license texts go with it.
 # -----------------------------------------------------------------------------
 node_modules/**
 !node_modules/@vscode/webview-ui-toolkit/dist/toolkit.min.js
 !node_modules/@vscode/webview-ui-toolkit/LICENSE
 !node_modules/@vscode/webview-ui-toolkit/NOTICES
+!node_modules/@vscode/codicons/LICENSE
+!node_modules/@vscode/codicons/LICENSE-CODE
 
 # -----------------------------------------------------------------------------
 # Unbundled Output (we use dist/ from esbuild)

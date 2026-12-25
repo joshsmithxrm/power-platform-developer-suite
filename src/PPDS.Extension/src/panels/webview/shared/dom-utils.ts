@@ -38,7 +38,7 @@ export function formatDate(isoString: string | null | undefined): string {
     }
 }
 
-export { formatDateTime, formatDateTimeSeconds } from './format-date.js';
+export { formatDateTime } from './format-date.js';
 
 /** Strip tabs and newlines from a cell value (used when building TSV/CSV output). */
 export function sanitizeValue(val: string): string {

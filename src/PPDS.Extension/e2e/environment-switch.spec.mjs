@@ -52,6 +52,9 @@ const ANSWERS = {
     metadataGlobalOptionSets: { optionSets: [{ name: 'old_choice', displayName: 'Old choice', optionCount: 0 }] },
 };
 
+/** What a list that failed shows. */
+const FAILURE = '.error-state, .banner.error';
+
 /** Opens a panel on A and returns what a test needs to switch it to C, whose lists fail once `release` is called. */
 async function open(page, name) {
     const { api, state } = createVsCode(EXTENSION);
@@ -60,7 +63,7 @@ async function open(page, name) {
     let release;
     let gate;
     let failing = true;
-    const daemon = new Proxy({ onDidReconnect: () => ({ dispose() {} }) }, {
+    const daemon = new Proxy({ onDidReconnect: () => ({ dispose() {} }), onDidChangeState: () => ({ dispose() {} }), state: 'ready' }, {
         get: (target, method) => target[method] ?? (async (...args) => {
             calls.push({ method, args });
             if (!(method in ANSWERS)) throw new Error(`The test's daemon has no answer for ${method}`);
@@ -82,19 +85,19 @@ async function open(page, name) {
             gate = new Promise(resolve => { release = resolve; });
             await page.locator('#env-picker-btn').click();
             await expect(page.locator('#env-picker-name')).toContainText('Env C');
-            await expect(page.locator('#status-text')).toHaveText('Loading...');
+            await expect(page.locator('#status-text')).toHaveText(/^Loading(\.\.\.|…)$/);
         },
         /** Lets the daemon answer: every list on C fails. */
         async failTheLoad() {
             release();
-            await expect(page.locator('.error-state')).toContainText('No answer from C');
+            await expect(page.locator(FAILURE)).toContainText('No answer from C');
         },
         /** The daemon has recovered: a refresh shows the rows of C, which look the same as those of A. */
         async loadsAgain() {
             failing = false;
             await page.locator('#refresh-btn').click();
-            await expect(page.locator('.data-table-row, .solution-row, .entity-row')).toHaveCount(1);
-            await expect(page.locator('.error-state')).toHaveCount(0);
+            await expect(page.locator('.data-table-row, .solution-row, .entity-row, .grid-item')).toHaveCount(1);
+            await expect(page.locator(FAILURE)).toHaveCount(0);
         },
         /** Nothing of A is on the page, not even hidden, and the page's script reported no error. */
         async holdsNothingOfA() {
@@ -212,26 +215,30 @@ for (const name of ['EnvironmentVariablesPanel', 'ConnectionReferencesPanel']) {
     });
 }
 
-test('Plugin Traces deletes and exports nothing of the previous environment', async ({ page }) => {
+test('Plugin Traces deletes and exports nothing of the previous environment, and drops its filter', async ({ page }) => {
     const panel = await open(page, 'PluginTracesPanel');
-    await expect(page.locator('#trace-level-indicator')).toHaveText('Exception');
-    await page.locator('.data-table-row').click();
-    await expect(page.locator('#detail-pane')).toBeVisible();
+    await expect(page.locator('#trace-level')).toHaveText('Exception');
+    await page.locator('.grid-item').click();
+    await page.locator('#detail').getByRole('button', { name: 'Only this plugin' }).click();
+    await expect(page.locator('[data-chip="plugin"]')).toHaveText('Plugin');
+    await expect(page.locator('.grid-item')).toHaveCount(1);
 
     await inBothStates(page, panel, async () => {
-        await expect(page.locator('#detail-pane')).toBeHidden();
-        await expect(page.locator('#trace-level-indicator')).toHaveText('');
-        await page.locator('#delete-selected').evaluate(button => button.click());
-        await page.locator('.export-dropdown-item[data-format="clipboard"]').evaluate(item => item.click());
-        await search(page)();
+        await expect(page.locator('#detail')).toBeHidden();
+        await expect(page.locator('[data-chip="plugin"]')).toHaveCount(0);
+        await page.locator('#more-btn').click();
+        for (const name of [/^Delete selected/, /^Delete all that match/, /^Copy the loaded/, /^Export .* CSV/, /^Export .* JSON/]) {
+            await expect(page.getByRole('menuitem', { name })).toHaveAttribute('aria-disabled', 'true');
+        }
+        await page.keyboard.press('Escape');
     });
-    expect(panel.state.dialogs.map(dialog => dialog.message)).toEqual(['No traces to export.', 'No traces to export.']);
+    expect(panel.calls.filter(call => call.method === 'pluginTracesList' && call.args.includes(C)).map(call => call.args[0])).toEqual([undefined, undefined]);
     expect(panel.calls.filter(call => call.method === 'pluginTracesDelete')).toEqual([]);
 });
 
 test('Plugin Traces sets the trace level where the question said, and says so after a switch', async ({ page }) => {
     const panel = await open(page, 'PluginTracesPanel');
-    await expect(page.locator('#trace-level-indicator')).toHaveText('Exception');
+    await expect(page.locator('#trace-level')).toHaveText('Exception');
     let answer;
     panel.state.answer = dialog => dialog.items.includes('Set to All') ? new Promise(resolve => { answer = resolve; }) : undefined;
     const setting = panel.host.handleMessage({ command: 'setTraceLevel', level: 'All' });
@@ -241,7 +248,7 @@ test('Plugin Traces sets the trace level where the question said, and says so af
     await setting;
     expect(panel.calls.filter(call => call.method === 'pluginTracesSetTraceLevel').map(call => call.args)).toEqual([['All', A, 'p', A]]);
     expect(panel.state.dialogs.map(dialog => dialog.detail ?? dialog.message)).toEqual([
-        'Environment: Env A (no saved type)\nProfile: p', "Set the trace level to 'All' (environment: Env A)"]);
+        'Environment: Env A (no saved type)\nProfile: p', "Tracing is set to 'All' (environment: Env A)"]);
 });
 
 test('Metadata Browser drops the selected table', async ({ page }) => {

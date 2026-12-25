@@ -21,6 +21,8 @@ import { showErrorWithReport } from '../../utils/errorNotify.js';
 const host = vi.hoisted(() => ({ ask: vi.fn(), info: vi.fn(), input: vi.fn(), pick: vi.fn(), panels: [] as any[] }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
+    ThemeIcon: class {},
+    CancellationTokenSource: class { token = {}; cancel = vi.fn(); dispose = vi.fn(); },
     ProgressLocation: { Notification: 15 },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
@@ -36,7 +38,7 @@ vi.mock('vscode', () => ({
         },
     },
 }));
-vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', getEnvironmentButtonHtml: () => '', showContextPicker: vi.fn() }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 
 /** What vscode-jsonrpc rejects an open request with when the daemon ends. */
@@ -56,11 +58,12 @@ const WRITES: [string, (daemon: DaemonClient, url: string) => unknown, object, k
     ['save a variable', variables, { command: 'saveVariable', schemaName: 'v', value: '1' }, 'environmentVariablesSet', 'Change the value of v?', 'once'],
     ['publish the selection', resources, { command: 'publishSelected', ids: ['1', '2'] }, 'webResourcesPublish', 'Publish 2 web resources?', 'every time'],
     ['publish all', resources, { command: 'publishAll' }, 'webResourcesPublishAll', 'Publish all customizations? This publishes everything, not just web resources.', 'every time'],
-    ['delete traces', traces, { command: 'deleteTraces', ids: ['1'] }, 'pluginTracesDelete', 'Delete the trace with ID 1?', 'every time'],
-    ['delete old traces', traces, { command: 'deleteOlderThan', days: 7 }, 'pluginTracesDelete', 'Delete all traces older than 7 day(s)?', 'every time'],
-    ['set the trace level', traces, { command: 'setTraceLevel', level: 'Off' }, 'pluginTracesSetTraceLevel', "Set the trace level to 'Off'?", 'once'],
+    ['delete traces', traces, { command: 'deleteTraces', ids: ['1'] }, 'pluginTracesDelete', 'Delete the selected trace? This cannot be undone.', 'every time'],
+    ['delete old traces', traces, { command: 'deleteOlder' }, 'pluginTracesDelete', 'Delete 3 traces older than 7 days? This cannot be undone.', 'every time'],
+    ['set the trace level', traces, { command: 'setTraceLevel', level: 'Off' }, 'pluginTracesSetTraceLevel', 
+        "Set tracing to 'Off' in Env A? No plugin writes a trace then. The traces that are there stay.", 'every time'],
     ['trace everything', traces, { command: 'setTraceLevel', level: 'All' }, 'pluginTracesSetTraceLevel',
-        "Set the trace level to 'All'? This writes many logs and can slow the environment down.", 'every time'],
+        "Set tracing to 'All' in Env A? Every run of a plugin writes a trace then. This uses storage and slows the environment a little. Turn it off when you are done.", 'every time'],
     ['create a table', metadata, { command: 'createTable' }, 'metadataCreateTable', 'Create table typed?', 'once'],
     ['create a column', metadata, { command: 'createColumn', entityLogicalName: 't' }, 'metadataCreateColumn', 'Create column typed in t?', 'once'],
     ['delete a table', metadata, { command: 'deleteTable', entityLogicalName: 't' }, 'metadataDeleteTable', 'Delete table t? This cannot be undone.', 'every time'],
@@ -78,9 +81,9 @@ function open(
     const url = `https://a${environments++}.crm.dynamics.com`;
     const sent: unknown[][] = [];
     const daemon = new Proxy({}, {
-        get: (_target, name: string) => name === 'onDidReconnect' ? () => ({ dispose: vi.fn() }) : async (...args: unknown[]) => {
+        get: (_target, name: string) => name === 'onDidReconnect' || name === 'onDidChangeState' ? () => ({ dispose: vi.fn() }) : async (...args: unknown[]) => {
             if (name === 'envConfigGet') return { environmentUrl: args[0], ...(args[0] === url && savedType ? { type: savedType } : {}), resolvedType: 'Sandbox' };
-            if (!METHODS.has(name)) return { references: [], variables: [], resources: [], traces: [], entities: [], optionSets: [], totalCount: 0 };
+            if (!METHODS.has(name)) return { references: [], variables: [], resources: [], traces: [{ id: 'x', typeName: 'A.B', createdOn: '2026-12-24T10:00:00Z', depth: 1 }], entities: [], optionSets: [], totalCount: name === 'pluginTracesList' ? 3 : 0 };
             sent.push([name, ...args]);
             if (args.at(-1) !== url || args.at(-2) !== 'p') {
                 throw new ResponseError(-32000, 'refused', { code: 'Environment.ConfirmationRequired', protectedEnvironment: { url, type: savedType } });
@@ -98,7 +101,8 @@ function open(
 beforeEach(() => {
     host.ask.mockImplementation(async (_question: string, _options: unknown, button: string) => button);
     host.input.mockResolvedValue('typed');
-    host.pick.mockResolvedValue('picked');
+    // One mock answers every list: the name of a picked item, or the age of the traces to delete.
+    host.pick.mockImplementation(async (items: unknown) => (Array.isArray(items) && items.find(item => item?.hours === 168)) || 'picked');
 });
 afterEach(() => {
     panel.dispose();
@@ -162,7 +166,7 @@ describe.each(WRITES)('%s when the daemon ends before it answers', (_what, show,
         const { confirmed } = open(show, { outcome: loseIt });
         await panel.handleMessage(message);
         expect(confirmed()).toHaveLength(1);
-        const texts = host.panels.at(-1).webview.postMessage.mock.calls.map(([sent]: any[]) => sent.message ?? sent.error).filter(Boolean);
+        const texts = host.panels.at(-1).webview.postMessage.mock.calls.map(([sent]: any[]) => sent.message ?? sent.error ?? sent.text).filter(Boolean);
         expect(texts).toEqual([expect.stringContaining(lost)]);
         expect(showErrorWithReport).not.toHaveBeenCalled();
     });

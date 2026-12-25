@@ -1,27 +1,36 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { askToWrite, describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
-import { handleAuthError } from '../utils/errorUtils.js';
+import type { PluginTraceDetailDto, PluginTraceInfoDto, TraceFilterDto } from '../types.js';
+import { askToWrite, describeWriteError } from '../utils/confirmedWrite.js';
+import { daemonErrorCode, isAuthError, isCancelled } from '../utils/errorUtils.js';
 
+import { getEnvironmentButtonHtml } from './environmentPicker.js';
+import { MetadataBrowserPanel } from './MetadataBrowserPanel.js';
+import { PluginsPanel } from './PluginsPanel.js';
 import { WebviewPanelBase } from './WebviewPanelBase.js';
 import { getNonce } from './webviewUtils.js';
-import { getEnvironmentPickerHtml } from './environmentPicker.js';
-import type {
-    PluginTracesPanelWebviewToHost,
-    PluginTracesPanelHostToWebview,
-    AdvancedQueryViewDto,
-    PluginTraceViewDto,
-    PluginTraceDetailViewDto,
-    TimelineNodeViewDto,
-} from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
 import { formatDateTimeSeconds } from './webview/shared/format-date.js';
-import { FIRST_TRACES, MAX_TRACES, MORE_TRACES } from './webview/shared/trace-text.js';
-import { convertAdvancedQuery } from './pluginTracesQuery.js';
+import type { PluginTracesPanelHostToWebview, PluginTracesPanelWebviewToHost, TraceLoadFailure } from './webview/shared/message-types.js';
+import { describeFilter, NO_FILTER, toTraceFilter, whyNotDeleteMatching, type TraceFilterView } from './webview/shared/trace-filter.js';
+import { eventText, FIRST_TRACES, fullTypeName, MAX_TRACES, MORE_TRACES, stageText, startedAt } from './webview/shared/trace-text.js';
+import { tracesToCsv } from './traceExport.js';
 
 /** How long auto refresh waits for an answer that is on its way. */
 const LIST_WAIT_MS = 120_000;
+
+/** The ages that "Delete older than…" offers, in hours. Dataverse removes traces after about a day by itself. */
+const DELETE_AGES: readonly (readonly [string, number])[] = [['1 hour', 1], ['6 hours', 6], ['12 hours', 12], ['1 day', 24], ['7 days', 168]];
+
+const LEVEL_EFFECTS: Readonly<Record<string, string>> = {
+    Off: 'No plugin writes a trace then. The traces that are there stay.',
+    Exception: 'Only a plugin that fails writes a trace then.',
+    All: 'Every run of a plugin writes a trace then. This uses storage and slows the environment a little. Turn it off when you are done.',
+};
+
+const count = (n: number): string => `${n.toLocaleString()} ${n === 1 ? 'trace' : 'traces'}`;
+const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebviewToHost, PluginTracesPanelHostToWebview> {
     private static instances: PluginTracesPanel[] = [];
@@ -32,15 +41,20 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
     protected readonly panelLabel = 'Plugin Traces';
 
-    private currentQuery: AdvancedQueryViewDto | undefined;
+    private filter: TraceFilterView = NO_FILTER;
     private autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
-    private lastLoadedTraces: PluginTraceViewDto[] = [];
-    /** The most traces the list asks for. "Load more" raises it. */
+    /** The rows on the page, and how many there are in all. */
+    private traces: PluginTraceInfoDto[] = [];
+    private total: { count: number; isUnknown: boolean } = { count: 0, isUnknown: false };
+    /** The trace whose detail is open. It can have left the list since. */
+    private openTrace: PluginTraceDetailDto | undefined;
+    /** The most traces the list asks for. "Load 100 more" raises it. */
     private limit = FIRST_TRACES;
-    /** The limit of the list on the page. It is lower than `limit` while "Load more" waits for its answer. */
+    /** The limit of the list on the page. It is lower than `limit` while "Load 100 more" waits for its answer. */
     private shownLimit = FIRST_TRACES;
     /** The newest request for the list, until it ends. */
-    private listRequest: { startedAt: number } | null = null;
+    private listRequest: { startedAt: number; cancel: vscode.CancellationTokenSource } | null = null;
+    private hasLoaded = false;
 
     /**
      * Returns the number of open PluginTracesPanel instances.
@@ -78,22 +92,25 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
         const panel = vscode.window.createWebviewPanel(
             'ppds.pluginTraces',
-            `Plugin Traces #${this.panelId}`,
+            this.panelLabel,
             vscode.ViewColumn.One,
             {
                 enableScripts: true,
                 enableFindWidget: true,
                 retainContextWhenHidden: true,
-                localResourceRoots: [
-                    vscode.Uri.joinPath(extensionUri, 'node_modules'),
-                    vscode.Uri.joinPath(extensionUri, 'dist'),
-                ],
+                localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'dist')],
             }
         );
+        panel.iconPath = new vscode.ThemeIcon('debug-stackframe');
 
         panel.webview.html = this.getHtmlContent(panel.webview);
         this.initPanel(panel);
         this.subscribeToDaemonReconnect(this.daemon);
+        this.disposables.push(this.daemon.onDidChangeState(state => {
+            // Before the first list, the failed start of the panel says it.
+            if (state === 'error' && this.hasLoaded) this.postMessage({ command: 'daemonStopped' });
+            else if (state === 'ready') this.postMessage({ command: 'daemonReconnected' });
+        }));
     }
 
     protected async handleMessage(message: PluginTracesPanelWebviewToHost): Promise<void> {
@@ -102,32 +119,49 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 await this.initializePanel(this.daemon, this.panelId, PluginTracesPanel.instances.length > 1);
                 break;
             case 'refresh':
-                await this.loadTraces();
+                await this.loadTraces(this.hasLoaded ? 'again' : 'new');
                 break;
             case 'loadMore':
                 this.limit = Math.min(this.shownLimit + MORE_TRACES, MAX_TRACES);
-                await this.loadTraces(true);
+                await this.loadTraces('more');
+                break;
+            case 'cancelLoad':
+                this.listRequest?.cancel.cancel();
+                break;
+            case 'setFilter':
+                this.filter = message.filter;
+                this.limit = FIRST_TRACES;
+                await this.loadTraces('new');
                 break;
             case 'selectTrace':
                 await this.loadTraceDetail(message.id);
                 break;
-            case 'loadTimeline':
-                await this.loadTimeline(message.correlationId);
-                break;
             case 'deleteTraces':
-                await this.confirmAndDeleteByIds(message.ids);
+                await this.deleteByIds(message.ids);
                 break;
-            case 'deleteOlderThan':
-                await this.confirmAndDeleteByAge(message.days);
+            case 'deleteOlder':
+                await this.deleteOlder();
                 break;
-            case 'requestTraceLevel':
-                await this.loadTraceLevel();
+            case 'deleteMatching':
+                await this.deleteMatching();
                 break;
             case 'setTraceLevel':
                 await this.setTraceLevel(message.level);
                 break;
             case 'setAutoRefresh':
                 this.setupAutoRefresh(message.intervalSeconds);
+                break;
+            case 'openStep':
+                if (this.panel) PluginsPanel.showStep(this.extensionUri, this.daemon, this.writeTarget(), message.stepId, { label: this.panelLabel, panel: this.panel });
+                break;
+            case 'openTable':
+                if (this.panel) MetadataBrowserPanel.showTable(this.extensionUri, this.daemon, this.writeTarget(), message.table, { label: this.panelLabel, panel: this.panel });
+                break;
+            case 'signInAgain':
+                await this.signInAgain();
+                break;
+            case 'showLog':
+                this.daemon.showLog();
                 break;
             case 'requestEnvironmentList':
                 await this.handleEnvironmentPickerClick(this.daemon, this.panelId, PluginTracesPanel.instances.length > 1);
@@ -137,14 +171,6 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 break;
             case 'exportTraces':
                 await this.exportTraces(message.format);
-                break;
-            case 'applyAdvancedFilter':
-                this.currentQuery = message.query;
-                this.limit = FIRST_TRACES;
-                await this.loadTraces();
-                break;
-            case 'persistState':
-                // State is persisted on the webview side via vscode.getState/setState
                 break;
             case 'copyToClipboard':
                 this.handleCopyToClipboard(message.text);
@@ -157,248 +183,233 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         }
     }
 
+    /** The base class reports a failed start as an error text. The page shows it as it shows a failed load. */
+    protected override postMessage(message: PluginTracesPanelHostToWebview | { command: 'error'; message: string }): void {
+        super.postMessage(message.command === 'error' ? { command: 'loadFailed', failure: this.failureOf(new Error(message.message)) } : message);
+    }
+
+    /** The page offers to read the list again. What it shows stays until then, unless it shows nothing yet. */
     protected override onDaemonReconnected(): void {
-        void this.loadTraces();
+        if (!this.hasLoaded) void this.loadTraces('new');
     }
 
     override dispose(): void {
-        if (this.autoRefreshTimer !== null) {
-            clearInterval(this.autoRefreshTimer);
-            this.autoRefreshTimer = null;
-        }
+        this.setupAutoRefresh(null);
+        this.listRequest?.cancel.cancel();
         const idx = PluginTracesPanel.instances.indexOf(this);
         if (idx >= 0) PluginTracesPanel.instances.splice(idx, 1);
         super.dispose();
     }
 
+    protected override updatePanelTitle(_panelId: number, _multipleInstances: boolean): void {
+        if (!this.panel) return;
+        const same = PluginTracesPanel.instances.filter(p => p !== this && p.environmentUrl === this.environmentUrl);
+        // The profile tells apart two panels on the same environment.
+        const profile = same.length > 0 && this.profileName ? ` (${this.profileName})` : '';
+        this.panel.title = [this.panelLabel, this.environmentDisplayName].filter(Boolean).join(' · ') + profile;
+    }
+
     protected override showLoading(): void {
-        this.lastLoadedTraces = [];
+        this.forgetTraces();
+        this.openTrace = undefined;
+        // What was asked of the previous environment, such as one of its operations, means nothing in this one.
+        this.filter = NO_FILTER;
         super.showLoading();
     }
 
     protected override async onInitialized(): Promise<void> {
-        await this.loadTraces();
+        await this.loadTraces('new');
     }
 
     protected override async onEnvironmentChanged(): Promise<void> {
         this.limit = FIRST_TRACES;
-        await this.loadTraces();
+        await this.loadTraces('new');
+    }
+
+    private forgetTraces(): void {
+        this.traces = [];
+        this.total = { count: 0, isUnknown: false };
+        this.hasLoaded = false;
     }
 
     private async openInMaker(): Promise<void> {
-        if (this.environmentUrl) {
-            const baseUrl = this.environmentUrl.replace(/\/+$/, '');
-            const url = `${baseUrl}/main.aspx?pagetype=entitylist&etn=plugintracelog`;
-            await vscode.env.openExternal(vscode.Uri.parse(url));
-        } else {
-            vscode.window.showInformationMessage('Environment URL not available \u2014 cannot open Plugin Trace Logs.');
-        }
+        if (!this.environmentUrl) return;
+        const url = `${this.environmentUrl.replace(/\/+$/, '')}/main.aspx?pagetype=entitylist&etn=plugintracelog`;
+        await vscode.env.openExternal(vscode.Uri.parse(url));
     }
 
     /**
-     * Reads the newest traces, up to `limit`. With `more`, the rows on the page stay until the longer list is there.
-     * A refresh that overtakes "Load more" asks for the longer list too.
+     * Reads the newest traces, up to `limit`. The rows on the page stay while the same list is read `again` or with
+     * `more` of it. For a `new` question they go, because they would look like its answer.
      */
-    private async loadTraces(more = false, isRetry = false): Promise<void> {
+    private async loadTraces(how: 'new' | 'again' | 'more'): Promise<void> {
         const isCurrent = this.beginRequest('list');
         const limit = this.limit;
-        const request = { startedAt: Date.now() };
+        const request = { startedAt: Date.now(), cancel: new vscode.CancellationTokenSource() };
         this.listRequest = request;
         try {
-            if (!more) {
-                this.lastLoadedTraces = []; // The page shows no rows now, so Export has none either.
-                this.postMessage({ command: 'loading' });
-            }
-            // Converted for every load, so that "Last Hour" stays the last hour when the list refreshes.
-            const filter = this.currentQuery && convertAdvancedQuery(this.currentQuery);
-            const result = await this.daemon.pluginTracesList(filter, limit, this.environmentUrl, this.profileName);
+            if (how === 'new') this.forgetTraces(); // The page shows no rows now, so an export has none either.
+            this.postMessage({ command: 'loading', keepRows: how !== 'new' });
+            void this.loadTraceLevel();
+            const result = await this.daemon.pluginTracesList(
+                toTraceFilter(this.filter), limit, this.environmentUrl, this.profileName, request.cancel.token);
             if (!isCurrent()) return;
 
-            const traces: PluginTraceViewDto[] = result.traces.map(t => ({
-                id: t.id,
-                typeName: t.typeName,
-                messageName: t.messageName,
-                primaryEntity: t.primaryEntity,
-                mode: t.mode,
-                operationType: t.operationType,
-                depth: t.depth,
-                createdOn: t.createdOn,
-                durationMs: t.durationMs,
-                hasException: t.hasException,
-                correlationId: t.correlationId,
-            }));
-
-            this.lastLoadedTraces = traces;
+            this.traces = result.traces;
+            this.total = { count: result.totalCount ?? result.traces.length, isUnknown: result.totalIsUnknown ?? false };
             this.shownLimit = limit;
+            this.hasLoaded = true;
             this.postMessage({
-                command: 'tracesLoaded', traces, totalCount: result.totalCount ?? traces.length,
-                limit, filtered: Object.keys(filter ?? {}).length > 0,
+                command: 'tracesLoaded', traces: this.traces, totalCount: this.total.count, totalIsUnknown: this.total.isUnknown,
+                stepsRead: result.stepsRead ?? false, limit,
             });
-
-            // Also check trace level to inform the user if tracing is Off
-            void this.loadTraceLevel();
         } catch (error) {
             if (!isCurrent()) return;
-            const msg = error instanceof Error ? error.message : String(error);
-
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadTraces(more, true), this.profileName)) {
-                return;
-            }
-            if (!isCurrent()) return;
-
-            if (more) this.limit = this.shownLimit;
-            this.postMessage(more
-                ? { command: 'requestFailed', message: `Failed to load more traces: ${msg}` }
-                : { command: 'error', message: msg });
+            this.limit = this.shownLimit;
+            this.postMessage({ command: 'loadFailed', failure: this.failureOf(error) });
         } finally {
             if (this.listRequest === request) this.listRequest = null;
+            request.cancel.dispose();
         }
+    }
+
+    private failureOf(error: unknown): TraceLoadFailure {
+        const message = messageOf(error);
+        if (isCancelled(error)) return { kind: 'cancelled' };
+        if (this.daemon.state === 'error') return { kind: 'daemon', message };
+        if (isAuthError(error)) return { kind: 'signIn', expired: daemonErrorCode(error) === 'Auth.Expired', message };
+        return { kind: 'failed', message };
+    }
+
+    /** Drops the saved sign-in of the panel's profile, so that the next request signs in anew. */
+    private async signInAgain(): Promise<void> {
+        try {
+            if (this.profileName) await this.daemon.profilesInvalidate(this.profileName);
+        } catch {
+            // The next request then says what is wrong.
+        }
+        await this.loadTraces(this.hasLoaded ? 'again' : 'new');
     }
 
     private async loadTraceDetail(id: string): Promise<void> {
         const isCurrent = this.beginRequest('detail');
+        this.beginRequest('operation'); // One still on its way belongs to the trace shown before.
         try {
-            const result = await this.daemon.pluginTracesGet(id, this.environmentUrl, this.profileName);
+            const { trace } = await this.daemon.pluginTracesGet(id, this.environmentUrl, this.profileName);
             if (!isCurrent()) return;
-            const t = result.trace;
-            const trace: PluginTraceDetailViewDto = {
-                id: t.id,
-                typeName: t.typeName,
-                messageName: t.messageName,
-                primaryEntity: t.primaryEntity,
-                mode: t.mode,
-                operationType: t.operationType,
-                depth: t.depth,
-                createdOn: t.createdOn,
-                durationMs: t.durationMs,
-                hasException: t.hasException,
-                correlationId: t.correlationId,
-                constructorDurationMs: t.constructorDurationMs,
-                executionStartTime: t.executionStartTime,
-                exceptionDetails: t.exceptionDetails,
-                messageBlock: t.messageBlock,
-                configuration: t.configuration,
-                secureConfiguration: t.secureConfiguration,
-                requestId: t.requestId,
-                // Additional fields (PT-01 through PT-09)
-                constructorStartTime: t.constructorStartTime ?? null,
-                isSystemCreated: t.isSystemCreated ?? false,
-                createdById: t.createdById ?? null,
-                createdOnBehalfById: t.createdOnBehalfById ?? null,
-                pluginStepId: t.pluginStepId ?? null,
-                persistenceKey: t.persistenceKey ?? null,
-                organizationId: t.organizationId ?? null,
-                profile: t.profile ?? null,
-            };
-            this.beginRequest('timeline'); // One still on its way belongs to the trace shown before.
+            this.openTrace = trace;
             this.postMessage({ command: 'traceDetailLoaded', trace });
+            if (trace.correlationId) void this.loadOperation(id, trace.correlationId);
         } catch (error) {
             if (!isCurrent()) return;
-            const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'requestFailed', message: `Failed to load trace detail: ${msg}`, closeDetail: true });
+            this.postMessage({ command: 'traceDetailFailed', id, message: messageOf(error) });
         }
     }
 
-    private async loadTimeline(correlationId: string): Promise<void> {
-        const isCurrent = this.beginRequest('timeline');
+    private async loadOperation(id: string, correlationId: string): Promise<void> {
+        const isCurrent = this.beginRequest('operation');
         try {
-            const result = await this.daemon.pluginTracesTimeline(correlationId, this.environmentUrl, this.profileName);
-            if (!isCurrent()) return;
-            const mapNodes = (nodes: typeof result.nodes): TimelineNodeViewDto[] =>
-                nodes.map(n => ({
-                    traceId: n.traceId,
-                    typeName: n.typeName,
-                    messageName: n.messageName,
-                    depth: n.depth,
-                    durationMs: n.durationMs,
-                    hasException: n.hasException,
-                    offsetPercent: n.offsetPercent,
-                    widthPercent: n.widthPercent,
-                    hierarchyDepth: n.hierarchyDepth,
-                    children: mapNodes(n.children),
-                }));
-            this.postMessage({ command: 'timelineLoaded', nodes: mapNodes(result.nodes) });
+            const { nodes } = await this.daemon.pluginTracesTimeline(correlationId, this.environmentUrl, this.profileName);
+            if (isCurrent()) this.postMessage({ command: 'operationLoaded', id, nodes });
         } catch (error) {
-            if (!isCurrent()) return;
-            const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'requestFailed', message: `Failed to load timeline: ${msg}` });
+            if (isCurrent()) this.postMessage({ command: 'operationFailed', id, message: messageOf(error) });
         }
     }
 
     /** Names a trace as the list shows it, so that the user can tell which one a question is about. */
     private describeTrace(id: string): string {
-        const trace = this.lastLoadedTraces.find(t => t.id === id);
-        if (!trace) return `the trace with ID ${id}`;
-        const step = [trace.messageName, trace.primaryEntity].filter(Boolean).join(' of ');
-        // Dataverse stores "Namespace.Class, Assembly, Version=...".
-        return `the trace of ${trace.typeName.split(',')[0]}${step && ` (${step})`} from ${formatDateTimeSeconds(trace.createdOn)}`;
+        const trace = this.traces.find(t => t.id === id) ?? (this.openTrace?.id === id ? this.openTrace : undefined);
+        if (!trace) return 'the selected trace';
+        const event = eventText(trace);
+        return `the trace of ${fullTypeName(trace.typeName)}${event && ` (${event})`} from ${formatDateTimeSeconds(startedAt(trace))}`;
     }
 
-    private async confirmAndDeleteByIds(ids: string[]): Promise<void> {
-        const target = this.writeTarget();
-        const question = ids.length === 1 ? `Delete ${this.describeTrace(ids[0])}?` : `Delete ${ids.length} traces?`;
-        if (!await askToWrite(this.daemon, target, question, 'Delete')) return;
-
-        try {
-            const result = await this.daemon.pluginTracesDelete(ids, undefined, target.environmentUrl, target.profileName, target.environmentUrl);
-            if (this.movedFrom(target, `Deleted ${result.deletedCount} trace(s)`)) return;
-            this.postMessage({ command: 'deleteComplete', deletedCount: result.deletedCount });
-            await this.loadTraces();
-        } catch (error) {
-            const msg = describeWriteError(error);
-            if (this.movedFrom(target, `Failed to delete traces: ${msg}`, true)) return;
-            this.postMessage({ command: 'requestFailed', message: `Failed to delete traces: ${msg}` });
-        }
+    private async deleteByIds(ids: string[]): Promise<void> {
+        if (ids.length === 0) return;
+        await this.confirmAndDelete(ids.length === 1 ? `Delete ${this.describeTrace(ids[0])}?` : `Delete ${count(ids.length)}?`, { ids });
     }
 
-    private async confirmAndDeleteByAge(days: number): Promise<void> {
+    private async deleteOlder(): Promise<void> {
         const target = this.writeTarget();
-        if (!await askToWrite(this.daemon, target, `Delete all traces older than ${days} day(s)?`, 'Delete')) return;
+        const age = await vscode.window.showQuickPick(
+            DELETE_AGES.map(([label, hours]) => ({ label: `Older than ${label}`, hours })),
+            { title: `Delete plugin traces in ${target.environmentName}`, placeHolder: 'The next step says how many there are, and asks' },
+        );
+        if (!age) return;
+        const filter = { endDate: new Date(Date.now() - age.hours * 3_600_000).toISOString() };
+        await this.countAndDelete(filter, age.label.toLowerCase(), target);
+    }
 
+    /**
+     * Deletes what the filter keeps, up to the newest trace on the page. One that is written while the question is
+     * open was not on the page and stays.
+     */
+    private async deleteMatching(): Promise<void> {
+        if (whyNotDeleteMatching(this.filter) || this.traces.length === 0) return;
+        const { exactNames: _alwaysInADelete, ...filter } = toTraceFilter(this.filter) ?? {};
+        const newest = Math.max(...this.traces.map(t => Date.parse(t.createdOn)));
+        await this.countAndDelete({ ...filter, endDate: new Date(newest + 1000).toISOString() }, describeFilter(this.filter), this.writeTarget());
+    }
+
+    private async countAndDelete(filter: TraceFilterDto, which: string, target: ReturnType<typeof this.writeTarget>): Promise<void> {
+        const isSame = this.captureEnvironment();
+        let found: string;
         try {
-            const result = await this.daemon.pluginTracesDelete(undefined, days, target.environmentUrl, target.profileName, target.environmentUrl);
-            if (this.movedFrom(target, `Deleted ${result.deletedCount} trace(s)`)) return;
-            this.postMessage({ command: 'deleteComplete', deletedCount: result.deletedCount });
-            await this.loadTraces();
+            // The delete compares names whole, so the count does too.
+            const result = await this.daemon.pluginTracesList({ ...filter, exactNames: true }, 1, target.environmentUrl, target.profileName);
+            if (!isSame()) return;
+            if (result.traces.length === 0) {
+                this.postMessage({ command: 'notice', text: `There are no traces ${which}.` });
+                return;
+            }
+            found = result.totalIsUnknown ? 'all traces' : count(result.totalCount ?? result.traces.length);
         } catch (error) {
-            const msg = describeWriteError(error);
-            if (this.movedFrom(target, `Failed to delete traces: ${msg}`, true)) return;
-            this.postMessage({ command: 'requestFailed', message: `Failed to delete traces: ${msg}` });
+            if (isSame()) this.postMessage({ command: 'notice', failed: true, text: `Nothing was deleted, because the traces could not be counted. ${messageOf(error)}` });
+            return;
         }
+        await this.confirmAndDelete(`Delete ${found} ${which}?`, { filter }, target);
+    }
+
+    private async confirmAndDelete(question: string, which: { ids: string[] } | { filter: TraceFilterDto }, target = this.writeTarget()): Promise<void> {
+        if (!await askToWrite(this.daemon, target, `${question} This cannot be undone.`, 'Delete')) return;
+        try {
+            const { deletedCount } = await this.daemon.pluginTracesDelete(which, target.environmentUrl, target.profileName, target.environmentUrl);
+            const outcome = `Deleted ${count(deletedCount)}`;
+            if (this.movedFrom(target, outcome)) return;
+            this.postMessage({ command: 'notice', text: `${outcome}.` });
+        } catch (error) {
+            const outcome = `Could not delete the traces: ${describeWriteError(error)}`;
+            if (this.movedFrom(target, outcome, true)) return;
+            this.postMessage({ command: 'notice', failed: true, text: outcome });
+        }
+        // Also after a failure: some of them can be gone.
+        await this.loadTraces(this.hasLoaded ? 'again' : 'new');
     }
 
     private async loadTraceLevel(): Promise<void> {
         const isCurrent = this.beginRequest('traceLevel');
+        let level: string | null = null;
         try {
-            const result = await this.daemon.pluginTracesTraceLevel(this.environmentUrl, this.profileName);
-            if (!isCurrent()) return;
-            this.postMessage({ command: 'traceLevelLoaded', level: result.level, levelValue: result.levelValue });
-        } catch (error) {
-            if (!isCurrent()) return;
-            const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'requestFailed', message: `Failed to load trace level: ${msg}` });
+            ({ level } = await this.daemon.pluginTracesTraceLevel(this.environmentUrl, this.profileName));
+        } catch {
+            // The button then says that the setting could not be read. Reading traces does not need it.
         }
+        if (isCurrent()) this.postMessage({ command: 'traceLevelLoaded', level });
     }
 
     private async setTraceLevel(level: string): Promise<void> {
         const target = this.writeTarget();
-        const isAll = level === 'All';
-        if (isAll && !await askToWrite(this.daemon, target,
-            "Set the trace level to 'All'? This writes many logs and can slow the environment down.", 'Set to All')) return;
-
+        if (!await askToWrite(this.daemon, target, `Set tracing to '${level}' in ${target.environmentName}? ${LEVEL_EFFECTS[level] ?? ''}`.trim(), `Set to ${level}`)) return;
         try {
-            const send = (confirm?: string): Promise<object> =>
-                this.daemon.pluginTracesSetTraceLevel(level, target.environmentUrl, target.profileName, confirm);
-            const result = isAll
-                ? await send(target.environmentUrl)
-                : await sendWrite(target, `Set the trace level to '${level}'?`, 'Set', send);
-            if (result === 'cancelled' || this.movedFrom(target, `Set the trace level to '${level}'`)) return;
-            await this.loadTraceLevel();
+            await this.daemon.pluginTracesSetTraceLevel(level, target.environmentUrl, target.profileName, target.environmentUrl);
+            if (this.movedFrom(target, `Tracing is set to '${level}'`)) return;
+            this.postMessage({ command: 'notice', text: `Tracing is set to '${level}'.` });
         } catch (error) {
-            const msg = describeWriteError(error);
-            if (this.movedFrom(target, `Failed to set trace level: ${msg}`, true)) return;
-            this.postMessage({ command: 'requestFailed', message: `Failed to set trace level: ${msg}` });
+            const outcome = `Could not set tracing to '${level}': ${describeWriteError(error)}`;
+            if (this.movedFrom(target, outcome, true)) return;
+            this.postMessage({ command: 'notice', failed: true, text: outcome });
         }
+        await this.loadTraceLevel();
     }
 
     private setupAutoRefresh(seconds: number | null): void {
@@ -411,80 +422,45 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
                 // An answer that takes longer than the interval would otherwise be overtaken every time. One may never
                 // come, or wait for a sign-in that nobody finishes, so the wait has an end.
                 if (this.listRequest && Date.now() - this.listRequest.startedAt < LIST_WAIT_MS) return;
-                void this.loadTraces();
+                // Without a list there is a failure on the page, which waits for the user.
+                if (this.hasLoaded) void this.loadTraces('again');
             }, seconds * 1000);
         }
     }
 
-    private tracesToCsv(traces: PluginTraceViewDto[]): string {
-        const headers = ['Time', 'Plugin', 'Entity', 'Message', 'Mode', 'Duration', 'Status'];
-        const csvEscape = (val: string): string => {
-            if (val.includes(',') || val.includes('"') || val.includes('\n')) {
-                return '"' + val.replace(/"/g, '""') + '"';
-            }
-            return val;
-        };
-        const rows = traces.map(t => [
-            t.createdOn ?? '',
-            t.typeName,
-            t.primaryEntity ?? '',
-            t.messageName ?? '',
-            t.mode,
-            t.durationMs != null ? `${t.durationMs}ms` : '',
-            t.hasException ? 'Exception' : 'Success',
-        ].map(csvEscape).join(','));
-        return [headers.join(','), ...rows].join('\n');
-    }
-
-    private async exportTraces(format: string): Promise<void> {
-        const traces = this.lastLoadedTraces;
+    private async exportTraces(format: 'csv' | 'json' | 'clipboard'): Promise<void> {
+        const { traces, total } = this;
         if (traces.length === 0) {
-            vscode.window.showInformationMessage('No traces to export.');
+            this.postMessage({ command: 'notice', text: 'There are no traces on this page to export.' });
             return;
         }
+        // The export holds what the page holds, so it says when there are more.
+        const isPart = total.isUnknown || total.count > traces.length;
+        const exported = isPart
+            ? `the ${count(traces.length)} loaded here${total.isUnknown ? ', and there may be more' : ` of ${total.count.toLocaleString()}`}`
+            : count(traces.length);
 
         if (format === 'clipboard') {
-            const csv = this.tracesToCsv(traces);
-            await vscode.env.clipboard.writeText(csv);
-            vscode.window.showInformationMessage(`${traces.length} trace(s) copied to clipboard as CSV.`);
+            await vscode.env.clipboard.writeText(tracesToCsv(traces));
+            this.postMessage({ command: 'notice', text: `Copied ${exported}, as CSV.` });
             return;
         }
-
-        if (format === 'csv') {
-            const uri = await vscode.window.showSaveDialog({
-                filters: { 'CSV Files': ['csv'] },
-                defaultUri: vscode.Uri.file('plugin-traces.csv'),
-            });
-            if (!uri) return;
-            const csv = this.tracesToCsv(traces);
-            await vscode.workspace.fs.writeFile(uri, Buffer.from(csv, 'utf-8'));
-            vscode.window.showInformationMessage(`Exported ${traces.length} trace(s) to ${uri.fsPath}`);
-            return;
+        const uri = await vscode.window.showSaveDialog({
+            filters: format === 'csv' ? { 'CSV Files': ['csv'] } : { 'JSON Files': ['json'] },
+            defaultUri: vscode.Uri.file(`plugin-traces.${format}`),
+        });
+        if (!uri) return;
+        const text = format === 'csv' ? tracesToCsv(traces) : JSON.stringify(traces.map(t => ({ ...t, stepStage: stageText(t.stepStage) })), null, 2);
+        const isSame = this.captureEnvironment();
+        try {
+            await vscode.workspace.fs.writeFile(uri, Buffer.from(text, 'utf-8'));
+            if (isSame()) this.postMessage({ command: 'notice', text: `Exported ${exported}, to ${uri.fsPath}` });
+        } catch (error) {
+            if (isSame()) this.postMessage({ command: 'notice', failed: true, text: `Could not write ${uri.fsPath}: ${messageOf(error)}` });
         }
-
-        if (format === 'json') {
-            const uri = await vscode.window.showSaveDialog({
-                filters: { 'JSON Files': ['json'] },
-                defaultUri: vscode.Uri.file('plugin-traces.json'),
-            });
-            if (!uri) return;
-            const json = JSON.stringify(traces, null, 2);
-            await vscode.workspace.fs.writeFile(uri, Buffer.from(json, 'utf-8'));
-            vscode.window.showInformationMessage(`Exported ${traces.length} trace(s) to ${uri.fsPath}`);
-            return;
-        }
-    }
-
-    /** Select a trace by ID and load its detail — used for timeline click navigation. */
-    async selectTraceFromTimeline(traceId: string): Promise<void> {
-        this.postMessage({ command: 'selectTraceById', id: traceId });
-        await this.loadTraceDetail(traceId);
     }
 
     getHtmlContent(webview: vscode.Webview): string {
-        const toolkitUri = webview.asWebviewUri(
-            vscode.Uri.joinPath(this.extensionUri, 'node_modules', '@vscode', 'webview-ui-toolkit', 'dist', 'toolkit.min.js')
-        ).toString();
         const panelJsUri = webview.asWebviewUri(
             vscode.Uri.joinPath(this.extensionUri, 'dist', 'plugin-traces-panel.js')
         ).toString();
@@ -497,113 +473,52 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <!-- 'unsafe-inline' is required by @vscode/webview-ui-toolkit for dynamic styles -->
+    <!-- 'unsafe-inline' is for the positions and widths that the script sets on elements. -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${webview.cspSource};">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Plugin Traces</title>
     <link rel="stylesheet" href="${panelCssUri}">
-    <script type="module" nonce="${nonce}" src="${toolkitUri}"></script>
 </head>
-<body>
+<body class="redesigned">
 
-<div id="reconnect-banner" style="display:none; background: var(--vscode-inputValidation-infoBackground, #063b49); color: var(--vscode-foreground); padding: 6px 12px; text-align: center; font-size: 12px;">
-    Connection restored. Data may be stale. <a href="#" id="reconnect-refresh" style="color: var(--vscode-textLink-foreground);">Refresh</a>
-</div>
-
-<div class="toolbar">
-    <vscode-button id="refresh-btn" appearance="secondary" title="Refresh plugin traces">Refresh</vscode-button>
-    <select id="auto-refresh-select" title="Auto-refresh interval">
-        <option value="">Off</option>
-        <option value="5">5s</option>
-        <option value="15">15s</option>
-        <option value="30">30s</option>
-        <option value="60">1m</option>
-        <option value="300">5m</option>
-    </select>
-    <vscode-button id="delete-btn" appearance="secondary" title="Delete traces">Delete</vscode-button>
-    <vscode-button id="trace-level-btn" appearance="secondary" title="View/change trace level">Trace Level</vscode-button>
-    <span id="trace-level-indicator" class="trace-level-indicator"></span>
-    <vscode-button id="export-btn" appearance="secondary" title="Export traces">Export</vscode-button>
-    <vscode-button id="maker-btn" appearance="secondary" title="Open Plugin Trace Logs in Maker Portal">Maker Portal</vscode-button>
+<div class="toolbar" role="toolbar" aria-label="Plugin traces">
+    ${getEnvironmentButtonHtml()}
+    <span class="toolbar-divider"></span>
+    <button type="button" class="button" id="refresh-btn"><span class="codicon codicon-refresh" aria-hidden="true"></span>Refresh</button>
+    <span class="dim" id="trace-level-label">Tracing:</span>
+    <button type="button" class="button" id="trace-level-btn" aria-haspopup="menu" aria-labelledby="trace-level-label trace-level">
+        <span id="trace-level">…</span><span class="codicon codicon-chevron-down" aria-hidden="true"></span>
+    </button>
     <span class="toolbar-spacer"></span>
-    <input type="text" id="search-input" class="toolbar-search" placeholder="Search traces..." title="Filter traces by plugin name, entity, or message" />
-    ${getEnvironmentPickerHtml()}
+    <button type="button" class="button ghost" id="more-btn" aria-haspopup="menu" aria-label="More actions" title="More actions"><span class="codicon codicon-ellipsis" aria-hidden="true"></span></button>
 </div>
 
-<!-- 6f: Advanced Query Builder -->
-<div id="filter-panel" class="filter-panel collapsed">
-    <div id="filter-panel-header" class="filter-panel-header">
-        <span class="filter-panel-title"><span class="filter-chevron">&#x25B6;</span> Filters (0 / 0)</span>
-    </div>
-    <div class="filter-panel-tabs" id="filter-panel-tabs">
-        <button class="filter-panel-tab active" data-filter-tab="quick">Quick Filters</button>
-        <button class="filter-panel-tab" data-filter-tab="advanced">Advanced</button>
-        <button class="filter-panel-tab" data-filter-tab="preview">Query Preview</button>
-    </div>
-    <div class="filter-panel-body" id="filter-panel-body">
-        <!-- Quick Filters tab -->
-        <div class="filter-tab-content active" data-filter-tab="quick">
-            <div class="quick-filter-grid">
-                <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="exceptions" /> Exceptions</label>
-                <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="success" /> Success Only</label>
-                <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="last-hour" /> Last Hour</label>
-                <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="last-24h" /> Last 24 Hours</label>
-                <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="today" /> Today</label>
-                <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="async" /> Async Only</label>
-                <label class="quick-filter-checkbox-item"><input type="checkbox" data-qf="sync" /> Sync Only</label>
-            </div>
-        </div>
-        <!-- Advanced tab -->
-        <div class="filter-tab-content" data-filter-tab="advanced">
-            <div class="advanced-filter-controls">
-                <button id="add-condition-btn" class="filter-action-btn">+ Add Condition</button>
-                <button id="clear-conditions-btn" class="filter-action-btn">Clear</button>
-            </div>
-            <div id="filter-conditions" class="filter-conditions"></div>
-        </div>
-        <!-- Query Preview tab -->
-        <div class="filter-tab-content" data-filter-tab="preview">
-            <div class="query-preview-section">
-                <div class="query-preview-label">Generated Filter Conditions</div>
-                <pre id="query-preview-text" class="query-preview-text">No filters applied</pre>
-                <button id="copy-query-btn" class="filter-action-btn">Copy</button>
-            </div>
-        </div>
-    </div>
-    <div id="filter-panel-resize" class="filter-panel-resize-handle"></div>
+<div class="filter-row" role="search" aria-label="Filter the traces">
+    <span class="search-box">
+        <span class="codicon codicon-search" aria-hidden="true"></span>
+        <input type="text" id="search-input" placeholder="Plugin name" aria-label="Plugin name" title="Finds traces in the whole environment whose plugin name contains this text" spellcheck="false">
+    </span>
+    <span id="chips" class="chips"></span>
+    <span class="toolbar-spacer"></span>
+    <button type="button" class="sort-label" id="sort-btn" aria-haspopup="menu" title="Sort the traces that are loaded"></button>
 </div>
 
-<div id="request-error" role="alert"></div>
+<div id="banner" hidden></div>
+<div id="notice" role="status"></div>
 
-<!-- 6a: Side-by-side layout -->
-<div class="content">
-    <div id="table-pane" class="table-pane">
-        <div class="empty-state" id="empty-state">Loading plugin traces...</div>
+<main class="split">
+    <div class="list-area">
+        <div id="trace-list"></div>
+        <div id="list-state" hidden></div>
     </div>
-    <div id="resize-handle" class="resize-handle"></div>
-    <div id="detail-pane" class="detail-pane">
-        <div class="detail-header">
-            <div class="detail-tabs-bar">
-                <button class="detail-tab active" data-tab="overview">Overview</button>
-                <button class="detail-tab" data-tab="details">Details</button>
-                <button class="detail-tab" data-tab="exception">Exception</button>
-                <button class="detail-tab" data-tab="message-block">Message Block</button>
-                <button class="detail-tab" data-tab="config">Configuration</button>
-                <button class="detail-tab" data-tab="timeline">Timeline</button>
-            </div>
-            <button id="detail-close-btn" class="detail-close-btn" title="Close detail pane">&times;</button>
-        </div>
-        <div class="detail-tab-content active" id="tab-overview"></div>
-        <div class="detail-tab-content" id="tab-details"></div>
-        <div class="detail-tab-content" id="tab-exception"></div>
-        <div class="detail-tab-content" id="tab-message-block"></div>
-        <div class="detail-tab-content" id="tab-config"></div>
-        <div class="detail-tab-content" id="tab-timeline"></div>
-    </div>
-</div>
+    <div id="splitter" role="separator" aria-orientation="horizontal" aria-label="Height of the details" tabindex="0" hidden></div>
+    <section id="detail" aria-label="Details of the trace" hidden></section>
+</main>
 
 <div class="status-bar">
-    <span id="status-text">Loading...</span>
-    <button id="load-more-btn" class="filter-action-btn" title="Read older traces too" hidden>Load more</button>
+    <span id="status-text">Loading…</span>
+    <span class="toolbar-spacer"></span>
+    <span id="loaded-at"></span>
 </div>
 
 <script nonce="${nonce}" src="${panelJsUri}"></script>
