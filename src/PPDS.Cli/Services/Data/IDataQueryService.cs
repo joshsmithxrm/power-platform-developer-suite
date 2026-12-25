@@ -119,6 +119,19 @@ public interface IDataQueryService
     Task EnsureReviewedAsync(DataChange change, string reviewCode, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The values of a record to create, as a person can judge them: with the labels of choices and the table of a lookup
+    /// that can point to several. Reads metadata only.
+    /// </summary>
+    /// <param name="record">The record as it would be sent.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Each value, in the order of the record.</returns>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// Thrown with <c>Query.ExecutionFailed</c> when the metadata cannot be read.
+    /// </exception>
+    Task<IReadOnlyList<NewRecordValue>> PreviewNewRecordAsync(
+        Microsoft.Xrm.Sdk.Entity record, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Fetches a batch of record IDs for the truncate loop (primary-key column only, no filter).
     /// </summary>
     /// <param name="entity">Logical name of the entity.</param>

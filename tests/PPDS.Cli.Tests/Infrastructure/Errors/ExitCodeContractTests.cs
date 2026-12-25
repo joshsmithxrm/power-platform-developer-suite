@@ -41,6 +41,8 @@ public class ExitCodeContractTests
         ("data", "Data", ["Data", "Query"],
         [
             .. Records("data import"), .. Records("data copy"), .. Records("data load"), .. Records("data update"), .. Records("data delete"), .. Records("data truncate"),
+            ("data create", 1, "Dataverse refused the record"),
+            ("data create", 12, "Dataverse did not answer, so the record may exist"),
             ("data schema", 1, "some of the tables do not exist or you may not read them; the schema was written without them, and the result says why"),
             ("data users", 1, "the mapping was made, and some source users have no user in the target or more than one"),
         ]),
