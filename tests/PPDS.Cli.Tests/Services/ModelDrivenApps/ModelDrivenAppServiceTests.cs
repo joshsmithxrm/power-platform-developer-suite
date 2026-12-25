@@ -917,6 +917,22 @@ public class ModelDrivenAppServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
+    public async Task RemoveTable_ListedInTwoAreas_RemovesEveryEntry()
+    {
+        var h = new Harness();
+        h.Setup("<SiteMap><Area Id='sales' Title='Sales'><Group Id='g1' Title='Core'><SubArea Id='s1' Entity='account' Title='Accounts'/>"
+            + "<SubArea Id='s2' Entity='contact' Title='Contacts'/></Group></Area>"
+            + "<Area Id='service' Title='Service'><Group Id='g2' Title='Core'><SubArea Id='s3' Entity='account' Title='Customers'/></Group></Area></SiteMap>",
+            DefaultEntities);
+
+        await h.Build().RemoveTableAsync(AppName, "account", new(null, false), null, default);
+
+        var left = Assert.Single(XDocument.Parse(h.WrittenSitemapXml!).Descendants("SubArea"));
+        Assert.Equal("s2", (string?)left.Attribute("Id"));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
     public async Task RemoveTable_RemovesEntityComponentViaRemoveAppComponents()
     {
         var h = new Harness();

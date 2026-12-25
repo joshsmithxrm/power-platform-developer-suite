@@ -368,12 +368,14 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var (sitemapXml, rowVersion, hasName) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
 
         var doc = XDocument.Parse(sitemapXml);
-        var subAreaEl = doc.Descendants("SubArea")
-            .FirstOrDefault(s => string.Equals(s.Attribute("Entity")?.Value, entity, StringComparison.OrdinalIgnoreCase));
+        // The navigation can list a table more than once, for example under two areas.
+        var subAreaEls = doc.Descendants("SubArea")
+            .Where(s => string.Equals(s.Attribute("Entity")?.Value, entity, StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
-        if (subAreaEl != null)
+        if (subAreaEls.Count > 0)
         {
-            subAreaEl.Remove();
+            subAreaEls.ForEach(s => s.Remove());
             var updatedXml = doc.ToString(SaveOptions.DisableFormatting);
             _validator.Validate(XDocument.Parse(updatedXml));
 
@@ -393,7 +395,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             throw new PpdsException(code,
                 $"Table '{entity}' is no longer in the sitemap, but some of its components may still be in app '{appName}'. Run the command again to remove them. {ex.Message}", ex);
         }
-        if (subAreaEl == null && !removedComponents)
+        if (subAreaEls.Count == 0 && !removedComponents)
             throw new PpdsException(ModelDrivenAppErrorCodes.EntityNotInApp, $"Table '{entity}' is not in app '{appName}'.");
 
         if (options.Solution != null)
