@@ -1,3 +1,4 @@
 #nullable enable
 const PPDS.Migration.Progress.ImportWarningCodes.InactiveInTarget = "INACTIVE_IN_TARGET" -> string!
 const PPDS.Migration.Progress.ImportWarningCodes.SkipUpdateIgnored = "SKIP_UPDATE_IGNORED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.StateNotSet = "STATE_NOT_SET" -> string!

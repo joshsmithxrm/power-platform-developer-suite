@@ -98,6 +98,35 @@ public class ActiveStatusReasonTests
         _messages.Should().ContainSingle(m => m.StartsWith($"Warning: {Table}: 1 of 3 record(s)"));
     }
 
+    [Theory]
+    [InlineData("quote", 1, 2, "Active")]
+    [InlineData("salesorder", 1, 3, "Submitted or Invoiced")]
+    [InlineData("salesorder", 4, 100003, "Submitted or Invoiced")]
+    public async Task StateThatTheHandlerDoesNotSet_IsCountedInOneWarning(string table, int state, int reason, string named)
+    {
+        var rows = new[] { Row(state, reason, table: table), Row(0, 1, table: table), Row(state, reason, table: table), Row(state, reason, table: table) };
+        _refuseWrite.Add(rows[3].Id);
+
+        var result = await ImportAsync(rows, new ImportOptions { ContinueOnError = true }, table: table);
+
+        _target[rows[0].Id].State.Should().Be(0);
+        var warning = result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.StateNotSet).Subject;
+        warning.Entity.Should().Be(table);
+        warning.Message.Should().StartWith($"2 of 3 written record(s) have a state in the source that the import does not set ({named}).");
+        _messages.Should().ContainSingle(m => m == $"Warning: {table}: {warning.Message}");
+    }
+
+    [Theory]
+    [InlineData("quote", 0, 1)]
+    [InlineData("salesorder", 0, 1)]
+    [InlineData("salesorder", 3, 100001)] // fulfilled: its handler sends a request
+    public async Task StateThatNeedsNothingOrIsSet_GivesNoWarning(string table, int state, int reason)
+    {
+        var result = await ImportAsync([Row(state, reason, table: table)], table: table);
+
+        result.Warnings.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task ReasonThatMatchesAlready_SendsNoUpdate()
     {
@@ -235,7 +264,7 @@ public class ActiveStatusReasonTests
 
         _reads.Should().BeEmpty();
         _target[row.Id].Should().Be((1, 3));
-        result.Warnings.Should().BeEmpty();
+        result.Warnings.Select(w => w.Code).Should().Equal(table == "quote" ? [ImportWarningCodes.StateNotSet] : Array.Empty<string>());
     }
 
     [Fact]
@@ -383,7 +412,7 @@ public class ActiveStatusReasonTests
         var importer = new TieredImporter(pool.Object, bulk.Object, Mock.Of<ICmtDataReader>(), Mock.Of<IDependencyGraphBuilder>(),
             Mock.Of<IExecutionPlanBuilder>(), validator.Object, new DeferredFieldProcessor(pool.Object, prober),
             new RelationshipProcessor(pool.Object), prober,
-            stateTransitionHandlers: [new IncidentHandler(), new QuoteHandler(), new ProductHandler()],
+            stateTransitionHandlers: [new IncidentHandler(), new QuoteHandler(), new SalesOrderHandler(), new ProductHandler()],
             stateTransitionProcessor: new StateTransitionProcessor(pool.Object));
 
         var data = new MigrationData

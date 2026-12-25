@@ -331,7 +331,8 @@ namespace PPDS.Migration.Import
                 if (userFallbacksReported)
                     return;
                 userFallbacksReported = true;
-                var found = context.UserFallbacks.Warnings(context.WrittenRecords!, entityResults).ToArray();
+                var found = context.UserFallbacks.Warnings(context.WrittenRecords!, entityResults)
+                    .Concat(StateNotSetWarnings(context)).ToArray();
                 foreach (var warning in found)
                     warnings.AddWarning(warning);
                 foreach (var warning in found)
@@ -733,6 +734,20 @@ namespace PPDS.Migration.Import
             });
             progress.Report(new ProgressEventArgs { Phase = MigrationPhase.Analyzing, Message = $"Warning: {message}" });
         }
+
+        private static IEnumerable<ImportWarning> StateNotSetWarnings(ImportContext context) =>
+            from table in context.StatesNotSet
+            where table.Value.NotSet > 0
+            orderby table.Key
+            select new ImportWarning
+            {
+                Code = ImportWarningCodes.StateNotSet,
+                Entity = table.Key,
+                Message = $"{table.Value.NotSet:N0} of {table.Value.Written:N0} written record(s) have a state in the source that the import " +
+                    $"does not set ({table.Value.States}). " +
+                    "New records have the state Dataverse gives a new record, and existing records kept theirs.",
+                Impact = $"{table.Value.NotSet:N0} of {table.Value.Written:N0} record(s) may have another state than in the source"
+            };
 
         /// <summary>
         /// Processes all tiers sequentially, importing entities within each tier in parallel. Without
@@ -1630,6 +1645,7 @@ namespace PPDS.Migration.Import
             var teamsNotImported = new TeamReferenceTally(entityName, tierNumber);
             var pendingStates = new List<(Guid Id, StateTransitionData Transition)>();
             var activeReasons = new List<(Guid Id, int Reason)>();
+            var statesNotSet = new HashSet<Guid>();
             foreach (var source in records)
             {
                 // Keep the caller's payload intact for verification and resume.
@@ -1662,6 +1678,10 @@ namespace PPDS.Migration.Import
                     if (transition != null)
                     {
                         pendingStates.Add((record.Id, transition));
+                    }
+                    else if (stateHandler is IUnsetStateHandler unset && unset.IsStateNotSet(record))
+                    {
+                        statesNotSet.Add(record.Id);
                     }
                 }
 
@@ -1900,6 +1920,14 @@ namespace PPDS.Migration.Import
             {
                 if (written.Contains(entityName, id))
                     context.StateTransitions.Add(entityName, id, transition);
+            }
+            if (_stateTransitionHandlers.FirstOrDefault(h => h.CanHandle(entityName)) is IUnsetStateHandler { UnsetStates: var states })
+            {
+                var ids = preparedRecords.Select(row => row.Id).Distinct().Where(id => written.Contains(entityName, id)).ToList();
+                var notSet = ids.Count(statesNotSet.Contains);
+                // The rows of a table in a cycle can come in several parts.
+                context.StatesNotSet.AddOrUpdate(entityName, (states, notSet, ids.Count),
+                    (_, sum) => (states, sum.NotSet + notSet, sum.Written + ids.Count));
             }
             // A record that the file lists twice, and that has a state change too, gets only the state change.
             var changesState = pendingStates.Select(pending => pending.Id).ToHashSet();

@@ -19,6 +19,7 @@ namespace PPDS.Migration.Progress
         ///   <item><c>TABLES_NOT_STARTED</c> - Tables not written because an earlier table had a failed row</item>
         ///   <item><c>INACTIVE_IN_TARGET</c> - Records that are active in the source were left inactive in the target</item>
         ///   <item><c>SKIP_UPDATE_IGNORED</c> - Tables marked "Do not update existing records" are updated anyway</item>
+        ///   <item><c>STATE_NOT_SET</c> - Records have a state in the source that the import does not set</item>
         ///   <item><c>PLUGIN_REENABLE_FAILED</c> - Failed to re-enable plugin steps</item>
         /// </list>
         /// </remarks>
@@ -115,5 +116,11 @@ namespace PPDS.Migration.Progress
         /// (<c>skipupdate</c>), which the import does not apply. One warning that names the tables.
         /// </summary>
         public const string SkipUpdateIgnored = "SKIP_UPDATE_IGNORED";
+
+        /// <summary>
+        /// Written records have a state in the source that the import does not set, such as an active quote or an invoiced
+        /// order. One warning per table with their number and the number of written records.
+        /// </summary>
+        public const string StateNotSet = "STATE_NOT_SET";
     }
 }

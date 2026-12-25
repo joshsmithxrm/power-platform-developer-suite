@@ -8,7 +8,7 @@ namespace PPDS.Migration.Import.Handlers
     /// Handles state transitions for sales order records.
     /// Fulfilled orders use FulfillSalesOrder; canceled orders use CancelSalesOrder.
     /// </summary>
-    internal class SalesOrderHandler : IRecordTransformer, IStateTransitionHandler
+    internal class SalesOrderHandler : IRecordTransformer, IStateTransitionHandler, IUnsetStateHandler
     {
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)
@@ -20,6 +20,13 @@ namespace PPDS.Migration.Import.Handlers
             // statecode/statuscode already stripped by TieredImporter before Transform is called
             return record;
         }
+
+        /// <inheritdoc />
+        public string UnsetStates => "Submitted or Invoiced";
+
+        /// <inheritdoc />
+        public bool IsStateNotSet(Entity record) // A new order is active, not Submitted (1) or Invoiced (4)
+            => record.GetAttributeValue<OptionSetValue>("statecode")?.Value is not (null or 0 or 2 or 3);
 
         /// <inheritdoc />
         public StateTransitionData? GetTransition(Entity record, ImportContext context)
@@ -63,7 +70,7 @@ namespace PPDS.Migration.Import.Handlers
                         ["Status"] = new OptionSetValue(statusCode)
                     }
                 },
-                _ => null // Active (0) or Submitted (1) — no transition needed
+                _ => null // Active (0), or a state that is not set: see IsStateNotSet
             };
         }
     }
