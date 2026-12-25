@@ -269,6 +269,39 @@ public sealed class PerTableImportModeArchiveTests : IDisposable
         Assert.Equal(scenario != "current", submitted.Contains(field));
     }
 
+    /// <summary>A package written by hand or by another tool, with the field names as they stand in its files.</summary>
+    private async Task<string> WriteArchiveAsync(string schemaXml, string dataXml)
+    {
+        var path = Path.Combine(_dir, "package.zip");
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        foreach (var (name, content) in new[] { ("data_schema.xml", schemaXml), ("data.xml", dataXml) })
+        {
+            await using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+            await writer.WriteAsync(content);
+        }
+
+        return path;
+    }
+
+    [Theory]
+    [InlineData("new_Code", "new_code")]
+    [InlineData("new_code", "new_Code")]
+    [InlineData("New_Code", "New_Code")]
+    public async Task Import_FieldNamesInAnotherCase_AreSentAsTheLogicalNames(string schemaName, string dataName)
+    {
+        // Dataverse drops a value sent under another spelling without an error.
+        var archive = await WriteArchiveAsync(
+            $"<entities><entity name='account' primaryidfield='accountid'><fields><field name='{schemaName}' type='number'/></fields></entity></entities>",
+            $"<entities><entity name='account'><records><record id='{Guid.NewGuid()}'><field name='{dataName}' value='7'/></record></records></entity></entities>");
+
+        var fake = new FakeBulkDataverse();
+        var result = await CreateImporter(fake).ImportAsync(archive, Options(ImportMode.Upsert));
+
+        result.Success.Should().BeTrue();
+        var sent = fake.Requests.OfType<UpsertMultipleRequest>().Should().ContainSingle().Which.Targets.Entities.Should().ContainSingle().Which;
+        sent.Attributes.Where(a => a.Value is int).Select(a => a.Key).Should().Equal("new_code");
+    }
+
     private static TieredImporter CreateImporter(FakeBulkDataverse fake)
     {
         var executor = fake.CreateExecutor();

@@ -197,7 +197,8 @@ namespace PPDS.Migration.Formats
 
         private FieldSchema ParseField(XElement element, string entityName, DateMode fileDateMode)
         {
-            var logicalName = element.Attribute("name")?.Value;
+            // Logical names are always lower case. Dataverse drops a value sent under another spelling without an error.
+            var logicalName = element.Attribute("name")?.Value.ToLowerInvariant();
             if (string.IsNullOrWhiteSpace(logicalName))
             {
                 throw new InvalidOperationException("Field element is missing required 'name' attribute.") { Data = { [ErrorCodeData.Key] = "Validation.SchemaInvalid" } };

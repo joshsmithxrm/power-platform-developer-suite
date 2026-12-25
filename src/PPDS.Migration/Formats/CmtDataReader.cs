@@ -378,7 +378,8 @@ namespace PPDS.Migration.Formats
 
             foreach (var fieldElement in recordElement.Elements("field"))
             {
-                var fieldName = fieldElement.Attribute("name")?.Value;
+                // Lower case, as in the schema: Dataverse drops a value sent under another spelling without an error.
+                var fieldName = fieldElement.Attribute("name")?.Value.ToLowerInvariant();
                 var fieldValue = fieldElement.Attribute("value")?.Value ?? fieldElement.Value;
                 var fieldType = fieldElement.Attribute("type")?.Value;
 
