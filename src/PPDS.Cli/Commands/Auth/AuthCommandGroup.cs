@@ -817,7 +817,8 @@ public static class AuthCommandGroup
             }
             else
             {
-                profile = collection.GetByNameOrIndex(name!);
+                // A name can be a number that is also the index of another profile; --index is there for indexes.
+                profile = collection.GetByName(name!) ?? collection.GetByNameOrIndex(name!);
                 if (profile == null)
                 {
                     Console.Error.WriteLine($"Error: Profile '{name}' not found.");
@@ -912,7 +913,8 @@ public static class AuthCommandGroup
             }
             else
             {
-                profile = collection.GetByNameOrIndex(name!);
+                // A name can be a number that is also the index of another profile; --index is there for indexes.
+                profile = collection.GetByName(name!) ?? collection.GetByNameOrIndex(name!);
                 if (profile == null)
                 {
                     Console.Error.WriteLine($"Error: Profile '{name}' not found.");
