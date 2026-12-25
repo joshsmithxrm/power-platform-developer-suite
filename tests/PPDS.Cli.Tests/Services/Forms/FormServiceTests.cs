@@ -1001,4 +1001,31 @@ public class FormServiceTests
         var last = parsed.Fields[^1];
         Assert.Equal((0, 1), (last.ColumnNumber, last.RowNumber));
     }
+
+    [Theory]
+    [InlineData("get")]
+    [InlineData("find-tab")]
+    [InlineData("find-section")]
+    [InlineData("add-subgrid")]
+    [InlineData("remove-subgrid")]
+    public async Task LostConnection_IsAConnectionFailure(string command)
+    {
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.Net.Http.HttpRequestException("Connection reset by peer"));
+        var service = CreateService(pool.Object);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => command switch
+        {
+            "get" => service.GetAsync("account", "Main"),
+            "find-tab" => service.FindTabAsync(new("account", "Main", "General")),
+            "find-section" => service.FindSectionAsync(new("account", "Main", "Details")),
+            "add-subgrid" => service.AddSubgridAsync(new("account", "Main", "Details", "Contacts", "contact", Guid.NewGuid())),
+            _ => service.RemoveSubgridAsync(new("account", "Main", "Contacts"))
+        });
+
+        Assert.Equal(ErrorCodes.Connection.Failed, error.ErrorCode);
+        Assert.Equal(ExitCodes.ConnectionError, ExceptionMapper.ToExitCode(error));
+        Assert.Contains("Connection reset by peer", error.Message);
+    }
 }
