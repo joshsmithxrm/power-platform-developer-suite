@@ -73,6 +73,23 @@ public sealed partial class PluginRegistrationService
         }
     }
 
+    /// <summary>
+    /// The plug-in classes in an assembly file, and those of which it is not known because their base class is in an assembly
+    /// that is not next to the file. Null when the file cannot be read that far.
+    /// </summary>
+    internal static (IReadOnlyList<string> PluginTypeNames, IReadOnlyList<string> Unclassified)? FindPluginTypeNames(string assemblyPath)
+    {
+        try
+        {
+            var (typeNames, unclassified) = AssemblyExtractor.ReadPluginTypeNames(assemblyPath);
+            return ([.. typeNames.Order(StringComparer.Ordinal)], unclassified);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or AssemblyExtractor.UnresolvedMetadataTypeException)
+        {
+            return null;
+        }
+    }
+
     private static bool IsSigned(byte[] content)
     {
         using var peReader = new System.Reflection.PortableExecutable.PEReader(new MemoryStream(content, writable: false));
