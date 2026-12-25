@@ -2362,4 +2362,32 @@ public class ModelDrivenAppServiceTests
 
         Assert.Equal(7000, count);
     }
+
+    [Theory]
+    [InlineData("add-table")]
+    [InlineData("remove-table")]
+    [InlineData("set-sitemap-xml")]
+    [Trait("Category", "Unit")]
+    public async Task SitemapChange_AppWithACustomPage_KeepsThePage(string command)
+    {
+        const string xml = "<SiteMap><Area Id='main'><Group Id='g1'><SubArea Id='s1' Entity='account' Title='Accounts'/>"
+            + "<SubArea Id='s2' Page='new_overview_1a2b3'><IsVisible settings='new_ShowOverview' defaultValue='true'/>"
+            + "<Titles><Title LCID='1033' Title='Overview'/></Titles></SubArea></Group></Area></SiteMap>";
+        var h = new Harness();
+        h.Setup(xml, DefaultEntities);
+        var service = h.Build();
+
+        await (command switch
+        {
+            "add-table" => service.AddTableAsync(AppName, ["contact"], new(null, null, null, null, false), null, default),
+            "remove-table" => service.RemoveTableAsync(AppName, "account", new(null, false), null, default),
+            _ => service.SetSitemapXmlAsync(AppName, xml, new(null, false), null, default)
+        });
+
+        var before = XDocument.Parse(xml).Descendants("SubArea").Single(s => (string?)s.Attribute("Id") == "s2");
+        var after = XDocument.Parse(h.WrittenSitemapXml!).Descendants("SubArea").ToList();
+        Assert.True(XNode.DeepEquals(before, after.Single(s => (string?)s.Attribute("Id") == "s2")));
+        string[] tables = command switch { "add-table" => ["account", "contact"], "remove-table" => [], _ => ["account"] };
+        Assert.Equal(tables, after.Select(s => (string?)s.Attribute("Entity")).OfType<string>());
+    }
 }

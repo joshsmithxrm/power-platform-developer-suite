@@ -143,6 +143,21 @@
 					</xs:annotation>
 					<xs:complexType>
 					  <xs:sequence>
+						<!-- Not in Microsoft's published schema, but Dataverse writes it, as the first child. -->
+						<xs:element name="IsVisible"
+									minOccurs="0"
+									maxOccurs="1">
+						  <xs:annotation>
+							<xs:appinfo>SubArea/IsVisible</xs:appinfo>
+							<xs:documentation>Names the setting that controls whether the SubArea is displayed.</xs:documentation>
+						  </xs:annotation>
+						  <xs:complexType>
+							<xs:attribute name="settings"
+										  type="xs:string" />
+							<xs:attribute name="defaultValue"
+										  type="xs:boolean" />
+						  </xs:complexType>
+						</xs:element>
 						<xs:element name="Titles"
 									type="TitlesType_SiteMap"
 									minOccurs="0"
@@ -242,6 +257,14 @@
 						<xs:annotation>
 						  <xs:appinfo>SubArea.Url</xs:appinfo>
 						  <xs:documentation>Specifies a URL for a page to display in the main frame of the application when this subarea is selected.</xs:documentation>
+						</xs:annotation>
+					  </xs:attribute>
+					  <!-- Not in Microsoft's published schema, but the app designer writes it for a custom page. -->
+					  <xs:attribute name="Page"
+									type="xs:string" >
+						<xs:annotation>
+						  <xs:appinfo>SubArea.Page</xs:appinfo>
+						  <xs:documentation>Specifies the unique name of the custom page to display when this subarea is selected.</xs:documentation>
 						</xs:annotation>
 					  </xs:attribute>
 					  <xs:attribute name="PassParams"
