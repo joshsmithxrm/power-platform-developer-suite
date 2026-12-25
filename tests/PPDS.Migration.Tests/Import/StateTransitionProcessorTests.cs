@@ -9,6 +9,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Moq;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Import;
+using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using Xunit;
@@ -199,7 +200,45 @@ public class StateTransitionProcessorTests
             Times.Never);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublishesAProductFamilyBeforeItsChildren(bool childrenFirst)
+    {
+        // Dataverse publishes a child product only when its family is already active.
+        var family = Guid.NewGuid();
+        var subfamily = Guid.NewGuid();
+        var product = Guid.NewGuid();
+        var rows = new List<Entity> { Product(family, null), Product(subfamily, family), Product(product, subfamily) };
+        if (childrenFirst)
+            rows.Reverse();
+        var context = CreateContext();
+        var handler = new ProductHandler();
+        foreach (var row in rows)
+        {
+            context.StateTransitions.Add("product", row.Id, handler.GetTransition(row, context)!);
+            SetupRetrieveState(row.Id, stateCode: 2, statusCode: 0);
+        }
+        var published = new List<Guid>();
+        _client.Setup(c => c.ExecuteAsync(
+                It.Is<OrganizationRequest>(r => r.RequestName == "SetState"),
+                It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((r, _) => published.Add(((EntityReference)r["EntityMoniker"]).Id))
+            .ReturnsAsync(new OrganizationResponse());
+
+        await _sut.ProcessAsync(context, CancellationToken.None);
+
+        published.Should().Equal(family, subfamily, product);
+    }
+
     #region Helpers
+
+    private static Entity Product(Guid id, Guid? parent) => new("product", id)
+    {
+        ["statecode"] = new OptionSetValue(0),
+        ["statuscode"] = new OptionSetValue(1),
+        ["parentproductid"] = parent is { } p ? new EntityReference("product", p) : null
+    };
 
     private void SetupRetrieveState(Guid recordId, int stateCode, int statusCode = 1)
     {

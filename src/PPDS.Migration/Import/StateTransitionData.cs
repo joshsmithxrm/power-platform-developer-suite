@@ -37,5 +37,10 @@ namespace PPDS.Migration.Import
         /// Gets extra parameters for the SDK message.
         /// </summary>
         public Dictionary<string, object>? MessageData { get; init; }
+
+        /// <summary>
+        /// Gets the record of the same table whose state must be set first, if there is one.
+        /// </summary>
+        internal Guid? ParentRecordId { get; init; }
     }
 }
