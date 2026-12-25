@@ -76,6 +76,23 @@ public class DataverseSchemaGeneratorTests
         messages.Should().NotContain(m => m.Contains("new_contract") && m.StartsWith("Warning"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ColumnNameThatNoTableHas_IsWarnedAbout(bool include)
+    {
+        var names = new[] { "NEW_NAME", "new_nmae" };
+        var options = include
+            ? new SchemaGeneratorOptions { IncludeAttributes = names }
+            : new SchemaGeneratorOptions { ExcludeAttributes = names };
+
+        var (_, messages) = await GenerateAsync(options);
+
+        messages.Should().ContainSingle(m => m.StartsWith("Warning: ignored in the columns to"))
+            .Which.Should().Contain(include ? "columns to include" : "columns to exclude")
+            .And.EndWith(": new_nmae");
+    }
+
     private static FileAttributeMetadata FileColumn() => new() { LogicalName = "new_contract" };
 
     private static FaultException<OrganizationServiceFault> Fault(int code) => new(new OrganizationServiceFault { ErrorCode = code, Message = "refused" }, "refused");
