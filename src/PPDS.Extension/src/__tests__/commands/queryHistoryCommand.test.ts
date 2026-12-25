@@ -30,7 +30,10 @@ import {
     COPY_BUTTON,
     DELETE_BUTTON,
     buildHistoryItem,
+    showQueryHistory,
 } from '../../commands/queryHistoryCommand.js';
+import * as vscode from 'vscode';
+import type { DaemonClient } from '../../daemonClient.js';
 import type { QueryHistoryEntryDto } from '../../types.js';
 
 // ── Test data ─────────────────────────────────────────────────────────────────
@@ -153,5 +156,47 @@ describe('buildHistoryItem', () => {
         const item = buildHistoryItem(entry);
         // The preview part should not have newlines
         expect(item.label).not.toMatch(/\n/);
+    });
+});
+
+describe('Open in Notebook from the history', () => {
+    async function openInNotebook(entry: QueryHistoryEntryDto): Promise<unknown[]> {
+        let trigger: ((e: { button: unknown; item: { entry: QueryHistoryEntryDto } }) => Promise<void>) | undefined;
+        const quickPick = {
+            items: [] as unknown[],
+            onDidTriggerItemButton: (handler: typeof trigger) => { trigger = handler; return { dispose: vi.fn() }; },
+            onDidAccept: () => ({ dispose: vi.fn() }),
+            onDidHide: () => ({ dispose: vi.fn() }),
+            show: vi.fn(),
+            hide: vi.fn(),
+            dispose: vi.fn(),
+        };
+        vi.mocked(vscode.window.createQuickPick).mockReturnValue(quickPick as never);
+        const executeCommand = vi.mocked(vscode.commands.executeCommand);
+        executeCommand.mockClear();
+        const daemon = { queryHistoryList: vi.fn().mockResolvedValue({ entries: [entry] }) } as unknown as DaemonClient;
+
+        const shown = showQueryHistory(daemon);
+        await vi.waitFor(() => expect(trigger).toBeDefined());
+        await trigger!({ button: NOTEBOOK_BUTTON, item: { entry } });
+        await shown;
+        return executeCommand.mock.calls[0];
+    }
+
+    it('binds the notebook to the environment the query ran on', async () => {
+        const call = await openInNotebook(makeEntry({ environmentUrl: 'https://other.crm.dynamics.com' }));
+
+        expect(call).toEqual([
+            'ppds.openQueryInNotebook',
+            'SELECT TOP 10 * FROM account',
+            'https://other.crm.dynamics.com',
+            'https://other.crm.dynamics.com',
+        ]);
+    });
+
+    it('leaves the notebook unbound when the entry has no environment', async () => {
+        const call = await openInNotebook(makeEntry({ environmentUrl: null }));
+
+        expect(call).toEqual(['ppds.openQueryInNotebook', 'SELECT TOP 10 * FROM account', undefined, undefined]);
     });
 });
