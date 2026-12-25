@@ -162,6 +162,23 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Assert.Contains(where == "saved" ? "The environment of profile '[1] p' is saved" : "instead of the http address", output.ToString());
     }
 
+    /// <summary>The connections commands need the environment ID, which the profile has for its own saved environment.</summary>
+    [Theory]
+    [InlineData(A, "env-id")]
+    [InlineData("https://A.invalid/", "env-id")]
+    [InlineData("http://a.invalid", "env-id")]
+    [InlineData(null, "env-id")]
+    [InlineData(B, null)]
+    [InlineData(A + "/other", null)]
+    public async Task TheUrlOfTheSavedEnvironment_KeepsItsEnvironmentId(string? typed, string? expected)
+    {
+        await SaveProfilesAsync(savedEnvironmentId: "env-id");
+
+        await using var provider = await ProfileServiceFactory.CreateFromProfileAsync("p", typed);
+
+        Assert.Equal(expected, provider.GetRequiredService<ResolvedConnectionInfo>().EnvironmentId);
+    }
+
     [Fact]
     public async Task NamedPool_RetainsItsBindingWhenTheAmbientTargetChanges()
     {
@@ -373,7 +390,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Assert.Equal(EnvironmentConfirmationErrorCodes.TargetMismatch, error.ErrorCode);
     }
 
-    private static async Task SaveProfilesAsync(string? secondUrl = null)
+    private static async Task SaveProfilesAsync(string? secondUrl = null, string? savedEnvironmentId = null)
     {
         var collection = new ProfileCollection();
         void Add(string name, int index, string app, string url) =>
@@ -384,6 +401,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
             }, setAsActive: index == 1);
 
         Add("p", 1, AppP, A);
+        collection.All.Single().Environment!.EnvironmentId = savedEnvironmentId;
         if (secondUrl != null)
             Add("q", 2, AppQ, secondUrl);
         using var store = new ProfileStore();
