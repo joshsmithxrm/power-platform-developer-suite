@@ -976,4 +976,29 @@ public class FormServiceTests
 
         await act.Should().NotThrowAsync();
     }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("1", 1)]
+    [InlineData("2", 2)]
+    [InlineData("11", 2)]
+    [InlineData("111", 3)]
+    [InlineData("1111", 4)]
+    public async Task GetAsync_CountsSectionColumns(string stored, int expected)
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        var doc = XDocument.Parse(SimpleTabFormXml);
+        var section = doc.Root!.Element("tabs")!.Element("tab")!.Element("columns")!.Element("column")!.Element("sections")!.Element("section")!;
+        section.SetAttributeValue("columns", stored);
+        for (var i = 0; i <= expected; i++)
+            section.Element("rows")!.Add(XElement.Parse($"<row><cell><control datafieldname='field{i}'/></cell></row>"));
+        SetupFormFetch(clientMock, BuildFormEntity(doc.ToString()));
+
+        var detail = await CreateService(poolMock.Object).GetAsync("account", "Test Form", unpublished: true);
+
+        var parsed = Assert.Single(Assert.Single(detail!.Tabs).Sections);
+        Assert.Equal(expected, parsed.Columns);
+        var last = parsed.Fields[^1];
+        Assert.Equal((0, 1), (last.ColumnNumber, last.RowNumber));
+    }
 }

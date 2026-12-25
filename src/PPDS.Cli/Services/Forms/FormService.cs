@@ -855,7 +855,7 @@ public sealed partial class FormService : IFormService
             Guid.TryParse(idStr.Trim('{', '}'), out var sectionId);
             var sectionName = (string?)section.Attribute("name") ?? string.Empty;
             var label = FormXmlEditor.GetLabel(section, languageCode) ?? string.Empty;
-            var columns = int.TryParse((string?)section.Attribute("columns"), out var c) ? c : 1;
+            var columns = ParseSectionColumns((string?)section.Attribute("columns"));
 
             var fields = new List<FieldDetail>();
             var subgrids = new List<SubgridDetail>();
@@ -893,6 +893,11 @@ public sealed partial class FormService : IFormService
 
         return result;
     }
+
+    // Dataverse stores one "1" per column ("11" is two columns); a plain number such as "2" also occurs.
+    private static int ParseSectionColumns(string? value)
+        => !string.IsNullOrEmpty(value) && value.All(c => c == '1') ? value.Length
+            : int.TryParse(value, out var columns) ? columns : 1;
 
     private static string FormTypeName(int typeCode) => typeCode switch
     {
