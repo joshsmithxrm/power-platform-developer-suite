@@ -1,8 +1,10 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using System.Xml.Schema;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 
 namespace PPDS.Cli.Services.Forms;
 
@@ -23,17 +25,22 @@ internal static class FormXmlValidator
     // ValidateGuids does not re-allocate the array for every descendant.
     private static readonly string[] GuidAttributeNames = { "id", "labelid" };
 
+    // The control that Dataverse shows as the Timeline.
+    private static readonly Guid TimelineClassId = new("06375649-c143-495e-a496-c962e5b4488e");
+
     /// <summary>
     /// Validates formxml against the bundled XSD schema and checks GUID constraints.
     /// Throws <see cref="PpdsValidationException"/> on failure.
     /// </summary>
-    internal static void Validate(XDocument formXml)
+    /// <returns>One warning for each Timeline setting that the schema does not know. The document is not changed.</returns>
+    internal static IReadOnlyList<string> Validate(XDocument formXml)
     {
-        ValidateSchema(formXml);
+        var warnings = ValidateSchema(formXml);
         ValidateGuids(formXml);
+        return warnings;
     }
 
-    private static void ValidateSchema(XDocument formXml)
+    private static IReadOnlyList<string> ValidateSchema(XDocument formXml)
     {
         // Schema validation is mandatory. A load/compile failure indicates a
         // packaging defect and must surface — never silently fall back to
@@ -52,6 +59,27 @@ internal static class FormXmlValidator
                 ex);
         }
 
+        var errorMessage = FirstSchemaError(formXml, schemaSet);
+        if (errorMessage is null)
+            return [];
+
+        // Microsoft adds Timeline settings without a new schema (#2639). Leave the unknown ones out of a copy and
+        // check that: whatever else is wrong with the form is still refused.
+        var known = new XDocument(formXml);
+        var warnings = RemoveUnknownTimelineSettings(known, schemaSet);
+        if (warnings.Count > 0)
+            errorMessage = FirstSchemaError(known, schemaSet);
+
+        if (errorMessage is not null)
+            throw new PpdsValidationException("formxml", errorMessage)
+            {
+                ErrorCode = FormErrorCodes.InvalidFormXml
+            };
+        return warnings;
+    }
+
+    private static string? FirstSchemaError(XDocument formXml, XmlSchemaSet schemaSet)
+    {
         string? errorMessage = null;
         formXml.Validate(schemaSet, (_, e) =>
         {
@@ -64,11 +92,60 @@ internal static class FormXmlValidator
                 $"Form XML schema validation failed at line {line}, position {position}: {e.Message}";
         });
 
-        if (errorMessage is not null)
-            throw new PpdsValidationException("formxml", errorMessage)
+        return errorMessage;
+    }
+
+    /// <summary>
+    /// Removes the settings of Timeline controls whose names the schema does not have for any control, and returns a
+    /// warning for each name. A setting of another kind of control is known, so it stays and is refused as before.
+    /// </summary>
+    private static List<string> RemoveUnknownTimelineSettings(XDocument formXml, XmlSchemaSet schemaSet)
+    {
+        // Attaches the schema type to each element. The errors are the caller's concern.
+        formXml.Validate(schemaSet, (_, _) => { }, addSchemaInfo: true);
+
+        var warned = new HashSet<string>(StringComparer.Ordinal);
+        var warnings = new List<string>();
+        foreach (var parameters in formXml.Descendants("control").Where(IsTimeline).Elements("parameters").ToList())
+        {
+            if (parameters.GetSchemaInfo()?.SchemaType is not XmlSchemaComplexType type)
+                continue;
+
+            var knownNames = ElementNames(type.ContentTypeParticle).ToHashSet(StringComparer.Ordinal);
+            foreach (var setting in parameters.Elements().ToList())
             {
-                ErrorCode = FormErrorCodes.InvalidFormXml
-            };
+                var name = setting.Name.LocalName;
+                if (setting.Name.Namespace != XNamespace.None || knownNames.Contains(name))
+                    continue;
+
+                setting.Remove();
+                if (warned.Add(name))
+                    warnings.Add($"PPDS does not know the Timeline setting '{name}'{Suggestion(name, knownNames)}. " +
+                        "It is not checked and stays in the form as it is; Dataverse decides whether to accept it.");
+            }
+        }
+
+        return warnings;
+    }
+
+    private static bool IsTimeline(XElement control)
+        => Guid.TryParse((string?)control.Attribute("classid"), out var classId) && classId == TimelineClassId;
+
+    private static IEnumerable<string> ElementNames(XmlSchemaParticle particle) => particle switch
+    {
+        XmlSchemaElement element => [element.QualifiedName.Name],
+        XmlSchemaGroupBase group => group.Items.OfType<XmlSchemaParticle>().SelectMany(ElementNames),
+        _ => []
+    };
+
+    // At most two letters off: all Timeline names share a prefix, so a wider net would suggest unrelated settings.
+    private static string Suggestion(string name, IEnumerable<string> knownNames)
+    {
+        var closest = knownNames.Where(known => known.StartsWith("UClient", StringComparison.Ordinal))
+            .Select(known => (Name: known, Distance: CommandLineChecks.Distance(name, known)))
+            .Where(candidate => candidate.Distance <= 2)
+            .OrderBy(candidate => candidate.Distance).FirstOrDefault();
+        return closest.Name is null ? "" : $" (did you mean '{closest.Name}'?)";
     }
 
     /// <summary>

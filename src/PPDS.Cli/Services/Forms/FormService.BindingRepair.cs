@@ -51,7 +51,7 @@ public sealed partial class FormService
             languageCode = await _language.GetBaseLanguageAsync(ct);
             plan = FormXmlEditor.PlanBindingRepair(formXmlStr!, columnNames, languageCode);
             // Validated once, on every path, so a dry run surfaces what the write would reject.
-            FormXmlValidator.Validate(XDocument.Parse(plan.RepairedXml));
+            ReportWarnings(FormXmlValidator.Validate(XDocument.Parse(plan.RepairedXml)), reporter);
             ct.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

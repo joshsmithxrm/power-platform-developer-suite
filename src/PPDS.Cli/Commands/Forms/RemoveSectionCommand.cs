@@ -119,14 +119,16 @@ public static class RemoveSectionCommand
                 SolutionUniqueName: solution,
                 Publish: publish);
 
-            await formService.RemoveSectionAsync(request, null, ct);
+            var warnings = new FormWarnings();
+            await formService.RemoveSectionAsync(request, warnings, ct);
 
             if (globalOptions.IsJsonMode)
             {
                 writer.WriteSuccess(new RemoveSectionResult
                 {
                     Section = section,
-                    Message = "Section removed."
+                    Message = "Section removed.",
+                    Warnings = warnings.ForJson
                 });
             }
             else
@@ -153,6 +155,9 @@ public static class RemoveSectionCommand
 
         [JsonPropertyName("message")]
         public string Message { get; set; } = string.Empty;
+
+        [JsonPropertyName("warnings")]
+        public IReadOnlyList<string>? Warnings { get; set; }
     }
 
     #endregion

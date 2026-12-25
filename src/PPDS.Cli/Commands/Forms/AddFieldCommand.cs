@@ -134,7 +134,8 @@ public static class AddFieldCommand
             }
 
             var request = new AddFieldRequest(entity, form, section, fields, solution, publish);
-            var result = await formService.AddFieldsWithResultAsync(request, null, cancellationToken);
+            var warnings = new FormWarnings();
+            var result = await formService.AddFieldsWithResultAsync(request, warnings, cancellationToken);
             var message = DescribeResult(section, result);
 
             if (globalOptions.IsJsonMode)
@@ -147,7 +148,7 @@ public static class AddFieldCommand
                     duplicateRequests = result.DuplicateRequests, formXmlChanged = result.FormXmlChanged,
                     solutionAssociationRequested = result.SolutionAssociationRequested, publicationRequested = result.PublicationRequested,
                     otherPlacements = result.OtherPlacements, nonCanonicalBindings = result.NonCanonicalBindings,
-                    addedControls = result.AddedControls });
+                    addedControls = result.AddedControls, warnings = warnings.ForJson });
             }
             else
             {

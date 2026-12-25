@@ -149,7 +149,7 @@ public sealed partial class FormService : IFormService
 
             reporter?.ReportPhase("Validating", "Validating form XML");
             var doc = XDocument.Parse(request.FormXml);
-            FormXmlValidator.Validate(doc);
+            ReportWarnings(FormXmlValidator.Validate(doc), reporter);
 
             reporter?.ReportPhase("Writing", "Updating systemform record");
             await SubmitFormXmlAsync(request.FormXml, formId, versions, ct);
@@ -182,7 +182,7 @@ public sealed partial class FormService : IFormService
                 .Attribute("id")?.Value ?? string.Empty;
 
             reporter?.ReportPhase("Writing", $"Adding tab '{request.Label}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
 
             return new TabResult(Guid.TryParse(newTabId.Trim('{', '}'), out var g) ? g : Guid.Empty, request.Label);
         }
@@ -207,7 +207,7 @@ public sealed partial class FormService : IFormService
             FormXmlEditor.UpdateTab(doc, request, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Updating tab '{request.TabLabel}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -230,7 +230,7 @@ public sealed partial class FormService : IFormService
             FormXmlEditor.RemoveTab(doc, request.TabLabel, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Removing tab '{request.TabLabel}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -293,7 +293,7 @@ public sealed partial class FormService : IFormService
             Guid.TryParse(sectionIdStr.Trim('{', '}'), out var sectionId);
 
             reporter?.ReportPhase("Writing", $"Adding section '{request.Label}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
 
             return new SectionResult(sectionId, request.Label, request.TabLabel);
         }
@@ -318,7 +318,7 @@ public sealed partial class FormService : IFormService
             FormXmlEditor.UpdateSection(doc, request, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Updating section '{request.SectionLabel}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -341,7 +341,7 @@ public sealed partial class FormService : IFormService
             FormXmlEditor.RemoveSection(doc, request.SectionLabel, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Removing section '{request.SectionLabel}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -457,11 +457,11 @@ public sealed partial class FormService : IFormService
             {
                 reporter?.ReportPhase("Writing", $"Adding {added.Count} field(s) to section '{request.SectionLabel}'");
                 ct.ThrowIfCancellationRequested();
-                await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+                await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
             }
             else
             {
-                FormXmlValidator.Validate(doc);
+                ReportWarnings(FormXmlValidator.Validate(doc), reporter);
                 reporter?.ReportPhase("Unchanged", $"Requested fields are already present in section '{request.SectionLabel}'.");
                 ct.ThrowIfCancellationRequested();
                 // Explicit solution/publication requests keep their established effects, without an XML update.
@@ -498,7 +498,7 @@ public sealed partial class FormService : IFormService
             FormXmlEditor.RemoveField(doc, request.FieldLogicalName, section);
 
             reporter?.ReportPhase("Writing", $"Removing field '{request.FieldLogicalName}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -542,7 +542,7 @@ public sealed partial class FormService : IFormService
             var doc = XDocument.Parse(formXmlStr!);
             FormXmlEditor.AddSubgrid(doc, request, await _language.GetBaseLanguageAsync(ct));
 
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -564,7 +564,7 @@ public sealed partial class FormService : IFormService
             var doc = XDocument.Parse(formXmlStr!);
             FormXmlEditor.RemoveSubgrid(doc, request.Label, await _language.GetBaseLanguageAsync(ct));
 
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -675,14 +675,21 @@ public sealed partial class FormService : IFormService
         string entityLogicalName,
         string? solutionUniqueName,
         bool publish,
+        IProgressReporter? reporter,
         CancellationToken ct)
     {
         var xml = doc.ToString(SaveOptions.DisableFormatting);
-        FormXmlValidator.Validate(XDocument.Parse(xml));
+        ReportWarnings(FormXmlValidator.Validate(XDocument.Parse(xml)), reporter);
 
         await SubmitFormXmlAsync(xml, formId, versions, ct);
 
         await ApplyRequestedSideEffectsAsync(formId, entityLogicalName, solutionUniqueName, publish, formXmlWritten: true, ct);
+    }
+
+    private static void ReportWarnings(IReadOnlyList<string> warnings, IProgressReporter? reporter)
+    {
+        foreach (var warning in warnings)
+            reporter?.ReportWarning(warning);
     }
 
     /// <summary>

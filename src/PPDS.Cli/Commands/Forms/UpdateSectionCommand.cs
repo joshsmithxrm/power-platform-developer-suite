@@ -164,14 +164,16 @@ public static class UpdateSectionCommand
                 SolutionUniqueName: solution,
                 Publish: publish);
 
-            await formService.UpdateSectionAsync(request, null, ct);
+            var warnings = new FormWarnings();
+            await formService.UpdateSectionAsync(request, warnings, ct);
 
             if (globalOptions.IsJsonMode)
             {
                 writer.WriteSuccess(new UpdateSectionResult
                 {
                     Section = section,
-                    Message = "Section updated."
+                    Message = "Section updated.",
+                    Warnings = warnings.ForJson
                 });
             }
             else
@@ -198,6 +200,9 @@ public static class UpdateSectionCommand
 
         [JsonPropertyName("message")]
         public string Message { get; set; } = string.Empty;
+
+        [JsonPropertyName("warnings")]
+        public IReadOnlyList<string>? Warnings { get; set; }
     }
 
     #endregion

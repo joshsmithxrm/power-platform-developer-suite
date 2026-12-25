@@ -162,11 +162,12 @@ public static class AddTabCommand
                 solution,
                 publish);
 
-            var result = await formService.AddTabAsync(request, null, cancellationToken);
+            var warnings = new FormWarnings();
+            var result = await formService.AddTabAsync(request, warnings, cancellationToken);
 
             if (globalOptions.IsJsonMode)
             {
-                writer.WriteSuccess(new { tabId = result.TabId, tabLabel = result.TabLabel });
+                writer.WriteSuccess(new { tabId = result.TabId, tabLabel = result.TabLabel, warnings = warnings.ForJson });
             }
             else
             {
