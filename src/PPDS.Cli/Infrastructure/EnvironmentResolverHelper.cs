@@ -1,6 +1,7 @@
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
 using PPDS.Auth;
+using PPDS.Cli.Services;
 using PPDS.Cli.Infrastructure.Errors;
 
 namespace PPDS.Cli.Infrastructure;
@@ -68,7 +69,7 @@ public static class EnvironmentResolverHelper
         }
 
         // Otherwise, discover environments and resolve
-        using var gds = GlobalDiscoveryService.FromProfile(profile);
+        using var gds = CreateDiscovery(profile);
         var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
 
         var resolved = ResolveExact(environments, environmentIdentifier, label: null);
@@ -80,6 +81,18 @@ public static class EnvironmentResolverHelper
             UniqueName = resolved.UniqueName,
             EnvironmentId = resolved.EnvironmentId
         };
+    }
+
+    private static GlobalDiscoveryService CreateDiscovery(AuthProfile profile)
+    {
+        try
+        {
+            return GlobalDiscoveryService.FromProfile(profile);
+        }
+        catch (NotSupportedException ex)
+        {
+            throw new EnvironmentLookupNotSupportedException(profile, ex);
+        }
     }
 
     /// <summary>
