@@ -66,15 +66,6 @@ public sealed class ResolvedConnectionInfo
     }
 
     private readonly string? _environmentId;
-
-    /// <summary>Why a Maker portal link cannot be given when <see cref="EnvironmentId"/> is not known.</summary>
-    internal const string EnvironmentIdNotKnown =
-        "Environment ID is not available, so there is no Maker link. Re-select the environment with 'ppds env select' to populate the environment ID.";
-
-    /// <summary>The environment ID, for a command that cannot do its work without it.</summary>
-    /// <exception cref="PpdsException">The environment ID is not known.</exception>
-    internal string RequireEnvironmentId() => EnvironmentId
-        ?? throw new PpdsException(ErrorCodes.Validation.RequiredField, EnvironmentIdNotKnown);
 }
 
 /// <summary>

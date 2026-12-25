@@ -172,23 +172,6 @@ public class DataverseUrlBuilderTests
         Assert.Null(DataverseUrlBuilder.BuildImportJobMakerUrl(null, Guid.NewGuid()));
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    public void RequireEnvironmentId_WithoutOne_SaysHowToGetIt(string? environmentId)
-    {
-        var refusal = Assert.Throws<PpdsException>(() => Connection(environmentId).RequireEnvironmentId());
-
-        Assert.Equal(ErrorCodes.Validation.RequiredField, refusal.ErrorCode);
-        Assert.Equal(ExitCodes.InvalidArguments, ExceptionMapper.ToExitCode(refusal));
-        Assert.Contains("ppds env select", refusal.UserMessage);
-        Assert.Null(Connection(environmentId).EnvironmentId);
-    }
-
-    [Fact]
-    public void RequireEnvironmentId_ReturnsTheKnownId() =>
-        Assert.Equal("env-guid-123", Connection("env-guid-123").RequireEnvironmentId());
-
     private static ResolvedConnectionInfo Connection(string? environmentId) => new()
     {
         Profile = new AuthProfile { Name = "test" },

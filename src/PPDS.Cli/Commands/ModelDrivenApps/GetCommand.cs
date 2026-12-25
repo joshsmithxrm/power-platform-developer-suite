@@ -74,18 +74,7 @@ public static class GetCommand
             }
             else
             {
-                Console.WriteLine($"Name:           {details.DisplayName}");
-                Console.WriteLine($"Unique Name:    {details.UniqueName}");
-                Console.WriteLine($"App ID:         {details.AppModuleId}");
-                Console.WriteLine($"Description:    {details.Description ?? "(none)"}");
-                Console.WriteLine($"Publisher:      {details.PublisherName ?? "(unknown)"}");
-                Console.WriteLine();
-                Console.WriteLine("Components:");
-                Console.WriteLine($"  Entities:     {details.EntityCount}");
-                Console.WriteLine($"  Forms:        {details.ExplicitFormCount} (explicit)");
-                Console.WriteLine($"  Views:        {details.ExplicitViewCount} (explicit)");
-                Console.WriteLine($"  Charts:       {details.ExplicitChartCount} (explicit)");
-                Console.WriteLine($"  Sitemap:      {details.SitemapCount}");
+                WriteText(details, Console.Out);
             }
 
             return ExitCodes.Success;
@@ -98,8 +87,35 @@ public static class GetCommand
         }
     }
 
-    private sealed record AppDetailsOutput(ModelDrivenAppDetails Details)
+    /// <summary>
+    /// What the counts cover. Dataverse lists an app's components only once the app is published, so a table that was
+    /// added since then is not in them; saying so keeps a count of 0 from reading as "nothing was added".
+    /// </summary>
+    internal const string CountsNote = "As of the last publish; changes made since then are not counted.";
+
+    internal static void WriteText(ModelDrivenAppDetails details, TextWriter output)
     {
+        output.WriteLine($"Name:           {details.DisplayName}");
+        output.WriteLine($"Unique Name:    {details.UniqueName}");
+        output.WriteLine($"App ID:         {details.AppModuleId}");
+        output.WriteLine($"Description:    {details.Description ?? "(none)"}");
+        output.WriteLine($"Publisher:      {details.PublisherName ?? "(unknown)"}");
+        output.WriteLine();
+        output.WriteLine("Components (published):");
+        output.WriteLine($"  Entities:     {details.EntityCount}");
+        output.WriteLine($"  Forms:        {details.ExplicitFormCount} (explicit)");
+        output.WriteLine($"  Views:        {details.ExplicitViewCount} (explicit)");
+        output.WriteLine($"  Charts:       {details.ExplicitChartCount} (explicit)");
+        output.WriteLine($"  Sitemap:      {details.SitemapCount}");
+        output.WriteLine($"  {CountsNote}");
+    }
+
+    internal sealed record AppDetailsOutput(ModelDrivenAppDetails Details)
+    {
+        /// <summary>Says that the counts below are the published ones, as the text output does.</summary>
+        [JsonPropertyName("countsNote")]
+        public string CountsNote => GetCommand.CountsNote;
+
         [JsonPropertyName("appModuleId")]
         public Guid AppModuleId => Details.AppModuleId;
 

@@ -1,3 +1,4 @@
+using PPDS.Cli.Services.Environment;
 using System.CommandLine;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
@@ -84,9 +85,9 @@ public static class GetCommand
                 return ExitCodes.NotFoundError;
             }
 
-            var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(connectionInfo.EnvironmentId, importJobId, connectionInfo.Profile.Cloud);
+            var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(await EnvironmentIdLookup.FindAsync(connectionInfo, serviceProvider, cancellationToken), importJobId, connectionInfo.Profile.Cloud);
             if (makerUrl is null && globalOptions.IsJsonMode)
-                Console.Error.WriteLine(ResolvedConnectionInfo.EnvironmentIdNotKnown);
+                Console.Error.WriteLine(EnvironmentIdLookup.NotKnown);
 
             var (status, reason) = await ReadStatusAsync(importJobService, job, cancellationToken);
             WriteJob(job, status, reason, makerUrl, globalOptions.IsJsonMode, writer);
