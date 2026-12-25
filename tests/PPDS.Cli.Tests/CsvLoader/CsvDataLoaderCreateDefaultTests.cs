@@ -40,6 +40,20 @@ public sealed class CsvDataLoaderCreateDefaultTests : IDisposable
         }
     }
 
+    /// <summary><c>data load</c> prints only the first ten warnings, so this one must not come after the others.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheWarning_ComesBeforeTheOthers(bool dryRun)
+    {
+        var unknown = string.Join(",", Enumerable.Range(1, 11).Select(i => $"nosuch{i}"));
+
+        var result = await LoadAsync($"test_name,test_flag,{unknown}\na,,{new string(',', 10)}\n", dryRun: dryRun, skipUnmapped: true);
+
+        Assert.True(result.Warnings.Count > 10, $"{result.Warnings.Count} warning(s)");
+        Assert.StartsWith("1 of 1 row(s) have no value for test_flag. ", result.Warnings[0]);
+    }
+
     [Theory]
     [InlineData("test_name,test_plain,test_none\na,,\n")] // choices without a default
     [InlineData("test_name,test_kind,test_flag\na,1,false\nb,2,true\n")] // every row has the values
@@ -78,7 +92,7 @@ public sealed class CsvDataLoaderCreateDefaultTests : IDisposable
         }
     }
 
-    private async Task<LoadResult> LoadAsync(string csv, BulkOperationResult? answer = null, bool dryRun = false)
+    private async Task<LoadResult> LoadAsync(string csv, BulkOperationResult? answer = null, bool dryRun = false, bool skipUnmapped = false)
     {
         await File.WriteAllTextAsync(_path, csv);
         AttributeMetadata[] columns =
@@ -100,7 +114,7 @@ public sealed class CsvDataLoaderCreateDefaultTests : IDisposable
             });
 
         return await new CsvDataLoader(PoolWithColumns(Table, columns).Object, bulk.Object)
-            .LoadAsync(_path, new CsvLoadOptions { EntityLogicalName = Table, DryRun = dryRun });
+            .LoadAsync(_path, new CsvLoadOptions { EntityLogicalName = Table, DryRun = dryRun, SkipUnmapped = skipUnmapped });
     }
 
     private static PicklistAttributeMetadata WithDefault(PicklistAttributeMetadata column, int value)

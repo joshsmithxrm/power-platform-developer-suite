@@ -366,7 +366,7 @@ public sealed class CsvDataLoader
         {
             if (defaultsWarning != null)
             {
-                warnings.Add(defaultsWarning);
+                warnings.Insert(0, defaultsWarning); // first: only the first ten warnings are printed
             }
 
             stopwatch.Stop();
@@ -430,7 +430,7 @@ public sealed class CsvDataLoader
             && (bulkResult.SuccessCount == 0 || (bulkResult.CreatedCount == 0 && bulkResult.UpdatedCount == bulkResult.SuccessCount));
         if (defaultsWarning != null && !noneCreated)
         {
-            warnings.Add(defaultsWarning);
+            warnings.Insert(0, defaultsWarning); // first: only the first ten warnings are printed
         }
 
         stopwatch.Stop();
