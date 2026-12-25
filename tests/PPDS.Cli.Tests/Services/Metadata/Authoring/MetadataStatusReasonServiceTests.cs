@@ -102,6 +102,22 @@ public class MetadataStatusReasonServiceTests
         LabelWriteStore.Attach(_client); // the read-back after a write is answered from the write
     }
 
+    private void SetupStates(string entityLogicalName, params (int Code, string Label, string? InvariantName)[] states)
+    {
+        var attr = new StateAttributeMetadata { LogicalName = "statecode", OptionSet = new OptionSetMetadata() };
+        foreach (var state in states)
+        {
+            var option = new StateOptionMetadata { Value = state.Code, Label = new Label(state.Label, 1033) };
+            typeof(StateOptionMetadata).GetProperty("InvariantName")!.SetValue(option, state.InvariantName);
+            attr.OptionSet.Options.Add(option);
+        }
+        var response = new RetrieveAttributeResponse { Results = { ["AttributeMetadata"] = attr } };
+        _client.Setup(c => c.ExecuteAsync(
+                It.Is<RetrieveAttributeRequest>(r => r.EntityLogicalName == entityLogicalName && r.LogicalName == "statecode"),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(response);
+    }
+
     private void SetupInsertStatusValue(int assignedValue)
     {
         var response = new InsertStatusValueResponse();
@@ -212,6 +228,7 @@ public class MetadataStatusReasonServiceTests
             (1, "Active", 0),
             (2, "Inactive", 1)
         ]);
+        SetupStates("account", (0, "Active", "Active"), (1, "Inactive", "Inactive"));
 
         var result = await _service.ListStatusReasonsAsync("account");
 
@@ -226,6 +243,48 @@ public class MetadataStatusReasonServiceTests
         inactive.Label.Should().Be("Inactive");
         inactive.StateCode.Should().Be(1);
         inactive.StateLabel.Should().Be("Inactive");
+    }
+
+    [Fact]
+    public async Task ListStatusReasonsAsync_ShowsTheTablesOwnStates()
+    {
+        SetupListStatusReasons("quote", [(1, "In Progress", 0), (3, "Open", 1), (4, "Won", 2), (5, "Lost", 3)]);
+        SetupStates("quote", QuoteStates);
+
+        var result = await _service.ListStatusReasonsAsync("quote");
+
+        result.Select(r => r.StateLabel).Should().Equal("Draft", "Active", "Won", "Closed");
+    }
+
+    private static readonly (int, string, string?)[] QuoteStates =
+        [(0, "Draft", "Draft"), (1, "Active", "Active"), (2, "Won", "Won"), (3, "Closed", "Closed")];
+
+    [Theory]
+    [InlineData("Active", 1)]
+    [InlineData("draft", 0)]
+    [InlineData("Won", 2)]
+    public async Task ResolveStateCodeAsync_UsesTheTablesOwnStates(string state, int expected)
+    {
+        SetupStates("quote", QuoteStates);
+        (await _service.ResolveStateCodeAsync("quote", state)).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("Active")]
+    [InlineData("Actif")]
+    public async Task ResolveStateCodeAsync_AcceptsTheLabelAndTheInvariantName(string state)
+    {
+        SetupStates("account", (0, "Actif", "Active"), (1, "Inactif", "Inactive"));
+        (await _service.ResolveStateCodeAsync("account", state)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ResolveStateCodeAsync_UnknownState_NamesTheStatesOfTheTable()
+    {
+        SetupStates("quote", QuoteStates);
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _service.ResolveStateCodeAsync("quote", "Inactive"));
+        error.ErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        error.UserMessage.Should().Contain("Draft (0), Active (1), Won (2), Closed (3)");
     }
 
     // AC-49: UpdateStatusReason targeting by label — resolves to value, then calls UpdateOptionValue

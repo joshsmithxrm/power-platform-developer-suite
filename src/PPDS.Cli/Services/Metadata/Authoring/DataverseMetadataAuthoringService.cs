@@ -1820,8 +1820,65 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<StatusReasonInfo>> ListStatusReasonsAsync(string entityLogicalName, CancellationToken ct = default)
-        => ReadStatusReasonsAsync(entityLogicalName, retrieveAsIfPublished: false, ct);
+    public async Task<IReadOnlyList<StatusReasonInfo>> ListStatusReasonsAsync(string entityLogicalName, CancellationToken ct = default)
+    {
+        var reasons = await ReadStatusReasonsAsync(entityLogicalName, retrieveAsIfPublished: false, ct).ConfigureAwait(false);
+        var states = (await ReadStatesAsync(entityLogicalName, retrieveAsIfPublished: false, ct).ConfigureAwait(false))
+            .ToDictionary(state => state.Code, state => state.Label);
+        foreach (var reason in reasons)
+            reason.StateLabel = states.GetValueOrDefault(reason.StateCode) ?? $"State{reason.StateCode}";
+        return reasons;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> ResolveStateCodeAsync(string entityLogicalName, string stateName, CancellationToken ct = default)
+    {
+        _validator.ValidateRequiredString(entityLogicalName, "EntityLogicalName");
+        _validator.ValidateRequiredString(stateName, "State");
+
+        var states = await ReadStatesAsync(entityLogicalName, retrieveAsIfPublished: true, ct).ConfigureAwait(false);
+        var matches = states.Where(state => state.Names.Contains(stateName.Trim(), StringComparer.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 1)
+            return matches[0].Code;
+
+        throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+            (matches.Count == 0
+                ? $"Table '{entityLogicalName}' has no state '{stateName}'."
+                : $"Several states of table '{entityLogicalName}' are named '{stateName}'.")
+            + $" Its states are: {string.Join(", ", states.Select(state => $"{state.Label} ({state.Code})"))}.");
+    }
+
+    // The table's own states. Names holds every label and the language-independent name, so that --state Active
+    // also works for a caller whose language shows another label.
+    private async Task<IReadOnlyList<(int Code, string Label, IReadOnlyList<string> Names)>> ReadStatesAsync(
+        string entityLogicalName, bool retrieveAsIfPublished, CancellationToken ct)
+    {
+        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
+        OrganizationResponse response;
+        try
+        {
+            response = await client.ExecuteAsync(new RetrieveAttributeRequest
+            {
+                EntityLogicalName = entityLogicalName,
+                LogicalName = "statecode",
+                RetrieveAsIfPublished = retrieveAsIfPublished
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new PpdsException(MetadataErrorCodes.EntityNotFound, $"Could not retrieve statecode attribute for '{entityLogicalName}'.", ex);
+        }
+
+        var options = ((response as RetrieveAttributeResponse)?.AttributeMetadata as StateAttributeMetadata)?.OptionSet?.Options;
+        return (options ?? []).Where(option => option.Value.HasValue).Select(option =>
+        {
+            var invariant = (option as StateOptionMetadata)?.InvariantName;
+            var names = (option.Label?.LocalizedLabels ?? []).Select(label => label.Label)
+                .Prepend(option.Label?.UserLocalizedLabel?.Label).Append(invariant)
+                .Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name!).ToList();
+            return (option.Value!.Value, names.FirstOrDefault() ?? $"State{option.Value}", (IReadOnlyList<string>)names);
+        }).ToList();
+    }
 
     // Allocation and write-target resolution need draft values (#1531); the public list remains published.
     private async Task<IReadOnlyList<StatusReasonInfo>> ReadStatusReasonsAsync(
@@ -1877,8 +1934,6 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                     ?? statusOpt.Label?.LocalizedLabels?.FirstOrDefault()?.Label
                     ?? "",
                 StateCode = statusOpt.State ?? 0,
-                // Standard Dataverse entities use 0=Active, 1=Inactive; custom multi-state entities (state code >1) are out of scope for #1160
-                StateLabel = (statusOpt.State ?? 0) switch { 0 => "Active", 1 => "Inactive", var n => $"State{n}" },
                 Color = statusOpt.Color
             }, statusOpt.Label));
         }
