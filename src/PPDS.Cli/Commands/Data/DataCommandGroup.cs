@@ -57,7 +57,7 @@ public static class DataCommandGroup
     internal const string SetSyntax =
         "Field values to set: field=value pairs separated by commas. A value with no comma and no double quote is written as is; " +
         "otherwise wrap the whole value in double quotes and double each quote in it (name=\"Smith, \"\"Jr\"\"\"). Each value must be " +
-        "in its column's form (numbers as 1234.5, dates as 2024-01-15T09:30:00Z, a choice as its number, a lookup as the record's GUID); " +
+        "in its column's form (numbers as 1234.5, a date and time as 2024-01-15T09:30:00Z, a date only as 2024-01-15, a choice as its number, a lookup as the record's GUID); " +
         "anything else is refused before any record is read or written. A lookup that can point to several tables, such as a customer or owner, needs " +
         "the table before the GUID: customerid=account:<GUID>.";
 

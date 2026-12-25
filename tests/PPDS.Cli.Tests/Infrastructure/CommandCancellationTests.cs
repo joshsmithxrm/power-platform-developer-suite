@@ -31,6 +31,20 @@ public sealed class CommandCancellationTests : IDisposable
     }
 
     [SignalFact]
+    public async Task CtrlC_WhileARecordIsCreated_WaitsAndReportsItsId()
+    {
+        var (exit, output, error) = await StartAsync(slowSeconds: 4, signals: 1,
+            "create", "--entity", "account", "--set", "name=Contoso", "--force", "--output-format", "json");
+
+        Assert.Contains("Press Ctrl+C again to end now.", error);
+        using var json = JsonDocument.Parse(output);
+        var data = json.RootElement.GetProperty("data");
+        Assert.Equal(1, data.GetProperty("createdCount").GetInt32());
+        Assert.NotEqual(Guid.Empty, data.GetProperty("recordId").GetGuid());
+        Assert.Equal(ExitCodes.Success, exit);
+    }
+
+    [SignalFact]
     public async Task SecondCtrlC_EndsTheProcessWithoutWaiting()
     {
         var (exit, output, error) = await RunAsync(slowSeconds: 3600, signals: 2);
@@ -88,9 +102,14 @@ public sealed class CommandCancellationTests : IDisposable
     {
         var ids = Path.Combine(_folder.FullName, "ids.csv");
         await File.WriteAllTextAsync(ids, "accountid\n" + string.Join("\n", Enumerable.Range(0, 6).Select(_ => Guid.NewGuid())) + "\n");
+        return await StartAsync(slowSeconds, signals,
+            "delete", "--entity", "account", "--file", ids, "--force", "--batch-size", "2", "--output-format", "json");
+    }
+
+    private async Task<(int Exit, string Output, string Error)> StartAsync(int slowSeconds, int signals, params string[] command)
+    {
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var argument in (string[])[typeof(SignalTestProcess).Assembly.Location, $"{slowSeconds}",
-            "--entity", "account", "--file", ids, "--force", "--batch-size", "2", "--output-format", "json"])
+        foreach (var argument in (string[])[typeof(SignalTestProcess).Assembly.Location, $"{slowSeconds}", .. command])
         {
             start.ArgumentList.Add(argument);
         }

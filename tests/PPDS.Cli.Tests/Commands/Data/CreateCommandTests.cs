@@ -16,6 +16,7 @@ using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Metadata.Models;
 using PPDS.Dataverse.Progress;
 using PPDS.Dataverse.Security;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Data;
@@ -33,6 +34,7 @@ public sealed class CreateCommandTests
 
     private readonly List<Entity> _sent = [];
     private BulkOperationOptions? _options;
+    private IBulkOperationExecutor? _executor;
     private Func<BulkOperationResult> _answer = () => new BulkOperationResult { SuccessCount = 1, CreatedIds = [NewId] };
 
     [Fact]
@@ -167,6 +169,20 @@ public sealed class CreateCommandTests
         stderr.Should().Contain("returned no ID");
     }
 
+    /// <summary>Such as task and team.</summary>
+    [Fact]
+    public async Task ATableWithoutCreateMultiple_GetsTheRecordInASingleCreate()
+    {
+        var fake = new FakeBulkDataverse { NoBulkMessageText = "CreateMultiple is not enabled on the entity account" };
+        _executor = fake.CreateExecutor();
+
+        var (exit, stdout, stderr) = await RunAsync(null, "--force", "--set", "name=Contoso");
+
+        exit.Should().Be(ExitCodes.Success, stderr);
+        Guid.Parse(stdout.Trim()).Should().NotBe(Guid.Empty);
+        fake.WrittenNames.Should().Equal("Contoso");
+    }
+
     [Fact]
     public async Task ACancelledCreate_IsNotReportedAsDone()
     {
@@ -212,7 +228,7 @@ public sealed class CreateCommandTests
             Console.SetIn(new StringReader(answer ?? ""));
             DataCommandGroup.IsInputRedirected = () => answer == null;
             var parsed = CreateCommand.Create(Provider).Parse(["--entity", "account", .. args]);
-            parsed.Errors.Should().BeEmpty();
+            Assert.Empty(parsed.Errors); // Fluent Assertions writes a notice to stdout at its first use.
             return (await parsed.InvokeAsync(), stdout.ToString(), stderr.ToString());
         }
         finally
@@ -247,7 +263,7 @@ public sealed class CreateCommandTests
             .AddSingleton<IDataQueryService>(new DataQueryService(
                 pool.Object, FilterTestColumns.Provider(columns), NullLogger<DataQueryService>.Instance))
             .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(pool.Object))
-            .AddSingleton(bulk.Object)
+            .AddSingleton(_executor ?? bulk.Object)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());
     }

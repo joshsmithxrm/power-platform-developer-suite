@@ -74,7 +74,8 @@ public static class CreateCommand
             new BulkOperationOptions
             {
                 BypassCustomLogic = DataCommandGroup.ParseBypassPlugins(parseResult.GetValue(bypassPluginsOption)),
-                BypassPowerAutomateFlows = parseResult.GetValue(bypassFlowsOption)
+                BypassPowerAutomateFlows = parseResult.GetValue(bypassFlowsOption),
+                SingleWritesWithoutBulkMessage = true
             },
             parseResult.GetValue(DataCommandGroup.ProfileOption),
             parseResult.GetValue(DataCommandGroup.EnvironmentOption),
@@ -198,6 +199,7 @@ public static class CreateCommand
 
             // The bulk executor, as for an update: it never sends a write again whose outcome is not known, so that no
             // record is created twice, and its results have the same exit codes.
+            using var writing = CommandCancellation.Writing();
             var result = await serviceProvider.GetRequiredService<IBulkOperationExecutor>()
                 .CreateMultipleAsync(entity, [record], options, cancellationToken: cancellationToken);
             var unconfirmed = result.Errors.Count(e => e.IsUnconfirmed);

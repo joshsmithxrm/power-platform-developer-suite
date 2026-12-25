@@ -32,7 +32,7 @@ This page describes PPDS 2.0. Version 1.x can end with other exit codes. Within 
 
 A command line that cannot be read, such as one with an unknown option, exits 3. Some options check that their file exists before the command runs, such as `--config` of `plugins deploy`. They count as part of the command line, so a missing file exits 3 there and 6 elsewhere. A command that you stop, or whose question you answer with no, exits 0 or 2. If you stop it while Dataverse is working on a change, it can exit 12, because the change may still be made.
 
-From CLI 2.1, after Ctrl+C, `data load`, `data update`, `data delete`, `data truncate`, `data import` and `data copy` wait up to two minutes for the requests they have already sent, so that they can say what was written. Press Ctrl+C again to end at once. A command that is ended this way, or that doesn't stop in time, exits 130 (143 after a termination signal) and reports nothing. Requests it had sent may still be carried out.
+From CLI 2.1, after Ctrl+C, `data load`, `data create`, `data update`, `data delete`, `data truncate`, `data import` and `data copy` wait up to two minutes for the requests they have already sent, so that they can say what was written. Press Ctrl+C again to end at once. A command that is ended this way, or that doesn't stop in time, exits 130 (143 after a termination signal) and reports nothing. Requests it had sent may still be carried out.
 
 ## The exit code of each error code
 
@@ -62,7 +62,7 @@ Every command can return the error codes that start with `Auth.`, `Connection.`,
 |---|---|---|
 | `api` | `Api.*` | `api request`: exit 1 when Dataverse answered with a status other than 2xx; the answer is on stderr |
 | `custom-apis` | `CustomApi.*` |  |
-| `data` | `Data.*`, `Query.*` | `data import`, `data copy`, `data load`, `data update`, `data delete`, `data truncate`: exit 1 when some of the records failed, or the first failure stopped it<br/>`data import`, `data copy`, `data load`, `data update`, `data delete`, `data truncate`: exit 12 when Dataverse did not answer for some of the records<br/>`data create`: exit 1 when Dataverse refused the record<br/>`data create`: exit 12 when Dataverse did not answer, so the record may exist<br/>`data schema`: exit 1 when some of the tables do not exist or you may not read them; the schema was written without them, and the result says why<br/>`data users`: exit 1 when the mapping was made, and some source users have no user in the target or more than one |
+| `data` | `Data.*`, `Query.*` | `data import`, `data copy`, `data load`, `data update`, `data delete`, `data truncate`: exit 1 when some of the records failed, or the first failure stopped it<br/>`data import`, `data copy`, `data load`, `data update`, `data delete`, `data truncate`: exit 12 when Dataverse did not answer for some of the records<br/>`data create`: exit 1 when Dataverse refused the record (from CLI 2.1)<br/>`data create`: exit 12 when Dataverse did not answer, so the record may exist (from CLI 2.1)<br/>`data schema`: exit 1 when some of the tables do not exist or you may not read them; the schema was written without them, and the result says why<br/>`data users`: exit 1 when the mapping was made, and some source users have no user in the target or more than one |
 | `data-providers` | `DataProvider.*` |  |
 | `data-sources` | `DataSource.*` |  |
 | `deployment-settings` |  | `deployment-settings validate`: exit 8 when the file has errors; they are in the output |
