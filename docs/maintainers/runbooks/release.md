@@ -3,8 +3,8 @@
 How to release PPDS. [docs/maintainers/RELEASE.md](../RELEASE.md) explains what each tag publishes, what the workflows check and which
 credentials they use.
 
-A release is one tag, `v2.0.0`, for the CLI, the MCP server and the two libraries, and one tag, `Extension-v2.0.0`, for the
-extension on the same commit. PPDS.Plugins has its own tag and is released only when it changed.
+A release is one tag, such as `v2.1.0`, for the CLI, the MCP server, the two libraries and PPDS for VS Code. They all get
+that version. PPDS.Plugins has its own tag and is released only when it changed.
 
 ## Who does what
 
@@ -28,27 +28,24 @@ Not covered by the approval: another tag, version or commit, and hiding or depre
 ## 1. Prepare
 
 1. Every pull request that belongs in the release is merged, and the checks on `main` are green.
-2. Choose the versions with [VERSIONING.md](../../VERSIONING.md). The CLI, the MCP server, PPDS.Dataverse and PPDS.Migration
-   get the same number, also when only one of them changed. If a breaking change since the last release touched any of the
-   four, the number is a new major. The Changelog Check refuses an entry marked as breaking in another version. It cannot
+2. Choose the versions with [VERSIONING.md](../../VERSIONING.md). The CLI, the MCP server, PPDS.Dataverse, PPDS.Migration
+   and the extension get the same number, also when only one of them changed. If a breaking change since the last release
+   touched any of the five, the number is a new major. The Changelog Check refuses an entry marked as breaking in another version. It cannot
    see a breaking change that the changelog does not mark, so look at the pull requests as well:
 
    ```bash
    gh pr list --state merged --base main --label breaking-change --search "merged:>=<date of the last release>" --limit 1000
    ```
 
-3. The extension has its own number: an odd minor version (1.9.0) goes to the Marketplace's pre-release channel and an even
-   one (2.0.0) to stable. It needs a `v*` tag on the same commit, so an extension fix is released together with a new
-   shared version.
-4. A stable release with a new major or minor version cannot proceed without a security review in
+3. A stable release with a new major or minor version cannot proceed without a security review in
    `docs/qa/security-review-<scope>.md` that covers the changes since the last stable release. Patches and pre-releases are
    exempt.
-5. A stable release with a new major version cannot proceed until its demonstrations have passed on the published release
+4. A stable release with a new major version cannot proceed until its demonstrations have passed on the published release
    candidate, against a development environment. The release tracker lists them. Record there, for each one, the
    candidate's version, the date, the result and a link to the evidence.
-6. No open product decision affects the release: what is in it, what is held back, and which addresses its texts link to.
+5. No open product decision affects the release: what is in it, what is held back, and which addresses its texts link to.
    The text of a published package or extension can only change with a new version.
-7. Somebody looked at the release as a new user would. This comes before the release commit is chosen, and is repeated for
+6. Somebody looked at the release as a new user would. This comes before the release commit is chosen, and is repeated for
    what changed since:
    - Read the README of each package and of the extension. They become the pages on nuget.org and the Marketplace. Open
      every link, and check that nothing is offered that is not part of the release.
@@ -57,23 +54,26 @@ Not covered by the approval: another tag, version or commit, and hiding or depre
 
 ### Release candidates
 
-A candidate of the shared version is `v2.0.0-rc.1`, and one of PPDS.Plugins is `Plugins-v3.1.1-rc.1`. The extension has no
-suffix, so its candidate is an odd minor version below the stable one, such as `Extension-v1.9.0` for 2.0.0, on the same
-commit as the `v*` candidate. Its changes stay in the section of the stable version. If a candidate fails, the next one
-raises the numbers: `-rc.2`, and `Extension-v1.9.1` if the extension is part of it.
+A candidate of the shared version is `v2.0.0-rc.1`, and one of PPDS.Plugins is `Plugins-v3.1.1-rc.1`. Its changes stay in
+the section of the stable version. If a candidate fails, the next one raises the number: `-rc.2`.
 
-The extension's version is in the commit. So when the extension is released too, the stable release needs one more pull
-request after the last candidate, and its own Full verification run. That pull request changes only version numbers,
-dates, changelogs and documents. Anything else needs a new candidate.
+A candidate does not publish the extension, because the Marketplace takes only `major.minor.patch`. To try the extension
+of a candidate, use the `candidate-vsix-<platform>` files that Full verification keeps for 7 days. They have the version
+0.0.0.
+
+No version number is in the commit, so the stable tag goes on the commit of the last candidate that passed. A change
+after it, also of a date or a text, needs its own Full verification run. Anything other than dates, changelogs and
+documents needs a new candidate.
 
 ## 2. Open the release pull request
 
-- In the root `CHANGELOG.md`, which the four packages share, and in those of the extension and PPDS.Plugins if they are
+- In the root `CHANGELOG.md`, which the four packages share, in the extension's, and in the one of PPDS.Plugins if it is
   released, replace `Unreleased` in `## [X.Y.Z] - Unreleased` with the date. Check that each entry says what changed for
   the user and that the pull requests it names exist.
-- **Set the date before any release candidate that may become the release**, which is only possible without an extension
-  release ([above](#release-candidates)). The stable tag then goes on the commit of the last candidate that passed, and
-  `v<X.Y.Z>` is refused on a commit where its section has no date. The date may differ from the day of the release by a
+- The extension's changelog needs a section for every stable version, because the Marketplace shows that file. If nothing
+  in the extension changed, write a sentence that says so.
+- **Set the date before any release candidate that may become the release** ([above](#release-candidates)). The stable tag then goes on the commit of the last candidate that passed, and
+  `v<X.Y.Z>` is refused on a commit where one of the two sections has no date. The date may differ from the day of the release by a
   few days: the commit that passed is the one that is released, so another day needs no new candidate. A candidate needs
   no section of its own, because its notes are taken from the section of its version.
 - While the section has a date, the Changelog Check accepts no new entry in it. If the candidate fails, the pull request
@@ -86,7 +86,6 @@ dates, changelogs and documents. Anything else needs a new candidate.
 - **Open the next version**: after a stable release, add the next `## [X.Y.Z] - Unreleased` section to the same
   changelogs, in the root one with a `### <package>` heading for each package that gets an entry. Without it the Changelog
   Check fails every pull request that changes the package.
-- Set the extension's version in `src/PPDS.Extension/package.json`, and run `npm install` there to update the lock file.
 - Credit outside contributors as the [contributor lifecycle](../CONTRIBUTOR-LIFECYCLE.md) says.
 
 Name it `chore(release): PPDS X.Y.Z`. It is reviewed and merged like any other pull request.
@@ -109,14 +108,15 @@ git push origin <release-commit-full-sha>:refs/heads/verify-<short-sha>
 gh workflow run full-verification.yml --ref verify-<short-sha>
 ```
 
-The run contains a rehearsal of the NuGet release, with every package built, checked and installed. It cannot rehearse
-signing in to nuget.org.
+The run contains a rehearsal of the release: every NuGet package is built, checked and installed, and the extension is
+packaged and checked with a made-up version. It cannot rehearse signing in to nuget.org and the Marketplace.
 
 ## 4. Push the tags
 
-The order is `Plugins-v*` if PPDS.Plugins is released, then `v*`, then `Extension-v*`. Push one tag, wait until its
-workflows have finished, and only then push the next. GitHub starts no workflow when more than three tags are pushed at
-once.
+If PPDS.Plugins is released, push `Plugins-v*` first, wait until its workflow has finished, and only then push `v*`.
+The `v*` tag starts three workflows at the same time: the NuGet packages, the CLI binaries and the extension. Each one
+checks and publishes on its own, so one can fail while the others publish.
+[If something goes wrong](#if-something-goes-wrong) says how to complete it.
 
 Run this block once per approved tag, with the three values filled in. It stops before it creates the tag when
 the commit is not on `main`, the tag exists, or the changelog of that commit does not fit a `v*` tag. If a step fails, look
@@ -127,7 +127,7 @@ at why before running it again, and never force anything.
   approved_url='<verified-PPDS-origin-url>'
   commit='<release-commit-full-sha>'
   tag='<approved-tag-name>'
-  [[ $commit =~ ^[0-9a-f]{40}$ && $tag =~ ^((Extension|Plugins)-)?v[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
+  [[ $commit =~ ^[0-9a-f]{40}$ && $tag =~ ^(Plugins-)?v[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
   fetch_url=$(git remote get-url --all origin) || exit 1
   push_url=$(git remote get-url --push --all origin) || exit 1
   [[ $fetch_url == "$approved_url" && $push_url == "$approved_url" ]] || exit 1
@@ -138,7 +138,7 @@ at why before running it again, and never force anything.
   [[ -z $local_tag && -z $remote_tag ]] || exit 1
   if [[ $tag == v* ]]; then
     files=$(mktemp -d) || exit 1
-    git archive --output="$files/commit.tar" "$commit" CHANGELOG.md scripts/ci/check_changelog_entry.py || exit 1
+    git archive --output="$files/commit.tar" "$commit" CHANGELOG.md src/PPDS.Extension/CHANGELOG.md scripts/ci/check_changelog_entry.py || exit 1
     (cd "$files" && tar -xf commit.tar && python scripts/ci/check_changelog_entry.py --tag "$tag") || exit 1
   fi
   git tag "$tag" "$commit" || exit 1
@@ -158,14 +158,14 @@ Then look at what no workflow can judge: the notes on the GitHub release, and th
 Marketplace. They should show the texts that were read in [step 1](#1-prepare).
 Install the extension once and connect.
 
-`release-cli.yml` creates the GitHub release for the `v*` tag. For the extension and PPDS.Plugins, create one
-from the changelog section:
+`release-cli.yml` creates the GitHub release for the `v*` tag, which also links to what changed in the extension. For
+PPDS.Plugins, create one from the changelog section:
 
 ```bash
 gh release create <tag> --title "<name> X.Y.Z" --notes-file <notes.md> --verify-tag --latest=false
 ```
 
-For a candidate, such as `Plugins-v3.1.1-rc.1` or `Extension-v1.9.0`, add `--prerelease`. Without it, GitHub shows the candidate
+For a candidate, such as `Plugins-v3.1.1-rc.1`, add `--prerelease`. Without it, GitHub shows the candidate
 as a stable release.
 
 The docs site is released separately: see [docs-release.md](docs-release.md).
@@ -185,7 +185,8 @@ maintainer chooses the next version, and breaking changes need another new major
 without it.
 
 **An upload failed or stopped halfway.** Do not push the tag again. Find the cause first: a failed sign-in points at the
-trusted publishing policy on nuget.org or on the Marketplace. Then re-run only the failed jobs, within 30
+trusted publishing policy on nuget.org or on the Marketplace. (2.1.0 is the first release that uploads the extension
+from a `v*` tag, so if the Marketplace refuses it, look at its policy first.) Then re-run only the failed jobs, within 30
 days. They upload the same files and complete what is missing:
 
 ```bash
@@ -200,8 +201,13 @@ re-run refuses that platform; check the public files by hand.
 version was published by something else than this run, or everything was re-run. Nothing more is uploaded. Find out where
 the public package came from, and release a new version.
 
+**One part cannot be completed, although the others are public.** Fix the cause on `main` and release the next patch
+version of everything. The missing part stays missing under the old number. Then correct the GitHub release of the old
+version: say what is not available in it and link to the new one. Its notes say that the extension is part of the
+release, also when its upload failed.
+
 **A published package is bad.** Nothing published is replaced or deleted. Fix it on `main` and release the next patch
-version of all four packages. Until then the maintainer can mark the bad version as deprecated on nuget.org.
+version of all four packages and the extension. Until then the maintainer can mark the bad version as deprecated on nuget.org.
 
 **"tag_name was used by an immutable release" from `release-cli.yml`.** The version already has a published GitHub
 release. Keep the tag, the assets and the failed run, and find out where that release came from.

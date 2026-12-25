@@ -34,8 +34,8 @@ def test_the_documented_tags_are_the_ones_that_start_a_workflow():
     started = set()
     for name in ("publish-nuget.yml", "release-cli.yml", "extension-publish.yml"):
         workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
-        started |= {tag.removesuffix("*") for tag in workflow[True]["push"]["tags"]}
-    assert documented == started == {"v", "Plugins-v", "Extension-v"}
+        started |= {tag.removesuffix("*") for tag in workflow[True]["push"]["tags"] if not tag.startswith("!")}
+    assert documented == started == {"v", "Plugins-v"}
 
 
 def test_a_stable_release_needs_a_security_review():
@@ -73,6 +73,8 @@ def checkout(tmp_path):
     shutil.copy(ROOT / "scripts/ci/check_changelog_entry.py", check)
     # The newest commit has no date: only the changelog of the commit that gets the tag counts.
     for name, heading in (("release", "## [2.0.0] - 2027-01-10"), ("newer", "## [2.0.0] - Unreleased")):
+        (work / "src/PPDS.Extension").mkdir(parents=True, exist_ok=True)
+        (work / "src/PPDS.Extension/CHANGELOG.md").write_text(f"# Changelog\n\n{heading}\n\nNothing changed.\n", encoding="utf-8")
         (work / "CHANGELOG.md").write_text(f"# Changelog\n\n{heading}\n\n- **Breaking:** x.\n", encoding="utf-8")
         git("add", "-A", cwd=work)
         git("commit", "-q", "-m", name, cwd=work)
@@ -92,7 +94,7 @@ def checkout(tmp_path):
     return push, commits
 
 
-@pytest.mark.parametrize("tag", ["v2.0.0", "v2.0.0-rc.1", "Extension-v1.9.0", "Plugins-v3.1.1"])
+@pytest.mark.parametrize("tag", ["v2.0.0", "v2.0.0-rc.1", "Plugins-v3.1.1"])
 def test_the_tag_block_pushes_the_reviewed_commit_also_when_main_has_moved_on(checkout, tag):
     push, commits = checkout
     assert push(tag, "release") == (0, {f"refs/tags/{tag}": commits["release"]})
@@ -105,21 +107,22 @@ def test_the_tag_block_creates_no_tag_when_the_changelog_of_the_commit_does_not_
     # No tag was left behind in the checkout either, so the right commit can still be tagged.
     assert push("v2.0.0", "release") == (0, {"refs/tags/v2.0.0": commits["release"]})
     assert push("v2.0.0-rc.1", "newer")[0] == 0
-    # The extension and PPDS.Plugins have a changelog of their own.
+    # PPDS.Plugins has a version and a changelog of its own.
     assert push("Plugins-v3.1.1", "newer")[0] == 0
 
 
 def test_a_stop_at_the_changelog_check_is_explained_under_the_name_of_its_step():
-    for name in ("publish-nuget.yml", "release-cli.yml"):
+    for name in ("publish-nuget.yml", "release-cli.yml", "extension-publish.yml"):
         workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
-        step = next(s for s in workflow["jobs"]["require-full-verification"]["steps"] if "--tag" in s.get("run", ""))
+        step = next(s for s in workflow["jobs"]["preflight" if name == "extension-publish.yml" else "require-full-verification"]["steps"]
+                    if "check_changelog_entry.py" in s.get("run", ""))
         assert f'**The release stopped at "{step["name"]}".**' in RUNBOOK.replace("\n", " ")
 
 
 def test_the_tag_block_refuses_a_commit_outside_main_an_old_tag_name_and_another_repository(checkout):
     push, commits = checkout
     assert push("v2.0.0", "unmerged") == (1, {})
-    for name in ("Cli-v2.0.0", "v2", "v2.0", "v2.0.0.1", "v2.0.0-", "vnext", "Extension-v2.0"):
+    for name in ("Cli-v2.0.0", "v2", "v2.0", "v2.0.0.1", "v2.0.0-", "vnext", "Extension-v2.0.0"):
         assert push(name, "release") == (1, {})
     assert push("v2.0.0", "release", url="https://example.invalid/other.git") == (1, {})
     assert push("v2.0.0", "release")[0] == 0

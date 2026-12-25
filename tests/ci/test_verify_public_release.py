@@ -471,7 +471,7 @@ def test_marketplace_downloads_and_validates_every_target() -> None:
         downloads.append(target)
         return make_vsix(target=target)
 
-    result = verifier.verify_marketplace_once("1.6.1", "1.6.1", fetch=fetch)
+    result = verifier.verify_marketplace_once("1.6.1", fetch=fetch)
 
     assert result["targets"] == sorted(targets)
     assert sorted(downloads) == sorted(targets)
@@ -495,9 +495,14 @@ def test_marketplace_version_target_and_content_mismatches_fail(
         verifier.verify_vsix(
             contents,
             target=target,
-            extension_version="1.6.1",
-            cli_version="1.6.1",
+            version="1.6.1",
         )
+
+
+@pytest.mark.parametrize("tag", ["Extension-v2.0.2", "Plugins-v3.1.2"])
+def test_marketplace_takes_only_the_shared_tag(tag: str) -> None:
+    with pytest.raises(verifier.VerificationError, match=r"Expected a v\* tag"):
+        verifier.verify_marketplace(tag, fetch=lambda *args: pytest.fail("no request before the tag is checked"))
 
 
 def panel_archive(**kwargs: Any) -> zipfile.ZipFile:
@@ -620,9 +625,7 @@ def test_marketplace_verification_waits_for_full_publish_matrix() -> None:
     workflow = load_workflow("extension-publish.yml")
     assert workflow["permissions"] == {"contents": "read"}
     publish = workflow["jobs"]["publish"]
-    matrix_targets = {
-        item["target"] for item in workflow["jobs"]["package"]["strategy"]["matrix"]["include"]
-    }
+    matrix_targets = set(workflow["jobs"]["package"]["strategy"]["matrix"]["target"])
     assert matrix_targets == set(verifier.MARKETPLACE_TARGETS)
     assert set(publish["strategy"]["matrix"]["target"]) == matrix_targets
     assert publish["needs"] == "package"
@@ -634,7 +637,7 @@ def test_marketplace_verification_waits_for_full_publish_matrix() -> None:
     assert "!inputs.dry_run" in verification["if"]
     verify_step = verification["steps"][-1]
     assert "verify_public_release.py marketplace" in verify_step["run"]
-    assert "--cli-version" in verify_step["run"]
+    assert '--tag "$GITHUB_REF_NAME"' in verify_step["run"]
     assert "env" not in verify_step, "public verification must not receive publishing secrets"
 
 

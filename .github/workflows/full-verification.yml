@@ -333,6 +333,39 @@ jobs:
             python scripts/ci/verify_public_release.py nuget --tag "$tag" --feed "./nupkgs/$tag"
           done
 
+  # The same for the extension, on the runner that packages it for a release. vsix-artifacts runs the CLI of each platform.
+  extension-release-rehearsal:
+    permissions:
+      contents: read
+    name: Extension release rehearsal
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0  # Required for MinVer to read git history
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.116'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          check-latest: true
+      - name: Install dependencies
+        working-directory: src/PPDS.Extension
+        run: npm ci
+      - name: Rehearse an extension release
+        run: |
+          git tag v999.0.0
+          for target in win32-x64 win32-arm64 linux-x64 darwin-x64 darwin-arm64; do
+            bash scripts/ci/pack_extension.sh v999.0.0 "$target"
+          done
+
   extension-node22:
     permissions:
       contents: read
@@ -456,7 +489,7 @@ jobs:
           category: "/language:csharp"
 
   report:
-    needs: [dotnet, single-file-extraction, vsix-artifacts, python, windows-tool-tests, release-rehearsal, extension-node22, extension-e2e, csharp]
+    needs: [dotnet, single-file-extraction, vsix-artifacts, python, windows-tool-tests, release-rehearsal, extension-release-rehearsal, extension-node22, extension-e2e, csharp]
     if: always() && inputs.report_failure && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     permissions:
       issues: write

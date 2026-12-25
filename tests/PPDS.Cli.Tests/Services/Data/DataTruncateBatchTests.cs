@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
@@ -108,15 +109,25 @@ public class DataTruncateBatchTests
     {
         var (fake, rows) = Table(5100);
         fake.FailingIds.Add(rows.ElementAt(250));
+        // The other batches under way get their answer only once the failure is known. Otherwise they could finish, and
+        // others start, before the one that fails gets its turn on a busy computer.
+        var failureKnown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.ReportProgress(It.IsAny<ProgressSnapshot>())).Callback(() => failureKnown.TrySetResult());
+        fake.BeforeAnswer = async (request, _) =>
+        {
+            if (request is ExecuteMultipleRequest && !Deletes(request, rows.ElementAt(250)))
+                await failureKnown.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        };
 
         var result = await CreateService(fake, parallelBatches: 4)
-            .TruncateAsync("account", new DataTruncateOptions { ContinueOnError = false });
+            .TruncateAsync("account", new DataTruncateOptions { ContinueOnError = false }, progress.Object);
 
         result.StopReason.Should().Be(DataTruncateStopReason.StoppedOnError);
         result.Passes.Should().Be(1);
         result.FailedIds.Should().Equal(rows.ElementAt(250));
         result.DeletedCount.Should().Be(fake.DeletedIds.Count);
-        result.NotAttemptedCount.Should().BeGreaterThan(4000, "no batch is sent after the failure");
+        result.NotAttemptedCount.Should().BeGreaterThanOrEqualTo(4649, "no batch is sent after the four under way, and 49 deletes follow the one that failed");
         (result.DeletedCount + result.FailedCount + result.NotAttemptedCount).Should().Be(5000);
         result.RemainingCount.Should().Be(5100 - result.DeletedCount);
     }
@@ -135,6 +146,9 @@ public class DataTruncateBatchTests
         (result.DeletedCount, result.UnconfirmedCount, result.NotAttemptedCount, result.FailedCount).Should().Be((100, 200, 700, 0));
         result.UnconfirmedIds.Should().OnlyHaveUniqueItems().And.HaveCount(200).And.NotIntersectWith(fake.DeletedIds);
     }
+
+    private static bool Deletes(OrganizationRequest request, Guid id) =>
+        request is ExecuteMultipleRequest batch && batch.Requests.OfType<DeleteRequest>().Any(delete => delete.Target.Id == id);
 
     private static (FakeBulkDataverse Fake, SortedSet<Guid> Rows) Table(int count)
     {
