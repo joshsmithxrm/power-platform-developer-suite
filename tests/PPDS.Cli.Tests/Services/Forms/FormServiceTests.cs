@@ -657,7 +657,7 @@ public class FormServiceTests
         updatedEntity.Should().NotBeNull();
         var xml = (string)updatedEntity!["formxml"];
         xml.Should().Contain("New Section");
-        xml.Should().Contain("columns=\"2\"");
+        xml.Should().Contain("columns=\"11\"");
     }
 
     [Theory]
@@ -714,6 +714,48 @@ public class FormServiceTests
         var xml = (string)updatedEntity!["formxml"];
         xml.Should().Contain("visible=\"0\"");
         xml.Should().Contain("showlabel=\"1\"");
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData(1, "1")]
+    [InlineData(2, "11")]
+    [InlineData(4, "1111")]
+    public async Task UpdateSection_Columns_WritesOneDigitPerColumn(int columns, string expected)
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        SetupFormFetch(clientMock, BuildFormEntity(SimpleTabFormXml));
+        Entity? updated = null;
+        clientMock.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => updated = ((UpdateRequest)request).Target)
+            .ReturnsAsync(new UpdateResponse());
+
+        await CreateService(poolMock.Object).UpdateSectionAsync(new("account", "Test Form", "General", Columns: columns));
+
+        var section = Assert.Single(XDocument.Parse((string)updated!["formxml"]).Descendants("section"));
+        Assert.Equal(expected, (string?)section.Attribute("columns"));
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData(0)]
+    [InlineData(5)]
+    public async Task SectionColumns_OutsideOneToFour_AreRefusedBeforeWriting(int columns)
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        SetupFormFetch(clientMock, BuildFormEntity(SimpleTabFormXml));
+        var service = CreateService(poolMock.Object);
+
+        foreach (var action in new Func<Task>[]
+        {
+            () => service.AddSectionAsync(new("account", "Test Form", "My Tab", "Extra", Columns: columns)),
+            () => service.UpdateSectionAsync(new("account", "Test Form", "General", Columns: columns))
+        })
+        {
+            var error = await Assert.ThrowsAsync<PpdsException>(action);
+            Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        }
+        clientMock.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── AC-15: FindSection ────────────────────────────────────────────────

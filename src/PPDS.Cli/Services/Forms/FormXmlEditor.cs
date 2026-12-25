@@ -140,7 +140,7 @@ internal static partial class FormXmlEditor
             new XAttribute("showlabel", Bool(request.ShowLabel)),
             new XAttribute("visible", Bool(request.Visible)),
             new XAttribute("availableforphone", Bool(request.AvailableOnPhone)),
-            new XAttribute("columns", request.Columns.ToString(CultureInfo.InvariantCulture)),
+            new XAttribute("columns", SectionColumns(request.Columns)),
             new XAttribute("labelid", labelId),
             Labels(request.Label, languageCode),
             new XElement("rows"));
@@ -163,10 +163,17 @@ internal static partial class FormXmlEditor
         if (request.AvailableOnPhone.HasValue)
             section.SetAttributeValue("availableforphone", Bool(request.AvailableOnPhone.Value));
         if (request.Columns.HasValue)
-            section.SetAttributeValue("columns", request.Columns.Value.ToString(CultureInfo.InvariantCulture));
+            section.SetAttributeValue("columns", SectionColumns(request.Columns.Value));
 
         return formXml;
     }
+
+    /// <summary>The section's <c>columns</c> value as the form designer writes it: one "1" per column.</summary>
+    private static string SectionColumns(int count)
+        => count is >= 1 and <= 4
+            ? new string('1', count)
+            : throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"A section has 1 to 4 columns, not {count.ToString(CultureInfo.InvariantCulture)}.");
 
     internal static XDocument RemoveSection(XDocument formXml, string sectionLabel, int languageCode)
     {
