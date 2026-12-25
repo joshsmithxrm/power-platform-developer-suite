@@ -11,6 +11,7 @@ Why `PPDS.Migration` imports data in the order it does. The code is in
 | 1. Records | Writes the tables in tiers, so that a record is written after the records it needs | A lookup must point at something that exists |
 | 2. Deferred lookups | Fills in lookups that had to wait, such as two tables that point at each other | All records now exist |
 | Files | Uploads file columns | A closed or inactive record refuses uploads |
+| Status reasons | Gives active records the status reason they have in the file | Only a record that exists says which reasons it takes |
 | 3. States | Closes, wins, cancels or deactivates records | Must come after everything that edits a record |
 | After import | Runs handlers that need finished records, such as publishing duplicate rules | |
 | 4. Many-to-many | Links records to each other | Both sides now exist |
@@ -29,6 +30,15 @@ lead. Product has one too, but uses the general request. Tables without a handle
 
 The phase first reads each record and skips one that is already in the right state, so that an import
 can be run again.
+
+**An active record gets its status reason in a step of its own.** The first write leaves the reason out: Dataverse
+refuses a reason that does not belong to the state the record has in the target, and with it the whole record. After
+the write, [`StatusReasonProcessor`](../../src/PPDS.Migration/Import/StatusReasonProcessor.cs) reads the state and
+reason of the active records in bulk, and sends a bulk update with only the reason for those that differ. A refusal
+then costs the reason and not the record.
+
+**The import never reactivates a record.** Someone may have closed it in the target on purpose. A record that is active
+in the file and not in the target keeps its state and reason, and the warning `INACTIVE_IN_TARGET` counts and names it.
 
 ## Handlers
 

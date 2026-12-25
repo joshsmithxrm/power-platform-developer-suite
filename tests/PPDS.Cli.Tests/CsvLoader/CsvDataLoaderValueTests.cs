@@ -512,6 +512,41 @@ public sealed class CsvDataLoaderValueTests : IDisposable
         Assert.Equal("test_name=text:first", DescribeRows([entity]));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Two_rows_with_the_same_alternate_key_refuse_the_file(bool dryRun)
+    {
+        // Batches run in parallel, so which of the two rows stayed in the record changed from run to run.
+        var run = await LoadAsync(Csv("test_code,test_name\nK1,first\nK2,second\nk1,third\n"), dryRun, key: "test_code");
+        AssertRefused(run, "3:test_code");
+        Assert.Contains("(test_code) of this row is also on row 1", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
+        // No refusal repeats the content of a cell, the key included.
+        Assert.DoesNotContain("k1", run.Refusal.UserMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Rows_share_a_key_only_when_every_key_column_has_the_same_value()
+    {
+        var run = await LoadAsync(Csv("test_code,test_rate,test_name\nK1,1.5,first\nK1,2,second\nK1,1.50,third\n"), key: "test_code,test_rate");
+        AssertRefused(run, "3:");
+        Assert.Contains("(test_code, test_rate) of this row is also on row 1", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("1.50", run.Refusal.UserMessage, StringComparison.Ordinal);
+
+        var distinct = await LoadAsync(Csv("test_code,test_rate,test_name\nK1,1.5,first\nK1,2,second\nK11,0.5,third\n"), key: "test_code,test_rate");
+        Assert.Null(distinct.Refusal);
+        Assert.Equal(3, Assert.Single(distinct.Upserts).Count);
+    }
+
+    [Fact]
+    public async Task Two_rows_with_the_same_lookup_key_are_refused_without_showing_the_id()
+    {
+        var run = await LoadAsync(Csv($"test_accountid,test_name\n{AccountId},first\n{AccountId.ToUpperInvariant()},second\n"), key: "test_accountid");
+        AssertRefused(run, "2:test_accountid");
+        Assert.Contains("also on row 1", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(AccountId, run.Refusal.UserMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task A_lookup_typed_alternate_key_is_sent_as_the_key()
     {
@@ -521,6 +556,44 @@ public sealed class CsvDataLoaderValueTests : IDisposable
         var entity = Assert.Single(Assert.Single(run.Upserts));
         Assert.Equal($"ref:test_parent:{parent}", Describe(entity.KeyAttributes["test_parentid"]));
         Assert.False(entity.Contains("test_parentid"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Test_Code")]
+    public async Task Names_typed_in_another_case_are_sent_as_the_logical_names(string? key)
+    {
+        // Dataverse drops a value sent under another spelling without an error, and finds no key by it.
+        var parent = "1a2b3c4d-0000-4000-8000-000000000001";
+        var mapping = MappingJson("""
+            { "columns": { "Name": { "field": "Test_Name" }, "Code": { "field": "TEST_CODE" },
+                           "Parent": { "field": "Test_ParentId", "lookup": { "entity": "Test_Parent", "matchBy": "field", "keyField": "Test_Code" } },
+                           "Account": { "field": "Test_AccountId", "lookup": { "entity": "Account" } } } }
+            """);
+        var run = await LoadAsync(Csv($"Name,Code,Parent,Account\nfirst,K1,P-1,{AccountId}\n"), key: key, mapping: mapping,
+            parents: Parents((parent, "P-1")));
+
+        Assert.Null(run.Refusal);
+        var entity = Assert.Single(Assert.Single(run.Upserts));
+        var values = $"test_name=text:first, test_parentid=ref:test_parent:{parent}";
+        var account = $"test_accountid=ref:account:{AccountId}, ";
+        if (key == null)
+        {
+            Assert.Empty(entity.KeyAttributes);
+            Assert.Equal(account + "test_code=text:K1, " + values, DescribeRows([entity]));
+        }
+        else
+        {
+            Assert.Equal("test_code", Assert.Single(entity.KeyAttributes).Key);
+            Assert.Equal(account + values, DescribeRows([entity]));
+        }
+    }
+
+    [Fact]
+    public async Task A_lookup_typed_alternate_key_in_another_case_is_sent_as_the_logical_name()
+    {
+        var run = await LoadAsync(Csv($"test_accountid,test_name\n{AccountId},first\n"), key: "Test_AccountId");
+        Assert.Equal("test_accountid", Assert.Single(Assert.Single(Assert.Single(run.Upserts)).KeyAttributes).Key);
     }
 
     private static CsvMappingConfig ParentByField(string keyField) => MappingJson($$"""

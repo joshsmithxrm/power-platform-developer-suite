@@ -922,6 +922,28 @@ namespace PPDS.Migration.Export
             return result;
         }
 
+        /// <summary>The columns of the link table that hold the source and the target record.</summary>
+        private static (string Source, string Target) GetIntersectColumns(EntitySchema table, RelationshipSchema rel)
+        {
+            var primaryId = string.IsNullOrEmpty(table.PrimaryIdField) ? $"{table.LogicalName}id" : table.PrimaryIdField;
+            var target = rel.TargetEntityPrimaryKey ?? $"{rel.Entity2}id";
+
+            // Dataverse names the columns of a table linked to itself after its primary id, with "one" and "two" added.
+            // The source is always "one", the end that RelationshipProcessor associates it as. Some system
+            // relationships have other names (connectionroleid and associatedconnectionroleid) and are read as before.
+            var (one, two) = ($"{primaryId}one", $"{primaryId}two");
+            if (string.Equals(rel.Entity2, table.LogicalName, StringComparison.OrdinalIgnoreCase) &&
+                new[] { primaryId, one, two }.Contains(target, StringComparer.OrdinalIgnoreCase))
+            {
+                return (one, two);
+            }
+
+            // Only a schema that was just generated has the source column; a schema file does not carry it. Without it
+            // the column is named after the table, also for an activity table, whose primary id is activityid:
+            // campaignactivityitem, for one, has campaignactivityid.
+            return (string.IsNullOrEmpty(rel.Entity1Attribute) ? $"{table.LogicalName}id" : rel.Entity1Attribute, target);
+        }
+
         private async Task<List<ManyToManyRelationshipData>> ExportM2MRelationshipAsync(
             EntitySchema entitySchema,
             RelationshipSchema rel,
@@ -932,8 +954,7 @@ namespace PPDS.Migration.Export
         {
             // Query intersect entity to get all associations
             var intersectEntity = rel.IntersectEntity ?? rel.Name;
-            var sourceIdField = $"{entitySchema.LogicalName}id";
-            var targetIdField = rel.TargetEntityPrimaryKey ?? $"{rel.Entity2}id";
+            var (sourceIdField, targetIdField) = GetIntersectColumns(entitySchema, rel);
 
             // C4: validate and escape all values interpolated into FetchXML to prevent injection.
             ValidateLogicalName(intersectEntity, nameof(intersectEntity));
@@ -1062,16 +1083,16 @@ namespace PPDS.Migration.Export
 
                             try
                             {
-                                var data = await _fileTransferHelper!.DownloadAsync(
+                                var (data, storedName) = await _fileTransferHelper!.DownloadAsync(
                                     entitySchema.LogicalName, record.Id, fileColumn.LogicalName, ct).ConfigureAwait(false);
 
                                 if (data.Length > 0)
                                 {
                                     var filePath = $"files/{entitySchema.LogicalName}/{record.Id}_{fileColumn.LogicalName}.bin";
 
-                                    // Retrieve filename/mimetype from the download response metadata
-                                    // For now, use field name and generic type - Dataverse doesn't return these in download
-                                    var fileName = $"{fileColumn.LogicalName}.bin";
+                                    // The download gives the stored name but no type, so the type stays generic. The name
+                                    // is only data: the archive path above is made from the record and column.
+                                    var fileName = storedName.Length > 0 ? storedName : $"{fileColumn.LogicalName}.bin";
                                     var mimeType = "application/octet-stream";
 
                                     entityFileData.Add(new FileColumnData

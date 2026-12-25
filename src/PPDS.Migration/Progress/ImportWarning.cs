@@ -17,6 +17,9 @@ namespace PPDS.Migration.Progress
         ///   <item><c>USER_MAPPING_FALLBACK</c> - Records came with a user who is not in the user mapping</item>
         ///   <item><c>TEAM_REFERENCE_NOT_IMPORTED</c> - Records reference a team the import does not write</item>
         ///   <item><c>TABLES_NOT_STARTED</c> - Tables not written because an earlier table had a failed row</item>
+        ///   <item><c>INACTIVE_IN_TARGET</c> - Records that are active in the source were left inactive in the target</item>
+        ///   <item><c>SKIP_UPDATE_IGNORED</c> - Tables marked "Do not update existing records" are updated anyway</item>
+        ///   <item><c>STATE_NOT_SET</c> - Records have a state in the source that the import does not set</item>
         ///   <item><c>PLUGIN_REENABLE_FAILED</c> - Failed to re-enable plugin steps</item>
         /// </list>
         /// </remarks>
@@ -101,5 +104,23 @@ namespace PPDS.Migration.Progress
         /// so it is not known whether the record was written. One warning per lookup.
         /// </summary>
         public const string UnresolvedLookupSkipped = "UNRESOLVED_LOOKUP_SKIPPED";
+
+        /// <summary>
+        /// Records are active in the source but not in the target, and kept their state and status reason there. One warning
+        /// per table with their number and the number of active records, and one per record.
+        /// </summary>
+        public const string InactiveInTarget = "INACTIVE_IN_TARGET";
+
+        /// <summary>
+        /// The package marks tables with the Configuration Migration Tool's setting "Do not update existing records"
+        /// (<c>skipupdate</c>), which the import does not apply. One warning that names the tables.
+        /// </summary>
+        public const string SkipUpdateIgnored = "SKIP_UPDATE_IGNORED";
+
+        /// <summary>
+        /// Written records have a state in the source that the import does not set, such as an active quote or an invoiced
+        /// order. One warning per table with their number and the number of written records.
+        /// </summary>
+        public const string StateNotSet = "STATE_NOT_SET";
     }
 }

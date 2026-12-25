@@ -227,6 +227,12 @@ namespace PPDS.Migration.Import
                             RelatedEntities = relatedEntities,
                             Relationship = new Relationship(resolvedRelationshipName)
                         };
+                        // A link between two rows of one table must say which end the target is. The source of an
+                        // exported link is the row in the link table's "one" column (ParallelExporter). With the
+                        // target as Referencing, Dataverse puts it into that column and the related rows into
+                        // "two"; with Referenced the two ends arrive swapped. Seen against Dataverse, not assumed.
+                        if (string.Equals(entityName, m2mData.TargetEntityName, StringComparison.OrdinalIgnoreCase))
+                            request.Relationship.PrimaryEntityRole = EntityRole.Referencing;
                         request.ApplyBypassOptions(context.Options);
 
                         context.Links.Start(targetIds.Count);

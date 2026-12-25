@@ -98,13 +98,18 @@ namespace PPDS.Migration.Formats
                 ? root
                 : root.Element("entities") ?? throw new InvalidOperationException("Schema XML has no <entities> element") { Data = { [ErrorCodeData.Key] = "Validation.SchemaInvalid" } };
 
+            // The Configuration Migration Tool writes the date mode chosen for the whole file on the root.
+            var fileDateMode = ParseDateMode(
+                ReadKnownAttribute(entitiesElement, "dateMode", DateModeValues, entityName: string.Empty, fieldName: null),
+                entityName: string.Empty, fieldName: null);
+
             var entities = new List<EntitySchema>();
             // Match MigrationSchema.GetEntity so a later "skip" cannot be hidden by the first definition.
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var entityElement in entitiesElement.Elements("entity"))
             {
-                var entity = ParseEntity(entityElement);
+                var entity = ParseEntity(entityElement, fileDateMode);
                 if (!names.Add(entity.LogicalName))
                 {
                     throw SchemaAttributeException.DuplicateTable(entity.LogicalName);
@@ -121,7 +126,7 @@ namespace PPDS.Migration.Formats
             };
         }
 
-        private EntitySchema ParseEntity(XElement element)
+        private EntitySchema ParseEntity(XElement element, DateMode fileDateMode)
         {
             var logicalName = element.Attribute("name")?.Value;
             if (string.IsNullOrWhiteSpace(logicalName))
@@ -144,7 +149,7 @@ namespace PPDS.Migration.Formats
             {
                 foreach (var fieldElement in fieldsElement.Elements("field"))
                 {
-                    var field = ParseField(fieldElement, logicalName);
+                    var field = ParseField(fieldElement, logicalName, fileDateMode);
                     fields.Add(field);
                 }
             }
@@ -184,15 +189,17 @@ namespace PPDS.Migration.Formats
                 DisablePlugins = disablePlugins,
                 ObjectTypeCode = objectTypeCode,
                 ImportMode = importMode,
+                SkipUpdate = ParseBool(element.Attribute("skipupdate")?.Value.Trim()),
                 Fields = fields,
                 Relationships = relationships,
                 FetchXmlFilter = fetchXmlFilter
             };
         }
 
-        private FieldSchema ParseField(XElement element, string entityName)
+        private FieldSchema ParseField(XElement element, string entityName, DateMode fileDateMode)
         {
-            var logicalName = element.Attribute("name")?.Value;
+            // Logical names are always lower case. Dataverse drops a value sent under another spelling without an error.
+            var logicalName = element.Attribute("name")?.Value.ToLowerInvariant();
             if (string.IsNullOrWhiteSpace(logicalName))
             {
                 throw new InvalidOperationException("Field element is missing required 'name' attribute.") { Data = { [ErrorCodeData.Key] = "Validation.SchemaInvalid" } };
@@ -207,8 +214,10 @@ namespace PPDS.Migration.Formats
             // Parse validity flags - default to true for backwards compatibility
             var isValidForCreate = ParseBool(element.Attribute("isValidForCreate")?.Value, defaultValue: true);
             var isValidForUpdate = ParseBool(element.Attribute("isValidForUpdate")?.Value, defaultValue: true);
-            var dateMode = ParseDateMode(
-                ReadKnownAttribute(element, "dateMode", DateModeValues, entityName, logicalName), entityName, logicalName);
+            var writtenDateMode = ReadKnownAttribute(element, "dateMode", DateModeValues, entityName, logicalName);
+            var dateMode = writtenDateMode != null
+                ? ParseDateMode(writtenDateMode, entityName, logicalName)
+                : type.Equals("datetime", StringComparison.OrdinalIgnoreCase) ? fileDateMode : DateMode.Absolute;
 
             return new FieldSchema
             {
@@ -391,7 +400,7 @@ namespace PPDS.Migration.Formats
                 ?? throw SchemaAttributeException.UnreadableValue(entityName, null, "etc", value!, ObjectTypeCodeValues);
         }
 
-        private static DateMode ParseDateMode(string? value, string entityName, string fieldName)
+        private static DateMode ParseDateMode(string? value, string entityName, string? fieldName)
         {
             if (value == null)
             {

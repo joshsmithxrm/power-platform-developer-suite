@@ -54,6 +54,47 @@ public class DataverseSchemaGeneratorTests
         messages.Should().NotContain(m => m.StartsWith("Warning"));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("new_contract")]
+    public async Task FileColumns_AreLeftOut_AndNamed_EvenWhenAskedForByName(string? asked)
+    {
+        var options = new SchemaGeneratorOptions { IncludeAttributes = asked == null ? null : new[] { "new_name", asked } };
+
+        var (schema, messages) = await GenerateAsync(options, FileColumn());
+
+        schema.Entities.Single().Fields.Select(f => f.LogicalName).Should().NotContain("new_contract");
+        messages.Should().ContainSingle(m => m.Contains("file column(s) left out of the schema"))
+            .Which.Should().StartWith("Warning: 1 file column(s)").And.EndWith(": new_test.new_contract");
+    }
+
+    [Fact]
+    public async Task FileColumn_LeftOutByTheCaller_IsNotReported()
+    {
+        var (_, messages) = await GenerateAsync(new SchemaGeneratorOptions { ExcludeAttributes = new[] { "new_contract" } }, FileColumn());
+
+        messages.Should().NotContain(m => m.Contains("new_contract") && m.StartsWith("Warning"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ColumnNameThatNoTableHas_IsWarnedAbout(bool include)
+    {
+        var names = new[] { "NEW_NAME", "new_nmae" };
+        var options = include
+            ? new SchemaGeneratorOptions { IncludeAttributes = names }
+            : new SchemaGeneratorOptions { ExcludeAttributes = names };
+
+        var (_, messages) = await GenerateAsync(options);
+
+        messages.Should().ContainSingle(m => m.StartsWith("Warning: ignored in the columns to"))
+            .Which.Should().Contain(include ? "columns to include" : "columns to exclude")
+            .And.EndWith(": new_nmae");
+    }
+
+    private static FileAttributeMetadata FileColumn() => new() { LogicalName = "new_contract" };
+
     private static FaultException<OrganizationServiceFault> Fault(int code) => new(new OrganizationServiceFault { ErrorCode = code, Message = "refused" }, "refused");
 
     [Theory]
@@ -110,7 +151,8 @@ public class DataverseSchemaGeneratorTests
         return await new DataverseSchemaGenerator(pool.Object).GenerateAsync(new[] { "account", "new_test" });
     }
 
-    private static async Task<(MigrationSchema Schema, List<string> Messages)> GenerateAsync(SchemaGeneratorOptions options)
+    private static async Task<(MigrationSchema Schema, List<string> Messages)> GenerateAsync(
+        SchemaGeneratorOptions options, params AttributeMetadata[] more)
     {
         var partyList = new LookupAttributeMetadata { LogicalName = "new_to" };
         Set(partyList, nameof(AttributeMetadata.AttributeType), AttributeTypeCode.PartyList);
@@ -120,13 +162,14 @@ public class DataverseSchemaGeneratorTests
             new MultiSelectPicklistAttributeMetadata { LogicalName = "new_colours" },
             new ImageAttributeMetadata { LogicalName = "new_photo" },
             partyList
-        };
+        }.Concat(more).ToArray();
         foreach (var column in columns)
         {
             Set(column, nameof(AttributeMetadata.IsCustomAttribute), true);
             Set(column, nameof(AttributeMetadata.IsValidForRead), true);
-            Set(column, nameof(AttributeMetadata.IsValidForCreate), true);
-            Set(column, nameof(AttributeMetadata.IsValidForUpdate), true);
+            // Dataverse reports a file column as read-only.
+            Set(column, nameof(AttributeMetadata.IsValidForCreate), column is not FileAttributeMetadata);
+            Set(column, nameof(AttributeMetadata.IsValidForUpdate), column is not FileAttributeMetadata);
         }
 
         var table = new EntityMetadata { LogicalName = "new_test" };

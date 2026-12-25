@@ -11,6 +11,8 @@ namespace PPDS.Migration.Import.Handlers
     /// </summary>
     internal class ProductHandler : IRecordFilter, IStateTransitionHandler
     {
+        private const int DraftState = 2;
+
         private readonly ConcurrentDictionary<Guid, byte> _failedProductIds = new();
 
         /// <inheritdoc />
@@ -45,17 +47,20 @@ namespace PPDS.Migration.Import.Handlers
         /// <inheritdoc />
         public StateTransitionData? GetTransition(Entity record, ImportContext context)
         {
-            var stateCode = record.GetAttributeValue<OptionSetValue>("statecode")?.Value ?? 0;
+            // Product has its own state values: 0 Active, 1 Retired, 2 Draft, 3 Under Revision. A new product is a draft,
+            // so an active one has to be published, and a file without a state asks for nothing.
+            var stateCode = record.GetAttributeValue<OptionSetValue>("statecode")?.Value;
             var statusCode = record.GetAttributeValue<OptionSetValue>("statuscode")?.Value ?? -1;
 
-            if (stateCode == 0) return null; // Draft — no transition
+            if (stateCode is null or DraftState) return null;
 
             return new StateTransitionData
             {
                 EntityName = "product",
                 RecordId = record.Id,
-                StateCode = stateCode,
-                StatusCode = statusCode
+                StateCode = stateCode.Value,
+                StatusCode = statusCode,
+                ParentRecordId = record.GetAttributeValue<EntityReference>("parentproductid")?.Id
                 // null SdkMessage = SetStateRequest
             };
         }

@@ -410,6 +410,36 @@ public class SchemaAttributeRulesTests
             .And.Contain("absolute, relative, relativeDaily, relativeExact");
     }
 
+    /// <summary>The Configuration Migration Tool writes the date mode chosen for the whole file on the root.</summary>
+    [Theory]
+    [InlineData("", DateMode.RelativeDaily)]
+    [InlineData(@"dateMode=""absolute""", DateMode.Absolute)]
+    [InlineData(@"dateMode=""relativeExact""", DateMode.RelativeExact)]
+    public async Task FileWideDateMode_AppliesToDateColumnsWithoutTheirOwn(string fieldAttributes, DateMode expected)
+    {
+        var xml = Schema(string.Empty, fieldAttributes).Replace("<entities>", @"<entities dateMode=""relativeDaily"">");
+
+        var schema = await ReadSchemaAsync(xml);
+
+        schema.Entities[0].Fields[2].DateMode.Should().Be(expected);
+        schema.Entities[0].Fields[1].DateMode.Should().Be(DateMode.Absolute, "it is not a date column");
+    }
+
+    [Theory]
+    [InlineData(@"dateMode=""relativ""", "dateMode")]
+    [InlineData(@"DateMode=""relative""", "DateMode")]
+    public async Task FileWideDateMode_UnreadableValueOrName_IsRefused(string attribute, string writtenName)
+    {
+        var xml = Schema(string.Empty).Replace("<entities>", $"<entities {attribute}>");
+
+        var act = () => ReadSchemaAsync(xml);
+
+        var ex = (await act.Should().ThrowAsync<SchemaAttributeException>()).Which;
+        ex.AttributeName.Should().Be(writtenName);
+        ex.ExpectedAttributeName.Should().Be("dateMode");
+        ex.Message.Should().Contain("the <entities> element");
+    }
+
     /// <summary>A schema file in the format the released writers produce reads exactly as before.</summary>
     [Fact]
     public async Task ReleasedFormatSchemaFile_ReadsAsBefore()

@@ -84,21 +84,21 @@ public class IncidentHandlerTests
         status.Value.Should().Be(5);
     }
 
-    [Fact]
-    public void EmitsCloseIncidentForCanceledState()
+    [Theory]
+    [InlineData(6)]    // Canceled
+    [InlineData(2000)] // Merged
+    public void UsesSetStateForCanceledState(int reason)
     {
         var record = new Entity("incident") { Id = Guid.NewGuid() };
         record["statecode"] = new OptionSetValue(2);
-        record["statuscode"] = new OptionSetValue(6);
+        record["statuscode"] = new OptionSetValue(reason);
 
         var result = _handler.GetTransition(record, CreateContext());
 
         result.Should().NotBeNull();
-        result!.SdkMessage.Should().Be("CloseIncident");
+        result!.SdkMessage.Should().BeNull("null means SetStateRequest");
+        result.MessageData.Should().BeNull();
         result.StateCode.Should().Be(2);
-        result.StatusCode.Should().Be(6);
-
-        var resolution = (Entity)result.MessageData!["IncidentResolution"];
-        resolution.GetAttributeValue<string>("subject").Should().Be("Canceled (migrated)");
+        result.StatusCode.Should().Be(reason);
     }
 }

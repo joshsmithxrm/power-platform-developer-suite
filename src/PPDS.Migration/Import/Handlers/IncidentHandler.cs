@@ -6,7 +6,7 @@ namespace PPDS.Migration.Import.Handlers
 {
     /// <summary>
     /// Handles state transitions for incident (case) records.
-    /// Both resolved and canceled states use CloseIncident.
+    /// Resolved cases use CloseIncident; canceled cases use SetStateRequest (null SdkMessage).
     /// </summary>
     internal class IncidentHandler : IRecordTransformer, IStateTransitionHandler
     {
@@ -29,7 +29,18 @@ namespace PPDS.Migration.Import.Handlers
 
             if (stateCode == 0) return null; // Active
 
-            // Both Resolved (1) and Canceled (2) use CloseIncidentRequest
+            // CloseIncident is documented for closing a case with a resolution, which a canceled case does not have.
+            if (stateCode != 1)
+            {
+                return new StateTransitionData
+                {
+                    EntityName = "incident",
+                    RecordId = record.Id,
+                    StateCode = stateCode,
+                    StatusCode = statusCode
+                };
+            }
+
             return new StateTransitionData
             {
                 EntityName = "incident",
@@ -42,7 +53,7 @@ namespace PPDS.Migration.Import.Handlers
                     ["IncidentResolution"] = new Entity("incidentresolution")
                     {
                         ["incidentid"] = new EntityReference("incident", record.Id),
-                        ["subject"] = stateCode == 1 ? "Resolved (migrated)" : "Canceled (migrated)"
+                        ["subject"] = "Resolved (migrated)"
                     },
                     ["Status"] = new OptionSetValue(statusCode)
                 }

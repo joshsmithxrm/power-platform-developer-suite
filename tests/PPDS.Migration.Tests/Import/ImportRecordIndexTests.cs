@@ -96,6 +96,32 @@ public class ImportRecordIndexTests
         result.Errors.Select(e => e.RecordIndex!.Value).Should().BeEquivalentTo(expected);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_OneBadRecordFailsItsBatch_EachErrorSaysTheBatchWasRefused(bool impersonate)
+    {
+        // The probe sends record 0 alone. r3 then fails the batch of the other seven, and six of those are valid.
+        var fake = new FakeBulkDataverse();
+        fake.FailingNames.Add("r3");
+        var records = Records(8);
+        var options = new ImportOptions { ContinueOnError = false, RespectDisablePluginsSetting = false, ImpersonateOwners = impersonate };
+        if (impersonate)
+        {
+            var owner = Guid.NewGuid();
+            records.ForEach(r => r["ownerid"] = new EntityReference("systemuser", owner));
+            options.UserMappings = new UserMappingCollection
+            {
+                Mappings = { [owner] = new() { SourceUserId = owner, TargetUserId = Guid.NewGuid() } }
+            };
+        }
+
+        var result = await CreateImporter(fake).ImportAsync(Data(records), Plan(), options);
+
+        var errors = result.Errors.Where(e => e.RecordId != null).ToList();
+        errors.Should().HaveCount(7).And.OnlyContain(e => e.RefusedBatch != null && e.RefusedBatch.RecordCount == 7);
+    }
+
     private static IEnumerable<int> Range(int first, int last) => Enumerable.Range(first, last - first + 1);
 
     private static List<Entity> Records(int count) =>

@@ -94,6 +94,13 @@ namespace PPDS.Migration.Import
         /// </summary>
         internal StateTransitionCollection StateTransitions { get; } = new();
 
+        // By table, the status reason of each written record that is active in the file, by its ID there. The first write
+        // leaves it out. Only one worker at a time writes a table, so the inner dictionary needs no lock.
+        internal ConcurrentDictionary<string, Dictionary<Guid, int>> ActiveStatusReasons { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        // By table, how many records were written, and how many of them have a state in the file that the import does not set.
+        internal ConcurrentDictionary<string, (string States, int NotSet, int Written)> StatesNotSet { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         // The records the entity phase wrote; set by TieredImporter. When null (a context built
         // without an entity phase), a deferred lookup is resolved by the ID mappings alone.
         internal WrittenRecordSet? WrittenRecords { get; set; }
@@ -142,6 +149,7 @@ namespace PPDS.Migration.Import
 
         // What each later step has done so far, so an interrupted import can say what it did not do.
         internal StepTally FileUploads { get; } = new();
+        internal StepTally StatusReasons { get; } = new();
         internal StepTally StateChanges { get; } = new();
         internal StepTally Links { get; } = new();
 

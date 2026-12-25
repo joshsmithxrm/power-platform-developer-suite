@@ -115,6 +115,7 @@ namespace PPDS.Migration.Import
                                 ["State"] = new OptionSetValue(transition.StateCode),
                                 ["Status"] = new OptionSetValue(transition.StatusCode)
                             };
+                            request.ApplyBypassOptions(context.Options);
                             await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
                         }
                         else
@@ -128,6 +129,7 @@ namespace PPDS.Migration.Import
                                     request[kvp.Key] = kvp.Value;
                                 }
                             }
+                            request.ApplyBypassOptions(context.Options);
                             await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
                         }
 

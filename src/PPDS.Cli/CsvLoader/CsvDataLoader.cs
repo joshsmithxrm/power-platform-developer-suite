@@ -773,6 +773,7 @@ public sealed class CsvDataLoader
         // CheckMappings has refused the primary id together with --key.
         var idHeader = primaryId == null ? null : FindHeaderForField(headers, mappings, primaryId);
         var rowOfId = new Dictionary<Guid, int>();
+        var rowOfKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); // Dataverse compares text ignoring case
         // The record's currency is read first: it decides how many places the row's amounts may have.
         var currencyHeader = FindHeaderForField(headers, mappings, CurrencyPlaces.RecordCurrencyColumn);
         var valueHeaders = headers.OrderBy(h => h == currencyHeader ? 0 : 1).ToArray();
@@ -841,7 +842,7 @@ public sealed class CsvDataLoader
                     var entityRef = lookupResolver.Resolve(keyValue, mapping.Lookup, rowNumber, keyHeader);
                     if (entityRef != null)
                     {
-                        entity.KeyAttributes[keyField] = entityRef;
+                        entity.KeyAttributes[keyAttr.LogicalName] = entityRef;
                     }
                     else
                     {
@@ -855,13 +856,23 @@ public sealed class CsvDataLoader
                 var (keyConverted, coercedKey, keyRefusal) = parser.TryCoerceValue(keyValue, keyAttr, mappings.GetValueOrDefault(keyHeader));
                 if (keyConverted && coercedKey != null)
                 {
-                    entity.KeyAttributes[keyField] = coercedKey;
+                    entity.KeyAttributes[keyAttr.LogicalName] = coercedKey;
                 }
                 else
                 {
                     problems.Add(new DataValueProblem(rowNumber, keyHeader, $"Alternate key '{keyField}': {keyRefusal}"));
                     hasError = true;
                 }
+            }
+
+            // Batches run in parallel, so of two rows with one key either could be the one that stays.
+            if (keyFields.Length > 0 && !hasError && !rowOfKey.TryAdd(KeyText(entity.KeyAttributes), rowNumber))
+            {
+                var keyHeaders = keyFields.Select(k => FindHeaderForField(headers, mappings, k)!).Distinct().ToList();
+                problems.Add(new DataValueProblem(rowNumber, keyHeaders is [var single] ? single : null,
+                    $"The alternate key ({string.Join(", ", keyHeaders)}) of this row is also on row " +
+                    $"{rowOfKey[KeyText(entity.KeyAttributes)]}, and only one of the rows could stay in the record. Leave one of them out."));
+                hasError = true;
             }
 
             Guid? rowCurrency = null;
@@ -884,13 +895,17 @@ public sealed class CsvDataLoader
                     continue;
                 }
 
+                // CheckMappings has refused a mapped field that is not a column. The value is written under the metadata's
+                // name: Dataverse drops a value sent under another spelling (Name for name) without an error.
+                var attrMetadata = attributesByName[field];
+
                 // Handle lookups
                 if (mapping.Lookup != null)
                 {
                     var entityRef = lookupResolver.Resolve(rawValue, mapping.Lookup, rowNumber, header);
                     if (entityRef != null)
                     {
-                        entity[field] = entityRef;
+                        entity[attrMetadata.LogicalName] = entityRef;
                         if (header == currencyHeader)
                         {
                             rowCurrency = entityRef.Id;
@@ -905,8 +920,6 @@ public sealed class CsvDataLoader
                     continue;
                 }
 
-                // CheckMappings has refused a mapped field that is not a column.
-                var attrMetadata = attributesByName[field];
                 var (success, value, errorMessage) = parser.TryCoerceValue(rawValue, attrMetadata, mapping, currencyPlaces, rowCurrency);
                 if (!success)
                 {
@@ -917,7 +930,7 @@ public sealed class CsvDataLoader
 
                 if (value != null)
                 {
-                    entity[field] = value;
+                    entity[attrMetadata.LogicalName] = value;
                 }
             }
 
@@ -938,6 +951,20 @@ public sealed class CsvDataLoader
 
         return entities;
     }
+
+    /// <summary>The converted key values as one text that is equal, ignoring case, when they name the same record.</summary>
+    private static string KeyText(KeyAttributeCollection key) => string.Concat(key.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k =>
+    {
+        var text = k.Value switch
+        {
+            EntityReference reference => $"{reference.LogicalName}:{reference.Id}",
+            OptionSetValue option => option.Value.ToString(CultureInfo.InvariantCulture),
+            decimal number => number.ToString("G29", CultureInfo.InvariantCulture), // 1.5 and 1.50 are one value
+            DateTime time => time.Ticks.ToString(CultureInfo.InvariantCulture),
+            var other => Convert.ToString(other, CultureInfo.InvariantCulture) ?? ""
+        };
+        return $"{text.Length}:{text}";
+    }));
 
     /// <summary>Whether the header is mapped to a column and not skipped; if so, its mapping and that column's name.</summary>
     private static bool TryGetMappedColumn(

@@ -8,7 +8,7 @@ namespace PPDS.Migration.Import.Handlers
     /// Handles state transitions for quote records.
     /// Won quotes use WinQuote; closed quotes use CloseQuote.
     /// </summary>
-    internal class QuoteHandler : IRecordTransformer, IStateTransitionHandler
+    internal class QuoteHandler : IRecordTransformer, IStateTransitionHandler, IUnsetStateHandler
     {
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)
@@ -22,6 +22,13 @@ namespace PPDS.Migration.Import.Handlers
         }
 
         /// <inheritdoc />
+        public string UnsetStates => "Active";
+
+        /// <inheritdoc />
+        public bool IsStateNotSet(Entity record) // A new quote is a draft, not active
+            => record.GetAttributeValue<OptionSetValue>("statecode")?.Value == 1;
+
+        /// <inheritdoc />
         public StateTransitionData? GetTransition(Entity record, ImportContext context)
         {
             var stateCode = record.GetAttributeValue<OptionSetValue>("statecode")?.Value ?? 0;
@@ -29,7 +36,7 @@ namespace PPDS.Migration.Import.Handlers
 
             return stateCode switch
             {
-                0 or 1 => null, // Draft (0) or Active (1) -- no transition needed
+                0 or 1 => null, // Draft (0), or Active (1), which is not set: see IsStateNotSet
                 2 => new StateTransitionData // Won
                 {
                     EntityName = "quote",

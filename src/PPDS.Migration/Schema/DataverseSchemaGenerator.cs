@@ -107,6 +107,7 @@ namespace PPDS.Migration.Schema
             var entitySchemas = new List<EntitySchema>();
             var notRead = new List<EntityNotRead>();
             var entitySet = new HashSet<string>(entityNames, StringComparer.OrdinalIgnoreCase);
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var entityName in entityNames)
             {
@@ -120,7 +121,7 @@ namespace PPDS.Migration.Schema
                 });
 
                 var entitySchema = await GenerateEntitySchemaAsync(
-                    client, entityName, entitySet, options, progress, notRead, cancellationToken).ConfigureAwait(false);
+                    client, entityName, entitySet, options, progress, notRead, columns, cancellationToken).ConfigureAwait(false);
 
                 if (entitySchema != null)
                 {
@@ -131,6 +132,13 @@ namespace PPDS.Migration.Schema
 
                     entitySchemas.Add(entitySchema);
                 }
+            }
+
+            // A table that was not read may be the one that has the column, so nothing can be said then.
+            if (notRead.Count == 0)
+            {
+                ReportUnknownColumns(options.IncludeAttributes, "include", columns, progress);
+                ReportUnknownColumns(options.ExcludeAttributes, "exclude", columns, progress);
             }
 
             _logger?.LogInformation("Generated schema with {Count} entities", entitySchemas.Count);
@@ -144,6 +152,21 @@ namespace PPDS.Migration.Schema
             };
         }
 
+        /// <summary>Warns about names in a column list that no table has: most likely a typing error.</summary>
+        private static void ReportUnknownColumns(
+            IReadOnlyList<string>? names, string list, HashSet<string> columns, IProgressReporter progress)
+        {
+            var unknown = names?.Where(n => n.Length > 0 && !columns.Contains(n)).ToList();
+            if (unknown is { Count: > 0 })
+            {
+                progress.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Analyzing,
+                    Message = $"Warning: ignored in the columns to {list}, because no given table has a column of this name: {string.Join(", ", unknown)}"
+                });
+            }
+        }
+
         private async Task<EntitySchema?> GenerateEntitySchemaAsync(
             IOrganizationServiceAsync2 client,
             string entityName,
@@ -151,6 +174,7 @@ namespace PPDS.Migration.Schema
             SchemaGeneratorOptions options,
             IProgressReporter progress,
             List<EntityNotRead> notRead,
+            HashSet<string> columns,
             CancellationToken cancellationToken)
         {
             _logger?.LogDebug("Retrieving metadata for entity {Entity}", entityName);
@@ -184,10 +208,12 @@ namespace PPDS.Migration.Schema
             }
 
             var metadata = response.EntityMetadata;
+            columns.UnionWith((metadata.Attributes ?? Array.Empty<AttributeMetadata>()).Select(a => a.LogicalName));
 
             // Generate fields
             var leftOut = new List<string>();
-            var fields = GenerateFields(metadata, options, leftOut).ToList();
+            var filesLeftOut = new List<string>();
+            var fields = GenerateFields(metadata, options, leftOut, filesLeftOut).ToList();
             if (leftOut.Count > 0)
             {
                 progress.Report(new ProgressEventArgs
@@ -195,6 +221,16 @@ namespace PPDS.Migration.Schema
                     Phase = MigrationPhase.Analyzing,
                     Entity = entityName,
                     Message = $"Warning: left out of the schema, because an export cannot hold their values: {string.Join(", ", leftOut)}"
+                });
+            }
+
+            if (filesLeftOut.Count > 0)
+            {
+                progress.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Analyzing,
+                    Entity = entityName,
+                    Message = $"Warning: {filesLeftOut.Count} file column(s) left out of the schema, because a schema does not carry their files: {string.Join(", ", filesLeftOut)}"
                 });
             }
 
@@ -214,7 +250,7 @@ namespace PPDS.Migration.Schema
             };
         }
 
-        private IEnumerable<FieldSchema> GenerateFields(EntityMetadata metadata, SchemaGeneratorOptions options, List<string> leftOut)
+        private IEnumerable<FieldSchema> GenerateFields(EntityMetadata metadata, SchemaGeneratorOptions options, List<string> leftOut, List<string> filesLeftOut)
         {
             if (metadata.Attributes == null)
             {
@@ -234,7 +270,9 @@ namespace PPDS.Migration.Schema
 
                 // Always skip fields that are never writable (not valid for create AND not valid for update)
                 // These fields (like versionnumber) can never be imported, so no point exporting them
-                if (!isValidForCreate && !isValidForUpdate)
+                // A file column is read-only in metadata, but it holds data the user would miss: it is named below.
+                var isFile = attr is FileAttributeMetadata;
+                if (!isValidForCreate && !isValidForUpdate && !isFile)
                 {
                     _logger?.LogDebug("Skipping never-writable field {Field} on entity {Entity}",
                         attr.LogicalName, metadata.LogicalName);
@@ -252,6 +290,12 @@ namespace PPDS.Migration.Schema
                 // Skip non-custom fields if only custom requested
                 if (options.CustomFieldsOnly && attr.IsCustomAttribute != true)
                 {
+                    continue;
+                }
+
+                if (isFile)
+                {
+                    filesLeftOut.Add($"{metadata.LogicalName}.{attr.LogicalName}");
                     continue;
                 }
 
