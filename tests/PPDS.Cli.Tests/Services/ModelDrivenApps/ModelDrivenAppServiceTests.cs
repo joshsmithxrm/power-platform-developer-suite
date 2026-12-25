@@ -2266,4 +2266,56 @@ public class ModelDrivenAppServiceTests
         h.Client.Verify(c => c.ExecuteAsync(
             It.Is<OrganizationRequest>(r => r.GetType() != typeof(RetrieveUnpublishedMultipleRequest)), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    // ── --app names one app: unique name first, an ambiguous display name is refused ──
+
+    private static readonly Guid SecondAppId = new("aaaaaaaa-1111-1111-1111-222222222222");
+    private static readonly Guid ThirdAppId = new("aaaaaaaa-1111-1111-1111-333333333333");
+
+    private static void SetupMatchingApps(Harness h, params (Guid Id, string Name, string UniqueName)[] apps)
+        => h.Client.Setup(c => c.ExecuteAsync(
+                It.Is<OrganizationRequest>(r => r is RetrieveUnpublishedMultipleRequest
+                    && ((QueryExpression)((RetrieveUnpublishedMultipleRequest)r).Query).EntityName == "appmodule"),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((OrganizationRequest request, CancellationToken _) =>
+            {
+                var limit = ((QueryExpression)((RetrieveUnpublishedMultipleRequest)request).Query).TopCount ?? int.MaxValue;
+                var rows = apps.Take(limit).Select(a => new Entity("appmodule")
+                {
+                    ["appmoduleid"] = a.Id, ["name"] = a.Name, ["uniquename"] = a.UniqueName
+                });
+                return new RetrieveUnpublishedMultipleResponse { Results = { ["EntityCollection"] = new EntityCollection(rows.ToList()) } };
+            });
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task RemoveTable_TwoAppsWithTheDisplayName_IsRefusedAndNamesThem()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        SetupMatchingApps(h, (AppModuleId, "Sales", "new_Sales"), (SecondAppId, "Sales", "contoso_Sales"));
+
+        var act = () => h.Build().RemoveTableAsync("Sales", "account", new(null, false), null, default);
+
+        var error = (await act.Should().ThrowAsync<PpdsException>()).Which;
+        error.ErrorCode.Should().Be("ModelDrivenApp.AppAmbiguous");
+        error.UserMessage.Should().Contain("new_Sales").And.Contain("contoso_Sales");
+        h.WrittenSitemapXml.Should().BeNull();
+        h.ExecutedRequests.Should().NotContain(r => r.RequestName == "RemoveAppComponents");
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task RemoveTable_UniqueNameWinsOverOtherAppsDisplayName()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        SetupMatchingApps(h, (AppModuleId, "contoso_Sales", "new_Sales"), (SecondAppId, "contoso_Sales", "new_Sales2"),
+            (ThirdAppId, "Sales Hub", "contoso_Sales"));
+
+        await h.Build().RemoveTableAsync("contoso_Sales", "account", new(null, false), null, default);
+
+        var removed = Assert.Single(h.ExecutedRequests, r => r.RequestName == "RemoveAppComponents");
+        Assert.Equal(ThirdAppId, removed["AppId"]);
+    }
 }

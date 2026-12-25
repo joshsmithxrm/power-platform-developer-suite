@@ -730,8 +730,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         // so both draft and published apps are visible. Filter server-side to avoid over-fetching.
         var query = new QueryExpression("appmodule")
         {
-            ColumnSet = new ColumnSet("appmoduleid", "uniquename", "name"),
-            TopCount = 1
+            ColumnSet = new ColumnSet("appmoduleid", "uniquename", "name")
         };
 
         var nameFilter = new FilterExpression(LogicalOperator.Or);
@@ -751,13 +750,31 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, $"Failed to resolve app '{appName}'.", ex);
         }
 
-        var match = result.Entities.FirstOrDefault();
+        var matches = result.Entities.DistinctBy(e => e.GetAttributeValue<Guid>("appmoduleid")).ToList();
 
-        if (match == null)
+        if (matches.Count == 0)
         {
             throw new PpdsException(ModelDrivenAppErrorCodes.AppNotFound,
                 $"Model-driven app '{appName}' not found. Run 'ppds model-driven-app list' to see available apps.");
         }
+
+        // Display names are not unique, and one app's display name can be another app's unique name.
+        var byUniqueName = matches
+            .Where(e => string.Equals(e.GetAttributeValue<string>("uniquename"), appName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (byUniqueName.Count == 1)
+        {
+            matches = byUniqueName;
+        }
+
+        if (matches.Count > 1)
+        {
+            var candidates = matches.Select(e => e.GetAttributeValue<string>("uniquename")).Order(StringComparer.OrdinalIgnoreCase);
+            throw new PpdsException(ModelDrivenAppErrorCodes.AppAmbiguous,
+                $"More than one model-driven app matches '{appName}'. Use its unique name. Candidates: {string.Join(", ", candidates)}.");
+        }
+
+        var match = matches[0];
 
         return (
             match.GetAttributeValue<Guid>("appmoduleid"),
