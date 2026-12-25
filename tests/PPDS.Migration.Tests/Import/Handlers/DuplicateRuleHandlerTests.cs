@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using PPDS.Dataverse.Pooling;
+using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
 using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
@@ -100,6 +101,10 @@ public class DuplicateRuleHandlerTests
     [InlineData(0, 1, true)]
     [InlineData(1, 2, true)]
     [InlineData(null, null, true)]
+    // A package that PPDS exports has the status of a rule, but not its state.
+    [InlineData(null, 0, false)]
+    [InlineData(null, 1, true)]
+    [InlineData(null, 2, true)]
     public async Task PublishesARuleUnlessTheFileHasItAsUnpublished(int? state, int? status, bool published)
     {
         var sourceId = Guid.NewGuid();
@@ -125,6 +130,65 @@ public class DuplicateRuleHandlerTests
 
         requests.Count(request => request.RequestName == "PublishDuplicateRule").Should().Be(published ? 1 : 0);
         context.HandlerErrors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task UnpublishedRuleInAPackageWrittenByTheExport_IsNotPublished()
+    {
+        // As "ppds data export" writes a rule: the schema of duplicaterule has statuscode and no statecode.
+        var (unpublishedId, publishedId) = (Guid.NewGuid(), Guid.NewGuid());
+        var written = new MigrationData
+        {
+            Schema = new MigrationSchema
+            {
+                Entities =
+                [
+                    new EntitySchema
+                    {
+                        LogicalName = "duplicaterule", PrimaryIdField = "duplicateruleid",
+                        Fields =
+                        [
+                            new FieldSchema { LogicalName = "duplicateruleid", Type = "guid", IsPrimaryKey = true },
+                            new FieldSchema { LogicalName = "name", Type = "string" },
+                            new FieldSchema { LogicalName = "statuscode", Type = "status" }
+                        ]
+                    }
+                ]
+            },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["duplicaterule"] =
+                [
+                    new Entity("duplicaterule", unpublishedId) { ["name"] = "Off", ["statuscode"] = new OptionSetValue(0) },
+                    new Entity("duplicaterule", publishedId) { ["name"] = "On", ["statuscode"] = new OptionSetValue(2) }
+                ]
+            }
+        };
+        using var archive = new MemoryStream();
+        await new CmtDataWriter().WriteAsync(written, archive);
+        archive.Position = 0;
+        var read = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive);
+        read.EntityData["duplicaterule"].Should().OnlyContain(rule => !rule.Contains("statecode"));
+
+        var context = new ImportContext(
+            read,
+            new ExecutionPlan(),
+            new ImportOptions(),
+            new IdMappingCollection(),
+            new FieldMetadataCollection(new Dictionary<string, Dictionary<string, FieldValidity>>()));
+        context.IdMappings.AddMapping("duplicaterule", unpublishedId, unpublishedId);
+        context.IdMappings.AddMapping("duplicaterule", publishedId, publishedId);
+        var requests = new List<OrganizationRequest>();
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => requests.Add(request))
+            .ReturnsAsync(new OrganizationResponse());
+        _connectionPool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
+
+        await _handler.ExecuteAsync("duplicaterule", context, CancellationToken.None);
+
+        requests.Where(request => request.RequestName == "PublishDuplicateRule")
+            .Select(request => (Guid)request["DuplicateRuleId"]).Should().Equal(publishedId);
     }
 
     [Fact]

@@ -40,16 +40,24 @@ namespace PPDS.Migration.Import.Handlers
 
         /// <summary>
         /// Gets the rules that are unpublished in the file. A rule that is being published (status 1) isn't one of them,
-        /// nor is a rule whose state the file doesn't have.
+        /// nor is a rule of which the file has neither state nor status. A package that PPDS exports has the status
+        /// (0 for unpublished) but not the state of this table, so the status alone is enough.
         /// </summary>
         internal static HashSet<Guid> UnpublishedInFile(string entityLogicalName, ImportContext context)
         {
-            const int unpublishedState = 0, publishingStatus = 1;
+            const int unpublishedState = 0, unpublishedStatus = 0, publishingStatus = 1;
+            static bool Unpublished(Entity rule)
+            {
+                var state = rule.GetAttributeValue<OptionSetValue>("statecode")?.Value;
+                var status = rule.GetAttributeValue<OptionSetValue>("statuscode")?.Value;
+                return status != publishingStatus
+                    && (state == unpublishedState || (state == null && status == unpublishedStatus));
+            }
+
+
             return entityLogicalName.Equals("duplicaterule", StringComparison.OrdinalIgnoreCase)
                 && context.Data.EntityData.TryGetValue(entityLogicalName, out var rows)
-                ? rows.Where(rule => rule.GetAttributeValue<OptionSetValue>("statecode")?.Value == unpublishedState
-                    && rule.GetAttributeValue<OptionSetValue>("statuscode")?.Value != publishingStatus)
-                    .Select(rule => rule.Id).ToHashSet()
+                ? rows.Where(Unpublished).Select(rule => rule.Id).ToHashSet()
                 : [];
         }
 
