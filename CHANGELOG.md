@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### Changed
 
 - PPDS for VS Code has the same version as the CLI from now on and is released together with it, so extension 2.1.0 contains CLI 2.1.0. PPDS.Plugins keeps its own version. (#2541)
+- `forms` commands that write a form no longer refuse it because its Timeline has a setting that PPDS does not know, for example one that Microsoft added later. The form is sent with that setting as it is, and a warning names the setting: on stderr, and in `warnings` of the JSON result. Dataverse has a list of its own and refuses the form if the setting is not on it, for example because of a typo; the form then stays as it was. If the name is a letter or two off a known one, the warning says which. PPDS itself still refuses other errors, such as a wrong value for a known setting. Seven more settings are known now, for example `UClientEnableSearch` and `UClientNotesConfigurationJSON`. (#2639)
 
 #### Added
 

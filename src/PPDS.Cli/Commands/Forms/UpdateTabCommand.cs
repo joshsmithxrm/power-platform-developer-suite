@@ -171,11 +171,12 @@ public static class UpdateTabCommand
                 SolutionUniqueName: solution,
                 Publish: publish);
 
-            await formService.UpdateTabAsync(request, null, cancellationToken);
+            var warnings = new FormWarnings();
+            await formService.UpdateTabAsync(request, warnings, cancellationToken);
 
             if (globalOptions.IsJsonMode)
             {
-                writer.WriteSuccess(new { tab, message = "Tab updated." });
+                writer.WriteSuccess(new { tab, message = "Tab updated.", warnings = warnings.ForJson });
             }
             else
             {

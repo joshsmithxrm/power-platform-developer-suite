@@ -286,7 +286,7 @@ internal static partial class CommandLineChecks
     }
 
     /// <summary>How many letters to add, remove or replace to turn one text into the other, ignoring case.</summary>
-    private static int Distance(string first, string second)
+    internal static int Distance(string first, string second)
     {
         var row = Enumerable.Range(0, second.Length + 1).ToArray();
         for (var i = 1; i <= first.Length; i++)
