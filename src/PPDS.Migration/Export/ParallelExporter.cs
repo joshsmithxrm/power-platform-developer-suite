@@ -922,6 +922,26 @@ namespace PPDS.Migration.Export
             return result;
         }
 
+        /// <summary>The columns of the link table that hold the source and the target record.</summary>
+        private static (string Source, string Target) GetIntersectColumns(EntitySchema table, RelationshipSchema rel)
+        {
+            var primaryId = string.IsNullOrEmpty(table.PrimaryIdField) ? $"{table.LogicalName}id" : table.PrimaryIdField;
+            var target = rel.TargetEntityPrimaryKey ?? $"{rel.Entity2}id";
+
+            // Dataverse names the columns of a table linked to itself after its primary id, with "one" and "two" added.
+            // The source is always "one", the end that RelationshipProcessor associates it as. Some system
+            // relationships have other names (connectionroleid and associatedconnectionroleid) and are read as before.
+            var (one, two) = ($"{primaryId}one", $"{primaryId}two");
+            if (string.Equals(rel.Entity2, table.LogicalName, StringComparison.OrdinalIgnoreCase) &&
+                new[] { primaryId, one, two }.Contains(target, StringComparer.OrdinalIgnoreCase))
+            {
+                return (one, two);
+            }
+
+            // Only a schema that was just generated has the source column. A schema file does not carry it.
+            return (string.IsNullOrEmpty(rel.Entity1Attribute) ? primaryId : rel.Entity1Attribute, target);
+        }
+
         private async Task<List<ManyToManyRelationshipData>> ExportM2MRelationshipAsync(
             EntitySchema entitySchema,
             RelationshipSchema rel,
@@ -932,8 +952,7 @@ namespace PPDS.Migration.Export
         {
             // Query intersect entity to get all associations
             var intersectEntity = rel.IntersectEntity ?? rel.Name;
-            var sourceIdField = $"{entitySchema.LogicalName}id";
-            var targetIdField = rel.TargetEntityPrimaryKey ?? $"{rel.Entity2}id";
+            var (sourceIdField, targetIdField) = GetIntersectColumns(entitySchema, rel);
 
             // C4: validate and escape all values interpolated into FetchXML to prevent injection.
             ValidateLogicalName(intersectEntity, nameof(intersectEntity));
