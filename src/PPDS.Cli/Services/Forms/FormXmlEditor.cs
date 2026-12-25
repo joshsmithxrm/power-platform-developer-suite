@@ -177,8 +177,12 @@ internal static partial class FormXmlEditor
     // ── Fields ────────────────────────────────────────────────────────────
 
     internal static bool ContainsField(XElement section, string fieldLogicalName)
-        => section.Descendants("control").Any(control => string.Equals(
+        => section.Descendants("control").Any(control => !IsQuickView(control) && string.Equals(
             (string?)control.Attribute("datafieldname"), fieldLogicalName, StringComparison.OrdinalIgnoreCase));
+
+    // A quick view form control names its lookup column in datafieldname, but it is not the field.
+    private static bool IsQuickView(XElement control)
+        => string.Equals((string?)control.Attribute("classid"), ClassIdResolver.QuickViewClassId, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Returns the stored <c>datafieldname</c> spelling of a control in the section bound to the field (case-insensitive).
@@ -187,6 +191,7 @@ internal static partial class FormXmlEditor
     internal static string? FindStoredBinding(XElement section, string fieldLogicalName)
     {
         var matches = section.Descendants("control")
+            .Where(control => !IsQuickView(control))
             .Select(control => (string?)control.Attribute("datafieldname"))
             .Where(name => string.Equals(name, fieldLogicalName, StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -248,7 +253,7 @@ internal static partial class FormXmlEditor
         {
             // Scoped removal: remove the field only from the identified section.
             var control = section.Descendants("control")
-                .FirstOrDefault(c => string.Equals(
+                .FirstOrDefault(c => !IsQuickView(c) && string.Equals(
                     (string?)c.Attribute("datafieldname"), fieldLogicalName,
                     StringComparison.OrdinalIgnoreCase));
             RemoveCellAndPruneRow(control?.Parent);

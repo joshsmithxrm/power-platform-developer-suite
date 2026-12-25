@@ -79,6 +79,73 @@ public sealed class FormFieldBindingTests
         var control = Assert.Single(h.WrittenDocument().Descendants("rows").Single().Descendants("control"));
         Assert.Equal(FormFieldBindingHarness.Canonical, (string?)control.Attribute("datafieldname"));
     }
+
+    // A quick view form control carries the name of its lookup column in datafieldname, but it is not the lookup.
+    private const string QuickViewCell = """
+        <cell id="{33333333-3333-3333-3333-333333333333}"><control id="contactquickform" classid="{5C5600E0-1D6E-4205-A272-BE80DA87FD42}" datafieldname="primarycontactid">
+          <parameters><QuickForms>&lt;QuickFormIds /&gt;</QuickForms><ControlMode>Edit</ControlMode></parameters></control></cell>
+        """;
+    private const string LookupCell = """
+        <cell id="{34444444-4444-4444-4444-444444444444}"><control id="primarycontactid" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="primarycontactid" /></cell>
+        """;
+    private const string NameCell = """
+        <cell id="{35555555-5555-5555-5555-555555555555}"><control id="name" classid="{4273EDBD-AC1D-40d3-9FB2-095C621B552D}" datafieldname="name" /></cell>
+        """;
+
+    private static FormFieldBindingHarness QuickViewHarness(params string[] detailCells)
+    {
+        static string Section(string label, char id, IEnumerable<string> cells) => $$"""
+            <section name="{{label}}" id="{2{{id}}111111-1111-1111-1111-111111111111}" columns="1">
+              <labels><label description="{{label}}" languagecode="1036" /></labels>
+              <rows>{{string.Concat(cells.Select(cell => $"<row>{cell}</row>"))}}</rows></section>
+            """;
+        var h = new FormFieldBindingHarness(originalXml: $$"""
+            <form><tabs><tab name="tab" id="{11111111-1111-1111-1111-111111111111}">
+              <labels><label description="Tab" languagecode="1036" /></labels>
+              <columns><column width="100%"><sections>{{Section("Other", '1', [])}}{{Section("Details", '2', detailCells)}}</sections></column></columns>
+            </tab></tabs></form>
+            """);
+        h.Attributes.Add(new AttributeMetadataDto { LogicalName = "primarycontactid", SchemaName = "PrimaryContactId", DisplayName = "Primary Contact", AttributeType = "Lookup" });
+        return h;
+    }
+
+    private static string?[] ControlIds(XDocument doc, string section) => doc.Descendants("section")
+        .Single(s => (string?)s.Attribute("name") == section).Descendants("control").Select(c => (string?)c.Attribute("id")).ToArray();
+
+    [Fact]
+    public async Task Add_SectionHoldsOnlyTheLookupsQuickView_AddsTheLookup()
+    {
+        var h = QuickViewHarness(QuickViewCell);
+        var result = await h.Service.AddFieldsWithResultAsync(new("account", "Fixture", "Details", ["primarycontactid"]));
+        Assert.Equal(["primarycontactid"], result.AddedFields!);
+        Assert.Equal(["contactquickform", "primarycontactid"], ControlIds(h.WrittenDocument(), "Details"));
+    }
+
+    [Fact]
+    public async Task Remove_FromSection_RemovesTheLookupNotItsQuickView()
+    {
+        var h = QuickViewHarness(QuickViewCell, LookupCell);
+        await h.Service.RemoveFieldAsync(new("account", "Fixture", "primarycontactid", "Details"));
+        Assert.Equal(["contactquickform"], ControlIds(h.WrittenDocument(), "Details"));
+    }
+
+    [Fact]
+    public async Task Move_LookupNextToItsQuickView_MovesOnlyTheLookup()
+    {
+        var h = QuickViewHarness(LookupCell, QuickViewCell);
+        await h.Service.MoveFieldAsync(new("account", "Fixture", "primarycontactid", "Details", "Other"));
+        var written = h.WrittenDocument();
+        Assert.Equal(["primarycontactid"], ControlIds(written, "Other"));
+        Assert.Equal(["contactquickform"], ControlIds(written, "Details"));
+    }
+
+    [Fact]
+    public async Task ReorderStrict_LookupNextToItsQuickView_LeavesTheQuickViewInPlace()
+    {
+        var h = QuickViewHarness(LookupCell, QuickViewCell, NameCell);
+        await h.Service.ReorderFieldsStrictAsync(new("account", "Fixture", "Details", ["name", "primarycontactid"]));
+        Assert.Equal(["name", "contactquickform", "primarycontactid"], ControlIds(h.WrittenDocument(), "Details"));
+    }
 }
 
 internal sealed class FormFieldBindingHarness

@@ -11,6 +11,12 @@ internal static class ClassIdResolver
     /// <summary>The classid for sub-grid controls.</summary>
     public const string SubgridClassId = "{E7A81278-8635-4d9e-8D4D-59480B391C5B}";
 
+    /// <summary>
+    /// The classid for quick view form controls. Their <c>datafieldname</c> names the lookup column they follow,
+    /// but the control is not that column's field.
+    /// </summary>
+    public const string QuickViewClassId = "{5C5600E0-1D6E-4205-A272-BE80DA87FD42}";
+
     private static readonly Dictionary<string, string> ClassIds = new(StringComparer.OrdinalIgnoreCase)
     {
         ["String"]   = "{4273EDBD-AC1D-40d3-9FB2-095C621B552D}",
