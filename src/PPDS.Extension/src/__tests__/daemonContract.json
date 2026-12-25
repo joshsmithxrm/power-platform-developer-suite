@@ -19,7 +19,7 @@
   "dataSources/list": { "oneObject": false, "required": [], "optional": ["environmentUrl", "profileName"] },
   "env/config/get": { "oneObject": false, "required": ["environmentUrl"], "optional": [] },
   "env/config/remove": { "oneObject": false, "required": ["environmentUrl"], "optional": ["confirmLowerProtection"] },
-  "env/config/set": { "oneObject": false, "required": ["environmentUrl"], "optional": ["color", "confirmLowerProtection", "label", "type"] },
+  "env/config/set": { "oneObject": false, "required": ["environmentUrl"], "optional": ["clearColor", "color", "confirmLowerProtection", "label", "type"] },
   "env/list": { "oneObject": false, "required": [], "optional": ["filter", "forceRefresh", "profileName"] },
   "env/select": { "oneObject": false, "required": ["environment"], "optional": ["profileName"] },
   "env/who": { "oneObject": false, "required": [], "optional": [] },

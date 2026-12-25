@@ -954,9 +954,12 @@ export class DaemonClient implements vscode.Disposable {
      */
     async envConfigSet(params: {
         environmentUrl: string;
+        /** Left out: the saved label stays. Empty: it is removed. */
         label?: string;
         type?: string;
+        /** Left out: the saved color stays, unless `clearColor` removes it. */
         color?: string;
+        clearColor?: boolean;
         /**
          * The environment URL, sent only after the user confirmed in a modal that the change lowers
          * write protection. Without it the daemon refuses such a change with
