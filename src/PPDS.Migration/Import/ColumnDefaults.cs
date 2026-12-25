@@ -4,7 +4,7 @@ using System.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Metadata;
 
-namespace PPDS.Dataverse.Metadata;
+namespace PPDS.Migration.Import;
 
 /// <summary>
 /// The columns that Dataverse fills when a record is created without them. An update leaves such a column as it is.

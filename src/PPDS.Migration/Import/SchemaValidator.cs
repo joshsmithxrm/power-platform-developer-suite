@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
-using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;

@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Xrm.Sdk;
-using PPDS.Dataverse.Metadata;
 using PPDS.Migration.Progress;
 
 namespace PPDS.Migration.Import;

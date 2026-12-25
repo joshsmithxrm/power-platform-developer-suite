@@ -18,7 +18,7 @@ internal static class EnvironmentIdLookup
 {
     /// <summary>Why a Maker portal link cannot be given when the environment ID is not known.</summary>
     internal const string NotKnown =
-        "Environment ID is not available, so there is no Maker link: the profile has none saved, and the environment did not report one.";
+        "Environment ID is not available, so there is no Maker link: the profile has none saved, and the environment did not give one.";
 
     /// <summary>
     /// The environment ID, or null when neither the profile nor the environment has it, or the environment could not

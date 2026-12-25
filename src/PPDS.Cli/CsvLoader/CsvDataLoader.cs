@@ -13,6 +13,7 @@ using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Metadata;
+using PPDS.Migration.Import;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Progress;
 
