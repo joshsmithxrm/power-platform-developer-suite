@@ -14,12 +14,12 @@ internal static class ClassIdResolver
     private static readonly Dictionary<string, string> ClassIds = new(StringComparer.OrdinalIgnoreCase)
     {
         ["String"]   = "{4273EDBD-AC1D-40d3-9FB2-095C621B552D}",
-        ["Money"]    = "{533B9108-5A8B-42cb-BD37-52D1B8E7C741}",
+        ["Money"]    = "{533B9E00-756B-4312-95A0-DC888637AC78}",
         ["Picklist"] = "{3EF39988-22BB-4f0b-BBBE-64B5A3748AEE}",
         ["Lookup"]   = "{270BD3DB-D9AF-4782-9025-509E298DEC0A}",
         ["DateTime"] = "{5B773807-9FB2-42db-97C3-7A91EFF8ADFF}",
         ["Integer"]  = "{C6D124CA-7EDA-4a60-AEA9-7FB8D318B68F}",
-        ["Decimal"]  = "{C3EFE0C3-0EC6-42be-8349-CBD9079C5A6F}",
+        ["Decimal"]  = "{C3EFE0C3-0EC6-42be-8349-CBD9079DFD8E}",
         ["Boolean"]  = "{67FAC785-CD58-4f9f-ABB3-4B7DDC6ED5ED}",
         ["Memo"]     = "{E0DECE4B-6FC8-4a8f-A065-082708572369}",
     };
