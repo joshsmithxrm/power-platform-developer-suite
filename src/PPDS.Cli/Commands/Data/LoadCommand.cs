@@ -317,6 +317,7 @@ public static class LoadCommand
                 }
             });
 
+            using var writing = CommandCancellation.Writing();
             var result = await loader.LoadAsync(file.FullName, loadOptions, progress, cancellationToken);
 
             Console.Error.WriteLine();

@@ -627,10 +627,13 @@ export interface ConnectionReferencesListResponse {
     references: ConnectionReferenceInfoDto[];
     totalCount: number;
     filtersApplied: string[] | null;
+    /** Why no connection's status could be read. Absent when the connections were read. */
+    connectionStatusError?: string;
 }
 
 export interface ConnectionReferencesGetResponse {
     reference: ConnectionReferenceDetailDto;
+    connectionStatusError?: string;
 }
 
 export interface ConnectionReferencesAnalyzeResponse {

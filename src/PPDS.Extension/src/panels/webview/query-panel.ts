@@ -641,7 +641,8 @@ resultsWrapper.addEventListener('mousedown', (e) => {
         if (sortColumn === col) { sortAsc = !sortAsc; }
         else { sortColumn = col; sortAsc = true; }
         clearSelection();
-        sortAndRender();
+        // Through the filter, so that a sort keeps to it
+        resultsFilter.setItems(sortedRows());
         return;
     }
     // Skip selection when clicking a link or the hover copy button
@@ -982,7 +983,7 @@ function handleAppendResults(data: QueryResultResponse): void {
     currentPage++;
     paging = data;
     nextPage = hasNextPage(data);
-    resultsFilter.setItems(allRows);
+    resultsFilter.setItems(sortedRows());
     updateStatus(data);
     showLoadMore();
 }
@@ -1024,7 +1025,7 @@ function handleResultsCleared(message: string): void {
 /** Load More ended without a page, by Cancel or at the row limit: show the rows already loaded again. */
 function handleLoadMoreCancelled(message: string): void {
     resetExecuteBtn();
-    resultsFilter.setItems(allRows);
+    resultsFilter.setItems(sortedRows());
     loadMoreBar.style.display = nextPage ? '' : 'none';
     statusText.textContent = message;
     rowCountEl.textContent = rowCountText(allRows.length, paging, sentTopN);
@@ -1112,19 +1113,27 @@ function renderTable(rows: Record<string, unknown>[]): void {
     resultsWrapper.innerHTML = html;
 }
 
-function sortAndRender(): void {
-    if (sortColumn < 0) return;
+/** What a cell is ordered by: amounts and dates by their value, everything else by the text shown. */
+function sortKeyOf(cell: unknown): unknown {
+    if (!cell || typeof cell !== 'object' || !('formatted' in cell)) return cell;
+    const { value, formatted } = cell as { value?: unknown; formatted?: unknown };
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) return value;
+    // A choice is a number too, but its text is a label and does not write that number out
+    if (typeof value === 'number' && String(formatted).replace(/\D/g, '').startsWith(String(Math.trunc(Math.abs(value))))) return value;
+    return formatted || value;
+}
+
+/** The loaded rows in the order that the heading's arrow shows. */
+function sortedRows(): Record<string, unknown>[] {
+    if (sortColumn < 0) return allRows;
     const key = columnKey(columns[sortColumn]);
-    const sorted = [...allRows].sort((a, b) => {
-        let va: unknown = a[key], vb: unknown = b[key];
-        if (va && typeof va === 'object' && 'formatted' in (va as Record<string, unknown>)) va = (va as Record<string, unknown>).formatted || (va as Record<string, unknown>).value;
-        if (vb && typeof vb === 'object' && 'formatted' in (vb as Record<string, unknown>)) vb = (vb as Record<string, unknown>).formatted || (vb as Record<string, unknown>).value;
+    return [...allRows].sort((a, b) => {
+        const va = sortKeyOf(a[key]), vb = sortKeyOf(b[key]);
         if (va === null || va === undefined) return 1;
         if (vb === null || vb === undefined) return -1;
         if (typeof va === 'number' && typeof vb === 'number') return sortAsc ? va - vb : vb - va;
         return sortAsc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
     });
-    renderTable(sorted);
 }
 
 function copySelection(invertHeaders: boolean): void {

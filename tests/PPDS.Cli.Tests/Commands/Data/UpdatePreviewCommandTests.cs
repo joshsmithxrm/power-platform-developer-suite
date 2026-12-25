@@ -65,6 +65,27 @@ public sealed class UpdatePreviewCommandTests
     }
 
     [Fact]
+    public async Task DryRun_ShowsTheTableOfALookupToSeveralTables()
+    {
+        // The two records have the same id, so only the table tells that the value changes.
+        var target = Guid.NewGuid();
+        var id = _fake.Add("a", ("name", "Contoso"), ("customerid", new EntityReference("account", target) { Name = "Kim" }));
+        string[] args = ["--id", id.ToString(), "--dry-run", "--set", $"customerid=contact:{target}"];
+
+        var (exit, _, stderr) = await RunAsync(null, args);
+
+        exit.Should().Be(ExitCodes.Success);
+        Lines(stderr).Should().Contain($"customerid: Kim (account:{target}) -> contact:{target}");
+
+        var (_, stdout, _) = await RunAsync(null, [.. args, "--output-format", "json"]);
+        using var output = JsonDocument.Parse(stdout);
+        var change = output.RootElement.GetProperty("data").GetProperty("records")[0].GetProperty("changes")[0];
+        change.GetProperty("currentTable").GetString().Should().Be("account");
+        change.GetProperty("newTable").GetString().Should().Be("contact");
+        change.GetProperty("newValue").GetString().Should().Be(target.ToString());
+    }
+
+    [Fact]
     public async Task DryRun_Json_GivesBothValuesOfEveryRecord()
     {
         for (var i = 0; i < 12; i++)
@@ -266,6 +287,7 @@ public sealed class UpdatePreviewCommandTests
             ColumnValueTestSupport.Text("secret"), ColumnValueTestSupport.Text("writeonly"), ColumnValueTestSupport.Text("code"),
             ColumnValueTestSupport.Choice("industrycode", 1, 2), ColumnValueTestSupport.Currency("revenue", 2),
             ColumnValueTestSupport.Decimal("price", 2), ColumnValueTestSupport.Lookup("primarycontactid", "contact"),
+            ColumnValueTestSupport.Lookup("customerid", "account", "contact"),
             ColumnValueTestSupport.Date("birthdate", DateTimeBehavior.DateOnly, DateTimeFormat.DateOnly),
             ColumnValueTestSupport.Date("createdon", DateTimeBehavior.UserLocal, DateTimeFormat.DateAndTime),
             ColumnValueTestSupport.YesNo("donotemail"), ColumnValueTestSupport.MultiChoice("interests"), ColumnValueTestSupport.MultiChoice("morechoices"),

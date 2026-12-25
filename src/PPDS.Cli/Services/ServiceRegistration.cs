@@ -154,9 +154,10 @@ public static class ServiceRegistration
             if (string.IsNullOrEmpty(connectionInfo.EnvironmentId))
             {
                 throw new PpdsException(ErrorCodes.Validation.RequiredField,
-                    "Environment ID is not available. Power Apps Admin API operations require an environment " +
-                    "that was resolved through Global Discovery Service. Direct URL connections do not provide " +
-                    "the environment ID needed for connection operations.");
+                    ConnectionSignIn.LimitOf(connectionInfo.Profile) is { } limit
+                        ? $"{limit} {ConnectionSignIn.NextStep}"
+                        : "The Power Platform ID of this environment is not known, because an environment's address does not " +
+                          "give it. Name the environment instead: '--environment <environment name>'. 'ppds env list' shows the names.");
             }
 
             // Create token provider from profile

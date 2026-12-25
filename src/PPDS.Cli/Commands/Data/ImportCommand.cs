@@ -523,6 +523,7 @@ public static class ImportCommand
             };
 
             importStarted = true;
+            using var writing = CommandCancellation.Writing();
             var result = await importer.ImportAsync(
                 data.FullName,
                 importOptions,

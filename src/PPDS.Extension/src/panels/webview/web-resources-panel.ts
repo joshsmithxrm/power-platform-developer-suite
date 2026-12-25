@@ -102,7 +102,16 @@ function managedBadgeHtml(isManaged: boolean): string {
 // ── Selected rows tracking ──
 const selectedIds = new Set<string>();
 
+/** Highlights exactly the chosen rows among those drawn; rows drawn later get it from `rowClassName`. */
+function markSelectedRows(): void {
+    content.querySelectorAll<HTMLElement>('.data-table-row').forEach(row => {
+        row.classList.toggle('selected', selectedIds.has(row.dataset.id ?? ''));
+    });
+}
+
 function updatePublishButton(): void {
+    // The count is on the button: chosen rows can be scrolled away or hidden by the search.
+    publishBtn.textContent = selectedIds.size > 0 ? `Publish (${selectedIds.size})` : 'Publish';
     publishBtn.disabled = selectedIds.size === 0;
     publishBtn.title = selectedIds.size > 0
         ? `Publish ${selectedIds.size} selected web resource${selectedIds.size !== 1 ? 's' : ''}`
@@ -126,16 +135,19 @@ const table = new DataTable<WebResourceInfoDto>({
                 }
                 return escapeHtml(r.name);
             },
+            sortValue: (r) => r.name,
         },
         {
             key: 'displayName',
             label: 'Display Name',
             render: (r) => escapeHtml(r.displayName ?? '\u2014'),
+            sortValue: (r) => r.displayName ?? '\u2014',
         },
         {
             key: 'typeName',
             label: 'Type',
             render: (r) => typeBadgeHtml(r.typeName),
+            sortValue: (r) => r.typeName,
         },
         {
             key: 'isManaged',
@@ -152,6 +164,7 @@ const table = new DataTable<WebResourceInfoDto>({
             key: 'createdOn',
             label: 'Created On',
             render: (r) => escapeHtml(formatDateTime(r.createdOn)),
+            sortValue: (r) => r.createdOn ?? '',
         },
         {
             key: 'modifiedBy',
@@ -162,6 +175,7 @@ const table = new DataTable<WebResourceInfoDto>({
             key: 'modifiedOn',
             label: 'Modified On',
             render: (r) => escapeHtml(formatDateTime(r.modifiedOn)),
+            sortValue: (r) => r.modifiedOn ?? '',
         },
     ],
     getRowId: (r) => r.id,
@@ -173,12 +187,11 @@ const table = new DataTable<WebResourceInfoDto>({
             selectedIds.add(r.id);
         }
         updatePublishButton();
-        // Update row visual
-        const row = content.querySelector(`[data-id="${CSS.escape(r.id)}"]`);
-        if (row) {
-            row.classList.toggle('selected', selectedIds.has(r.id));
-        }
+        // The table's own single selection would highlight only the row clicked last
+        table.clearSelection();
+        markSelectedRows();
     },
+    rowClassName: (r) => selectedIds.has(r.id) ? 'selected' : null,
     defaultSortKey: 'name',
     defaultSortDirection: 'asc',
     statusEl: statusText,
@@ -215,7 +228,7 @@ content.addEventListener('click', (e) => {
             vscode.postMessage({ command: 'openWebResource', id, name, isTextType, webResourceType });
         }
     }
-});
+}, true); // Capture phase, so that opening a file does not also select its row
 
 // ── Button handlers ──
 refreshBtn.addEventListener('click', () => {
@@ -253,7 +266,9 @@ textOnlyCb.addEventListener('change', () => {
 });
 
 // ── Search filter ──
-function applySearchFilter(): void {
+/** `grown` says that the list has only grown, so the table keeps its place. */
+function applySearchFilter(grown = false): void {
+    cancelPageDraw();
     if (!allResources) return;
     const term = searchTerm.toLowerCase();
     const filtered = term.length === 0
@@ -263,9 +278,19 @@ function applySearchFilter(): void {
             || (r.displayName ?? '').toLowerCase().includes(term)
             || r.typeName.toLowerCase().includes(term)
         );
-    table.setItems(filtered);
+    if (grown) table.updateItems(filtered);
+    else table.setItems(filtered);
     // WR-03: Update server-search banner visibility
     updateServerSearchBanner();
+}
+
+/** Pages arrive faster than a long list can be sorted and drawn, so several share one drawing (#2632). */
+const PAGE_DRAW_DELAY_MS = 200;
+let pageDrawTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelPageDraw(): void {
+    if (pageDrawTimer !== null) clearTimeout(pageDrawTimer);
+    pageDrawTimer = null;
 }
 
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -347,21 +372,22 @@ onHostMessage<WebResourcesPanelHostToWebview>(msg => {
             serverTotalCount = msg.totalCount;
             isLoadingMore = msg.loadedSoFar < msg.totalCount;
             allResources = (allResources ?? []).concat(msg.resources);
-            applySearchFilter();
+            pageDrawTimer ??= setTimeout(() => applySearchFilter(true), PAGE_DRAW_DELAY_MS);
             break;
         case 'webResourcesLoadComplete':
             // WR-04: All pages received for this request
             if (msg.requestId !== lastRequestId) break;
             serverTotalCount = msg.totalCount;
             isLoadingMore = false;
-            // Re-render status bar and hide the server-search banner if showing
-            applySearchFilter();
+            // Draw what is still waiting, and hide the server-search banner if showing
+            applySearchFilter(true);
             break;
         case 'filterState':
             solutionFilter.setSelectedId(msg.solutionId);
             textOnlyCb.checked = msg.textOnly;
             break;
         case 'loading':
+            cancelPageDraw();
             if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading web resources...</div></div>';
             statusText.textContent = 'Loading...';
@@ -373,6 +399,7 @@ onHostMessage<WebResourcesPanelHostToWebview>(msg => {
         case 'error':
             (refreshBtn as HTMLButtonElement).disabled = false;
             refreshBtn.textContent = 'Refresh';
+            cancelPageDraw();
             content.innerHTML = '<div class="error-state">' + escapeHtml(msg.message) + '</div>';
             statusText.textContent = 'Error';
             isLoadingMore = false;
@@ -384,6 +411,7 @@ onHostMessage<WebResourcesPanelHostToWebview>(msg => {
                 statusText.textContent = `Published ${msg.count} web resource${msg.count !== 1 ? 's' : ''} successfully`;
                 selectedIds.clear();
                 updatePublishButton();
+                markSelectedRows();
             }
             break;
         case 'daemonReconnected':

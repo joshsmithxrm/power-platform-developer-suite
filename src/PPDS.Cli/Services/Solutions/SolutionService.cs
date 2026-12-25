@@ -286,8 +286,6 @@ public class SolutionService : ISolutionService
         int? componentType = null,
         CancellationToken cancellationToken = default)
     {
-        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-
         var query = new QueryExpression(SolutionComponent.EntityLogicalName)
         {
             ColumnSet = new ColumnSet(
@@ -296,7 +294,12 @@ public class SolutionService : ISolutionService
                 SolutionComponent.Fields.ComponentType,
                 SolutionComponent.Fields.RootComponentBehavior,
                 SolutionComponent.Fields.IsMetadata),
-            Orders = { new OrderExpression(SolutionComponent.Fields.ComponentType, OrderType.Ascending) }
+            Orders =
+            {
+                new OrderExpression(SolutionComponent.Fields.ComponentType, OrderType.Ascending),
+                new OrderExpression(SolutionComponent.Fields.SolutionComponentId, OrderType.Ascending) // a unique sort keeps the pages apart
+            },
+            PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 }
         };
 
         query.Criteria.AddCondition(SolutionComponent.Fields.SolutionId, ConditionOperator.Equal, solutionId);
@@ -308,20 +311,31 @@ public class SolutionService : ISolutionService
 
         _logger.LogDebug("Getting components for solution: {SolutionId}, componentType: {ComponentType}", solutionId, componentType);
 
-        EntityCollection results;
-        try
+        var rows = new List<Entity>();
+        string envUrl;
+        while (true)
         {
-            results = await client.RetrieveMultipleAsync(query, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            throw new PpdsException(
-                ErrorCodes.Solution.GetComponentsFailed,
-                $"Failed to retrieve components for solution '{solutionId}' from Dataverse.",
-                ex);
-        }
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
 
-        var envUrl = client.ConnectedOrgUniqueName ?? client.ConnectedOrgId?.ToString() ?? "default";
+            EntityCollection results;
+            try
+            {
+                results = await client.RetrieveMultipleAsync(query, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new PpdsException(
+                    ErrorCodes.Solution.GetComponentsFailed,
+                    $"Failed to retrieve components for solution '{solutionId}' from Dataverse.",
+                    ex);
+            }
+
+            rows.AddRange(results.Entities);
+            envUrl = client.ConnectedOrgUniqueName ?? client.ConnectedOrgId?.ToString() ?? "default";
+            if (!results.MoreRecords) break;
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = results.PagingCookie;
+        }
 
         // Resolve component type names (uses cache after first call per env)
         Dictionary<int, string> resolvedTypeNames;
@@ -335,7 +349,7 @@ public class SolutionService : ISolutionService
             resolvedTypeNames = ComponentTypeNames;
         }
 
-        var components = results.Entities.Select(e =>
+        var components = rows.Select(e =>
         {
             var type = e.GetAttributeValue<OptionSetValue>(SolutionComponent.Fields.ComponentType)?.Value ?? 0;
             var typeName = resolvedTypeNames.TryGetValue(type, out var name)

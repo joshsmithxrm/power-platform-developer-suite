@@ -1,4 +1,8 @@
 using System.CommandLine;
+using Microsoft.Extensions.DependencyInjection;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services;
 
 namespace PPDS.Cli.Commands.Connections;
 
@@ -34,5 +38,26 @@ public static class ConnectionsCommandGroup
         command.Subcommands.Add(GetCommand.Create());
 
         return command;
+    }
+
+    /// <summary>Connects for a connections command. A sign-in that cannot look the environment up gets the same message
+    /// here, for an environment's name, as the connection service gives for its address.</summary>
+    internal static async Task<ServiceProvider> ConnectAsync(
+        string? profile, string? environment, GlobalOptionValues globalOptions, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ProfileServiceFactory.CreateFromProfilesAsync(
+                profile,
+                environment,
+                globalOptions.Verbose,
+                globalOptions.Debug,
+                ProfileServiceFactory.DefaultDeviceCodeCallback,
+                cancellationToken);
+        }
+        catch (EnvironmentLookupNotSupportedException ex) when (ConnectionSignIn.LimitOf(ex.Profile) is { } limit)
+        {
+            throw new PpdsException(ErrorCodes.Operation.NotSupported, $"{limit} {ConnectionSignIn.NextStep}", ex);
+        }
     }
 }

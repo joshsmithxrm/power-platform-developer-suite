@@ -917,6 +917,22 @@ public class ModelDrivenAppServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
+    public async Task RemoveTable_ListedInTwoAreas_RemovesEveryEntry()
+    {
+        var h = new Harness();
+        h.Setup("<SiteMap><Area Id='sales' Title='Sales'><Group Id='g1' Title='Core'><SubArea Id='s1' Entity='account' Title='Accounts'/>"
+            + "<SubArea Id='s2' Entity='contact' Title='Contacts'/></Group></Area>"
+            + "<Area Id='service' Title='Service'><Group Id='g2' Title='Core'><SubArea Id='s3' Entity='account' Title='Customers'/></Group></Area></SiteMap>",
+            DefaultEntities);
+
+        await h.Build().RemoveTableAsync(AppName, "account", new(null, false), null, default);
+
+        var left = Assert.Single(XDocument.Parse(h.WrittenSitemapXml!).Descendants("SubArea"));
+        Assert.Equal("s2", (string?)left.Attribute("Id"));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
     public async Task RemoveTable_RemovesEntityComponentViaRemoveAppComponents()
     {
         var h = new Harness();
@@ -2265,5 +2281,85 @@ public class ModelDrivenAppServiceTests
         h.Client.Verify(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.ExecuteAsync(
             It.Is<OrganizationRequest>(r => r.GetType() != typeof(RetrieveUnpublishedMultipleRequest)), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // ── --app names one app: unique name first, an ambiguous display name is refused ──
+
+    private static readonly Guid SecondAppId = new("aaaaaaaa-1111-1111-1111-222222222222");
+    private static readonly Guid ThirdAppId = new("aaaaaaaa-1111-1111-1111-333333333333");
+
+    private static void SetupMatchingApps(Harness h, params (Guid Id, string Name, string UniqueName)[] apps)
+        => h.Client.Setup(c => c.ExecuteAsync(
+                It.Is<OrganizationRequest>(r => r is RetrieveUnpublishedMultipleRequest
+                    && ((QueryExpression)((RetrieveUnpublishedMultipleRequest)r).Query).EntityName == "appmodule"),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((OrganizationRequest request, CancellationToken _) =>
+            {
+                var limit = ((QueryExpression)((RetrieveUnpublishedMultipleRequest)request).Query).TopCount ?? int.MaxValue;
+                var rows = apps.Take(limit).Select(a => new Entity("appmodule")
+                {
+                    ["appmoduleid"] = a.Id, ["name"] = a.Name, ["uniquename"] = a.UniqueName
+                });
+                return new RetrieveUnpublishedMultipleResponse { Results = { ["EntityCollection"] = new EntityCollection(rows.ToList()) } };
+            });
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task RemoveTable_TwoAppsWithTheDisplayName_IsRefusedAndNamesThem()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        SetupMatchingApps(h, (AppModuleId, "Sales", "new_Sales"), (SecondAppId, "Sales", "contoso_Sales"));
+
+        var act = () => h.Build().RemoveTableAsync("Sales", "account", new(null, false), null, default);
+
+        var error = (await act.Should().ThrowAsync<PpdsException>()).Which;
+        error.ErrorCode.Should().Be("ModelDrivenApp.AppAmbiguous");
+        error.UserMessage.Should().Contain("new_Sales").And.Contain("contoso_Sales");
+        h.WrittenSitemapXml.Should().BeNull();
+        h.ExecutedRequests.Should().NotContain(r => r.RequestName == "RemoveAppComponents");
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task RemoveTable_UniqueNameWinsOverOtherAppsDisplayName()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        SetupMatchingApps(h, (AppModuleId, "contoso_Sales", "new_Sales"), (SecondAppId, "contoso_Sales", "new_Sales2"),
+            (ThirdAppId, "Sales Hub", "contoso_Sales"));
+
+        await h.Build().RemoveTableAsync("contoso_Sales", "account", new(null, false), null, default);
+
+        var removed = Assert.Single(h.ExecutedRequests, r => r.RequestName == "RemoveAppComponents");
+        Assert.Equal(ThirdAppId, removed["AppId"]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "Unit")]
+    public async Task ComponentCounts_IncludeEveryPage(bool list)
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var rows = Enumerable.Range(0, 7000).Select(_ => new Entity("appmodulecomponent")
+        {
+            ["componenttype"] = new OptionSetValue(1),
+            ["am.appmoduleid"] = new AliasedValue("appmodule", "appmoduleid", AppModuleId)
+        }).ToList();
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "appmodulecomponent"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) =>
+            {
+                // As Dataverse does: at most 5,000 rows, with MoreRecords when there are others.
+                var skip = Math.Max(((QueryExpression)query).PageInfo?.PageNumber ?? 1, 1) * 5000 - 5000;
+                return new EntityCollection(rows.Skip(skip).Take(5000).ToList()) { MoreRecords = rows.Count > skip + 5000, PagingCookie = "cookie" };
+            });
+
+        var count = list
+            ? Assert.Single(await h.Build().ListAppsAsync(default)).ComponentCount
+            : (await h.Build().GetAppAsync(AppName, default)).EntityCount;
+
+        Assert.Equal(7000, count);
     }
 }

@@ -455,6 +455,31 @@ public sealed class DeploySkipsNothingTests : IDisposable
         Assert.Contains("remove-parameter contoso_Api Value --direction output", output);
     }
 
+    // Entity and EntityCollection without a table are open types, which a new Custom API could already have.
+    [Theory]
+    [InlineData("Entity", true)]
+    [InlineData("EntityCollection", true)]
+    [InlineData("EntityReference", false)]
+    public async Task ParameterWithoutATable_IsAddedToARegisteredApiIfItsTypeCanBeOpen(string type, bool added)
+    {
+        var api = ApiWithParameters();
+        api.Parameters!.Add(new() { Name = "Result", Type = type, Direction = "Output" });
+
+        var (exit, output) = await DeployExistingAsync(api, dryRun: false);
+
+        if (added)
+        {
+            Assert.True(exit == ExitCodes.Success, output);
+            Assert.Equal(["AddParameterAsync"], CustomApiWrites());
+        }
+        else
+        {
+            Assert.Equal(ExitCodes.InvalidArguments, exit);
+            Assert.Contains("logicalEntityName is required", output);
+            VerifyNoWrites();
+        }
+    }
+
     // The file does not give a display name, so one that was changed in Dataverse stays.
     [Fact]
     public async Task OmittedParameterDisplayName_IsNotOverwritten()

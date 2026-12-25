@@ -358,10 +358,17 @@ public static class EnvCommandGroup
         try
         {
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
-            var store = localProvider.GetRequiredService<ProfileStore>();
-            var collection = await store.LoadAsync(cancellationToken);
 
-            var profile = ProfileServiceFactory.SelectProfileOrActive(collection, profileSelector);
+            // As for every connecting command: without --profile, the sign-in variables win over the active profile.
+            var profile = profileSelector is null ? EnvironmentVariableAuth.TryCreateProfile()?.Profile : null;
+            var fromVariables = profile != null;
+            if (profile == null)
+            {
+                var store = localProvider.GetRequiredService<ProfileStore>();
+                var collection = await store.LoadAsync(cancellationToken);
+                profile = ProfileServiceFactory.SelectProfileOrActive(collection, profileSelector);
+            }
+
             if (profile == null)
             {
                 if (outputFormat == OutputFormat.Json)
@@ -382,7 +389,17 @@ public static class EnvCommandGroup
             string environmentName;
             string? environmentId = null;
 
-            if (!string.IsNullOrWhiteSpace(environmentOverride))
+            if (fromVariables)
+            {
+                // The variables name the environment. The connection below refuses an --environment that differs from it.
+                environmentUrl = string.IsNullOrWhiteSpace(environmentOverride) ? profile.Environment!.Url : environmentOverride;
+                environmentName = profile.Environment!.Url;
+                if (outputFormat != OutputFormat.Json)
+                {
+                    ConsoleHeader.WriteConnectedAs(profile, environmentName);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(environmentOverride))
             {
                 // Resolve the override environment using multi-layer resolution
                 if (outputFormat != OutputFormat.Json)

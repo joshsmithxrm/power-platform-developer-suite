@@ -54,6 +54,21 @@ public sealed class PluginExtractionMergeTests
         Assert.False(sync.IsSpecified("asyncAutoDelete"));
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("1.0", false)]
+    [InlineData("2.0", true)] // a 2.0 file resets what extraction does not say
+    public void StepSwitchedOffInTheFile_StaysOffUnlessTheFileResetsValues(string? version, bool expected)
+    {
+        var old = PluginRegistrationJson.Deserialize($$"""
+            {{{(version is null ? "" : $"\"version\":\"{version}\",")}}"assemblies":[{"name":"Offline","types":[{"typeName":"Offline.Handler",
+            "steps":[{"name":"handler","message":"Update","entity":"account","stage":"PostOperation","enabled":false}]}]}]}
+            """)!;
+        var fresh = Step();
+        Merge(Assembly(fresh), old);
+        Assert.Equal(expected, fresh.Enabled);
+    }
+
     [Fact]
     public void SecondaryEntitySiblings_RetainTheirOwnSettings()
     {

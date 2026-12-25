@@ -205,6 +205,7 @@ public static class NupkgExtractor
                 PackageContentSha256 = Convert.ToHexString(SHA256.HashData(nupkgContent)).ToLowerInvariant(),
                 AllTypeNames = primary.AllTypeNames.Distinct(StringComparer.Ordinal).ToList(),
                 RuntimePluginTypeNames = primary.RuntimePluginTypeNames,
+                ExtractionWarnings = primary.ExtractionWarnings,
                 Types = primary.Types,
                 CustomApis = primary.CustomApis
             };

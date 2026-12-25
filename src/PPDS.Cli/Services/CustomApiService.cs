@@ -615,12 +615,8 @@ public sealed class CustomApiService : ICustomApiService
                 $"Direction '{parameter.Direction}' is invalid. Must be 'Request' or 'Response'.");
         }
 
-        // Types requiring logical entity name
-        var entityTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Entity", "EntityCollection", "EntityReference"
-        };
-        if (entityTypes.Contains(parameter.Type) && string.IsNullOrWhiteSpace(parameter.LogicalEntityName))
+        // Entity and EntityCollection without a logical entity name are open types, which Dataverse supports.
+        if (string.Equals(parameter.Type, "EntityReference", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(parameter.LogicalEntityName))
         {
             throw new PpdsException(
                 ErrorCodes.CustomApi.ValidationFailed,
