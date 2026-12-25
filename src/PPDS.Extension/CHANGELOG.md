@@ -34,7 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Connection References: search finds references further down the list** — in a long list the search could count a match and show an empty list, and a click on a column heading brought back references that did not match. The list now holds exactly the matches.
 - **Data Explorer: sorting FetchXML results orders dates and amounts by value** — they sorted by the text shown, a click on a heading showed the filtered-out rows again, and **Load More** dropped the order. Sorting now keeps to the filter and holds for the rows that are loaded later.
 - **Open in Notebook keeps the Data Explorer's environment** — the new notebook was not bound to an environment, so its queries ran on the profile's default. It is now bound to the environment of the panel.
-- **A notebook opened from the query history keeps the query's environment** — the notebook button in **Query History** passed on only the query, so the notebook ran it on the profile's default environment. It is now bound to the environment the query ran on. A history entry without an environment still opens an unbound notebook, which says "Not selected".
+- **A notebook opened from the query history keeps the query's environment** — the notebook button in **Query History** passed on only the query, so the notebook was not bound to an environment and ran on the profile's default one. The history lists the queries of that same environment, so the result was wrong only when the default was changed afterwards. The notebook is now bound to the environment the query ran on and stays there.
 
 ## [2.0.2] - 2026-12-24
 

@@ -3072,19 +3072,6 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     /// String, Integer or DateTime column must name one that type takes. A date behaviour that is given, blank included,
     /// must name one. Checked before anything is read.
     /// </summary>
-    /// <summary>
-    /// Only a Choice and a Boolean column keep a default. Dataverse accepts one for a multi-select choice and drops it,
-    /// and the other types never send it, so the create reported a default that the column does not have.
-    /// </summary>
-    private static void ValidateCreateDefaultValue(CreateColumnRequest request)
-    {
-        if (request.DefaultValue.HasValue && request.ColumnType is not (SchemaColumnType.Choice or SchemaColumnType.Boolean))
-            throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
-                $"DefaultValue does not apply to a column of type {request.ColumnType}. Only Choice and Boolean columns keep a default" +
-                (request.ColumnType == SchemaColumnType.Choices ? "; Dataverse drops it for a multi-select choice" : "") +
-                ". Nothing was changed.", "DefaultValue");
-    }
-
     private static void ValidateCreateColumnText(CreateColumnRequest request)
     {
         if (!string.IsNullOrWhiteSpace(request.RequiredLevel))
@@ -3099,6 +3086,19 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SchemaColumnType.DateTime => (object?)ParseDateTimeFormat(request.Format),
             _ => null
         };
+    }
+
+    /// <summary>
+    /// Only a Choice and a Boolean column keep a default. Dataverse accepts one for a multi-select choice and drops it,
+    /// and the other types never send it, so the create reported a default that the column does not have.
+    /// </summary>
+    private static void ValidateCreateDefaultValue(CreateColumnRequest request)
+    {
+        if (request.DefaultValue.HasValue && request.ColumnType is not (SchemaColumnType.Choice or SchemaColumnType.Boolean))
+            throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
+                $"DefaultValue does not apply to a column of type {request.ColumnType}. Only Choice and Boolean columns keep a default" +
+                (request.ColumnType == SchemaColumnType.Choices ? "; Dataverse drops it for a multi-select choice" : "") +
+                ". Nothing was changed.", "DefaultValue");
     }
 
     /// <summary>
