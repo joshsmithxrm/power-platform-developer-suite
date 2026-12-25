@@ -75,7 +75,8 @@ namespace PPDS.Migration.Import
                                 attr.IsValidForCreate ?? false,
                                 attr.IsValidForUpdate ?? false)
                             {
-                                IsSystemRequired = attr.RequiredLevel?.Value == AttributeRequiredLevel.SystemRequired
+                                IsSystemRequired = attr.RequiredLevel?.Value == AttributeRequiredLevel.SystemRequired,
+                                HasCreateDefault = ColumnDefaults.FillsOnCreate(attr)
                             };
                         }
                     }

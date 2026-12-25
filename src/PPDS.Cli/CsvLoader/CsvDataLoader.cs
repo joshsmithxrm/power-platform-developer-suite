@@ -13,6 +13,7 @@ using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Metadata;
+using PPDS.Migration.Import;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Progress;
 
@@ -358,9 +359,16 @@ public sealed class CsvDataLoader
 
         _logger?.LogInformation("Built {Count} entities from CSV", entities.Count);
 
+        var defaultsWarning = CreateDefaultsWarning(headers, mappings, attributesByName, entities);
+
         // 8. Dry-run mode - just return validation results
         if (options.DryRun)
         {
+            if (defaultsWarning != null)
+            {
+                warnings.Insert(0, defaultsWarning); // first: only the first ten warnings are printed
+            }
+
             stopwatch.Stop();
             return new LoadResult
             {
@@ -417,6 +425,14 @@ public sealed class CsvDataLoader
             RefusedBatch = bulkError.RefusedBatch
         }).ToList();
 
+        // A default is only filled in when a record is created, so the warning is left out when it is certain that none was.
+        var noneCreated = unconfirmed == 0
+            && (bulkResult.SuccessCount == 0 || (bulkResult.CreatedCount == 0 && bulkResult.UpdatedCount == bulkResult.SuccessCount));
+        if (defaultsWarning != null && !noneCreated)
+        {
+            warnings.Insert(0, defaultsWarning); // first: only the first ten warnings are printed
+        }
+
         stopwatch.Stop();
 
         return new LoadResult
@@ -434,6 +450,25 @@ public sealed class CsvDataLoader
             Errors = errors,
             Warnings = warnings
         };
+    }
+
+    /// <summary>
+    /// An empty cell is not sent, and Dataverse then fills a choice or yes/no column that has a default in a new record.
+    /// Says for how many rows and in which columns, or null if there are none.
+    /// </summary>
+    private static string? CreateDefaultsWarning(
+        string[] headers,
+        Dictionary<string, ColumnMappingEntry> mappings,
+        Dictionary<string, AttributeMetadata> attributesByName,
+        List<Entity> entities)
+    {
+        var filled = headers
+            .Select(h => TryGetMappedColumn(mappings, h, out _, out var field) ? attributesByName.GetValueOrDefault(field) : null)
+            .OfType<AttributeMetadata>()
+            .Where(ColumnDefaults.FillsOnCreate)
+            .Select(a => a.LogicalName);
+        var (records, columns) = ColumnDefaults.Missing(filled, entities);
+        return records == 0 ? null : $"{records:N0} of {entities.Count:N0} row(s) {ColumnDefaults.Describe(columns)}";
     }
 
     private async Task<EntityMetadata> RetrieveEntityMetadataAsync(
