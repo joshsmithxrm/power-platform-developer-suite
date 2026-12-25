@@ -102,7 +102,16 @@ function managedBadgeHtml(isManaged: boolean): string {
 // ── Selected rows tracking ──
 const selectedIds = new Set<string>();
 
+/** Highlights exactly the chosen rows among those drawn; rows drawn later get it from `rowClassName`. */
+function markSelectedRows(): void {
+    content.querySelectorAll<HTMLElement>('.data-table-row').forEach(row => {
+        row.classList.toggle('selected', selectedIds.has(row.dataset.id ?? ''));
+    });
+}
+
 function updatePublishButton(): void {
+    // The count is on the button: chosen rows can be scrolled away or hidden by the search.
+    publishBtn.textContent = selectedIds.size > 0 ? `Publish (${selectedIds.size})` : 'Publish';
     publishBtn.disabled = selectedIds.size === 0;
     publishBtn.title = selectedIds.size > 0
         ? `Publish ${selectedIds.size} selected web resource${selectedIds.size !== 1 ? 's' : ''}`
@@ -173,12 +182,11 @@ const table = new DataTable<WebResourceInfoDto>({
             selectedIds.add(r.id);
         }
         updatePublishButton();
-        // Update row visual
-        const row = content.querySelector(`[data-id="${CSS.escape(r.id)}"]`);
-        if (row) {
-            row.classList.toggle('selected', selectedIds.has(r.id));
-        }
+        // The table's own single selection would highlight only the row clicked last
+        table.clearSelection();
+        markSelectedRows();
     },
+    rowClassName: (r) => selectedIds.has(r.id) ? 'selected' : null,
     defaultSortKey: 'name',
     defaultSortDirection: 'asc',
     statusEl: statusText,
@@ -215,7 +223,7 @@ content.addEventListener('click', (e) => {
             vscode.postMessage({ command: 'openWebResource', id, name, isTextType, webResourceType });
         }
     }
-});
+}, true); // Capture phase, so that opening a file does not also select its row
 
 // ── Button handlers ──
 refreshBtn.addEventListener('click', () => {
@@ -384,6 +392,7 @@ onHostMessage<WebResourcesPanelHostToWebview>(msg => {
                 statusText.textContent = `Published ${msg.count} web resource${msg.count !== 1 ? 's' : ''} successfully`;
                 selectedIds.clear();
                 updatePublishButton();
+                markSelectedRows();
             }
             break;
         case 'daemonReconnected':
