@@ -217,7 +217,6 @@ public static class AuthCommandGroup
         // Store secrets in secure credential store (not in profile), unless bypassed
         // Declared outside try block so finally can dispose it
         NativeCredentialStore? credentialStore = null;
-        string? storedCredentialKey = null;
 
         try
         {
@@ -250,53 +249,6 @@ public static class AuthCommandGroup
                 CertificateThumbprint = options.CertificateThumbprint
             };
 
-            if (!bypassCredentialStore)
-            {
-                credentialStore = new NativeCredentialStore(allowCleartextFallback: options.AcceptCleartextCaching);
-
-                // The option decides, whether or not there is a keyring.
-                if (credentialStore.IsCleartextCachingEnabled)
-                {
-                    Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.Error.WriteLine("Warning: --accept-cleartext-caching saves secrets in a plain-text file, not in the keyring.");
-                    Console.Error.WriteLine("         Leave it out to use the keyring. That needs libsecret and gnome-keyring or KWallet.");
-                    Console.ResetColor();
-                }
-
-                if (!string.IsNullOrWhiteSpace(options.ApplicationId))
-                {
-                    var storedCredential = new StoredCredential
-                    {
-                        ApplicationId = options.ApplicationId,
-                        ClientSecret = options.ClientSecret,
-                        CertificatePath = options.CertificatePath,
-                        CertificatePassword = options.CertificatePassword
-                    };
-                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
-                    storedCredentialKey = options.ApplicationId;
-                }
-                else if (!string.IsNullOrWhiteSpace(options.Username) && !string.IsNullOrWhiteSpace(options.Password))
-                {
-                    // For username/password auth, key by username
-                    var storedCredential = new StoredCredential
-                    {
-                        ApplicationId = options.Username,
-                        Password = options.Password
-                    };
-                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
-                    storedCredentialKey = options.Username;
-                }
-            }
-
-            // Helper to clean up stored credentials on failure
-            async Task CleanupCredentialsAsync()
-            {
-                if (storedCredentialKey != null && credentialStore != null)
-                {
-                    await credentialStore.RemoveAsync(storedCredentialKey, cancellationToken);
-                }
-            }
-
             // For service principals, we must authenticate directly to the environment URL
             // Global discovery doesn't work with client credentials flow
             var isServicePrincipal = authMethod is AuthMethod.ClientSecret or AuthMethod.CertificateFile
@@ -307,7 +259,6 @@ public static class AuthCommandGroup
             {
                 if (string.IsNullOrWhiteSpace(options.Environment))
                 {
-                    await CleanupCredentialsAsync();
                     ErrorOutput.WriteErrorLine($"--environment is required for {authMethod} authentication.");
                     ErrorOutput.WriteLine("Service principals must specify the full environment URL (e.g., https://org.crm.dynamics.com).");
                     return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
@@ -317,7 +268,6 @@ public static class AuthCommandGroup
                 // to resolve environment names like "Dev" or "Production"
                 if (!options.Environment.Contains("://"))
                 {
-                    await CleanupCredentialsAsync();
                     ErrorOutput.WriteErrorLine("Service principals require a full environment URL.");
                     ErrorOutput.WriteLine($"  Provided: {options.Environment}");
                     ErrorOutput.WriteLine($"  Expected: https://org.crm.dynamics.com");
@@ -469,7 +419,6 @@ public static class AuthCommandGroup
             }
             catch (AuthenticationException ex)
             {
-                await CleanupCredentialsAsync();
                 if (ex.ErrorCode is ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable)
                 {
                     Console.Error.WriteLine($"Error: {ex.ErrorCode}: {ex.Message}");
@@ -477,6 +426,44 @@ public static class AuthCommandGroup
                 }
                 Console.Error.WriteLine($"Error: Authentication failed: {ex.Message}");
                 return ExceptionMapper.ToExitCode(ex);
+            }
+
+            // Only now: the entry is keyed by application ID or user name alone, so another profile may already use it.
+            // A create that failed must leave that secret as it was.
+            if (!bypassCredentialStore)
+            {
+                credentialStore = new NativeCredentialStore(allowCleartextFallback: options.AcceptCleartextCaching);
+
+                // The option decides, whether or not there is a keyring.
+                if (credentialStore.IsCleartextCachingEnabled)
+                {
+                    Console.ForegroundColor = ConsoleColor.Yellow;
+                    Console.Error.WriteLine("Warning: --accept-cleartext-caching saves secrets in a plain-text file, not in the keyring.");
+                    Console.Error.WriteLine("         Leave it out to use the keyring. That needs libsecret and gnome-keyring or KWallet.");
+                    Console.ResetColor();
+                }
+
+                if (!string.IsNullOrWhiteSpace(options.ApplicationId))
+                {
+                    var storedCredential = new StoredCredential
+                    {
+                        ApplicationId = options.ApplicationId,
+                        ClientSecret = options.ClientSecret,
+                        CertificatePath = options.CertificatePath,
+                        CertificatePassword = options.CertificatePassword
+                    };
+                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
+                }
+                else if (!string.IsNullOrWhiteSpace(options.Username) && !string.IsNullOrWhiteSpace(options.Password))
+                {
+                    // For username/password auth, key by username
+                    var storedCredential = new StoredCredential
+                    {
+                        ApplicationId = options.Username,
+                        Password = options.Password
+                    };
+                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
+                }
             }
 
             // Add to collection (auto-selects if first profile)
