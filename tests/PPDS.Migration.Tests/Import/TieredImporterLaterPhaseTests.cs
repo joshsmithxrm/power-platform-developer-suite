@@ -1243,6 +1243,24 @@ public class TieredImporterLaterPhaseTests
     }
 
     [Fact]
+    public async Task RuleThatIsUnpublishedInTheFile_IsNotAmongTheOnesNotAttempted()
+    {
+        var data = FourOfEverything();
+        data.EntityData["duplicaterule"][0]["statecode"] = new OptionSetValue(0);
+        data.EntityData["duplicaterule"][0]["statuscode"] = new OptionSetValue(0);
+        using var stop = new CancellationTokenSource();
+        _onRequest = (name, _) =>
+        {
+            if (name == "SetState")
+                stop.Cancel();
+        };
+
+        var result = await StopFourOfEverythingAsync(data, stop, new DuplicateRuleHandler(_pool.Object));
+
+        LeftUndone(result).Should().Contain("3 duplicate rule publication(s)");
+    }
+
+    [Fact]
     public async Task LinkWithheldBecauseItsTargetWasNotWritten_IsNotAmongTheOnesNotAttempted()
     {
         // The first contact's account is refused, so that link is withheld with its own warning. The import then stops at the second.

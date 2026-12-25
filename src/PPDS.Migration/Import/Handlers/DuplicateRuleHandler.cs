@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -11,7 +12,7 @@ using PPDS.Migration.Progress;
 namespace PPDS.Migration.Import.Handlers
 {
     /// <summary>
-    /// Publishes duplicate detection rules after import.
+    /// Publishes duplicate detection rules after import, except those that the file has as unpublished.
     /// </summary>
     /// <remarks>
     /// A rule needs no change before it is written. <c>baseentityname</c> and <c>matchingentityname</c> name its tables, and
@@ -37,17 +38,37 @@ namespace PPDS.Migration.Import.Handlers
         public bool CanHandle(string entityLogicalName)
             => entityLogicalName.Equals("duplicaterule", StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// Gets the rules that are unpublished in the file. A rule that is being published (status 1) isn't one of them,
+        /// nor is a rule whose state the file doesn't have.
+        /// </summary>
+        internal static HashSet<Guid> UnpublishedInFile(string entityLogicalName, ImportContext context)
+        {
+            const int unpublishedState = 0, publishingStatus = 1;
+            return entityLogicalName.Equals("duplicaterule", StringComparison.OrdinalIgnoreCase)
+                && context.Data.EntityData.TryGetValue(entityLogicalName, out var rows)
+                ? rows.Where(rule => rule.GetAttributeValue<OptionSetValue>("statecode")?.Value == unpublishedState
+                    && rule.GetAttributeValue<OptionSetValue>("statuscode")?.Value != publishingStatus)
+                    .Select(rule => rule.Id).ToHashSet()
+                : [];
+        }
+
         /// <inheritdoc />
         public async Task ExecuteAsync(string entityLogicalName, ImportContext context, CancellationToken cancellationToken)
         {
-            // Publish all imported duplicate rules
             var rules = context.IdMappings.GetMappingsForEntity("duplicaterule");
             if (rules == null || rules.Count == 0) return;
 
+            var unpublished = UnpublishedInFile(entityLogicalName, context);
             foreach (var (sourceId, targetId) in rules)
             {
                 if (!context.TryGetWrittenId(entityLogicalName, sourceId, out var confirmedId) || confirmedId != targetId)
                     continue;
+                if (unpublished.Contains(sourceId))
+                {
+                    _logger?.LogInformation("Duplicate rule {RuleId} is unpublished in the file, so it is not published", targetId);
+                    continue;
+                }
                 cancellationToken.ThrowIfCancellationRequested();
                 var started = false;
                 IPooledClient? client = null;

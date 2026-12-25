@@ -94,6 +94,39 @@ public class DuplicateRuleHandlerTests
             Times.Once);
     }
 
+    // Dataverse: 0/0 Unpublished, 0/1 Publishing, 1/2 Published.
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(0, 1, true)]
+    [InlineData(1, 2, true)]
+    [InlineData(null, null, true)]
+    public async Task PublishesARuleUnlessTheFileHasItAsUnpublished(int? state, int? status, bool published)
+    {
+        var sourceId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        var rule = new Entity("duplicaterule", sourceId) { ["name"] = "R" };
+        if (state is { } s) rule["statecode"] = new OptionSetValue(s);
+        if (status is { } r) rule["statuscode"] = new OptionSetValue(r);
+        var context = new ImportContext(
+            new MigrationData { EntityData = new Dictionary<string, IReadOnlyList<Entity>> { ["duplicaterule"] = [rule] } },
+            new ExecutionPlan(),
+            new ImportOptions(),
+            new IdMappingCollection(),
+            new FieldMetadataCollection(new Dictionary<string, Dictionary<string, FieldValidity>>()));
+        context.IdMappings.AddMapping("duplicaterule", sourceId, targetId);
+        var requests = new List<OrganizationRequest>();
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => requests.Add(request))
+            .ReturnsAsync(new OrganizationResponse());
+        _connectionPool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
+
+        await _handler.ExecuteAsync("duplicaterule", context, CancellationToken.None);
+
+        requests.Count(request => request.RequestName == "PublishDuplicateRule").Should().Be(published ? 1 : 0);
+        context.HandlerErrors.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task ExecuteAsync_NoMappings_DoesNotCallPool()
     {

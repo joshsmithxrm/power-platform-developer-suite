@@ -1172,6 +1172,7 @@ namespace PPDS.Migration.Import
                 AddStep(context.StateTransitions.GetEntityNames().Sum(table => context.StateTransitions.GetTransitions(table)
                     .Count(change => context.TryGetWrittenId(table, change.RecordId, out _))), context.StateChanges, "state or status change(s)");
             AddStep(handlerWork.Select(work => work.Table).Distinct().Sum(table => context.IdMappings.GetMappingsForEntity(table)?.Keys
+                .Except(DuplicateRuleHandler.UnpublishedInFile(table, context))
                 .Count(id => context.TryGetWrittenId(table, id, out _)) ?? 0), context.Publications, "duplicate rule publication(s)");
             AddStep(data.RelationshipData.Sum(table => table.Value
                 .Where(link => context.TryGetWrittenId(table.Key, link.SourceId, out _))
