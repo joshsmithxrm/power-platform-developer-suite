@@ -25,10 +25,15 @@ public interface IViewService
         IProgressReporter? progressReporter = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Adds columns to a view. <paramref name="viaRelationship"/> is a lookup column whose table holds the columns; when the
+    /// lookup can point to several tables, <paramref name="relatedEntity"/> names the one, and leaving it out throws.
+    /// </summary>
     Task AddColumnAsync(
         string entityLogicalName, string viewName,
         IReadOnlyList<ColumnSpec> columns,
         string? viaRelationship = null,
+        string? relatedEntity = null,
         bool publish = false, string? solution = null,
         IProgressReporter? progressReporter = null,
         CancellationToken cancellationToken = default);

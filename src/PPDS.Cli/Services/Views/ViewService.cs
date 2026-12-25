@@ -188,6 +188,7 @@ public class ViewService : IViewService
         string entityLogicalName, string viewName,
         IReadOnlyList<ColumnSpec> columns,
         string? viaRelationship = null,
+        string? relatedEntity = null,
         bool publish = false, string? solution = null,
         IProgressReporter? progressReporter = null,
         CancellationToken cancellationToken = default)
@@ -195,6 +196,9 @@ public class ViewService : IViewService
         _guard.EnsureCanMutate("views.add-column");
         await _confirmation.EnsureConfirmedAsync("views.add-column", cancellationToken: cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        if (relatedEntity != null && viaRelationship == null)
+            throw new PpdsException(ErrorCodes.Validation.InvalidArguments,
+                "--related-entity needs --via-relationship with the lookup column that points to that table.");
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var (savedQueryId, entity, rowVersion) = await FetchViewRecordAsync(
@@ -212,11 +216,24 @@ public class ViewService : IViewService
         if (isRelated)
         {
             var rels = await _cachedMetadata.GetRelationshipsAsync(entityLogicalName, cancellationToken);
-            var rel = rels.ManyToOne.FirstOrDefault(r =>
-                string.Equals(r.ReferencingAttribute, viaRelationship, StringComparison.OrdinalIgnoreCase));
-            if (rel == null)
+            var candidates = rels.ManyToOne
+                .Where(r => string.Equals(r.ReferencingAttribute, viaRelationship, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (candidates.Count == 0)
                 throw new PpdsException(ErrorCodes.View.RelationshipNotFound,
                     $"Relationship attribute '{viaRelationship}' not found in metadata for entity '{entityLogicalName}'.");
+
+            // A customer or regarding lookup has one relationship for each table it can point to.
+            var tables = candidates.Select(r => r.ReferencedEntity)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            if (relatedEntity == null && tables.Count > 1)
+                throw new PpdsException(ErrorCodes.Validation.RequiredField,
+                    $"Lookup '{viaRelationship}' can point to several tables: {string.Join(", ", tables)}. " +
+                    "Name the one that has the columns with --related-entity.");
+            var rel = candidates.FirstOrDefault(r => relatedEntity == null
+                    || string.Equals(r.ReferencedEntity, relatedEntity, StringComparison.OrdinalIgnoreCase))
+                ?? throw new PpdsException(ErrorCodes.View.RelationshipNotFound,
+                    $"Lookup '{viaRelationship}' does not point to table '{relatedEntity}'. It points to: {string.Join(", ", tables)}.");
 
             relName = viaRelationship;
             relEntity = rel.ReferencedEntity;

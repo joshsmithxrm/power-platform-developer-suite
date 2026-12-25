@@ -252,7 +252,7 @@ public class ViewsCommandGroupTests
             await File.WriteAllTextAsync(file, "<fetch><entity name='account'/></fetch>");
             string[] specific = writer switch
             {
-                "add-column" => ["--column", "name:200"],
+                "add-column" => ["--column", "name:200", "--via-relationship", "customerid", "--related-entity", "contact"],
                 "remove-column" => ["--column", "name"],
                 "update-column" => ["--column", "name", "--width", "200"],
                 "reorder-columns" => ["--columns", "name"],
@@ -297,6 +297,11 @@ public class ViewsCommandGroupTests
                 Assert.Equal(true, call.Arguments[Array.FindIndex(parameters, p => p.Name == "publish")]);
                 Assert.Equal("solution-name", call.Arguments[Array.FindIndex(parameters, p => p.Name == "solution")]);
                 Assert.Equal(providerToken, call.Arguments[^1]);
+                if (writer == "add-column")
+                {
+                    Assert.Equal("customerid", call.Arguments[Array.FindIndex(parameters, p => p.Name == "viaRelationship")]);
+                    Assert.Equal("contact", call.Arguments[Array.FindIndex(parameters, p => p.Name == "relatedEntity")]);
+                }
                 // The CLI supplied the URL to the real guard: its scoped acknowledgement is now reusable.
                 await confirmation.EnsureConfirmedAsync("writer gate", cancellationToken: providerToken);
             }
