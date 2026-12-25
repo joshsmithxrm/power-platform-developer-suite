@@ -8,11 +8,12 @@ namespace PPDS.Cli.Services.Data;
 
 /// <summary>
 /// One reason a <c>data load</c> or <c>data update</c> input is refused: where it is (a data row of the file, a column,
-/// or a <c>--set</c> pair) and why. It never holds the content of a cell or a value.
+/// or a <c>--set</c> pair) and why. It never holds the content of a cell or a value, except an alternate key that two
+/// rows of a load share: the key is what the user looks for in the file.
 /// </summary>
 /// <param name="Row">The 1-based data row of the file (the header is not counted), or null.</param>
 /// <param name="Column">The file's column header or the <c>--set</c> column name, or null.</param>
-/// <param name="Message">Why, in a sentence that repeats no value.</param>
+/// <param name="Message">Why, in a sentence that repeats no value but a shared alternate key.</param>
 public sealed record DataValueProblem(int? Row, string? Column, string Message)
 {
     /// <summary>The problem as one line: <c>Row 3, column 'rate': ...</c>.</summary>

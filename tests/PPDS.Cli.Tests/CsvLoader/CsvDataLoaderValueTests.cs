@@ -512,6 +512,38 @@ public sealed class CsvDataLoaderValueTests : IDisposable
         Assert.Equal("test_name=text:first", DescribeRows([entity]));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Two_rows_with_the_same_alternate_key_refuse_the_file(bool dryRun)
+    {
+        // Batches run in parallel, so which of the two rows stayed in the record changed from run to run.
+        var run = await LoadAsync(Csv("test_code,test_name\nK1,first\nK2,second\nk1,third\n"), dryRun, key: "test_code");
+        AssertRefused(run, "3:test_code");
+        Assert.Contains("'k1' is also on row 1", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Rows_share_a_key_only_when_every_key_column_has_the_same_value()
+    {
+        var run = await LoadAsync(Csv("test_code,test_rate,test_name\nK1,1.5,first\nK1,2,second\nK1,1.50,third\n"), key: "test_code,test_rate");
+        AssertRefused(run, "3:");
+        Assert.Contains("test_code 'K1', test_rate '1.50' is also on row 1", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
+
+        var distinct = await LoadAsync(Csv("test_code,test_rate,test_name\nK1,1.5,first\nK1,2,second\nK11,0.5,third\n"), key: "test_code,test_rate");
+        Assert.Null(distinct.Refusal);
+        Assert.Equal(3, Assert.Single(distinct.Upserts).Count);
+    }
+
+    [Fact]
+    public async Task Two_rows_with_the_same_lookup_key_are_refused_without_showing_the_id()
+    {
+        var run = await LoadAsync(Csv($"test_accountid,test_name\n{AccountId},first\n{AccountId.ToUpperInvariant()},second\n"), key: "test_accountid");
+        AssertRefused(run, "2:test_accountid");
+        Assert.Contains("also on row 1", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(AccountId, run.Refusal.UserMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task A_lookup_typed_alternate_key_is_sent_as_the_key()
     {

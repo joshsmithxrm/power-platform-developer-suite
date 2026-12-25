@@ -773,6 +773,7 @@ public sealed class CsvDataLoader
         // CheckMappings has refused the primary id together with --key.
         var idHeader = primaryId == null ? null : FindHeaderForField(headers, mappings, primaryId);
         var rowOfId = new Dictionary<Guid, int>();
+        var rowOfKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); // Dataverse compares text ignoring case
         // The record's currency is read first: it decides how many places the row's amounts may have.
         var currencyHeader = FindHeaderForField(headers, mappings, CurrencyPlaces.RecordCurrencyColumn);
         var valueHeaders = headers.OrderBy(h => h == currencyHeader ? 0 : 1).ToArray();
@@ -864,6 +865,16 @@ public sealed class CsvDataLoader
                 }
             }
 
+            // Batches run in parallel, so of two rows with one key either could be the one that stays.
+            if (keyFields.Length > 0 && !hasError && !rowOfKey.TryAdd(KeyText(entity.KeyAttributes), rowNumber))
+            {
+                var keyHeaders = keyFields.Select(k => FindHeaderForField(headers, mappings, k)!).Distinct().ToList();
+                problems.Add(new DataValueProblem(rowNumber, keyHeaders is [var single] ? single : null,
+                    $"The alternate key {string.Join(", ", keyHeaders.Select(h => ShownKey(h, Cell(h))))} is also on row " +
+                    $"{rowOfKey[KeyText(entity.KeyAttributes)]}, and only one of the rows could stay in the record. Leave one of them out."));
+                hasError = true;
+            }
+
             Guid? rowCurrency = null;
             foreach (var header in valueHeaders)
             {
@@ -939,6 +950,33 @@ public sealed class CsvDataLoader
         }
 
         return entities;
+    }
+
+    /// <summary>The converted key values as one text that is equal, ignoring case, when they name the same record.</summary>
+    private static string KeyText(KeyAttributeCollection key) => string.Concat(key.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k =>
+    {
+        var text = k.Value switch
+        {
+            EntityReference reference => $"{reference.LogicalName}:{reference.Id}",
+            OptionSetValue option => option.Value.ToString(CultureInfo.InvariantCulture),
+            decimal number => number.ToString("G29", CultureInfo.InvariantCulture), // 1.5 and 1.50 are one value
+            DateTime time => time.Ticks.ToString(CultureInfo.InvariantCulture),
+            var other => Convert.ToString(other, CultureInfo.InvariantCulture) ?? ""
+        };
+        return $"{text.Length}:{text}";
+    }));
+
+    /// <summary>A key column with its value for a message: short, on one line, and without the value when that is an id.</summary>
+    private static string ShownKey(string header, string cell)
+    {
+        const int maxShown = 50;
+        if (Guid.TryParse(cell, out _))
+        {
+            return header;
+        }
+
+        var text = string.Concat(cell.Take(maxShown).Select(c => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format ? ' ' : c));
+        return $"{header} '{text}{(cell.Length > maxShown ? "..." : "")}'";
     }
 
     /// <summary>Whether the header is mapped to a column and not skipped; if so, its mapping and that column's name.</summary>
