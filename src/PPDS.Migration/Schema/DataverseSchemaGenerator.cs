@@ -187,7 +187,8 @@ namespace PPDS.Migration.Schema
 
             // Generate fields
             var leftOut = new List<string>();
-            var fields = GenerateFields(metadata, options, leftOut).ToList();
+            var filesLeftOut = new List<string>();
+            var fields = GenerateFields(metadata, options, leftOut, filesLeftOut).ToList();
             if (leftOut.Count > 0)
             {
                 progress.Report(new ProgressEventArgs
@@ -195,6 +196,16 @@ namespace PPDS.Migration.Schema
                     Phase = MigrationPhase.Analyzing,
                     Entity = entityName,
                     Message = $"Warning: left out of the schema, because an export cannot hold their values: {string.Join(", ", leftOut)}"
+                });
+            }
+
+            if (filesLeftOut.Count > 0)
+            {
+                progress.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Analyzing,
+                    Entity = entityName,
+                    Message = $"Warning: {filesLeftOut.Count} file column(s) left out of the schema, because a schema does not carry their files: {string.Join(", ", filesLeftOut)}"
                 });
             }
 
@@ -214,7 +225,7 @@ namespace PPDS.Migration.Schema
             };
         }
 
-        private IEnumerable<FieldSchema> GenerateFields(EntityMetadata metadata, SchemaGeneratorOptions options, List<string> leftOut)
+        private IEnumerable<FieldSchema> GenerateFields(EntityMetadata metadata, SchemaGeneratorOptions options, List<string> leftOut, List<string> filesLeftOut)
         {
             if (metadata.Attributes == null)
             {
@@ -234,7 +245,9 @@ namespace PPDS.Migration.Schema
 
                 // Always skip fields that are never writable (not valid for create AND not valid for update)
                 // These fields (like versionnumber) can never be imported, so no point exporting them
-                if (!isValidForCreate && !isValidForUpdate)
+                // A file column is read-only in metadata, but it holds data the user would miss: it is named below.
+                var isFile = attr is FileAttributeMetadata;
+                if (!isValidForCreate && !isValidForUpdate && !isFile)
                 {
                     _logger?.LogDebug("Skipping never-writable field {Field} on entity {Entity}",
                         attr.LogicalName, metadata.LogicalName);
@@ -252,6 +265,12 @@ namespace PPDS.Migration.Schema
                 // Skip non-custom fields if only custom requested
                 if (options.CustomFieldsOnly && attr.IsCustomAttribute != true)
                 {
+                    continue;
+                }
+
+                if (isFile)
+                {
+                    filesLeftOut.Add($"{metadata.LogicalName}.{attr.LogicalName}");
                     continue;
                 }
 
