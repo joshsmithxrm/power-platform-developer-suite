@@ -121,8 +121,9 @@ export function buildPluginTree(plugins: PluginsListResponse, providers: DataPro
     }));
 
     // plugins/list also returns a package's assemblies on their own; they are shown once, in the package.
-    const packaged = new Set(plugins.packages.flatMap(pkg => pkg.assemblies.map(a => a.name)));
-    const assemblies = plugins.assemblies.filter(a => !packaged.has(a.name)).map(assemblyNode);
+    // Another assembly can have the same name, so they are compared by id.
+    const packaged = new Set(plugins.packages.flatMap(pkg => pkg.assemblies.map(a => a.id ?? a.name)));
+    const assemblies = plugins.assemblies.filter(a => !packaged.has(a.id ?? a.name)).map(assemblyNode);
 
     const serviceEndpoints: PluginTreeNode[] = plugins.serviceEndpoints.map(endpoint => ({
         id: serviceEndpointNodeId(endpoint.id),
