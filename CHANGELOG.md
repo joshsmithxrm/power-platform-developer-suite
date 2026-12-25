@@ -24,6 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### Added
 
 - The JSON output of `data import`, `data copy` and `data export` has the `code` of each warning, such as `COLUMN_SKIPPED`, so that a script need not read the text. (#2605)
+- `data create` creates one record from the command line: `ppds data create --entity account --set "name=Contoso"`. It takes the same `--set` values, asks the same questions and has the same exit codes as `data update`, and `--dry-run` shows the record without creating it. The new record's ID goes to stdout, and is `recordId` in the JSON output. (#2645)
+- `data update` writes lookups that can point to several tables, such as a customer, an owner or a regarding column. In `--set`, put the table before the GUID: `customerid=account:<GUID>`. With `--file`, name the table in the mapping file's `lookup.entity`, as for `data load`. Without a table such a GUID is still refused, and the message says how to name it. For these columns the preview shows the table too, in JSON as `currentTable` and `newTable`. (#2640)
 - `plugins register assembly --output-format json` has `pluginTypesRegistered`, `pluginTypesNotRegistered` and `unclassifiedTypes`. (#2627)
 
 #### Fixed

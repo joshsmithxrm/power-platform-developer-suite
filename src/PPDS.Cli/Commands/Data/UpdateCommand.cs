@@ -26,23 +26,7 @@ public static class UpdateCommand
     internal static Command Create(
         Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var entityOption = new Option<string>("--entity")
-        {
-            Description = "Target entity logical name",
-            Required = true
-        };
-        entityOption.Validators.Add(result =>
-        {
-            var value = result.GetValue(entityOption);
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                result.AddError("Entity name is required");
-            }
-            else if (value.Contains(' '))
-            {
-                result.AddError("Entity name must be a valid logical name (no spaces)");
-            }
-        });
+        var entityOption = DataCommandGroup.CreateEntityOption();
 
         var idOption = RecordIdValues.Id(new Option<string?>("--id")
         {
@@ -79,12 +63,12 @@ public static class UpdateCommand
 
         var setOption = new Option<string?>("--set")
         {
-            Description = "Field values to set: field=value pairs separated by commas. A value with no comma and no double quote is written as is; otherwise wrap the whole value in double quotes and double each quote in it (name=\"Smith, \"\"Jr\"\"\"). Unquoted null clears the column. Each value must be in its column's form (numbers as 1234.5, dates as 2024-01-15T09:30:00Z); anything else is refused before any record is read. Required for --id, --key, or --filter modes."
+            Description = $"{DataCommandGroup.SetSyntax} Unquoted null clears the column. Required for --id, --key, or --filter modes."
         };
 
         var mappingOption = new Option<FileInfo?>("--mapping", "-m")
         {
-            Description = "Path to column mapping JSON file (for --file mode): each entry renames a header (field), leaves it out (skip), or gives its dateFormat or optionsetMap; a lookup takes the record's GUID only; names are case-sensitive, and repeated or unknown entries, or an entry for a header the file does not have, are refused"
+            Description = "Path to column mapping JSON file (for --file mode): each entry renames a header (field), leaves it out (skip), or gives its dateFormat or optionsetMap; a lookup takes the record's GUID only, and one that can point to several tables, such as a customer or owner, needs its table in lookup.entity; names are case-sensitive, and repeated or unknown entries, or an entry for a header the file does not have, are refused"
         };
         mappingOption.Validators.Add(result =>
         {
@@ -136,17 +120,8 @@ public static class UpdateCommand
             }
         });
 
-        var bypassPluginsOption = new Option<string?>("--bypass-plugins")
-        {
-            Description = "Bypass custom plugin execution: sync, async, or all (requires prvBypassCustomBusinessLogic privilege)"
-        };
-        bypassPluginsOption.AcceptOnlyFromAmong("sync", "async", "all");
-
-        var bypassFlowsOption = new Option<bool>("--bypass-flows")
-        {
-            Description = "Bypass Power Automate flow triggers",
-            DefaultValueFactory = _ => false
-        };
+        var bypassPluginsOption = DataCommandGroup.CreateBypassPluginsOption();
+        var bypassFlowsOption = DataCommandGroup.CreateBypassFlowsOption();
 
         var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
 
@@ -641,10 +616,10 @@ public static class UpdateCommand
         foreach (var change in record.Changes)
         {
             var start = FirstShownCharacter(change.Current, change.New);
-            var current = change.CurrentUnknown && !change.Current.IsNotShown ? "(empty or not readable)" : Describe(change.Current, start);
+            var current = change.CurrentUnknown && !change.Current.IsNotShown ? "(empty or not readable)" : ReviewedChange.Describe(change.Current, start);
             Console.Error.WriteLine(change.IsUnchanged
                 ? $"    {change.Field}: {current} (unchanged)"
-                : $"    {change.Field}: {current} -> {Describe(change.New, start)}");
+                : $"    {change.Field}: {current} -> {ReviewedChange.Describe(change.New, start)}");
         }
     }
 
@@ -657,15 +632,6 @@ public static class UpdateCommand
         return same <= 100 - before ? 0 : same - before;
     }
 
-    private static string Describe(UpdatePreviewValue value, int start) => value switch
-    {
-        { IsNotShown: true } => "(a value that cannot be shown here)",
-        { Value: null } => "(empty)",
-        { IsText: true } => $"\"{ReviewedChange.Shorten(value.Value, start)}\"",
-        { Label: { Length: > 0 } label } => $"{ReviewedChange.Shorten(label)} ({value.Value})",
-        _ => value.Value
-    };
-
     private static UpdateRecordInfo ToRecordInfo(UpdatePreviewRecord record) => new()
     {
         RecordId = record.Id,
@@ -676,9 +642,11 @@ public static class UpdateCommand
             Field = c.Field,
             CurrentValue = c.Current.Value,
             CurrentLabel = c.Current.Label,
+            CurrentTable = c.Current.Table,
             CurrentValueUnknown = c.CurrentUnknown,
             NewValue = c.New.Value,
-            NewLabel = c.New.Label
+            NewLabel = c.New.Label,
+            NewTable = c.New.Table
         }).ToList()
     };
 
@@ -776,9 +744,13 @@ public static class UpdateCommand
         public required string Field { get; init; }
         public string? CurrentValue { get; init; }
         public string? CurrentLabel { get; init; }
+
+        /// <summary>The table of the record a lookup points to, for a lookup to several tables.</summary>
+        public string? CurrentTable { get; init; }
         public bool CurrentValueUnknown { get; init; }
         public string? NewValue { get; init; }
         public string? NewLabel { get; init; }
+        public string? NewTable { get; init; }
     }
 
     private sealed class UpdateErrorInfo

@@ -135,6 +135,7 @@ public sealed class WritingCommandConfirmationTests : IDisposable
         ["--value"] = "1",
         ["--width"] = "100",
         ["--xml"] = "{folder}/sample.xml",
+        ["data create --set"] = "name=sample",
         ["data load --file"] = "{folder}/sample.csv",
         ["data copy --source-env"] = Url,
         ["data copy --target-env"] = Url,
