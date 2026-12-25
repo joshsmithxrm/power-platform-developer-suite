@@ -143,8 +143,8 @@ function registerPanelCommands(
         vscode.commands.registerCommand('ppds.openPlugins', () => {
             PluginsPanel.show(context.extensionUri, client);
         }),
-        vscode.commands.registerCommand('ppds.openQueryInNotebook', (sql?: string) => {
-            void openQueryInNotebook(sql ?? '');
+        vscode.commands.registerCommand('ppds.openQueryInNotebook', (sql?: string, environmentName?: string, environmentUrl?: string) => {
+            void openQueryInNotebook(sql ?? '', environmentName, environmentUrl);
         }),
         vscode.commands.registerCommand('ppds.showLogs', () => {
             logChannel?.show();
