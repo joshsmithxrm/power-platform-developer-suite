@@ -83,7 +83,9 @@ public static class GetCommand
                 return ExitCodes.NotFoundError;
             }
 
-            var makerUrl = DataverseUrlBuilder.BuildSolutionMakerUrl(connectionInfo.EnvironmentUrl, solution.Id, connectionInfo.Profile.Cloud);
+            var makerUrl = DataverseUrlBuilder.BuildSolutionMakerUrl(connectionInfo.EnvironmentId, solution.Id, connectionInfo.Profile.Cloud);
+            if (makerUrl is null && globalOptions.IsJsonMode)
+                Console.Error.WriteLine(ResolvedConnectionInfo.EnvironmentIdNotKnown);
 
             if (globalOptions.IsJsonMode)
             {
@@ -168,7 +170,7 @@ public static class GetCommand
         public DateTime? InstalledOn { get; set; }
 
         [JsonPropertyName("makerUrl")]
-        public string MakerUrl { get; set; } = string.Empty;
+        public string? MakerUrl { get; set; }
     }
 
     #endregion

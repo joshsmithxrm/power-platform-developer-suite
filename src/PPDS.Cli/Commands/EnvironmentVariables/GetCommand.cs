@@ -77,7 +77,9 @@ public static class GetCommand
                 return ExitCodes.NotFoundError;
             }
 
-            var makerUrl = DataverseUrlBuilder.BuildEnvironmentVariableMakerUrl(connectionInfo.EnvironmentUrl, variable.Id);
+            var makerUrl = DataverseUrlBuilder.BuildEnvironmentVariableMakerUrl(connectionInfo.EnvironmentId, variable.Id, connectionInfo.Profile.Cloud);
+            if (makerUrl is null)
+                Console.Error.WriteLine(ResolvedConnectionInfo.EnvironmentIdNotKnown);
 
             if (globalOptions.IsJsonMode)
             {
@@ -128,7 +130,7 @@ public static class GetCommand
                 Console.WriteLine($"Created:        {variable.CreatedOn?.ToString("yyyy-MM-dd HH:mm:ss") ?? "-"}");
                 Console.WriteLine($"Modified:       {variable.ModifiedOn?.ToString("yyyy-MM-dd HH:mm:ss") ?? "-"}");
                 Console.WriteLine();
-                Console.WriteLine($"Maker URL:      {makerUrl}");
+                Console.WriteLine($"Maker URL:      {makerUrl ?? "-"}");
             }
 
             return ExitCodes.Success;
@@ -188,7 +190,7 @@ public static class GetCommand
         public DateTime? ModifiedOn { get; set; }
 
         [JsonPropertyName("makerUrl")]
-        public string MakerUrl { get; set; } = string.Empty;
+        public string? MakerUrl { get; set; }
     }
 
     #endregion

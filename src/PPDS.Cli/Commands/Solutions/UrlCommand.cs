@@ -77,7 +77,7 @@ public static class UrlCommand
                 return ExitCodes.NotFoundError;
             }
 
-            var makerUrl = DataverseUrlBuilder.BuildSolutionMakerUrl(connectionInfo.EnvironmentUrl, solution.Id, connectionInfo.Profile.Cloud);
+            var makerUrl = DataverseUrlBuilder.BuildSolutionMakerUrl(connectionInfo.RequireEnvironmentId(), solution.Id, connectionInfo.Profile.Cloud);
 
             if (globalOptions.IsJsonMode)
             {

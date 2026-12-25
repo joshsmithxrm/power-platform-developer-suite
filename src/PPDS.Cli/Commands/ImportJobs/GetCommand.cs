@@ -84,7 +84,9 @@ public static class GetCommand
                 return ExitCodes.NotFoundError;
             }
 
-            var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(connectionInfo.EnvironmentUrl, importJobId);
+            var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(connectionInfo.EnvironmentId, importJobId, connectionInfo.Profile.Cloud);
+            if (makerUrl is null && globalOptions.IsJsonMode)
+                Console.Error.WriteLine(ResolvedConnectionInfo.EnvironmentIdNotKnown);
 
             var (status, reason) = await ReadStatusAsync(importJobService, job, cancellationToken);
             WriteJob(job, status, reason, makerUrl, globalOptions.IsJsonMode, writer);
@@ -110,7 +112,7 @@ public static class GetCommand
         return ImportJobOutcome.ReadStatus(job, data);
     }
 
-    internal static void WriteJob(ImportJobInfo job, string status, string? reason, string makerUrl, bool json, IOutputWriter writer)
+    internal static void WriteJob(ImportJobInfo job, string status, string? reason, string? makerUrl, bool json, IOutputWriter writer)
     {
         if (json)
         {
@@ -189,7 +191,7 @@ public static class GetCommand
         public DateTime? CreatedOn { get; set; }
 
         [JsonPropertyName("makerUrl")]
-        public string MakerUrl { get; set; } = string.Empty;
+        public string? MakerUrl { get; set; }
     }
 
     #endregion

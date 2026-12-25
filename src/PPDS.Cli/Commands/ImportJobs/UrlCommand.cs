@@ -79,7 +79,7 @@ public static class UrlCommand
                 return ExitCodes.NotFoundError;
             }
 
-            var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(connectionInfo.EnvironmentUrl, importJobId, connectionInfo.Profile.Cloud);
+            var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(connectionInfo.RequireEnvironmentId(), importJobId, connectionInfo.Profile.Cloud);
 
             if (globalOptions.IsJsonMode)
             {
