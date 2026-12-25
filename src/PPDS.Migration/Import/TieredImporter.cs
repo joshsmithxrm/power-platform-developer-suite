@@ -2249,6 +2249,7 @@ namespace PPDS.Migration.Import
                         FieldName = error.FieldName,
                         FieldValueDescription = error.FieldValueDescription,
                         SharedUpdateTargetCounts = error.SharedUpdateTargetCounts,
+                        RefusedBatch = error.RefusedBatch,
                         Diagnostics = error.Diagnostics
                     });
                 }
