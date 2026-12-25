@@ -736,7 +736,7 @@ public sealed class CsvDataLoader
     private static string[] KeyFields(string? alternateKeyFields) =>
         alternateKeyFields?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
 
-    private static string? PrimaryIdOf(EntityMetadata table) => !string.IsNullOrEmpty(table.PrimaryIdAttribute)
+    internal static string? PrimaryIdOf(EntityMetadata table) => !string.IsNullOrEmpty(table.PrimaryIdAttribute)
         ? table.PrimaryIdAttribute
         : table.Attributes?.FirstOrDefault(a => a.IsPrimaryId == true)?.LogicalName;
 

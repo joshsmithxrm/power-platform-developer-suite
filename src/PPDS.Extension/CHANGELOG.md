@@ -14,9 +14,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The Solutions panel shows every component of a solution with more than 5,000, and the names of forms, global choices and field security profiles instead of their GUIDs.
+- **Web Resources: Publish no longer publishes rows that do not look selected** — every clicked row, and every file opened from its name, stayed chosen while only the row clicked last was highlighted. Every chosen row is now highlighted, the **Publish** button shows how many there are, and opening a file selects nothing.
+- **A notebook file that cannot be read is no longer replaced** — a `.ppdsnb` file with merge conflict markers or a hand-editing mistake opened as a notebook with one example query, and the next save wrote that over the file. The notebook now shows an error and the file stays as it is; open it as text to repair it.
+- **Environment Variables: editing a text value keeps its line breaks** — the edit form showed a text value in a one-line input, so **Save** wrote the lines back joined into one. It now uses a text area, as for JSON.
 - The Web Resources screen stopped answering for up to half a minute while it loaded a very large list. It can now be used while the rest of the list loads, and the list keeps its place. (#2632)
 - Connection References says when the status of the connections could not be read, and why, for example because an application may not list them. Only the log had the reason. (#2633)
 - The question when a web resource was changed in the environment had two **Cancel** buttons. (#2626)
+- **Modified On and Created On sort by date** — in Web Resources, Environment Variables and Connection References these columns sorted by the name of the month. They now sort by date.
+- **Connection References: search finds references further down the list** — in a long list the search could count a match and show an empty list, and a click on a column heading brought back references that did not match. The list now holds exactly the matches.
+- **Data Explorer: sorting FetchXML results orders dates and amounts by value** — they sorted by the text shown, a click on a heading showed the filtered-out rows again, and **Load More** dropped the order. Sorting now keeps to the filter and holds for the rows that are loaded later.
+- **Open in Notebook keeps the Data Explorer's environment** — the new notebook was not bound to an environment, so its queries ran on the profile's default. It is now bound to the environment of the panel.
 
 ## [2.0.2] - 2026-12-24
 

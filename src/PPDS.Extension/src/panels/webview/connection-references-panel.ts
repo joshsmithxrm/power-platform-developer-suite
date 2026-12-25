@@ -78,6 +78,9 @@ const rowDetails = new Map<string, ConnectionReferenceDetailViewDto>();
 /** environmentId forwarded with each detail response for Maker deep links (CR-03). */
 let currentEnvironmentId: string | null = null;
 
+/** Every reference the host sent. The table holds only those that match the search. */
+let allReferences: ConnectionReferenceViewDto[] = [];
+
 // ── Status badge helper (CR-05) ──
 function statusBadgeHtml(status: string, connectionId: string | null | undefined, hasHealthWarning?: boolean): string {
     const lower = status.toLowerCase();
@@ -171,6 +174,7 @@ const table = new DataTable<ConnectionReferenceViewDto>({
             key: 'modifiedOn',
             label: 'Modified On',
             render: (r) => escapeHtml(formatDateTime(r.modifiedOn)),
+            sortValue: (r) => r.modifiedOn ?? '',
         },
     ],
     getRowId: (r) => r.logicalName,
@@ -181,6 +185,11 @@ const table = new DataTable<ConnectionReferenceViewDto>({
     defaultSortDirection: 'asc',
     statusEl: statusText,
     formatStatus: (items) => {
+        // Also after a click on a heading, the status keeps to the search
+        if (searchInput.value.trim()) {
+            const total = allReferences.length;
+            return items.length + ' of ' + total + ' connection reference' + (total !== 1 ? 's' : '');
+        }
         const bound = items.filter(r => !!r.connectionId).length;
         const unbound = items.length - bound;
         const parts = [items.length + ' connection reference' + (items.length !== 1 ? 's' : '')];
@@ -205,45 +214,19 @@ const searchFilter = new FilterBar<ConnectionReferenceViewDto>({
         r.connectorId || '',
     ],
     onFilter: (filtered, total) => {
-        const rows = content.querySelectorAll<HTMLElement>('.data-table-row');
-        const isFiltered = searchInput.value.trim().length > 0;
-        const filteredIds = new Set(filtered.map(r => r.logicalName));
-
-        rows.forEach(row => {
-            const id = row.dataset.id;
-            if (!id) return;
-            const visible = filteredIds.has(id);
-            row.style.display = visible ? '' : 'none';
-            // Also hide any expanded detail card beneath the row
-            const detailCard = row.nextElementSibling as HTMLElement | null;
-            if (detailCard && detailCard.classList.contains('cr-inline-detail')) {
-                detailCard.style.display = visible ? '' : 'none';
-            }
+        // The table draws only the rows in view, so it must be given the matches: rows cannot be hidden on the page
+        table.setItems(filtered);
+        if (filtered.length === 0 && total > 0) {
+            const emptyEl = content.querySelector('.empty-state');
+            if (emptyEl) emptyEl.textContent = 'No connection references match filter';
+            statusText.textContent = '0 of ' + total + ' connection reference' + (total !== 1 ? 's' : '');
+        }
+        // Drawing the rows anew drops the open detail cards
+        expandedRows.forEach(logicalName => {
+            const detail = rowDetails.get(logicalName);
+            if (detail) insertInlineDetail(logicalName, detail);
+            else insertInlineDetailLoading(logicalName);
         });
-
-        if (isFiltered) {
-            statusText.textContent = filtered.length + ' of ' + total + ' connection reference' + (total !== 1 ? 's' : '');
-        } else {
-            const bound = filtered.filter(r => !!r.connectionId).length;
-            const unbound = filtered.length - bound;
-            const parts = [filtered.length + ' connection reference' + (filtered.length !== 1 ? 's' : '')];
-            if (bound > 0) parts.push(bound + ' bound');
-            if (unbound > 0) parts.push(unbound + ' unbound');
-            statusText.textContent = parts.join(' \u2014 ');
-        }
-
-        if (isFiltered && filtered.length === 0) {
-            let emptyEl = content.querySelector('.filter-empty');
-            if (!emptyEl) {
-                emptyEl = document.createElement('div');
-                emptyEl.className = 'empty-state filter-empty';
-                emptyEl.textContent = 'No connection references match filter';
-                content.appendChild(emptyEl);
-            }
-        } else {
-            const emptyEl = content.querySelector('.filter-empty');
-            if (emptyEl) emptyEl.remove();
-        }
     },
     itemLabel: 'connection references',
 });
@@ -643,6 +626,7 @@ function showStatusError(reason: string | undefined): void {
 function forgetEnvironment(): void {
     table.forget();
     searchFilter.forget();
+    allReferences = [];
     expandedRows.clear();
     rowDetails.clear();
     currentEnvironmentId = null;
@@ -678,8 +662,8 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
             refreshBtn.textContent = 'Refresh';
             expandedRows.clear();
             rowDetails.clear();
-            table.setItems(msg.references);
-            searchFilter.setItems(msg.references);
+            allReferences = msg.references;
+            searchFilter.setItems(allReferences);
             // V-16: show "X of Y" when filtered
             {
                 const total = msg.totalCount;
@@ -736,7 +720,7 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
             // Preserve loaded table state on operational errors (bind/detail/analyze/sync).
             // Only replace the main content if the table is empty, or if it is not on the page because
             // the load that failed had put "Loading..." there.
-            if (table.getItems().length === 0 || content.querySelector(':scope > .loading-state')) {
+            if (allReferences.length === 0 || content.querySelector(':scope > .loading-state')) {
                 content.innerHTML = '<div class="error-state">' + escapeHtml(msg.message) + '</div>';
             }
             statusText.textContent = 'Error: ' + msg.message;
@@ -766,7 +750,7 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
             rowDetails.set(msg.detail.logicalName, msg.detail);
 
             // Refresh the main row so the Status badge mirrors the new bound state.
-            const items = table.getItems();
+            const items = allReferences;
             const idx = items.findIndex(it => it.logicalName === msg.detail.logicalName);
             if (idx !== -1) {
                 const updated = {
@@ -779,7 +763,7 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
                 };
                 const next = items.slice();
                 next[idx] = updated;
-                table.setItems(next);
+                allReferences = next;
                 searchFilter.setItems(next);
             }
 

@@ -175,11 +175,11 @@ test('Environment Variables shows a failed save in the edit form and keeps the l
         ? async () => answers.shift() : daemon[method] });
     await page.locator('.data-table-row').click();
     await page.locator('#detail-edit-btn').click();
-    await page.locator('#edit-dialog input').fill('New value');
+    await page.locator('#edit-dialog textarea').fill('New value');
     await page.locator('#edit-dialog-save').click();
 
     await expect(page.locator('.edit-validation-error')).toHaveText('Failed to save old_variable: it was not found. It may have been deleted.');
-    await expect(page.locator('#edit-dialog input')).toHaveValue('New value');
+    await expect(page.locator('#edit-dialog textarea')).toHaveValue('New value');
     await expect(page.locator('.data-table-row')).toHaveCount(1);
 
     await page.locator('#edit-dialog-save').click();

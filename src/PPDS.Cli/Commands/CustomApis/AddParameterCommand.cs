@@ -46,7 +46,7 @@ public static class AddParameterCommand
 
         var entityOption = new Option<string?>("--entity")
         {
-            Description = "Logical entity name (required for Entity, EntityCollection, EntityReference types)"
+            Description = "Logical entity name (required for EntityReference; without it, Entity and EntityCollection are open types)"
         };
 
         var descriptionOption = new Option<string?>("--description")

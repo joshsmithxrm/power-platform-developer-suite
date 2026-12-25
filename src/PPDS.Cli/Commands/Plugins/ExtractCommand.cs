@@ -148,6 +148,9 @@ public static class ExtractCommand
             // diff apply, before anything is written, so extract never produces a file they refuse (#1753).
             PluginImageNames.EnsureUniqueConfigured(assemblyConfig, extracted: true);
 
+            foreach (var warning in assemblyConfig.ExtractionWarnings)
+                Console.Error.WriteLine($"Warning: {warning}");
+
             // Make path relative to output location
             var inputDir = input.DirectoryName ?? ".";
             var outputPath = output?.FullName ?? Path.Combine(inputDir, "registrations.json");
@@ -303,7 +306,7 @@ public static class ExtractCommand
 
     /// <summary>
     /// Merges deployment settings from existing config into fresh extracted config.
-    /// Preserves: solution, runAsUser, description, deployment, asyncAutoDelete, and any unknown fields.
+    /// Preserves: solution, runAsUser, description, deployment, asyncAutoDelete, enabled, and any unknown fields.
     /// </summary>
     private static void MergeAssemblyConfig(PluginAssemblyConfig fresh, PluginRegistrationConfig existing) =>
         PluginExtractionMergeService.MergeAssemblyConfig(fresh, existing);

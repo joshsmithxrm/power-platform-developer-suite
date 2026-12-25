@@ -127,12 +127,18 @@ public static class ProfileServiceFactory
             return (profile.Environment.Url, profile.Environment.DisplayName, profile.Environment.EnvironmentId);
         }
 
+        environmentOverride = EnvironmentResolverHelper.HostToUrl(profile, environmentOverride);
+
         // Check if it's already a URL
         if (Uri.TryCreate(environmentOverride, UriKind.Absolute, out var uri) &&
             (uri.Scheme == "https" || uri.Scheme == "http"))
         {
-            // URL override - we don't have the environment ID
-            return (EnvironmentAddress.Accept(environmentOverride).TrimEnd('/'), uri.Host, null);
+            // A URL carries no environment ID, but the profile has the ID of its own saved environment.
+            var saved = profile.Environment;
+            var isSaved = !string.IsNullOrWhiteSpace(saved?.Url)
+                && EnvironmentConfirmationService.NormalizeOrganizationUrl(saved.Url) is { } savedUrl
+                && savedUrl == EnvironmentConfirmationService.NormalizeOrganizationUrl(environmentOverride);
+            return (EnvironmentAddress.Accept(environmentOverride).TrimEnd('/'), uri.Host, isSaved ? saved!.EnvironmentId : null);
         }
 
         // Resolve name/ID to URL using GlobalDiscoveryService

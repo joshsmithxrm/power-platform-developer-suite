@@ -29,4 +29,10 @@ public sealed class SchemaSnapshot
     /// when either side reports <c>false</c>.
     /// </summary>
     public bool IncludesOptionSetValues { get; init; }
+
+    /// <summary>
+    /// Indicates whether the attribute types tell <c>lookup</c>, <c>customer</c> and <c>owner</c> apart.
+    /// Data packages have one name for them, so the three count as the same type when either side reports <c>false</c>.
+    /// </summary>
+    public bool DistinguishesLookupKinds { get; init; } = true;
 }

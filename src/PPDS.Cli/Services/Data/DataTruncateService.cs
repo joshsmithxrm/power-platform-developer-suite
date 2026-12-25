@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Security;
+using System.ServiceModel;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -25,15 +26,20 @@ namespace PPDS.Cli.Services.Data;
 /// </summary>
 public interface IDataTruncateService
 {
-    /// <summary>Counts the records of <paramref name="entity"/> (aggregate count on its primary id column).</summary>
+    /// <summary>
+    /// Counts the records of <paramref name="entity"/>: an aggregate count on its primary id column or, when the table
+    /// holds more records than Dataverse aggregates (50,000), page by page.
+    /// </summary>
     /// <param name="entity">Logical name of the table.</param>
+    /// <param name="progress">Is told when the count goes page by page; may be <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The number of records.</returns>
     /// <exception cref="PpdsException">
     /// The table's metadata or the count cannot be read: the code of a lost connection or sign-in, otherwise
     /// <c>Query.ExecutionFailed</c>.
     /// </exception>
-    Task<int> CountRecordsAsync(string entity, CancellationToken cancellationToken = default);
+    Task<int> CountRecordsAsync(string entity, IProgressReporter? progress = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Deletes the records of <paramref name="entity"/>, reading pages of up to 5,000 ids after the last primary id read and
@@ -158,6 +164,9 @@ public sealed record DataTruncateResult
 /// <inheritdoc />
 public sealed class DataTruncateService : IDataTruncateService
 {
+    /// <summary>AggregateQueryRecordLimit: an aggregate query over more than 50,000 records.</summary>
+    private const int AggregateRecordLimitExceeded = unchecked((int)0x8004E023);
+
     private readonly IDataverseConnectionPool _pool;
     private readonly IMetadataQueryService _metadata;
     private readonly IBulkOperationExecutor _bulkExecutor;
@@ -183,11 +192,12 @@ public sealed class DataTruncateService : IDataTruncateService
     }
 
     /// <inheritdoc />
-    public async Task<int> CountRecordsAsync(string entity, CancellationToken cancellationToken = default)
+    public async Task<int> CountRecordsAsync(string entity, IProgressReporter? progress = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(entity)) throw new ArgumentNullException(nameof(entity));
         var primaryId = await ReadPrimaryIdAsync(entity, cancellationToken);
-        return await CountAsync(entity, primaryId, cancellationToken);
+        return await CountAsync(entity, primaryId, progress, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -377,7 +387,7 @@ public sealed class DataTruncateService : IDataTruncateService
         {
             try
             {
-                remaining = await CountAsync(entity, primaryId, cancellationToken);
+                remaining = await CountAsync(entity, primaryId, progress, cancellationToken);
             }
             // Whatever stops the count, the result keeps what the run did and says that nobody knows what is left.
             catch (Exception ex)
@@ -449,7 +459,8 @@ public sealed class DataTruncateService : IDataTruncateService
         }
     }
 
-    private async Task<int> CountAsync(string entity, string primaryId, CancellationToken cancellationToken)
+    private async Task<int> CountAsync(
+        string entity, string primaryId, IProgressReporter? progress, CancellationToken cancellationToken)
     {
         var fetchXml =
             $"<fetch aggregate='true'><entity name='{SecurityElement.Escape(entity)}'>" +
@@ -476,10 +487,41 @@ public sealed class DataTruncateService : IDataTruncateService
         {
             throw;
         }
+        catch (Exception ex) when (MissingRecord.Cause(ex) is
+            FaultException<OrganizationServiceFault> { Detail.ErrorCode: AggregateRecordLimitExceeded })
+        {
+            return await CountByPagingAsync(entity, primaryId, progress, cancellationToken);
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to count records for entity {Entity}", entity);
             throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex), $"Failed to count records for '{entity}': {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>Counts by reading the primary ids, for a table too large for an aggregate.</summary>
+    private async Task<int> CountByPagingAsync(
+        string entity, string primaryId, IProgressReporter? progress, CancellationToken cancellationToken)
+    {
+        progress?.ReportInfo($"'{entity}' is too large for one count query; counting its records page by page...");
+
+        var count = 0;
+        string? pagingCookie = null;
+        for (var page = 1; ; page++)
+        {
+            var read = await ReadPageAsync(entity, primaryId, 5000, page, pagingCookie, cancellationToken);
+            count += read.Ids.Count;
+            if (!read.MoreRecords) return count;
+
+            // A partial count would pass for the whole table, so say that it is not known.
+            if (read.Ids.Count == 0 || string.IsNullOrEmpty(read.PagingCookie) || read.PagingCookie == pagingCookie)
+            {
+                throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+                    $"The number of records in '{entity}' is unknown: Dataverse returned no way to read past the first {count:N0}.");
+            }
+
+            pagingCookie = read.PagingCookie;
+            if (page % 10 == 0) progress?.ReportInfo($"  Counted {count:N0} so far...");
         }
     }
 

@@ -162,7 +162,8 @@ public static class TruncateCommand
             var truncateService = serviceProvider.GetRequiredService<IDataTruncateService>();
 
             // Count records
-            var count = await truncateService.CountRecordsAsync(entity, cancellationToken);
+            var count = await truncateService.CountRecordsAsync(
+                entity, globalOptions.IsJsonMode ? null : new ConsoleTruncateProgress(), cancellationToken);
 
             if (count == 0)
             {
@@ -411,15 +412,26 @@ public static class TruncateCommand
     /// <summary>Renders the truncate progress on stderr.</summary>
     private sealed class ConsoleTruncateProgress : IProgressReporter
     {
+        private bool _lineOpen;
+
         public void ReportProgress(ProgressSnapshot snapshot)
-            => Console.Error.Write(
+        {
+            _lineOpen = true;
+            Console.Error.Write(
                 $"\r  Processed: {snapshot.CurrentItem:N0} of {snapshot.TotalItems:N0} | {snapshot.RecordsPerSecond ?? 0:F0}/s");
+        }
 
         public void ReportPhase(string phase, string? detail = null) { }
 
         public void ReportWarning(string message) => Console.Error.WriteLine(message);
 
-        public void ReportInfo(string message) => Console.Error.WriteLine(message);
+        public void ReportInfo(string message)
+        {
+            // The count of what is left can report after the progress line.
+            if (_lineOpen) Console.Error.WriteLine();
+            _lineOpen = false;
+            Console.Error.WriteLine(message);
+        }
     }
 
     /// <summary>

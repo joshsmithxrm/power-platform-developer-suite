@@ -8,6 +8,9 @@ public static class ModelDrivenAppErrorCodes
     /// <summary>The specified model-driven app was not found.</summary>
     public const string AppNotFound = "ModelDrivenApp.AppNotFound";
 
+    /// <summary>Multiple apps have the requested display name; use the unique name.</summary>
+    public const string AppAmbiguous = "ModelDrivenApp.AppAmbiguous";
+
     /// <summary>The specified entity (table) was not found in the environment.</summary>
     public const string EntityNotFound = "ModelDrivenApp.EntityNotFound";
 
