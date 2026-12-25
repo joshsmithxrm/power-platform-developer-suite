@@ -319,7 +319,8 @@ def cli_release_plan(pages: Any, tag: str, sha: str, run_id: str, notes: str, di
     for name, digest in checksums.items():
         if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest:
             raise Error("Local CLI asset checksum mismatch")
-    notes = notes.replace(f"https://github.com/{public.REPOSITORY}/blob/main/", f"https://github.com/{public.REPOSITORY}/blob/{sha}/")
+    # Only a changelog is certainly in the released commit. Other files, such as a notice, may be merged after the release.
+    notes = re.sub(rf"(https://github\.com/{re.escape(public.REPOSITORY)}/blob/)main(/(?:src/[^/\s)]+/)?CHANGELOG\.md)", rf"\g<1>{sha}\g<2>", notes)
     body = notes.rstrip() + f"\n\n<!-- ppds-release source={sha} run={run_id} -->\n"
     if not isinstance(pages, list) or not pages or not all(isinstance(page, list) for page in pages):
         raise Error("Incomplete GitHub release inventory")

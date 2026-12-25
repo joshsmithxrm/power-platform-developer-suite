@@ -73,6 +73,29 @@ public sealed partial class PluginRegistrationService
         }
     }
 
+    /// <summary>
+    /// The plug-in classes in an assembly file, and those of which it is not known because their base class is in an assembly
+    /// that is not next to the file. Null when they cannot be read. This runs after the upload, so it never throws: the
+    /// assembly is registered whatever is wrong with its classes.
+    /// </summary>
+    /// <param name="assemblyPath">The assembly file.</param>
+    /// <param name="reason">Why the classes cannot be read, when PPDS has words for it.</param>
+    internal static (IReadOnlyList<string> PluginTypeNames, IReadOnlyList<string> Unclassified)? FindPluginTypeNames(
+        string assemblyPath, out string? reason)
+    {
+        reason = null;
+        try
+        {
+            var (typeNames, unclassified) = AssemblyExtractor.ReadPluginTypeNames(assemblyPath);
+            return ([.. typeNames.Order(StringComparer.Ordinal)], unclassified);
+        }
+        catch (Exception ex)
+        {
+            reason = (ex as PpdsException)?.UserMessage;
+            return null;
+        }
+    }
+
     private static bool IsSigned(byte[] content)
     {
         using var peReader = new System.Reflection.PortableExecutable.PEReader(new MemoryStream(content, writable: false));

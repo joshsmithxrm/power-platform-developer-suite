@@ -100,9 +100,7 @@ public static class Program
 
         var rootCommand = CreateRootCommand(Environment.GetEnvironmentVariable("PPDS_INTERNAL") == "1");
 
-        // Note: System.CommandLine handles Ctrl+C automatically and passes the
-        // CancellationToken to command handlers via SetAction's cancellationToken parameter.
-        // No manual CancelKeyPress handler is needed.
+        // CommandCancellation handles Ctrl+C: it cancels the CancellationToken that command handlers get via SetAction.
 
         // ── Invoke / catch section ──────────────────────────────────────────────────────
         // Parse is included in the try so that any unexpected exception during arg-binding
@@ -159,7 +157,7 @@ public static class Program
         try
         {
             // The parser's own handler would print a stack trace and exit 1, which means that a part of the work was done.
-            var exitCode = await parseResult.InvokeAsync(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
+            var exitCode = await CommandCancellation.InvokeAsync(parseResult, new InvocationConfiguration { EnableDefaultExceptionHandler = false });
             return parseResult.Action is ParseErrorAction ? ExitCodes.InvalidArguments : exitCode;
         }
         catch (Exception ex)

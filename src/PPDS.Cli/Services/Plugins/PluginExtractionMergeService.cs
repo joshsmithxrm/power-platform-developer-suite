@@ -149,6 +149,8 @@ internal static class PluginExtractionMergeService
                 if (Inherit(fresh, existing, "runAsUser")) fresh.RunAsUser = existing.RunAsUser;
                 if (Inherit(fresh, existing, "description")) fresh.Description = existing.Description;
                 if (Inherit(fresh, existing, "asyncAutoDelete")) fresh.AsyncAutoDelete = existing.AsyncAutoDelete;
+                // No attribute can say it, so a step that is switched off is switched off only in the file.
+                if (Inherit(fresh, existing, "enabled")) fresh.Enabled = existing.Enabled;
             }
             fresh.ExtensionData = MergeMetadata(fresh.ExtensionData, existing.ExtensionData);
         });

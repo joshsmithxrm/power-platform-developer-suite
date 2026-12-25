@@ -85,6 +85,9 @@ namespace PPDS.Dataverse.BulkOperations
         private readonly ILogger<BulkOperationExecutor> _logger;
         private readonly ConcurrentDictionary<string, bool> _standardTables = new(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>The operation and table of each bulk message that Dataverse said it does not have for that table.</summary>
+        private readonly ConcurrentDictionary<(string Operation, string Table), bool> _withoutBulkMessage = new();
+
         /// <summary>
         /// Gets or sets an optional adaptive batch sizer that dynamically adjusts batch sizes
         /// based on observed execution times. When null, the fixed <see cref="BulkOperationOptions.BatchSize"/>
@@ -1005,6 +1008,11 @@ namespace PPDS.Dataverse.BulkOperations
         /// with a fault and the table is a standard one: there, one bulk request is one transaction. An elastic or virtual
         /// table can keep a part of it, and a request without an answer may have been applied, so neither is sent again.
         /// The second request is not one transaction: see <see cref="ExecuteSingleWritesCoreAsync"/>.
+        /// <para>
+        /// Some tables, such as team, have no bulk message at all. With
+        /// <see cref="BulkOperationOptions.SingleWritesWithoutBulkMessage"/> their records are written one at a time too, also
+        /// when the caller wants to stop at the first error, and later batches are not sent as bulk requests first (#2606).
+        /// </para>
         /// </remarks>
         private async Task<BulkOperationResult> ExecuteBatchOrItsRecordsAsync(
             string operationName,
@@ -1018,6 +1026,17 @@ namespace PPDS.Dataverse.BulkOperations
             Func<Entity, OrganizationRequest> singleWrite,
             CancellationToken cancellationToken)
         {
+            Task<BulkOperationResult> WriteSinglyAsync() => ExecuteBatchWithThrottleHandlingAsync(
+                operationName + " (single writes)", entityLogicalName, batch, options, clientOptions, progress, run,
+                (client, records, ct) => ExecuteSingleWritesCoreAsync(client, records, options, singleWrite, ct),
+                cancellationToken);
+
+            var message = (operationName, entityLogicalName.ToLowerInvariant());
+            if (options.SingleWritesWithoutBulkMessage && _withoutBulkMessage.ContainsKey(message))
+            {
+                return await WriteSinglyAsync();
+            }
+
             FaultException<OrganizationServiceFault>? refusal = null;
             var result = await ExecuteBatchWithThrottleHandlingAsync(
                 operationName, entityLogicalName, batch, options, clientOptions, progress, run, executeBatch, cancellationToken,
@@ -1027,6 +1046,18 @@ namespace PPDS.Dataverse.BulkOperations
                 return result;
             }
 
+            if (options.SingleWritesWithoutBulkMessage && !options.ElasticTable &&
+                BulkMessageRefusal.IsMissingMessage(refusal.Detail?.Message ?? refusal.Message))
+            {
+                if (_withoutBulkMessage.TryAdd(message, true))
+                {
+                    _logger.LogWarning("{Entity} does not take {Operation} requests. Its records are written one at a time.",
+                        entityLogicalName, operationName);
+                }
+
+                return await WriteSinglyAsync();
+            }
+
             // The only record of a batch owns its error.
             if (batch.Count > 1 && options.ContinueOnError && !options.ElasticTable &&
                 await IsStandardTableAsync(entityLogicalName, clientOptions, cancellationToken))
@@ -1034,10 +1065,7 @@ namespace PPDS.Dataverse.BulkOperations
                 _logger.LogWarning(
                     "{Operation} batch refused, nothing of it was written. Sending its records one at a time. Entity: {Entity}, BatchSize: {BatchSize}. {Error}",
                     operationName, entityLogicalName, batch.Count, FormatCleanFaultMessage(refusal));
-                return await ExecuteBatchWithThrottleHandlingAsync(
-                    operationName + " (single writes)", entityLogicalName, batch, options, clientOptions, progress, run,
-                    (client, records, ct) => ExecuteSingleWritesCoreAsync(client, records, options, singleWrite, ct),
-                    cancellationToken);
+                return await WriteSinglyAsync();
             }
 
             _logger.LogError("{Operation} batch failed. Entity: {Entity}, BatchSize: {BatchSize}. {Error}",
@@ -1126,7 +1154,7 @@ namespace PPDS.Dataverse.BulkOperations
             var request = new ExecuteMultipleRequest
             {
                 Requests = new OrganizationRequestCollection(),
-                Settings = new ExecuteMultipleSettings { ContinueOnError = true, ReturnResponses = true }
+                Settings = new ExecuteMultipleSettings { ContinueOnError = options.ContinueOnError, ReturnResponses = true }
             };
             foreach (var record in records)
             {
@@ -1144,14 +1172,21 @@ namespace PPDS.Dataverse.BulkOperations
             var errors = new List<BulkOperationError>();
             var createdIds = new List<Guid>();
             int? created = null, updated = null;
+            var notAttempted = 0;
+            var stoppedAtFault = false;
             for (var i = 0; i < records.Count; i++)
             {
                 if (!answers.TryGetValue(i, out var answer))
                 {
-                    errors.Add(UnconfirmedWrite(i, records[i].Id));
+                    // Only an earlier fault that stops the request proves that a missing answer means no write.
+                    if (stoppedAtFault)
+                        notAttempted++;
+                    else
+                        errors.Add(UnconfirmedWrite(i, records[i].Id));
                 }
                 else if (answer.Fault != null)
                 {
+                    stoppedAtFault = !options.ContinueOnError;
                     errors.Add(RefusedWrite(records, i, answer.Fault));
                 }
                 else if (answer.Response is CreateResponse create)
@@ -1167,8 +1202,9 @@ namespace PPDS.Dataverse.BulkOperations
 
             return new BulkOperationResult
             {
-                SuccessCount = records.Count - errors.Count,
+                SuccessCount = records.Count - errors.Count - notAttempted,
                 FailureCount = errors.Count,
+                NotAttemptedCount = notAttempted,
                 Errors = errors,
                 CreatedIds = createdIds.Count > 0 ? createdIds : null,
                 CreatedCount = created,

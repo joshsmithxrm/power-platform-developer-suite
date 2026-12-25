@@ -8,6 +8,7 @@ import { QueryPanel } from '../../panels/QueryPanel.js';
 const host = vi.hoisted(() => ({ panels: [] as any[], warning: vi.fn(), activeEditor: undefined as any }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1, Beside: 2 }, NotebookCellKind: { Code: 2 },
+    commands: { executeCommand: vi.fn() },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/'), parse: (value: string) => ({ scheme: new URL(value).protocol.replace(':', '') }) },
     window: {
         get activeNotebookEditor() { return host.activeEditor; },
@@ -136,5 +137,17 @@ describe('Notebook to Data Explorer target transfer', () => {
         expect(host.panels).toHaveLength(10);
         expect(host.panels[0].webview.postMessage).toHaveBeenCalledWith({ command: 'loadQuery', sql: 'new query' });
         expect(host.warning).not.toHaveBeenCalled();
+    });
+});
+
+describe('Data Explorer to notebook target transfer', () => {
+    it('hands the panel\'s environment to the notebook', async () => {
+        setupPanel();
+        const receive = host.panels[0].webview.onDidReceiveMessage.mock.calls[0][0];
+
+        await receive({ command: 'openInNotebook', sql: 'SELECT name FROM account' });
+
+        expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+            'ppds.openQueryInNotebook', 'SELECT name FROM account', target.environmentName, target.environmentUrl);
     });
 });

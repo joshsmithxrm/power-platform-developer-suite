@@ -368,12 +368,14 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var (sitemapXml, rowVersion, hasName) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
 
         var doc = XDocument.Parse(sitemapXml);
-        var subAreaEl = doc.Descendants("SubArea")
-            .FirstOrDefault(s => string.Equals(s.Attribute("Entity")?.Value, entity, StringComparison.OrdinalIgnoreCase));
+        // The navigation can list a table more than once, for example under two areas.
+        var subAreaEls = doc.Descendants("SubArea")
+            .Where(s => string.Equals(s.Attribute("Entity")?.Value, entity, StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
-        if (subAreaEl != null)
+        if (subAreaEls.Count > 0)
         {
-            subAreaEl.Remove();
+            subAreaEls.ForEach(s => s.Remove());
             var updatedXml = doc.ToString(SaveOptions.DisableFormatting);
             _validator.Validate(XDocument.Parse(updatedXml));
 
@@ -393,7 +395,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             throw new PpdsException(code,
                 $"Table '{entity}' is no longer in the sitemap, but some of its components may still be in app '{appName}'. Run the command again to remove them. {ex.Message}", ex);
         }
-        if (subAreaEl == null && !removedComponents)
+        if (subAreaEls.Count == 0 && !removedComponents)
             throw new PpdsException(ModelDrivenAppErrorCodes.EntityNotInApp, $"Table '{entity}' is not in app '{appName}'.");
 
         if (options.Solution != null)
@@ -730,8 +732,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         // so both draft and published apps are visible. Filter server-side to avoid over-fetching.
         var query = new QueryExpression("appmodule")
         {
-            ColumnSet = new ColumnSet("appmoduleid", "uniquename", "name"),
-            TopCount = 1
+            ColumnSet = new ColumnSet("appmoduleid", "uniquename", "name")
         };
 
         var nameFilter = new FilterExpression(LogicalOperator.Or);
@@ -751,13 +752,31 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, $"Failed to resolve app '{appName}'.", ex);
         }
 
-        var match = result.Entities.FirstOrDefault();
+        var matches = result.Entities.DistinctBy(e => e.GetAttributeValue<Guid>("appmoduleid")).ToList();
 
-        if (match == null)
+        if (matches.Count == 0)
         {
             throw new PpdsException(ModelDrivenAppErrorCodes.AppNotFound,
                 $"Model-driven app '{appName}' not found. Run 'ppds model-driven-app list' to see available apps.");
         }
+
+        // Display names are not unique, and one app's display name can be another app's unique name.
+        var byUniqueName = matches
+            .Where(e => string.Equals(e.GetAttributeValue<string>("uniquename"), appName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (byUniqueName.Count == 1)
+        {
+            matches = byUniqueName;
+        }
+
+        if (matches.Count > 1)
+        {
+            var candidates = matches.Select(e => e.GetAttributeValue<string>("uniquename")).Order(StringComparer.OrdinalIgnoreCase);
+            throw new PpdsException(ModelDrivenAppErrorCodes.AppAmbiguous,
+                $"More than one model-driven app matches '{appName}'. Use its unique name. Candidates: {string.Join(", ", candidates)}.");
+        }
+
+        var match = matches[0];
 
         return (
             match.GetAttributeValue<Guid>("appmoduleid"),
@@ -1326,10 +1345,10 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var appIdArray = appModuleIds.Select(id => (object)id).ToArray();
         appLink.LinkCriteria.AddCondition("appmoduleid", ConditionOperator.In, appIdArray);
 
-        EntityCollection result;
+        List<Entity> components;
         try
         {
-            result = await client.RetrieveMultipleAsync(query, ct);
+            components = await RetrieveAllComponentsAsync(client, query, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1337,7 +1356,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         }
 
         var counts = new Dictionary<Guid, Dictionary<int, int>>();
-        foreach (var e in result.Entities)
+        foreach (var e in components)
         {
             if (e.GetAttributeValue<AliasedValue>("am.appmoduleid")?.Value is not Guid appId)
             {
@@ -1371,19 +1390,36 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var appLink = query.AddLink("appmodule", "appmoduleidunique", "appmoduleidunique", JoinOperator.Inner);
         appLink.LinkCriteria.AddCondition("appmoduleid", ConditionOperator.Equal, appModuleId);
 
-        EntityCollection result;
+        List<Entity> components;
         try
         {
-            result = await client.RetrieveMultipleAsync(query, ct);
+            components = await RetrieveAllComponentsAsync(client, query, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, "Failed to retrieve component counts.", ex);
         }
 
-        return result.Entities
+        return components
             .GroupBy(e => e.GetAttributeValue<OptionSetValue>("componenttype")?.Value ?? 0)
             .ToDictionary(g => g.Key, g => g.Count());
+    }
+
+    // Dataverse returns at most 5,000 rows per page.
+    private static async Task<List<Entity>> RetrieveAllComponentsAsync(IPooledClient client, QueryExpression query, CancellationToken ct)
+    {
+        query.AddOrder("appmodulecomponentid", OrderType.Ascending);
+        query.PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 };
+        var records = new List<Entity>();
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var page = await client.RetrieveMultipleAsync(query, ct);
+            records.AddRange(page.Entities);
+            if (!page.MoreRecords) return records;
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
     }
 
     private static SitemapStructure ParseSitemapStructure(string xml)

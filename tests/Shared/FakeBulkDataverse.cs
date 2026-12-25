@@ -62,6 +62,9 @@ internal sealed class FakeBulkDataverse
     /// <summary>The text with which the records of <see cref="FailingNames"/> are refused; null for the fake's own.</summary>
     public string? RefusalText { get; set; }
 
+    /// <summary>When set, the table has no CreateMultiple, UpdateMultiple and UpsertMultiple: they are refused with this text.</summary>
+    public string? NoBulkMessageText { get; set; }
+
     /// <summary>Record ids whose deletes the fake fails.</summary>
     public HashSet<Guid> FailingIds { get; } = new();
 
@@ -398,6 +401,12 @@ internal sealed class FakeBulkDataverse
 
     private void ThrowForFailingTargets(EntityCollection targets)
     {
+        if (NoBulkMessageText != null)
+        {
+            throw new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = NonRetryableErrorCode, Message = NoBulkMessageText }, new FaultReason(NoBulkMessageText));
+        }
+
         var failing = targets.Entities
             .Select((e, i) => (e, i))
             .Where(x => x.e.GetAttributeValue<string>("name") is { } name && FailingNames.Contains(name))

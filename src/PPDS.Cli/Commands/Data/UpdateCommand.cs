@@ -501,7 +501,8 @@ public static class UpdateCommand
                 BatchSize = batchSize,
                 ContinueOnError = continueOnError,
                 BypassCustomLogic = bypassPlugins,
-                BypassPowerAutomateFlows = bypassFlows
+                BypassPowerAutomateFlows = bypassFlows,
+                SingleWritesWithoutBulkMessage = true
             };
 
             // Progress reporting
@@ -514,6 +515,7 @@ public static class UpdateCommand
                 }
             });
 
+            using var writing = CommandCancellation.Writing();
             var result = await bulkExecutor.UpdateMultipleAsync(
                 entity,
                 entitiesToUpdate,

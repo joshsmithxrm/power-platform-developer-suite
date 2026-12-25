@@ -160,8 +160,16 @@ public static class PullCommand
                 StripPrefix: stripPrefix,
                 Force: overwrite);
 
-            IOperationProgress? progress = globalOptions.IsJsonMode ? null : new StderrOperationProgress();
-            var result = await sync.PullAsync(pullOptions, progress, cancellationToken);
+            var progress = globalOptions.IsJsonMode ? null : new StderrOperationProgress();
+            PullResult result;
+            try
+            {
+                result = await sync.PullAsync(pullOptions, progress, cancellationToken);
+            }
+            finally
+            {
+                progress?.EndInlineLine();
+            }
 
             if (globalOptions.IsJsonMode)
             {

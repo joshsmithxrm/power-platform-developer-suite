@@ -777,7 +777,7 @@ public class CustomApiServiceTests
     #region AddParameterAsync
 
     [Fact]
-    public async Task AddParameterAsync_ThrowsValidation_WhenTypeIsEntityAndNoLogicalEntityName()
+    public async Task AddParameterAsync_ThrowsValidation_WhenTypeIsEntityReferenceAndNoLogicalEntityName()
     {
         var apiId = Guid.NewGuid();
         var param = new CustomApiParameterRegistration(
@@ -785,13 +785,35 @@ public class CustomApiServiceTests
             DisplayName: "Parameter 1",
             Name: null,
             Description: null,
-            Type: "Entity",
+            Type: "EntityReference",
             LogicalEntityName: null, // missing
             IsOptional: false,
             Direction: "Request");
 
         var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.AddParameterAsync(apiId, param));
         Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ex.ErrorCode);
+        Assert.Contains("LogicalEntityName is required", ex.UserMessage);
+    }
+
+    // https://learn.microsoft.com/power-apps/developer/data-platform/use-open-types
+    [Theory]
+    [InlineData("Entity", 3)]
+    [InlineData("EntityCollection", 4)]
+    public async Task AddParameterAsync_CreatesAnOpenType_WhenNoLogicalEntityNameIsGiven(string type, int expectedType)
+    {
+        Entity? created = null;
+        _mockClient
+            .Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((e, _) => created = e)
+            .ReturnsAsync(Guid.NewGuid());
+
+        await _sut.AddParameterAsync(Guid.NewGuid(), new CustomApiParameterRegistration(
+            UniqueName: "Result", DisplayName: "Result", Name: null, Description: null, Type: type,
+            LogicalEntityName: null, IsOptional: false, Direction: "Response"));
+
+        Assert.Equal(CustomAPIResponseProperty.EntityLogicalName, created!.LogicalName);
+        Assert.Equal(expectedType, created.GetAttributeValue<OptionSetValue>(CustomAPIResponseProperty.Fields.Type).Value);
+        Assert.False(created.Contains(CustomAPIResponseProperty.Fields.LogicalEntityName));
     }
 
     [Fact]

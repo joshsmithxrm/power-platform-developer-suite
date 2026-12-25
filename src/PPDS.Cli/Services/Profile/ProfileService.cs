@@ -312,7 +312,6 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
         var bypassCredentialStore = CredentialProviderFactory.ShouldBypassCredentialStore();
 
         NativeCredentialStore? credentialStore = null;
-        string? storedCredentialKey = null;
 
         try
         {
@@ -328,35 +327,6 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
                 CertificateThumbprint = request.CertificateThumbprint
             };
 
-            // Store credentials if not bypassing
-            if (!bypassCredentialStore)
-            {
-                credentialStore = new NativeCredentialStore(allowCleartextFallback: request.AcceptCleartextCaching);
-
-                if (!string.IsNullOrWhiteSpace(request.ApplicationId))
-                {
-                    var storedCredential = new StoredCredential
-                    {
-                        ApplicationId = request.ApplicationId,
-                        ClientSecret = request.ClientSecret,
-                        CertificatePath = request.CertificatePath,
-                        CertificatePassword = request.CertificatePassword
-                    };
-                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
-                    storedCredentialKey = request.ApplicationId;
-                }
-                else if (!string.IsNullOrWhiteSpace(request.Username) && !string.IsNullOrWhiteSpace(request.Password))
-                {
-                    var storedCredential = new StoredCredential
-                    {
-                        ApplicationId = request.Username,
-                        Password = request.Password
-                    };
-                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
-                    storedCredentialKey = request.Username;
-                }
-            }
-
             // Determine target URL for authentication
             var isServicePrincipal = authMethod is AuthMethod.ClientSecret or AuthMethod.CertificateFile
                 or AuthMethod.CertificateStore or AuthMethod.GitHubFederated or AuthMethod.AzureDevOpsFederated;
@@ -366,13 +336,11 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             {
                 if (string.IsNullOrWhiteSpace(request.Environment))
                 {
-                    await CleanupStoredCredentialAsync(credentialStore, storedCredentialKey, cancellationToken);
                     throw new PpdsValidationException("environment", $"--environment is required for {authMethod} authentication.");
                 }
 
                 if (!request.Environment.Contains("://"))
                 {
-                    await CleanupStoredCredentialAsync(credentialStore, storedCredentialKey, cancellationToken);
                     throw new PpdsValidationException("environment",
                         "Service principals require a full environment URL (e.g., https://org.crm.dynamics.com).");
                 }
@@ -421,8 +389,35 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             }
             catch (AuthenticationException ex)
             {
-                await CleanupStoredCredentialAsync(credentialStore, storedCredentialKey, cancellationToken);
                 throw new PpdsAuthException(ex.ErrorCode ?? ErrorCodes.Auth.InvalidCredentials, $"Authentication failed: {ex.Message}", ex);
+            }
+
+            // Only now: the entry is keyed by application ID or user name alone, so another profile may already use it.
+            // A create that failed must leave that secret as it was.
+            if (!bypassCredentialStore)
+            {
+                credentialStore = new NativeCredentialStore(allowCleartextFallback: request.AcceptCleartextCaching);
+
+                if (!string.IsNullOrWhiteSpace(request.ApplicationId))
+                {
+                    var storedCredential = new StoredCredential
+                    {
+                        ApplicationId = request.ApplicationId,
+                        ClientSecret = request.ClientSecret,
+                        CertificatePath = request.CertificatePath,
+                        CertificatePassword = request.CertificatePassword
+                    };
+                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
+                }
+                else if (!string.IsNullOrWhiteSpace(request.Username) && !string.IsNullOrWhiteSpace(request.Password))
+                {
+                    var storedCredential = new StoredCredential
+                    {
+                        ApplicationId = request.Username,
+                        Password = request.Password
+                    };
+                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
+                }
             }
 
             // Add to collection and set as active
@@ -761,17 +756,6 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
 
         var parts = uri.Host.Split('.');
         return parts.Length > 0 ? parts[0] : url;
-    }
-
-    private static async Task CleanupStoredCredentialAsync(
-        NativeCredentialStore? credentialStore,
-        string? key,
-        CancellationToken cancellationToken)
-    {
-        if (key != null && credentialStore != null)
-        {
-            await credentialStore.RemoveAsync(key, cancellationToken);
-        }
     }
 
     /// <summary>

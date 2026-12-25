@@ -51,7 +51,7 @@ public static partial class DataverseRefusal
         var text = Text(fault);
         if (text == NoReason(fault))
             return $"Dataverse refused the request and gave {text}";
-        return MissingPrivilege().IsMatch(Searched(fault)) ? text : $"Dataverse refused the request: {text}";
+        return MissingPrivilege().IsMatch(Searched(fault)) || UnknownTable(fault) is not null ? text : $"Dataverse refused the request: {text}";
     }
 
     /// <summary>
@@ -67,11 +67,23 @@ public static partial class DataverseRefusal
                 "An administrator can add it to one of the user's security roles.";
         }
 
+        if (UnknownTable(fault) is { } unknownTable)
+            return unknownTable;
+
         text = RecordId().Replace(ConnectionStringRedactor.RedactExceptionMessage(StackTrace().Replace(text, "")), "(id)");
         if (string.IsNullOrWhiteSpace(text))
             return NoReason(fault);
         return text.Length > MaxReasonLength ? text[..MaxReasonLength] + " (cut off)" : text;
     }
+
+    /// <summary>
+    /// Says that a table does not exist, when Dataverse refused a request for that. Its own text names an empty id too.
+    /// Null for any other refusal. The code stays that of a refusal until the next major version (#2621).
+    /// </summary>
+    internal static string? UnknownTable(FaultException<OrganizationServiceFault> fault)
+        => TableNotFound().Match(Searched(fault)) is { Success: true } match
+            ? $"Table '{match.Groups["table"].Value}' does not exist in this environment. Use the logical name of a table."
+            : null;
 
     private static string NoReason(FaultException<OrganizationServiceFault> fault) => $"no reason (error 0x{fault.Detail?.ErrorCode ?? 0:X8}).";
 
@@ -132,6 +144,10 @@ public static partial class DataverseRefusal
     // Dataverse's own wording: "Principal user (Id=...) is missing prvReadAccount privilege (Id=...) on OTC=1 for entity 'account'".
     [GeneratedRegex(@"\bis missing (?<privilege>prv\w+) privilege\b(?:.*?\bfor entity '(?<table>\w+)')?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex MissingPrivilege();
+
+    // Only the empty id: with another one Dataverse looked the table up by its id, not by its name.
+    [GeneratedRegex(@"\bCould not find an entity with name '?(?<table>\w+)'? and id \{?0{8}-(?:0{4}-){3}0{12}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TableNotFound();
 
     // Dataverse can add the stack trace of its own code to the text, for example for a table name that exists.
     [GeneratedRegex(@"\r?\n[ \t]*at [^\s(]+\(.*", RegexOptions.CultureInvariant | RegexOptions.Singleline)]

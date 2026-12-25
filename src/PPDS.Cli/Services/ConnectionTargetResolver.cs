@@ -70,8 +70,10 @@ internal sealed class ConnectionTargetResolver
         {
             throw new PpdsException(
                 ErrorCodes.Connection.DiscoveryFailed,
-                "The Power Platform environment ID of this environment could not be looked up, because environment " +
-                "discovery failed for this profile. Its connections cannot be read or checked.",
+                ConnectionSignIn.LimitOf(profile) is { } limit
+                    ? $"{limit} Use a profile that signs in with a browser or a device code."
+                    : "The Power Platform environment ID of this environment could not be looked up, because environment " +
+                      "discovery failed for this profile. Its connections cannot be read or checked.",
                 ex);
         }
 

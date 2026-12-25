@@ -39,6 +39,7 @@ const editDialogClose = document.getElementById('edit-dialog-close') as HTMLElem
 
 let editingSchemaName: string | null = null;
 let editingType: string | null = null;
+let editingValue = '';
 
 // ── Data state ──
 let totalCount = 0;
@@ -127,6 +128,7 @@ const table = new DataTable<EnvironmentVariableViewDto>({
             key: 'modifiedOn',
             label: 'Modified On',
             render: (v) => escapeHtml(formatDateTime(v.modifiedOn)),
+            sortValue: (v) => v.modifiedOn ?? '',
             className: '140px',
         },
         {
@@ -233,7 +235,8 @@ editDialogSave.addEventListener('click', () => {
     if (!editingSchemaName) return;
     const input = editDialogInputContainer.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea');
     if (!input) return;
-    const val = input.value;
+    // A text area turns CRLF into LF: put it back where the value had it
+    const val = editingValue.includes('\r\n') ? input.value.replace(/\r?\n/g, '\r\n') : input.value;
 
     // Type-aware validation (AC-EV-05)
     if (editingType === 'json' && val.trim()) {
@@ -310,6 +313,7 @@ function renderDetail(detail: EnvironmentVariableDetailViewDto): void {
 function showEditDialog(schemaName: string, displayName: string | null, type: string, currentValue: string | null): void {
     editingSchemaName = schemaName;
     editingType = type.toLowerCase();
+    editingValue = currentValue ?? '';
     editDialogTitle.textContent = 'Edit: ' + (displayName ?? schemaName);
     const lower = editingType;
     let inputHtml: string;
@@ -322,17 +326,22 @@ function showEditDialog(schemaName: string, displayName: string | null, type: st
             + '</select>';
     } else if (lower === 'number') {
         inputHtml = '<input type="number" class="edit-input" value="' + escapeHtml(currentValue ?? '') + '" />';
-    } else if (lower === 'json') {
-        inputHtml = '<textarea class="edit-input edit-textarea">' + escapeHtml(currentValue ?? '') + '</textarea>';
     } else if (lower === 'datasource' || lower === 'secret') {
         inputHtml = '<div class="edit-readonly">This variable type cannot be edited here.</div>';
         editDialogSave.style.display = 'none';
     } else {
-        // String or unknown
-        inputHtml = '<input type="text" class="edit-input" value="' + escapeHtml(currentValue ?? '') + '" />';
+        // String, JSON or unknown: the text area below
+        inputHtml = '';
     }
 
     editDialogInputContainer.innerHTML = inputHtml;
+    if (!inputHtml) {
+        // A one-line input removes line breaks. The value is set from script, because HTML drops a leading one.
+        const textArea = document.createElement('textarea');
+        textArea.className = 'edit-input edit-textarea';
+        textArea.value = editingValue;
+        editDialogInputContainer.appendChild(textArea);
+    }
     editDialogSave.style.display = '';
     if (lower === 'datasource' || lower === 'secret') {
         editDialogSave.style.display = 'none';

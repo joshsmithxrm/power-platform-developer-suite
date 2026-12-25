@@ -265,6 +265,13 @@ internal class DataverseMetadataQueryService : IMetadataQueryService
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entityLogicalName);
+        if (!string.IsNullOrWhiteSpace(relationshipType)
+            && !RelationshipTypes.Contains(relationshipType, StringComparer.OrdinalIgnoreCase))
+        {
+            // No parameter name: the CLI shows the message as it is.
+            throw new ArgumentException(
+                $"Unknown relationship type '{relationshipType}'. Use OneToMany, ManyToOne or ManyToMany.");
+        }
 
         _logger?.LogInformation("Retrieving relationships for {Entity} (type={Type})",
             entityLogicalName, relationshipType ?? "(all)");
@@ -609,13 +616,13 @@ internal class DataverseMetadataQueryService : IMetadataQueryService
             case PicklistAttributeMetadata picklistAttr:
                 optionSetName = picklistAttr.OptionSet?.Name;
                 isGlobalOptionSet = picklistAttr.OptionSet?.IsGlobal ?? false;
-                options = picklistAttr.OptionSet?.Options?.Select(MapOptionValue).ToList();
+                options = picklistAttr.OptionSet?.Options?.Select(o => MapChoiceOption(o, picklistAttr.DefaultFormValue)).ToList();
                 break;
 
             case MultiSelectPicklistAttributeMetadata multiPicklistAttr:
                 optionSetName = multiPicklistAttr.OptionSet?.Name;
                 isGlobalOptionSet = multiPicklistAttr.OptionSet?.IsGlobal ?? false;
-                options = multiPicklistAttr.OptionSet?.Options?.Select(MapOptionValue).ToList();
+                options = multiPicklistAttr.OptionSet?.Options?.Select(o => MapChoiceOption(o, multiPicklistAttr.DefaultFormValue)).ToList();
                 break;
 
             case StateAttributeMetadata stateAttr:
@@ -725,7 +732,9 @@ internal class DataverseMetadataQueryService : IMetadataQueryService
         };
     }
 
-    private static OptionValueDto MapOptionValue(OptionMetadata opt)
+    private static OptionValueDto MapOptionValue(OptionMetadata opt) => MapChoiceOption(opt, null);
+
+    private static OptionValueDto MapChoiceOption(OptionMetadata opt, int? defaultValue)
     {
         return new OptionValueDto
         {
@@ -734,7 +743,9 @@ internal class DataverseMetadataQueryService : IMetadataQueryService
             Description = GetLocalizedLabel(opt.Description),
             Color = opt.Color,
             ExternalValue = opt.ExternalValue,
-            IsManaged = opt.IsManaged ?? false
+            IsManaged = opt.IsManaged ?? false,
+            // A column without a default has null or -1.
+            IsDefault = defaultValue is not (null or -1) && opt.Value == defaultValue
         };
     }
 
@@ -970,6 +981,8 @@ internal class DataverseMetadataQueryService : IMetadataQueryService
 
         return new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
     }
+
+    private static readonly string[] RelationshipTypes = ["OneToMany", "ManyToOne", "ManyToMany"];
 
     private static bool ShouldIncludeRelationshipType(string? filter, string type)
     {

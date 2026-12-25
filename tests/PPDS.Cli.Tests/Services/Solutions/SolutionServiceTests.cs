@@ -500,4 +500,44 @@ public class SolutionServiceTests
             .Should().NotContain(f => f.FilterOperator == LogicalOperator.Or,
                 "filter group should only be added when a filter is specified");
     }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GetComponentsAsync_MoreThanOnePage_ReturnsEveryComponent()
+    {
+        // Dataverse returns at most 5,000 rows per page and sets MoreRecords; the next page needs its number and the cookie.
+        const int total = 10_200;
+        const int pageSize = 5000;
+        var rows = Enumerable.Range(1, total).Select(i => new Entity("solutioncomponent", Guid.NewGuid())
+        {
+            ["objectid"] = Guid.NewGuid(),
+            ["componenttype"] = new OptionSetValue(i <= pageSize ? 2 : 61)
+        }).ToList();
+        var requestedPages = new List<int>();
+        var client = new Mock<IPooledClient>();
+        client
+            .Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase q, CancellationToken _) =>
+            {
+                var query = (QueryExpression)q;
+                query.Orders.Select(o => o.AttributeName).Should().Equal(["componenttype", "solutioncomponentid"],
+                    "only a unique sort keeps the pages from overlapping");
+                var page = Math.Max(1, query.PageInfo?.PageNumber ?? 1);
+                requestedPages.Add(page);
+                query.PageInfo?.PagingCookie.Should().Be(page == 1 ? null : $"cookie{page - 1}");
+                return new EntityCollection(rows.Skip((page - 1) * pageSize).Take(pageSize).ToList())
+                {
+                    MoreRecords = page * pageSize < total,
+                    PagingCookie = $"cookie{page}"
+                };
+            });
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+
+        var components = await CreateService(pool.Object).GetComponentsAsync(Guid.NewGuid());
+
+        components.Select(c => c.Id).Should().Equal(rows.Select(r => r.Id));
+        requestedPages.Should().Equal(1, 2, 3);
+    }
 }

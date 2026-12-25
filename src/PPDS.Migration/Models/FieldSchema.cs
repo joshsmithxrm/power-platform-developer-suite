@@ -45,6 +45,12 @@ namespace PPDS.Migration.Models
         public bool IsRequired { get; set; }
 
         /// <summary>
+        /// Gets or sets whether the schema file says if the field is required. PPDS does not write that, and a missing
+        /// value reads as not required.
+        /// </summary>
+        internal bool StatesRequired { get; set; }
+
+        /// <summary>
         /// Gets or sets whether this field is the primary key.
         /// </summary>
         public bool IsPrimaryKey { get; set; }

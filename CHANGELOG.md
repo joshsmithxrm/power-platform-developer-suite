@@ -26,6 +26,68 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - PPDS for VS Code has the same version as the CLI from now on and is released together with it, so extension 2.1.0 contains CLI 2.1.0. PPDS.Plugins keeps its own version. (#2541)
 
+#### Added
+
+- The JSON output of `data import`, `data copy` and `data export` has the `code` of each warning, such as `COLUMN_SKIPPED`, so that a script need not read the text. (#2605)
+- `plugins register assembly --output-format json` has `pluginTypesRegistered`, `pluginTypesNotRegistered` and `unclassifiedTypes`. (#2627)
+
+#### Fixed
+
+- `auth create`, and creating a profile in PPDS for VS Code, deleted the stored secret of every other profile with the same application ID or user name when the command failed, for example because `--environment` was missing. It now checks the arguments first and stores the secret only after the sign-in succeeded.
+- **Breaking:** `env config` with an address without `https://` said that the configuration was saved, but it had no effect, so an environment marked as `Production` this way was written to without a confirmation. It now saves the https address, and refuses a value that is no address, such as a name, with exit code 3. Run `env config --list` and set entries shown without `https://` again; they still have no effect, and can now always be removed. This is a data-safety fix under docs/VERSIONING.md 3.4.
+- `auth select --name` and `auth delete --name` took the profile at that index when the name was a number, so `auth delete --name 2` could delete another profile than the one named `2`. The name now comes first, and the index counts only when no profile has that name.
+- `env who` ignored the sign-in variables (`PPDS_CLIENT_ID`, `PPDS_CLIENT_SECRET`, `PPDS_TENANT_ID` and `PPDS_ENVIRONMENT_URL`). Without `--profile` it now uses them, as the other connecting commands do.
+- `connections list` and `connections get` refused `--environment` with the URL of the profile's own saved environment. They now use its saved environment ID. The URL of another environment is still refused.
+- `--environment` refused a host without `https://`, such as `dev.crm.dynamics.com`, for a service principal. It now connects to that host. Names still need an interactive profile.
+- `plugins deploy`, `plugins clean` and `plugins diff` keep each named step on its own record when a class has several steps on the same message, table, stage and mode. They paired such steps by sort order, so removing, adding or editing one could write another step onto its record, and `--clean` could delete the wrong step with its secure configuration. A step whose name occurs once in the file and once in Dataverse is now paired by that name; only the rest is paired by order.
+- `plugins extract` keeps `"enabled": false` of a step when it merges into a registration file of version 1.0 or without a version. It wrote `true`, and the next deploy switched the step on. A version 2.0 file still resets it, as documented.
+- `custom-apis add-parameter` and `plugins deploy` accept an `Entity` or `EntityCollection` parameter without a table (an open type) for a Custom API that is already registered. They refused it, although the same parameter was accepted when the API was first registered. `EntityReference` still needs a table.
+- `plugins extract` warns on stderr when an image is left out because its `StepId` is not the one of any step of its class, and names the image, the class and the `StepId`. It left the image out without a word.
+- `data truncate` stopped with `AggregateQueryRecordLimit exceeded` on a table with more than 50,000 records, dry run included, and deleted nothing. It now counts such a table page by page.
+- `data load` and `data update` failed for every record of a table without bulk requests, such as `team`. They now write such records one by one. (#2606)
+- Ctrl+C during `data load`, `data update`, `data delete`, `data truncate`, `data import` and `data copy` ended the process after 2 seconds, without a word on what was written. The command now waits up to 2 minutes for the requests already sent and then reports its counts. A second Ctrl+C ends it at once. (#2620)
+- `webresources pull` wrote its summary twice, once on the line of the progress, and the progress of `webresources push` never reached the total when a file failed. (#2622)
+- `plugins register assembly` said that a new assembly has 0 plug-in types. It now names the plug-in classes in the file, says which of them are not registered and what to do next. In JSON, `pluginTypesDiscovered` counts the classes in the file. (#2627)
+- A command that names a table that doesn't exist, such as `metadata entity nosuchtable`, says so and names the table. It gave Dataverse's own text with an empty id. The error code and the exit code are the same as before. (#2621)
+- `connections list` and `connections get` say that a sign-in as an application can't look up the environment or list its connections, and which sign-in can. They gave two other reasons, one for the environment's address and one for its name. The error codes are the same as before. (#2634)
+- `data load --generate-mapping` did not recognise the record id column, such as `accountid`, and suggested skipping it. It now maps it to the primary id, as `data load` without a mapping does.
+- **Breaking:** `model-driven-app` commands changed or showed whichever app came first when `--app` matched several, because two apps had the same display name or one app's display name was another's unique name. An exact unique name now wins, and a name that still matches several apps is refused with `ModelDrivenApp.AppAmbiguous` and their unique names. This is a data-safety fix under docs/VERSIONING.md 3.4.
+- `forms add-section` reported the ID of the last section on the form instead of the new one when other tabs or tab columns followed. It now reports the ID of the section it added.
+- `model-driven-app remove-table` removed only the first navigation entry of a table that the app lists in several places. It now removes all of them.
+- **Breaking:** `forms remove-subgrid` removed the first sub-grid when several had the given label. It now refuses with `Forms.AmbiguousElement` and lists their names, and an exact sub-grid name wins over another sub-grid's label. This is a data-safety fix under docs/VERSIONING.md 3.4.
+- `model-driven-app list` and `get` counted only the first 5,000 app components they read, so in large environments the counts could be too low or 0. They now count all of them.
+- `forms get` reported 11, 111 or 1111 columns for sections with two, three or four, and wrong row and column numbers for their fields. It now reports the right column count and wraps the fields accordingly.
+- `solutions components` lists every component of a solution with more than 5,000. It stopped at 5,000 and gave that as the total, so whole component types could be missing. `webresources list` filtered by solution and the Solutions panel use the same read.
+- In the Solutions panel, forms, global choices and field security profiles of a solution have their names. They were shown as GUIDs.
+- `schema compare --data` no longer reports errors against the environment that the package came from. It took the package's names for column types, such as `guid` and `entityreference`, for other types, read several lookup tables as one name, and called every required column stricter in the target, although the package does not say which columns are required. A package has one name for lookup and customer columns, so with `--data` lookup, customer and owner count as the same type.
+- `metadata attributes` and `metadata entity` with `--output-format json` mark the default option of a choice column with `isDefault`. It was false for every option.
+- **Breaking:** `metadata relationships --type` refuses a type that it does not know, such as `one-to-many`, with `Validation.InvalidValue` (exit code 3), and names the accepted ones. It said that there were 0 relationships. This is a data-safety fix under docs/VERSIONING.md 3.4.
+
+### PPDS.Mcp
+
+#### Fixed
+
+- **Breaking:** `ppds-mcp-server --profile 2` silently took the profile at index 2 when another profile is named `2`. The session now has no profile in that case, and every tool says which index in brackets to use. This is a data-safety fix under docs/VERSIONING.md 3.4.
+- `ppds_solutions_components` returns every component of a solution with more than 5,000, and the names of forms, global choices and field security profiles.
+
+### PPDS.Dataverse
+
+#### Fixed
+
+- The bulk write executor recognizes the refusal of a table without bulk requests, so that `ppds data load` and `ppds data update` can write its records one by one. For code that uses the library nothing changes. (#2606)
+- `IMetadataQueryService` marks the default option of a choice column with `IsDefault`. It was false for every option.
+- **Breaking:** `IMetadataQueryService.GetRelationshipsAsync` throws an `ArgumentException` for a relationship type that it does not know. It returned no relationships. This is a data-safety fix under docs/VERSIONING.md 3.4.
+
+### PPDS.Migration
+
+#### Changed
+
+- The import recognizes a table without bulk requests with the same code as PPDS.Dataverse. Nothing changes for code that uses the library. (#2606)
+
+#### Fixed
+
+- The schema reader notes whether a package states `isrequired` for a column, which `ppds schema compare --data` needs. Nothing changes for code that uses the library.
+
 ## [2.0.2] - 2026-12-24
 
 **Check your data if you used `ppds data import` with a user mapping or, before 2.0.0, with `--strip-owner-fields`.** Up to 2.0.1 it can replace the user in a column of an existing record, such as a reviewer, with the user who ran the import. This affects CLI 1.0.0-beta.10 and later and PPDS.Migration 1.0.0-beta.5 and later. 2.0.2 fixes it. [Read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/user-columns-import.md), which says what to check.

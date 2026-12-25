@@ -74,6 +74,57 @@ public sealed class ProtectionByAddressTests : IDisposable
         (await WriteAsync(target, "http://other.crm.dynamics.com")).Should().Be(EnvironmentConfirmationErrorCodes.TargetMismatch);
     }
 
+    /// <summary><c>env config org.crm.dynamics.com --type Production</c> was reported as saved, but no lookup found the entry.</summary>
+    [Theory]
+    [InlineData("org.crm.dynamics.com")]
+    [InlineData(" org.crm.dynamics.com/ ")]
+    [InlineData("ORG.crm.dynamics.com:443")]
+    public async Task AHostWithoutAScheme_IsSavedAsItsHttpsAddress(string typed)
+    {
+        var configuration = new EnvironmentConfigService(_store);
+
+        (await configuration.SaveConfigAsync(typed, type: EnvironmentType.Production)).Url.Should().Be(Https + "/");
+
+        (await WriteAsync(Https)).Should().Be(EnvironmentConfirmationErrorCodes.Required);
+        (await configuration.GetConfigAsync(typed))!.Type.Should().Be(EnvironmentType.Production);
+        (await configuration.AssessConfigChangeAsync(typed, EnvironmentType.Sandbox)).LowersProtection.Should().BeTrue();
+        (await configuration.RemoveConfigAsync(typed, confirmLowerProtection: typed)).Should().BeTrue();
+        (await configuration.GetAllConfigsAsync()).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Contoso Prod")]
+    [InlineData("contoso")]
+    [InlineData("ftp://org.crm.dynamics.com")]
+    public async Task AValueThatIsNoAddress_IsRefusedAndNotSaved(string typed)
+    {
+        var configuration = new EnvironmentConfigService(_store);
+
+        var save = () => configuration.SaveConfigAsync(typed, type: EnvironmentType.Production);
+
+        (await save.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(ErrorCodes.Validation.InvalidArguments);
+        (await configuration.GetAllConfigsAsync()).Should().BeEmpty();
+    }
+
+    /// <summary>Earlier versions saved a host or a name as typed. Such an entry can be listed and removed, and protects no more than before.</summary>
+    [Theory]
+    [InlineData("org.crm.dynamics.com")]
+    [InlineData("contoso prod")]
+    public async Task AnEntrySavedWithoutAScheme_IsListedAndRemovable(string saved)
+    {
+        Save(Entry(saved + "/", "\"type\": \"Production\""), Entry("https://other.crm.dynamics.com/", "\"type\": \"Production\""));
+        var configuration = new EnvironmentConfigService(_store);
+
+        (await configuration.GetAllConfigsAsync()).Should().HaveCount(2).And.Contain(e => e.Url == saved + "/");
+        (await configuration.GetConfigAsync(saved))!.Type.Should().Be(EnvironmentType.Production);
+        (await WriteAsync(Https)).Should().BeNull();
+
+        var wrong = () => configuration.RemoveConfigAsync(saved, confirmLowerProtection: "https://other.crm.dynamics.com");
+        (await wrong.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.TargetMismatch);
+        (await configuration.RemoveConfigAsync(saved, confirmLowerProtection: saved)).Should().BeTrue();
+        (await configuration.GetAllConfigsAsync()).Should().ContainSingle().Which.Url.Should().Be("https://other.crm.dynamics.com/");
+    }
+
     public static TheoryData<string, string> TwoChoices => new()
     {
         { "\"type\": \"Production\"", "\"type\": \"Sandbox\"" },

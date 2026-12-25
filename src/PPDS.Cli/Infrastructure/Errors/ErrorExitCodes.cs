@@ -75,7 +75,7 @@ public static class ErrorExitCodes
             FormErrorCodes.InvalidMaxRows, FormErrorCodes.InvalidFormXml, FormErrorCodes.DuplicateGuid,
             FormErrorCodes.UnsupportedColumnType, FormErrorCodes.UnsupportedLayout,
             ModelDrivenAppErrorCodes.InvalidArguments, ModelDrivenAppErrorCodes.InvalidSitemapXml, ModelDrivenAppErrorCodes.SitemapNodeAmbiguous,
-            ModelDrivenAppErrorCodes.ComponentAmbiguous, ModelDrivenAppErrorCodes.CopilotAmbiguous,
+            ModelDrivenAppErrorCodes.AppAmbiguous, ModelDrivenAppErrorCodes.ComponentAmbiguous, ModelDrivenAppErrorCodes.CopilotAmbiguous,
         ]),
 
         // Dataverse or another service was not reached, or did not answer in time.

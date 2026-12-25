@@ -24,16 +24,17 @@ public class ComponentNameResolver : IComponentNameResolver
 
     private static readonly Dictionary<int, ComponentTypeMapping> TypeMappings = new()
     {
-        // Entity (1) and Option Set (70) handled specially via metadata API — not in this dict
+        // Entity (1) and Option Set (9) handled specially via metadata API — not in this dict
         [20]  = new("role", "name", null, "name"),
-        [24]  = new("systemform", "name", null, "name"),
+        [24]  = new("systemform", "name", null, "name", PrimaryKey: "formid"),
         [26]  = new("savedquery", "name", null, null),
         [29]  = new("workflow", "uniquename", null, "name"),
-        [60]  = new("systemform", "name", null, "name"),
+        [60]  = new("systemform", "name", null, "name", PrimaryKey: "formid"),
         [61]  = new("webresource", "name", null, null),
         [62]  = new("sitemap", "sitemapname", null, "sitemapname"),
         [63]  = new("connectionrole", "name", null, "name"),
         [66]  = new("customcontrol", "name", null, null),
+        [70]  = new("fieldsecurityprofile", "name", null, "name"),
         [80]  = new("appmodule", "name", null, null),
         [90]  = new("plugintype", "name", null, null),
         [91]  = new("pluginassembly", "name", null, null),
@@ -84,7 +85,7 @@ public class ComponentNameResolver : IComponentNameResolver
                 result = await ResolveEntitiesAsync(objectIds, cancellationToken);
                 typeName = "Entity";
             }
-            else if (componentType == 70)
+            else if (componentType == 9)
             {
                 result = await ResolveOptionSetsAsync(objectIds, cancellationToken);
                 typeName = "OptionSet";
@@ -195,7 +196,7 @@ public class ComponentNameResolver : IComponentNameResolver
         if (mapping.SchemaNameField != null) columns.Add(mapping.SchemaNameField);
         if (mapping.DisplayNameField != null) columns.Add(mapping.DisplayNameField);
 
-        var primaryKey = mapping.TableName + "id";
+        var primaryKey = mapping.PrimaryKey ?? mapping.TableName + "id";
         var query = new QueryExpression(mapping.TableName)
         {
             ColumnSet = new ColumnSet(columns.ToArray())
@@ -227,5 +228,6 @@ public class ComponentNameResolver : IComponentNameResolver
         string TableName,
         string? LogicalNameField,
         string? SchemaNameField,
-        string? DisplayNameField);
+        string? DisplayNameField,
+        string? PrimaryKey = null);
 }

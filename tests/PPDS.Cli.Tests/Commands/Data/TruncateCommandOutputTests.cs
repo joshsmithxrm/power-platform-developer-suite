@@ -41,7 +41,7 @@ public class TruncateCommandOutputTests
 
     private async Task<(int Exit, string Stdout, string Stderr)> RunAs(int confirmedCount, DataTruncateResult result, bool json, params string[] options)
     {
-        _service.Setup(s => s.CountRecordsAsync("account", It.IsAny<CancellationToken>())).ReturnsAsync(confirmedCount);
+        _service.Setup(s => s.CountRecordsAsync("account", It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>())).ReturnsAsync(confirmedCount);
         _service.Setup(s => s.TruncateAsync("account", It.IsAny<DataTruncateOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(result);
 
@@ -94,7 +94,7 @@ public class TruncateCommandOutputTests
     public async Task DuringAShakedown_NothingIsDeleted()
     {
         _shakedown = new ActiveFakeShakedownGuard();
-        _service.Setup(s => s.CountRecordsAsync("account", It.IsAny<CancellationToken>())).ReturnsAsync(3);
+        _service.Setup(s => s.CountRecordsAsync("account", It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>())).ReturnsAsync(3);
 
         var exit = await TruncateCommand.Create(Provider).Parse(["--entity", "account", "--force"]).InvokeAsync();
 
@@ -302,7 +302,7 @@ public class TruncateCommandOutputTests
     [Fact]
     public async Task ATruncate_ThatNobodyCanConfirm_ExitsWithConfirmationRequired()
     {
-        _service.Setup(s => s.CountRecordsAsync("account", It.IsAny<CancellationToken>())).ReturnsAsync(3);
+        _service.Setup(s => s.CountRecordsAsync("account", It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>())).ReturnsAsync(3);
         var redirected = DataCommandGroup.IsInputRedirected;
         try
         {
