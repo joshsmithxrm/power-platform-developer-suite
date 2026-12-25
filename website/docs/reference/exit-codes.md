@@ -32,6 +32,8 @@ This page describes PPDS 2.0. Version 1.x can end with other exit codes. Within 
 
 A command line that cannot be read, such as one with an unknown option, exits 3. Some options check that their file exists before the command runs, such as `--config` of `plugins deploy`. They count as part of the command line, so a missing file exits 3 there and 6 elsewhere. A command that you stop, or whose question you answer with no, exits 0 or 2. If you stop it while Dataverse is working on a change, it can exit 12, because the change may still be made.
 
+After Ctrl+C, `data load`, `data update`, `data delete`, `data truncate`, `data import` and `data copy` wait up to two minutes for the requests they have already sent, so that they can say what was written. Press Ctrl+C again to end at once. A command that is ended this way, or that doesn't stop in time, exits 130 (143 after a termination signal) and reports nothing. Requests it had sent may still be carried out.
+
 ## The exit code of each error code
 
 <!-- error-codes:start -->

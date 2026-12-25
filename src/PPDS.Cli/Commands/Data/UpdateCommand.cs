@@ -540,6 +540,7 @@ public static class UpdateCommand
                 }
             });
 
+            using var writing = CommandCancellation.Writing();
             var result = await bulkExecutor.UpdateMultipleAsync(
                 entity,
                 entitiesToUpdate,

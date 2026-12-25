@@ -473,6 +473,7 @@ public static class DeleteCommand
                 }
             });
 
+            using var writing = CommandCancellation.Writing();
             var result = await bulkExecutor.DeleteMultipleAsync(
                 entity,
                 idsToDelete,
