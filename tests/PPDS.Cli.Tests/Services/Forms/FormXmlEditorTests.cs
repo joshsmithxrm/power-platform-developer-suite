@@ -529,6 +529,27 @@ public class FormXmlEditorTests
             "sections in non-first columns must survive a column-count change");
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void UpdateTab_SameColumnCount_KeepsSectionsAndWidths()
+    {
+        var formXml = BuildFormXml(tabLabel: "Main");
+        var columns = formXml.Descendants("columns").Single();
+        columns.Element("column")!.SetAttributeValue("width", "67%");
+        columns.Add(new XElement("column",
+            new XAttribute("width", "33%"),
+            new XElement("sections",
+                new XElement("section",
+                    new XAttribute("id", NewBraceGuid()),
+                    new XAttribute("name", "col2section"),
+                    new XElement("rows")))));
+        var before = new XElement(columns);
+
+        var result = FormXmlEditor.UpdateTab(formXml, new("account", "Main Form", "Main", Columns: 2), 1033);
+
+        XNode.DeepEquals(before, result.Descendants("columns").Single()).Should().BeTrue("the tab already has two columns");
+    }
+
     // ── Name-based lookup tests ───────────────────────────────────────────────
 
     [Fact]

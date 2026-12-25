@@ -131,8 +131,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.FormNotFound,
-                $"Failed to get form '{formName}' for entity '{entityLogicalName}': {ex.Message}", ex);
+            throw Failed($"Failed to get form '{formName}' for entity '{entityLogicalName}'", ex);
         }
     }
 
@@ -269,8 +268,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.FormNotFound,
-                $"Failed to find tab '{request.TabLabel}' on form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to find tab '{request.TabLabel}' on form '{request.FormName}'", ex);
         }
     }
 
@@ -384,8 +382,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.FormNotFound,
-                $"Failed to find section '{request.SectionLabel}' on form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to find section '{request.SectionLabel}' on form '{request.FormName}'", ex);
         }
     }
 
@@ -546,8 +543,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.FormNotFound,
-                $"Failed to add subgrid to form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to add subgrid to form '{request.FormName}'", ex);
         }
     }
 
@@ -568,8 +564,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.FormNotFound,
-                $"Failed to remove subgrid '{request.Label}' from form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to remove subgrid '{request.Label}' from form '{request.FormName}'", ex);
         }
     }
 

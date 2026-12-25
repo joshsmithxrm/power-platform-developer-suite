@@ -104,16 +104,16 @@ public partial class DataverseMetadataAuthoringService
 
     /// <summary>Resolves a local column option from draft metadata, applying the label safety check.</summary>
     private async Task<(ColumnOptionInfo Info, Label? Labels)> ResolveDraftColumnOptionAsync(
-        string entityLogicalName, string columnLogicalName, int? value, string? label, CancellationToken ct)
+        string entityLogicalName, string columnLogicalName, int? value, string? label, string statusReasonCommand, CancellationToken ct)
     {
-        var draftEntries = await ReadColumnOptionEntriesAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished: true, ct).ConfigureAwait(false);
+        var draftEntries = await ReadColumnOptionEntriesAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished: true, statusReasonCommand, ct).ConfigureAwait(false);
         var drafts = draftEntries.Select(entry => entry.Info).ToList();
         if (!value.HasValue)
         {
             var draftValues = drafts.Where(o => string.Equals(o.Label, label, StringComparison.OrdinalIgnoreCase)).Select(o => o.Value).ToList();
             if (draftValues.Count <= 1) // A duplicate draft label is reported by ResolveColumnOption's existing ambiguity error.
             {
-                var published = await ReadColumnOptionsAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished: false, ct).ConfigureAwait(false);
+                var published = await ReadColumnOptionsAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished: false, statusReasonCommand, ct).ConfigureAwait(false);
                 EnsureLabelAgreesWithPublished(label!, draftValues,
                     published.Where(o => string.Equals(o.Label, label, StringComparison.OrdinalIgnoreCase)).Select(o => o.Value),
                     $"options on '{entityLogicalName}.{columnLogicalName}'");

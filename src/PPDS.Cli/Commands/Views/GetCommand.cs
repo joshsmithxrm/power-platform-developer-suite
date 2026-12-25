@@ -10,11 +10,14 @@ using PPDS.Cli.Services.Views;
 namespace PPDS.Cli.Commands.Views;
 
 /// <summary>
-/// Get detailed view configuration including columns, sort, and filter.
+/// Get detailed view configuration including columns, sort, and filters.
 /// </summary>
 public static class GetCommand
 {
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    internal static Command Create(
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
         var viewOption = RecordIdValues.IdOrName(new Option<string>("--view")
         {
@@ -32,7 +35,7 @@ public static class GetCommand
             Description = "Write raw fetchxml to stdout instead of the structured summary"
         };
 
-        var command = new Command("get", "Get detailed view configuration including columns, sort, and filter")
+        var command = new Command("get", "Get detailed view configuration including columns, sort, and every filter")
         {
             ViewsCommandGroup.ProfileOption,
             ViewsCommandGroup.EnvironmentOption,
@@ -61,11 +64,13 @@ public static class GetCommand
             {
                 OutputFile.EnsureNew(output);
 
-                await using var sp = await ProfileServiceFactory.CreateFromProfilesAsync(
-                    profile, environment,
-                    globalOptions.Verbose, globalOptions.Debug,
-                    ProfileServiceFactory.DefaultDeviceCodeCallback,
-                    cancellationToken);
+                await using var sp = providerFactory is null
+                    ? await ProfileServiceFactory.CreateFromProfilesAsync(
+                        profile, environment,
+                        globalOptions.Verbose, globalOptions.Debug,
+                        ProfileServiceFactory.DefaultDeviceCodeCallback,
+                        cancellationToken)
+                    : await providerFactory(profile, environment, globalOptions, cancellationToken);
 
                 if (!globalOptions.IsJsonMode)
                 {
@@ -75,6 +80,7 @@ public static class GetCommand
 
                 var service = sp.GetRequiredService<IViewService>();
                 var detail = await service.GetAsync(entity, viewName, unpublished, cancellationToken: cancellationToken);
+                var filters = detail.Filters ?? [];
 
                 if (output is not null)
                 {
@@ -107,7 +113,19 @@ public static class GetCommand
                             AttributeName = s.AttributeName,
                             Descending = s.Descending
                         }).ToList(),
-                        ActiveFilter = detail.ActiveFilter?.FetchXmlFragment
+                        ActiveFilter = detail.ActiveFilter?.FetchXmlFragment,
+                        Filters = filters.Select(f => new FilterOutput
+                        {
+                            Kind = f.Kind switch
+                            {
+                                ViewFilterKind.FindColumns => "findColumns",
+                                ViewFilterKind.Mixed => "mixed",
+                                _ => "ordinary"
+                            },
+                            FetchXml = f.FetchXmlFragment,
+                            RelatedEntityName = f.RelatedEntityName,
+                            RelatedEntityAlias = f.RelatedEntityAlias
+                        }).ToList()
                     });
                 }
                 else
@@ -127,10 +145,16 @@ public static class GetCommand
                     foreach (var s in detail.SortOrders)
                         Console.WriteLine($"  {s.AttributeName} {(s.Descending ? "desc" : "asc")}");
                     Console.WriteLine();
-                    if (detail.ActiveFilter != null)
+                    if (filters is [{ Kind: ViewFilterKind.Ordinary, IsRelated: false } only])
                     {
                         Console.WriteLine("Filter:");
-                        Console.WriteLine($"  {detail.ActiveFilter.FetchXmlFragment}");
+                        Console.WriteLine($"  {only.FetchXmlFragment}");
+                    }
+                    else if (filters.Count > 0)
+                    {
+                        Console.WriteLine($"Filters ({filters.Count}):");
+                        foreach (var f in filters)
+                            Console.WriteLine($"  [{DescribeFilter(f)}] {f.FetchXmlFragment}");
                     }
                     else
                     {
@@ -151,6 +175,21 @@ public static class GetCommand
         return command;
     }
 
+    private static string DescribeFilter(ViewFilterEntry filter)
+    {
+        var kind = filter.Kind switch
+        {
+            ViewFilterKind.FindColumns => "find columns",
+            ViewFilterKind.Mixed => "ordinary, with find columns nested in it",
+            _ => "ordinary"
+        };
+        if (!filter.IsRelated)
+            return kind;
+        return filter.RelatedEntityAlias is null
+            ? $"{kind}, related table {filter.RelatedEntityName}"
+            : $"{kind}, related table {filter.RelatedEntityName}, alias {filter.RelatedEntityAlias}";
+    }
+
     private sealed class ViewDetailOutput
     {
         [JsonPropertyName("id")] public Guid Id { get; set; }
@@ -161,6 +200,15 @@ public static class GetCommand
         [JsonPropertyName("columns")] public List<ColumnOutput> Columns { get; set; } = [];
         [JsonPropertyName("sortOrders")] public List<SortOutput> SortOrders { get; set; } = [];
         [JsonPropertyName("activeFilter")] public string? ActiveFilter { get; set; }
+        [JsonPropertyName("filters")] public List<FilterOutput> Filters { get; set; } = [];
+    }
+
+    private sealed class FilterOutput
+    {
+        [JsonPropertyName("kind")] public string Kind { get; set; } = "";
+        [JsonPropertyName("fetchXml")] public string FetchXml { get; set; } = "";
+        [JsonPropertyName("relatedEntityName")] public string? RelatedEntityName { get; set; }
+        [JsonPropertyName("relatedEntityAlias")] public string? RelatedEntityAlias { get; set; }
     }
 
     private sealed class ColumnOutput

@@ -37,6 +37,11 @@ public static class AddColumnCommand
             Description = "Lookup/relationship attribute to use for related-entity columns"
         };
 
+        var relatedEntityOption = new Option<string?>("--related-entity")
+        {
+            Description = "Table that has the columns, when the --via-relationship lookup can point to several"
+        };
+
         var command = new Command("add-column", "Add one or more columns to a view")
         {
             ViewsCommandGroup.ProfileOption,
@@ -46,6 +51,7 @@ public static class AddColumnCommand
             viewOption,
             columnOption,
             viaRelationshipOption,
+            relatedEntityOption,
             ViewsCommandGroup.SolutionOption,
             ViewsCommandGroup.PublishOption,
         };
@@ -61,6 +67,7 @@ public static class AddColumnCommand
             var viewName = parseResult.GetValue(viewOption)!;
             var columnSpecs = parseResult.GetValue(columnOption) ?? [];
             var viaRelationship = parseResult.GetValue(viaRelationshipOption);
+            var relatedEntity = parseResult.GetValue(relatedEntityOption);
             var solution = parseResult.GetValue(ViewsCommandGroup.SolutionOption);
             var publish = parseResult.GetValue(ViewsCommandGroup.PublishOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
@@ -105,7 +112,7 @@ public static class AddColumnCommand
                 }
 
                 var service = sp.GetRequiredService<IViewService>();
-                await service.AddColumnAsync(entity, viewName, columns, viaRelationship,
+                await service.AddColumnAsync(entity, viewName, columns, viaRelationship, relatedEntity,
                     publish, solution, cancellationToken: cancellationToken);
 
                 if (!globalOptions.IsJsonMode)

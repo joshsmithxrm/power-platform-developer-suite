@@ -1,5 +1,7 @@
 using PPDS.Auth.Cloud;
+using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Infrastructure;
@@ -116,11 +118,11 @@ public class DataverseUrlBuilderTests
     {
         var solutionId = new Guid("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
         var url = DataverseUrlBuilder.BuildSolutionMakerUrl(
-            "https://myorg.crm.dynamics.com",
+            "env-guid-123",
             solutionId);
 
         Assert.Equal(
-            $"https://make.powerapps.com/environments/Default-myorg/solutions/{solutionId}",
+            $"https://make.powerapps.com/environments/env-guid-123/solutions/{solutionId}",
             url);
     }
 
@@ -133,11 +135,11 @@ public class DataverseUrlBuilderTests
     {
         var definitionId = new Guid("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
         var url = DataverseUrlBuilder.BuildEnvironmentVariableMakerUrl(
-            "https://myorg.crm.dynamics.com",
+            "env-guid-123",
             definitionId);
 
         Assert.Equal(
-            $"https://make.powerapps.com/environments/Default-myorg/solutions/environmentvariables/{definitionId}",
+            $"https://make.powerapps.com/environments/env-guid-123/solutions/environmentvariables/{definitionId}",
             url);
     }
 
@@ -150,13 +152,32 @@ public class DataverseUrlBuilderTests
     {
         var importJobId = new Guid("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
         var url = DataverseUrlBuilder.BuildImportJobMakerUrl(
-            "https://myorg.crm.dynamics.com",
+            "env-guid-123",
             importJobId);
 
         Assert.Equal(
-            $"https://make.powerapps.com/environments/Default-myorg/solutions/importjob/{importJobId}",
+            $"https://make.powerapps.com/environments/env-guid-123/solutions/importjob/{importJobId}",
             url);
     }
+
+    #endregion
+
+    #region Unknown environment ID Tests
+
+    [Fact]
+    public void MakerUrls_WithoutAnEnvironmentId_AreNotMadeUp()
+    {
+        Assert.Null(DataverseUrlBuilder.BuildSolutionMakerUrl(null, Guid.NewGuid()));
+        Assert.Null(DataverseUrlBuilder.BuildEnvironmentVariableMakerUrl(null, Guid.NewGuid()));
+        Assert.Null(DataverseUrlBuilder.BuildImportJobMakerUrl(null, Guid.NewGuid()));
+    }
+
+    private static ResolvedConnectionInfo Connection(string? environmentId) => new()
+    {
+        Profile = new AuthProfile { Name = "test" },
+        EnvironmentUrl = "https://myorg.crm.dynamics.com",
+        EnvironmentId = environmentId
+    };
 
     #endregion
 
@@ -214,7 +235,7 @@ public class DataverseUrlBuilderTests
     {
         var solutionId = new Guid("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
         var url = DataverseUrlBuilder.BuildSolutionMakerUrl(
-            "https://myorg.crm.dynamics.com", solutionId, cloud);
+            "env-guid-123", solutionId, cloud);
 
         Assert.StartsWith(expectedPrefix, url);
     }
@@ -227,7 +248,7 @@ public class DataverseUrlBuilderTests
     {
         var defId = new Guid("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
         var url = DataverseUrlBuilder.BuildEnvironmentVariableMakerUrl(
-            "https://myorg.crm.dynamics.com", defId, cloud);
+            "env-guid-123", defId, cloud);
 
         Assert.StartsWith(expectedPrefix, url);
     }
@@ -240,7 +261,7 @@ public class DataverseUrlBuilderTests
     {
         var jobId = new Guid("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
         var url = DataverseUrlBuilder.BuildImportJobMakerUrl(
-            "https://myorg.crm.dynamics.com", jobId, cloud);
+            "env-guid-123", jobId, cloud);
 
         Assert.StartsWith(expectedPrefix, url);
     }

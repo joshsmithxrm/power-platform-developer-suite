@@ -25,10 +25,15 @@ public interface IViewService
         IProgressReporter? progressReporter = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Adds columns to a view. <paramref name="viaRelationship"/> is a lookup column whose table holds the columns; when the
+    /// lookup can point to several tables, <paramref name="relatedEntity"/> names the one, and leaving it out throws.
+    /// </summary>
     Task AddColumnAsync(
         string entityLogicalName, string viewName,
         IReadOnlyList<ColumnSpec> columns,
         string? viaRelationship = null,
+        string? relatedEntity = null,
         bool publish = false, string? solution = null,
         IProgressReporter? progressReporter = null,
         CancellationToken cancellationToken = default);
@@ -67,14 +72,26 @@ public interface IViewService
         IProgressReporter? progressReporter = null,
         CancellationToken cancellationToken = default);
 
-    Task SetFilterAsync(
+    /// <summary>
+    /// Replaces the filter of the same kind: an ordinary filter replaces the ordinary ones, and find columns
+    /// (<c>isquickfindfields="1"</c>) replace the find columns. The other kind and filters on related tables stay.
+    /// Throws before writing when the kinds cannot be separated, or when find columns are given for a view that is
+    /// not a Quick Find view.
+    /// </summary>
+    /// <returns>The filters the view had before the change.</returns>
+    Task<ViewFilterSummary> SetFilterAsync(
         string entityLogicalName, string viewName,
         string filterXmlFragment,
         bool publish = false, string? solution = null,
         IProgressReporter? progressReporter = null,
         CancellationToken cancellationToken = default);
 
-    Task ClearFilterAsync(
+    /// <summary>
+    /// Removes the ordinary filters. Find columns and filters on related tables stay. Throws before writing when find
+    /// columns are nested in an ordinary filter.
+    /// </summary>
+    /// <returns>The filters the view had before the change.</returns>
+    Task<ViewFilterSummary> ClearFilterAsync(
         string entityLogicalName, string viewName,
         bool publish = false, string? solution = null,
         IProgressReporter? progressReporter = null,
@@ -100,8 +117,11 @@ public record ViewInfo(
     DateTime? ModifiedOn);
 
 /// <summary>
-/// Full view details including columns, sort orders, and active filter.
+/// Full view details including columns, sort orders, and filters.
 /// </summary>
+/// <remarks>
+/// <c>ActiveFilter</c> is only the first filter of the view's own table. <c>Filters</c> holds every filter.
+/// </remarks>
 public record ViewDetail(
     Guid Id,
     string Name,
@@ -112,7 +132,8 @@ public record ViewDetail(
     IReadOnlyList<ViewSortOrder> SortOrders,
     ViewFilter? ActiveFilter,
     string? FetchXml = null,
-    string? LayoutXml = null);
+    string? LayoutXml = null,
+    IReadOnlyList<ViewFilterEntry>? Filters = null);
 
 /// <summary>
 /// A column in a view's layoutxml.
@@ -134,6 +155,36 @@ public record ViewSortOrder(string AttributeName, bool Descending);
 /// The active filter expression from a view's fetchxml.
 /// </summary>
 public record ViewFilter(string FetchXmlFragment);
+
+/// <summary>What a filter of a view is for.</summary>
+public enum ViewFilterKind
+{
+    /// <summary>Selects the rows that the view shows.</summary>
+    Ordinary,
+
+    /// <summary>Marked with <c>isquickfindfields</c>: names the columns that the search box searches.</summary>
+    FindColumns,
+
+    /// <summary>An ordinary filter with find columns nested in it.</summary>
+    Mixed
+}
+
+/// <summary>
+/// One outermost filter of a view, with the filters nested in it. The related table is null for a filter on the view's
+/// own table.
+/// </summary>
+public record ViewFilterEntry(
+    ViewFilterKind Kind,
+    string FetchXmlFragment,
+    string? RelatedEntityName = null,
+    string? RelatedEntityAlias = null)
+{
+    /// <summary>Whether the filter is inside a link-entity.</summary>
+    public bool IsRelated => RelatedEntityName is not null;
+}
+
+/// <summary>Which filters a view holds: find columns, ordinary filters, and filters on related tables.</summary>
+public readonly record struct ViewFilterSummary(bool FindColumns, bool Ordinary, bool Related);
 
 /// <summary>
 /// Specifies a column to add: attribute name and optional width.

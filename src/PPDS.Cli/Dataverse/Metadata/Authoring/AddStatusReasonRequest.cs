@@ -9,7 +9,7 @@ public sealed class AddStatusReasonRequest
     /// <summary>Display label for the new status reason.</summary>
     public string Label { get; set; } = "";
 
-    /// <summary>State code the reason belongs to: 0 (Active) or 1 (Inactive).</summary>
+    /// <summary>Code of the state the reason belongs to; its meaning depends on the table.</summary>
     public int StateCode { get; set; }
 
     /// <summary>Explicit option value; when null, derived via OptionValueDeriver.</summary>

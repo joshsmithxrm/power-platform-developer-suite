@@ -2335,6 +2335,44 @@ public class ModelDrivenAppServiceTests
         Assert.Equal(ThirdAppId, removed["AppId"]);
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GetAppAsync_AppThatWasNeverPublished_IsFound()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var publisherId = Guid.NewGuid();
+        // As Dataverse does for an app that was never published: the published read returns nothing.
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "appmodule"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "publisher"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { new("publisher") { ["friendlyname"] = "Contoso" } }));
+        h.Client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is RetrieveUnpublishedMultipleRequest), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RetrieveUnpublishedMultipleResponse
+            {
+                Results =
+                {
+                    ["EntityCollection"] = new EntityCollection(new List<Entity>
+                    {
+                        new("appmodule")
+                        {
+                            ["appmoduleid"] = AppModuleId,
+                            ["uniquename"] = AppUniqueName,
+                            ["name"] = AppName,
+                            ["description"] = "Draft",
+                            ["publisherid"] = new EntityReference("publisher", publisherId)
+                        }
+                    })
+                }
+            });
+
+        var app = await h.Build().GetAppAsync(AppName, default);
+
+        Assert.Equal(AppModuleId, app.AppModuleId);
+        Assert.Equal("Draft", app.Description);
+        Assert.Equal("Contoso", app.PublisherName);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -2361,5 +2399,33 @@ public class ModelDrivenAppServiceTests
             : (await h.Build().GetAppAsync(AppName, default)).EntityCount;
 
         Assert.Equal(7000, count);
+    }
+
+    [Theory]
+    [InlineData("add-table")]
+    [InlineData("remove-table")]
+    [InlineData("set-sitemap-xml")]
+    [Trait("Category", "Unit")]
+    public async Task SitemapChange_AppWithACustomPage_KeepsThePage(string command)
+    {
+        const string xml = "<SiteMap><Area Id='main'><Group Id='g1'><SubArea Id='s1' Entity='account' Title='Accounts'/>"
+            + "<SubArea Id='s2' Page='new_overview_1a2b3'><IsVisible settings='new_ShowOverview' defaultValue='true'/>"
+            + "<Titles><Title LCID='1033' Title='Overview'/></Titles></SubArea></Group></Area></SiteMap>";
+        var h = new Harness();
+        h.Setup(xml, DefaultEntities);
+        var service = h.Build();
+
+        await (command switch
+        {
+            "add-table" => service.AddTableAsync(AppName, ["contact"], new(null, null, null, null, false), null, default),
+            "remove-table" => service.RemoveTableAsync(AppName, "account", new(null, false), null, default),
+            _ => service.SetSitemapXmlAsync(AppName, xml, new(null, false), null, default)
+        });
+
+        var before = XDocument.Parse(xml).Descendants("SubArea").Single(s => (string?)s.Attribute("Id") == "s2");
+        var after = XDocument.Parse(h.WrittenSitemapXml!).Descendants("SubArea").ToList();
+        Assert.True(XNode.DeepEquals(before, after.Single(s => (string?)s.Attribute("Id") == "s2")));
+        string[] tables = command switch { "add-table" => ["account", "contact"], "remove-table" => [], _ => ["account"] };
+        Assert.Equal(tables, after.Select(s => (string?)s.Attribute("Entity")).OfType<string>());
     }
 }

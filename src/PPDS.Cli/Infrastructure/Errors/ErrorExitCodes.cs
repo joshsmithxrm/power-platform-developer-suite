@@ -141,7 +141,7 @@ public static class ErrorExitCodes
             ErrorCodes.CustomApi.NameInUse, ErrorCodes.CustomApi.HasDependents, ErrorCodes.DataSource.HasDependents,
             MetadataErrorCodes.DuplicateSchemaName, MetadataErrorCodes.DependencyConflict, MetadataErrorCodes.KeyLimitExceeded,
             ErrorCodes.WebResource.AlreadyExists, ErrorCodes.WebResource.Conflict,
-            ErrorCodes.View.StaleDraft, ErrorCodes.View.NoLayout,
+            ErrorCodes.View.StaleDraft, ErrorCodes.View.NoLayout, ErrorCodes.View.FilterKindsMixed, ErrorCodes.View.NotQuickFind,
             FormErrorCodes.StaleDraft, FormErrorCodes.FieldAlreadyInTarget,
             FormErrorCodes.DuplicateTabName, FormErrorCodes.DuplicateSectionName, FormErrorCodes.DuplicateSubgridName,
             ModelDrivenAppErrorCodes.StaleDraft, ModelDrivenAppErrorCodes.EntityAlreadyInApp,

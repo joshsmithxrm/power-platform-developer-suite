@@ -67,4 +67,36 @@ public class SitemapXmlValidatorTests
 
         Assert.Null(ex);
     }
+
+    // The app designer writes Page for a custom page, and IsVisible, as the first child, for an entry that depends on a setting.
+    [Fact]
+    public void Validate_CustomPageWithVisibilitySetting_DoesNotThrow()
+    {
+        var doc = XDocument.Parse(@"
+<SiteMap>
+  <Area Id=""Area1"">
+    <Group Id=""Group1"">
+      <SubArea Id=""Sub1"" Page=""new_overview_1a2b3"">
+        <IsVisible settings=""new_ShowOverview"" defaultValue=""true"" />
+        <Titles><Title LCID=""1033"" Title=""Overview"" /></Titles>
+      </SubArea>
+    </Group>
+  </Area>
+</SiteMap>");
+
+        var ex = Record.Exception(() => _validator.Validate(doc));
+
+        Assert.Null(ex);
+    }
+
+    [Fact]
+    public void Validate_MisspeltSubAreaAttribute_IsStillRefused()
+    {
+        var doc = ValidSiteMap();
+        doc.Descendants("SubArea").Single().SetAttributeValue("Pgae", "new_overview_1a2b3");
+
+        var ex = Assert.Throws<PpdsValidationException>(() => _validator.Validate(doc));
+
+        Assert.Contains("Pgae", Assert.Single(ex.Errors).Message);
+    }
 }

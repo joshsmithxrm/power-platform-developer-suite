@@ -9,10 +9,10 @@ public sealed class StatusReasonInfo
     /// <summary>Display label.</summary>
     public string Label { get; set; } = "";
 
-    /// <summary>State code: 0 (Active) or 1 (Inactive).</summary>
+    /// <summary>Code of the state the reason belongs to; its meaning depends on the table.</summary>
     public int StateCode { get; set; }
 
-    /// <summary>Human-readable state label ("Active" or "Inactive").</summary>
+    /// <summary>Label of that state on the table, such as Active, or Draft on a quote. Filled by the list only.</summary>
     public string StateLabel { get; set; } = "";
 
     /// <summary>Hex color string, or null.</summary>

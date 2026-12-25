@@ -53,6 +53,34 @@ public class FormXmlValidatorTests
         exception.Message.Should().Contain(content.StartsWith('<') ? XElement.Parse(content).Name.LocalName : element);
     }
 
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", true)]
+    [InlineData("not-a-boolean", false)]
+    [Trait("Category", "Unit")]
+    public void Validate_LookupMainFormDialogSettings(string value, bool valid)
+    {
+        var doc = XDocument.Parse(TimelineFormFixture.Xml);
+        doc.Descendants("rows").First().Add(XElement.Parse($$"""
+            <row><cell id="{7d2f4a10-3c5b-4e6f-8a91-b2c3d4e5f607}">
+              <control id="primarycontactid" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="primarycontactid" disabled="false">
+                <parameters>
+                  <AutoResolve>true</AutoResolve>
+                  <useMainFormDialogForCreate>{{value}}</useMainFormDialogForCreate>
+                  <useMainFormDialogForEdit>{{value}}</useMainFormDialogForEdit>
+                </parameters>
+              </control>
+            </cell></row>
+            """));
+
+        var act = () => FormXmlValidator.Validate(doc);
+
+        if (valid)
+            act.Should().NotThrow();
+        else
+            act.Should().Throw<PpdsValidationException>().Which.Message.Should().Contain("useMainFormDialogForCreate");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static string NewBraceGuid() => $"{{{Guid.NewGuid():D}}}";

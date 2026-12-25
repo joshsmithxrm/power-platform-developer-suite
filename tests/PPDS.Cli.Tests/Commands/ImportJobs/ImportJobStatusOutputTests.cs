@@ -43,6 +43,14 @@ public class ImportJobStatusOutputTests
         data.GetProperty("isComplete").GetBoolean().Should().Be(ended);
     }
 
+    [Fact]
+    public void Get_WithoutAMakerLink_LeavesItOutOfTheJson()
+    {
+        using var json = JsonDocument.Parse(Capture(() => GetCommand.WriteJob(Job(100, true), "Succeeded", null, null, true, new JsonOutputWriter())));
+
+        json.RootElement.GetProperty("data").TryGetProperty("makerUrl", out _).Should().BeFalse();
+    }
+
     // The progress does not prove a success or a failure, so the list claims neither.
     [Theory]
     [InlineData(76.9, true, "Ended early")]

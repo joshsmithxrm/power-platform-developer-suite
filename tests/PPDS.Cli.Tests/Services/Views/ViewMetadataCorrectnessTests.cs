@@ -85,6 +85,7 @@ public class ViewMetadataCorrectnessTests
             ["ismanaged"] = false
         };
         public Mock<IPooledClient> Client { get; } = new();
+        public string[] CustomerTables { get; init; } = ["account", "contact"];
         public Action<Entity>? AfterWrite { get; set; }
         public Func<EntityCollection>? ReadBack { get; set; }
         public int ReadBackCount { get; private set; }
@@ -125,15 +126,17 @@ public class ViewMetadataCorrectnessTests
             metadata.Setup(m => m.GetRelationshipsAsync("account", It.IsAny<CancellationToken>())).ReturnsAsync(new EntityRelationshipsDto
             {
                 EntityLogicalName = "account",
-                ManyToOne = new[] { "parentaccountid", "otherparentid" }.Select(lookup => new RelationshipMetadataDto
-                {
-                    ReferencingAttribute = lookup,
-                    ReferencedEntity = "account",
-                    ReferencedAttribute = "accountid",
-                    ReferencingEntity = "account",
-                    SchemaName = "account_" + lookup,
-                    RelationshipType = "ManyToOne"
-                }).ToList()
+                ManyToOne = new[] { ("parentaccountid", "account"), ("otherparentid", "account"), ("ownerid", "owner") }
+                    .Concat(CustomerTables.Select(table => ("customerid", table)))
+                    .Select(lookup => new RelationshipMetadataDto
+                    {
+                        ReferencingAttribute = lookup.Item1,
+                        ReferencedEntity = lookup.Item2,
+                        ReferencedAttribute = lookup.Item2 + "id",
+                        ReferencingEntity = "account",
+                        SchemaName = $"{lookup.Item2}_{lookup.Item1}",
+                        RelationshipType = "ManyToOne"
+                    }).ToList()
             });
             return new ViewService(pool.Object, metadata.Object, Mock.Of<IShakedownGuard>(), NullLogger<ViewService>.Instance, ViewConfirmationCoverageTests.DevelopmentConfirmation());
         }
@@ -184,6 +187,43 @@ public class ViewMetadataCorrectnessTests
         var remaining = ViewService.ParseLayoutXml(h.State.GetAttributeValue<string>("layoutxml"));
         remaining.Select(c => c.AttributeName).Should().Equal("parentaccountid.name", "name", "parentaccountid.telephone1", "otherparentid.telephone1");
         remaining[0].Width.Should().Be(321);
+    }
+
+    [Theory]
+    [InlineData("account", "contact")]
+    [InlineData("contact", "account")]
+    public async Task RelatedColumn_LookupToSeveralTables_AsksForTheTable(string first, string second)
+    {
+        var h = new Harness { CustomerTables = [first, second] };
+        var error = await Assert.ThrowsAsync<PpdsException>(() => h.Build().AddColumnAsync("account", "Test", [new ColumnSpec("emailaddress1")], "customerid"));
+        error.ErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
+        error.UserMessage.Should().Contain("account, contact").And.Contain("--related-entity");
+        h.Written.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("customerid", "contact", "contact")]
+    [InlineData("customerid", "Account", "account")]
+    [InlineData("parentaccountid", "account", "account")]
+    [InlineData("ownerid", null, "owner")]
+    public async Task RelatedColumn_JoinsTheNamedOrOnlyTable(string lookup, string? relatedEntity, string expected)
+    {
+        var h = new Harness();
+        await h.Build().AddColumnAsync("account", "Test", [new ColumnSpec("createdby")], lookup, relatedEntity);
+        var link = XDocument.Parse(h.State.GetAttributeValue<string>("fetchxml")).Descendants("link-entity")
+            .Single(l => (string?)l.Attribute("alias") == lookup);
+        ((string?)link.Attribute("name"), (string?)link.Attribute("from")).Should().Be((expected, expected + "id"));
+    }
+
+    [Theory]
+    [InlineData("customerid", "lead", ErrorCodes.View.RelationshipNotFound)]
+    [InlineData(null, "contact", ErrorCodes.Validation.InvalidArguments)]
+    public async Task RelatedColumn_TableThatDoesNotFit_DoesNotWrite(string? lookup, string relatedEntity, string expected)
+    {
+        var h = new Harness();
+        var error = await Assert.ThrowsAsync<PpdsException>(() => h.Build().AddColumnAsync("account", "Test", [new ColumnSpec("name")], lookup, relatedEntity));
+        error.ErrorCode.Should().Be(expected);
+        h.Written.Should().BeFalse();
     }
 
     [Fact]

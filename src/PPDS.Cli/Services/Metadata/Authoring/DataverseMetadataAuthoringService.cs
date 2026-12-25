@@ -1820,8 +1820,65 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<StatusReasonInfo>> ListStatusReasonsAsync(string entityLogicalName, CancellationToken ct = default)
-        => ReadStatusReasonsAsync(entityLogicalName, retrieveAsIfPublished: false, ct);
+    public async Task<IReadOnlyList<StatusReasonInfo>> ListStatusReasonsAsync(string entityLogicalName, CancellationToken ct = default)
+    {
+        var reasons = await ReadStatusReasonsAsync(entityLogicalName, retrieveAsIfPublished: false, ct).ConfigureAwait(false);
+        var states = (await ReadStatesAsync(entityLogicalName, retrieveAsIfPublished: false, ct).ConfigureAwait(false))
+            .ToDictionary(state => state.Code, state => state.Label);
+        foreach (var reason in reasons)
+            reason.StateLabel = states.GetValueOrDefault(reason.StateCode) ?? $"State{reason.StateCode}";
+        return reasons;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> ResolveStateCodeAsync(string entityLogicalName, string stateName, CancellationToken ct = default)
+    {
+        _validator.ValidateRequiredString(entityLogicalName, "EntityLogicalName");
+        _validator.ValidateRequiredString(stateName, "State");
+
+        var states = await ReadStatesAsync(entityLogicalName, retrieveAsIfPublished: true, ct).ConfigureAwait(false);
+        var matches = states.Where(state => state.Names.Contains(stateName.Trim(), StringComparer.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 1)
+            return matches[0].Code;
+
+        throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+            (matches.Count == 0
+                ? $"Table '{entityLogicalName}' has no state '{stateName}'."
+                : $"Several states of table '{entityLogicalName}' are named '{stateName}'.")
+            + $" Its states are: {string.Join(", ", states.Select(state => $"{state.Label} ({state.Code})"))}.");
+    }
+
+    // The table's own states. Names holds every label and the language-independent name, so that --state Active
+    // also works for a caller whose language shows another label.
+    private async Task<IReadOnlyList<(int Code, string Label, IReadOnlyList<string> Names)>> ReadStatesAsync(
+        string entityLogicalName, bool retrieveAsIfPublished, CancellationToken ct)
+    {
+        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
+        OrganizationResponse response;
+        try
+        {
+            response = await client.ExecuteAsync(new RetrieveAttributeRequest
+            {
+                EntityLogicalName = entityLogicalName,
+                LogicalName = "statecode",
+                RetrieveAsIfPublished = retrieveAsIfPublished
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new PpdsException(MetadataErrorCodes.EntityNotFound, $"Could not retrieve statecode attribute for '{entityLogicalName}'.", ex);
+        }
+
+        var options = ((response as RetrieveAttributeResponse)?.AttributeMetadata as StateAttributeMetadata)?.OptionSet?.Options;
+        return (options ?? []).Where(option => option.Value.HasValue).Select(option =>
+        {
+            var invariant = (option as StateOptionMetadata)?.InvariantName;
+            var names = (option.Label?.LocalizedLabels ?? []).Select(label => label.Label)
+                .Prepend(option.Label?.UserLocalizedLabel?.Label).Append(invariant)
+                .Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name!).ToList();
+            return (option.Value!.Value, names.FirstOrDefault() ?? $"State{option.Value}", (IReadOnlyList<string>)names);
+        }).ToList();
+    }
 
     // Allocation and write-target resolution need draft values (#1531); the public list remains published.
     private async Task<IReadOnlyList<StatusReasonInfo>> ReadStatusReasonsAsync(
@@ -1877,8 +1934,6 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                     ?? statusOpt.Label?.LocalizedLabels?.FirstOrDefault()?.Label
                     ?? "",
                 StateCode = statusOpt.State ?? 0,
-                // Standard Dataverse entities use 0=Active, 1=Inactive; custom multi-state entities (state code >1) are out of scope for #1160
-                StateLabel = (statusOpt.State ?? 0) switch { 0 => "Active", 1 => "Inactive", var n => $"State{n}" },
                 Color = statusOpt.Color
             }, statusOpt.Label));
         }
@@ -2063,17 +2118,18 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
     /// <inheritdoc />
     public Task<IReadOnlyList<ColumnOptionInfo>> ListColumnOptionsAsync(string entityLogicalName, string columnLogicalName, CancellationToken ct = default)
-        => ReadColumnOptionsAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished: false, ct);
+        => ReadColumnOptionsAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished: false, "list-statusreasons", ct);
 
     // Draft-aware reads serve allocation and update/remove target resolution (#1531); the public list stays published.
+    // statusReasonCommand is the 'ppds metadata entity' command that does the caller's operation on a status reason.
     private async Task<IReadOnlyList<ColumnOptionInfo>> ReadColumnOptionsAsync(
-        string entityLogicalName, string columnLogicalName, bool retrieveAsIfPublished, CancellationToken ct)
-        => (await ReadColumnOptionEntriesAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished, ct).ConfigureAwait(false))
+        string entityLogicalName, string columnLogicalName, bool retrieveAsIfPublished, string statusReasonCommand, CancellationToken ct)
+        => (await ReadColumnOptionEntriesAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished, statusReasonCommand, ct).ConfigureAwait(false))
             .Select(entry => entry.Info).ToList();
 
     // Each option with its full label, for target resolution and the base-language label notice.
     private async Task<IReadOnlyList<(ColumnOptionInfo Info, Label? Labels)>> ReadColumnOptionEntriesAsync(
-        string entityLogicalName, string columnLogicalName, bool retrieveAsIfPublished, CancellationToken ct)
+        string entityLogicalName, string columnLogicalName, bool retrieveAsIfPublished, string statusReasonCommand, CancellationToken ct)
     {
         _validator.ValidateRequiredString(entityLogicalName, "EntityLogicalName");
         _validator.ValidateRequiredString(columnLogicalName, "ColumnLogicalName");
@@ -2102,7 +2158,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                 $"Could not retrieve attribute '{columnLogicalName}' on '{entityLogicalName}'.", ex);
         }
 
-        var optionSet = (retrieveResponse as RetrieveAttributeResponse)?.AttributeMetadata switch
+        var attribute = (retrieveResponse as RetrieveAttributeResponse)?.AttributeMetadata;
+        var optionSet = attribute switch
         {
             PicklistAttributeMetadata p => p.OptionSet,
             MultiSelectPicklistAttributeMetadata m => m.OptionSet,
@@ -2111,7 +2168,17 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         if (optionSet?.Options == null)
             throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
-                $"Attribute '{columnLogicalName}' on '{entityLogicalName}' is not a Choice/Choices column with a local option set.",
+                attribute switch
+                {
+                    StatusAttributeMetadata =>
+                        $"Attribute '{columnLogicalName}' on '{entityLogicalName}' holds the table's status reasons, which have their own commands. " +
+                        $"Use 'ppds metadata entity {statusReasonCommand} {entityLogicalName}' instead.",
+                    StateAttributeMetadata =>
+                        $"Attribute '{columnLogicalName}' on '{entityLogicalName}' holds the table's states, which PPDS cannot add, change or remove. " +
+                        "The status reasons of each state can be changed: use 'ppds metadata entity list-statusreasons', " +
+                        $"'add-statusreason', 'update-statusreason' or 'remove-statusreason' with '{entityLogicalName}'.",
+                    _ => $"Attribute '{columnLogicalName}' on '{entityLogicalName}' is not a Choice/Choices column with a local option set."
+                },
                 "ColumnLogicalName");
 
         var result = new List<(ColumnOptionInfo Info, Label? Labels)>();
@@ -2143,7 +2210,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             throw new MetadataValidationException(MetadataErrorCodes.MissingRequiredField,
                 "Provide an explicit value or --solution to derive the option value.", "Value");
 
-        var existing = await ReadColumnOptionsAsync(request.EntityLogicalName, request.ColumnLogicalName, retrieveAsIfPublished: true, ct).ConfigureAwait(false);
+        var existing = await ReadColumnOptionsAsync(request.EntityLogicalName, request.ColumnLogicalName, retrieveAsIfPublished: true, "add-statusreason", ct).ConfigureAwait(false);
         var existingValues = existing.Select(o => o.Value).ToList();
 
         int? optionPrefix = null;
@@ -2199,7 +2266,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         EnsureSomethingToUpdate(request.NewLabel, null, request.Color, "--new-label or --color");
 
         // #1531: resolve the target (and its current label) from draft metadata so an unpublished option is visible.
-        var (target, targetLabels) = await ResolveDraftColumnOptionAsync(request.EntityLogicalName, request.ColumnLogicalName, request.Value, request.Label, ct).ConfigureAwait(false);
+        var (target, targetLabels) = await ResolveDraftColumnOptionAsync(request.EntityLogicalName, request.ColumnLogicalName, request.Value, request.Label, "update-statusreason", ct).ConfigureAwait(false);
 
         var lcid = request.NewLabel != null ? await BaseLanguageAsync(ct).ConfigureAwait(false) : 0;
         var notices = BaseLanguageNotices(lcid, ("NewLabel", "label", request.NewLabel, targetLabels));
@@ -2249,7 +2316,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                 "Provide --value or --label to identify the target option.", "Value");
 
         // #1531: resolve the target from draft metadata so an unpublished option can be removed.
-        var (target, _) = await ResolveDraftColumnOptionAsync(request.EntityLogicalName, request.ColumnLogicalName, request.Value, request.Label, ct).ConfigureAwait(false);
+        var (target, _) = await ResolveDraftColumnOptionAsync(request.EntityLogicalName, request.ColumnLogicalName, request.Value, request.Label, "remove-statusreason", ct).ConfigureAwait(false);
 
         if (request.DryRun)
         {

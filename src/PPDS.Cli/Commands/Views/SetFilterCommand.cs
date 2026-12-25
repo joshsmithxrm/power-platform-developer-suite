@@ -53,6 +53,8 @@ public static class SetFilterCommand
               </filter>
 
             Use --condition for a quick single-condition filter: --condition "statecode:eq:0"
+
+            Only the filter of the same kind is replaced: an ordinary filter keeps the find columns of a Quick Find view, and a filter with isquickfindfields="1" replaces the find columns and keeps the ordinary filter.
             """)
         {
             ViewsCommandGroup.ProfileOption,
@@ -182,13 +184,16 @@ public static class SetFilterCommand
                 }
 
                 var service = sp.GetRequiredService<IViewService>();
-                await service.SetFilterAsync(entity, viewName, filterXmlFragment,
+                var before = await service.SetFilterAsync(entity, viewName, filterXmlFragment,
                     publish, solution, cancellationToken: cancellationToken);
 
+                var message = ViewService.IsFindColumns(XElement.Parse(filterXmlFragment))
+                    ? $"Find columns {(before.FindColumns ? "replaced" : "set")} for view '{viewName}'{(before.Ordinary ? "; ordinary filter kept" : "")}."
+                    : $"Filter set for view '{viewName}'{(before.FindColumns ? "; find columns kept" : "")}.";
                 if (!globalOptions.IsJsonMode)
-                    Console.Error.WriteLine($"Filter set for view '{viewName}'.");
+                    Console.Error.WriteLine(message);
                 else
-                    writer.WriteSuccess(new { message = $"Filter set for view '{viewName}'." });
+                    writer.WriteSuccess(new { message });
 
                 return ExitCodes.Success;
             }

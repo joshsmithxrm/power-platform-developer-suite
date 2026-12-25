@@ -76,8 +76,9 @@ internal static partial class FormXmlEditor
             // Collect sections from ALL current columns (not just the first) and
             // move them into the first column of the new layout — otherwise a tab
             // that already had sections in columns 2/3 would silently lose them.
+            // The number that the tab already has changes nothing: sections and column widths stay as they are.
             var columns = tab.Element("columns");
-            if (columns is not null)
+            if (columns is not null && columns.Elements("column").Count() != request.Columns.Value)
             {
                 var preserved = columns.Descendants("section")
                     .Select(s => new XElement(s))
@@ -139,7 +140,7 @@ internal static partial class FormXmlEditor
             new XAttribute("showlabel", Bool(request.ShowLabel)),
             new XAttribute("visible", Bool(request.Visible)),
             new XAttribute("availableforphone", Bool(request.AvailableOnPhone)),
-            new XAttribute("columns", request.Columns.ToString(CultureInfo.InvariantCulture)),
+            new XAttribute("columns", SectionColumns(request.Columns)),
             new XAttribute("labelid", labelId),
             Labels(request.Label, languageCode),
             new XElement("rows"));
@@ -162,10 +163,17 @@ internal static partial class FormXmlEditor
         if (request.AvailableOnPhone.HasValue)
             section.SetAttributeValue("availableforphone", Bool(request.AvailableOnPhone.Value));
         if (request.Columns.HasValue)
-            section.SetAttributeValue("columns", request.Columns.Value.ToString(CultureInfo.InvariantCulture));
+            section.SetAttributeValue("columns", SectionColumns(request.Columns.Value));
 
         return formXml;
     }
+
+    /// <summary>The section's <c>columns</c> value as the form designer writes it: one "1" per column.</summary>
+    private static string SectionColumns(int count)
+        => count is >= 1 and <= 4
+            ? new string('1', count)
+            : throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"A section has 1 to 4 columns, not {count.ToString(CultureInfo.InvariantCulture)}.");
 
     internal static XDocument RemoveSection(XDocument formXml, string sectionLabel, int languageCode)
     {
@@ -177,8 +185,12 @@ internal static partial class FormXmlEditor
     // ── Fields ────────────────────────────────────────────────────────────
 
     internal static bool ContainsField(XElement section, string fieldLogicalName)
-        => section.Descendants("control").Any(control => string.Equals(
+        => section.Descendants("control").Any(control => !IsQuickView(control) && string.Equals(
             (string?)control.Attribute("datafieldname"), fieldLogicalName, StringComparison.OrdinalIgnoreCase));
+
+    // A quick view form control names its lookup column in datafieldname, but it is not the field.
+    private static bool IsQuickView(XElement control)
+        => string.Equals((string?)control.Attribute("classid"), ClassIdResolver.QuickViewClassId, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Returns the stored <c>datafieldname</c> spelling of a control in the section bound to the field (case-insensitive).
@@ -187,6 +199,7 @@ internal static partial class FormXmlEditor
     internal static string? FindStoredBinding(XElement section, string fieldLogicalName)
     {
         var matches = section.Descendants("control")
+            .Where(control => !IsQuickView(control))
             .Select(control => (string?)control.Attribute("datafieldname"))
             .Where(name => string.Equals(name, fieldLogicalName, StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -248,7 +261,7 @@ internal static partial class FormXmlEditor
         {
             // Scoped removal: remove the field only from the identified section.
             var control = section.Descendants("control")
-                .FirstOrDefault(c => string.Equals(
+                .FirstOrDefault(c => !IsQuickView(c) && string.Equals(
                     (string?)c.Attribute("datafieldname"), fieldLogicalName,
                     StringComparison.OrdinalIgnoreCase));
             RemoveCellAndPruneRow(control?.Parent);

@@ -56,10 +56,16 @@ public sealed class ResolvedConnectionInfo
     public string? EnvironmentDisplayName { get; init; }
 
     /// <summary>
-    /// Gets the Power Platform environment ID if available.
+    /// Gets the Power Platform environment ID if available, never blank.
     /// Required for Power Apps Admin API operations.
     /// </summary>
-    public string? EnvironmentId { get; init; }
+    public string? EnvironmentId
+    {
+        get => _environmentId;
+        init => _environmentId = string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    private readonly string? _environmentId;
 }
 
 /// <summary>

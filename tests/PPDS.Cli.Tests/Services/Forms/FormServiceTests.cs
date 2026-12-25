@@ -657,7 +657,7 @@ public class FormServiceTests
         updatedEntity.Should().NotBeNull();
         var xml = (string)updatedEntity!["formxml"];
         xml.Should().Contain("New Section");
-        xml.Should().Contain("columns=\"2\"");
+        xml.Should().Contain("columns=\"11\"");
     }
 
     [Theory]
@@ -714,6 +714,48 @@ public class FormServiceTests
         var xml = (string)updatedEntity!["formxml"];
         xml.Should().Contain("visible=\"0\"");
         xml.Should().Contain("showlabel=\"1\"");
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData(1, "1")]
+    [InlineData(2, "11")]
+    [InlineData(4, "1111")]
+    public async Task UpdateSection_Columns_WritesOneDigitPerColumn(int columns, string expected)
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        SetupFormFetch(clientMock, BuildFormEntity(SimpleTabFormXml));
+        Entity? updated = null;
+        clientMock.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => updated = ((UpdateRequest)request).Target)
+            .ReturnsAsync(new UpdateResponse());
+
+        await CreateService(poolMock.Object).UpdateSectionAsync(new("account", "Test Form", "General", Columns: columns));
+
+        var section = Assert.Single(XDocument.Parse((string)updated!["formxml"]).Descendants("section"));
+        Assert.Equal(expected, (string?)section.Attribute("columns"));
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData(0)]
+    [InlineData(5)]
+    public async Task SectionColumns_OutsideOneToFour_AreRefusedBeforeWriting(int columns)
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        SetupFormFetch(clientMock, BuildFormEntity(SimpleTabFormXml));
+        var service = CreateService(poolMock.Object);
+
+        foreach (var action in new Func<Task>[]
+        {
+            () => service.AddSectionAsync(new("account", "Test Form", "My Tab", "Extra", Columns: columns)),
+            () => service.UpdateSectionAsync(new("account", "Test Form", "General", Columns: columns))
+        })
+        {
+            var error = await Assert.ThrowsAsync<PpdsException>(action);
+            Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        }
+        clientMock.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── AC-15: FindSection ────────────────────────────────────────────────
@@ -1000,5 +1042,32 @@ public class FormServiceTests
         Assert.Equal(expected, parsed.Columns);
         var last = parsed.Fields[^1];
         Assert.Equal((0, 1), (last.ColumnNumber, last.RowNumber));
+    }
+
+    [Theory]
+    [InlineData("get")]
+    [InlineData("find-tab")]
+    [InlineData("find-section")]
+    [InlineData("add-subgrid")]
+    [InlineData("remove-subgrid")]
+    public async Task LostConnection_IsAConnectionFailure(string command)
+    {
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.Net.Http.HttpRequestException("Connection reset by peer"));
+        var service = CreateService(pool.Object);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => command switch
+        {
+            "get" => service.GetAsync("account", "Main"),
+            "find-tab" => service.FindTabAsync(new("account", "Main", "General")),
+            "find-section" => service.FindSectionAsync(new("account", "Main", "Details")),
+            "add-subgrid" => service.AddSubgridAsync(new("account", "Main", "Details", "Contacts", "contact", Guid.NewGuid())),
+            _ => service.RemoveSubgridAsync(new("account", "Main", "Contacts"))
+        });
+
+        Assert.Equal(ErrorCodes.Connection.Failed, error.ErrorCode);
+        Assert.Equal(ExitCodes.ConnectionError, ExceptionMapper.ToExitCode(error));
+        Assert.Contains("Connection reset by peer", error.Message);
     }
 }

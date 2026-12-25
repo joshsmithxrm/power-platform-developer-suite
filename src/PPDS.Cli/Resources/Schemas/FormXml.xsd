@@ -528,6 +528,9 @@
 							<xs:element name="UnboundLookupBrowse" type="xs:boolean" minOccurs="0" maxOccurs="1" />
 							<xs:element name="UnboundLookupControlType" type="xs:string" minOccurs="0" maxOccurs="1" />
 							<xs:element name="ShowAsBreadcrumbControl" type="xs:boolean" minOccurs="0" maxOccurs="1" />
+							<!-- "Use Main Form Dialog for Create" and "for Edit"; missing from Microsoft's published schema. -->
+							<xs:element name="useMainFormDialogForCreate" type="xs:boolean" minOccurs="0" maxOccurs="1" />
+							<xs:element name="useMainFormDialogForEdit" type="xs:boolean" minOccurs="0" maxOccurs="1" />
 						</xs:choice>
 						<!-- Parameters for the TextBox -->
 						<xs:choice minOccurs="1" maxOccurs="unbounded">

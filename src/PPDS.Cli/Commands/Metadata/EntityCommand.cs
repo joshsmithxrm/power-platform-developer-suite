@@ -881,13 +881,12 @@ public static class EntityCommand
 
         var stateOption = new Option<string?>("--state")
         {
-            Description = "State the reason belongs to: Active or Inactive (use this OR --state-code, not both)"
+            Description = "Name of the state the reason belongs to, as the table calls it: Active or Inactive on most tables (use this OR --state-code, not both)"
         };
-        stateOption.AcceptOnlyFromAmong("Active", "Inactive");
 
         var stateCodeOption = new Option<int?>("--state-code")
         {
-            Description = "State code directly: 0 (Active) or 1 (Inactive) (use this OR --state, not both)"
+            Description = "State code directly: 0 or 1, usually Active and Inactive (use this OR --state, not both)"
         };
 
         var colorOption = new Option<string?>("--color")
@@ -969,7 +968,7 @@ public static class EntityCommand
             {
                 writer.WriteError(StructuredError.Create(
                     ErrorCodes.Validation.InvalidValue,
-                    "--state-code must be 0 (Active) or 1 (Inactive)."));
+                    "--state-code must be 0 or 1. Name any other state with --state."));
                 return ExitCodes.InvalidArguments;
             }
 
@@ -993,13 +992,8 @@ public static class EntityCommand
                 return ExitCodes.InvalidArguments;
             }
 
-            // Resolve state code
-            int resolvedStateCode = hasStateCode
-                ? stateCode!.Value
-                : state == "Active" ? 0 : 1;
-
             return await ExecuteAddStatusReasonAsync(
-                entity, label, value, solution, resolvedStateCode, color, publish, dryRun,
+                entity, label, value, solution, state, stateCode, color, publish, dryRun,
                 profile, environment, globalOptions, cancellationToken, serviceProviderFactory);
         });
 
@@ -1011,7 +1005,8 @@ public static class EntityCommand
         string label,
         int? value,
         string? solution,
-        int stateCode,
+        string? state,
+        int? requestedStateCode,
         string? color,
         bool publish,
         bool dryRun,
@@ -1047,6 +1042,8 @@ public static class EntityCommand
                     : $"Adding status reason '{label}' to '{entity}'...");
             }
 
+            var stateCode = requestedStateCode
+                ?? await authoringService.ResolveStateCodeAsync(entity, state!, cancellationToken);
             var request = new AddStatusReasonRequest
             {
                 EntityLogicalName = entity,

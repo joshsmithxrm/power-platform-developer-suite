@@ -160,8 +160,10 @@ public sealed class MetadataDraftOptionReadTests
             Assert.Equal(10000, option.Value);
             Assert.Equal("Published", option.Label);
         }
-        Assert.False(Assert.Single(f.Reads).RetrieveAsIfPublished);
-        Assert.Single(f.Requests);
+        // The status list also reads statecode, for the names of the states.
+        Assert.Equal(kind == "status" ? ["statuscode", "statecode"] : [f.Attribute], f.Reads.Select(r => r.LogicalName));
+        Assert.All(f.Reads, r => Assert.False(r.RetrieveAsIfPublished));
+        Assert.Equal(f.Reads.Count(), f.Requests.Count);
         f.AssertRoutingAndCancellation();
     }
 
@@ -534,7 +536,7 @@ public sealed class MetadataDraftOptionReadTests
             Assert.All(Reads, read =>
             {
                 Assert.Equal("new_table", read.EntityLogicalName);
-                Assert.Equal(Attribute, read.LogicalName);
+                Assert.Contains(read.LogicalName, _kind == "status" ? ["statuscode", "statecode"] : new[] { Attribute });
             });
             Assert.All(Requests.Where(request => request is InsertStatusValueRequest or InsertOptionValueRequest), insert =>
             {

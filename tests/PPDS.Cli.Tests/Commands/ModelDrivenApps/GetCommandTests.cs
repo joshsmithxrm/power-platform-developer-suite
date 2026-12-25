@@ -42,4 +42,21 @@ public class GetCommandTests
     {
         Assert.Contains(_command.Options, o => o.Name == "--environment");
     }
+
+    [Fact]
+    public void TextAndJson_BothSayThatTheCountsAreThePublishedOnes()
+    {
+        var details = new PPDS.Cli.Services.ModelDrivenApps.ModelDrivenAppDetails(
+            Guid.NewGuid(), "App", "ppds_app", null, null, 0, 0, 0, 0, 0);
+
+        var text = new StringWriter();
+        GetCommand.WriteText(details, text);
+        var json = System.Text.Json.JsonSerializer.Serialize(new GetCommand.AppDetailsOutput(details));
+
+        Assert.Contains("Components (published):", text.ToString());
+        Assert.Contains(GetCommand.CountsNote, text.ToString());
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal(GetCommand.CountsNote, document.RootElement.GetProperty("countsNote").GetString());
+        Assert.Equal(0, document.RootElement.GetProperty("entityCount").GetInt32());
+    }
 }

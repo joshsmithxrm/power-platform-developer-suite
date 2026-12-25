@@ -46,7 +46,7 @@ public static class UpdateSectionCommand
 
         var columnsOption = new Option<int?>("--columns")
         {
-            Description = "Number of columns"
+            Description = "Number of columns (1 to 4)"
         };
 
         var visibleOption = new Option<bool?>("--visible")

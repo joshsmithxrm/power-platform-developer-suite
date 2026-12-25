@@ -9,7 +9,7 @@ using PPDS.Cli.Services.Views;
 namespace PPDS.Cli.Commands.Views;
 
 /// <summary>
-/// Remove all filter conditions from a view.
+/// Remove the ordinary filters from a view.
 /// </summary>
 public static class ClearFilterCommand
 {
@@ -24,7 +24,7 @@ public static class ClearFilterCommand
             Required = true
         });
 
-        var command = new Command("clear-filter", "Remove all filter conditions from a view")
+        var command = new Command("clear-filter", "Remove the filter from a view. Find columns of a Quick Find view and filters on related tables stay.")
         {
             ViewsCommandGroup.ProfileOption,
             ViewsCommandGroup.EnvironmentOption,
@@ -68,13 +68,21 @@ public static class ClearFilterCommand
                 }
 
                 var service = sp.GetRequiredService<IViewService>();
-                await service.ClearFilterAsync(entity, viewName,
+                var before = await service.ClearFilterAsync(entity, viewName,
                     publish, solution, cancellationToken: cancellationToken);
 
+                var kept = (before.FindColumns, before.Related) switch
+                {
+                    (true, true) => "; find columns and filters on related tables kept",
+                    (true, false) => "; find columns kept",
+                    (false, true) => "; filters on related tables kept",
+                    _ => ""
+                };
+                var message = $"Filter cleared for view '{viewName}'{kept}.";
                 if (!globalOptions.IsJsonMode)
-                    Console.Error.WriteLine($"Filter cleared for view '{viewName}'.");
+                    Console.Error.WriteLine(message);
                 else
-                    writer.WriteSuccess(new { message = $"Filter cleared for view '{viewName}'." });
+                    writer.WriteSuccess(new { message });
 
                 return ExitCodes.Success;
             }

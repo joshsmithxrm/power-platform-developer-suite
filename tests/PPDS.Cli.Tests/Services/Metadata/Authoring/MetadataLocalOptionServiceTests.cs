@@ -141,6 +141,75 @@ public class MetadataLocalOptionServiceTests
         StoredColorFor(864630001).Should().Be("#FF8800");
     }
 
+    // The option operations that share the column check.
+    private Task RunOptionOperation(string operation, string column) => operation switch
+    {
+        "add" => _service.AddColumnOptionAsync(new AddColumnOptionRequest
+            { EntityLogicalName = "account", ColumnLogicalName = column, Label = "Waiting", Value = 864630001 }),
+        "update" => _service.UpdateColumnOptionAsync(new UpdateColumnOptionRequest
+            { EntityLogicalName = "account", ColumnLogicalName = column, Value = 1, NewLabel = "Open" }),
+        "remove" => _service.RemoveColumnOptionAsync(new RemoveColumnOptionRequest
+            { EntityLogicalName = "account", ColumnLogicalName = column, Value = 1 }),
+        "list" => _service.ListColumnOptionsAsync("account", column),
+        _ => throw new ArgumentOutOfRangeException(nameof(operation))
+    };
+
+    private async Task<string> RefusalOfOptionOperation(string operation, string column, AttributeMetadata attribute)
+    {
+        var response = new RetrieveAttributeResponse();
+        response.Results["AttributeMetadata"] = attribute;
+        var sent = new List<OrganizationRequest>();
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => sent.Add(request))
+            .ReturnsAsync(response);
+
+        var act = () => RunOptionOperation(operation, column);
+
+        var refusal = (await act.Should().ThrowAsync<MetadataValidationException>()).Which;
+        refusal.ErrorCode.Should().Be(MetadataErrorCodes.InvalidConstraint);
+        sent.Should().OnlyContain(request => request is RetrieveAttributeRequest);
+        return refusal.Message;
+    }
+
+    private static OptionSetMetadata OneOption() => new() { Options = { new OptionMetadata(new Label("Active", 1033), 1) } };
+
+    [Theory]
+    [InlineData("add", "add-statusreason")]
+    [InlineData("update", "update-statusreason")]
+    [InlineData("remove", "remove-statusreason")]
+    [InlineData("list", "list-statusreasons")]
+    public async Task ColumnOption_OnStatusCode_NamesTheStatusReasonCommand(string operation, string command)
+    {
+        var message = await RefusalOfOptionOperation(operation, "statuscode", new StatusAttributeMetadata { OptionSet = OneOption() });
+
+        message.Should().Contain("status reasons").And.Contain($"'ppds metadata entity {command} account'");
+    }
+
+    [Theory]
+    [InlineData("add")]
+    [InlineData("update")]
+    [InlineData("remove")]
+    [InlineData("list")]
+    public async Task ColumnOption_OnStateCode_SaysOnlyStatusReasonsCanChange(string operation)
+    {
+        var message = await RefusalOfOptionOperation(operation, "statecode", new StateAttributeMetadata { OptionSet = OneOption() });
+
+        message.Should().ContainAll("cannot add, change or remove", "ppds metadata entity",
+            "list-statusreasons", "add-statusreason", "update-statusreason", "remove-statusreason", "'account'");
+    }
+
+    [Theory]
+    [InlineData("add")]
+    [InlineData("update")]
+    [InlineData("remove")]
+    [InlineData("list")]
+    public async Task ColumnOption_OnOrdinaryNonChoiceColumn_KeepsTheChoiceMessage(string operation)
+    {
+        var message = await RefusalOfOptionOperation(operation, "name", new StringAttributeMetadata());
+
+        message.Should().Be("Attribute 'name' on 'account' is not a Choice/Choices column with a local option set.");
+    }
+
     [Fact]
     public async Task AddColumnOption_NeitherValueNorSolution_Throws() // AC-55
     {
