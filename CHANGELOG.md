@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Ctrl+C during `data load`, `data update`, `data delete`, `data truncate`, `data import` and `data copy` ended the process after 2 seconds, without a word on what was written. The command now waits up to 2 minutes for the requests already sent and then reports its counts. A second Ctrl+C ends it at once. (#2620)
 - `webresources pull` wrote its summary twice, once on the line of the progress, and the progress of `webresources push` never reached the total when a file failed. (#2622)
 - `plugins register assembly` said that a new assembly has 0 plug-in types. It now names the plug-in classes in the file, says which of them are not registered and what to do next. In JSON, `pluginTypesDiscovered` counts the classes in the file. (#2627)
+- A command that names a table that doesn't exist, such as `metadata entity nosuchtable`, says so and names the table. It gave Dataverse's own text with an empty id. The error code and the exit code are the same as before. (#2621)
 - `connections list` and `connections get` say that a sign-in as an application can't look up the environment or list its connections, and which sign-in can. They gave two other reasons, one for the environment's address and one for its name. The error codes are the same as before. (#2634)
 
 ### PPDS.Dataverse
