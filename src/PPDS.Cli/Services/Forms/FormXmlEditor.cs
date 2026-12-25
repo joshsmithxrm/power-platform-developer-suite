@@ -76,8 +76,9 @@ internal static partial class FormXmlEditor
             // Collect sections from ALL current columns (not just the first) and
             // move them into the first column of the new layout — otherwise a tab
             // that already had sections in columns 2/3 would silently lose them.
+            // The number that the tab already has changes nothing: sections and column widths stay as they are.
             var columns = tab.Element("columns");
-            if (columns is not null)
+            if (columns is not null && columns.Elements("column").Count() != request.Columns.Value)
             {
                 var preserved = columns.Descendants("section")
                     .Select(s => new XElement(s))
