@@ -938,8 +938,10 @@ namespace PPDS.Migration.Export
                 return (one, two);
             }
 
-            // Only a schema that was just generated has the source column. A schema file does not carry it.
-            return (string.IsNullOrEmpty(rel.Entity1Attribute) ? primaryId : rel.Entity1Attribute, target);
+            // Only a schema that was just generated has the source column; a schema file does not carry it. Without it
+            // the column is named after the table, also for an activity table, whose primary id is activityid:
+            // campaignactivityitem, for one, has campaignactivityid.
+            return (string.IsNullOrEmpty(rel.Entity1Attribute) ? $"{table.LogicalName}id" : rel.Entity1Attribute, target);
         }
 
         private async Task<List<ManyToManyRelationshipData>> ExportM2MRelationshipAsync(

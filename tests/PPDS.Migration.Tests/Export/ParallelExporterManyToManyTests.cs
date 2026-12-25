@@ -33,8 +33,8 @@ public sealed class ParallelExporterManyToManyTests : IDisposable
     [InlineData("account", "accountid", "account", "accountid", "accountidone", "accountidtwo")]
     // a system table related to itself with names of its own
     [InlineData("connectionrole", "connectionroleid", "connectionrole", "connectionroleid", "connectionroleid", "associatedconnectionroleid")]
-    // an activity table: its id column, and so the intersect column, is activityid
-    [InlineData("appointment", "activityid", "contact", "contactid", "activityid", "contactid")]
+    // an activity table: its id column is activityid, but the link table's column is named after the table
+    [InlineData("campaignactivity", "activityid", "contact", "contactid", "campaignactivityid", "contactid")]
     public async Task GeneratedSchema_ExportsTheLinks(
         string table1, string id1, string table2, string id2, string column1, string column2)
     {
