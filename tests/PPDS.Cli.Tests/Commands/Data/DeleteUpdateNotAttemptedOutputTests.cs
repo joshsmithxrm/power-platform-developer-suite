@@ -226,6 +226,20 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
     }
 
     [Fact]
+    public async Task Update_TableWithoutBulkRequests_UpdatesEveryRecord()
+    {
+        _fake.NoBulkMessageText = "UpdateMultiple is not enabled on the entity team";
+        SetUpFilter(Ids(4));
+
+        var (exit, stdout, _) = await RunUpdateAsync(json: true, CancellationToken.None, "--batch-size", "2");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        using var output = JsonDocument.Parse(stdout);
+        Assert.Equal(4, output.RootElement.GetProperty("data").GetProperty("updatedCount").GetInt32());
+        Assert.Equal(4, _fake.WrittenNames.Count);
+    }
+
+    [Fact]
     public async Task Update_CancelledDuringTheSecondBatch_OneBatchAtATime_ReportsACancellation()
     {
         using var cts = new CancellationTokenSource();

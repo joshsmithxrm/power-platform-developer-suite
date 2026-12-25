@@ -191,6 +191,13 @@ public class BulkOperationOptions
     /// Default: null (use RecommendedDegreesOfParallelism)
     /// </summary>
     public int? MaxParallelBatches { get; set; } = null;
+
+    /// <summary>
+    /// Whether records of a table without CreateMultiple, UpdateMultiple or UpsertMultiple, such as team, are written one at
+    /// a time. Each is then its own transaction, so with <see cref="ContinueOnError"/> off the records before a refused one
+    /// stay written. PPDS.Migration doesn't set it: its importer has its own fallback, which reports a warning.
+    /// </summary>
+    internal bool SingleWritesWithoutBulkMessage { get; set; }
 }
 
 /// <summary>

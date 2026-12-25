@@ -397,7 +397,8 @@ public sealed class CsvDataLoader
                 BatchSize = options.BatchSize,
                 BypassCustomLogic = options.BypassPlugins,
                 BypassPowerAutomateFlows = options.BypassFlows,
-                ContinueOnError = options.ContinueOnError
+                ContinueOnError = options.ContinueOnError,
+                SingleWritesWithoutBulkMessage = true
             },
             progress: progress,
             cancellationToken: cancellationToken);
