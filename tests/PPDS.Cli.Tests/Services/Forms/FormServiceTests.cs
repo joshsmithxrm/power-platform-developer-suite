@@ -660,6 +660,27 @@ public class FormServiceTests
         xml.Should().Contain("columns=\"2\"");
     }
 
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("</section></sections></column></columns></tab><tab name='details' id='{66666666-6666-6666-6666-666666666666}' IsUserDefined='0'><labels><label description='Details' languagecode='1033'/></labels><columns><column width='100%'><sections>")]
+    [InlineData("</section></sections></column><column width='50%'><sections>")]
+    public async Task AddSection_BeforeOtherSections_ReturnsTheIdOfTheNewSection(string between)
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        SetupFormFetch(clientMock, BuildFormEntity("<form><tabs><tab name='general' id='{22222222-2222-2222-2222-222222222222}' IsUserDefined='0'><labels><label description='My Tab' languagecode='1033'/></labels>"
+            + "<columns><column width='50%'><sections><section name='first' id='{44444444-4444-4444-4444-444444444444}' IsUserDefined='0'><rows/>" + between
+            + "<section name='last' id='{77777777-7777-7777-7777-777777777777}' IsUserDefined='0'><rows/></section></sections></column></columns></tab></tabs></form>"));
+        Entity? updated = null;
+        clientMock.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => updated = ((UpdateRequest)request).Target)
+            .ReturnsAsync(new UpdateResponse());
+
+        var result = await CreateService(poolMock.Object).AddSectionAsync(new("account", "Test Form", "My Tab", "Extra"));
+
+        var added = Assert.Single(XDocument.Parse((string)updated!["formxml"]).Descendants("section"), s => (string?)s.Attribute("name") == "section_extra");
+        Assert.Equal(Guid.Parse((string)added.Attribute("id")!), result.SectionId);
+    }
+
     // ── AC-13: UpdateSection partial ──────────────────────────────────────
 
     [Fact]

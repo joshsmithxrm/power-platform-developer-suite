@@ -286,9 +286,7 @@ public sealed partial class FormService : IFormService
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.AddSection(doc, request, await _language.GetBaseLanguageAsync(ct));
-
-            var newSection = doc.Descendants("section").Last();
+            var newSection = FormXmlEditor.AddSectionElement(doc, request, await _language.GetBaseLanguageAsync(ct));
             var sectionIdStr = (string?)newSection.Attribute("id") ?? string.Empty;
             Guid.TryParse(sectionIdStr.Trim('{', '}'), out var sectionId);
 

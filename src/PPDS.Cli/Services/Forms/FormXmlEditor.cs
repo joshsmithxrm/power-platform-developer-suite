@@ -101,7 +101,15 @@ internal static partial class FormXmlEditor
 
     // ── Sections ──────────────────────────────────────────────────────────
 
+    // XDocument-returning form of AddSectionElement, kept for the existing editor tests' fluent style.
     internal static XDocument AddSection(XDocument formXml, AddSectionRequest request, int languageCode)
+    {
+        AddSectionElement(formXml, request, languageCode);
+        return formXml;
+    }
+
+    /// <summary>Appends a new section to the first column of the tab and returns the section.</summary>
+    internal static XElement AddSectionElement(XDocument formXml, AddSectionRequest request, int languageCode)
     {
         var tab = RequireTab(formXml, request.TabLabel, languageCode);
         var column = tab.Element("columns")?.Element("column")
@@ -137,7 +145,7 @@ internal static partial class FormXmlEditor
             new XElement("rows"));
 
         sections.Add(section);
-        return formXml;
+        return section;
     }
 
     internal static XDocument UpdateSection(XDocument formXml, UpdateSectionRequest request, int languageCode)
