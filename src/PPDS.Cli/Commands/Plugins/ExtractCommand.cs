@@ -303,7 +303,7 @@ public static class ExtractCommand
 
     /// <summary>
     /// Merges deployment settings from existing config into fresh extracted config.
-    /// Preserves: solution, runAsUser, description, deployment, asyncAutoDelete, and any unknown fields.
+    /// Preserves: solution, runAsUser, description, deployment, asyncAutoDelete, enabled, and any unknown fields.
     /// </summary>
     private static void MergeAssemblyConfig(PluginAssemblyConfig fresh, PluginRegistrationConfig existing) =>
         PluginExtractionMergeService.MergeAssemblyConfig(fresh, existing);
