@@ -220,6 +220,15 @@ describe('while a delete runs', () => {
         expect(host.info).toHaveBeenCalledExactlyOnceWith('Deleted 380 traces (environment: Env A)');
     });
 
+    it('says it once when the panel has moved to another profile on the same environment', async () => {
+        const { running } = await start();
+        traces.profileName = 'other';
+        end();
+        await running;
+        expect(posted(host.panels[0], 'notice').at(-1).text).toBe('Deleted 380 traces.');
+        expect(host.info).not.toHaveBeenCalled();
+    });
+
     it('does not stand in the way of another environment', async () => {
         const { running } = await start();
         const other: any = PluginTracesPanel.show(uri, daemon, 'https://b.crm.dynamics.com', 'Env B', 'main');

@@ -416,11 +416,8 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
         }
         // This panel can have been closed or moved meanwhile, and another one opened.
         const panels = panelsThere();
-        if (!PluginTracesPanel.instances.includes(this)) {
-            if (panels.length === 0) this.notifyAbout(target, outcome, failed);
-        } else {
-            this.movedFrom(target, outcome, failed);
-        }
+        const isOpenElsewhere = PluginTracesPanel.instances.includes(this) && !panels.includes(this);
+        if (isOpenElsewhere || panels.length === 0) this.notifyAbout(target, outcome, failed);
         // They read the list again also after a failure: some of the traces can be gone.
         await Promise.all(panels.map(panel => {
             panel.showDeleting();
