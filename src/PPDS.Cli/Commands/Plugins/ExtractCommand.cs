@@ -148,6 +148,9 @@ public static class ExtractCommand
             // diff apply, before anything is written, so extract never produces a file they refuse (#1753).
             PluginImageNames.EnsureUniqueConfigured(assemblyConfig, extracted: true);
 
+            foreach (var warning in assemblyConfig.ExtractionWarnings)
+                Console.Error.WriteLine($"Warning: {warning}");
+
             // Make path relative to output location
             var inputDir = input.DirectoryName ?? ".";
             var outputPath = output?.FullName ?? Path.Combine(inputDir, "registrations.json");

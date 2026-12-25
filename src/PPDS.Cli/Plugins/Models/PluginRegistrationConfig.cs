@@ -219,6 +219,12 @@ public sealed class PluginAssemblyConfig
     internal List<string> RuntimePluginTypeNames { get; set; } = [];
 
     /// <summary>
+    /// What extraction left out of this configuration, for the command to report. Not part of registrations.json.
+    /// </summary>
+    [JsonIgnore]
+    internal List<string> ExtractionWarnings { get; set; } = [];
+
+    /// <summary>
     /// Plugin types with their step registrations.
     /// </summary>
     [JsonPropertyName("types")]
