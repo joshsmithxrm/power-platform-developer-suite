@@ -104,6 +104,8 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         var (appModuleId, _) = await ResolveAppAsync(appName, client, ct);
 
+        // An app that was never published has no published record, so a plain RetrieveMultiple does not return it, as
+        // ResolveAppRecordAsync explains. The publisher is read on its own: it is not a publishable table.
         var query = new QueryExpression("appmodule")
         {
             ColumnSet = new ColumnSet("appmoduleid", "name", "uniquename", "description", "publisherid"),
@@ -111,24 +113,36 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         };
         query.Criteria.AddCondition("appmoduleid", ConditionOperator.Equal, appModuleId);
 
-        var publisherLink = query.AddLink("publisher", "publisherid", "publisherid", JoinOperator.LeftOuter);
-        publisherLink.EntityAlias = "pub";
-        publisherLink.Columns.AddColumn("friendlyname");
-
-        EntityCollection appResult;
+        Entity? appEntity;
+        string? publisherName = null;
         try
         {
-            appResult = await client.RetrieveMultipleAsync(query, ct);
+            var request = new RetrieveUnpublishedMultipleRequest { Query = query };
+            var response = (RetrieveUnpublishedMultipleResponse)await client.ExecuteAsync(request, ct);
+            appEntity = response.EntityCollection.Entities.FirstOrDefault();
+
+            if (appEntity?.GetAttributeValue<EntityReference>("publisherid") is { } publisher)
+            {
+                var publisherQuery = new QueryExpression("publisher")
+                {
+                    ColumnSet = new ColumnSet("friendlyname"),
+                    TopCount = 1
+                };
+                publisherQuery.Criteria.AddCondition("publisherid", ConditionOperator.Equal, publisher.Id);
+                var publishers = await client.RetrieveMultipleAsync(publisherQuery, ct);
+                publisherName = publishers.Entities.FirstOrDefault()?.GetAttributeValue<string>("friendlyname");
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, $"Failed to retrieve details for app '{appName}'.", ex);
         }
 
-        var appEntity = appResult.Entities.FirstOrDefault()
-            ?? throw new PpdsException(ModelDrivenAppErrorCodes.AppNotFound, $"App '{appName}' not found.");
+        if (appEntity == null)
+        {
+            throw new PpdsException(ModelDrivenAppErrorCodes.AppNotFound, $"App '{appName}' not found.");
+        }
 
-        var publisherName = appEntity.GetAttributeValue<AliasedValue>("pub.friendlyname")?.Value as string;
         var description = appEntity.GetAttributeValue<string>("description");
 
         var counts = await GetComponentCountsForAppAsync(client, appModuleId, ct);

@@ -2335,6 +2335,44 @@ public class ModelDrivenAppServiceTests
         Assert.Equal(ThirdAppId, removed["AppId"]);
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GetAppAsync_AppThatWasNeverPublished_IsFound()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var publisherId = Guid.NewGuid();
+        // As Dataverse does for an app that was never published: the published read returns nothing.
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "appmodule"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "publisher"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { new("publisher") { ["friendlyname"] = "Contoso" } }));
+        h.Client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is RetrieveUnpublishedMultipleRequest), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RetrieveUnpublishedMultipleResponse
+            {
+                Results =
+                {
+                    ["EntityCollection"] = new EntityCollection(new List<Entity>
+                    {
+                        new("appmodule")
+                        {
+                            ["appmoduleid"] = AppModuleId,
+                            ["uniquename"] = AppUniqueName,
+                            ["name"] = AppName,
+                            ["description"] = "Draft",
+                            ["publisherid"] = new EntityReference("publisher", publisherId)
+                        }
+                    })
+                }
+            });
+
+        var app = await h.Build().GetAppAsync(AppName, default);
+
+        Assert.Equal(AppModuleId, app.AppModuleId);
+        Assert.Equal("Draft", app.Description);
+        Assert.Equal("Contoso", app.PublisherName);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
