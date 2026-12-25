@@ -68,6 +68,22 @@ public sealed class UnknownTimelineSettingTests
         => Assert.Empty(FormXmlValidator.Validate(XDocument.Parse(TimelineFormFixture.Xml)));
 
     [Theory]
+    [InlineData("UClientEnableSearch")]
+    [InlineData("UClientOpenActivityUsing")]
+    [InlineData("UClientExpandRecord")]
+    [InlineData("UClientEnableWhatsNewFilter")]
+    [InlineData("UClientShowPersona")]
+    [InlineData("UClientShowOnNewTabForMobile")]
+    [InlineData("UClientNotesConfigurationJSON")]
+    public void SettingThatOnlyMicrosoftsPublishedSchemaLacks_HasNoWarning(string name)
+    {
+        var doc = XDocument.Parse(TimelineFormFixture.Xml);
+        Parameters(doc).Add(new XElement(name, "any value"));
+
+        Assert.Empty(FormXmlValidator.Validate(doc));
+    }
+
+    [Theory]
     [InlineData("wrong-value", "UClientShowFilterPane")]
     [InlineData("setting-of-another-control", "AutoResolve")]
     [InlineData("namespaced", Unknown)]

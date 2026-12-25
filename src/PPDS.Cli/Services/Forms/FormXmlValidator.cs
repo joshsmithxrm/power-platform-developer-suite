@@ -121,7 +121,7 @@ internal static class FormXmlValidator
                 setting.Remove();
                 if (warned.Add(name))
                     warnings.Add($"PPDS does not know the Timeline setting '{name}'{Suggestion(name, knownNames)}. " +
-                        "It is not checked and stays in the form as it is; Dataverse decides whether to accept it.");
+                        "PPDS leaves it in the form without checking it. Dataverse refuses the form if it does not know the setting either.");
             }
         }
 

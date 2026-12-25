@@ -1073,6 +1073,14 @@
 			<xs:element name="UClientActivitiesConfigurationJSON" type="xs:string" minOccurs="0" maxOccurs="1" />
 			<xs:element name="UClientDisplayActivityHeaderUsing" type="xs:string" minOccurs="0" maxOccurs="1" />
 			<xs:element name="UClientSortActivitiesByValue" type="xs:string" minOccurs="0" maxOccurs="1" />
+			<!-- Accepted by Dataverse but missing from Microsoft's published schema. Their types are not known, so Dataverse checks the values. -->
+			<xs:element name="UClientEnableSearch" type="xs:string" minOccurs="0" maxOccurs="1" />
+			<xs:element name="UClientOpenActivityUsing" type="xs:string" minOccurs="0" maxOccurs="1" />
+			<xs:element name="UClientExpandRecord" type="xs:string" minOccurs="0" maxOccurs="1" />
+			<xs:element name="UClientEnableWhatsNewFilter" type="xs:string" minOccurs="0" maxOccurs="1" />
+			<xs:element name="UClientShowPersona" type="xs:string" minOccurs="0" maxOccurs="1" />
+			<xs:element name="UClientShowOnNewTabForMobile" type="xs:string" minOccurs="0" maxOccurs="1" />
+			<xs:element name="UClientNotesConfigurationJSON" type="xs:string" minOccurs="0" maxOccurs="1" />
 		</xs:choice>
 	</xs:group>
 	
