@@ -308,7 +308,7 @@ public static class PluginStepMatcher
     public static string DescribeResidualCollision(PluginStepIdentity identity, int configuredCount, int environmentCount) =>
         $"Multiple plugin steps share the functional identity [{identity}] " +
         $"(configured: {configuredCount}, environment: {environmentCount}). " +
-        "They were paired positionally and any surplus is treated as add/remove; " +
+        "A step whose name occurs once on each side was paired by that name, the rest by order, and any surplus is treated as add/remove; " +
         "give them distinct stage/mode/message/entity, or delete the redundant environment step, to disambiguate.";
 
     private static int CompareConfig(
