@@ -76,6 +76,7 @@ public class QueryExecutorChoiceOrderPagingTests
     [Theory]
     [InlineData(ByChoice, "solutioncomponent.componenttype")]
     [InlineData(ByChoiceOfJoinedTable, "solutioncomponent.componenttype")]
+    [InlineData("<fetch><entity name=\"SolutionComponent\"><order attribute=\"ComponentType\" /></entity></fetch>", "solutioncomponent.componenttype")]
     [InlineData(RawOrder, null)]
     public async Task ALaterPage_OfAQuerySortedByAChoice_IsAskedForByItsNumberWithoutTheCookie(string fetchXml, string? asked)
     {

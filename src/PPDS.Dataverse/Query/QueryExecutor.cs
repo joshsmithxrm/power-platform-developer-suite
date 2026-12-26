@@ -636,7 +636,8 @@ internal class QueryExecutor : IQueryExecutor
         {
             await using var client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             var response = (RetrieveAttributeResponse)await client.ExecuteAsync(
-                new RetrieveAttributeRequest { EntityLogicalName = table, LogicalName = column }, cancellationToken).ConfigureAwait(false);
+                // Logical names are lower case; FetchXML is read without regard to case, a metadata request is not.
+                new RetrieveAttributeRequest { EntityLogicalName = table.ToLowerInvariant(), LogicalName = column.ToLowerInvariant() }, cancellationToken).ConfigureAwait(false);
             isChoice = response.AttributeMetadata is PicklistAttributeMetadata or StateAttributeMetadata or StatusAttributeMetadata;
         }
         catch (FaultException<OrganizationServiceFault>)
