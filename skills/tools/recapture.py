@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -46,9 +47,12 @@ _FM_LINE = r'^(?P<indent>\s*){key}:\s*(?P<q>["\']?)(?P<val>[^"\'\r\n]*)(?P=q)\s*
 
 
 def run_captures() -> None:
+    # Some defaults in the help depend on the number of processors. Without a fixed number,
+    # each computer would capture another text.
+    env = {**os.environ, "DOTNET_PROCESSOR_COUNT": "8"}
     for step in CAPTURE_STEPS:
         sys.stderr.write(f"==> {step}\n")
-        subprocess.run([sys.executable, str(TOOLS / step)], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, str(TOOLS / step)], cwd=ROOT, check=True, env=env)
 
 
 def captured_versions() -> tuple[str, str]:

@@ -1,9 +1,9 @@
 # `ppds auth` — command and flag reference
 
-<!-- GENERATED from `ppds ... --help` output, CLI version 2.0.0-rc.1. -->
+<!-- GENERATED from `ppds ... --help` output, CLI version 2.0.0-rc.3. -->
 <!-- Do not edit by hand. Regenerate: python tools/capture_cli_help.py && python tools/generate_flag_tables.py -->
 
-Captured verbatim from PPDS CLI **2.0.0-rc.1**. On another version, the command's own `--help` decides.
+Captured verbatim from PPDS CLI **2.0.0-rc.3**. On another version, the command's own `--help` decides.
 
 ## `ppds auth`
 
@@ -66,6 +66,7 @@ Options:
   --password <password>                                 Optional: The password to authenticate with
   -ghf, --githubFederated                               Use GitHub Federation for Service Principal Auth; requires --tenant and --applicationId arguments
   -adof, --azureDevOpsFederated                         Use Azure DevOps Federation for Service Principal Auth; requires --tenant and --applicationId arguments
+  --accept-cleartext-caching                            On Linux, save the secret in a plain-text file instead of the keyring (libsecret)
   -?, -h, --help                                        Show help and usage information
 ```
 

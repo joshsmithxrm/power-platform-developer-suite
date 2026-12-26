@@ -20,5 +20,6 @@ Options:
   --password <password>                                 Optional: The password to authenticate with
   -ghf, --githubFederated                               Use GitHub Federation for Service Principal Auth; requires --tenant and --applicationId arguments
   -adof, --azureDevOpsFederated                         Use Azure DevOps Federation for Service Principal Auth; requires --tenant and --applicationId arguments
+  --accept-cleartext-caching                            On Linux, save the secret in a plain-text file instead of the keyring (libsecret)
   -?, -h, --help                                        Show help and usage information
 

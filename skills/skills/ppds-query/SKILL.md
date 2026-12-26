@@ -3,8 +3,8 @@ name: ppds-query
 description: Query Microsoft Dataverse data with PPDS — one read-only SQL SELECT that Dataverse runs itself (joins, subqueries, aggregates, window functions), raw FetchXML, CSV and JSON output, and query history. Use when the user wants to read, filter, join, aggregate, count, or analyze Dataverse records, find the records that need a correction, run FetchXML, or recall a previous query. SQL cannot change records; use ppds-data for that. Read ppds-core first for auth and safety rules.
 license: MIT
 metadata:
-  ppds_cli_version_tested: "2.0.0-rc.1"
-  ppds_mcp_version_tested: "2.0.0-rc.1"
+  ppds_cli_version_tested: "2.0.0-rc.3"
+  ppds_mcp_version_tested: "2.0.0-rc.3"
 ---
 
 # PPDS Query — read Dataverse with SQL or FetchXML

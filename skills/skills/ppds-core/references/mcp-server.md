@@ -20,6 +20,7 @@ of its tools write: do not write with it, and tell the user to update.
 
 ```bash
 dotnet tool install -g PPDS.Mcp
+ppds-mcp-server --help      # check: prints the arguments and does not start the server
 ```
 
 The server binary is `ppds-mcp-server` (stdio transport, JSON-RPC). It reads

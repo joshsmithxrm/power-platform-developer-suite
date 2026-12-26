@@ -3,8 +3,8 @@ name: ppds-core
 description: Install, authenticate, and safely operate the Power Platform Developer Suite (PPDS) CLI and MCP server against Microsoft Dataverse — auth profiles, environment selection, the environment-safety model, and error interpretation. Use when the user wants to connect to Dataverse with PPDS, set up `ppds` or `ppds-mcp-server`, manage auth profiles or environments, decide between the PPDS CLI and MCP surfaces, or interpret a PPDS error or exit code. Load this skill first before any other ppds-* skill.
 license: MIT
 metadata:
-  ppds_cli_version_tested: "2.0.0-rc.1"
-  ppds_mcp_version_tested: "2.0.0-rc.1"
+  ppds_cli_version_tested: "2.0.0-rc.3"
+  ppds_mcp_version_tested: "2.0.0-rc.3"
 ---
 
 # PPDS Core — connect, select, stay safe
@@ -39,7 +39,7 @@ Profiles are stored per machine; the CLI, MCP server and VS Code extension share
 All methods and exact flags: [references/cli-auth.md](references/cli-auth.md).
 
 ```bash
-ppds auth create --name dev                    # interactive browser (default)
+ppds auth create --name dev                    # browser (default): warn the user first, it opens a window and ends after 5 minutes
 ppds auth create --name dev --deviceCode      # headless / SSH / containers
 ppds auth create --name ci --applicationId <app-id> --clientSecret <secret> --tenant <tenant-id>
 ```
@@ -51,8 +51,8 @@ federation (`--githubFederated`, `--azureDevOpsFederated`).
 **CI jobs** need no profile: set all of `PPDS_CLIENT_ID`, `PPDS_CLIENT_SECRET`,
 `PPDS_TENANT_ID` and `PPDS_ENVIRONMENT_URL`. They win over the active profile.
 
-Manage: `ppds auth list`, `ppds auth select --index <n>` (or `--name <n>`),
-`ppds auth who`, `ppds auth update`, `ppds auth delete`, `ppds auth clear`.
+Manage: `ppds auth list`, `ppds auth select --index <n>` (or `--name <n>`), `ppds auth who`, `ppds auth update`, `ppds auth delete`.
+**Never run `ppds auth clear` to fix a sign-in problem:** it removes the profiles, every saved secret of the user account, and saved sign-ins, on macOS and Linux also those used with another `PPDS_CONFIG_DIR`. Only the user can ask for it.
 
 ## Environment selection
 
