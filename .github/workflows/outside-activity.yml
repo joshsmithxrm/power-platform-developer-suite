@@ -20,7 +20,7 @@ on:
 
 concurrency:
   group: outside-activity-${{ github.event.pull_request.number || 'main' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
