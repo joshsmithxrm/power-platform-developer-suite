@@ -49,7 +49,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/ci/check_outside_activity.py --since "$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+        run: python scripts/ci/check_outside_activity.py --since "$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)"
       - name: Check, and wake Claude when there is something to report
         id: check
         if: github.event_name != 'pull_request'

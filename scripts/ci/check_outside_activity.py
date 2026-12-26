@@ -18,6 +18,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 SUITE = "joshsmithxrm/power-platform-developer-suite"
@@ -25,8 +26,9 @@ REPOSITORIES = (SUITE, "joshsmithxrm/ppds-demo")
 WORKFLOW = "outside-activity.yml"
 OWN_LOGINS = {"joshsmithxrm", "ppds-agent"}
 FIRST_ANSWER_WITHIN = timedelta(days=7)
-# Used only until the workflow has succeeded once.
-FIRST_WINDOW = timedelta(days=30)
+# Used only until the workflow has succeeded once. Each pull request in the window costs a request,
+# and a workflow's token has 1,000 an hour.
+FIRST_WINDOW = timedelta(days=3)
 # GitHub switches off schedules in a public repository after 60 days without activity. It doesn't
 # define activity, so count from the last commit on main and speak up while there is still time.
 QUIET_NOTICES = (timedelta(days=45), timedelta(days=52))
@@ -109,9 +111,10 @@ def check_repository(repository: str, since: datetime, now: datetime) -> list[st
                 edited = "" if in_window(item["created_at"]) else "EDITED "
                 news.append(_line(edited + kind, item, item["updated_at"]))
 
-    for item in updated:
-        if "pull_request" in item:
-            for review in _list(f"{root}/pulls/{item['number']}/reviews"):
+    pulls = [item["number"] for item in updated if "pull_request" in item]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for reviews in pool.map(lambda number: _list(f"{root}/pulls/{number}/reviews"), pulls):
+            for review in reviews:
                 # A pending review has no submitted_at.
                 submitted = review.get("submitted_at")
                 if is_outside(review) and submitted and in_window(submitted):
