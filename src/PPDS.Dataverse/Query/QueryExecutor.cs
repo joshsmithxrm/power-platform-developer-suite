@@ -416,7 +416,8 @@ internal class QueryExecutor : IQueryExecutor
             // alone. Without an order, such pages were seen to repeat rows and miss others, with the right total (#2413).
             if (string.IsNullOrEmpty(lastPage.PagingCookie)
                 && (IsTrue(fetchDocument.Root?.Attribute("distinct")) || IsTrue(fetchDocument.Root?.Attribute("aggregate")))
-                && fetchDocument.Descendants("order").FirstOrDefault() == null)
+                // In the query as it was sent: an order that was added for a link counts.
+                && XDocument.Parse(lastPage.ExecutedFetchXml ?? fetchXml).Descendants("order").FirstOrDefault() == null)
             {
                 throw new QueryExecutionException(
                     QueryErrorCode.ExecutionFailed,
@@ -705,7 +706,9 @@ internal class QueryExecutor : IQueryExecutor
     /// whatever the order: 5,000 of 26,769 for solutions with their components, 23,935 of 25,650 for messages with
     /// their steps. With it, Dataverse gives no paging cookie, reads the pages by their number, and every row comes
     /// exactly once. The order has to be there from the first page on. It goes after the orders that the query has
-    /// in that link, and nothing is added to the main table, whose orders come before those of every link.
+    /// in that link. Where the query has an order in a later or deeper link, which the added id would overrule,
+    /// every order of a link goes to the main table instead, named by its link, and the ids follow them there.
+    /// The id of the main table is never added: it changes nothing, and it would come before the orders of every link.
     /// </summary>
     /// <remarks>
     /// <para>A <c>distinct</c> query is read without the cookie too, with which it loses rows when the ids are among

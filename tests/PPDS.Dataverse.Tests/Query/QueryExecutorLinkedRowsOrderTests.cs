@@ -348,6 +348,20 @@ public class QueryExecutorLinkedRowsOrderTests
         Assert.Single(_sent);
     }
 
+    /// <summary>The order that was added is an order to page by: the read must not stop and ask for one.</summary>
+    [Fact]
+    public async Task AllPages_OfADistinctQueryThatReturnsTheLinkedId_AreRead_ThoughTheQueryAsWrittenHasNoOrder()
+    {
+        _pages = 3;
+
+        var result = await _executor.ExecuteFetchXmlAllPagesAsync(
+            Fetch("<link-entity name='solutioncomponent' from='solutionid' to='solutionid'><attribute name='solutioncomponentid'/></link-entity>", "distinct='true'"),
+            maxRecords: null);
+
+        Assert.Equal(3, _sent.Count);
+        Assert.False(result.MoreRecords);
+    }
+
     /// <summary>The result names the query as it was sent, so that a caller can see that it has an order to page by.</summary>
     [Fact]
     public async Task TheResult_NamesTheQueryWithItsAddedOrder()
