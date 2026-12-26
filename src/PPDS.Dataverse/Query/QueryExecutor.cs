@@ -97,7 +97,7 @@ internal class QueryExecutor : IQueryExecutor
 
         // Apply paging if specified
         var effectivePageNumber = pageNumber ?? 1;
-        var cookieLeftOut = await CookieLosesRowsAsync(fetchElement, effectivePageNumber, pagingCookie, cancellationToken).ConfigureAwait(false);
+        var cookieLeftOut = await LeaveCookieOutAsync(fetchElement, pageNumber, pagingCookie, cancellationToken).ConfigureAwait(false);
         if (cookieLeftOut != null)
         {
             pagingCookie = null;
@@ -214,7 +214,7 @@ internal class QueryExecutor : IQueryExecutor
 
         // Apply paging if specified
         var effectivePageNumber = pageNumber ?? 1;
-        var cookieLeftOut = await CookieLosesRowsAsync(fetchElement, effectivePageNumber, pagingCookie, cancellationToken).ConfigureAwait(false);
+        var cookieLeftOut = await LeaveCookieOutAsync(fetchElement, pageNumber, pagingCookie, cancellationToken).ConfigureAwait(false);
         if (cookieLeftOut != null)
         {
             pagingCookie = null;
@@ -578,20 +578,37 @@ internal class QueryExecutor : IQueryExecutor
     }
 
     /// <summary>
-    /// Says why a page after the first must be read by its number alone, or null when the cookie can be sent.
+    /// Says why a page after the first must be read by its number alone, or null when the cookie can be sent; then
+    /// the cookie written in the query is removed too, and the caller drops the one it was given.
     /// Dataverse sorts a choice column by its labels, and <c>useraworderby</c> by its numbers, but the cookie holds
     /// the number of a value that has no label. Paged with the cookie, such a query loses rows between the pages and
     /// still says that no more follow: 22,301 of 26,771 solution components sorted by component type. A second
     /// order by the id does not help. Read by the page number, every row comes back.
     /// </summary>
-    private async Task<string?> CookieLosesRowsAsync(
-        XElement fetchElement, int pageNumber, string? pagingCookie, CancellationToken cancellationToken)
+    private async Task<string?> LeaveCookieOutAsync(
+        XElement fetchElement, int? pageNumber, string? pagingCookie, CancellationToken cancellationToken)
     {
-        if (pageNumber <= 1 || string.IsNullOrEmpty(pagingCookie))
+        // What would be sent: the caller's page and cookie, or else those written in the query.
+        var writtenCookie = fetchElement.Attribute("paging-cookie");
+        var cookie = !string.IsNullOrEmpty(pagingCookie) ? pagingCookie : writtenCookie?.Value;
+        var page = pageNumber
+            ?? (string.IsNullOrEmpty(pagingCookie) && int.TryParse(fetchElement.Attribute("page")?.Value, out var written) ? written : 1);
+        if (page <= 1 || string.IsNullOrEmpty(cookie))
         {
             return null; // nothing would be sent, or the first page, which starts at the top either way
         }
 
+        var reason = await CookieLosesRowsAsync(fetchElement, cancellationToken).ConfigureAwait(false);
+        if (reason != null)
+        {
+            writtenCookie?.Remove();
+        }
+
+        return reason;
+    }
+
+    private async Task<string?> CookieLosesRowsAsync(XElement fetchElement, CancellationToken cancellationToken)
+    {
         if (IsTrue(fetchElement.Attribute("useraworderby")))
         {
             return "the query uses useraworderby";
@@ -604,16 +621,36 @@ internal class QueryExecutor : IQueryExecutor
 
         foreach (var order in fetchElement.Descendants("order"))
         {
-            var table = order.Parent?.Attribute("name")?.Value;
             var column = order.Attribute("attribute")?.Value;
-            if (string.IsNullOrWhiteSpace(table) || string.IsNullOrWhiteSpace(column))
+            if (string.IsNullOrWhiteSpace(column))
             {
                 continue;
             }
 
-            if (await IsChoiceColumnAsync(table.Trim(), column.Trim(), cancellationToken).ConfigureAwait(false))
+            // An order on the main table can name a joined one by its alias.
+            var owner = order.Parent;
+            if (order.Attribute("entityname")?.Value.Trim() is { Length: > 0 } alias)
             {
-                return $"the query sorts by the choice column {column.Trim()} of {table.Trim()}";
+                owner = fetchElement.Descendants("link-entity").FirstOrDefault(link =>
+                    string.Equals(link.Attribute("alias")?.Value.Trim(), alias, StringComparison.OrdinalIgnoreCase));
+                if (owner is null)
+                {
+                    return $"it cannot be told which table the order by {column.Trim()} of '{alias}' means";
+                }
+            }
+
+            var table = owner?.Attribute("name")?.Value;
+            if (string.IsNullOrWhiteSpace(table))
+            {
+                continue;
+            }
+
+            switch (await IsChoiceColumnAsync(table.Trim(), column.Trim(), cancellationToken).ConfigureAwait(false))
+            {
+                case true:
+                    return $"the query sorts by the choice column {column.Trim()} of {table.Trim()}";
+                case null:
+                    return $"Dataverse did not say whether the column {column.Trim()} of {table.Trim()}, which the query sorts by, is a choice";
             }
         }
 
@@ -622,8 +659,11 @@ internal class QueryExecutor : IQueryExecutor
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _choiceColumns = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Whether the column is a choice, a status or a status reason. Asked once for each column.</summary>
-    private async Task<bool> IsChoiceColumnAsync(string table, string column, CancellationToken cancellationToken)
+    /// <summary>
+    /// Whether the column is a choice, a status or a status reason; null when Dataverse refuses to say. Then the caller
+    /// must not trust the cookie. Asked once for each column that it answers for.
+    /// </summary>
+    private async Task<bool?> IsChoiceColumnAsync(string table, string column, CancellationToken cancellationToken)
     {
         var key = table + "." + column;
         if (_choiceColumns.TryGetValue(key, out var known))
@@ -637,12 +677,13 @@ internal class QueryExecutor : IQueryExecutor
             await using var client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             var response = (RetrieveAttributeResponse)await client.ExecuteAsync(
                 // Logical names are lower case; FetchXML is read without regard to case, a metadata request is not.
-                new RetrieveAttributeRequest { EntityLogicalName = table.ToLowerInvariant(), LogicalName = column.ToLowerInvariant() }, cancellationToken).ConfigureAwait(false);
+                new RetrieveAttributeRequest { EntityLogicalName = table.ToLowerInvariant(), LogicalName = column.ToLowerInvariant() }, cancellationToken)
+                .ConfigureAwait(false);
             isChoice = response.AttributeMetadata is PicklistAttributeMetadata or StateAttributeMetadata or StatusAttributeMetadata;
         }
         catch (FaultException<OrganizationServiceFault>)
         {
-            return false; // no such column: the query itself says so
+            return null; // a missing right, or no such column: not knowing is no reason to send the cookie
         }
 
         _choiceColumns[key] = isChoice;
