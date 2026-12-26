@@ -133,6 +133,10 @@ public static class VersionCommand
         if (result.LatestPreReleaseVersion is not null)
             Console.Error.WriteLine($"Latest pre-release: {result.LatestPreReleaseVersion}");
 
+        // A warning already says what to update to, and the newest version can have a warning itself.
+        if (warning is not null)
+            return ExitCodes.Success;
+
         if (result.UpdateAvailable && result.UpdateCommand is not null)
         {
             Console.Error.WriteLine();
@@ -141,7 +145,7 @@ public static class VersionCommand
             if (result.PreReleaseUpdateAvailable)
                 Console.Error.WriteLine($"Pre-release available: {result.LatestPreReleaseVersion} ({install.HowToUpdate(result.LatestPreReleaseVersion!, "--prerelease")})");
         }
-        else if (warning is null)
+        else
         {
             Console.Error.WriteLine();
             Console.Error.WriteLine("You are up to date.");

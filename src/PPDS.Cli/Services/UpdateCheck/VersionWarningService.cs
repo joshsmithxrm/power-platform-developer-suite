@@ -16,6 +16,7 @@ public sealed class VersionWarningService : IVersionWarningService
 {
     private const string RegistrationHost = "api.nuget.org";
     private const int MaxResponseBytes = 10 * 1024 * 1024;
+    private const int MaxVersionLength = 64;
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(20);
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -165,7 +166,7 @@ public sealed class VersionWarningService : IVersionWarningService
             var entry = item.GetProperty("catalogEntry");
             var text = Text(entry, "version");
             // Only the characters of a SemVer version: it becomes part of a command that the user is told to run.
-            if (text is null || !text.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+')
+            if (text is null or { Length: > MaxVersionLength } || !text.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+')
                 || !NuGetVersion.TryParse(text, out var version))
             {
                 continue;
@@ -209,9 +210,11 @@ public sealed class VersionWarningService : IVersionWarningService
     {
         try
         {
-            return _version is not null && File.Exists(_statePath)
-                ? JsonSerializer.Deserialize<State>(File.ReadAllText(_statePath), JsonOptions)
-                : null;
+            if (_version is null || !File.Exists(_statePath))
+                return null;
+
+            var state = JsonSerializer.Deserialize<State>(File.ReadAllText(_statePath), JsonOptions);
+            return state?.Warning is null || IsUsable(state.Warning) ? state : null;
         }
         catch
         {
@@ -219,6 +222,12 @@ public sealed class VersionWarningService : IVersionWarningService
             return null;
         }
     }
+
+    /// <summary>JSON can hold null where the type says otherwise, and the file can be damaged or be about another version.</summary>
+    private bool IsUsable(VersionWarning warning) =>
+        warning.Version == _version!.ToString()
+        && warning.Reasons is { } reasons && reasons.All(reason => reason is not null)
+        && warning.Vulnerabilities is { } vulnerabilities && vulnerabilities.All(vulnerability => vulnerability is not null);
 
     private async Task WriteStateAsync(State state, CancellationToken cancellationToken)
     {

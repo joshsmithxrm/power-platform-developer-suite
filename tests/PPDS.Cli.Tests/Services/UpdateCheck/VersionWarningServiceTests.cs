@@ -255,6 +255,38 @@ public sealed class VersionWarningServiceTests : IDisposable
         Service("7.1.0").GetLastKnown().Should().NotBeNull();
     }
 
+    [Theory]
+    [InlineData(""" "version":"7.1.0","vulnerabilities":null """)]
+    [InlineData(""" "version":"7.1.0","vulnerabilities":[null] """)]
+    [InlineData(""" "version":"7.1.0","reasons":null """)]
+    [InlineData(""" "version":"7.1.0","reasons":[null] """)]
+    [InlineData(""" "version":null """)]
+    [InlineData(""" "version":"7.0.0","message":"Problem of another version." """)]
+    [InlineData(""" "message":"No version." """)]
+    public async Task StoredAnswerWithWrongContent_IsNoAnswer_AndIsReplacedAtOnce(string warning)
+    {
+        Publish(Entry("7.1.0", "Problem."));
+        Directory.CreateDirectory(_folder);
+        var now = JsonSerializer.Serialize(DateTimeOffset.UtcNow);
+        await File.WriteAllTextAsync(
+            Path.Combine(_folder, "ppds.cli.7.1.0.json"), $"{{\"checkedAt\":{now},\"warning\":{{{warning}}}}}");
+
+        Service("7.1.0").GetLastKnown().Should().BeNull();
+        await Service("7.1.0").RefreshIfStaleAsync();
+
+        Service("7.1.0").GetLastKnown()!.Message.Should().Be("Problem.");
+    }
+
+    [Fact]
+    public async Task StoredAnswerThatIsRight_IsUsed()
+    {
+        Directory.CreateDirectory(_folder);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "ppds.cli.7.1.0.json"),
+            """{"checkedAt":"2031-05-01T12:00:00+00:00","warning":{"version":"7.1.0","message":"Problem.","reasons":["Other"]}}""");
+
+        Service("7.1.0").GetLastKnown()!.Message.Should().Be("Problem.");
+    }
+
     [Fact]
     public async Task UnreadableRunningVersion_NeverAsks()
     {

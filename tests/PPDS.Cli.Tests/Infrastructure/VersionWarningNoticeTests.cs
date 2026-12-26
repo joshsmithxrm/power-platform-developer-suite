@@ -39,15 +39,32 @@ public sealed class VersionWarningNoticeTests
         var warning = new VersionWarning
         {
             Version = "7.1.0",
-            Vulnerabilities = [new("3", "https://github.com/advisories/GHSA-test"), new("9", "javascript:alert(1)"), new(null, null)]
+            Vulnerabilities = [new("3", "https://github.com/advisories/GHSA-test"), new("2", "javascript:alert(1)"), new(null, null)]
         };
 
         var lines = VersionWarningNotice.Format(warning, Global);
 
         lines[0].Should().StartWith("SECURITY WARNING:");
         lines[1].Should().Be("  Known vulnerability, severity critical. https://github.com/advisories/GHSA-test");
-        lines[2].Should().Be("  Known vulnerability, severity not given.");
+        lines[2].Should().Be("  Known vulnerability, severity high.");
         lines[3].Should().Be("  Known vulnerability, severity not given.");
+    }
+
+    [Fact]
+    public void Format_ManyVulnerabilities_ShowsTheWorstAndHowManyThereAre()
+    {
+        var link = "https://github.com/advisories/" + new string('x', 3000);
+        var warning = new VersionWarning
+        {
+            Version = "7.1.0",
+            Vulnerabilities = [.. Enumerable.Repeat(new VersionVulnerability("1", link), 49), new("3", "https://github.com/advisories/GHSA-test")]
+        };
+
+        VersionWarningNotice.Format(warning, Global).Skip(1).Take(4).Should().Equal(
+            "  Known vulnerability, severity critical. https://github.com/advisories/GHSA-test",
+            "  Known vulnerability, severity moderate.",
+            "  Known vulnerability, severity moderate.",
+            "  3 of 50 known vulnerabilities shown. All are on the page below.");
     }
 
     [Fact]

@@ -9,7 +9,10 @@ public enum InstallKind
     /// <summary>A .NET tool in a folder of its own (<c>dotnet tool install --tool-path</c>).</summary>
     ToolPath,
 
-    /// <summary>A local .NET tool, named in a tool manifest and run from the NuGet package folder.</summary>
+    /// <summary>
+    /// Run from the NuGet package folder: a local .NET tool, named in a tool manifest, or one started with <c>dnx</c>
+    /// (<c>dotnet tool exec</c>). The folder does not tell which.
+    /// </summary>
     LocalTool,
 
     /// <summary>The CLI inside PPDS for VS Code.</summary>
@@ -76,7 +79,7 @@ public sealed record InstallLocation(string PackageId, InstallKind Kind, string?
         {
             InstallKind.GlobalTool => $"run: dotnet tool update {PackageId} -g{suffix}",
             InstallKind.ToolPath => $"run: dotnet tool update {PackageId} --tool-path \"{ToolFolder}\"{suffix}",
-            InstallKind.LocalTool => $"run in the folder of your tool manifest: dotnet tool update {PackageId}{suffix}",
+            InstallKind.LocalTool => $"run in the folder of your tool manifest: dotnet tool update {PackageId}{suffix}, or with dnx, start {PackageId}@{version}",
             InstallKind.VsCodeExtension => "update the extension PPDS for VS Code",
             // Only the CLI is offered as a file, on the release page of its tag.
             _ when PackageId == CliPackageId =>

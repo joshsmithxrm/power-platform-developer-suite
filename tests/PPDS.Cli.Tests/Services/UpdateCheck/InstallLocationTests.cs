@@ -15,7 +15,7 @@ public sealed class InstallLocationTests
     [InlineData(@"D:\My tools\.store\ppds.cli\7.1.0\ppds.cli\7.1.0\tools\net8.0\any\",
         "run: dotnet tool update PPDS.Cli --tool-path \"D:\\My tools\"")]
     [InlineData("/home/a/.nuget/packages/ppds.cli/7.1.0/tools/net10.0/any/",
-        "run in the folder of your tool manifest: dotnet tool update PPDS.Cli")]
+        "run in the folder of your tool manifest: dotnet tool update PPDS.Cli, or with dnx, start PPDS.Cli@7.1.1")]
     [InlineData(@"C:\Users\A\.vscode\extensions\joshsmithxrm.power-platform-developer-suite-7.1.0-win32-x64\bin\",
         "update the extension PPDS for VS Code")]
     [InlineData("/home/a/Downloads/",
@@ -31,7 +31,7 @@ public sealed class InstallLocationTests
     public void HowToUpdate_AddsTheOption_AndTheMcpServerIsNoDownload()
     {
         new InstallLocation("PPDS.Cli", InstallKind.LocalTool).HowToUpdate("7.2.0-rc.1", "--prerelease")
-            .Should().EndWith("dotnet tool update PPDS.Cli --prerelease");
+            .Should().EndWith("dotnet tool update PPDS.Cli --prerelease, or with dnx, start PPDS.Cli@7.2.0-rc.1");
         InstallLocation.Detect("PPDS.Mcp", "/opt/server/").HowToUpdate("7.1.1")
             .Should().Be("get it from https://www.nuget.org/packages/PPDS.Mcp/7.1.1");
     }

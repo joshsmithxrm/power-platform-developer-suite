@@ -13,6 +13,9 @@ public static class VersionWarningNotice
     /// <summary>A message on nuget.org that is longer than this is cut, and the notice says so.</summary>
     internal const int MaxMessageLength = 1000;
 
+    private const int MaxVulnerabilities = 3;
+    private const int MaxLinkLength = 200;
+
     /// <summary>
     /// Whether this CLI command shows the warning and looks for a new one. All do, also with <c>--quiet</c>, except those
     /// that only print the help or the version, and <c>version --check</c>, which asks nuget.org itself.
@@ -52,17 +55,23 @@ public static class VersionWarningNotice
         if (message.Length > 0)
             lines.Add($"  {message}");
 
-        foreach (var vulnerability in warning.Vulnerabilities)
+        // The most severe first. The severity is a single digit.
+        var worst = warning.Vulnerabilities.OrderByDescending(v => v.Severity, StringComparer.Ordinal).Take(MaxVulnerabilities);
+        foreach (var vulnerability in worst)
         {
             var severity = vulnerability.Severity switch
             {
                 "0" => "low", "1" => "moderate", "2" => "high", "3" => "critical", _ => "not given"
             };
             var page = Uri.TryCreate(Clean(vulnerability.AdvisoryUrl), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+                    && uri.AbsoluteUri.Length <= MaxLinkLength
                 ? $" {uri.AbsoluteUri}"
                 : "";
             lines.Add($"  Known vulnerability, severity {severity}.{page}");
         }
+
+        if (warning.Vulnerabilities.Count > MaxVulnerabilities)
+            lines.Add($"  {MaxVulnerabilities} of {warning.Vulnerabilities.Count} known vulnerabilities shown. All are on the page below.");
 
         lines.Add($"  {WhatToDo(warning, install, afterUpdate)}");
         lines.Add($"  Published on {PackagePage(warning, install)}");
