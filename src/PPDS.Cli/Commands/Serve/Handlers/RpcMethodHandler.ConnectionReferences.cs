@@ -196,12 +196,8 @@ public partial class RpcMethodHandler
             {
                 OrphanedReferences = orphanedReferences,
                 OrphanedFlows = orphanedFlows,
-                TotalReferences = analysis.Relationships.Count(r =>
-                    r.Type == ConnRefRelationshipType.OrphanedConnectionReference ||
-                    r.Type == ConnRefRelationshipType.FlowToConnectionReference),
-                TotalFlows = analysis.Relationships.Count(r =>
-                    r.Type == ConnRefRelationshipType.OrphanedFlow ||
-                    r.Type == ConnRefRelationshipType.FlowToConnectionReference)
+                TotalReferences = analysis.ConnectionReferenceCount,
+                TotalFlows = analysis.FlowCount
             };
         }, cancellationToken);
     }

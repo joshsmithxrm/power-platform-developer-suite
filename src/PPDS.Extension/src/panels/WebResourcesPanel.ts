@@ -109,11 +109,11 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
         this.initPanel(panel);
         this.subscribeToDaemonReconnect(this.daemon);
 
-        // Auto-refresh when a web resource is saved via the FSP
+        // Auto-refresh when a web resource is saved or published via the FSP
         if (this.fsp) {
             this.disposables.push(
                 this.fsp.onDidSaveWebResource(() => {
-                    void this.loadWebResources();
+                    void this.reloadWebResources();
                 }),
             );
         }
@@ -174,7 +174,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
     }
 
     protected override onDaemonReconnected(): void {
-        void this.loadWebResources();
+        void this.reloadWebResources();
     }
 
     override dispose(): void {
@@ -236,6 +236,12 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
         } catch {
             // Non-critical — solution filter will just be empty
         }
+    }
+
+    /** Reads the list again after something that can have changed it in the environment, under any filter. */
+    private async reloadWebResources(): Promise<void> {
+        this.resourceCache.clear();
+        await this.loadWebResources();
     }
 
     private async loadWebResources(isRetry = false): Promise<void> {
@@ -396,7 +402,11 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
             const result = await sendWrite(target, `Publish ${ids.length} web resource${ids.length === 1 ? '' : 's'}?`, 'Publish',
                 confirm => this.daemon.webResourcesPublish(ids, target.environmentUrl, target.profileName, confirm), { everyTime: true });
             if (result === 'cancelled') return;
-            if (this.movedFrom(target, `Published ${result.publishedCount} web resource(s)`)) return;
+            const outcome = `Published ${result.publishedCount} web resource(s)`;
+            if (this.movedFrom(target, outcome)) return;
+            // Before the result, because the list that arrives sets the status text.
+            await this.reloadWebResources();
+            if (this.movedFrom(target, outcome)) return;
             this.postMessage({
                 command: 'publishResult',
                 count: result.publishedCount,
@@ -420,7 +430,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
             this.postMessage({ command: 'loading' });
             await this.daemon.webResourcesPublishAll(target.environmentUrl, target.profileName, target.environmentUrl);
             if (this.movedFrom(target, 'Published all customizations')) return;
-            await this.loadWebResources();
+            await this.reloadWebResources();
         } catch (error) {
             const msg = describeWriteError(error);
             if (this.movedFrom(target, `Publish All failed: ${msg}`, true)) return;

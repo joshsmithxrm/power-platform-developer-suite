@@ -245,6 +245,10 @@ editDialogSave.addEventListener('click', () => {
             return;
         }
     }
+    if (editingType === 'boolean' && !val) {
+        showEditError('Choose yes or no');
+        return;
+    }
     if (editingType === 'number' && val.trim() && isNaN(Number(val))) {
         showEditError('Invalid number');
         return;
@@ -310,6 +314,27 @@ function renderDetail(detail: EnvironmentVariableDetailViewDto): void {
 }
 
 // ── Edit dialog rendering ──
+/** The choice for a Yes/No variable, which Dataverse stores as "yes" or "no". Earlier versions of this form saved "true" or "false". */
+function yesNoSelect(currentValue: string): HTMLSelectElement {
+    const select = document.createElement('select');
+    select.className = 'edit-input';
+    const addOption = (value: string, text: string): HTMLOptionElement => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = text;
+        select.appendChild(option);
+        return option;
+    };
+    const value = currentValue.trim().toLowerCase();
+    const known = value === 'yes' || value === 'true' ? 'yes' : value === 'no' || value === 'false' ? 'no' : '';
+    // Neither answer may look like the current value when it is not.
+    if (!known) addOption('', value ? `${currentValue} (not yes or no)` : '(no current value)').disabled = true;
+    addOption('yes', 'yes');
+    addOption('no', 'no');
+    select.value = known;
+    return select;
+}
+
 function showEditDialog(schemaName: string, displayName: string | null, type: string, currentValue: string | null): void {
     editingSchemaName = schemaName;
     editingType = type.toLowerCase();
@@ -319,11 +344,8 @@ function showEditDialog(schemaName: string, displayName: string | null, type: st
     let inputHtml: string;
 
     if (lower === 'boolean') {
-        const isTrue = currentValue?.toLowerCase() === 'true';
-        inputHtml = '<select class="edit-input">'
-            + '<option value="true"' + (isTrue ? ' selected' : '') + '>true</option>'
-            + '<option value="false"' + (!isTrue ? ' selected' : '') + '>false</option>'
-            + '</select>';
+        // The select below
+        inputHtml = '';
     } else if (lower === 'number') {
         inputHtml = '<input type="number" class="edit-input" value="' + escapeHtml(currentValue ?? '') + '" />';
     } else if (lower === 'datasource' || lower === 'secret') {
@@ -335,7 +357,9 @@ function showEditDialog(schemaName: string, displayName: string | null, type: st
     }
 
     editDialogInputContainer.innerHTML = inputHtml;
-    if (!inputHtml) {
+    if (lower === 'boolean') {
+        editDialogInputContainer.appendChild(yesNoSelect(editingValue));
+    } else if (!inputHtml) {
         // A one-line input removes line breaks. The value is set from script, because HTML drops a leading one.
         const textArea = document.createElement('textarea');
         textArea.className = 'edit-input edit-textarea';

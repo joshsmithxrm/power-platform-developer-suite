@@ -375,6 +375,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         ValidateCreateColumnText(request);
         ValidateGivenBounds(request.MinValue, request.MaxValue);
         ValidateBoundsForType(request.MinValue, request.MaxValue, request.ColumnType, request.ColumnType.ToString());
+        ValidateCreateDefaultValue(request);
 
         reporter?.ReportPhase("Resolving publisher prefix");
         var prefix = await ResolvePublisherPrefixAsync(request.SolutionUniqueName, ct).ConfigureAwait(false);
@@ -2894,10 +2895,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             attr.OptionSet = BuildLocalOptionSet(options, lcid);
         }
 
-        if (request.DefaultValue.HasValue)
-            attr.DefaultFormValue = request.DefaultValue;
-
-        return attr;
+        return attr; // no default: Dataverse keeps none for a multi-select choice, and the request is refused earlier
     }
 
     private async Task ValidatePrimaryIdLabelUpdateAsync(
@@ -3088,6 +3086,19 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SchemaColumnType.DateTime => (object?)ParseDateTimeFormat(request.Format),
             _ => null
         };
+    }
+
+    /// <summary>
+    /// Only a Choice and a Boolean column keep a default. Dataverse accepts one for a multi-select choice and drops it,
+    /// and the other types never send it, so the create reported a default that the column does not have.
+    /// </summary>
+    private static void ValidateCreateDefaultValue(CreateColumnRequest request)
+    {
+        if (request.DefaultValue.HasValue && request.ColumnType is not (SchemaColumnType.Choice or SchemaColumnType.Boolean))
+            throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
+                $"DefaultValue does not apply to a column of type {request.ColumnType}. Only Choice and Boolean columns keep a default" +
+                (request.ColumnType == SchemaColumnType.Choices ? "; Dataverse drops it for a multi-select choice" : "") +
+                ". Nothing was changed.", "DefaultValue");
     }
 
     /// <summary>

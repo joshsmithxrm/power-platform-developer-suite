@@ -63,7 +63,8 @@ export async function announceSave(
     parsed: ParsedWebResourceUri,
     envUrl: string,
     outcome: VerificationOutcome,
-    profileName?: string,
+    profileName: string | undefined,
+    onPublished: () => void,
 ): Promise<void> {
     try {
         if (outcome === 'unverified') {
@@ -92,6 +93,7 @@ export async function announceSave(
             );
             return;
         }
+        onPublished();
         void vscode.window.showInformationMessage(`Published: ${parsed.filename}`);
     } catch {
         // A notification failure must not surface as an unhandled rejection.

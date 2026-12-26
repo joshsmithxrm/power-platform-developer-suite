@@ -112,7 +112,11 @@ export async function showQueryHistory(daemon: DaemonClient): Promise<string | u
             } else if (e.button === NOTEBOOK_BUTTON) {
                 if (!resolved) { resolved = true; resolve(undefined); }
                 quickPick.hide();
-                await vscode.commands.executeCommand('ppds.openQueryInNotebook', entry.sql);
+                // The notebook is bound to the environment the query ran on, as one opened from the Data Explorer is.
+                // The history has the address only, so that is also the name shown. An entry without one opens
+                // unbound, and the notebook says "Not selected".
+                const environmentUrl = entry.environmentUrl ?? undefined;
+                await vscode.commands.executeCommand('ppds.openQueryInNotebook', entry.sql, environmentUrl, environmentUrl);
             } else if (e.button === DELETE_BUTTON) {
                 const confirm = await vscode.window.showWarningMessage(
                     'Delete this history entry?', { modal: true }, 'Delete'

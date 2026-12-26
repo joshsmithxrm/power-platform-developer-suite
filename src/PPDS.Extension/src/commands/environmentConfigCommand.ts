@@ -246,9 +246,11 @@ export function registerEnvironmentConfigCommand(
                 // Step 5: Save via daemon (asks first if the change lowers write protection)
                 const outcome = await saveEnvironmentConfig(daemonClient, {
                     environmentUrl,
-                    label: label || undefined,
+                    // What is left out stays as it is, so removing a saved label or color has to be said.
+                    label: label || (currentLabel ? '' : undefined),
                     type: selectedType,
                     color: selectedColor,
+                    ...(currentColor && !selectedColor ? { clearColor: true } : {}),
                 });
                 if (outcome === 'cancelled') {
                     vscode.window.showInformationMessage('Environment configuration not changed.');

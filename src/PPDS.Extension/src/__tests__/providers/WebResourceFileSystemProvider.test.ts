@@ -723,6 +723,8 @@ describe('WebResourceFileSystemProvider', () => {
 
             expect(fake.webResourcesPublish).toHaveBeenCalledWith(['wr-1'], ENV_URL, undefined, ENV_URL);
             expect(mockShowInformationMessage).toHaveBeenCalledWith('Published: file.js');
+            // Once for the save and once for the publish: the Web Resources panel reads its list again on each.
+            expect(mockFireOnDidSaveWebResource).toHaveBeenCalledTimes(2);
         });
 
         it('does not wait for the publish prompt to complete the save', async () => {

@@ -114,7 +114,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         _catalog = [definition];
         var dto = Request(type, input);
         dto.Publish = publish;
-        dto.DefaultValue = 1;
+        if (type == SchemaColumnType.Choice) dto.DefaultValue = 1; // a multi-select choice keeps no default, and one is refused
         var result = await CreateAsync(dto);
         Assert.False(result.WasDryRun);
         Assert.Equal(input, dto.OptionSetName);
@@ -128,7 +128,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         EnumAttributeMetadata column;
         if (type == SchemaColumnType.Choice) column = Assert.IsType<PicklistAttributeMetadata>(create.Attribute);
         else column = Assert.IsType<MultiSelectPicklistAttributeMetadata>(create.Attribute);
-        Assert.Equal(1, column.DefaultFormValue);
+        Assert.Equal(type == SchemaColumnType.Choice ? 1 : null, column.DefaultFormValue);
         Assert.True(column.OptionSet.IsGlobal);
         Assert.Equal(canonical, column.OptionSet.Name);
         Assert.NotSame(definition, column.OptionSet);

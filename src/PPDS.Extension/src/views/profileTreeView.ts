@@ -17,11 +17,11 @@ export class ProfileTreeItem extends vscode.TreeItem {
         expandedIds?: ReadonlySet<string>,
     ) {
         const label = profile.name ?? `Profile ${profile.index}`;
-        const stableId = `profile://${profile.identity}//${profile.authMethod}//${profile.cloud}`;
+        const stableId = getProfileId(profile);
         const isExpanded = expandedIds?.has(stableId) ?? false;
         super(label, isExpanded ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed);
 
-        // Stable ID for VS Code's built-in expansion state persistence
+        // VS Code persists the expansion state by this ID, and gives a command the item that has it: no two rows may share one.
         this.id = stableId;
 
         if (profile.environment) {
@@ -133,8 +133,19 @@ function savedEnvironmentItem(profile: ProfileInfo, owner: string): EnvironmentT
     );
 }
 
-export function getProfileId(profile: ProfileInfo): string {
+/** The account of a profile. Several profiles can share it, for example one per environment. */
+function accountId(profile: ProfileInfo): string {
     return `profile://${profile.identity}//${profile.authMethod}//${profile.cloud}`;
+}
+
+/** The tree id of a profile, which no other saved profile has. */
+export function getProfileId(profile: ProfileInfo): string {
+    return `${accountId(profile)}//${profile.index}//${profile.profileIdentity ?? ''}`;
+}
+
+/** The place the user gave a profile. An order saved by version 2.0 or earlier names the account only. */
+function savedPlace(sortOrder: Record<string, number>, profile: ProfileInfo): number | undefined {
+    return sortOrder[getProfileId(profile)] ?? sortOrder[accountId(profile)];
 }
 
 /**
@@ -223,8 +234,8 @@ export class ProfileTreeDataProvider
             const sortOrder = this.globalState?.get<Record<string, number>>('ppds.profiles.sortOrder');
             if (sortOrder && Object.keys(sortOrder).length > 0) {
                 items.sort((a, b) => {
-                    const orderA = sortOrder[getProfileId(a.profile)] ?? Number.MAX_SAFE_INTEGER;
-                    const orderB = sortOrder[getProfileId(b.profile)] ?? Number.MAX_SAFE_INTEGER;
+                    const orderA = savedPlace(sortOrder, a.profile) ?? Number.MAX_SAFE_INTEGER;
+                    const orderB = savedPlace(sortOrder, b.profile) ?? Number.MAX_SAFE_INTEGER;
                     return orderA - orderB;
                 });
             }
@@ -317,8 +328,8 @@ export class ProfileTreeDataProvider
         const sorted = profiles.profiles.map(p => ({ id: getProfileId(p), profile: p }));
 
         sorted.sort((a, b) => {
-            const orderA = sortOrder[a.id] ?? a.profile.index;
-            const orderB = sortOrder[b.id] ?? b.profile.index;
+            const orderA = savedPlace(sortOrder, a.profile) ?? a.profile.index;
+            const orderB = savedPlace(sortOrder, b.profile) ?? b.profile.index;
             return orderA - orderB;
         });
 

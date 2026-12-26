@@ -290,6 +290,9 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                         content: result.sql,
                         language: toLanguage,
                     });
+                    if (result.warnings.length > 0) {
+                        void vscode.window.showWarningMessage(`Converted with warnings: ${result.warnings.map(w => w.message).join(' ')}`);
+                    }
                 } catch (error) {
                     const msg = error instanceof Error ? error.message : String(error);
                     vscode.window.showWarningMessage(`Conversion failed: ${msg}`);

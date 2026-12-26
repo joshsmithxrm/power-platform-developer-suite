@@ -390,6 +390,8 @@ public partial class RpcMethodHandler
     /// A type change that lowers write protection fails with
     /// <c>Environment.ProtectionLoweringConfirmationRequired</c> unless <paramref name="confirmLowerProtection"/>
     /// names the environment. The extension sends it only after its own modal confirmation (#1829).
+    /// A field that is left out stays as it is. An empty <paramref name="label"/> removes the saved label, and
+    /// <paramref name="clearColor"/> removes the saved color.
     /// </remarks>
     [JsonRpcMethod("env/config/set")]
     public async Task<EnvConfigSetResponse> EnvConfigSetAsync(
@@ -398,6 +400,7 @@ public partial class RpcMethodHandler
         string? type = null,
         string? color = null,
         string? confirmLowerProtection = null,
+        bool clearColor = false,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(environmentUrl))
@@ -442,7 +445,7 @@ public partial class RpcMethodHandler
         try
         {
             saved = await configService.SaveConfigAsync(
-                environmentUrl, label, parsedType, parsedColor,
+                environmentUrl, label, parsedType, parsedColor, clearColor,
                 confirmLowerProtection: confirmLowerProtection, ct: cancellationToken);
         }
         catch (EnvironmentConfigFileException ex)

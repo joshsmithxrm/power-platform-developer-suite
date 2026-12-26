@@ -59,6 +59,13 @@ describe('the tree the panel builds', () => {
         expect(outline(data.dataSources)).toEqual([{ source: ['in source'] }, 'alone']);
     });
 
+    it('leaves out only the package\'s own assembly, not another one with its name', () => {
+        const other = { id: 'old', name: 'Packaged', version: '0.9.0.0', types: [{ id: 't9', typeName: 'Old.Plugin', steps: [step('s9', 'Update', 'account')] }] };
+        const tree = buildPluginTree({ ...PLUGINS, assemblies: [...PLUGINS.assemblies, other] }, PROVIDERS);
+        expect(tree.assemblies.map(a => a.id)).toEqual(['a1', 'a3', 'old']);
+        expect(findNode(tree, 's9')).toBeDefined();
+    });
+
     it('opens a custom API with parameters, which carry their own detail (#2276)', () => {
         expect(outline(data.customApis)).toEqual([{ Api: ['Amount'] }]);
         expect(findNode(data, 'customapiparameter:p1')).toMatchObject({ nodeType: 'customApiParameter', detail: parameter });

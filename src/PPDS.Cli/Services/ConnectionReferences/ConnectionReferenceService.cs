@@ -261,7 +261,12 @@ public class ConnectionReferenceService : IConnectionReferenceService
             }
         }
 
-        var analysis = new FlowConnectionAnalysis { Relationships = relationships };
+        var analysis = new FlowConnectionAnalysis
+        {
+            Relationships = relationships,
+            ConnectionReferenceCount = connectionRefs.Count,
+            FlowCount = flows.Count
+        };
 
         _logger.LogDebug(
             "Analysis complete: {Valid} valid, {OrphanedFlows} orphaned flows, {OrphanedCRs} orphaned CRs",

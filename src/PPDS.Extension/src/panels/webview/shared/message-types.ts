@@ -254,7 +254,8 @@ export type MetadataBrowserPanelHostToWebview =
     | { command: 'entitiesLoaded'; entities: MetadataEntityViewDto[]; intersectHiddenCount: number }
     /** Selects a table of the list on the page. */
     | { command: 'showTable'; logicalName: string }
-    | { command: 'globalChoicesLoaded'; choices: MetadataGlobalChoiceSummaryDto[] }
+    /** `error` is why the choices could not be read; `choices` is then empty. */
+    | { command: 'globalChoicesLoaded'; choices: MetadataGlobalChoiceSummaryDto[]; error?: string }
     | { command: 'globalChoiceDetailLoaded'; choice: MetadataOptionSetDto }
     | { command: 'entityDetailLoaded'; entity: MetadataEntityDetailDto }
     | { command: 'entityDetailLoading'; logicalName: string }

@@ -138,6 +138,12 @@ public sealed record FlowConnectionAnalysis
     /// <summary>Gets all relationship entries.</summary>
     public required List<FlowConnectionRelationship> Relationships { get; init; }
 
+    /// <summary>Gets how many connection references were examined, however many flows use each.</summary>
+    public required int ConnectionReferenceCount { get; init; }
+
+    /// <summary>Gets how many flows were examined, including those that use no connection reference.</summary>
+    public required int FlowCount { get; init; }
+
     /// <summary>Gets the count of valid flow-to-CR relationships.</summary>
     public int ValidCount => Relationships.Count(r => r.Type == RelationshipType.FlowToConnectionReference);
 

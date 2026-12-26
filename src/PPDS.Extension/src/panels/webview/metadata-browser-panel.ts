@@ -45,6 +45,8 @@ let allEntities: MetadataEntityViewDto[] = [];
 let filteredEntities: MetadataEntityViewDto[] = [];
 let allGlobalChoices: MetadataGlobalChoiceSummaryDto[] = [];
 let filteredGlobalChoices: MetadataGlobalChoiceSummaryDto[] = [];
+/** Why the global choices could not be read. */
+let globalChoicesError: string | undefined;
 let selectedEntityName: string | null = null;
 let selectedChoiceName: string | null = null;
 let currentEntity: MetadataEntityDetailDto | null = null;
@@ -162,7 +164,7 @@ function renderEntityList(): void {
     // ── CHOICES section ──
     const choicesHeader = buildSectionHeader(
         'choices-header',
-        `\uD83D\uDD3D CHOICES (${filteredGlobalChoices.length})`,
+        `\uD83D\uDD3D CHOICES (${globalChoicesError === undefined ? filteredGlobalChoices.length : 'could not be read'})`,
         choicesSectionCollapsed,
         () => {
             choicesSectionCollapsed = !choicesSectionCollapsed;
@@ -175,6 +177,12 @@ function renderEntityList(): void {
     entityListEl.appendChild(choicesHeader);
 
     if (!choicesSectionCollapsed) {
+        if (globalChoicesError !== undefined) {
+            const errorRow = document.createElement('div');
+            errorRow.className = 'section-error';
+            errorRow.textContent = `The global choices could not be read: ${globalChoicesError}`;
+            entityListEl.appendChild(errorRow);
+        }
         for (const c of filteredGlobalChoices) {
             entityListEl.appendChild(buildChoiceRow(c));
         }
@@ -1655,6 +1663,7 @@ function forgetEnvironment(): void {
     filteredEntities = [];
     allGlobalChoices = [];
     filteredGlobalChoices = [];
+    globalChoicesError = undefined;
     intersectHiddenCount = 0;
     filterCount.textContent = '';
     selectedEntityName = null;
@@ -1729,6 +1738,7 @@ onHostMessage<MetadataBrowserPanelHostToWebview>(msg => {
         case 'globalChoicesLoaded':
             listLoaded = true;
             allGlobalChoices = msg.choices;
+            globalChoicesError = msg.error;
             applyFilter();
             break;
         case 'entityDetailLoading':
