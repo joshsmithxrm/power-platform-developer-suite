@@ -241,13 +241,14 @@ public class QueryExecutorLinkedRowsOrderTests
             "<link-entity name='sdkmessageprocessingstep' from='plugintypeid' to='plugintypeid' alias='s'><order attribute='rank' descending='true'/></link-entity>" +
             "</link-entity></entity></fetch>");
 
+        // plugintype1: named so before, because the link returns a column.
         Assert.Equal(
             ["pluginassembly: name", "pluginassembly: s.rank desc", "pluginassembly: plugintype1.plugintypeid", "pluginassembly: s.sdkmessageprocessingstepid"],
             Orders(Assert.Single(_sent)));
     }
 
     [Fact]
-    public async Task AnOrderInALaterLinkSideBySide_StaysAheadOfTheAddedIds_AndALinkGetsTheAliasDataverseWouldGiveIt()
+    public async Task AnOrderInALaterLinkSideBySide_StaysAheadOfTheAddedIds_AndALinkWithoutAliasIsNamedByItsTable()
     {
         await _executor.ExecuteFetchXmlAsync(Fetch(
             "<link-entity name='solutioncomponent' from='solutionid' to='solutionid'><order attribute='componenttype'/></link-entity>" +
@@ -256,11 +257,33 @@ public class QueryExecutorLinkedRowsOrderTests
 
         var sent = Assert.Single(_sent);
         Assert.Equal(
-            ["solution: solutioncomponent1.componenttype", "solution: p.friendlyname", "solution: solutioncomponent1.solutioncomponentid", "solution: dependency2.dependencyid"],
+            ["solution: solutioncomponent.componenttype", "solution: p.friendlyname", "solution: solutioncomponent.solutioncomponentid", "solution: dependency.dependencyid"],
             Orders(sent));
         Assert.Equal(
-            ["solutioncomponent1", "dependency2", "p"],
+            [null, null, "p"],
             XDocument.Parse(sent).Descendants("link-entity").Select(link => link.Attribute("alias")?.Value));
+    }
+
+    [Fact]
+    public async Task TwoLinksToOneTableWithoutAlias_GetTheAliasDataverseWouldGiveThem()
+    {
+        await _executor.ExecuteFetchXmlAsync(Fetch(
+            "<link-entity name='solutioncomponent' from='solutionid' to='solutionid'/>" +
+            "<link-entity name='solutioncomponent' from='rootsolutioncomponentid' to='solutionid'><order attribute='componenttype'/></link-entity>"));
+
+        Assert.Equal(
+            ["solution: solutioncomponent2.componenttype", "solution: solutioncomponent1.solutioncomponentid", "solution: solutioncomponent2.solutioncomponentid"],
+            Orders(Assert.Single(_sent)));
+    }
+
+    /// <summary>Seen: with the id in the link as well, Dataverse refuses the query ("specified more than once in the order by list").</summary>
+    [Fact]
+    public async Task AnOrderByThatIdFromTheMainTable_ByTheTableOfALinkWithoutAlias_CountsAsOrdered()
+    {
+        await _executor.ExecuteFetchXmlAsync(Fetch(
+            "<order entityname='solutioncomponent' attribute='solutioncomponentid'/><link-entity name='solutioncomponent' from='solutionid' to='solutionid'/>"));
+
+        Assert.Equal(["solution: solutioncomponent.solutioncomponentid"], Orders(Assert.Single(_sent)));
     }
 
     [Fact]

@@ -816,12 +816,25 @@ internal class QueryExecutor : IQueryExecutor
         => link.Element("all-attributes") != null
             || link.Elements("attribute").Any(a => string.Equals(a.Attribute("name")?.Value.Trim(), column, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>The link's alias; one without gets the alias that Dataverse would make up for it, as in <see cref="NameJoinedTables"/>.</summary>
+    /// <summary>
+    /// The name for the link in an order of the main table: its alias, or without one its table. Where the table names
+    /// more than one link, it gets the alias that Dataverse would make up for it, as in <see cref="NameJoinedTables"/>.
+    /// </summary>
     private static string AliasOf(XElement entityElement, XElement link)
     {
         if (link.Attribute("alias")?.Value is { Length: > 0 } alias)
         {
             return alias;
+        }
+
+        // A link without an alias is named by its table, as long as that names one link only. Giving it an alias
+        // would break an order or a condition of the query that names it by its table.
+        var table = link.Attribute("name")?.Value.Trim() ?? "";
+        var sameTable = entityElement.Descendants("link-entity")
+            .Count(other => string.Equals(other.Attribute("name")?.Value.Trim(), table, StringComparison.OrdinalIgnoreCase));
+        if (sameTable == 1 && !string.Equals(entityElement.Attribute("name")?.Value.Trim(), table, StringComparison.OrdinalIgnoreCase))
+        {
+            return table;
         }
 
         var joined = JoinedTables(entityElement).ToList();
@@ -854,10 +867,12 @@ internal class QueryExecutor : IQueryExecutor
             return true;
         }
 
+        // A link without an alias is named by its table (seen: Dataverse refuses the id a second time then too).
         var alias = link.Attribute("alias")?.Value.Trim();
-        return !string.IsNullOrEmpty(alias)
+        var name = string.IsNullOrEmpty(alias) ? link.Attribute("name")?.Value.Trim() : alias;
+        return !string.IsNullOrEmpty(name)
             && (fetchElement.Element("entity")?.Elements("order") ?? []).Any(order =>
-                string.Equals(order.Attribute("entityname")?.Value.Trim(), alias, StringComparison.OrdinalIgnoreCase) && Names(order, column));
+                string.Equals(order.Attribute("entityname")?.Value.Trim(), name, StringComparison.OrdinalIgnoreCase) && Names(order, column));
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _primaryIds = new(StringComparer.OrdinalIgnoreCase);
