@@ -141,6 +141,8 @@ internal class QueryExecutor : IQueryExecutor
 
         stopwatch.Stop();
 
+        var moreRecords = MoreRowsWhenPagedByNumber(fetchElement, entityLogicalName, pageAsked, entityCollection);
+
         // Map results
         var records = MapRecords(entityCollection, columns, entityElement);
         AddColumnsFromRecords(columns, records, entityElement);
@@ -155,7 +157,7 @@ internal class QueryExecutor : IQueryExecutor
             Records = records,
             Count = records.Count,
             TotalCount = entityCollection.TotalRecordCount > 0 ? entityCollection.TotalRecordCount : null,
-            MoreRecords = entityCollection.MoreRecords,
+            MoreRecords = moreRecords,
             // No cookie for a query that is read without one: a caller that sees none pages by the number, and the
             // checks for a distinct query without an order, which rely on there being none, apply.
             PagingCookie = cookieLeftOut != null ? null : entityCollection.PagingCookie,
@@ -273,6 +275,8 @@ internal class QueryExecutor : IQueryExecutor
 
         stopwatch.Stop();
 
+        var moreRecords = MoreRowsWhenPagedByNumber(fetchElement, entityLogicalName, pageAsked, entityCollection);
+
         // Map results (same logic as base method)
         var records = MapRecords(entityCollection, columns, entityElement);
         AddColumnsFromRecords(columns, records, entityElement);
@@ -287,7 +291,7 @@ internal class QueryExecutor : IQueryExecutor
             Records = records,
             Count = records.Count,
             TotalCount = entityCollection.TotalRecordCount > 0 ? entityCollection.TotalRecordCount : null,
-            MoreRecords = entityCollection.MoreRecords,
+            MoreRecords = moreRecords,
             // No cookie for a query that is read without one: a caller that sees none pages by the number, and the
             // checks for a distinct query without an order, which rely on there being none, apply.
             PagingCookie = cookieLeftOut != null ? null : entityCollection.PagingCookie,
@@ -615,6 +619,55 @@ internal class QueryExecutor : IQueryExecutor
 
         return (reason, page);
     }
+
+    /// <summary>The most rows that Dataverse reads of a query that it pages by the page number alone.</summary>
+    private const int RowsByPageNumber = 50_000;
+
+    /// <summary>
+    /// Whether more rows may follow the page. Dataverse reads at most 50,000 rows of a query that is sorted by a
+    /// column of a linked table, for which it gives no paging cookie: the page that holds the 50,000th row says
+    /// that no more follow, and the next page is empty (seen: 50,000 of 56,278 solutions with their components, no
+    /// error, also for components with their solution sorted by a column of the solution). That is every query to
+    /// which the linked rows' id was added as an order. A result of exactly 50,000 rows looks the same, so the page that reaches that row reports that more
+    /// may follow, and the empty page after it is an error and not the end of the result.
+    /// </summary>
+    /// <remarks>
+    /// Not for a query without such an order, also where it is read by the page number: sorted by a choice column, or
+    /// distinct and sorted by its own id, all 56,278 rows came in 12 pages. A query that has such an order beside a
+    /// choice column or <c>useraworderby</c> is under the limit like any other with it. A page that comes back with a
+    /// cookie is left alone.
+    /// </remarks>
+    private static bool MoreRowsWhenPagedByNumber(XElement fetchElement, string table, int page, EntityCollection rows)
+    {
+        if (rows.MoreRecords || page <= 1 || !string.IsNullOrEmpty(rows.PagingCookie) || !IsSortedByALink(fetchElement))
+        {
+            return rows.MoreRecords;
+        }
+
+        // Rows before this page. A query without count gets 5,000 a page, and so does one that asks for more.
+        var pageSize = int.TryParse(fetchElement.Attribute("count")?.Value, out var count) && count > 0 ? Math.Min(count, MaxPageSize) : MaxPageSize;
+        var before = (long)(page - 1) * pageSize;
+        if (rows.Entities.Count > 0)
+        {
+            return before + rows.Entities.Count >= RowsByPageNumber;
+        }
+
+        if (before < RowsByPageNumber)
+        {
+            return false;
+        }
+
+        throw new QueryExecutionException(
+            QueryErrorCode.ExecutionFailed,
+            $"Page {page} of the {table} query starts after row 50,000 and came back empty. Dataverse reads at most 50,000 rows of a query that is " +
+            "sorted by a column of a linked table, and a query that links to several rows of another table is always sorted by the linked rows' id. " +
+            "So rows after the 50,000th may be missing from what was read, without a sign from Dataverse. To read all rows, start the query from " +
+            "the table with the many rows and sort only by that table's own columns, or narrow the query with a filter so that it returns fewer than 50,000 rows.");
+    }
+
+    /// <summary>Whether an order of the query belongs to a link: it stands in one, or names one from the main table.</summary>
+    private static bool IsSortedByALink(XElement fetchElement)
+        => fetchElement.Descendants("order").Any(order => order.Parent?.Name.LocalName == "link-entity" || order.Attribute("entityname") != null);
 
     private async Task<string?> CookieLosesRowsAsync(XElement fetchElement, CancellationToken cancellationToken)
     {
