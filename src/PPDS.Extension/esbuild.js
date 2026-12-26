@@ -164,6 +164,7 @@ const builds = [
         bundle: true,
         minify: production,
         outfile: 'dist/plugin-traces-panel.css',
+        loader: { '.ttf': 'file' }, // VS Code's icon font
         logLevel: 'warning',
     },
     // Metadata Browser panel CSS

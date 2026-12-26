@@ -64,7 +64,7 @@ public partial class RpcMethodHandler
     /// </summary>
     [JsonRpcMethod("pluginTraces/list")]
     public async Task<PluginTracesListResponse> PluginTracesListAsync(
-        TraceFilterDto? filter = null,
+        TraceListFilterDto? filter = null,
         int top = 100,
         string? environmentUrl = null,
         string? profileName = null,
@@ -86,11 +86,19 @@ public partial class RpcMethodHandler
         {
             var traceService = sp.GetRequiredService<IPluginTraceService>();
             var result = await traceService.ListAsync(serviceFilter, top, ct);
+            var steps = await traceService.GetStepsAsync(result.Items.Select(t => t.PluginStepId).OfType<Guid>(), ct);
 
             return new PluginTracesListResponse
             {
                 TotalCount = result.TotalCount,
-                Traces = result.Items.Select(MapTraceInfoToDto).ToList()
+                TotalIsUnknown = result.TotalIsUnknown,
+                StepsRead = steps != null,
+                Traces = result.Items.Select(t =>
+                {
+                    var dto = MapTraceInfoToDto(t);
+                    dto.StepStage = StepOf(t, steps)?.Stage;
+                    return dto;
+                }).ToList()
             };
         }, cancellationToken);
     }
@@ -116,10 +124,15 @@ public partial class RpcMethodHandler
                     ErrorCodes.Operation.NotFound,
                     $"Plugin trace '{id}' not found");
 
-            return new PluginTracesGetResponse
-            {
-                Trace = MapTraceDetailToDto(trace)
-            };
+            var steps = await traceService.GetStepsAsync(trace.PluginStepId is { } stepId ? [stepId] : [], ct);
+            var step = StepOf(trace, steps);
+            var dto = MapTraceDetailToDto(trace);
+            dto.StepStage = step?.Stage;
+            dto.StepName = step?.Name;
+            dto.StepOrder = step?.Order;
+            dto.StepFound = steps == null ? null : step != null;
+
+            return new PluginTracesGetResponse { Trace = dto };
         }, cancellationToken);
     }
 
@@ -292,7 +305,7 @@ public partial class RpcMethodHandler
     /// The filter of a list. A mode or date that is present is read as for a delete, so an empty or unreadable
     /// one is refused naming the field. Empty names and properties the filter does not declare are ignored.
     /// </summary>
-    private static PluginTraceFilter? MapTraceFilterFromDto(TraceFilterDto? dto)
+    private static PluginTraceFilter? MapTraceFilterFromDto(TraceListFilterDto? dto)
     {
         if (dto == null) return null;
 
@@ -301,6 +314,8 @@ public partial class RpcMethodHandler
         return new PluginTraceFilter
         {
             TypeName = dto.TypeName,
+            TypeNameContains = dto.TypeNameContains,
+            ExactNames = dto.ExactNames,
             MessageName = dto.MessageName,
             PrimaryEntity = dto.PrimaryEntity,
             Mode = dto.Mode is { } m ? PluginTraceDeleteFilter.ParseMode(m, "filter.mode", listed) : null,
@@ -367,6 +382,9 @@ public partial class RpcMethodHandler
         }
     }
 
+    private static PluginTraceStep? StepOf(PluginTraceInfo trace, IReadOnlyDictionary<Guid, PluginTraceStep>? steps)
+        => trace.PluginStepId is { } id ? steps?.GetValueOrDefault(id) : null;
+
     private static PluginTraceInfoDto MapTraceInfoToDto(PluginTraceInfo trace)
     {
         return new PluginTraceInfoDto
@@ -379,9 +397,11 @@ public partial class RpcMethodHandler
             OperationType = trace.OperationType.ToString(),
             Depth = trace.Depth,
             CreatedOn = trace.CreatedOn.ToString("o"),
+            ExecutionStartTime = trace.ExecutionStartTime?.ToString("o"),
             DurationMs = trace.DurationMs,
             HasException = trace.HasException,
-            CorrelationId = trace.CorrelationId?.ToString()
+            CorrelationId = trace.CorrelationId?.ToString(),
+            PluginStepId = trace.PluginStepId?.ToString()
         };
     }
 
@@ -411,7 +431,9 @@ public partial class RpcMethodHandler
             ConstructorStartTime = detail.ConstructorStartTime?.ToString("o"),
             IsSystemCreated = detail.IsSystemCreated,
             CreatedById = detail.CreatedById?.ToString(),
+            CreatedByName = detail.CreatedByName,
             CreatedOnBehalfById = detail.CreatedOnBehalfById?.ToString(),
+            CreatedOnBehalfByName = detail.CreatedOnBehalfByName,
             PluginStepId = detail.PluginStepId?.ToString(),
             PersistenceKey = detail.PersistenceKey?.ToString(),
             OrganizationId = detail.OrganizationId?.ToString(),
@@ -426,6 +448,9 @@ public partial class RpcMethodHandler
             TraceId = node.Trace.Id.ToString(),
             TypeName = node.Trace.TypeName,
             MessageName = node.Trace.MessageName,
+            PrimaryEntity = node.Trace.PrimaryEntity,
+            CreatedOn = node.Trace.CreatedOn.ToString("o"),
+            ExecutionStartTime = node.Trace.ExecutionStartTime?.ToString("o"),
             Depth = node.Trace.Depth,
             DurationMs = node.Trace.DurationMs,
             HasException = node.Trace.HasException,
@@ -446,6 +471,14 @@ public class PluginTracesListResponse
 
     [JsonPropertyName("totalCount")]
     public int TotalCount { get; set; }
+
+    /// <summary>Whether Dataverse gave no count. <see cref="TotalCount"/> is then the number of traces in this answer.</summary>
+    [JsonPropertyName("totalIsUnknown")]
+    public bool TotalIsUnknown { get; set; }
+
+    /// <summary>Whether the steps could be read. If so, a trace without a stage names a step that no longer exists, or none.</summary>
+    [JsonPropertyName("stepsRead")]
+    public bool StepsRead { get; set; }
 }
 
 public class PluginTracesGetResponse
@@ -519,6 +552,20 @@ public class PluginTraceInfoDto
     [JsonPropertyName("correlationId")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CorrelationId { get; set; }
+
+    /// <summary>When the plugin started, to the millisecond. <see cref="CreatedOn"/> is when the trace was written, some seconds later.</summary>
+    [JsonPropertyName("executionStartTime")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExecutionStartTime { get; set; }
+
+    [JsonPropertyName("pluginStepId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PluginStepId { get; set; }
+
+    /// <summary>The stage of the step as it is registered now. The trace does not record one.</summary>
+    [JsonPropertyName("stepStage")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? StepStage { get; set; }
 }
 
 public class PluginTraceDetailDto : PluginTraceInfoDto
@@ -526,10 +573,6 @@ public class PluginTraceDetailDto : PluginTraceInfoDto
     [JsonPropertyName("constructorDurationMs")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? ConstructorDurationMs { get; set; }
-
-    [JsonPropertyName("executionStartTime")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? ExecutionStartTime { get; set; }
 
     [JsonPropertyName("exceptionDetails")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -563,13 +606,30 @@ public class PluginTraceDetailDto : PluginTraceInfoDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CreatedById { get; set; }
 
+    [JsonPropertyName("createdByName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CreatedByName { get; set; }
+
     [JsonPropertyName("createdOnBehalfById")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CreatedOnBehalfById { get; set; }
 
-    [JsonPropertyName("pluginStepId")]
+    [JsonPropertyName("createdOnBehalfByName")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? PluginStepId { get; set; }
+    public string? CreatedOnBehalfByName { get; set; }
+
+    /// <summary>Whether the trace's step exists now, or null when that could not be read.</summary>
+    [JsonPropertyName("stepFound")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? StepFound { get; set; }
+
+    [JsonPropertyName("stepName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StepName { get; set; }
+
+    [JsonPropertyName("stepOrder")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? StepOrder { get; set; }
 
     [JsonPropertyName("persistenceKey")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -595,6 +655,17 @@ public class TimelineNodeDto
     [JsonPropertyName("messageName")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? MessageName { get; set; }
+
+    [JsonPropertyName("primaryEntity")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PrimaryEntity { get; set; }
+
+    [JsonPropertyName("createdOn")]
+    public string CreatedOn { get; set; } = "";
+
+    [JsonPropertyName("executionStartTime")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExecutionStartTime { get; set; }
 
     [JsonPropertyName("depth")]
     public int Depth { get; set; }
@@ -659,10 +730,25 @@ public class TraceFilterDto
 }
 
 /// <summary>
+/// The filter of <c>pluginTraces/list</c>. A delete always matches names whole, so it does not take the two extra properties.
+/// </summary>
+public class TraceListFilterDto : TraceFilterDto
+{
+    /// <summary>Text that the type name contains. No character in it is a wildcard.</summary>
+    [JsonPropertyName("typeNameContains")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TypeNameContains { get; set; }
+
+    /// <summary>Whether the type, message and entity names match whole, as in a delete.</summary>
+    [JsonPropertyName("exactNames")]
+    public bool ExactNames { get; set; }
+}
+
+/// <summary>
 /// The filter of <c>pluginTraces/delete</c>: the same properties as <see cref="TraceFilterDto"/>, plus
 /// every property it does not declare, kept so the delete can refuse it naming it (a misspelt
 /// criterion would otherwise be discarded and the delete would be broader than asked).
-/// <c>pluginTraces/list</c> keeps <see cref="TraceFilterDto"/>, which ignores them. It is read by
+/// <c>pluginTraces/list</c> takes <see cref="TraceListFilterDto"/>, which ignores them. It is read by
 /// <see cref="TraceDeleteFilterDtoConverter"/>, which also records a property name given more than once
 /// (JSON binding keeps only the last value, which would drop the earlier condition).
 /// </summary>

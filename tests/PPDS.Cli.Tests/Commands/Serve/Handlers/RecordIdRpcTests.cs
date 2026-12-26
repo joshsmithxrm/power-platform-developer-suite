@@ -90,7 +90,7 @@ public sealed class RecordIdRpcTests
         using var handler = CreateHandler();
 
         // It used to be left out of the filter, so the answer held every trace.
-        var refusal = await Assert.ThrowsAsync<RpcException>(() => handler.PluginTracesListAsync(new TraceFilterDto { CorrelationId = "nope" }));
+        var refusal = await Assert.ThrowsAsync<RpcException>(() => handler.PluginTracesListAsync(new TraceListFilterDto { CorrelationId = "nope" }));
 
         Assert.Contains("'filter.correlationId'", refusal.Message);
     }

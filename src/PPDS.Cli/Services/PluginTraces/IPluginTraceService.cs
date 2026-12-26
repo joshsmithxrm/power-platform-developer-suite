@@ -159,6 +159,19 @@ public interface IPluginTraceService
     Task<int> CountAsync(
         PluginTraceFilter? filter = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads the steps that traces name, as they are registered now. A trace does not record its stage.
+    /// </summary>
+    /// <param name="stepIds">The step IDs. An ID can be given more than once.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>
+    /// The steps by ID, without those that no longer exist, or null when the steps could not be read: the
+    /// traces are worth showing without them.
+    /// </returns>
+    Task<IReadOnlyDictionary<Guid, PluginTraceStep>?> GetStepsAsync(
+        IEnumerable<Guid> stepIds,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -187,8 +200,13 @@ public record PluginTraceInfo
     /// <summary>Gets the execution depth (1 = top level).</summary>
     public int Depth { get; init; }
 
-    /// <summary>Gets the creation date/time.</summary>
+    /// <summary>
+    /// Gets when the trace was written. Dataverse writes it to the second, and up to half a minute after the plugin ran.
+    /// </summary>
     public required DateTime CreatedOn { get; init; }
+
+    /// <summary>Gets when the plugin started, to the millisecond.</summary>
+    public DateTime? ExecutionStartTime { get; init; }
 
     /// <summary>Gets the execution duration in milliseconds.</summary>
     public int? DurationMs { get; init; }
@@ -213,9 +231,6 @@ public sealed record PluginTraceDetail : PluginTraceInfo
 {
     /// <summary>Gets the constructor duration in milliseconds.</summary>
     public int? ConstructorDurationMs { get; init; }
-
-    /// <summary>Gets the execution start time.</summary>
-    public DateTime? ExecutionStartTime { get; init; }
 
     /// <summary>Gets the constructor start time.</summary>
     public DateTime? ConstructorStartTime { get; init; }
@@ -247,8 +262,32 @@ public sealed record PluginTraceDetail : PluginTraceInfo
     /// <summary>Gets the created by user ID.</summary>
     public Guid? CreatedById { get; init; }
 
+    /// <summary>Gets the created by user's name.</summary>
+    public string? CreatedByName { get; init; }
+
     /// <summary>Gets the created on behalf of user ID.</summary>
     public Guid? CreatedOnBehalfById { get; init; }
+
+    /// <summary>Gets the created on behalf of user's name.</summary>
+    public string? CreatedOnBehalfByName { get; init; }
+}
+
+/// <summary>
+/// The step a trace names, as it is registered now. It can have changed since the trace was written.
+/// </summary>
+public sealed record PluginTraceStep
+{
+    /// <summary>Gets the step ID.</summary>
+    public required Guid Id { get; init; }
+
+    /// <summary>Gets the step's name.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>Gets the stage as Dataverse numbers it, such as 10, 20 or 40.</summary>
+    public int? Stage { get; init; }
+
+    /// <summary>Gets the execution order within the stage.</summary>
+    public int? Order { get; init; }
 }
 
 /// <summary>
@@ -258,6 +297,17 @@ public sealed record PluginTraceFilter
 {
     /// <summary>Gets or sets the plugin type name filter (contains; whole name in a delete).</summary>
     public string? TypeName { get; init; }
+
+    /// <summary>
+    /// Gets or sets text that the plugin type name contains, also when <see cref="ExactNames"/> is set and in a delete.
+    /// No character in it is a wildcard.
+    /// </summary>
+    public string? TypeNameContains { get; init; }
+
+    /// <summary>
+    /// Gets or sets whether a list and a count match the type, message and entity names whole, as a delete always does.
+    /// </summary>
+    public bool ExactNames { get; init; }
 
     /// <summary>Gets or sets the message name filter (contains; whole name in a delete).</summary>
     public string? MessageName { get; init; }

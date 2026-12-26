@@ -32,9 +32,11 @@ it('packs every file that a panel loads', { timeout: 60_000 }, async () => {
     expect(loaded.filter(file => !packed.includes(file) && !built.includes(file))).toEqual([]);
 });
 
-it('packs nothing else of the libraries than the button library and its license texts', { timeout: 60_000 }, async () => {
+it('packs nothing else of the libraries than the button library and the license texts', { timeout: 60_000 }, async () => {
     const packed = await listFiles({ cwd: root });
     expect(packed.filter(file => file.startsWith('node_modules/')).sort()).toEqual([
+        'node_modules/@vscode/codicons/LICENSE',
+        'node_modules/@vscode/codicons/LICENSE-CODE',
         'node_modules/@vscode/webview-ui-toolkit/LICENSE',
         'node_modules/@vscode/webview-ui-toolkit/NOTICES',
         'node_modules/@vscode/webview-ui-toolkit/dist/toolkit.min.js',

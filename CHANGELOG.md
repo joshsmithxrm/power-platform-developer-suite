@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### Changed
 
 - PPDS for VS Code has the same version as the CLI from now on and is released together with it, so extension 2.1.0 contains CLI 2.1.0. PPDS.Plugins keeps its own version. (#2541)
+- `ppds serve`: the daemon protocol goes to version 5 for the new Plugin Traces screen of PPDS for VS Code (#2577). An extension with another version refuses it, so update both together if the extension uses the `ppds` on your PATH.
 - `forms` commands that write a form no longer refuse it because its Timeline has a setting that PPDS does not know, for example one that Microsoft added later. The form is sent with that setting as it is, and a warning names the setting: on stderr, and in `warnings` of the JSON result. Dataverse has a list of its own and refuses the form if the setting is not on it, for example because of a typo; the form then stays as it was. If the name is a letter or two off a known one, the warning says which. PPDS itself still refuses other errors, such as a wrong value for a known setting. Seven more settings are known now, for example `UClientEnableSearch` and `UClientNotesConfigurationJSON`. (#2639)
 
 #### Added
@@ -31,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- `plugin-traces timeline` puts the plugins of an operation in the order in which they started. Dataverse writes the time of a trace in whole seconds, so plugins that ran within the same second could be listed in the wrong order. (#2577)
 - `auth create`, and creating a profile in PPDS for VS Code, deleted the stored secret of every other profile with the same application ID or user name when the command failed, for example because `--environment` was missing. It now checks the arguments first and stores the secret only after the sign-in succeeded.
 - **Breaking:** `env config` with an address without `https://` said that the configuration was saved, but it had no effect, so an environment marked as `Production` this way was written to without a confirmation. It now saves the https address, and refuses a value that is no address, such as a name, with exit code 3. Run `env config --list` and set entries shown without `https://` again; they still have no effect, and can now always be removed. This is a data-safety fix under docs/VERSIONING.md 3.4.
 - `auth select --name` and `auth delete --name` took the profile at that index when the name was a number, so `auth delete --name 2` could delete another profile than the one named `2`. The name now comes first, and the index counts only when no profile has that name.

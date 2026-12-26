@@ -25,6 +25,9 @@ public class PluginTraceService : IPluginTraceService
     private readonly ILogger<PluginTraceService> _logger;
     private readonly TimeProvider _clock;
 
+    /// <summary>How many step IDs go into one query, well below the number of conditions Dataverse accepts.</summary>
+    private const int StepsPerQuery = 250;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="PluginTraceService"/> class, reading the
     /// system clock.
@@ -71,10 +74,11 @@ public class PluginTraceService : IPluginTraceService
         // Wire existing CountAsync into TotalCount for I4 transparency.
         // CountAsync acquires its own pooled client — safe now that the first is disposed.
         // Intentional degradation: count query failure does not fail the entire list operation.
-        // TotalCount falls back to the page size so WasTruncated reflects at least whether
-        // the caller got a full page. PpdsException from CountAsync is already structured;
+        // TotalCount falls back to the number of rows. Fewer rows than asked for are all there are;
+        // otherwise the result says that the total is unknown. PpdsException from CountAsync is already structured;
         // we intentionally swallow it here to keep ListAsync usable. Per design 2026-04-20.
         int totalCount;
+        var totalIsUnknown = false;
         try
         {
             totalCount = await CountAsync(filter, cancellationToken);
@@ -83,13 +87,15 @@ public class PluginTraceService : IPluginTraceService
         {
             _logger.LogDebug(ex, "CountAsync failed, using items count as total");
             totalCount = items.Count;
+            totalIsUnknown = items.Count >= top;
         }
 
         return new ListResult<PluginTraceInfo>
         {
             Items = items,
             TotalCount = totalCount,
-            WasTruncated = items.Count < totalCount
+            TotalIsUnknown = totalIsUnknown,
+            WasTruncated = totalIsUnknown || items.Count < totalCount
         };
     }
 
@@ -109,6 +115,53 @@ public class PluginTraceService : IPluginTraceService
                 ErrorCodes.PluginTrace.ListFailed,
                 "Failed to retrieve plugin trace logs from Dataverse.",
                 ex);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<Guid, PluginTraceStep>?> GetStepsAsync(
+        IEnumerable<Guid> stepIds,
+        CancellationToken cancellationToken = default)
+    {
+        var steps = new Dictionary<Guid, PluginTraceStep>();
+        var ids = stepIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (ids.Count == 0) return steps;
+
+        try
+        {
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+            foreach (var chunk in ids.Chunk(StepsPerQuery))
+            {
+                var query = new QueryExpression(SdkMessageProcessingStep.EntityLogicalName)
+                {
+                    ColumnSet = new ColumnSet(
+                        SdkMessageProcessingStep.Fields.Name,
+                        SdkMessageProcessingStep.Fields.Stage,
+                        SdkMessageProcessingStep.Fields.Rank)
+                };
+                query.Criteria.AddCondition(SdkMessageProcessingStep.Fields.SdkMessageProcessingStepId, ConditionOperator.In,
+                    chunk.Cast<object>().ToArray());
+
+                var result = await client.RetrieveMultipleAsync(query, cancellationToken);
+                foreach (var step in result.Entities)
+                {
+                    steps[step.Id] = new PluginTraceStep
+                    {
+                        Id = step.Id,
+                        Name = step.GetAttributeValue<string>(SdkMessageProcessingStep.Fields.Name),
+                        Stage = step.GetAttributeValue<OptionSetValue>(SdkMessageProcessingStep.Fields.Stage)?.Value,
+                        Order = step.GetAttributeValue<int?>(SdkMessageProcessingStep.Fields.Rank)
+                    };
+                }
+            }
+
+            return steps;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Someone who may read traces need not be allowed to read steps. The caller says that they are missing.
+            _logger.LogDebug(ex, "The steps of the plugin traces could not be read");
+            return null;
         }
     }
 
@@ -482,14 +535,21 @@ public class PluginTraceService : IPluginTraceService
 
         if (filter != null)
         {
-            if (!string.IsNullOrEmpty(filter.TypeName))
+            // The names match as in BuildListQuery, so that the count is that of the list.
+            if (!string.IsNullOrEmpty(filter.TypeName) && filter.ExactNames)
+                conditions.Append($"<filter type=\"or\"><condition attribute=\"typename\" operator=\"eq\" value=\"{EscapeXml(filter.TypeName)}\" />" +
+                    $"<condition attribute=\"typename\" operator=\"like\" value=\"{EscapeXml(EscapeLike(filter.TypeName))}, %\" /></filter>");
+            else if (!string.IsNullOrEmpty(filter.TypeName))
                 conditions.Append($"<condition attribute=\"typename\" operator=\"like\" value=\"%{EscapeXml(filter.TypeName)}%\" />");
 
+            if (!string.IsNullOrEmpty(filter.TypeNameContains))
+                conditions.Append($"<condition attribute=\"typename\" operator=\"like\" value=\"%{EscapeXml(EscapeLike(filter.TypeNameContains))}%\" />");
+
             if (!string.IsNullOrEmpty(filter.MessageName))
-                conditions.Append($"<condition attribute=\"messagename\" operator=\"like\" value=\"%{EscapeXml(filter.MessageName)}%\" />");
+                conditions.Append(NameCondition("messagename", filter.MessageName, filter.ExactNames));
 
             if (!string.IsNullOrEmpty(filter.PrimaryEntity))
-                conditions.Append($"<condition attribute=\"primaryentity\" operator=\"like\" value=\"%{EscapeXml(filter.PrimaryEntity)}%\" />");
+                conditions.Append(NameCondition("primaryentity", filter.PrimaryEntity, filter.ExactNames));
 
             if (filter.Mode.HasValue)
                 conditions.Append($"<condition attribute=\"mode\" operator=\"eq\" value=\"{(int)filter.Mode.Value}\" />");
@@ -542,6 +602,10 @@ public class PluginTraceService : IPluginTraceService
 </fetch>";
     }
 
+    private static string NameCondition(string attribute, string name, bool exact) => exact
+        ? $"<condition attribute=\"{attribute}\" operator=\"eq\" value=\"{EscapeXml(name)}\" />"
+        : $"<condition attribute=\"{attribute}\" operator=\"like\" value=\"%{EscapeXml(name)}%\" />";
+
     private static string EscapeXml(string value)
     {
         return value
@@ -555,7 +619,7 @@ public class PluginTraceService : IPluginTraceService
     /// <param name="filter">The filter, or null for every trace.</param>
     /// <param name="top">The most traces to return.</param>
     /// <param name="exactNames">
-    /// Whether the type, message and table names must match whole, as a delete needs, and not in part.
+    /// Whether the type, message and table names must match whole, as a delete needs, also when the filter does not ask for it.
     /// </param>
     private static QueryExpression BuildListQuery(PluginTraceFilter? filter, int top, bool exactNames = false)
     {
@@ -576,6 +640,8 @@ public class PluginTraceService : IPluginTraceService
 
         if (filter == null) return query;
 
+        exactNames |= filter.ExactNames;
+
         // Apply filter conditions
         if (!string.IsNullOrEmpty(filter.TypeName) && exactNames)
         {
@@ -587,6 +653,11 @@ public class PluginTraceService : IPluginTraceService
         else if (!string.IsNullOrEmpty(filter.TypeName))
         {
             query.Criteria.AddCondition(PluginTraceLog.Fields.TypeName, ConditionOperator.Like, $"%{filter.TypeName}%");
+        }
+
+        if (!string.IsNullOrEmpty(filter.TypeNameContains))
+        {
+            query.Criteria.AddCondition(PluginTraceLog.Fields.TypeName, ConditionOperator.Like, $"%{EscapeLike(filter.TypeNameContains)}%");
         }
 
         if (!string.IsNullOrEmpty(filter.MessageName))
@@ -695,6 +766,7 @@ public class PluginTraceService : IPluginTraceService
             PluginTraceLog.Fields.OperationType,
             PluginTraceLog.Fields.Depth,
             PluginTraceLog.Fields.CreatedOn,
+            PluginTraceLog.Fields.PerformanceExecutionStartTime,
             PluginTraceLog.Fields.PerformanceExecutionDuration,
             PluginTraceLog.Fields.ExceptionDetails, // Only read for HasException
             PluginTraceLog.Fields.CorrelationId,
@@ -717,6 +789,7 @@ public class PluginTraceService : IPluginTraceService
             OperationType = opTypeValue != null ? (PluginTraceOperationType)opTypeValue.Value : PluginTraceOperationType.Unknown,
             Depth = trace.GetAttributeValue<int?>(PluginTraceLog.Fields.Depth) ?? 1,
             CreatedOn = trace.GetAttributeValue<DateTime?>(PluginTraceLog.Fields.CreatedOn) ?? DateTime.MinValue,
+            ExecutionStartTime = trace.GetAttributeValue<DateTime?>(PluginTraceLog.Fields.PerformanceExecutionStartTime),
             DurationMs = trace.GetAttributeValue<int?>(PluginTraceLog.Fields.PerformanceExecutionDuration),
             HasException = !string.IsNullOrEmpty(trace.GetAttributeValue<string>(PluginTraceLog.Fields.ExceptionDetails)),
             CorrelationId = trace.GetAttributeValue<Guid?>(PluginTraceLog.Fields.CorrelationId),
@@ -747,7 +820,7 @@ public class PluginTraceService : IPluginTraceService
             RequestId = info.RequestId,
             PluginStepId = info.PluginStepId,
             ConstructorDurationMs = trace.GetAttributeValue<int?>(PluginTraceLog.Fields.PerformanceConstructorDuration),
-            ExecutionStartTime = trace.GetAttributeValue<DateTime?>(PluginTraceLog.Fields.PerformanceExecutionStartTime),
+            ExecutionStartTime = info.ExecutionStartTime,
             ConstructorStartTime = trace.GetAttributeValue<DateTime?>(PluginTraceLog.Fields.PerformanceConstructorStartTime),
             ExceptionDetails = trace.GetAttributeValue<string>(PluginTraceLog.Fields.ExceptionDetails),
             MessageBlock = trace.GetAttributeValue<string>(PluginTraceLog.Fields.MessageBlock),
@@ -758,7 +831,9 @@ public class PluginTraceService : IPluginTraceService
             PersistenceKey = trace.GetAttributeValue<Guid?>(PluginTraceLog.Fields.PersistenceKey),
             IsSystemCreated = trace.GetAttributeValue<bool?>(PluginTraceLog.Fields.IsSystemCreated) ?? false,
             CreatedById = createdBy?.Id,
-            CreatedOnBehalfById = createdOnBehalfBy?.Id
+            CreatedByName = createdBy?.Name,
+            CreatedOnBehalfById = createdOnBehalfBy?.Id,
+            CreatedOnBehalfByName = createdOnBehalfBy?.Name
         };
     }
 }

@@ -18,6 +18,7 @@ import { WebResourcesPanel } from '../../panels/WebResourcesPanel.js';
 const host = vi.hoisted(() => ({ panels: [] as any[], warning: vi.fn() }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
+    ThemeIcon: class {},
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
     window: {
@@ -36,14 +37,14 @@ vi.mock('vscode', () => ({
     },
     workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
 }));
-vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', getEnvironmentButtonHtml: () => '', showContextPicker: vi.fn() }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 vi.mock('../../commands/queryHistoryCommand.js', () => ({ showQueryHistory: vi.fn() }));
 
 const A = 'https://a.crm.dynamics.com';
 const B = 'https://b.crm.dynamics.com';
 const uri = 'test:' as unknown as vscode.Uri;
-const daemon = { onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })) } as unknown as DaemonClient;
+const daemon = { onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })), onDidChangeState: vi.fn(() => ({ dispose: vi.fn() })) } as unknown as DaemonClient;
 const context = { globalState: { get: (_key: string, fallback: unknown) => fallback, update: vi.fn() } } as unknown as vscode.ExtensionContext;
 
 type Show = (url?: string, name?: string, profile?: string) => { dispose(): void } | undefined;

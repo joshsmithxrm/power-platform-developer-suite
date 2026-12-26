@@ -8,12 +8,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.1.0] - Unreleased
 
+Plugin Traces has a new design, the first of the screens that get one (#2577).
+
+### Added
+
+- Plugin Traces: open the step of a trace in Plugin Registration, or its table in the Metadata Browser, with a link back to the traces. (#2577)
+- Plugin Traces: "Whole operation" shows every trace that has the same correlation ID, and "Only this plugin" those of one plugin. The menu of a row has both, and also filters by table or message. (#2577)
+- Plugin Traces: "Delete all that match the filter" deletes in Dataverse what the filter keeps, not only the loaded traces. It counts them first and asks. (#2577)
+
 ### Changed
 
+- Plugin Traces: the list and the details stand one above the other and fit in half a window. The exception comes first, with the frames of your own code in bold and the last lines of the trace log beside it. The list has the time the plugin started, in place of the time Dataverse wrote the trace up to half a minute later. It groups traces by day, marks failures and slow ones, and shows how long each took as a bar. The keyboard is enough for everything. (#2577)
+- Plugin Traces: the stage is that of the registered step, "Pre-validation" for example, and "not known" when the step is gone. Before, the column had the kind of plugin in it. (#2577)
+- Plugin Traces: the search box searches the whole environment, not only the loaded traces. (#2577)
+- Plugin Traces: the filter panel is replaced by a search box, buttons for exceptions, slow traces and the time, and the menu of a row. The filters for traces without an exception and for synchronous or asynchronous ones, conditions with other operators, and the preview of the query are gone. `ppds plugin-traces list` still filters by mode. (#2577)
+- Plugin Traces: an exported CSV file has four more columns at the end: when the plugin started, the stage of the step, the depth and the correlation ID. (#2577)
+- Plugin Traces says what is wrong and what to do when tracing is off, the sign-in expired or the background process stopped, and keeps the list on the page when a refresh fails. A load that takes long can be cancelled. (#2577)
+- Plugin Traces says what it is deleting until that has ended, and starts no second delete in the same environment meanwhile. (#2577)
 - The extension has the same version as the PPDS CLI it contains from now on, and an odd middle number such as 2.1 no longer means a pre-release. There is no pre-release channel any more: if you chose **Switch to Pre-Release Version** earlier, you get the ordinary releases. (#2541)
+- If you use `ppds.daemon.allowPathFallback`, update the extension and the `ppds` on your PATH together: the daemon protocol goes to version 5 (#2577), and the extension refuses a `ppds` with another one.
 
 ### Fixed
 
+- Plugin Traces: when Dataverse can't count the traces, the line below the list says "total unknown". Before, it took the loaded traces for all of them. (#2577)
 - The Solutions panel shows every component of a solution with more than 5,000, and the names of forms, global choices and field security profiles instead of their GUIDs.
 - **Web Resources: Publish no longer publishes rows that do not look selected** — every clicked row, and every file opened from its name, stayed chosen while only the row clicked last was highlighted. Every chosen row is now highlighted, the **Publish** button shows how many there are, and opening a file selects nothing.
 - **A notebook file that cannot be read is no longer replaced** — a `.ppdsnb` file with merge conflict markers or a hand-editing mistake opened as a notebook with one example query, and the next save wrote that over the file. The notebook now shows an error and the file stays as it is; open it as text to repair it.

@@ -20,6 +20,7 @@ import { WebResourcesPanel } from '../../panels/WebResourcesPanel.js';
 const host = vi.hoisted(() => ({ panels: [] as any[], warning: vi.fn(), information: vi.fn() }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
+    ThemeIcon: class {},
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
     CancellationTokenSource: class { token = { isCancellationRequested: false, onCancellationRequested: vi.fn() }; cancel = vi.fn(); dispose = vi.fn(); },
@@ -39,7 +40,7 @@ vi.mock('vscode', () => ({
     },
     workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
 }));
-vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', getEnvironmentButtonHtml: () => '', showContextPicker: vi.fn() }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 vi.mock('../../commands/queryHistoryCommand.js', () => ({ showQueryHistory: vi.fn() }));
 
@@ -60,6 +61,7 @@ const daemon = new Proxy({}, {
     get: (_target, name: string) => {
         if (name === 'authList') return authList;
         if (name === 'onDidReconnect') return (run: () => void) => { reconnect = run; return { dispose: vi.fn() }; };
+        if (name === 'onDidChangeState') return () => ({ dispose: vi.fn() });
         return (...args: unknown[]) => {
             requests.push([name, args]);
             return answered(name).then(() => ({ environments: [], solutions: [], traces: [], variables: [], resources: [], entities: [], globalChoices: [], jobs: [], references: [], items: [], totalCount: 0 }));
@@ -89,7 +91,7 @@ async function send(message: unknown): Promise<void> {
 describe.each([
     ['set the trace level', () => PluginTracesPanel.show(uri, daemon), { command: 'setTraceLevel', level: 'All' }],
     ['delete traces', () => PluginTracesPanel.show(uri, daemon), { command: 'deleteTraces', ids: ['1'] }],
-    ['delete old traces', () => PluginTracesPanel.show(uri, daemon), { command: 'deleteOlderThan', days: 1 }],
+    ['delete old traces', () => PluginTracesPanel.show(uri, daemon), { command: 'deleteOlder' }],
     ['save an environment variable', () => EnvironmentVariablesPanel.show(uri, daemon, context), { command: 'saveVariable', schemaName: 'x', value: '1' }],
     ['publish everything', () => WebResourcesPanel.show(uri, daemon, context), { command: 'publishAll' }],
     ['create a table', () => MetadataBrowserPanel.show(uri, daemon), { command: 'createTable' }],
@@ -118,7 +120,7 @@ describe.each([
         authList.mockResolvedValue(LIST);
         await send(message);
 
-        expect(host.panels[0].title).toContain('main \u00B7 Org A');
+        expect(host.panels[0].title).toMatch(/^Plugin Traces \u00B7 Org A$|main \u00B7 Org A/);
         if (message.command === 'refresh') {
             expect(host.warning).not.toHaveBeenCalled();
         } else {
@@ -161,7 +163,7 @@ describe.each([
         await open();
 
         expect(host.warning).not.toHaveBeenCalled();
-        expect(host.panels[0].title).toContain('main \u00B7 Org A');
+        expect(host.panels[0].title).toMatch(/^Plugin Traces \u00B7 Org A$|main \u00B7 Org A/);
         if (asksForSolutions) expect(solutionRequests()).not.toEqual([]);
         for (const request of solutionRequests()) {
             expect(request).toContain(ENV);

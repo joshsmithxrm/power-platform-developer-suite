@@ -21,6 +21,19 @@ export function getEnvironmentPickerHtml(): string {
 }
 
 /**
+ * The environment button of the new design: the first thing in a panel, with the environment's name in bold, its type
+ * and profile, and a bar in its colour. `shared/environment-button.ts` fills it in.
+ */
+export function getEnvironmentButtonHtml(): string {
+    return `<button type="button" class="environment-button" id="env-picker-btn">
+        <span class="codicon codicon-server-environment" aria-hidden="true"></span>
+        <b id="env-picker-name">Loading…</b>
+        <span id="env-picker-about" class="dim"></span>
+        <span class="codicon codicon-chevron-down dim" aria-hidden="true"></span>
+    </button>`;
+}
+
+/**
  * Result returned by {@link showContextPicker} on a successful selection.
  */
 export interface ContextPickerResult {

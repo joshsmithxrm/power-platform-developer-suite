@@ -1,150 +1,151 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
+import { ResponseError } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../../daemonClient.js';
 import { PluginTracesPanel } from '../../panels/PluginTracesPanel.js';
+import { NO_FILTER, type TraceFilterView } from '../../panels/webview/shared/trace-filter.js';
 
-const host = vi.hoisted(() => ({ post: vi.fn(), ask: vi.fn() }));
+// What the list asks the daemon for, and what the page keeps while it waits or when the answer is a failure.
+
+const host = vi.hoisted(() => ({ post: vi.fn(), cancelled: [] as object[] }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
+    ThemeIcon: class {},
+    CancellationTokenSource: class { token = {}; cancel = () => { host.cancelled.push(this.token); }; dispose = vi.fn(); },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     window: {
-        showErrorMessage: host.ask,
         createWebviewPanel: () => ({
             reveal: vi.fn(), dispose: vi.fn(), title: '', onDidDispose: () => ({ dispose: vi.fn() }),
             webview: { asWebviewUri: (uri: string) => uri, cspSource: 'test:', postMessage: host.post, onDidReceiveMessage: () => ({ dispose: vi.fn() }) },
         }),
     },
 }));
-vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', getEnvironmentButtonHtml: () => '', showContextPicker: vi.fn() }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 
-const REFUSAL = "The filter's filter.mode must be Synchronous or Asynchronous (or Sync or Async); nothing was listed.";
+const REFUSAL = "The filter's filter.startDate must be a date; nothing was listed.";
 const pluginTracesList = vi.fn();
-const daemon = { onDidReconnect: () => ({ dispose: vi.fn() }), pluginTracesList } as unknown as DaemonClient;
+const daemon = {
+    onDidReconnect: () => ({ dispose: vi.fn() }), onDidChangeState: () => ({ dispose: vi.fn() }), state: 'ready', pluginTracesList,
+    pluginTracesTraceLevel: () => new Promise(() => { /* not what is tested here */ }),
+} as unknown as DaemonClient;
+const trace = { id: '1', typeName: 'A.B', createdOn: '2026-11-25T10:00:00Z', depth: 1 };
+const setFilter = (part: Partial<TraceFilterView>) => panel.handleMessage({ command: 'setFilter', filter: { ...NO_FILTER, ...part } });
+const posted = (command: string) => host.post.mock.calls.map(([message]) => message).filter(message => message.command === command);
+const asked = () => pluginTracesList.mock.calls.map(([filter, top]) => [filter, top]);
+
 let panel: any;
-afterEach(() => { panel.dispose(); vi.resetAllMocks(); });
-
-it('shows why the daemon refused a filter, in place of the traces', async () => {
+beforeEach(() => {
     panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
-    pluginTracesList.mockRejectedValue(new Error(REFUSAL));
-    const mode = { id: '1', enabled: true, field: 'Mode', operator: 'Equals', value: 'Sideways' };
-
-    await panel.handleMessage({ command: 'applyAdvancedFilter', query: { quickFilterIds: [], conditions: [mode] } });
-
-    expect(pluginTracesList.mock.calls[0][0]).toEqual({ mode: 'Sideways' });
-    expect(host.post).toHaveBeenLastCalledWith({ command: 'error', message: REFUSAL });
-    expect(host.post).not.toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded' }));
+    pluginTracesList.mockResolvedValue({ traces: [trace], totalCount: 1374 });
+});
+afterEach(() => {
+    panel.dispose();
+    host.cancelled.length = 0;
+    vi.useRealTimers();
+    vi.resetAllMocks();
 });
 
-it('shows why a filter cannot apply and asks the daemon for nothing, also when it refreshes', async () => {
-    panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
-    const name = (value: string) => ({ id: value, enabled: true, field: 'Plugin Name', operator: 'Contains', value });
+it('asks for the filter in the environment of the panel, and shows why the daemon refused it', async () => {
+    pluginTracesList.mockRejectedValue(new Error(REFUSAL));
+    await setFilter({ exceptions: true, slow: true });
 
-    await panel.handleMessage({ command: 'applyAdvancedFilter', query: { quickFilterIds: [], conditions: [name('A'), name('B')] } });
-    await panel.handleMessage({ command: 'refresh' });
-
-    expect(pluginTracesList).not.toHaveBeenCalled();
-    expect(host.post).toHaveBeenLastCalledWith({ command: 'error', message: expect.stringContaining('two different values for Plugin Name') });
+    expect(pluginTracesList.mock.calls[0].slice(0, 3)).toEqual([{ hasException: true, minDurationMs: 1000 }, 100, 'https://a.crm.dynamics.com']);
+    expect(host.post).toHaveBeenLastCalledWith({ command: 'loadFailed', failure: { kind: 'failed', message: REFUSAL } });
+    expect(posted('tracesLoaded')).toEqual([]);
 });
 
 it('loads more traces with the same filter, and keeps the list when that fails', async () => {
-    panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
-    const trace = { id: '1', typeName: 'A.B', createdOn: '2026-11-25T10:00:00Z' };
-    pluginTracesList.mockResolvedValue({ traces: [trace], totalCount: 1374 });
-    const asked = () => pluginTracesList.mock.calls.map(([filter, top]) => [filter, top]);
-    const sync = { quickFilterIds: ['sync'], conditions: [] };
+    await setFilter({ exceptions: true });
+    expect(posted('tracesLoaded').at(-1)).toMatchObject({ totalCount: 1374, totalIsUnknown: false, limit: 100 });
+    expect(posted('loading').at(-1)).toMatchObject({ keepRows: false });
 
-    await panel.handleMessage({ command: 'applyAdvancedFilter', query: sync });
-    expect(host.post).toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded', totalCount: 1374, limit: 100, filtered: true }));
-
-    host.post.mockClear();
     pluginTracesList.mockRejectedValueOnce(new Error('refused'));
     await panel.handleMessage({ command: 'loadMore' });
-    expect(host.post.mock.calls).toEqual([[{ command: 'requestFailed', message: 'Failed to load more traces: refused' }]]);
-    expect(panel.lastLoadedTraces).toHaveLength(1);
+    expect(posted('loading').at(-1)).toMatchObject({ keepRows: true });
+    expect(posted('loadFailed')).toEqual([{ command: 'loadFailed', failure: { kind: 'failed', message: 'refused' } }]);
+    expect(panel.traces).toHaveLength(1);
 
-    host.post.mockClear();
+    // Asking again asks for the same 200, not for 300. A refresh keeps the longer list, and another filter starts anew.
     await panel.handleMessage({ command: 'loadMore' });
-    expect(host.post).toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded', limit: 600 }));
-    expect(host.post).not.toHaveBeenCalledWith({ command: 'loading' });
-
-    // A refresh keeps the longer list; another filter starts again.
     await panel.handleMessage({ command: 'refresh' });
-    await panel.handleMessage({ command: 'applyAdvancedFilter', query: { quickFilterIds: [], conditions: [] } });
-    expect(asked()).toEqual([[{ mode: 'Sync' }, 100], [{ mode: 'Sync' }, 600], [{ mode: 'Sync' }, 600], [{ mode: 'Sync' }, 600], [{}, 100]]);
-    expect(host.post).toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded', limit: 100, filtered: false }));
+    await setFilter({});
+    const exceptions = { hasException: true };
+    expect(asked()).toEqual([[exceptions, 100], [exceptions, 200], [exceptions, 200], [exceptions, 200], [undefined, 100]]);
+    expect(posted('tracesLoaded').map(message => message.limit)).toEqual([100, 200, 200, 100]);
 });
 
-it('keeps Last Hour the last hour when the list refreshes', async () => {
+it('says so when Dataverse gave no total', async () => {
+    pluginTracesList.mockResolvedValue({ traces: [trace], totalCount: 1, totalIsUnknown: true, stepsRead: true });
+    await panel.handleMessage({ command: 'refresh' });
+    expect(posted('tracesLoaded')[0]).toMatchObject({ totalIsUnknown: true, stepsRead: true });
+});
+
+it('keeps the last hour the last hour when the list refreshes', async () => {
     vi.useFakeTimers({ now: new Date('2026-11-25T10:00:00Z') });
-    try {
-        panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
-        await panel.handleMessage({ command: 'applyAdvancedFilter', query: { quickFilterIds: ['last-hour'], conditions: [] } });
-        vi.setSystemTime(new Date('2026-11-25T12:00:00Z'));
-        await panel.handleMessage({ command: 'refresh' });
-        expect(pluginTracesList.mock.calls.map(([filter]) => filter)).toEqual([{ startDate: '2026-11-25T09:00:00.000Z' }, { startDate: '2026-11-25T11:00:00.000Z' }]);
-    } finally {
-        vi.useRealTimers();
-    }
+    await setFilter({ since: '1h' });
+    vi.setSystemTime(new Date('2026-11-25T12:00:00Z'));
+    await panel.handleMessage({ command: 'refresh' });
+    expect(asked().map(([filter]) => filter)).toEqual([{ startDate: '2026-11-25T09:00:00.000Z' }, { startDate: '2026-11-25T11:00:00.000Z' }]);
 });
 
 it('still loads more when the list is refreshed meanwhile', async () => {
-    panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
     const answers: (() => void)[] = [];
     pluginTracesList.mockImplementation(() => new Promise(resolve => { answers.push(() => resolve({ traces: [], totalCount: 1374 })); }));
-
     const more = panel.handleMessage({ command: 'loadMore' });
     const refresh = panel.handleMessage({ command: 'refresh' });
     answers.forEach(answer => answer());
     await Promise.all([more, refresh]);
 
-    expect(pluginTracesList.mock.calls.map(([, top]) => top)).toEqual([600, 600]);
-    expect(host.post).toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded', limit: 600 }));
+    expect(asked().map(([, top]) => top)).toEqual([200, 200]);
+    expect(posted('tracesLoaded').map(message => message.limit)).toEqual([200]);
 });
 
-it('refreshes by itself only when no answer is on its way, so that a slow one gets through', async () => {
-    vi.useFakeTimers();
-    try {
-        panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
-        pluginTracesList.mockImplementation(() => new Promise(resolve => { setTimeout(() => resolve({ traces: [], totalCount: 1374 }), 12_000); }));
-        panel.setupAutoRefresh(5);
-        const more = panel.handleMessage({ command: 'loadMore' });
+it('cancels the request itself, and says that it was cancelled', async () => {
+    let fail!: (error: unknown) => void;
+    pluginTracesList.mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const loading = panel.handleMessage({ command: 'refresh' });
+    await panel.handleMessage({ command: 'cancelLoad' });
+    expect(host.cancelled).toEqual([pluginTracesList.mock.calls[0][4]]);
+    fail(new ResponseError(-32800, 'The operation was cancelled.')); // What the daemon answers a cancelled request with.
+    await loading;
+    expect(posted('loadFailed')).toEqual([{ command: 'loadFailed', failure: { kind: 'cancelled' } }]);
+});
 
+describe('auto refresh', () => {
+    beforeEach(async () => {
+        await panel.handleMessage({ command: 'refresh' });
+        pluginTracesList.mockClear();
+        vi.useFakeTimers();
+        await panel.handleMessage({ command: 'setAutoRefresh', intervalSeconds: 5 });
+    });
+
+    it('waits while an answer is on its way, so that a slow one gets through', async () => {
+        pluginTracesList.mockImplementation(() => new Promise(resolve => { setTimeout(() => resolve({ traces: [], totalCount: 1374 }), 12_000); }));
+        const more = panel.handleMessage({ command: 'loadMore' });
         await vi.advanceTimersByTimeAsync(12_000);
         await more;
         expect(pluginTracesList).toHaveBeenCalledTimes(1);
-        expect(host.post).toHaveBeenCalledWith(expect.objectContaining({ command: 'tracesLoaded', limit: 600 }));
+        expect(posted('tracesLoaded').at(-1)).toMatchObject({ limit: 200 });
 
         await vi.advanceTimersByTimeAsync(5_000);
         expect(pluginTracesList).toHaveBeenCalledTimes(2);
-    } finally {
-        vi.useRealTimers();
-    }
-});
+    });
 
-it.each([
-    ['an answer that never comes', () => new Promise(() => { /* never */ })],
-    ['a sign-in question that stays open', () => Promise.reject(new Error('The token has expired'))],
-])('goes on refreshing by itself after %s', async (_what, answer) => {
-    vi.useFakeTimers();
-    try {
-        panel = PluginTracesPanel.show('test:' as unknown as vscode.Uri, daemon, 'https://a.crm.dynamics.com', 'Env A');
-        host.ask.mockImplementation(() => new Promise(() => { /* nobody answers */ }));
-        pluginTracesList.mockImplementationOnce(answer).mockImplementationOnce(answer).mockResolvedValue({ traces: [], totalCount: 0 });
-        panel.setupAutoRefresh(5);
+    it('goes on after an answer that never comes', async () => {
+        pluginTracesList.mockImplementationOnce(() => new Promise(() => { /* never */ }));
         void panel.handleMessage({ command: 'refresh' });
-
         await vi.advanceTimersByTimeAsync(115_000);
         expect(pluginTracesList).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(5_000);
         expect(pluginTracesList).toHaveBeenCalledTimes(2);
+    });
 
-        // A refresh by hand does not wait, and after its answer auto refresh is back at once.
-        await panel.handleMessage({ command: 'refresh' });
-        await vi.advanceTimersByTimeAsync(5_000);
-        expect(pluginTracesList).toHaveBeenCalledTimes(4);
-    } finally {
-        vi.useRealTimers();
-    }
+    it('asks nothing while the page shows a failure in place of a list', async () => {
+        pluginTracesList.mockRejectedValueOnce(new Error('refused'));
+        await setFilter({ exceptions: true });
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(pluginTracesList).toHaveBeenCalledTimes(1);
+    });
 });
