@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -15,7 +16,7 @@ public sealed class CommandCancellationTests : IDisposable
 
     public void Dispose() => _folder.Delete(recursive: true);
 
-    [SignalFact]
+    [Fact]
     public async Task CtrlC_DuringARequestOfMoreThanTwoSeconds_ReportsTheCounts()
     {
         var (exit, output, error) = await RunAsync(slowSeconds: 4, signals: 1);
@@ -30,7 +31,7 @@ public sealed class CommandCancellationTests : IDisposable
         int Count(string name) => data.GetProperty(name).GetInt32();
     }
 
-    [SignalFact]
+    [Fact]
     public async Task CtrlC_WhileARecordIsCreated_WaitsAndReportsItsId()
     {
         var (exit, output, error) = await StartAsync(slowSeconds: 4, signals: 1,
@@ -44,7 +45,7 @@ public sealed class CommandCancellationTests : IDisposable
         Assert.Equal(ExitCodes.Success, exit);
     }
 
-    [SignalFact]
+    [Fact]
     public async Task SecondCtrlC_EndsTheProcessWithoutWaiting()
     {
         var (exit, output, error) = await RunAsync(slowSeconds: 3600, signals: 2);
@@ -52,6 +53,30 @@ public sealed class CommandCancellationTests : IDisposable
         Assert.Equal(130, exit);
         Assert.Empty(output);
         Assert.Contains("They may still be carried out", error);
+    }
+
+    /// <summary>
+    /// Windows calls the handler of a second Ctrl+C only after the first one has returned, so that one must not wait for the
+    /// command. The calls here come one after the other, as they do there.
+    /// </summary>
+    [Fact]
+    public async Task CtrlC_HandlerReturnsBeforeTheCommandEnds_SoThatASecondOneIsHeard()
+    {
+        using var writing = CommandCancellation.Writing();
+        using var cancel = new CancellationTokenSource();
+        using var error = new StringWriter();
+        var cancellation = new CommandCancellation(new TaskCompletionSource<int>().Task, cancel, TextWriter.Synchronized(error));
+
+        var signals = Task.Run(() =>
+        {
+            cancellation.OnSignal(new PosixSignalContext(PosixSignal.SIGINT), 130);
+            cancellation.OnSignal(new PosixSignalContext(PosixSignal.SIGINT), 130);
+        });
+
+        // Far below the two minutes that a writing command gets.
+        await signals.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(130, await cancellation.Outcome.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Contains("They may still be carried out", error.ToString());
     }
 
     [Fact]
@@ -82,7 +107,7 @@ public sealed class CommandCancellationTests : IDisposable
         cancellation.Stop(143, TimeSpan.FromMilliseconds(1));
 
         Assert.Equal(143, await HangBackstop.WaitAsync(cancellation.Outcome, "the outcome"));
-        Assert.Contains("They may still be carried out", error.ToString());
+        Assert.Contains(Environment.NewLine + Environment.NewLine + "Ended before the requests", error.ToString());
     }
 
     [Fact]
@@ -115,6 +140,14 @@ public sealed class CommandCancellationTests : IDisposable
         }
 
         start.Environment["PPDS_CONFIG_DIR"] = _folder.FullName;
+        if (OperatingSystem.IsWindows())
+        {
+            // A console of its own, without a window: Ctrl+C reaches every process of a console, so in this one's it would
+            // stop the test run too.
+            start.CreateNoWindow = true;
+            start.RedirectStandardInput = true;
+        }
+
         using var process = Process.Start(start)!;
         using var bound = new CancellationTokenSource(HangBackstop.Bound);
         try
@@ -152,16 +185,14 @@ public sealed class CommandCancellationTests : IDisposable
 
     private static void Interrupt(Process process)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            process.StandardInput.WriteLine(); // The process presses Ctrl+C in its own console.
+            process.StandardInput.Flush();
+            return;
+        }
+
         using var kill = Process.Start(new ProcessStartInfo("kill", ["-INT", $"{process.Id}"]) { UseShellExecute = false })!;
         kill.WaitForExit();
-    }
-
-    /// <summary>Windows can send Ctrl+C only to a whole console, which would stop the test run too.</summary>
-    private sealed class SignalFactAttribute : FactAttribute
-    {
-        public SignalFactAttribute()
-        {
-            if (OperatingSystem.IsWindows()) Skip = "A single process can't be sent Ctrl+C on Windows.";
-        }
     }
 }
