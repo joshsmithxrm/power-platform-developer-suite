@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk.Messages;
@@ -28,6 +30,7 @@ internal static class SignalTestProcess
 
     public static Task<int> Main(string[] args)
     {
+        if (OperatingSystem.IsWindows()) PressCtrlCForEachLine();
         var slow = TimeSpan.FromSeconds(int.Parse(args[0], System.Globalization.CultureInfo.InvariantCulture));
         var fake = new FakeBulkDataverse();
         var writes = 0;
@@ -56,4 +59,32 @@ internal static class SignalTestProcess
         var command = args[1] == "create" ? CreateCommand.Create(Provider) : DeleteCommand.Create(Provider);
         return Program.InvokeAsync(command.Parse(args[2..]));
     }
+
+    /// <summary>
+    /// Windows can't send Ctrl+C to one process, only to all of a console. This process has a console of its own, so it sends
+    /// the event itself for every line it is given.
+    /// </summary>
+    private static void PressCtrlCForEachLine()
+    {
+        // A process can inherit that it ignores Ctrl+C.
+        if (!SetConsoleCtrlHandler(IntPtr.Zero, add: false)) throw new Win32Exception();
+        new Thread(() =>
+        {
+            using var lines = new StreamReader(Console.OpenStandardInput());
+            while (lines.ReadLine() is not null)
+            {
+                if (!GenerateConsoleCtrlEvent(CtrlC, processGroup: 0)) Console.Error.WriteLine($"Ctrl+C was not sent: {new Win32Exception().Message}");
+            }
+        }) { IsBackground = true }.Start();
+    }
+
+    private const uint CtrlC = 0;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GenerateConsoleCtrlEvent(uint controlEvent, uint processGroup);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetConsoleCtrlHandler(IntPtr handler, [MarshalAs(UnmanagedType.Bool)] bool add);
 }

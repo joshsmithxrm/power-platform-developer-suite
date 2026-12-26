@@ -53,16 +53,22 @@ internal sealed class CommandCancellation
         return await cancellation.Outcome;
     }
 
-    private void OnSignal(PosixSignalContext signal, int exitCode)
+    /// <summary>
+    /// Handles one signal. For Ctrl+C it returns at once and waits elsewhere, because Windows doesn't report a second one
+    /// before the first was handled. For a termination signal it waits here, because Windows ends the process as soon as
+    /// that was handled.
+    /// </summary>
+    internal void OnSignal(PosixSignalContext signal, int exitCode)
     {
         signal.Cancel = true;
-        Stop(exitCode, Volatile.Read(ref s_writes) > 0 ? WriteLimit : null);
+        TimeSpan? writeLimit = Volatile.Read(ref s_writes) > 0 ? WriteLimit : null;
+        if (signal.Signal == PosixSignal.SIGINT)
+            new Thread(() => Stop(exitCode, writeLimit)) { IsBackground = true, Name = "Ctrl+C" }.Start();
+        else
+            Stop(exitCode, writeLimit);
     }
 
-    /// <summary>
-    /// Handles one signal. Returns when the command has ended or the process may end without it, because Windows ends the
-    /// process as soon as a termination signal was handled.
-    /// </summary>
+    /// <summary>Stops the command. Returns when it has ended or the process may end without it.</summary>
     /// <param name="exitCode">The exit code if the command does not end in time.</param>
     /// <param name="writeLimit">How long to wait for writes, or null when the command is not writing.</param>
     internal void Stop(int exitCode, TimeSpan? writeLimit)
@@ -97,6 +103,8 @@ internal sealed class CommandCancellation
     {
         if (writing && !_command.IsCompleted)
         {
+            // The progress line may have been written again since the first message.
+            _error.WriteLine();
             _error.WriteLine("Ended before the requests already sent were answered. They may still be carried out: " +
                 "check the environment before you run the command again.");
         }
