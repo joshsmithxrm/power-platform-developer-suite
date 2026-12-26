@@ -64,7 +64,7 @@ public class QueryExecutorLinkedRowsOrderTests
     /// <summary>The orders of the query as sent, each as <c>table: column</c>, in the order of the document.</summary>
     private static string[] Orders(string fetchXml)
         => XDocument.Parse(fetchXml).Descendants("order")
-            .Select(o => $"{o.Parent!.Attribute("name")!.Value}: {o.Attribute("attribute")!.Value}{(o.Attribute("descending")?.Value == "true" ? " desc" : "")}")
+            .Select(o => $"{o.Parent!.Attribute("name")!.Value}: {(o.Attribute("entityname") is { } of ? of.Value + "." : "")}{o.Attribute("attribute")!.Value}{(o.Attribute("descending")?.Value == "true" ? " desc" : "")}")
             .ToArray();
 
     private static string Fetch(string content, string attributes = "")
@@ -103,7 +103,7 @@ public class QueryExecutorLinkedRowsOrderTests
             "<link-entity name='publisheraddress' from='parentid' to='publisherid' link-type='outer'/></link-entity>"));
 
         Assert.Equal(
-            ["dependency: dependencyid", "solutioncomponent: solutioncomponentid", "publisheraddress: publisheraddressid"],
+            ["dependency: dependencyid", "solutioncomponent: solutioncomponentid", "publisheraddress: publisheraddressid"], // as they stand in the document
             Orders(Assert.Single(_sent)));
     }
 
@@ -207,13 +207,87 @@ public class QueryExecutorLinkedRowsOrderTests
         Assert.All(_sent, sent => Assert.Null(XDocument.Parse(sent).Root!.Attribute("paging-cookie")));
     }
 
-    /// <summary>Microsoft documents a link without from as valid. Whether it is to one record cannot be told, so it is ordered.</summary>
+    /// <summary>Without from, Dataverse joins by the linked table's own id (seen), so there is one record for each row.</summary>
     [Fact]
-    public async Task ALinkWithoutFrom_IsOrderedToo()
+    public async Task ALinkWithoutFrom_IsALinkToOneRecord_AndALinkWithoutTo_IsOrdered()
     {
-        await _executor.ExecuteFetchXmlAsync(Fetch("<link-entity name='solutioncomponent' to='solutionid'/>"));
+        await _executor.ExecuteFetchXmlAsync(Fetch("<link-entity name='publisher' to='publisherid'/>"));
+        await _executor.ExecuteFetchXmlAsync(Fetch("<link-entity name='solutioncomponent' from='solutionid'/>"));
+
+        Assert.Empty(Orders(_sent[0]));
+        Assert.Equal(["solutioncomponent: solutioncomponentid"], Orders(_sent[1]));
+    }
+
+    /// <summary>A natural link loses rows like an inner one and takes the order (seen).</summary>
+    [Fact]
+    public async Task ANaturalLink_IsOrderedLikeAnInnerOne()
+    {
+        await _executor.ExecuteFetchXmlAsync(Fetch("<link-entity name='solutioncomponent' from='solutionid' to='solutionid' link-type='natural'/>"));
 
         Assert.Equal(["solutioncomponent: solutioncomponentid"], Orders(Assert.Single(_sent)));
+    }
+
+    /// <summary>
+    /// Dataverse sorts by the orders of the main table, then by those of each link as they stand in the query. An id
+    /// added to an outer link would come before the order of an inner one and overrule it (seen: 401 breaks in
+    /// assembly, type, step sorted by the step's rank). Then all orders go to the main table, the query's own first.
+    /// </summary>
+    [Fact]
+    public async Task AnOrderInADeeperLink_StaysAheadOfTheAddedIds()
+    {
+        await _executor.ExecuteFetchXmlAsync(
+            "<fetch><entity name='pluginassembly'><order attribute='name'/>" +
+            "<link-entity name='plugintype' from='pluginassemblyid' to='pluginassemblyid'><attribute name='typename'/>" +
+            "<link-entity name='sdkmessageprocessingstep' from='plugintypeid' to='plugintypeid' alias='s'><order attribute='rank' descending='true'/></link-entity>" +
+            "</link-entity></entity></fetch>");
+
+        Assert.Equal(
+            ["pluginassembly: name", "pluginassembly: s.rank desc", "pluginassembly: plugintype1.plugintypeid", "pluginassembly: s.sdkmessageprocessingstepid"],
+            Orders(Assert.Single(_sent)));
+    }
+
+    [Fact]
+    public async Task AnOrderInALaterLinkSideBySide_StaysAheadOfTheAddedIds_AndALinkGetsTheAliasDataverseWouldGiveIt()
+    {
+        await _executor.ExecuteFetchXmlAsync(Fetch(
+            "<link-entity name='solutioncomponent' from='solutionid' to='solutionid'><order attribute='componenttype'/></link-entity>" +
+            "<link-entity name='dependency' from='x' to='solutionid'/>" +
+            "<link-entity name='publisher' from='publisherid' to='publisherid' alias='p'><order attribute='friendlyname'/></link-entity>"));
+
+        var sent = Assert.Single(_sent);
+        Assert.Equal(
+            ["solution: solutioncomponent1.componenttype", "solution: p.friendlyname", "solution: solutioncomponent1.solutioncomponentid", "solution: dependency2.dependencyid"],
+            Orders(sent));
+        Assert.Equal(
+            ["solutioncomponent1", "dependency2", "p"],
+            XDocument.Parse(sent).Descendants("link-entity").Select(link => link.Attribute("alias")?.Value));
+    }
+
+    [Fact]
+    public async Task AnOrderInAnEarlierLink_StaysWhereItIs()
+    {
+        await _executor.ExecuteFetchXmlAsync(Fetch(
+            "<link-entity name='publisher' from='publisherid' to='publisherid'><order attribute='friendlyname'/></link-entity>" + Components));
+
+        Assert.Equal(["publisher: friendlyname", "solutioncomponent: solutioncomponentid"], Orders(Assert.Single(_sent)));
+    }
+
+    /// <summary>
+    /// With the linked id among its columns a distinct query loses rows by the page number too (25,611 different rows
+    /// of 25,650 at 500 a page) and is complete with the order, which changes nothing about which rows are different.
+    /// </summary>
+    [Theory]
+    [InlineData("<attribute name='SolutionComponentId'/>")]
+    [InlineData("<all-attributes/>")]
+    public async Task ADistinctQueryThatReturnsTheLinkedId_GetsTheOrder(string columns)
+    {
+        await _executor.ExecuteFetchXmlAsync(
+            Fetch($"<link-entity name='solutioncomponent' from='solutionid' to='solutionid' alias='c'>{columns}</link-entity>", "distinct='true'"),
+            pageNumber: 2, pagingCookie: "<cookie />");
+
+        var sent = Assert.Single(_sent);
+        Assert.Equal(["solutioncomponent: solutioncomponentid"], Orders(sent));
+        Assert.Null(XDocument.Parse(sent).Root!.Attribute("paging-cookie"));
     }
 
     [Fact]
@@ -221,7 +295,7 @@ public class QueryExecutorLinkedRowsOrderTests
     {
         await _executor.ExecuteFetchXmlAsync(Fetch("<order entityname='C' attribute='SolutionComponentId'/>" + Components));
 
-        Assert.Equal(["solution: SolutionComponentId"], Orders(Assert.Single(_sent)));
+        Assert.Equal(["solution: C.SolutionComponentId"], Orders(Assert.Single(_sent)));
     }
 
     /// <summary>The result names the query as it was sent, so that a caller can see that it has an order to page by.</summary>

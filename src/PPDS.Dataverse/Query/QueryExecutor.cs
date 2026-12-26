@@ -704,10 +704,10 @@ internal class QueryExecutor : IQueryExecutor
     /// in that link, and nothing is added to the main table, whose orders come before those of every link.
     /// </summary>
     /// <remarks>
-    /// <para>A <c>distinct</c> query gets no order, which would change its rows, but loses rows with the cookie too
-    /// when the ids are among its columns (23,935 of 25,650), so its cookie is left out as well.</para>
+    /// <para>A <c>distinct</c> query is read without the cookie too, with which it loses rows when the ids are among
+    /// its columns (23,935 of 25,650). It gets the order only for a link that returns its id.</para>
     /// <para>Left as they are, because they are complete and the added order is refused: grouped queries, links of a
-    /// type other than inner and outer (<c>exists</c>, <c>in</c>, <c>any</c>, <c>matchfirstrowusingcrossapply</c>
+    /// type other than inner, outer and natural (<c>exists</c>, <c>in</c>, <c>any</c>, <c>matchfirstrowusingcrossapply</c>
     /// and the like) with everything below them, and a link to a single record, which is one that is joined by the
     /// id of the linked table.</para>
     /// <para>When Dataverse does not describe a linked table, the first page is sent as written, so that a query of
@@ -748,9 +748,9 @@ internal class QueryExecutor : IQueryExecutor
                     $"{refusal} Without its id column the rows of a query with such a link cannot be read completely over several pages, so page {page} was not read.");
             }
 
-            // A link without from is taken as one to several rows: the order does no harm where it is not needed.
+            // Without from, Dataverse joins by the linked table's id (seen), so that is a link to a single record too.
             var joinedBy = link.Attribute("from")?.Value.Trim();
-            if (!id.Equals(joinedBy, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrEmpty(joinedBy) && !id.Equals(joinedBy, StringComparison.OrdinalIgnoreCase))
             {
                 toMany.Add((link, table, id));
             }
@@ -761,26 +761,83 @@ internal class QueryExecutor : IQueryExecutor
             return null;
         }
 
-        if (IsTrue(fetchElement.Attribute("distinct")))
-        {
-            return $"the query is distinct and links to several rows of {toMany[0].Table}";
-        }
+        // A distinct query takes the order only where the id is among the link's columns: there it loses rows without
+        // it, also by the page number (25,611 different rows of 25,650 at 500 a page). Where it is not, the order
+        // would add the id to what makes rows different (25,650 rows instead of 2,688).
+        var distinct = IsTrue(fetchElement.Attribute("distinct"));
+        var toOrder = toMany
+            .Where(link => !IsOrderedBy(fetchElement, link.Link, link.Id) && (!distinct || Selects(link.Link, link.Id)))
+            .ToList();
 
-        foreach (var (link, _, id) in toMany)
+        // Dataverse sorts by the orders of the main table, then by those of each link in the order of the document.
+        // An id added to a link would so come before an order that the query has in a later or deeper link, and
+        // overrule it (seen: 401 breaks in assembly > type > step sorted by the step's rank).
+        var links = fetchElement.Descendants("link-entity").ToList();
+        var overrules = toOrder.Any(added =>
+            links.Skip(links.IndexOf(added.Link) + 1).Any(later => later.Elements("order").Any()));
+        if (!overrules)
         {
-            if (!IsOrderedBy(fetchElement, link, id))
+            foreach (var (link, _, id) in toOrder)
             {
                 link.Add(new XElement("order", new XAttribute("attribute", id)));
             }
         }
+        else if (fetchElement.Element("entity") is { } entity)
+        {
+            // Then every order goes to the main table, named by its link's alias: the query's own in the sequence
+            // that Dataverse uses, and the ids after them.
+            foreach (var link in links.Where(link => link.AncestorsAndSelf("link-entity").All(GivesRows)))
+            {
+                foreach (var order in link.Elements("order").Where(order => order.Attribute("entityname") is null).ToList())
+                {
+                    order.Remove();
+                    order.SetAttributeValue("entityname", AliasOf(entity, link));
+                    entity.Add(order);
+                }
+            }
 
-        return $"the query links to several rows of {toMany[0].Table}";
+            foreach (var (link, _, id) in toOrder)
+            {
+                entity.Add(new XElement("order", new XAttribute("entityname", AliasOf(entity, link)), new XAttribute("attribute", id)));
+            }
+        }
+
+        return distinct
+            ? $"the query is distinct and links to several rows of {toMany[0].Table}"
+            : $"the query links to several rows of {toMany[0].Table}";
+    }
+
+    /// <summary>Whether the link returns that column: named, or with all of its columns.</summary>
+    private static bool Selects(XElement link, string column)
+        => link.Element("all-attributes") != null
+            || link.Elements("attribute").Any(a => string.Equals(a.Attribute("name")?.Value.Trim(), column, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The link's alias; one without gets the alias that Dataverse would make up for it, as in <see cref="NameJoinedTables"/>.</summary>
+    private static string AliasOf(XElement entityElement, XElement link)
+    {
+        if (link.Attribute("alias")?.Value is { Length: > 0 } alias)
+        {
+            return alias;
+        }
+
+        var joined = JoinedTables(entityElement).ToList();
+        var used = joined.Select(other => other.Attribute("alias")?.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var number = joined.IndexOf(link) + 1;
+        while (!used.Add($"{link.Attribute("name")?.Value}{number}"))
+        {
+            number++;
+        }
+
+        alias = $"{link.Attribute("name")?.Value}{number}";
+        link.SetAttributeValue("alias", alias);
+        return alias;
     }
 
     private static bool GivesRows(XElement link)
         => link.Attribute("link-type")?.Value.Trim() is not { Length: > 0 } type
             || type.Equals("inner", StringComparison.OrdinalIgnoreCase)
-            || type.Equals("outer", StringComparison.OrdinalIgnoreCase);
+            || type.Equals("outer", StringComparison.OrdinalIgnoreCase)
+            || type.Equals("natural", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether the query orders the link's rows by that column, inside the link or from the main table by the link's alias.</summary>
     private static bool IsOrderedBy(XElement fetchElement, XElement link, string column)
