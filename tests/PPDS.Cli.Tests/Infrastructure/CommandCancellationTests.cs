@@ -15,7 +15,7 @@ public sealed class CommandCancellationTests : IDisposable
 
     public void Dispose() => _folder.Delete(recursive: true);
 
-    [SignalFact]
+    [Fact]
     public async Task CtrlC_DuringARequestOfMoreThanTwoSeconds_ReportsTheCounts()
     {
         var (exit, output, error) = await RunAsync(slowSeconds: 4, signals: 1);
@@ -30,7 +30,7 @@ public sealed class CommandCancellationTests : IDisposable
         int Count(string name) => data.GetProperty(name).GetInt32();
     }
 
-    [SignalFact]
+    [Fact]
     public async Task CtrlC_WhileARecordIsCreated_WaitsAndReportsItsId()
     {
         var (exit, output, error) = await StartAsync(slowSeconds: 4, signals: 1,
@@ -44,7 +44,7 @@ public sealed class CommandCancellationTests : IDisposable
         Assert.Equal(ExitCodes.Success, exit);
     }
 
-    [SignalFact]
+    [Fact]
     public async Task SecondCtrlC_EndsTheProcessWithoutWaiting()
     {
         var (exit, output, error) = await RunAsync(slowSeconds: 3600, signals: 2);
@@ -115,6 +115,14 @@ public sealed class CommandCancellationTests : IDisposable
         }
 
         start.Environment["PPDS_CONFIG_DIR"] = _folder.FullName;
+        if (OperatingSystem.IsWindows())
+        {
+            // A console of its own, without a window: Ctrl+C reaches every process of a console, so in this one's it would
+            // stop the test run too.
+            start.CreateNoWindow = true;
+            start.RedirectStandardInput = true;
+        }
+
         using var process = Process.Start(start)!;
         using var bound = new CancellationTokenSource(HangBackstop.Bound);
         try
@@ -152,16 +160,14 @@ public sealed class CommandCancellationTests : IDisposable
 
     private static void Interrupt(Process process)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            process.StandardInput.WriteLine(); // The process presses Ctrl+C in its own console.
+            process.StandardInput.Flush();
+            return;
+        }
+
         using var kill = Process.Start(new ProcessStartInfo("kill", ["-INT", $"{process.Id}"]) { UseShellExecute = false })!;
         kill.WaitForExit();
-    }
-
-    /// <summary>Windows can send Ctrl+C only to a whole console, which would stop the test run too.</summary>
-    private sealed class SignalFactAttribute : FactAttribute
-    {
-        public SignalFactAttribute()
-        {
-            if (OperatingSystem.IsWindows()) Skip = "A single process can't be sent Ctrl+C on Windows.";
-        }
     }
 }
