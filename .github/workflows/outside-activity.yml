@@ -1,0 +1,87 @@
+name: Outside activity
+
+# Looks once a day for issues, pull requests, comments and reviews from people outside the project.
+# Nothing new: the run ends green and nobody hears of it. Something new, or a check that failed:
+# it wakes Claude. If Claude can't be woken, it opens an issue assigned to the owner.
+# The log is public: it shows links and times only.
+on:
+  schedule:
+    - cron: '23 11 * * *'
+  workflow_dispatch:
+    inputs:
+      test_wake:
+        description: Wake Claude without checking first
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/outside-activity.yml
+      - scripts/ci/check_outside_activity.py
+
+concurrency:
+  group: outside-activity-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.repository == 'joshsmithxrm/power-platform-developer-suite'
+    permissions:
+      contents: read
+      actions: read  # The last successful run is where the next check starts.
+      issues: read
+      pull-requests: read
+      discussions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      reported: ${{ steps.check.outputs.reported }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Try the check without waking anyone
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci/check_outside_activity.py --since "$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+      - name: Check, and wake Claude when there is something to report
+        id: check
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The address is no secret: only the token can start the task, and it can do nothing else.
+          CLAUDE_WAKE_URL: https://api.anthropic.com/v1/claude_code/routines/trig_01FF79xgJxH37Zz14tuek4wq/fire
+          CLAUDE_WAKE_TOKEN: ${{ secrets.CLAUDE_WAKE_TOKEN }}
+        run: python scripts/ci/check_outside_activity.py --scheduled ${{ inputs.test_wake && '--test-wake' || '' }}
+
+  report:
+    needs: check
+    if: >-
+      always() && github.event_name != 'pull_request' &&
+      (needs.check.result == 'failure' || needs.check.result == 'cancelled') &&
+      needs.check.outputs.reported != 'true'
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LINK: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='The check for outside activity needs attention'
+          body="The check failed or could not report what it found. Run: $LINK"
+          issue=$(gh issue list --state open --search "$title in:title" --json number,title | jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty')
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body" --assignee joshsmithxrm
+          fi
