@@ -92,7 +92,7 @@ public class QueryExecutorJoinedTableTests
             client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryBase query, CancellationToken _) => Answer(((FetchExpression)query).Query));
             client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((OrganizationRequest request, CancellationToken _) => new RetrieveMultipleResponse
+                .ReturnsAsync((OrganizationRequest request, CancellationToken _) => TableDescriptions.AnswerIfAsked(request) ?? new RetrieveMultipleResponse
                 {
                     Results = { ["EntityCollection"] = Answer(((FetchExpression)((RetrieveMultipleRequest)request).Query).Query) }
                 });
@@ -170,7 +170,7 @@ public class QueryExecutorJoinedTableTests
     }
 
     [Theory]
-    [InlineData("<fetch><entity name='account'><attribute name='name'/><link-entity name='contact' from='a' to='b'/></entity></fetch>")]
+    [InlineData("<fetch><entity name='account'><attribute name='name'/><link-entity name='contact' from='contactid' to='b'/></entity></fetch>")]
     [InlineData("<fetch aggregate='true'><entity name='account'><link-entity name='contact' from='a' to='b'><attribute name='name' alias='n' groupby='true'/></link-entity></entity></fetch>")]
     public async Task ATableThatNeedsNoAlias_IsSentAsWritten(string fetchXml)
     {

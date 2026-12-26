@@ -55,6 +55,11 @@ public class QueryExecutorChoiceOrderPagingTests
         _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((OrganizationRequest r, CancellationToken _) =>
             {
+                if (TableDescriptions.AnswerIfAsked(r) is { } table)
+                {
+                    return table;
+                }
+
                 var request = (RetrieveAttributeRequest)r;
                 _columnsAsked.Add($"{request.EntityLogicalName}.{request.LogicalName}");
                 if (request.LogicalName == "refused")

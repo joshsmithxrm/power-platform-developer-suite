@@ -80,6 +80,7 @@ internal class QueryExecutor : IQueryExecutor
         var isAggregate = string.Equals(fetchElement.Attribute("aggregate")?.Value, "true", StringComparison.OrdinalIgnoreCase);
 
         // Extract column metadata before execution
+        await OrderLinkedRowsAsync(fetchElement, cancellationToken).ConfigureAwait(false);
         NameJoinedTables(entityElement, isAggregate);
         var columns = ExtractColumns(entityElement, isAggregate);
 
@@ -198,6 +199,7 @@ internal class QueryExecutor : IQueryExecutor
 
         var isAggregate = string.Equals(fetchElement.Attribute("aggregate")?.Value, "true", StringComparison.OrdinalIgnoreCase);
 
+        await OrderLinkedRowsAsync(fetchElement, cancellationToken).ConfigureAwait(false);
         NameJoinedTables(entityElement, isAggregate);
         var columns = ExtractColumns(entityElement, isAggregate);
 
@@ -688,6 +690,98 @@ internal class QueryExecutor : IQueryExecutor
 
         _choiceColumns[key] = isChoice;
         return isChoice;
+    }
+
+    /// <summary>
+    /// Adds, as the last order inside each link that can give several rows for one row of its parent, the id of the
+    /// linked rows. Without it Dataverse loses rows of such a query between the pages and still says that no more
+    /// follow, whatever the order: 5,000 of 26,769 for solutions with their components, 23,935 of 25,650 for messages
+    /// with their steps. With it, Dataverse gives no paging cookie, reads the pages by their number, and every row
+    /// comes exactly once. The order has to be there from the first page on. It goes after the orders that the query
+    /// has in that link, and nothing is added to the main table, whose orders come before those of every link.
+    /// </summary>
+    /// <remarks>
+    /// Left as they are, because they are complete and the added order makes them wrong or is refused: grouped and
+    /// <c>distinct</c> queries, links of a type other than inner and outer (<c>exists</c>, <c>in</c>, <c>any</c>,
+    /// <c>matchfirstrowusingcrossapply</c> and the like), and a link to a single record, which is one that is joined
+    /// by the id of the linked table.
+    /// </remarks>
+    private async Task OrderLinkedRowsAsync(XElement fetchElement, CancellationToken cancellationToken)
+    {
+        if (IsTrue(fetchElement.Attribute("aggregate")) || IsTrue(fetchElement.Attribute("distinct")))
+        {
+            return;
+        }
+
+        foreach (var link in fetchElement.Descendants("link-entity").ToList())
+        {
+            var type = link.Attribute("link-type")?.Value.Trim();
+            if (!string.IsNullOrEmpty(type)
+                && !type.Equals("inner", StringComparison.OrdinalIgnoreCase)
+                && !type.Equals("outer", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var table = link.Attribute("name")?.Value.Trim();
+            var joinedBy = link.Attribute("from")?.Value.Trim();
+            if (string.IsNullOrEmpty(table) || string.IsNullOrEmpty(joinedBy))
+            {
+                continue; // not a link that Dataverse accepts; its answer says so
+            }
+
+            var id = await PrimaryIdAsync(table, cancellationToken).ConfigureAwait(false);
+            if (joinedBy.Equals(id, StringComparison.OrdinalIgnoreCase))
+            {
+                continue; // at most one linked row for each row of the parent
+            }
+
+            var ordered = link.Elements("order").Any(order =>
+                order.Attribute("entityname") is null
+                && string.Equals(order.Attribute("attribute")?.Value.Trim(), id, StringComparison.OrdinalIgnoreCase));
+            if (!ordered)
+            {
+                link.Add(new XElement("order", new XAttribute("attribute", id)));
+            }
+        }
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _primaryIds = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The name of the table's id column, asked once for each table.</summary>
+    private async Task<string> PrimaryIdAsync(string table, CancellationToken cancellationToken)
+    {
+        if (_primaryIds.TryGetValue(table, out var known))
+        {
+            return known;
+        }
+
+        try
+        {
+            await using var client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            var response = (RetrieveEntityResponse)await client.ExecuteAsync(
+                // Logical names are lower case; FetchXML is read without regard to case, a metadata request is not.
+                new RetrieveEntityRequest { LogicalName = table.ToLowerInvariant(), EntityFilters = EntityFilters.Entity }, cancellationToken)
+                .ConfigureAwait(false);
+            var id = response.EntityMetadata.PrimaryIdAttribute;
+            if (string.IsNullOrEmpty(id))
+            {
+                throw new QueryExecutionException(
+                    QueryErrorCode.ExecutionFailed,
+                    $"Dataverse names no id column for the table {table} that the query links to. Without it the linked rows cannot be read completely, so the query was not run.");
+            }
+
+            _primaryIds[table] = id;
+            return id;
+        }
+        catch (FaultException<OrganizationServiceFault> fault)
+        {
+            // Not knowing the id is no reason to send the query without the order: it would lose rows without a word.
+            throw new QueryExecutionException(
+                QueryErrorCode.ExecutionFailed,
+                $"Dataverse did not describe the table {table} that the query links to: {fault.Message} Without its id column the linked rows cannot be read completely, so the query was not run.",
+                fault);
+        }
     }
 
     private static QueryExecutionException PageWithoutCookieRefused(

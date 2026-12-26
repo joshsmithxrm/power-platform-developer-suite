@@ -119,6 +119,14 @@ public static class FetchCommand
         {
             OutputFile.EnsureNew(output);
 
+            // A cookie alone is sent as page 1, and Dataverse then returns the first page again without a word.
+            if (!string.IsNullOrEmpty(pagingCookie) && page is null)
+            {
+                throw new PpdsException(
+                    ErrorCodes.Validation.RequiredField,
+                    "--paging-cookie needs --page: give the number of the page that the cookie leads to, which is the page it came with plus one. Without it the first page would come again.");
+            }
+
             // Get the FetchXML from the appropriate source
             var query = await GetFetchXmlAsync(fetchXml, file, stdin, cancellationToken);
 

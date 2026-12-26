@@ -45,7 +45,7 @@ public static class QueryCommandGroup
     /// </summary>
     public static readonly Option<string?> PagingCookieOption = new("--paging-cookie")
     {
-        Description = "Paging cookie from previous query for continuation"
+        Description = "Paging cookie of the previous page; give it together with --page"
     };
 
     /// <summary>
