@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.1.0] - Unreleased
 
-Plugin Traces has a new design, the first of the screens that get one (#2577).
+Plugin Traces has a new design, the first of the screens that get one (#2577). The rest of this release makes the other screens more reliable.
+
+**Check your data if you used an earlier version.** Some of the faults fixed here could change something other than what you chose, such as another web resource or another profile. [The notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/data-correctness-2.0.md) says which versions are affected and what to check. It also covers the PPDS CLI, which the extension contains.
 
 ### Added
 
@@ -35,6 +37,7 @@ Plugin Traces has a new design, the first of the screens that get one (#2577).
 - **Web Resources: Publish no longer publishes rows that do not look selected** — every clicked row, and every file opened from its name, stayed chosen while only the row clicked last was highlighted. Every chosen row is now highlighted, the **Publish** button shows how many there are, and opening a file selects nothing.
 - **A notebook file that cannot be read is no longer replaced** — a `.ppdsnb` file with merge conflict markers or a hand-editing mistake opened as a notebook with one example query, and the next save wrote that over the file. The notebook now shows an error and the file stays as it is; open it as text to repair it.
 - **Environment Variables: editing a text value keeps its line breaks** — the edit form showed a text value in a one-line input, so **Save** wrote the lines back joined into one. It now uses a text area, as for JSON.
+- **Profiles: a failed new profile no longer deletes the secret of another one** — when creating a profile failed, the stored secret of every other profile with the same application ID or user name was deleted, so they could not sign in any more. The secret is now stored only after the sign-in succeeded.
 - The Web Resources screen stopped answering for up to half a minute while it loaded a very large list. It can now be used while the rest of the list loads, and the list keeps its place. (#2632)
 - **FetchXML to SQL keeps nested filters, and says what it leaves out** — switching a query to SQL in the Data Explorer or a notebook turned "active and (Oslo or Bergen)" into three conditions joined with AND, dropped conditions after a nested filter, and put the filter of a joined table on the main one, all without a word. Nested filters and several filters are now converted as they are. For what it cannot convert, such as a filter on a joined table, a join inside a join or an operator like `last-x-days`, both show a warning. `count` becomes `TOP`, and `&amp;` in a value becomes `&`.
 - **Plugins: an assembly with the name of one inside a package is listed** — the panel compared names, so it left out such an assembly together with its steps. It now leaves out only the package's own assemblies.
@@ -49,6 +52,8 @@ Plugin Traces has a new design, the first of the screens that get one (#2577).
 - The question when a web resource was changed in the environment had two **Cancel** buttons. (#2626)
 - **Modified On and Created On sort by date** — in Web Resources, Environment Variables and Connection References these columns sorted by the name of the month. They now sort by date.
 - **Connection References: search finds references further down the list** — in a long list the search could count a match and show an empty list, and a click on a column heading brought back references that did not match. The list now holds exactly the matches.
+- **Data Explorer: Load More and export return every row** — FetchXML sorted by a choice column, or from a table to its many side, such as solutions with their components, lost rows after the first page without a word.
+- **Breaking:** the export refuses a `distinct` FetchXML query from a table to its many side that has no `order` and more than one page, and **Load More** is not offered for it, because rows could be missing. Add an `order`; none is needed where the query returns the linked table's id. This is a data-safety fix under docs/VERSIONING.md 3.4.
 - **Data Explorer: sorting FetchXML results orders dates and amounts by value** — they sorted by the text shown, a click on a heading showed the filtered-out rows again, and **Load More** dropped the order. Sorting now keeps to the filter and holds for the rows that are loaded later.
 - **Open in Notebook keeps the Data Explorer's environment** — the new notebook was not bound to an environment, so its queries ran on the profile's default. It is now bound to the environment of the panel.
 - **A notebook opened from the query history keeps the query's environment** — the notebook button in **Query History** passed on only the query, so the notebook was not bound to an environment and ran on the profile's default one. The history lists the queries of that same environment, so the result was wrong only when the default was changed afterwards. The notebook is now bound to the environment the query ran on and stays there.
