@@ -135,6 +135,7 @@ Thanks to [@jklosinski](https://github.com/jklosinski), who reported #2229.
 - `ppds_query_fetch` no longer loses rows of a FetchXML query that has its own `page` and `paging-cookie` and is sorted by a choice column or has `useraworderby`. The page is read by its number, and the cookie is not sent.
 - `ppds_query_fetch` returns every row, up to 50,000, of a FetchXML query that links a table to its many side and has its own `page`. Dataverse lost rows of such a query between the pages and reported the result as complete.
 - `ppds_query_fetch` reports more rows on the page that reaches row 50,000 of a FetchXML query that is sorted by a column of a linked table, and fails on the empty page after it, saying that rows may be missing. Both looked like the end of a complete result.
+- `ppds_query_fetch` says why PPDS did not read a page of a FetchXML query, and what to change: the empty page after row 50,000, a later page that Dataverse refused when it was asked for by its number, and a page that was not sent because Dataverse did not describe a linked table. The answer was "The request failed (Query.ExecutionFailed). See server logs for details." Record ids and stack traces in Dataverse's part of the text are left out. The error code is unchanged.
 - `ppds_solutions_components` returns every component of a solution with more than 5,000, and the names of forms, global choices and field security profiles.
 
 ### PPDS.Dataverse

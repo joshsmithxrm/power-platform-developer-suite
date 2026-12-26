@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
 using ModelContextProtocol;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Dataverse.Query.Execution;
 using PPDS.Dataverse.Security;
 
 namespace PPDS.Mcp.Infrastructure;
@@ -95,7 +96,7 @@ public static class McpToolErrorHelper
     /// For a tool that only reads: says why Dataverse refused the read, so an agent can correct its request or choose
     /// another way (#2357). <see cref="DataverseRefusal"/> words the reason, as for the
     /// daemon. A <see cref="PpdsException"/> keeps its code and message, and
-    /// the reason follows. Every other failure is reported as <see cref="ThrowStructuredError(Exception)"/> does.
+    /// the reason follows. A query that PPDS did not send or read to its end keeps PPDS's account of it. Every other failure is reported as <see cref="ThrowStructuredError(Exception)"/> does.
     /// </summary>
     /// <param name="ex">The originating exception.</param>
     /// <param name="table">The table the caller named, for a tool that reads one table.</param>
@@ -103,6 +104,11 @@ public static class McpToolErrorHelper
     public static void ThrowReadError(Exception ex, string? table = null)
     {
         ThrowIfSignInIsNeeded(ex);
+
+        // PPDS's own account of a query that it did not send or did not read to its end, such as a page after row
+        // 50,000 of a query that Dataverse cuts there: the text says what happened and what to change.
+        if (ex is QueryExecutionException query)
+            ThrowStructuredError(new PpdsException(query.ErrorCode, QueryMessage(query), ex));
 
         for (var cause = ex; cause is not null; cause = cause.InnerException)
         {
@@ -127,6 +133,22 @@ public static class McpToolErrorHelper
             ThrowStructuredError(own);
         ThrowStructuredError(ex);
     }
+
+    /// <summary>
+    /// The message of a query error for a client. Where it quotes Dataverse, the quote is the one that
+    /// <see cref="DataverseRefusal"/> gives, and whatever else it holds loses record ids, stack traces and secrets.
+    /// </summary>
+    internal static string QueryMessage(QueryExecutionException query)
+    {
+        var message = DataverseRefusal.Message(new PpdsException(query.ErrorCode, query.Message, query));
+        message = ConnectionStringRedactor.RedactExceptionMessage(StackTraceText.Replace(message, ""));
+        return RecordIdText.Replace(message, "(id)");
+    }
+
+    // As in DataverseRefusal: Dataverse can add the stack trace of its own code to its text.
+    private static readonly Regex StackTraceText = new(@"\r?\n[ \t]*at [^\s(]+\(.*", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+    private static readonly Regex RecordIdText = new(@"\{?\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b\}?|\b[0-9a-f]{32}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
     /// The saved sign-in is missing or cannot be read and no window may open, or another account signed in: PPDS's own
