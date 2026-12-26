@@ -294,11 +294,9 @@ public class SolutionService : ISolutionService
                 SolutionComponent.Fields.ComponentType,
                 SolutionComponent.Fields.RootComponentBehavior,
                 SolutionComponent.Fields.IsMetadata),
-            Orders =
-            {
-                new OrderExpression(SolutionComponent.Fields.ComponentType, OrderType.Ascending),
-                new OrderExpression(SolutionComponent.Fields.SolutionComponentId, OrderType.Ascending) // a unique sort keeps the pages apart
-            },
+            // Paged by the id alone. Sorted by the component type first, Dataverse leaves rows out between pages: of a
+            // solution with 26,808 components it returned 22,308. The rows are put in order by type after the read.
+            Orders = { new OrderExpression(SolutionComponent.Fields.SolutionComponentId, OrderType.Ascending) },
             PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 }
         };
 
@@ -367,7 +365,7 @@ public class SolutionService : ISolutionService
                 typeName,
                 e.GetAttributeValue<OptionSetValue>(SolutionComponent.Fields.RootComponentBehavior)?.Value ?? 0,
                 e.GetAttributeValue<bool?>(SolutionComponent.Fields.IsMetadata) ?? false);
-        }).ToList();
+        }).OrderBy(c => c.ComponentType).ToList(); // a stable sort: within a type the rows stay in the order of their ids
 
         // Log any component types that couldn't be resolved from either the option set or hardcoded dictionary
         var unresolvedTypes = components

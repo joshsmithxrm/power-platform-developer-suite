@@ -511,7 +511,7 @@ public class SolutionServiceTests
         var rows = Enumerable.Range(1, total).Select(i => new Entity("solutioncomponent", Guid.NewGuid())
         {
             ["objectid"] = Guid.NewGuid(),
-            ["componenttype"] = new OptionSetValue(i <= pageSize ? 2 : 61)
+            ["componenttype"] = new OptionSetValue(i % 2 == 0 ? 2 : 61) // the types are mixed across the pages
         }).ToList();
         var requestedPages = new List<int>();
         var client = new Mock<IPooledClient>();
@@ -520,8 +520,8 @@ public class SolutionServiceTests
             .ReturnsAsync((QueryBase q, CancellationToken _) =>
             {
                 var query = (QueryExpression)q;
-                query.Orders.Select(o => o.AttributeName).Should().Equal(["componenttype", "solutioncomponentid"],
-                    "only a unique sort keeps the pages from overlapping");
+                query.Orders.Select(o => o.AttributeName).Should().Equal(["solutioncomponentid"],
+                    "paged while sorted by the component type first, Dataverse leaves rows out between pages");
                 var page = Math.Max(1, query.PageInfo?.PageNumber ?? 1);
                 requestedPages.Add(page);
                 query.PageInfo?.PagingCookie.Should().Be(page == 1 ? null : $"cookie{page - 1}");
@@ -537,7 +537,10 @@ public class SolutionServiceTests
 
         var components = await CreateService(pool.Object).GetComponentsAsync(Guid.NewGuid());
 
-        components.Select(c => c.Id).Should().Equal(rows.Select(r => r.Id));
+        components.Should().HaveCount(total);
+        components.Select(c => c.Id).Should().Equal(
+            rows.Where((_, i) => (i + 1) % 2 == 0).Concat(rows.Where((_, i) => (i + 1) % 2 != 0)).Select(r => r.Id),
+            "the rows are ordered by type after the read, and stay in the order of the read within a type");
         requestedPages.Should().Equal(1, 2, 3);
     }
 }
