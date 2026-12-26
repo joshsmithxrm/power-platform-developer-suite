@@ -16,6 +16,9 @@
 > **Using PPDS 1.x? Update to 2.0.** SQL in 1.x can return or change the wrong rows, deleting plug-in traces can remove more than you asked for, and a profiles file that 1.x cannot read is deleted. All three are fixed in 2.0.0. Read the notices about [SQL](website/docs/reference/releases/data-correctness-1x.md), [plug-in traces](website/docs/reference/releases/trace-deletion-1x.md) and [saved profiles](website/docs/reference/releases/saved-profiles-1x.md).
 
 > [!WARNING]
+> **Did you use PPDS before 2.1.0? Update and check your data.** Some commands and panels could change something other than what you chose, or import, load or export wrong data, and still report success. [Read the notice](website/docs/reference/releases/data-correctness-2.0.md), which says what to check.
+
+> [!WARNING]
 > **Did you use `ppds data import` before 2.0.2?** With a user mapping, it can replace the user in a column of an existing record, such as a reviewer, with the user who ran the import. Update to 2.0.2 and [read the notice](website/docs/reference/releases/user-columns-import.md), which says what to check.
 
 > [!WARNING]
