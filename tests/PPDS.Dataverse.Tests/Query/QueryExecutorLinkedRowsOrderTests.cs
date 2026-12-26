@@ -58,7 +58,7 @@ public class QueryExecutorLinkedRowsOrderTests
     private EntityCollection Rows(string fetchXml)
     {
         _sent.Add(fetchXml);
-        return new EntityCollection([new Entity("solution", Guid.NewGuid())]) { EntityName = "solution", MoreRecords = _sent.Count < _pages };
+        return new EntityCollection([new Entity("solution", Guid.NewGuid())]) { EntityName = "solution", MoreRecords = _sent.Count < _pages, PagingCookie = "<cookie from=\"dataverse\" />" };
     }
 
     /// <summary>The orders of the query as sent, each as <c>table: column</c>, in the order of the document.</summary>
@@ -117,24 +117,120 @@ public class QueryExecutorLinkedRowsOrderTests
         Assert.Equal(["solutioncomponent"], _tablesAsked);
     }
 
-    /// <summary>These are complete as they are; the added order makes them wrong or Dataverse refuses it.</summary>
+    /// <summary>These are complete as they are, and Dataverse refuses the added order.</summary>
     [Theory]
-    [InlineData("distinct='true'", "")]
-    [InlineData("distinct='1'", "")]
     [InlineData("aggregate='true'", "")]
     [InlineData("", "link-type='exists'")]
     [InlineData("", "link-type='in'")]
     [InlineData("", "link-type='any'")]
     [InlineData("", "link-type='not any'")]
     [InlineData("", "link-type='matchfirstrowusingcrossapply'")]
-    public async Task OtherKindsOfQueriesAndLinks_AreSentAsWritten(string ofFetch, string ofLink)
+    public async Task OtherKindsOfQueriesAndLinks_AreSentAsWritten_WithTheirCookie(string ofFetch, string ofLink)
     {
         var query = Fetch($"<link-entity name='solutioncomponent' from='solutionid' to='solutionid' {ofLink}/>", ofFetch);
 
-        await _executor.ExecuteFetchXmlAsync(query);
+        await _executor.ExecuteFetchXmlAsync(query, pageNumber: 2, pagingCookie: "<cookie />");
+
+        Assert.Empty(Orders(Assert.Single(_sent)));
+        Assert.Equal("<cookie />", XDocument.Parse(_sent[0]).Root!.Attribute("paging-cookie")?.Value);
+        Assert.Empty(_tablesAsked);
+    }
+
+    /// <summary>Dataverse refuses an order inside an exists link, also on an inner link nested in it.</summary>
+    [Theory]
+    [InlineData("exists")]
+    [InlineData("any")]
+    public async Task ALinkBelowALinkThatGivesNoRows_GetsNoOrder(string type)
+    {
+        await _executor.ExecuteFetchXmlAsync(Fetch(
+            $"<link-entity name='solutioncomponent' from='solutionid' to='solutionid' link-type='{type}'>" +
+            "<link-entity name='dependency' from='dependentcomponentobjectid' to='objectid'/></link-entity>"));
 
         Assert.Empty(Orders(Assert.Single(_sent)));
         Assert.Empty(_tablesAsked);
+    }
+
+    /// <summary>
+    /// A distinct query gets no order, which would change its rows, but with the ids among its columns it loses rows
+    /// with the cookie as well (seen: 23,935 of 25,650). It is read by the page number.
+    /// </summary>
+    [Theory]
+    [InlineData("distinct='true'")]
+    [InlineData("distinct='1'")]
+    public async Task ADistinctQueryWithSuchALink_GetsNoOrder_AndIsReadWithoutTheCookie(string distinct)
+    {
+        var query = Fetch("<order attribute='uniquename'/>" + Components, distinct + " page='2' paging-cookie='&lt;cookie written=&quot;1&quot; /&gt;'");
+
+        var result = await _executor.ExecuteFetchXmlAsync(query, pageNumber: 2, pagingCookie: "<cookie given=\"1\" />");
+
+        var sent = XDocument.Parse(Assert.Single(_sent)).Root!;
+        Assert.Equal(["solution: uniquename"], Orders(_sent[0]));
+        Assert.Equal("2", sent.Attribute("page")?.Value);
+        Assert.Null(sent.Attribute("paging-cookie"));
+        Assert.Equal(2, result.PageNumber);
+    }
+
+    [Fact]
+    public async Task ADistinctQueryWithALinkToOneRecord_KeepsItsCookie()
+    {
+        var query = Fetch("<link-entity name='publisher' from='publisherid' to='publisherid'/>", "distinct='true'");
+
+        await _executor.ExecuteFetchXmlAsync(query, pageNumber: 2, pagingCookie: "<cookie />");
+
+        Assert.Equal("<cookie />", XDocument.Parse(Assert.Single(_sent)).Root!.Attribute("paging-cookie")?.Value);
+    }
+
+    /// <summary>A cookie from an earlier version, given or written in the query, would start the loss again.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task AGivenOrWrittenCookie_IsNotSentBesideTheOrder(int page)
+    {
+        var query = Fetch(Components, "paging-cookie='&lt;cookie written=&quot;1&quot; /&gt;'");
+
+        await _executor.ExecuteFetchXmlAsync(query, page, "<cookie given=\"1\" />");
+
+        var sent = XDocument.Parse(Assert.Single(_sent)).Root!;
+        Assert.Null(sent.Attribute("paging-cookie"));
+        Assert.Equal(page.ToString(), sent.Attribute("page")?.Value);
+        Assert.Equal(["solutioncomponent: solutioncomponentid"], Orders(_sent[0]));
+    }
+
+    [Fact]
+    public async Task AllPages_DoNotPassOnTheCookieThatAStandInReturns()
+    {
+        _pages = 3;
+
+        await _executor.ExecuteFetchXmlAllPagesAsync(Fetch(Components), maxRecords: null);
+
+        Assert.Equal(["1", "2", "3"], _sent.Select(sent => XDocument.Parse(sent).Root!.Attribute("page")?.Value));
+        Assert.All(_sent, sent => Assert.Null(XDocument.Parse(sent).Root!.Attribute("paging-cookie")));
+    }
+
+    /// <summary>Microsoft documents a link without from as valid. Whether it is to one record cannot be told, so it is ordered.</summary>
+    [Fact]
+    public async Task ALinkWithoutFrom_IsOrderedToo()
+    {
+        await _executor.ExecuteFetchXmlAsync(Fetch("<link-entity name='solutioncomponent' to='solutionid'/>"));
+
+        Assert.Equal(["solutioncomponent: solutioncomponentid"], Orders(Assert.Single(_sent)));
+    }
+
+    [Fact]
+    public async Task AnOrderByThatIdFromTheMainTable_ByTheLinksAlias_CountsAsOrdered()
+    {
+        await _executor.ExecuteFetchXmlAsync(Fetch("<order entityname='C' attribute='SolutionComponentId'/>" + Components));
+
+        Assert.Equal(["solution: SolutionComponentId"], Orders(Assert.Single(_sent)));
+    }
+
+    /// <summary>The result names the query as it was sent, so that a caller can see that it has an order to page by.</summary>
+    [Fact]
+    public async Task TheResult_NamesTheQueryWithItsAddedOrder()
+    {
+        var result = await _executor.ExecuteFetchXmlAsync(Fetch(Components));
+
+        Assert.Equal(["solutioncomponent: solutioncomponentid"], Orders(result.ExecutedFetchXml!));
     }
 
     [Fact]
@@ -168,14 +264,29 @@ public class QueryExecutorLinkedRowsOrderTests
         Assert.Equal(["solutioncomponent: solutioncomponentid"], Orders(Assert.Single(_sent)));
     }
 
+    /// <summary>Someone with few rights must not lose a query of one page, or a top query, that is complete today.</summary>
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData(1, "")]
+    [InlineData(null, "top='1'")]
+    public async Task ATableThatDataverseDoesNotDescribe_LeavesTheFirstPageAsWritten(int? page, string ofFetch)
+    {
+        var query = Fetch("<link-entity name='refused' from='solutionid' to='solutionid'/>", ofFetch);
+
+        await _executor.ExecuteFetchXmlAsync(query, page);
+
+        Assert.Empty(Orders(Assert.Single(_sent)));
+    }
+
     [Fact]
-    public async Task ATableThatDataverseDoesNotDescribe_StopsTheQuery_InsteadOfSendingItWithoutTheOrder()
+    public async Task ATableThatDataverseDoesNotDescribe_StopsALaterPage_InsteadOfSendingItWithoutTheOrder()
     {
         var refusal = await Assert.ThrowsAsync<QueryExecutionException>(() => _executor.ExecuteFetchXmlAsync(
-            Fetch("<link-entity name='refused' from='solutionid' to='solutionid'/>")));
+            Fetch("<link-entity name='refused' from='solutionid' to='solutionid'/>"), pageNumber: 2));
 
         Assert.Equal(QueryErrorCode.ExecutionFailed, refusal.ErrorCode);
         Assert.Contains("Dataverse did not describe the table refused that the query links to: Missing prvReadEntity.", refusal.Message);
+        Assert.Contains("so page 2 was not read", refusal.Message);
         Assert.Empty(_sent);
     }
 }

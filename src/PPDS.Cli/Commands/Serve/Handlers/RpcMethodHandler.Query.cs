@@ -183,7 +183,8 @@ public partial class RpcMethodHandler
                 request.Count,
                 ct));
 
-            var mapped = MapToResponse(result, query);
+            // The query as it was sent: an order that was added to it decides whether Load More can read the next page.
+            var mapped = MapToResponse(result, result.ExecutedFetchXml ?? query);
             mapped.QueryMode = "dataverse";
             return mapped;
         }, cancellationToken, profileIdentity: request.ProfileIdentity);
