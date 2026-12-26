@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.1.0] - Unreleased
 
-Plugin Traces has a new design, the first of the screens that get one (#2577).
+Plugin Traces has a new design, the first of the screens that get one (#2577). The rest of this release makes the other screens more reliable.
+
+**Check your data if you used an earlier version.** Some of the faults fixed here could change something other than what you chose, such as another web resource or another profile. [The notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/data-correctness-2.0.md) says which versions are affected and what to check. It also covers the PPDS CLI, which the extension contains.
 
 ### Added
 
@@ -35,6 +37,7 @@ Plugin Traces has a new design, the first of the screens that get one (#2577).
 - **Web Resources: Publish no longer publishes rows that do not look selected** — every clicked row, and every file opened from its name, stayed chosen while only the row clicked last was highlighted. Every chosen row is now highlighted, the **Publish** button shows how many there are, and opening a file selects nothing.
 - **A notebook file that cannot be read is no longer replaced** — a `.ppdsnb` file with merge conflict markers or a hand-editing mistake opened as a notebook with one example query, and the next save wrote that over the file. The notebook now shows an error and the file stays as it is; open it as text to repair it.
 - **Environment Variables: editing a text value keeps its line breaks** — the edit form showed a text value in a one-line input, so **Save** wrote the lines back joined into one. It now uses a text area, as for JSON.
+- **Profiles: a failed new profile no longer deletes the secret of another one** — when creating a profile failed, the stored secret of every other profile with the same application ID or user name was deleted, so they could not sign in any more. The secret is now stored only after the sign-in succeeded.
 - The Web Resources screen stopped answering for up to half a minute while it loaded a very large list. It can now be used while the rest of the list loads, and the list keeps its place. (#2632)
 - **FetchXML to SQL keeps nested filters, and says what it leaves out** — switching a query to SQL in the Data Explorer or a notebook turned "active and (Oslo or Bergen)" into three conditions joined with AND, dropped conditions after a nested filter, and put the filter of a joined table on the main one, all without a word. Nested filters and several filters are now converted as they are. For what it cannot convert, such as a filter on a joined table, a join inside a join or an operator like `last-x-days`, both show a warning. `count` becomes `TOP`, and `&amp;` in a value becomes `&`.
 - **Plugins: an assembly with the name of one inside a package is listed** — the panel compared names, so it left out such an assembly together with its steps. It now leaves out only the package's own assemblies.
