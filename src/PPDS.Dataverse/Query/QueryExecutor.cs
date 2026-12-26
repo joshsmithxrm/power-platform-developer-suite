@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Security;
+using System.ServiceModel;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Query.Execution;
@@ -95,6 +97,12 @@ internal class QueryExecutor : IQueryExecutor
 
         // Apply paging if specified
         var effectivePageNumber = pageNumber ?? 1;
+        var cookieLeftOut = await CookieLosesRowsAsync(fetchElement, effectivePageNumber, pagingCookie, cancellationToken).ConfigureAwait(false);
+        if (cookieLeftOut != null)
+        {
+            pagingCookie = null;
+        }
+
         if (pageNumber.HasValue || !string.IsNullOrEmpty(pagingCookie))
         {
             fetchElement.SetAttributeValue("page", effectivePageNumber.ToString());
@@ -120,8 +128,16 @@ internal class QueryExecutor : IQueryExecutor
             .ConfigureAwait(false);
 
         var fetchExpression = new FetchExpression(modifiedFetchXml);
-        var entityCollection = await client.RetrieveMultipleAsync(fetchExpression, cancellationToken)
-            .ConfigureAwait(false);
+        EntityCollection entityCollection;
+        try
+        {
+            entityCollection = await client.RetrieveMultipleAsync(fetchExpression, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (FaultException<OrganizationServiceFault> fault) when (cookieLeftOut != null)
+        {
+            throw PageWithoutCookieRefused(entityLogicalName, effectivePageNumber, cookieLeftOut, fault);
+        }
 
         stopwatch.Stop();
 
@@ -144,7 +160,8 @@ internal class QueryExecutor : IQueryExecutor
             PageNumber = effectivePageNumber,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = modifiedFetchXml,
-            IsAggregate = isAggregate
+            IsAggregate = isAggregate,
+            PagedByNumberOnly = cookieLeftOut != null
         };
     }
 
@@ -197,6 +214,12 @@ internal class QueryExecutor : IQueryExecutor
 
         // Apply paging if specified
         var effectivePageNumber = pageNumber ?? 1;
+        var cookieLeftOut = await CookieLosesRowsAsync(fetchElement, effectivePageNumber, pagingCookie, cancellationToken).ConfigureAwait(false);
+        if (cookieLeftOut != null)
+        {
+            pagingCookie = null;
+        }
+
         if (pageNumber.HasValue || !string.IsNullOrEmpty(pagingCookie))
         {
             fetchElement.SetAttributeValue("page", effectivePageNumber.ToString());
@@ -235,10 +258,16 @@ internal class QueryExecutor : IQueryExecutor
             request.Parameters["SuppressCallbackRegistrationExpanderJob"] = true;
         }
 
-        var response = (RetrieveMultipleResponse)await client.ExecuteAsync(request, cancellationToken)
-            .ConfigureAwait(false);
-
-        var entityCollection = response.EntityCollection;
+        EntityCollection entityCollection;
+        try
+        {
+            entityCollection = ((RetrieveMultipleResponse)await client.ExecuteAsync(request, cancellationToken)
+                .ConfigureAwait(false)).EntityCollection;
+        }
+        catch (FaultException<OrganizationServiceFault> fault) when (cookieLeftOut != null)
+        {
+            throw PageWithoutCookieRefused(entityLogicalName, effectivePageNumber, cookieLeftOut, fault);
+        }
 
         stopwatch.Stop();
 
@@ -261,7 +290,8 @@ internal class QueryExecutor : IQueryExecutor
             PageNumber = effectivePageNumber,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = modifiedFetchXml,
-            IsAggregate = isAggregate
+            IsAggregate = isAggregate,
+            PagedByNumberOnly = cookieLeftOut != null
         };
     }
 
@@ -363,7 +393,8 @@ internal class QueryExecutor : IQueryExecutor
                     $"Paging stopped: page {pageNumber} of the {entityLogicalName} query returned no rows but reported that more rows follow.");
             }
 
-            if (!string.IsNullOrEmpty(lastPage.PagingCookie) && !seenCookies.Add(lastPage.PagingCookie))
+            // Not when the cookie is left out anyway: it is not sent, so what it holds cannot repeat a page.
+            if (!lastPage.PagedByNumberOnly && !string.IsNullOrEmpty(lastPage.PagingCookie) && !seenCookies.Add(lastPage.PagingCookie))
             {
                 throw new QueryExecutionException(
                     QueryErrorCode.ExecutionFailed,
@@ -545,6 +576,86 @@ internal class QueryExecutor : IQueryExecutor
             ? $"{add} Or remove count=\"{pageSize}\", if all the rows fit on one page of 5,000."
             : add;
     }
+
+    /// <summary>
+    /// Says why a page after the first must be read by its number alone, or null when the cookie can be sent.
+    /// Dataverse sorts a choice column by its labels, and <c>useraworderby</c> by its numbers, but the cookie holds
+    /// the number of a value that has no label. Paged with the cookie, such a query loses rows between the pages and
+    /// still says that no more follow: 22,301 of 26,771 solution components sorted by component type. A second
+    /// order by the id does not help. Read by the page number, every row comes back.
+    /// </summary>
+    private async Task<string?> CookieLosesRowsAsync(
+        XElement fetchElement, int pageNumber, string? pagingCookie, CancellationToken cancellationToken)
+    {
+        if (pageNumber <= 1 || string.IsNullOrEmpty(pagingCookie))
+        {
+            return null; // nothing would be sent, or the first page, which starts at the top either way
+        }
+
+        if (IsTrue(fetchElement.Attribute("useraworderby")))
+        {
+            return "the query uses useraworderby";
+        }
+
+        if (IsTrue(fetchElement.Attribute("aggregate")))
+        {
+            return null; // grouped rows are ordered by their aliases and get no cookie
+        }
+
+        foreach (var order in fetchElement.Descendants("order"))
+        {
+            var table = order.Parent?.Attribute("name")?.Value;
+            var column = order.Attribute("attribute")?.Value;
+            if (string.IsNullOrWhiteSpace(table) || string.IsNullOrWhiteSpace(column))
+            {
+                continue;
+            }
+
+            if (await IsChoiceColumnAsync(table.Trim(), column.Trim(), cancellationToken).ConfigureAwait(false))
+            {
+                return $"the query sorts by the choice column {column.Trim()} of {table.Trim()}";
+            }
+        }
+
+        return null;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _choiceColumns = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether the column is a choice, a status or a status reason. Asked once for each column.</summary>
+    private async Task<bool> IsChoiceColumnAsync(string table, string column, CancellationToken cancellationToken)
+    {
+        var key = table + "." + column;
+        if (_choiceColumns.TryGetValue(key, out var known))
+        {
+            return known;
+        }
+
+        bool isChoice;
+        try
+        {
+            await using var client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            var response = (RetrieveAttributeResponse)await client.ExecuteAsync(
+                new RetrieveAttributeRequest { EntityLogicalName = table, LogicalName = column }, cancellationToken).ConfigureAwait(false);
+            isChoice = response.AttributeMetadata is PicklistAttributeMetadata or StateAttributeMetadata or StatusAttributeMetadata;
+        }
+        catch (FaultException<OrganizationServiceFault>)
+        {
+            return false; // no such column: the query itself says so
+        }
+
+        _choiceColumns[key] = isChoice;
+        return isChoice;
+    }
+
+    private static QueryExecutionException PageWithoutCookieRefused(
+        string table, int pageNumber, string reason, FaultException<OrganizationServiceFault> fault)
+        => new(
+            QueryErrorCode.ExecutionFailed,
+            $"Dataverse refused page {pageNumber} of the {table} query: {fault.Message} The page was asked for by its number, without the paging cookie, " +
+            $"because {reason}, and with the cookie Dataverse leaves rows out of such a query. The rows from page {pageNumber} on were not read. " +
+            "Sort by another column, or narrow the query with a filter.",
+            fault);
 
     private static bool IsTrue(XAttribute? attribute)
         => attribute?.Value.Trim() is { } value && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
