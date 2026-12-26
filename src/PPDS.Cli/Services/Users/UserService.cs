@@ -160,6 +160,7 @@ public class UserService : IUserService
             ColumnSet = new ColumnSet(true)
         };
         query.Criteria.AddCondition(SystemUser.Fields.DomainName, ConditionOperator.Equal, domainName);
+        query.AddOrder(SystemUser.Fields.SystemUserId, OrderType.Ascending); // an order keeps the pages apart
 
         // Read every page: one page with MoreRecords set is not proof that no other user has the name (#1937).
         var rows = await NameLookupPaging.RetrieveAllAsync(client, query, cancellationToken);

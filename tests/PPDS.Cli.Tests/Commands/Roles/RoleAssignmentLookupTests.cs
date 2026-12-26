@@ -185,6 +185,28 @@ public sealed class RoleAssignmentLookupTests
 
     #region One role named exactly: resolved
 
+    /// <summary>
+    /// The lookups read 250 rows a page, and a role has a copy in every business unit. Without an order Dataverse
+    /// promises none, so a page could repeat one row and leave out another: a lost row can hide a second role of the
+    /// name, a repeated one can look like two.
+    /// </summary>
+    [Fact]
+    public async Task NameLookups_ReadTheirPagesInTheOrderOfThePrimaryId()
+    {
+        var (exit, _) = await Run(AssignCommand.Create, "Planner", "--user", "ben@contoso.example", "--business-unit", "West");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.All(NotEmpty(_dataverse.OrdersOfLookups("role", "name")), o => Assert.Equal(["roleid"], o));
+        Assert.All(NotEmpty(_dataverse.OrdersOfLookups("businessunit", "name")), o => Assert.Equal(["businessunitid"], o));
+        Assert.All(NotEmpty(_dataverse.OrdersOfLookups("systemuser", "domainname")), o => Assert.Equal(["systemuserid"], o));
+
+        static List<string[]> NotEmpty(List<string[]> orders)
+        {
+            Assert.NotEmpty(orders);
+            return orders;
+        }
+    }
+
     [Fact]
     public async Task Assign_UniqueName_ForAUserOfTheRootBusinessUnit_AssignsThatRole()
     {
@@ -923,6 +945,14 @@ public sealed class RoleAssignmentLookupTests
 
         /// <summary>Removes the organization row, so the setting cannot be read at all.</summary>
         public void NoOrganizationRow() => _tables["organization"].Clear();
+
+        /// <summary>The orders of each query that looks a record of <paramref name="table"/> up by <paramref name="nameColumn"/>.</summary>
+        public List<string[]> OrdersOfLookups(string table, string nameColumn) => _client.Invocations
+            .Where(i => i.Method.Name == nameof(IPooledClient.RetrieveMultipleAsync))
+            .Select(i => i.Arguments[0]).OfType<QueryExpression>()
+            .Where(q => q.EntityName == table && q.Criteria.Conditions.Any(c => c.AttributeName == nameColumn))
+            .Select(q => q.Orders.Select(o => o.AttributeName).ToArray())
+            .ToList();
 
         /// <summary>The number of queries sent for <paramref name="table"/>.</summary>
         public int QueriesOf(string table) => _client.Invocations

@@ -255,6 +255,8 @@ public class RoleService : IRoleService
                 Role.Fields.ModifiedOn)
         };
         query.Criteria.AddCondition(Role.Fields.Name, ConditionOperator.Equal, role);
+        // Read page by page: without an order Dataverse promises none, and a page could repeat one copy of the role and miss another.
+        query.AddOrder(Role.Fields.RoleId, OrderType.Ascending);
         return query;
     }
 
@@ -420,6 +422,7 @@ public class RoleService : IRoleService
             ColumnSet = new ColumnSet(BusinessUnitIdField, BusinessUnitNameField, BusinessUnitParentField)
         };
         query.Criteria.AddCondition(BusinessUnitNameField, ConditionOperator.Equal, businessUnit);
+        query.AddOrder(BusinessUnitIdField, OrderType.Ascending); // an order keeps the pages apart
 
         var units = await RetrieveAllAsync(query, cancellationToken);
         if (units.Count == 0)
