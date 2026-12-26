@@ -870,12 +870,15 @@ internal class QueryExecutor : IQueryExecutor
             return true;
         }
 
-        // A link without an alias is named by its table (seen: Dataverse refuses the id a second time then too).
+        // An order of the main table names a link by its alias or by its table (seen: Dataverse refuses the id a
+        // second time for either). The table counts also when the link has an alias, because a link that returns
+        // columns has been given one by now, which the query as written did not have.
         var alias = link.Attribute("alias")?.Value.Trim();
-        var name = string.IsNullOrEmpty(alias) ? link.Attribute("name")?.Value.Trim() : alias;
-        return !string.IsNullOrEmpty(name)
-            && (fetchElement.Element("entity")?.Elements("order") ?? []).Any(order =>
-                string.Equals(order.Attribute("entityname")?.Value.Trim(), name, StringComparison.OrdinalIgnoreCase) && Names(order, column));
+        var table = link.Attribute("name")?.Value.Trim();
+        return (fetchElement.Element("entity")?.Elements("order") ?? []).Any(order =>
+            order.Attribute("entityname")?.Value.Trim() is { Length: > 0 } named
+            && (named.Equals(alias, StringComparison.OrdinalIgnoreCase) || named.Equals(table, StringComparison.OrdinalIgnoreCase))
+            && Names(order, column));
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _primaryIds = new(StringComparer.OrdinalIgnoreCase);

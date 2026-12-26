@@ -282,8 +282,14 @@ public class QueryExecutorLinkedRowsOrderTests
     {
         await _executor.ExecuteFetchXmlAsync(Fetch(
             "<order entityname='solutioncomponent' attribute='solutioncomponentid'/><link-entity name='solutioncomponent' from='solutionid' to='solutionid'/>"));
+        // A link that returns a column is given the alias solutioncomponent1 before it is sent; the table still names it.
+        await _executor.ExecuteFetchXmlAsync(Fetch(
+            "<order entityname='solutioncomponent' attribute='solutioncomponentid'/>" +
+            "<link-entity name='solutioncomponent' from='solutionid' to='solutionid'><attribute name='objectid'/></link-entity>"));
 
-        Assert.Equal(["solution: solutioncomponent.solutioncomponentid"], Orders(Assert.Single(_sent)));
+        Assert.Equal(["solution: solutioncomponent.solutioncomponentid"], Orders(_sent[0]));
+        Assert.Equal(["solution: solutioncomponent.solutioncomponentid"], Orders(_sent[1]));
+        Assert.Equal("solutioncomponent1", XDocument.Parse(_sent[1]).Descendants("link-entity").Single().Attribute("alias")?.Value);
     }
 
     [Fact]
