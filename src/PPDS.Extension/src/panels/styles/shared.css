@@ -304,3 +304,22 @@ input, textarea, pre, code, .selectable, [contenteditable], .data-table td {
 .data-table tbody.all-selected td {
     background: var(--vscode-editor-selectionBackground) !important;
 }
+
+/* "Back to Plugin Traces", in a panel that was opened from there. */
+.back-link {
+    flex: none;
+    padding: 2px 6px;
+    border: 0;
+    background: none;
+    color: var(--vscode-textLink-foreground);
+    font: inherit;
+    cursor: pointer;
+}
+
+.back-link:hover {
+    text-decoration: underline;
+}
+
+.back-link:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+}

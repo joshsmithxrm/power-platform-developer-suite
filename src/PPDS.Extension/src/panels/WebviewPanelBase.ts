@@ -9,7 +9,7 @@ import { profileSelector, sameProfile, selectorLabel, selects } from '../utils/p
 
 import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
 
-function organizationUrlKey(value: string | undefined): string | undefined {
+export function organizationUrlKey(value: string | undefined): string | undefined {
     if (!value) return undefined;
     try {
         const url = new URL(secureEnvironmentUrl(value));
@@ -22,7 +22,7 @@ function organizationUrlKey(value: string | undefined): string | undefined {
 
 /** Messages that reach no environment, choose one, or only help to write a query. All others need the panel's profile and environment. */
 const NEEDS_NO_TARGET: ReadonlySet<string> = new Set([
-    'ready', 'webviewError', 'copyToClipboard', 'requestClipboard', 'requestEnvironmentList', 'openHelp', 'persistState',
+    'ready', 'goBack', 'showLog', 'webviewError', 'copyToClipboard', 'requestClipboard', 'requestEnvironmentList', 'openHelp', 'persistState',
     'cancelQuery', 'clearResults', 'saveQuery', 'loadQueryFromFile', 'openInNotebook', 'showHistory', 'openRecordUrl',
     'convertQuery', 'requestCompletions', 'requestValidation',
 ]);
@@ -53,6 +53,8 @@ export abstract class WebviewPanelBase<
     private _start: (() => Promise<void>) | undefined;
     private _starting: Promise<void> | undefined;
     private _restarting = false;
+    /** The panel this one was opened from, which its page offers to go back to. */
+    private _openedFrom: { label: string; panel: vscode.WebviewPanel } | undefined;
     /** Messages the page sent by itself before the panel started. A start that finds the target passes them on. */
     private _early: (() => void)[] = [];
 
@@ -125,10 +127,7 @@ export abstract class WebviewPanelBase<
         environmentName: string | undefined,
         profileName: string | undefined,
     ): T | undefined {
-        const url = organizationUrlKey(environmentUrl);
-        const match = url && profileName
-            ? open.find(p => organizationUrlKey(p.environmentUrl) === url && sameProfile(p.profileSelector, profileName))
-            : undefined;
+        const match = WebviewPanelBase.findOpenPanel(open, environmentUrl, profileName);
         if (match) {
             match.panel?.reveal();
             return match;
@@ -140,6 +139,37 @@ export abstract class WebviewPanelBase<
             `${open.length} ${open[0].panelLabel} panels are open, which is the most at once${requested}. Close one of them, then try again.`,
         );
         return undefined;
+    }
+
+    /** The open panel that is on this environment with this profile, or undefined. */
+    protected static findOpenPanel<T extends WebviewPanelBase<never, never>>(
+        open: readonly T[], environmentUrl: string | undefined, profileName: string | undefined,
+    ): T | undefined {
+        const url = organizationUrlKey(environmentUrl);
+        return url && profileName
+            ? open.find(p => organizationUrlKey(p.environmentUrl) === url && sameProfile(p.profileSelector, profileName))
+            : undefined;
+    }
+
+    /** Brings this panel forward and lets its page go back to the panel that asked for it. */
+    protected showOpenedFrom(label: string, panel: vscode.WebviewPanel): void {
+        this._openedFrom = { label, panel };
+        this.disposables.push(panel.onDidDispose(() => {
+            if (this._openedFrom?.panel !== panel) return;
+            this._openedFrom = undefined;
+            this.postOpenedFrom();
+        }));
+        this.postOpenedFrom();
+        this.panel?.reveal();
+    }
+
+    private postOpenedFrom(): void {
+        this.postMessage({ command: 'openedFrom', label: this._openedFrom?.label ?? null } as unknown as TOutgoing);
+    }
+
+    /** For the page's link back. The panel it leads to keeps what it showed. */
+    protected goBack(): void {
+        this._openedFrom?.panel.reveal();
     }
 
     /**
@@ -167,10 +197,15 @@ export abstract class WebviewPanelBase<
      */
     protected movedFrom(target: WriteTarget, outcome: string, failed = false): boolean {
         if (this.environmentUrl === target.environmentUrl && sameProfile(this.profileName, target.profileName)) return false;
+        this.notifyAbout(target, outcome, failed);
+        return true;
+    }
+
+    /** Tells how a write ended when no page can: the panel has moved to another environment, or was closed. */
+    protected notifyAbout(target: WriteTarget, outcome: string, failed: boolean): void {
         const text = `${outcome} (environment: ${target.environmentName})`;
         if (failed) void showErrorWithReport(text);
         else void vscode.window.showInformationMessage(text);
-        return true;
     }
 
     /**
@@ -325,7 +360,8 @@ export abstract class WebviewPanelBase<
     }
 
     /**
-     * Single source of truth for panel titles. Do not override — all panels use this format.
+     * The panel's title. `PluginTracesPanel`, the first panel of the new design, puts its name first; the others
+     * follow with their own redesign (#2577).
      *
      * Produces: `profileName · envName — PanelLabel` (or `PanelLabel #N` for multi-instance panels).
      *
@@ -349,6 +385,7 @@ export abstract class WebviewPanelBase<
             envType: this.environmentType,
             envColor: this.environmentColor,
         } as unknown as TOutgoing);
+        if (this._openedFrom) this.postOpenedFrom(); // The page may not have been there when the panel was opened.
     }
 
     /**

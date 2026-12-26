@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { askToWrite, describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
+import { askToWrite, describeWriteError, sendWrite, type WriteTarget } from '../utils/confirmedWrite.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
@@ -35,6 +35,22 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
         const panel = new MetadataBrowserPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;
     }
+
+    /** Shows a table for another panel, in an open panel on the same environment and profile, or else in a new one. */
+    static showTable(
+        extensionUri: vscode.Uri, daemon: DaemonClient, on: WriteTarget, table: string, from: { label: string; panel: vscode.WebviewPanel },
+    ): void {
+        const open = MetadataBrowserPanel.findOpenPanel(MetadataBrowserPanel.instances, on.environmentUrl, on.profileName);
+        const panel = open ?? MetadataBrowserPanel.show(extensionUri, daemon, on.environmentUrl, on.environmentName, on.profileName);
+        if (!panel) return;
+        panel.showOpenedFrom(from.label, from.panel);
+        if (panel.hasTables) panel.postMessage({ command: 'showTable', logicalName: table });
+        else panel.tableToShow = table;
+    }
+
+    /** The table to select once the list is there. */
+    private tableToShow: string | undefined;
+    private hasTables = false;
 
     private constructor(
         private readonly extensionUri: vscode.Uri,
@@ -80,6 +96,9 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
         switch (message.command) {
             case 'ready':
                 await this.initializePanel(this.daemon, this.panelId, MetadataBrowserPanel.instances.length > 1);
+                break;
+            case 'goBack':
+                this.goBack();
                 break;
             case 'requestEnvironmentList':
                 await this.handleEnvironmentPickerClick(this.daemon, this.panelId, MetadataBrowserPanel.instances.length > 1);
@@ -128,6 +147,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
     }
 
     private async refreshAll(): Promise<void> {
+        this.hasTables = false;
         this.postMessage({ command: 'loading' });
         await Promise.all([this.loadEntities(), this.loadGlobalChoices()]);
     }
@@ -143,6 +163,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
     }
 
     protected override async onEnvironmentChanged(): Promise<void> {
+        this.tableToShow = undefined;
         await this.refreshAll();
     }
 
@@ -165,6 +186,9 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
                 })),
                 intersectHiddenCount: result.intersectHiddenCount ?? 0,
             });
+            this.hasTables = true;
+            if (this.tableToShow) this.postMessage({ command: 'showTable', logicalName: this.tableToShow });
+            this.tableToShow = undefined;
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);

@@ -4,6 +4,7 @@ using FluentAssertions;
 using Nerdbank.Streams;
 using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Tests.Services.PluginTraces;
 using PPDS.Tests.Shared;
 using StreamJsonRpc;
 using Xunit;
@@ -355,6 +356,54 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
 
         response.RootElement.GetProperty("result").GetProperty("traces").EnumerateArray()
             .Select(t => t.GetProperty("typeName").GetString()).Should().BeEquivalentTo(listed);
+    }
+
+    [Theory]
+    [InlineData("\"typeNameContains\":\"plugins.\"", "Contoso.Plugins.AccountCreate", "Contoso.Plugins.ContactUpdate")]
+    [InlineData("\"typeNameContains\":\"Contoso%Create\"")]
+    [InlineData("\"typeName\":\"Contoso.Plugins.AccountCreate\",\"exactNames\":true", "Contoso.Plugins.AccountCreate")]
+    [InlineData("\"typeName\":\"Contoso\",\"exactNames\":true")]
+    public async Task Wire_List_MatchesPartOfTheNameOrWholeNamesAsAsked(string properties, params string[] listed)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/list", "{\"filter\":{" + properties + "}}");
+
+        response.RootElement.GetProperty("result").GetProperty("traces").EnumerateArray()
+            .Select(t => t.GetProperty("typeName").GetString()).Should().BeEquivalentTo(listed);
+    }
+
+    [Fact]
+    public async Task Wire_List_GivesTheStageOfTheStepsThatExist()
+    {
+        Guid known = Guid.NewGuid(), gone = Guid.NewGuid();
+        using var rpc = await RpcFixture.CreateAsync(
+            new FakeTraceRow("A", PluginTraceDeleteFilterGuardTests.Now, StepId: known),
+            new FakeTraceRow("B", PluginTraceDeleteFilterGuardTests.Now, StepId: gone),
+            new FakeTraceRow("C", PluginTraceDeleteFilterGuardTests.Now));
+        rpc.Table.StepStages[known] = 10;
+
+        var result = (await SendAsync(rpc.Handler, "pluginTraces/list", "{}")).RootElement.GetProperty("result");
+
+        result.GetProperty("stepsRead").GetBoolean().Should().BeTrue();
+        result.GetProperty("totalIsUnknown").GetBoolean().Should().BeFalse();
+        result.GetProperty("traces").EnumerateArray().ToDictionary(
+                t => t.GetProperty("typeName").GetString()!,
+                t => t.TryGetProperty("stepStage", out var stage) ? stage.GetInt32() : (int?)null)
+            .Should().BeEquivalentTo(new Dictionary<string, int?> { ["A"] = 10, ["B"] = null, ["C"] = null });
+    }
+
+    /// <summary>A delete matches names whole, so it refuses the list's looser condition and does not drop it.</summary>
+    [Theory]
+    [InlineData("typeNameContains", "\"Contoso\"")]
+    [InlineData("exactNames", "false")]
+    public async Task Wire_Delete_RefusesTheConditionsOfAList(string field, string json)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", WithContoso(field, json));
+
+        AssertRefusedBeforeConnecting(response, rpc, "filter." + field);
     }
 
     [Fact]

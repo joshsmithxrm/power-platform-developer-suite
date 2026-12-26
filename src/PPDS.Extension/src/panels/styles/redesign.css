@@ -1,0 +1,548 @@
+/* redesign.css: what the screens of the new design share (#2577). Plugin Traces is the first.
+   Every colour is one of the theme, and high-contrast themes get their borders. */
+
+[hidden] {
+    display: none !important;
+}
+
+body {
+    font-size: var(--vscode-font-size, 13px);
+    line-height: 1.4;
+}
+
+.dim {
+    color: var(--vscode-descriptionForeground);
+}
+
+.mono {
+    font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.right {
+    text-align: right;
+}
+
+.selectable {
+    user-select: text;
+}
+
+.stale {
+    opacity: 0.55;
+}
+
+.codicon[class*='codicon-'] {
+    flex: none;
+    vertical-align: -3px;
+}
+
+:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+/* ── Buttons ─────────────────────────────────────────────────────────────── */
+
+.button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border: 1px solid var(--vscode-button-border, transparent);
+    border-radius: 2px;
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    font: inherit;
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.button:hover {
+    background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.button.primary {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}
+
+.button.primary:hover {
+    background: var(--vscode-button-hoverBackground);
+}
+
+.button.primary:focus-visible {
+    outline-offset: 2px;
+}
+
+.button.ghost {
+    padding: 3px 5px;
+    border-color: transparent;
+    background: none;
+    color: var(--vscode-icon-foreground, inherit);
+}
+
+.button.ghost:hover {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.button.small {
+    padding: 0 3px;
+}
+
+.button.small .codicon {
+    font-size: 13px;
+}
+
+.busy .codicon-refresh {
+    animation: spin 1.2s linear infinite;
+}
+
+.link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--vscode-textLink-foreground);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.link:hover {
+    color: var(--vscode-textLink-activeForeground);
+    text-decoration: underline;
+}
+
+/* ── Toolbar ─────────────────────────────────────────────────────────────── */
+
+.toolbar {
+    gap: 6px;
+    padding: 6px 10px;
+}
+
+.toolbar-divider {
+    align-self: stretch;
+    width: 1px;
+    margin: 2px 4px;
+    background: var(--vscode-panel-border);
+}
+
+.environment-button {
+    --environment: var(--vscode-descriptionForeground);
+
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 3px 9px 3px 8px;
+    border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border));
+    border-left: 4px solid var(--environment);
+    border-radius: 3px;
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground, inherit);
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+    forced-color-adjust: none;
+}
+
+.environment-button:hover {
+    border-color: var(--vscode-focusBorder);
+    border-left-color: var(--environment);
+}
+
+.environment-button > b,
+.environment-button > .dim:not(.codicon) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.environment-button[data-env-type='development'] { --environment: var(--vscode-testing-iconPassed, #73c991); }
+.environment-button:is([data-env-type='test'], [data-env-type='sandbox']) { --environment: var(--vscode-editorWarning-foreground, #cca700); }
+.environment-button[data-env-type='trial'] { --environment: var(--vscode-editorInfo-foreground, #3794ff); }
+.environment-button[data-env-type='production'] { --environment: var(--vscode-errorForeground, #f14c4c); }
+
+/* A colour chosen for the environment comes first. The names are those of the terminal's colours, and so are the values. */
+.environment-button[data-env-color='red'] { --environment: var(--vscode-terminal-ansiRed); }
+.environment-button[data-env-color='green'] { --environment: var(--vscode-terminal-ansiGreen); }
+.environment-button:is([data-env-color='yellow'], [data-env-color='brown']) { --environment: var(--vscode-terminal-ansiYellow); }
+.environment-button[data-env-color='cyan'] { --environment: var(--vscode-terminal-ansiCyan); }
+.environment-button[data-env-color='blue'] { --environment: var(--vscode-terminal-ansiBlue); }
+.environment-button[data-env-color='gray'] { --environment: var(--vscode-terminal-ansiBrightBlack); }
+.environment-button[data-env-color='white'] { --environment: var(--vscode-terminal-ansiWhite); }
+.environment-button[data-env-color='brightred'] { --environment: var(--vscode-terminal-ansiBrightRed); }
+.environment-button[data-env-color='brightgreen'] { --environment: var(--vscode-terminal-ansiBrightGreen); }
+.environment-button[data-env-color='brightyellow'] { --environment: var(--vscode-terminal-ansiBrightYellow); }
+.environment-button[data-env-color='brightcyan'] { --environment: var(--vscode-terminal-ansiBrightCyan); }
+.environment-button[data-env-color='brightblue'] { --environment: var(--vscode-terminal-ansiBrightBlue); }
+
+/* ── Filter row ──────────────────────────────────────────────────────────── */
+
+.filter-row {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.search-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: 200px;
+    padding: 0 8px;
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+    border-radius: 2px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+}
+
+.search-box:focus-within {
+    border-color: var(--vscode-focusBorder);
+}
+
+.search-box input {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+}
+
+.search-box input::placeholder {
+    color: var(--vscode-input-placeholderForeground);
+}
+
+.chips {
+    display: contents;
+}
+
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 260px;
+    padding: 1px 9px;
+    border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border));
+    border-radius: 11px;
+    background: none;
+    color: var(--vscode-foreground);
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.chip:hover {
+    background: var(--vscode-toolbar-hoverBackground);
+}
+
+.chip.on {
+    border-color: var(--vscode-inputOption-activeBorder, var(--vscode-focusBorder));
+    background: var(--vscode-inputOption-activeBackground);
+    color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground));
+}
+
+.chip:focus-visible {
+    outline-offset: 1px;
+}
+
+.chip .codicon[class*='codicon-'] {
+    font-size: 14px;
+}
+
+.chip-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sort-label {
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: var(--vscode-descriptionForeground);
+    font: inherit;
+    cursor: pointer;
+}
+
+.sort-label:hover {
+    color: var(--vscode-foreground);
+}
+
+/* ── Banners, notices and what stands in place of a list ─────────────────── */
+
+.banner {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.banner-text {
+    flex: 1;
+    min-width: min(100%, 280px);
+    overflow-wrap: anywhere;
+}
+
+.banner.error {
+    border-color: var(--vscode-inputValidation-errorBorder);
+    background: var(--vscode-inputValidation-errorBackground);
+    color: var(--vscode-inputValidation-errorForeground, var(--vscode-foreground));
+}
+
+.banner.warning {
+    border-color: var(--vscode-inputValidation-warningBorder);
+    background: var(--vscode-inputValidation-warningBackground);
+    color: var(--vscode-inputValidation-warningForeground, var(--vscode-foreground));
+}
+
+.banner.error > .codicon { color: var(--vscode-errorForeground); }
+.banner.warning > .codicon { color: var(--vscode-editorWarning-foreground); }
+
+.notice:not(:empty) {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 12px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.notice .button {
+    margin-left: auto;
+}
+
+.notice.failed {
+    background: var(--vscode-inputValidation-errorBackground);
+}
+
+.message {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 48px 20px;
+    text-align: center;
+}
+
+.message p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.message-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+}
+
+.loading-state {
+    padding: 0;
+}
+
+.placeholder-row {
+    display: grid;
+    grid-template-columns: 34px 84px 1.7fr 0.8fr 1.4fr 1fr;
+    gap: 14px;
+    align-items: center;
+    height: 27px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.placeholder-row > span {
+    height: 8px;
+    border-radius: 4px;
+    background: var(--vscode-descriptionForeground);
+    opacity: 0.2;
+}
+
+/* ── List ────────────────────────────────────────────────────────────────── */
+
+.grid {
+    position: relative;
+    overflow: auto;
+    min-height: 0;
+    outline: none;
+}
+
+.grid-body {
+    position: relative;
+    min-width: 800px;
+}
+
+.grid-row {
+    display: grid;
+    grid-template-columns: var(--grid-columns);
+    align-items: center;
+    height: 27px; /* ROW_HEIGHT in grid-list.ts */
+    min-width: 800px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.grid-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--vscode-editor-background);
+    color: var(--vscode-descriptionForeground);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.grid-body > .grid-row {
+    position: absolute;
+    right: 0;
+    left: 0;
+}
+
+.grid-heading {
+    grid-template-columns: 1fr;
+    color: var(--vscode-descriptionForeground);
+    font-size: 12px;
+}
+
+.grid-cell {
+    padding: 0 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.grid-sort {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.grid-sort:hover {
+    color: var(--vscode-foreground);
+}
+
+.grid-head .codicon[class*='codicon-'] {
+    font-size: 12px;
+    vertical-align: -1px;
+}
+
+.grid-item {
+    cursor: pointer;
+}
+
+.grid-item:hover {
+    background: var(--vscode-list-hoverBackground);
+    outline: 1px dashed var(--vscode-contrastActiveBorder, transparent);
+    outline-offset: -1px;
+}
+
+.grid-item.selected {
+    background: var(--vscode-list-activeSelectionBackground);
+    color: var(--vscode-list-activeSelectionForeground);
+    outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
+    outline-offset: -1px;
+}
+
+.grid:focus-visible .grid-item.current {
+    outline: 1px solid var(--vscode-list-focusOutline, var(--vscode-focusBorder));
+    outline-offset: -1px;
+}
+
+/* Before a row is chosen, the list itself shows where the keyboard is. */
+.grid:focus-visible:not(:has(.current)) {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+/* ── Menu ────────────────────────────────────────────────────────────────── */
+
+.menu {
+    position: fixed;
+    z-index: 100;
+    min-width: 180px;
+    max-width: calc(100vw - 8px);
+    max-height: calc(100vh - 8px);
+    padding: 4px;
+    overflow: auto;
+    border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
+    border-radius: 5px;
+    background: var(--vscode-menu-background);
+    color: var(--vscode-menu-foreground);
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent);
+}
+
+.menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 4px 14px 4px 6px;
+    border: 0;
+    border-radius: 3px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.menu-item:hover,
+.menu-item:focus {
+    background: var(--vscode-menu-selectionBackground);
+    color: var(--vscode-menu-selectionForeground);
+    outline: 1px solid var(--vscode-menu-selectionBorder, transparent);
+    outline-offset: -1px;
+}
+
+.menu-item[aria-disabled='true'] {
+    color: var(--vscode-disabledForeground);
+    cursor: default;
+}
+
+.menu-note {
+    margin-left: auto;
+    padding-left: 16px;
+    font-size: 11px;
+}
+
+.menu-separator {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--vscode-menu-separatorBackground, var(--vscode-panel-border));
+}
+
+/* ── Status line ─────────────────────────────────────────────────────────── */
+
+.status-bar {
+    flex-wrap: wrap;
+    gap: 0 14px;
+    padding: 4px 10px;
+}
+
+.status-bar b {
+    color: var(--vscode-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .busy .codicon-refresh,
+    .codicon-modifier-spin { animation: none !important; }
+}

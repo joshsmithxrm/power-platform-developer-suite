@@ -372,6 +372,7 @@ The following NPM packages are production dependencies of the `power-platform-de
 | @microsoft/fast-react-wrapper | 0.3.25 | MIT | https://github.com/Microsoft/fast |
 | @microsoft/fast-web-utilities | 5.4.1 | MIT | https://github.com/Microsoft/fast |
 | @types/trusted-types | 2.0.7 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @vscode/codicons | 0.0.45 | CC-BY-4.0 (icons), MIT (code) | https://github.com/microsoft/vscode-codicons |
 | @vscode/webview-ui-toolkit | 1.4.0 | MIT | https://github.com/microsoft/vscode-webview-ui-toolkit |
 | dompurify | 3.5.1 | MPL-2.0 OR Apache-2.0 | https://github.com/cure53/DOMPurify |
 | exenv-es6 | 1.1.1 | MIT | https://github.com/chrisdholt/exenv-es6 |

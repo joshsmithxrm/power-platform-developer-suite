@@ -5,14 +5,18 @@
  */
 
 // Import daemon response types that appear in message payloads
-import type { QueryResultResponse, CompletionItemDto, MetadataEntityDetailDto, WebResourceInfoDto, MetadataGlobalChoiceSummaryDto, MetadataOptionSetDto, MetadataAuthoringResult, MetadataDeleteResult } from '../../../types.js';
+import type { QueryResultResponse, CompletionItemDto, MetadataEntityDetailDto, WebResourceInfoDto, MetadataGlobalChoiceSummaryDto, MetadataOptionSetDto, MetadataAuthoringResult, MetadataDeleteResult, PluginTraceDetailDto, PluginTraceInfoDto, TimelineNodeDto } from '../../../types.js';
 import type { SentTopN } from './result-status.js';
+import type { TraceFilterView } from './trace-filter.js';
 
 /**
  * The panel is loading its list. With `environmentChanged` it does so for another environment, and the page first
  * drops everything it holds of the previous one.
  */
 export type LoadingMessage = { command: 'loading'; environmentChanged?: true };
+
+/** Names the panel this one was opened from, which the page offers to go back to. Null when that panel is closed. */
+export type OpenedFromMessage = { command: 'openedFrom'; label: string | null };
 
 // ── Query Panel ─────────────────────────────────────────────────────────────
 
@@ -157,104 +161,60 @@ export type ImportJobsPanelHostToWebview =
 
 // ── Plugin Traces Panel ──────────────────────────────────────────────────
 
-/** Plugin trace info as sent to the webview for table display. */
-export interface PluginTraceViewDto {
-    id: string;
-    typeName: string;
-    messageName: string | null;
-    primaryEntity: string | null;
-    mode: string;
-    operationType: string;
-    depth: number;
-    createdOn: string;
-    durationMs: number | null;
-    hasException: boolean;
-    correlationId: string | null;
-}
-
-/** Plugin trace detail for the detail pane. */
-export interface PluginTraceDetailViewDto extends PluginTraceViewDto {
-    constructorDurationMs: number | null;
-    executionStartTime: string | null;
-    exceptionDetails: string | null;
-    messageBlock: string | null;
-    configuration: string | null;
-    secureConfiguration: string | null;
-    requestId: string | null;
-    // Additional fields (PT-01 through PT-09)
-    constructorStartTime: string | null;
-    isSystemCreated: boolean;
-    createdById: string | null;
-    createdOnBehalfById: string | null;
-    pluginStepId: string | null;
-    persistenceKey: string | null;
-    organizationId: string | null;
-    profile: string | null;
-}
-
-/** Timeline node for the waterfall visualization. */
-export interface TimelineNodeViewDto {
-    traceId: string;
-    typeName: string;
-    messageName: string | null;
-    depth: number;
-    durationMs: number | null;
-    hasException: boolean;
-    offsetPercent: number;
-    widthPercent: number;
-    hierarchyDepth: number;
-    children: TimelineNodeViewDto[];
-}
-
-/** Advanced query builder condition. */
-export interface QueryConditionViewDto {
-    id: string;
-    enabled: boolean;
-    field: string;
-    operator: string;
-    value: string;
-}
-
-/** Full advanced query sent from the query builder. */
-export interface AdvancedQueryViewDto {
-    quickFilterIds: string[];
-    conditions: QueryConditionViewDto[];
-}
+/** Why the page has no fresh list. Its rows, if it has any, are older than the attempt. */
+export type TraceLoadFailure =
+    /** The daemon could not sign in. `expired`: because the saved sign-in is too old. */
+    | { kind: 'signIn'; expired: boolean; message: string }
+    /** The daemon does not run and could not be started. */
+    | { kind: 'daemon'; message: string }
+    | { kind: 'cancelled' }
+    | { kind: 'failed'; message: string };
 
 /** Messages the Plugin Traces Panel webview sends to the extension host. */
 export type PluginTracesPanelWebviewToHost =
     | { command: 'ready' }
     | { command: 'refresh' }
     | { command: 'loadMore' }
-    | { command: 'applyAdvancedFilter'; query: AdvancedQueryViewDto }
+    | { command: 'cancelLoad' }
+    | { command: 'setFilter'; filter: TraceFilterView }
     | { command: 'selectTrace'; id: string }
-    | { command: 'loadTimeline'; correlationId: string }
     | { command: 'deleteTraces'; ids: string[] }
-    | { command: 'deleteOlderThan'; days: number }
-    | { command: 'requestTraceLevel' }
+    /** Asks for the age, then deletes what is older. */
+    | { command: 'deleteOlder' }
+    /** Deletes what the filter of the list keeps. */
+    | { command: 'deleteMatching' }
     | { command: 'setTraceLevel'; level: string }
     | { command: 'setAutoRefresh'; intervalSeconds: number | null }
+    | { command: 'openStep'; stepId: string }
+    | { command: 'openTable'; table: string }
+    | { command: 'signInAgain' }
+    | { command: 'showLog' }
     | { command: 'requestEnvironmentList' }
     | { command: 'openInMaker' }
-    | { command: 'exportTraces'; format: string }
-    | { command: 'persistState'; key: string; value: unknown }
+    | { command: 'exportTraces'; format: 'csv' | 'json' | 'clipboard' }
     | { command: 'copyToClipboard'; text: string }
     | { command: 'webviewError'; error: string; stack?: string };
 
 /** Messages the extension host sends to the Plugin Traces Panel webview. */
 export type PluginTracesPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
-    /** `limit`: the most traces that were asked for. `filtered`: whether a filter was sent with the request. */
-    | { command: 'tracesLoaded'; traces: PluginTraceViewDto[]; totalCount: number; limit: number; filtered: boolean }
-    | { command: 'traceDetailLoaded'; trace: PluginTraceDetailViewDto }
-    | { command: 'timelineLoaded'; nodes: TimelineNodeViewDto[] }
-    | { command: 'traceLevelLoaded'; level: string; levelValue: number }
-    | { command: 'deleteComplete'; deletedCount: number }
-    | { command: 'selectTraceById'; id: string }
-    /** Something other than the list failed, so the list stays. `closeDetail`: the details of the chosen trace are missing. */
-    | { command: 'requestFailed'; message: string; closeDetail?: boolean }
-    | LoadingMessage
-    | { command: 'error'; message: string }
+    /** With `keepRows` the same list is read again and its rows stay. Otherwise they belong to another question. */
+    | { command: 'loading'; environmentChanged?: true; keepRows?: boolean }
+    | { command: 'tracesLoaded'; traces: PluginTraceInfoDto[]; totalCount: number; totalIsUnknown: boolean; stepsRead: boolean; limit: number }
+    | { command: 'loadFailed'; failure: TraceLoadFailure }
+    | { command: 'traceDetailLoaded'; trace: PluginTraceDetailDto }
+    | { command: 'traceDetailFailed'; id: string; message: string }
+    /** Every trace of the operation that the selected trace belongs to. */
+    | { command: 'operationLoaded'; id: string; nodes: TimelineNodeDto[] }
+    | { command: 'operationFailed'; id: string; message: string }
+    /** `level` is null when it could not be read. */
+    | { command: 'traceLevelLoaded'; level: string | null }
+    /** How something the user asked for has ended. */
+    | { command: 'notice'; text: string; failed?: boolean }
+    /** What is being deleted in the environment now, or null when nothing is. */
+    | { command: 'deleting'; what: string | null }
+    /** The daemon ended, or runs again after that. */
+    | { command: 'daemonStopped' }
     | { command: 'daemonReconnected' };
 
 // ── Metadata Browser Panel ─────────────────────────────────────────────
@@ -272,6 +232,7 @@ export interface MetadataEntityViewDto {
 
 /** Messages the Metadata Browser Panel webview sends to the extension host. */
 export type MetadataBrowserPanelWebviewToHost =
+    | { command: 'goBack' }
     | { command: 'ready' }
     | { command: 'refresh' }
     | { command: 'setIncludeIntersect'; includeIntersect: boolean }
@@ -288,8 +249,11 @@ export type MetadataBrowserPanelWebviewToHost =
 
 /** Messages the extension host sends to the Metadata Browser Panel webview. */
 export type MetadataBrowserPanelHostToWebview =
+    | OpenedFromMessage
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'entitiesLoaded'; entities: MetadataEntityViewDto[]; intersectHiddenCount: number }
+    /** Selects a table of the list on the page. */
+    | { command: 'showTable'; logicalName: string }
     /** `error` is why the choices could not be read; `choices` is then empty. */
     | { command: 'globalChoicesLoaded'; choices: MetadataGlobalChoiceSummaryDto[]; error?: string }
     | { command: 'globalChoiceDetailLoaded'; choice: MetadataOptionSetDto }

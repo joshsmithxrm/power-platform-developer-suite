@@ -64,6 +64,8 @@ public static class PluginTraceDeleteFilter
         // Before the filter as a whole, so that the refusal is about the name.
         EnsureComparable(namePrefix + "typeName", filter?.TypeName,
             "Give the whole type text that the trace list shows.");
+        EnsureComparable(namePrefix + "typeNameContains", filter?.TypeNameContains,
+            "Give the whole type text that the trace list shows.");
         EnsureComparable(namePrefix + "messageName", filter?.MessageName, "Delete these traces by their IDs.");
         EnsureComparable(namePrefix + "primaryEntity", filter?.PrimaryEntity, "Delete these traces by their IDs.");
 
@@ -192,6 +194,7 @@ public static class PluginTraceDeleteFilter
 
     private static bool HasEffectiveCondition(PluginTraceFilter filter, DateTime utcNow)
         => TextRestricts(filter.TypeName)
+            || TextRestricts(filter.TypeNameContains)
             || TextRestricts(filter.MessageName)
             || TextRestricts(filter.PrimaryEntity)
             || filter.Mode.HasValue

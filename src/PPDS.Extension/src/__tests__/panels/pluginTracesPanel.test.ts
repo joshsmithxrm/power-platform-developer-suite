@@ -1,283 +1,313 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as vscode from 'vscode';
+import { ResponseError } from 'vscode-jsonrpc/node';
 
-import type {
-    PluginTracesPanelWebviewToHost,
-    PluginTracesPanelHostToWebview,
-    PluginTraceViewDto,
-    PluginTraceDetailViewDto,
-    TimelineNodeViewDto,
-} from '../../panels/webview/shared/message-types.js';
+import type { DaemonClient } from '../../daemonClient.js';
+import { MetadataBrowserPanel } from '../../panels/MetadataBrowserPanel.js';
+import { PluginsPanel } from '../../panels/PluginsPanel.js';
+import { PluginTracesPanel } from '../../panels/PluginTracesPanel.js';
+import { NO_FILTER } from '../../panels/webview/shared/trace-filter.js';
 
-describe('PluginTracesPanel message types', () => {
-    describe('WebviewToHost', () => {
-        it('covers all commands', () => {
-            const messages: PluginTracesPanelWebviewToHost[] = [
-                { command: 'ready' },
-                { command: 'refresh' },
-                { command: 'selectTrace', id: 'trace-1' },
-                { command: 'loadTimeline', correlationId: 'corr-1' },
-                { command: 'deleteTraces', ids: ['id-1', 'id-2'] },
-                { command: 'deleteOlderThan', days: 30 },
-                { command: 'requestTraceLevel' },
-                { command: 'setTraceLevel', level: 'All' },
-                { command: 'setAutoRefresh', intervalSeconds: 10 },
-                { command: 'setAutoRefresh', intervalSeconds: null },
-                { command: 'requestEnvironmentList' },
-                { command: 'copyToClipboard', text: 'copied text' },
-                { command: 'webviewError', error: 'something broke', stack: 'Error\n  at ...' },
-            ];
-            expect(messages).toHaveLength(13);
-        });
+// What the Plugin Traces screen deletes, how it opens a step or a table and comes back, and what it says when the
+// background process ends or a sign-in is over. The questions before a write are in protectedWrites.test.ts.
 
-        it('webviewError stack is optional', () => {
-            const msg: PluginTracesPanelWebviewToHost = {
-                command: 'webviewError',
-                error: 'test error',
-            };
-            expect(msg.command).toBe('webviewError');
-        });
-    });
-
-    describe('HostToWebview', () => {
-        it('covers all commands', () => {
-            const messages: PluginTracesPanelHostToWebview[] = [
-                { command: 'updateEnvironment', name: 'dev', envType: 'Sandbox', envColor: '#00ff00' },
-                { command: 'tracesLoaded', traces: [], totalCount: 0, limit: 100, filtered: false },
-                {
-                    command: 'traceDetailLoaded',
-                    trace: {
-                        id: 't-1',
-                        typeName: 'MyPlugin',
-                        messageName: 'Create',
-                        primaryEntity: 'account',
-                        mode: 'Synchronous',
-                        operationType: 'Plugin',
-                        depth: 1,
-                        createdOn: '2026-03-17T00:00:00Z',
-                        durationMs: 42,
-                        hasException: false,
-                        correlationId: 'corr-1',
-                        constructorDurationMs: 5,
-                        executionStartTime: '2026-03-17T00:00:00Z',
-                        exceptionDetails: null,
-                        messageBlock: '{"key":"value"}',
-                        configuration: null,
-                        secureConfiguration: null,
-                        requestId: 'req-1',
-                        constructorStartTime: '2026-03-17T00:00:00Z',
-                        isSystemCreated: false,
-                        createdById: 'user-1',
-                        createdOnBehalfById: null,
-                        pluginStepId: 'step-1',
-                        persistenceKey: null,
-                        organizationId: 'org-1',
-                        profile: null,
-                    },
+const host = vi.hoisted(() => ({ panels: [] as any[], ask: vi.fn(), pick: vi.fn(), info: vi.fn() }));
+vi.mock('vscode', () => ({
+    ViewColumn: { One: 1 },
+    ThemeIcon: class {},
+    CancellationTokenSource: class { token = {}; cancel = vi.fn(); dispose = vi.fn(); },
+    Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
+    window: {
+        showWarningMessage: host.ask, showInformationMessage: host.info, showErrorMessage: vi.fn(), showQuickPick: host.pick,
+        createWebviewPanel: () => {
+            const panel: any = {
+                reveal: vi.fn(), title: '',
+                onDidDispose: (run: () => void) => { panel.close = run; return { dispose: vi.fn() }; }, dispose: vi.fn(),
+                webview: {
+                    asWebviewUri: (uri: string) => uri, cspSource: 'test:', postMessage: vi.fn(),
+                    onDidReceiveMessage: (receive: (message: unknown) => void) => { panel.receive = receive; return { dispose: vi.fn() }; },
                 },
-                { command: 'timelineLoaded', nodes: [] },
-                { command: 'traceLevelLoaded', level: 'All', levelValue: 2 },
-                { command: 'deleteComplete', deletedCount: 5 },
-                { command: 'loading' },
-                { command: 'error', message: 'something went wrong' },
-                { command: 'daemonReconnected' },
-            ];
-            expect(messages).toHaveLength(9);
-        });
-
-        it('updateEnvironment accepts null envType and envColor', () => {
-            const msg: PluginTracesPanelHostToWebview = {
-                command: 'updateEnvironment',
-                name: 'test',
-                envType: null,
-                envColor: null,
             };
-            expect(msg.command).toBe('updateEnvironment');
-        });
+            host.panels.push(panel);
+            return panel;
+        },
+    },
+}));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', getEnvironmentButtonHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
+
+const ENV = 'https://a.crm.dynamics.com';
+const uri = 'test:' as unknown as vscode.Uri;
+const TRACE = {
+    id: 't1', typeName: 'Contoso.Plugins.StoreValidate, Contoso, Version=1.0.0.0', messageName: 'Create', primaryEntity: 'ppds_store', depth: 1,
+    mode: 'Synchronous', operationType: 'Plugin', hasException: true, createdOn: '2026-12-24T14:02:11Z',
+};
+const answers: Record<string, (...args: any[]) => unknown> = {};
+const calls: [string, unknown[]][] = [];
+let changeState: (state: string) => void;
+const target: Record<string, unknown> = {
+    state: 'ready', showLog: vi.fn(), onDidReconnect: () => ({ dispose: vi.fn() }),
+    onDidChangeState: (run: typeof changeState) => { changeState = run; return { dispose: vi.fn() }; },
+};
+const daemon = new Proxy(target, {
+    get: (_target, name: string) => name in target ? target[name] : async (...args: unknown[]) => {
+        calls.push([name, args]);
+        if (!answers[name]) throw new Error(`no answer for ${name}`);
+        return answers[name](...args);
+    },
+}) as unknown as DaemonClient;
+const argsOf = (name: string) => calls.filter(([called]) => called === name).map(([, args]) => args);
+const posted = (panel: any, command: string) => panel.webview.postMessage.mock.calls.map(([message]: any[]) => message).filter((m: any) => m.command === command);
+const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+
+let traces: any;
+beforeEach(async () => {
+    target.state = 'ready';
+    Object.assign(answers, {
+        authList: () => ({ profiles: [{ index: 1, name: 'main', isActive: true, environment: null }] }),
+        envList: () => ({ environments: [] }),
+        envConfigGet: () => ({}),
+        pluginTracesList: () => ({ traces: [TRACE], totalCount: 12, stepsRead: true }),
+        pluginTracesTraceLevel: () => ({ level: 'All', levelValue: 2 }),
+        pluginTracesDelete: () => ({ deletedCount: 12 }),
+        profilesInvalidate: () => ({}),
+        pluginsList: () => ({ assemblies: [], packages: [], serviceEndpoints: [], customApis: [], dataSources: [] }),
+        dataProvidersList: () => ({ providers: [] }),
+        metadataEntities: () => ({ entities: [], intersectHiddenCount: 0 }),
+        metadataGlobalOptionSets: () => ({ optionSets: [] }),
+    });
+    host.ask.mockImplementation(async (_question: string, _options: unknown, button: string) => button);
+    traces = PluginTracesPanel.show(uri, daemon, ENV, 'Env A', 'main');
+    await traces.handleMessage({ command: 'refresh' });
+    calls.length = 0;
+});
+afterEach(() => {
+    for (const panel of host.panels.splice(0)) panel.close();
+    calls.length = 0;
+    vi.clearAllMocks();
+});
+
+it('is named after the environment, and after the profile too when two panels show the same one', () => {
+    traces.updatePanelTitle();
+    expect(host.panels[0].title).toBe('Plugin Traces · Env A');
+    const second: any = PluginTracesPanel.show(uri, daemon, ENV, 'Env A', 'other');
+    second.updatePanelTitle();
+    expect(host.panels[1].title).toBe('Plugin Traces · Env A (other)');
+});
+
+describe('deleting', () => {
+    it('names the one trace it is about', async () => {
+        await traces.handleMessage({ command: 'deleteTraces', ids: ['t1'] });
+        expect(host.ask.mock.calls[0][0]).toMatch(/^Delete the trace of Contoso\.Plugins\.StoreValidate \(Create of ppds_store\) from .+\? This cannot be undone\.$/);
+        expect(argsOf('pluginTracesDelete')).toEqual([[{ ids: ['t1'] }, ENV, 'main', ENV]]);
     });
 
-    describe('PluginTraceViewDto', () => {
-        it('has all required fields with correct types', () => {
-            const dto: PluginTraceViewDto = {
-                id: '00000000-0000-0000-0000-000000000001',
-                typeName: 'Contoso.Plugins.AccountCreate',
-                messageName: 'Create',
-                primaryEntity: 'account',
-                mode: 'Synchronous',
-                operationType: 'Plugin',
-                depth: 1,
-                createdOn: '2026-03-17T12:00:00Z',
-                durationMs: 150,
-                hasException: false,
-                correlationId: 'abc-123',
-            };
-            expect(dto.id).toBe('00000000-0000-0000-0000-000000000001');
-            expect(dto.typeName).toBe('Contoso.Plugins.AccountCreate');
-            expect(dto.depth).toBe(1);
-            expect(dto.hasException).toBe(false);
-            expect(dto.durationMs).toBe(150);
-        });
+    it('deletes what the filter keeps, up to the newest trace on the page, after it counted the same', async () => {
+        await traces.handleMessage({ command: 'setFilter', filter: { ...NO_FILTER, exceptions: true, plugin: TRACE.typeName } });
+        calls.length = 0;
+        await traces.handleMessage({ command: 'deleteMatching' });
 
-        it('handles null fields gracefully', () => {
-            const dto: PluginTraceViewDto = {
-                id: '00000000-0000-0000-0000-000000000002',
-                typeName: 'SomePlugin',
-                messageName: null,
-                primaryEntity: null,
-                mode: 'Asynchronous',
-                operationType: 'Plugin',
-                depth: 2,
-                createdOn: '2026-03-17T12:00:00Z',
-                durationMs: null,
-                hasException: true,
-                correlationId: null,
-            };
-            expect(dto.messageName).toBeNull();
-            expect(dto.primaryEntity).toBeNull();
-            expect(dto.durationMs).toBeNull();
-            expect(dto.correlationId).toBeNull();
-        });
+        const filter = { typeName: 'Contoso.Plugins.StoreValidate', hasException: true, endDate: '2026-12-24T14:02:12.000Z' };
+        expect(argsOf('pluginTracesList')[0].slice(0, 4)).toEqual([{ ...filter, exactNames: true }, 1, ENV, 'main']);
+        expect(host.ask.mock.calls[0][0]).toBe('Delete 12 traces with exceptions, of StoreValidate? This cannot be undone.');
+        expect(argsOf('pluginTracesDelete')).toEqual([[{ filter }, ENV, 'main', ENV]]);
+        expect(posted(host.panels[0], 'notice')).toEqual([{ command: 'notice', failed: false, text: 'Deleted 12 traces.' }]);
     });
 
-    describe('PluginTraceDetailViewDto', () => {
-        it('extends PluginTraceViewDto with additional fields', () => {
-            const detail: PluginTraceDetailViewDto = {
-                // Base PluginTraceViewDto fields
-                id: 'detail-1',
-                typeName: 'Contoso.Plugins.AccountCreate',
-                messageName: 'Create',
-                primaryEntity: 'account',
-                mode: 'Synchronous',
-                operationType: 'Plugin',
-                depth: 1,
-                createdOn: '2026-03-17T12:00:00Z',
-                durationMs: 200,
-                hasException: true,
-                correlationId: 'corr-abc',
-                // Extended fields
-                constructorDurationMs: 10,
-                executionStartTime: '2026-03-17T12:00:01Z',
-                exceptionDetails: 'NullReferenceException: Object reference not set',
-                messageBlock: '{"Target":{"Id":"..."}}',
-                configuration: '<config>value</config>',
-                secureConfiguration: null,
-                requestId: 'req-xyz',
-                constructorStartTime: '2026-03-17T12:00:00Z',
-                isSystemCreated: false,
-                createdById: 'user-abc',
-                createdOnBehalfById: null,
-                pluginStepId: 'step-abc',
-                persistenceKey: null,
-                organizationId: 'org-abc',
-                profile: null,
-            };
-            expect(detail.constructorDurationMs).toBe(10);
-            expect(detail.exceptionDetails).toContain('NullReferenceException');
-            expect(detail.secureConfiguration).toBeNull();
-            expect(detail.requestId).toBe('req-xyz');
-        });
-
-        it('handles all-null extended fields', () => {
-            const detail: PluginTraceDetailViewDto = {
-                id: 'detail-2',
-                typeName: 'SomePlugin',
-                messageName: null,
-                primaryEntity: null,
-                mode: 'Asynchronous',
-                operationType: 'Plugin',
-                depth: 1,
-                createdOn: '2026-03-17T12:00:00Z',
-                durationMs: null,
-                hasException: false,
-                correlationId: null,
-                constructorDurationMs: null,
-                executionStartTime: null,
-                exceptionDetails: null,
-                messageBlock: null,
-                configuration: null,
-                secureConfiguration: null,
-                requestId: null,
-                constructorStartTime: null,
-                isSystemCreated: false,
-                createdById: null,
-                createdOnBehalfById: null,
-                pluginStepId: null,
-                persistenceKey: null,
-                organizationId: null,
-                profile: null,
-            };
-            expect(detail.constructorDurationMs).toBeNull();
-            expect(detail.executionStartTime).toBeNull();
-            expect(detail.exceptionDetails).toBeNull();
-            expect(detail.messageBlock).toBeNull();
-            expect(detail.configuration).toBeNull();
-            expect(detail.requestId).toBeNull();
-        });
+    it.each([
+        ['no filter', NO_FILTER],
+        // A delete compares names whole, so it would not delete what the page shows.
+        ['a text in the search box', { ...NO_FILTER, search: 'Store', exceptions: true }],
+    ])('deletes nothing with %s', async (_what, filter) => {
+        await traces.handleMessage({ command: 'setFilter', filter });
+        await traces.handleMessage({ command: 'deleteMatching' });
+        expect(host.ask).not.toHaveBeenCalled();
+        expect(argsOf('pluginTracesDelete')).toEqual([]);
     });
 
-    describe('TimelineNodeViewDto', () => {
-        it('has all required fields including children array', () => {
-            const node: TimelineNodeViewDto = {
-                traceId: 'trace-1',
-                typeName: 'Contoso.Plugins.AccountCreate',
-                messageName: 'Create',
-                depth: 1,
-                durationMs: 200,
-                hasException: false,
-                offsetPercent: 0,
-                widthPercent: 100,
-                hierarchyDepth: 0,
-                children: [],
-            };
-            expect(node.traceId).toBe('trace-1');
-            expect(node.offsetPercent).toBe(0);
-            expect(node.widthPercent).toBe(100);
-            expect(node.hierarchyDepth).toBe(0);
-            expect(node.children).toHaveLength(0);
-        });
+    it('asks for an age, and deletes nothing when there are none that old', async () => {
+        host.pick.mockImplementation(async (items: any[]) => items.find(item => item.hours === 24));
+        answers.pluginTracesList = () => ({ traces: [], totalCount: 0 });
+        await traces.handleMessage({ command: 'deleteOlder' });
+        expect(posted(host.panels[0], 'notice')).toEqual([{ command: 'notice', text: 'There are no traces older than 1 day.' }]);
+        expect(argsOf('pluginTracesDelete')).toEqual([]);
+    });
 
-        it('supports nested children', () => {
-            const tree: TimelineNodeViewDto = {
-                traceId: 'parent-1',
-                typeName: 'ParentPlugin',
-                messageName: 'Create',
-                depth: 1,
-                durationMs: 500,
-                hasException: false,
-                offsetPercent: 0,
-                widthPercent: 100,
-                hierarchyDepth: 0,
-                children: [
-                    {
-                        traceId: 'child-1',
-                        typeName: 'ChildPlugin',
-                        messageName: 'Update',
-                        depth: 2,
-                        durationMs: 150,
-                        hasException: false,
-                        offsetPercent: 10,
-                        widthPercent: 30,
-                        hierarchyDepth: 1,
-                        children: [
-                            {
-                                traceId: 'grandchild-1',
-                                typeName: 'GrandchildPlugin',
-                                messageName: null,
-                                depth: 3,
-                                durationMs: null,
-                                hasException: true,
-                                offsetPercent: 15,
-                                widthPercent: 10,
-                                hierarchyDepth: 2,
-                                children: [],
-                            },
-                        ],
-                    },
-                ],
-            };
-            expect(tree.children).toHaveLength(1);
-            expect(tree.children[0].children).toHaveLength(1);
-            expect(tree.children[0].children[0].hasException).toBe(true);
-            expect(tree.children[0].children[0].durationMs).toBeNull();
-        });
+    it('deletes nothing when the traces could not be counted', async () => {
+        host.pick.mockImplementation(async (items: any[]) => items[0]);
+        answers.pluginTracesList = () => { throw new Error('refused'); };
+        await traces.handleMessage({ command: 'deleteOlder' });
+        expect(posted(host.panels[0], 'notice')).toEqual([expect.objectContaining({ failed: true, text: expect.stringContaining('refused') })]);
+        expect(host.ask).not.toHaveBeenCalled();
+        expect(argsOf('pluginTracesDelete')).toEqual([]);
+    });
+
+    it('says "all traces" when Dataverse gave no count, and never the number of rows it read', async () => {
+        host.pick.mockImplementation(async (items: any[]) => items[0]);
+        answers.pluginTracesList = () => ({ traces: [TRACE], totalCount: 1, totalIsUnknown: true });
+        await traces.handleMessage({ command: 'deleteOlder' });
+        expect(host.ask.mock.calls[0][0]).toBe('Delete all traces older than 1 hour? This cannot be undone.');
+    });
+});
+
+describe('while a delete runs', () => {
+    let end: (answer?: Error) => void;
+    beforeEach(() => {
+        answers.pluginTracesDelete = () => new Promise((resolve, reject) => { end = error => error ? reject(error) : resolve({ deletedCount: 380 }); });
+    });
+    /** The promise is wrapped, or the caller would wait for the delete. */
+    const start = async (): Promise<{ running: Promise<void> }> => {
+        host.pick.mockImplementation(async (items: any[]) => items[0]);
+        const running = traces.handleMessage({ command: 'deleteOlder' });
+        await vi.waitFor(() => expect(argsOf('pluginTracesDelete')).toHaveLength(1));
+        return { running };
+    };
+    const says = (panel: any) => posted(panel, 'deleting').at(-1)?.what;
+
+    it('says what it deletes until it has ended, and refuses every other delete before it asks', async () => {
+        const { running } = await start();
+        expect(says(host.panels[0])).toBe('12 traces older than 1 hour');
+        await traces.handleMessage({ command: 'setFilter', filter: { ...NO_FILTER, exceptions: true } });
+        for (const command of [{ command: 'deleteOlder' }, { command: 'deleteMatching' }, { command: 'deleteTraces', ids: ['t1'] }]) {
+            await traces.handleMessage(command);
+            expect(posted(host.panels[0], 'notice').at(-1).text).toContain('a delete is still running in Env A');
+        }
+        expect(host.ask).toHaveBeenCalledTimes(1);
+
+        end();
+        await running;
+        expect(says(host.panels[0])).toBeNull();
+        expect(posted(host.panels[0], 'notice').at(-1).text).toBe('Deleted 380 traces.');
+        const next = traces.handleMessage({ command: 'deleteTraces', ids: ['t1'] });
+        await vi.waitFor(() => expect(argsOf('pluginTracesDelete')).toHaveLength(2));
+        end();
+        await next;
+    });
+
+    it('allows the next one after a failure', async () => {
+        const { running } = await start();
+        end(new Error('refused'));
+        await running;
+        expect(says(host.panels[0])).toBeNull();
+        expect(posted(host.panels[0], 'notice').at(-1)).toMatchObject({ failed: true });
+        const next = traces.handleMessage({ command: 'deleteTraces', ids: ['t1'] });
+        await vi.waitFor(() => expect(argsOf('pluginTracesDelete')).toHaveLength(2));
+        end();
+        await next;
+    });
+
+    it('still refuses in a panel that was opened after the first was closed, which then says how it ended', async () => {
+        const { running } = await start();
+        host.panels[0].close();
+        const reopened: any = PluginTracesPanel.show(uri, daemon, `${ENV}/`, 'Env A', 'main');
+        host.panels[1].receive({ command: 'ready' });
+        await vi.waitFor(() => expect(says(host.panels[1])).toBe('12 traces older than 1 hour'));
+        await reopened.handleMessage({ command: 'deleteTraces', ids: ['t1'] });
+        expect(argsOf('pluginTracesDelete')).toHaveLength(1);
+
+        end();
+        await running;
+        expect(says(host.panels[1])).toBeNull();
+        expect(posted(host.panels[1], 'notice').at(-1).text).toBe('Deleted 380 traces.');
+        expect(host.info).not.toHaveBeenCalled();
+    });
+
+    it('says in a notification how it ended when no panel is open there any more', async () => {
+        const { running } = await start();
+        host.panels[0].close();
+        end();
+        await running;
+        expect(host.info).toHaveBeenCalledExactlyOnceWith('Deleted 380 traces (environment: Env A)');
+    });
+
+    it('says it once when the panel has moved to another profile on the same environment', async () => {
+        const { running } = await start();
+        traces.profileName = 'other';
+        end();
+        await running;
+        expect(posted(host.panels[0], 'notice').at(-1).text).toBe('Deleted 380 traces.');
+        expect(host.info).not.toHaveBeenCalled();
+    });
+
+    it('does not stand in the way of another environment', async () => {
+        const { running } = await start();
+        const other: any = PluginTracesPanel.show(uri, daemon, 'https://b.crm.dynamics.com', 'Env B', 'main');
+        const endFirst = end;
+        const second = other.handleMessage({ command: 'deleteTraces', ids: ['t1'] });
+        await vi.waitFor(() => expect(argsOf('pluginTracesDelete')).toHaveLength(2));
+        end();
+        endFirst();
+        await Promise.all([running, second]);
+        expect(posted(host.panels[1], 'notice').at(-1).text).toBe('Deleted 380 traces.');
+    });
+
+    it('sends only one of two that were asked about at the same time', async () => {
+        const second: any = PluginTracesPanel.show(uri, daemon, ENV, 'Env A', 'main');
+        const both = [traces, second].map(panel => panel.handleMessage({ command: 'deleteTraces', ids: ['t1'] }));
+        await vi.waitFor(() => expect(host.ask).toHaveBeenCalledTimes(2));
+        await flush();
+        end();
+        await Promise.all(both);
+        expect(argsOf('pluginTracesDelete')).toHaveLength(1);
+    });
+});
+
+describe.each([
+    ['the step', PluginsPanel as any, { command: 'openStep', stepId: 's1' }, 'treeLoaded', { selectNodeId: 's1' }],
+    ['the table', MetadataBrowserPanel as any, { command: 'openTable', table: 'ppds_store' }, 'showTable', { logicalName: 'ppds_store' }],
+])('opening %s of a trace', (_what, Panel, message, command, expected) => {
+    it('opens a panel on the same environment and profile, which selects it and leads back', async () => {
+        await traces.handleMessage(message);
+        const opened = host.panels[1];
+        expect(Panel.instances[0]).toMatchObject({ environmentUrl: ENV, profileName: 'main' });
+        opened.receive({ command: 'ready' });
+        await vi.waitFor(() => expect(posted(opened, command)).toEqual([expect.objectContaining(expected)]));
+        expect(posted(opened, 'openedFrom').at(-1)).toMatchObject({ label: 'Plugin Traces' });
+
+        opened.receive({ command: 'goBack' });
+        await vi.waitFor(() => expect(host.panels[0].reveal).toHaveBeenCalled());
+    });
+
+    it('uses the panel that is open there, and never one on another environment or profile', async () => {
+        const show = (url: string, profile: string) => Panel.show(uri, daemon, url, 'Env', profile);
+        show('https://b.crm.dynamics.com', 'main');
+        show(ENV, 'other');
+        show(ENV, 'main');
+        for (const panel of host.panels.slice(1)) panel.receive({ command: 'ready' });
+        await flush(); await flush();
+        for (const panel of host.panels.slice(1)) panel.webview.postMessage.mockClear();
+
+        await traces.handleMessage(message);
+        await vi.waitFor(() => expect(posted(host.panels[3], command)).toHaveLength(1));
+        expect(host.panels).toHaveLength(4);
+        expect(host.panels.slice(1, 3).flatMap(panel => posted(panel, command))).toEqual([]);
+        expect(host.panels.map(panel => panel.reveal.mock.calls.length > 0)).toEqual([false, false, false, true]);
+    });
+});
+
+describe('when something is wrong', () => {
+    it('says that the background process ended, and that it runs again', () => {
+        changeState('error');
+        changeState('ready');
+        expect(host.panels[0].webview.postMessage.mock.calls.slice(-2)).toEqual([[{ command: 'daemonStopped' }], [{ command: 'daemonReconnected' }]]);
+    });
+
+    it('offers to sign in again, and drops the old sign-in of the panel\'s own profile then', async () => {
+        const list = answers.pluginTracesList;
+        answers.pluginTracesList = () => { throw new ResponseError(-32000, 'Sign in again.', { code: 'Auth.Expired' }); };
+        await traces.handleMessage({ command: 'refresh' });
+        expect(posted(host.panels[0], 'loadFailed').at(-1).failure).toMatchObject({ kind: 'signIn', expired: true });
+
+        answers.pluginTracesList = list;
+        await traces.handleMessage({ command: 'signInAgain' });
+        expect(argsOf('profilesInvalidate')).toEqual([['main']]);
+        expect(host.panels[0].webview.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ command: 'tracesLoaded' }));
+    });
+
+    it('shows no trace level when it could not be read', async () => {
+        answers.pluginTracesTraceLevel = () => { throw new Error('refused'); };
+        await traces.handleMessage({ command: 'refresh' });
+        await flush();
+        expect(posted(host.panels[0], 'traceLevelLoaded').at(-1)).toEqual({ command: 'traceLevelLoaded', level: null });
     });
 });

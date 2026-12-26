@@ -413,10 +413,10 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         internal RpcMethodHandler Handler { get; }
         internal PluginTraceTableFake Table { get; }
 
-        private RpcFixture(string path, ProfileStore store)
+        private RpcFixture(string path, ProfileStore store, IEnumerable<FakeTraceRow> rows)
         {
             _path = path;
-            Table = new PluginTraceTableFake(PluginTraceDeleteFilterGuardTests.FourTraces());
+            Table = new PluginTraceTableFake(rows);
             _initial = Table.Rows;
             _auth = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             _services = new ServiceCollection()
@@ -433,13 +433,13 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
             Handler = new RpcMethodHandler(daemon.Object, _auth);
         }
 
-        public static async Task<RpcFixture> CreateAsync()
+        public static async Task<RpcFixture> CreateAsync(params FakeTraceRow[] rows)
         {
             var path = Path.Combine(Path.GetTempPath(), "ppds-rpc-traces-" + Guid.NewGuid().ToString("N") + ".json");
             var store = new ProfileStore(path);
             var profiles = await store.LoadAsync(); // The file is absent; this initializes only the cached collection.
             profiles.Add(new AuthProfile { Name = "offline", Environment = new PPDS.Auth.Profiles.EnvironmentInfo { Url = Url } }, setAsActive: true);
-            return new RpcFixture(path, store);
+            return new RpcFixture(path, store, rows.Length > 0 ? rows : PluginTraceDeleteFilterGuardTests.FourTraces());
         }
 
         public IEnumerable<string> DeletedTypeNames()
