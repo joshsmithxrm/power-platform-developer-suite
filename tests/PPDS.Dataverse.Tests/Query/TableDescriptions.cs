@@ -15,7 +15,13 @@ internal static class TableDescriptions
         return new RetrieveEntityResponse { Results = { ["EntityMetadata"] = table } };
     }
 
-    /// <summary>The answer when the request asks about a table, else null.</summary>
+    /// <summary>The answer when the request asks about a table or a column, else null.</summary>
     public static OrganizationResponse? AnswerIfAsked(OrganizationRequest request)
-        => request is RetrieveEntityRequest table ? Answer(table) : null;
+        => request switch
+        {
+            RetrieveEntityRequest table => Answer(table),
+            // Asked about a column that a later page is sorted by: a text column, which is no choice.
+            RetrieveAttributeRequest => new RetrieveAttributeResponse { Results = { ["AttributeMetadata"] = new StringAttributeMetadata() } },
+            _ => null
+        };
 }

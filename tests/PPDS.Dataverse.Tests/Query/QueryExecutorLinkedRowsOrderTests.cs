@@ -298,6 +298,33 @@ public class QueryExecutorLinkedRowsOrderTests
         Assert.Equal(["solution: C.SolutionComponentId"], Orders(Assert.Single(_sent)));
     }
 
+    /// <summary>The stand-in returns a cookie on every page, as Dataverse does for a distinct query that got no order.</summary>
+    [Fact]
+    public async Task TheResult_HasNoCookie_WhenTheQueryIsReadWithoutOne()
+    {
+        _pages = 2;
+
+        var linked = await _executor.ExecuteFetchXmlAsync(Fetch(Components));
+        var oneRecord = await _executor.ExecuteFetchXmlAsync(Fetch("<link-entity name='publisher' from='publisherid' to='publisherid'/>"));
+
+        Assert.True(linked.MoreRecords);
+        Assert.Null(linked.PagingCookie);
+        Assert.NotNull(oneRecord.PagingCookie);
+    }
+
+    /// <summary>Read by the page number, a distinct query without an order can repeat rows and miss others (#2413).</summary>
+    [Fact]
+    public async Task AllPages_OfADistinctQueryWithSuchALinkAndNoOrder_AreRefusedAfterTheFirst()
+    {
+        _pages = 3;
+
+        var refusal = await Assert.ThrowsAsync<QueryExecutionException>(
+            () => _executor.ExecuteFetchXmlAllPagesAsync(Fetch(Components, "distinct='true'"), maxRecords: null));
+
+        Assert.Contains("A distinct or grouped query needs an order", refusal.Message);
+        Assert.Single(_sent);
+    }
+
     /// <summary>The result names the query as it was sent, so that a caller can see that it has an order to page by.</summary>
     [Fact]
     public async Task TheResult_NamesTheQueryWithItsAddedOrder()

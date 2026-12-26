@@ -156,7 +156,9 @@ internal class QueryExecutor : IQueryExecutor
             Count = records.Count,
             TotalCount = entityCollection.TotalRecordCount > 0 ? entityCollection.TotalRecordCount : null,
             MoreRecords = entityCollection.MoreRecords,
-            PagingCookie = entityCollection.PagingCookie,
+            // No cookie for a query that is read without one: a caller that sees none pages by the number, and the
+            // checks for a distinct query without an order, which rely on there being none, apply.
+            PagingCookie = cookieLeftOut != null ? null : entityCollection.PagingCookie,
             PageNumber = effectivePageNumber,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = modifiedFetchXml,
@@ -286,7 +288,9 @@ internal class QueryExecutor : IQueryExecutor
             Count = records.Count,
             TotalCount = entityCollection.TotalRecordCount > 0 ? entityCollection.TotalRecordCount : null,
             MoreRecords = entityCollection.MoreRecords,
-            PagingCookie = entityCollection.PagingCookie,
+            // No cookie for a query that is read without one: a caller that sees none pages by the number, and the
+            // checks for a distinct query without an order, which rely on there being none, apply.
+            PagingCookie = cookieLeftOut != null ? null : entityCollection.PagingCookie,
             PageNumber = effectivePageNumber,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = modifiedFetchXml,
@@ -590,16 +594,16 @@ internal class QueryExecutor : IQueryExecutor
     {
         // What would be sent: the caller's page and cookie, or else those written in the query.
         var writtenCookie = fetchElement.Attribute("paging-cookie");
-        var cookie = !string.IsNullOrEmpty(pagingCookie) ? pagingCookie : writtenCookie?.Value;
         var page = pageNumber
             ?? (string.IsNullOrEmpty(pagingCookie) && int.TryParse(fetchElement.Attribute("page")?.Value, out var written) ? written : 1);
 
         // A query that links to several rows is read by the page number on every page, the first included: a cookie
         // of an earlier version, given or written, would start the loss again.
         var reason = await OrderLinkedRowsAsync(fetchElement, page, cancellationToken).ConfigureAwait(false);
-        if (reason is null && page > 1 && !string.IsNullOrEmpty(cookie))
+        if (reason is null && page > 1)
         {
-            // Else nothing would be sent, or the first page, which starts at the top either way.
+            // The first page starts at the top either way. A later page is checked also when no cookie came with it:
+            // the result of such a query carries none, so that is how its next page is asked for.
             reason = await CookieLosesRowsAsync(fetchElement, cancellationToken).ConfigureAwait(false);
         }
 

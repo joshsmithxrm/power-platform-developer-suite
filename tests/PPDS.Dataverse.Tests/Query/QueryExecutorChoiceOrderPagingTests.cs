@@ -56,9 +56,9 @@ public class QueryExecutorChoiceOrderPagingTests
         _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((OrganizationRequest r, CancellationToken _) =>
             {
-                if (TableDescriptions.AnswerIfAsked(r) is { } table)
+                if (r is RetrieveEntityRequest table)
                 {
-                    return table;
+                    return TableDescriptions.Answer(table);
                 }
 
                 var request = (RetrieveAttributeRequest)r;
@@ -106,6 +106,7 @@ public class QueryExecutorChoiceOrderPagingTests
         Assert.Equal(("3", null), Paging(Assert.Single(_sent)));
         Assert.Equal(asked is null ? [] : [asked], _columnsAsked);
         Assert.Equal(3, result.PageNumber);
+        Assert.Null(result.PagingCookie); // the next page is asked for by its number as well
     }
 
     [Fact]
