@@ -107,7 +107,7 @@ public sealed class CommandCancellationTests : IDisposable
         cancellation.Stop(143, TimeSpan.FromMilliseconds(1));
 
         Assert.Equal(143, await HangBackstop.WaitAsync(cancellation.Outcome, "the outcome"));
-        Assert.Contains("They may still be carried out", error.ToString());
+        Assert.Contains(Environment.NewLine + Environment.NewLine + "Ended before the requests", error.ToString());
     }
 
     [Fact]

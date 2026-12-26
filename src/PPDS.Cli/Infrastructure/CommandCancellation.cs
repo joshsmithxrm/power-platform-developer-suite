@@ -103,6 +103,8 @@ internal sealed class CommandCancellation
     {
         if (writing && !_command.IsCompleted)
         {
+            // The progress line may have been written again since the first message.
+            _error.WriteLine();
             _error.WriteLine("Ended before the requests already sent were answered. They may still be carried out: " +
                 "check the environment before you run the command again.");
         }
