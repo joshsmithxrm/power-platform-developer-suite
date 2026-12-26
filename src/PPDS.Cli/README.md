@@ -1089,7 +1089,7 @@ These options are available on all commands:
 | Option | Short | Description |
 |--------|-------|-------------|
 | `--output-format` | `-f` | Output format: `text` (default) or `json`. On `data load`, `-f` is `--file`, so use `-o` there. On commands where `-f` belongs to another option (`--force` on `query history clear`; `--file` on `deployment-settings sync`) use the long form `--output-format` |
-| `--quiet` | `-q` | Show only warnings and errors |
+| `--quiet` | `-q` | Show only warnings and errors. A [warning about your version](#updates-and-warnings-about-your-version) still shows |
 | `--verbose` | `-v` | Show debug messages |
 | `--debug` | | Show trace-level diagnostics |
 | `--correlation-id` | | Correlation ID for distributed tracing. On `plugin-traces list`, `related` and `timeline` it is a filter instead |
@@ -1209,6 +1209,17 @@ Progress format (stderr, one JSON object per line):
 ```json
 {"phase":"export","entity":"account","current":450,"total":1000,"rps":287.5}
 ```
+
+### Updates and warnings about your version
+
+At most once a day, and in the background, the CLI asks nuget.org whether there is a newer version and whether the version you have has a warning there: a deprecation or a known vulnerability. What it finds shows from the next command on, on stderr:
+
+- **A newer version:** one line, `Update available: ...`. `--quiet` hides it.
+- **A warning about your version:** several lines that start with `WARNING:`, or `SECURITY WARNING:` for a security problem. Every command shows it until you update, also with `--quiet` and without a network. Only `--help` and `--version` leave it out.
+
+Both say how to update the way you installed the CLI. Nothing is blocked, and nothing is updated by itself. A command never waits for the check, so one that ends very quickly can end before it is done, and the next command asks again. `ppds version --check` asks at once and waits for the answer.
+
+`ppds serve --quiet` is an exception: it neither asks nor shows anything. PPDS for VS Code starts `ppds serve` without it, so a warning is in the extension's output channel.
 
 ---
 

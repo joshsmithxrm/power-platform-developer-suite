@@ -12,7 +12,9 @@ internal static class McpServerRegistration
     /// <summary>Adds the server, its tools and its transport.</summary>
     /// <param name="services">The host's services.</param>
     /// <param name="transport">Creates the transport to serve; null for standard input and output.</param>
-    public static IServiceCollection AddPpdsMcpServer(this IServiceCollection services, Func<IServiceProvider, ITransport>? transport = null)
+    /// <param name="instructions">What the client's agent is told when it connects; null for nothing.</param>
+    public static IServiceCollection AddPpdsMcpServer(
+        this IServiceCollection services, Func<IServiceProvider, ITransport>? transport = null, string? instructions = null)
     {
         // WithToolsFromAssembly() discovers all [McpServerToolType] classes automatically.
         // ServerInfo is set explicitly because the SDK's default falls back to the entry
@@ -20,6 +22,7 @@ internal static class McpServerRegistration
         // ServerVersion and #1273 for why that misreports the real package version.
         services.AddMcpServer(options =>
         {
+            options.ServerInstructions = instructions;
             options.ServerInfo = new Implementation
             {
                 Name = "ppds-mcp-server",

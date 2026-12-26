@@ -24,6 +24,10 @@ var logLevel = startup.LogLevel;
 // Redirect all console output to stderr before any logging occurs.
 Console.SetOut(Console.Error);
 
+// A warning on nuget.org for this version goes to stderr and, in the server's instructions, to the client's agent.
+var versionWarnings = new McpVersionWarnings();
+var versionWarningInstructions = versionWarnings.ShowLastKnown();
+
 // The arguments are not passed to the host builder: every argument has been accepted and
 // read above, and the host's command-line configuration must not reinterpret any of them
 // (for example --environment <url> as the hosting environment name).
@@ -38,7 +42,7 @@ builder.Logging.AddConsole(options =>
 builder.Logging.SetMinimumLevel(logLevel);
 
 // Register the MCP server and its tools, over stdio.
-builder.Services.AddPpdsMcpServer();
+builder.Services.AddPpdsMcpServer(instructions: versionWarningInstructions);
 
 // Register MCP infrastructure.
 builder.Services.AddSingleton(sessionOptions);
@@ -60,5 +64,7 @@ builder.Services.AddMcpSafetyPolicies();
 
 using var host = builder.Build();
 await host.Services.GetRequiredService<McpToolContext>().InitializeAsync();
+// Not awaited, so that the server never waits for nuget.org. It handles its own failures.
+_ = versionWarnings.RefreshAsync(host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
 await host.RunAsync();
 return 0;

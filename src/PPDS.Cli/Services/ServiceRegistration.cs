@@ -195,6 +195,7 @@ public static class ServiceRegistration
 
         // Update check service — singleton, manages its own cache file
         services.AddSingleton<IUpdateCheckService, UpdateCheckService>();
+        services.AddSingleton<IVersionWarningService>(_ => new VersionWarningService());
 
         // Browser launcher — swappable so tests can replace with a no-op (issue #809).
         // Transient so each resolution re-reads BrowserHelper.Launcher; a singleton

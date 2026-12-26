@@ -55,6 +55,13 @@ Every tool takes only the arguments in its schema, spelled exactly and each give
 with another name, or the same name twice, is refused with `Validation.InvalidValue` and
 nothing runs.
 
+### Warnings about your version
+
+At most once a day, when it starts, the server asks nuget.org whether the version you have has a warning there: a
+deprecation or a known vulnerability. It writes such a warning to stderr, which most clients keep in a log. From the next start
+on, the instructions that it gives your agent also have it, and ask the agent to tell you once. Nothing is blocked, and the
+server does not wait for the check. To update, close the MCP client, run the command from the warning, and start the client again.
+
 ## Available Tools
 
 ### Authentication & Environment

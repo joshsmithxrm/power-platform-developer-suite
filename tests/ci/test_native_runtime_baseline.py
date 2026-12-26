@@ -132,10 +132,13 @@ def test_package_targets_and_independent_fixtures_are_retained():
 
 def test_quiet_daemon_guard_precedes_all_startup_status_cache_and_http_access():
     program = (ROOT / "src/PPDS.Cli/Program.cs").read_text()
+    warning_guard = program.index("var warned = !StartupUpdateNotifier.IsQuietDaemon(args)")
+    assert warning_guard < program.index("&& ShowVersionWarning();") < program.index("new VersionWarningService()")
+    assert program.count("ShowVersionWarning()") == 2, "Only the guarded call and the method itself"
     guard = program.index("&& !StartupUpdateNotifier.IsQuietDaemon(args)")
     first_io = program.index("ErrorOutput.WriteVersionHeader();")
     assert guard < first_io < program.index("ReadAndDeleteUpdateStatus();")
-    assert guard < program.index("updateService.GetCachedResult()") < program.index("updateService.RefreshCacheInBackgroundIfStale")
+    assert guard < program.index("updateService.GetLastKnownResult()") < program.index("updateService.RefreshCacheInBackgroundIfStale")
     helper = (ROOT / "scripts/ci/verify_native_distribution.py").read_text()
     assert '[str(binary), "serve", "--quiet"]' in helper
     assert '"method": "_heartbeat"' in helper and '"auth/list"' not in helper
