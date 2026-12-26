@@ -30,13 +30,14 @@ public class QueryExecutorChoiceOrderPagingTests
         "<fetch><entity name=\"solutioncomponent\"><attribute name=\"objectid\" /><order attribute=\"objectid\" /></entity></fetch>";
     private const string RawOrder =
         "<fetch useraworderby=\"true\"><entity name=\"solutioncomponent\"><attribute name=\"objectid\" /><order attribute=\"objectid\" /></entity></fetch>";
+    // Joined by the linked table's own id, so one record each: a link to several rows is read without the cookie anyway.
     private const string ByChoiceOfJoinedTable =
-        "<fetch><entity name=\"solution\"><attribute name=\"uniquename\" /><link-entity name=\"solutioncomponent\" from=\"solutionid\" to=\"solutionid\" alias=\"c\">" +
+        "<fetch><entity name=\"solution\"><attribute name=\"uniquename\" /><link-entity name=\"solutioncomponent\" from=\"solutioncomponentid\" to=\"x\" alias=\"c\">" +
         "<order attribute=\"componenttype\" /></link-entity></entity></fetch>";
 
     private const string ByChoiceOfJoinedTableFromTheMainTable =
         "<fetch><entity name=\"solution\"><attribute name=\"uniquename\" /><order entityname=\"c\" attribute=\"componenttype\" />" +
-        "<link-entity name=\"solutioncomponent\" from=\"solutionid\" to=\"solutionid\" alias=\"c\" /></entity></fetch>";
+        "<link-entity name=\"solutioncomponent\" from=\"solutioncomponentid\" to=\"x\" alias=\"c\" /></entity></fetch>";
 
     private readonly List<string> _sent = [];
     private readonly List<string> _columnsAsked = [];
@@ -55,6 +56,11 @@ public class QueryExecutorChoiceOrderPagingTests
         _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((OrganizationRequest r, CancellationToken _) =>
             {
+                if (r is RetrieveEntityRequest table)
+                {
+                    return TableDescriptions.Answer(table);
+                }
+
                 var request = (RetrieveAttributeRequest)r;
                 _columnsAsked.Add($"{request.EntityLogicalName}.{request.LogicalName}");
                 if (request.LogicalName == "refused")
@@ -100,6 +106,7 @@ public class QueryExecutorChoiceOrderPagingTests
         Assert.Equal(("3", null), Paging(Assert.Single(_sent)));
         Assert.Equal(asked is null ? [] : [asked], _columnsAsked);
         Assert.Equal(3, result.PageNumber);
+        Assert.Null(result.PagingCookie); // the next page is asked for by its number as well
     }
 
     [Fact]

@@ -52,6 +52,28 @@ public sealed class FetchOutputTests
         }
     }
 
+    /// <summary>A cookie alone was sent as page 1, and Dataverse returned the first page again without a word.</summary>
+    [Fact]
+    public async Task APagingCookieWithoutAPage_IsRefusedBeforeAnythingIsSent()
+    {
+        var (exit, stdout, stderr) = await RunAsync(
+            executor => executor.ThrowsAsync(new InvalidOperationException("the query was sent")), "--paging-cookie", "<cookie page='1'/>");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Equal("", stdout);
+        Assert.Contains("--paging-cookie needs --page", stderr);
+        Assert.DoesNotContain("the query was sent", stderr);
+    }
+
+    [Fact]
+    public async Task APagingCookieWithItsPage_IsSent()
+    {
+        var (exit, _, _) = await RunAsync(
+            new QueryResult { EntityLogicalName = "account", Columns = [], Records = [], Count = 0 }, "--paging-cookie", "<cookie page='1'/>", "--page", "2");
+
+        Assert.Equal(ExitCodes.Success, exit);
+    }
+
     [Fact]
     public async Task NoRecords_WritesNothingToStdout()
     {
