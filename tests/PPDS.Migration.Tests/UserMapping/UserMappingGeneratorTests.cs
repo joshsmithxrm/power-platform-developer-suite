@@ -346,6 +346,8 @@ public class UserMappingGeneratorTests
 
         result.SourceUserCount.Should().Be(2);
         queries.Should().HaveCount(2);
+        queries.Should().OnlyContain(q => q.Orders.Count == 1 && q.Orders[0].AttributeName == SystemUser.Fields.SystemUserId,
+            "pages of a query without an order can overlap and miss a user");
         queries[0].PageInfo.PagingCookie.Should().BeNullOrEmpty();
         queries[1].PageInfo.PagingCookie.Should().Be("<cookie page='1'/>",
             "F2: the cookie from page N-1 must be forwarded to page N");
