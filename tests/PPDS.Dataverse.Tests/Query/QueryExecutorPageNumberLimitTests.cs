@@ -52,7 +52,8 @@ public class QueryExecutorPageNumberLimitTests
     {
         _sent.Add(fetchXml);
         var fetch = XDocument.Parse(fetchXml).Root!;
-        var size = int.TryParse(fetch.Attribute("count")?.Value, out var count) ? count : 5000;
+        // Dataverse gives at most 5,000 rows a page, whatever count asks for.
+        var size = int.TryParse(fetch.Attribute("count")?.Value, out var count) ? Math.Min(count, 5000) : 5000;
         var page = int.TryParse(fetch.Attribute("page")?.Value, out var number) ? number : 1;
         var readable = cookies ? rows : Math.Min(rows, 50_000);
         var from = (page - 1) * size;
@@ -74,7 +75,7 @@ public class QueryExecutorPageNumberLimitTests
         Assert.Equal(QueryErrorCode.ExecutionFailed, refusal.ErrorCode);
         Assert.Contains("Page 11 of the solution query starts after row 50,000 and came back empty.", refusal.Message);
         Assert.Contains("rows after the 50,000th may be missing", refusal.Message);
-        Assert.Contains("start the query from the linked table", refusal.Message);
+        Assert.Contains("start the query from the table with the many rows", refusal.Message);
         Assert.Contains("solutioncomponentid", _sent[0]); // the order that makes it such a query was added
         Assert.Equal(11, _sent.Count);
     }
@@ -202,5 +203,63 @@ public class QueryExecutorPageNumberLimitTests
 
         Assert.Equal(0, result.Count);
         Assert.False(result.MoreRecords);
+    }
+
+    /// <summary>
+    /// A query that is read by the page number for another reason, and is sorted by a column of a linked table as
+    /// well, is under the limit like any other with such an order.
+    /// </summary>
+    [Theory]
+    // A choice column of a link to one record.
+    [InlineData("<fetch><entity name='solutioncomponent'><attribute name='objectid'/>" +
+        "<link-entity name='solution' from='solutionid' to='solutionid'><order attribute='componenttype'/></link-entity></entity></fetch>")]
+    // A choice column of the main table, then a column of the link.
+    [InlineData("<fetch><entity name='solutioncomponent'><attribute name='objectid'/><order attribute='componenttype'/>" +
+        "<link-entity name='solution' from='solutionid' to='solutionid'><order attribute='uniquename'/></link-entity></entity></fetch>")]
+    [InlineData("<fetch useraworderby='true'><entity name='solutioncomponent'><attribute name='objectid'/>" +
+        "<link-entity name='solution' from='solutionid' to='solutionid'><order attribute='uniquename'/></link-entity></entity></fetch>")]
+    // The link is named by its table from the main table.
+    [InlineData("<fetch><entity name='solutioncomponent'><attribute name='objectid'/><order attribute='componenttype'/>" +
+        "<order entityname='solution' attribute='uniquename'/>" +
+        "<link-entity name='solution' from='solutionid' to='solutionid'/></entity></fetch>")]
+    public async Task AQueryReadByThePageNumberForAnotherReason_AndSortedByALink_FailsAtRow50000Too(string query)
+    {
+        var executor = Executor(rows: 56_278, cookies: false);
+
+        var reaches = await executor.ExecuteFetchXmlAsync(query, pageNumber: 10);
+
+        Assert.Equal(5_000, reaches.Count);
+        Assert.True(reaches.MoreRecords);
+        await Assert.ThrowsAsync<QueryExecutionException>(() => executor.ExecuteFetchXmlAsync(query, pageNumber: 11));
+        await Assert.ThrowsAsync<QueryExecutionException>(() => executor.ExecuteFetchXmlAllPagesAsync(query, maxRecords: null));
+    }
+
+    /// <summary>
+    /// Dataverse gives at most 5,000 rows a page. A count above that must not be taken for the page's size: page 7
+    /// of 27,000 rows would then seem to start after row 50,000, and its emptiness be taken for the cut.
+    /// </summary>
+    [Fact]
+    public async Task ACountAbove5000_IsCountedAs5000RowsAPage()
+    {
+        var query = Linked.Replace("<fetch>", "<fetch count='10000'>");
+        var executor = Executor(rows: 27_000, cookies: false);
+
+        var all = await executor.ExecuteFetchXmlAllPagesAsync(query, maxRecords: null);
+        var afterTheEnd = await executor.ExecuteFetchXmlAsync(query, pageNumber: 7);
+
+        Assert.Equal(27_000, all.Count);
+        Assert.False(all.MoreRecords);
+        Assert.Equal(0, afterTheEnd.Count);
+        Assert.False(afterTheEnd.MoreRecords);
+    }
+
+    /// <summary>The advice names the table to start from in a way that holds for either direction of the link.</summary>
+    [Fact]
+    public async Task TheError_SaysToStartFromTheTableWithTheManyRows()
+    {
+        var error = await Assert.ThrowsAsync<QueryExecutionException>(
+            () => Executor(rows: 56_278, cookies: false).ExecuteFetchXmlAsync(Linked, pageNumber: 11));
+
+        Assert.Contains("start the query from the table with the many rows and sort only by that table's own columns", error.Message);
     }
 }
