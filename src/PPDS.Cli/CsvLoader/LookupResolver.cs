@@ -1,5 +1,7 @@
 using PPDS.Cli.Infrastructure.Errors;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
@@ -155,9 +157,14 @@ public sealed class LookupResolver
     {
         var cache = new LookupCache();
 
+        // Paged in the order of the primary id. Dataverse promises no order for a query that names none, so a page
+        // could repeat one record and leave out another; a record left out can hide that a key is not unique.
+        var metadata = (RetrieveEntityResponse)await client.ExecuteAsync(
+            new RetrieveEntityRequest { LogicalName = entityName, EntityFilters = EntityFilters.Entity }, cancellationToken);
         var query = new QueryExpression(entityName)
         {
             ColumnSet = new ColumnSet(keyField),
+            Orders = { new OrderExpression(metadata.EntityMetadata.PrimaryIdAttribute, OrderType.Ascending) },
             PageInfo = new PagingInfo
             {
                 Count = 5000,

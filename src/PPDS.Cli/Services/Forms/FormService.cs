@@ -64,6 +64,8 @@ public sealed partial class FormService : IFormService
             };
             query.Criteria.AddCondition("objecttypecode", ConditionOperator.Equal, entityLogicalName);
 
+            // Dataverse promises no order for a query that names none, so pages could overlap and miss a form.
+            query.AddOrder("formid", OrderType.Ascending);
             query.PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 };
             var records = new List<Entity>();
             while (true)

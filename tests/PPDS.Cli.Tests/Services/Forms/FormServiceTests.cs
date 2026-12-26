@@ -447,6 +447,30 @@ public class FormServiceTests
         service.Should().NotBeNull();
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task ListAsync_ReadsEveryPageInTheOrderOfTheFormId()
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        var queries = new List<(int Page, string? Cookie, string[] Orders)>();
+        var forms = new[] { new Entity("systemform", Guid.NewGuid()) { ["name"] = "One" }, new Entity("systemform", Guid.NewGuid()) { ["name"] = "Two" } };
+        clientMock.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "systemform" && q.PageInfo != null), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase q, CancellationToken _) =>
+            {
+                var query = (QueryExpression)q;
+                queries.Add((query.PageInfo.PageNumber, query.PageInfo.PagingCookie, query.Orders.Select(o => o.AttributeName).ToArray()));
+                var page = query.PageInfo.PageNumber;
+                return new EntityCollection([forms[page - 1]]) { MoreRecords = page < forms.Length, PagingCookie = $"cookie{page}" };
+            });
+
+        var result = await CreateService(poolMock.Object).ListAsync("account");
+
+        result.Items.Select(f => f.Name).Should().Equal("One", "Two");
+        queries.Select(q => (q.Page, q.Cookie)).Should().Equal((1, null), (2, "cookie1"));
+        queries.Should().OnlyContain(q => q.Orders.SequenceEqual(new[] { "formid" }),
+            "pages of a query without an order can overlap and miss a form");
+    }
+
     // ── AC-31: Exception wrapping ─────────────────────────────────────────
 
     [Fact]

@@ -268,6 +268,8 @@ namespace PPDS.Migration.UserMapping
                         SystemUser.Fields.AccessMode,
                         SystemUser.Fields.BusinessUnitId
                     ),
+                    // Dataverse promises no order for a query that names none, so pages could overlap and miss a user.
+                    Orders = { new OrderExpression(SystemUser.Fields.SystemUserId, OrderType.Ascending) },
                     PageInfo = new PagingInfo
                     {
                         Count = pageSize,
