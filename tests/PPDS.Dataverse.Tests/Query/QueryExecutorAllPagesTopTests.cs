@@ -92,6 +92,11 @@ public class QueryExecutorAllPagesTopTests
                 .Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
                 .Returns<OrganizationRequest, CancellationToken>((r, _) =>
                 {
+                    if (TableDescriptions.AnswerIfAsked(r) is { } description)
+                    {
+                        return Task.FromResult(description);
+                    }
+
                     Requests.Add(r);
                     var response = new RetrieveMultipleResponse();
                     response.Results["EntityCollection"] = Answer(((FetchExpression)((RetrieveMultipleRequest)r).Query).Query);

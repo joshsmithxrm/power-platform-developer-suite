@@ -78,6 +78,25 @@ public sealed class RpcSqlTests : IAsyncLifetime
         { new IOException("C:\\secret\\file"), ErrorCodes.Operation.FileAccessFailed, null },
     };
 
+    /// <summary>
+    /// The Data Explorer offers Load More for a result without a paging cookie only when the query has an order. For a
+    /// query that links to several rows the order is added when it is sent, so the answer names the query as sent.
+    /// </summary>
+    [Fact]
+    public async Task AFetchXmlResult_NamesTheQueryAsItWasSent()
+    {
+        const string typed = "<fetch><entity name=\"solution\"><link-entity name=\"solutioncomponent\" from=\"solutionid\" to=\"solutionid\" /></entity></fetch>";
+        const string sent = "<fetch count=\"100\" page=\"1\"><entity name=\"solution\"><link-entity name=\"solutioncomponent\" from=\"solutionid\" to=\"solutionid\"><order attribute=\"solutioncomponentid\" /></link-entity></entity></fetch>";
+        _fetch.Setup(x => x.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new QueryResult { EntityLogicalName = "solution", Columns = [], Records = [], Count = 0, MoreRecords = true, PagingCookie = null, ExecutedFetchXml = sent });
+
+        var response = await _handler.QueryFetchAsync(new QueryFetchRequest { FetchXml = typed, Top = 100 });
+
+        Assert.True(response.MoreRecords);
+        Assert.Null(response.PagingCookie);
+        Assert.Equal(sent, response.ExecutedFetchXml);
+    }
+
     /// <summary>A failure that is about the query says why (#2414); any other stays in the log.</summary>
     [Theory]
     [MemberData(nameof(FetchXmlFailures))]

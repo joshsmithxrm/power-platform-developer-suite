@@ -23,7 +23,7 @@ public static class QueryResultFormatter
     /// </summary>
     private const int MaxIdLength = 68;
 
-    internal const string MoreRecordsHint = "More records available (use --page or --paging-cookie for continuation)";
+    internal const string MoreRecordsHint = "More records available (for the next page, use --page with the next page number, and --paging-cookie if a cookie is shown)";
 
     internal const string AddOrderHint =
         "More records available. Before you use --page, add <order attribute=\"...\" /> to the FetchXML for each column (<order alias=\"...\" /> in a grouped query): without an order, rows can come twice or be missing.";

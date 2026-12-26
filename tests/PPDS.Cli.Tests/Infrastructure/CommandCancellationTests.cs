@@ -64,7 +64,9 @@ public sealed class CommandCancellationTests : IDisposable
     {
         using var writing = CommandCancellation.Writing();
         using var cancel = new CancellationTokenSource();
-        using var error = new StringWriter();
+        // Not disposed: the thread of the first press may still write when the test ends, and a closed writer would
+        // throw there and take the test host down.
+        var error = new StringWriter();
         var cancellation = new CommandCancellation(new TaskCompletionSource<int>().Task, cancel, TextWriter.Synchronized(error));
 
         var signals = Task.Run(() =>
