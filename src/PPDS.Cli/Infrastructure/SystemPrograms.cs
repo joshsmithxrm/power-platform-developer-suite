@@ -11,6 +11,18 @@ internal static class SystemPrograms
         ? Path.Combine(Environment.SystemDirectory, "cmd.exe")
         : "/bin/sh";
 
+    /// <summary>
+    /// The folder to start <c>dotnet</c> in: the user's own.
+    /// </summary>
+    internal static string DotnetWorkingFolder
+    {
+        get
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return Directory.Exists(home) ? home : AppContext.BaseDirectory;
+        }
+    }
+
     /// <summary>The program's full path from the PATH, or null. Entries that are not full paths are skipped.</summary>
     internal static string? FindOnPath(string name)
     {

@@ -129,6 +129,10 @@ Thanks to [@jklosinski](https://github.com/jklosinski), who reported #2229.
 - `webresources pull` wrote its summary twice, once on the line of the progress, and the progress of `webresources push` never reached the total when a file failed. (#2622)
 - `roles assign`, `roles remove` and the other commands that take a role, a business unit or a user by name read the matching records page by page in the order of their ids. The lookups named no order, and Dataverse promises none then; with more than 250 matches, as for a role that has a copy in each of more than 250 business units, a page could repeat one record and leave out another, which could hide a second role of that name or report a false "ambiguous". This was read in the code and not seen to happen.
 
+#### Security
+
+- `version --update` and `logs dump` start `dotnet` in your home folder. For a global tool, or one installed with `--tool-path`, the update notice says to run the command there too.
+
 ### PPDS.Mcp
 
 #### Fixed

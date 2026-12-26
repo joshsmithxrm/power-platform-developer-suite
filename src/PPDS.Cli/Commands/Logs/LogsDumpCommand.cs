@@ -288,6 +288,7 @@ public static class LogsDumpCommand
         {
             var psi = new ProcessStartInfo(fileName, arguments)
             {
+                WorkingDirectory = SystemPrograms.DotnetWorkingFolder,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,

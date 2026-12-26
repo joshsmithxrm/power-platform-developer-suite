@@ -9,11 +9,11 @@ public sealed class InstallLocationTests
 {
     [Theory]
     [InlineData("/home/a/.dotnet/tools/.store/ppds.cli/7.1.0/ppds.cli/7.1.0/tools/net10.0/any/",
-        "run: dotnet tool update PPDS.Cli -g")]
+        "run in your home folder: dotnet tool update PPDS.Cli -g")]
     [InlineData(@"C:\Users\A\.dotnet\tools\.store\ppds.cli\7.1.0\ppds.cli\7.1.0\tools\net10.0\any\",
-        "run: dotnet tool update PPDS.Cli -g")]
+        "run in your home folder: dotnet tool update PPDS.Cli -g")]
     [InlineData(@"D:\My tools\.store\ppds.cli\7.1.0\ppds.cli\7.1.0\tools\net8.0\any\",
-        "run: dotnet tool update PPDS.Cli --tool-path \"D:\\My tools\"")]
+        "run in your home folder: dotnet tool update PPDS.Cli --tool-path \"D:\\My tools\"")]
     [InlineData("/home/a/.nuget/packages/ppds.cli/7.1.0/tools/net10.0/any/",
         "run in the folder of your tool manifest: dotnet tool update PPDS.Cli, or with dnx, start PPDS.Cli@7.1.1")]
     [InlineData(@"C:\Users\A\.vscode\extensions\joshsmithxrm.power-platform-developer-suite-7.1.0-win32-x64\bin\",

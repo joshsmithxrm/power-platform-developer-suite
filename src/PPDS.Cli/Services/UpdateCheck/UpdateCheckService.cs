@@ -315,7 +315,7 @@ public sealed class UpdateCheckService : IUpdateCheckService
         {
             throw new PpdsException(
                 ErrorCodes.UpdateCheck.DotnetNotFound,
-                "Cannot locate the dotnet runtime. Run manually: dotnet tool update PPDS.Cli -g");
+                "Cannot locate the dotnet runtime. Run in your home folder: dotnet tool update PPDS.Cli -g");
         }
 
         // Step 5: Spawn detached update via wrapper script
@@ -482,6 +482,20 @@ public sealed class UpdateCheckService : IUpdateCheckService
         return null;
     }
 
+    /// <summary>How the update script is started. dotnet inherits the folder from it.</summary>
+    internal static ProcessStartInfo UpdateStartInfo(string scriptPath) => new()
+    {
+        FileName = SystemPrograms.Shell,
+        Arguments = OperatingSystem.IsWindows()
+            ? $"/c \"{scriptPath}\""
+            : scriptPath,
+        WorkingDirectory = SystemPrograms.DotnetWorkingFolder,
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardOutput = false,
+        RedirectStandardError = false
+    };
+
     /// <summary>
     /// Writes a platform-specific wrapper script and spawns it as a detached process.
     /// The script waits for the parent PID to exit, then runs dotnet tool update.
@@ -497,17 +511,7 @@ public sealed class UpdateCheckService : IUpdateCheckService
         var scriptPath = UpdateScriptWriter.WriteScript(
             dotnetPath, updateArgs, targetVersion, parentPid, _statusPath, _lockPath);
 
-        var psi = new ProcessStartInfo
-        {
-            FileName = SystemPrograms.Shell,
-            Arguments = OperatingSystem.IsWindows()
-                ? $"/c \"{scriptPath}\""
-                : scriptPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = false,
-            RedirectStandardError = false
-        };
+        var psi = UpdateStartInfo(scriptPath);
 
         // Write placeholder lock BEFORE Process.Start so a failure between
         // Start and PID-write does not leave an orphaned updater process
