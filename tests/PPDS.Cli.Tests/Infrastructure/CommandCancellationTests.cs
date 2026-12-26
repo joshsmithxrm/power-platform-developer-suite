@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -52,6 +53,30 @@ public sealed class CommandCancellationTests : IDisposable
         Assert.Equal(130, exit);
         Assert.Empty(output);
         Assert.Contains("They may still be carried out", error);
+    }
+
+    /// <summary>
+    /// Windows calls the handler of a second Ctrl+C only after the first one has returned, so that one must not wait for the
+    /// command. The calls here come one after the other, as they do there.
+    /// </summary>
+    [Fact]
+    public async Task CtrlC_HandlerReturnsBeforeTheCommandEnds_SoThatASecondOneIsHeard()
+    {
+        using var writing = CommandCancellation.Writing();
+        using var cancel = new CancellationTokenSource();
+        using var error = new StringWriter();
+        var cancellation = new CommandCancellation(new TaskCompletionSource<int>().Task, cancel, TextWriter.Synchronized(error));
+
+        var signals = Task.Run(() =>
+        {
+            cancellation.OnSignal(new PosixSignalContext(PosixSignal.SIGINT), 130);
+            cancellation.OnSignal(new PosixSignalContext(PosixSignal.SIGINT), 130);
+        });
+
+        // Far below the two minutes that a writing command gets.
+        await signals.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(130, await cancellation.Outcome.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Contains("They may still be carried out", error.ToString());
     }
 
     [Fact]
