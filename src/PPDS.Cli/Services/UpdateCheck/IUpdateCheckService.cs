@@ -14,6 +14,12 @@ public interface IUpdateCheckService
     UpdateCheckResult? GetCachedResult();
 
     /// <summary>
+    /// Reads the cached update check result however old it is, for the notice at startup.
+    /// Returns <see langword="null"/> if the cache is missing or corrupt. Never throws.
+    /// </summary>
+    UpdateCheckResult? GetLastKnownResult();
+
+    /// <summary>
     /// Queries the NuGet flat-container API for available versions and returns the result.
     /// Updates the cache on success. Returns <see langword="null"/> on network failure.
     /// </summary>

@@ -263,6 +263,22 @@ public class UpdateCheckServiceTests : IDisposable
         result.Should().BeNull();
     }
 
+    [Fact]
+    public void GetLastKnownResult_ExpiredCache_IsStillReturned()
+    {
+        File.WriteAllText(_cacheFile, JsonSerializer.Serialize(new
+        {
+            currentVersion = "7.1.0", latestStableVersion = "7.2.0", stableUpdateAvailable = true,
+            checkedAt = DateTimeOffset.UtcNow.AddDays(-30)
+        }));
+        var svc = new UpdateCheckService(cachePath: _cacheFile) { RunningVersion = "7.1.0" };
+
+        svc.GetCachedResult().Should().BeNull();
+        svc.GetLastKnownResult()!.LatestStableVersion.Should().Be("7.2.0");
+        PPDS.Cli.Infrastructure.StartupUpdateNotifier.FormatNotification(svc.GetLastKnownResult())
+            .Should().StartWith("Update available: 7.2.0");
+    }
+
     // ─── New GetCachedResult tests (Task 5) ───────────────────────────────────
 
     [Fact]

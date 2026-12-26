@@ -174,8 +174,16 @@ public sealed class UpdateCheckService : IUpdateCheckService
         };
     }
 
+    /// <summary>Whether an answer from nuget.org is recent enough. One from the future, after a clock change, is not.</summary>
+    internal static bool IsFresh(DateTimeOffset checkedAt, DateTimeOffset now) =>
+        checkedAt <= now && now - checkedAt <= CacheTtl;
+
     /// <inheritdoc/>
-    public UpdateCheckResult? GetCachedResult()
+    public UpdateCheckResult? GetCachedResult() =>
+        GetLastKnownResult() is { } result && IsFresh(result.CheckedAt, Clock.GetUtcNow()) ? result : null;
+
+    /// <inheritdoc/>
+    public UpdateCheckResult? GetLastKnownResult()
     {
         try
         {
@@ -186,10 +194,6 @@ public sealed class UpdateCheckService : IUpdateCheckService
             var result = JsonSerializer.Deserialize<UpdateCheckResult>(json, JsonOptions);
 
             if (result is null)
-                return null;
-
-            // Honour TTL
-            if (Clock.GetUtcNow() - result.CheckedAt > CacheTtl)
                 return null;
 
             // Another version may have stored this check, so its own comparison is not used

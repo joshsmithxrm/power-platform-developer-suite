@@ -74,6 +74,11 @@ public static class Program
             args = ["--help"];
         }
 
+        // A warning on nuget.org for this version is shown by every command, also with --quiet, until the user updates.
+        var warned = !StartupUpdateNotifier.IsQuietDaemon(args)
+            && VersionWarningNotice.AppliesTo(args)
+            && ShowVersionWarning();
+
         // Explicit quiet daemon validation also skips status/cache/background update I/O.
         // Other commands retain their existing startup diagnostics behavior.
         if (!args.Any(a => SkipVersionHeaderArgs.Contains(a))
@@ -82,13 +87,14 @@ public static class Program
             ErrorOutput.WriteVersionHeader();
             ReadAndDeleteUpdateStatus();
 
-            // Show cached update notification (guarded by --quiet)
+            // Show the last known update, however old the check is (guarded by --quiet)
             if (StartupUpdateNotifier.ShouldShow(args))
             {
                 var updateService = new UpdateCheckService();
-                var cached = updateService.GetCachedResult();
-                var updateMessage = StartupUpdateNotifier.FormatNotification(cached);
-                if (updateMessage != null)
+                var updateMessage = StartupUpdateNotifier.FormatNotification(
+                    updateService.GetLastKnownResult(), InstallLocation.Current(InstallLocation.CliPackageId));
+                // A warning already says what to update to.
+                if (updateMessage != null && !warned)
                 {
                     Console.Error.WriteLine(updateMessage);
                 }
@@ -230,6 +236,22 @@ public static class Program
         HelpCustomization.OmitParentArgumentsFromSubcommandHelp(rootCommand);
 
         return rootCommand;
+    }
+
+    /// <summary>
+    /// Writes the last known warning for this version to stderr, and looks for a new one in the background, for the next
+    /// command, when the last check is older than a day. Returns whether there was a warning.
+    /// </summary>
+    private static bool ShowVersionWarning()
+    {
+        var service = new VersionWarningService();
+        var warning = service.GetLastKnown();
+        if (warning is not null)
+            VersionWarningNotice.Write(warning, InstallLocation.Current(InstallLocation.CliPackageId));
+
+        // Not awaited, so that no command waits for the network. It handles its own failures.
+        _ = Task.Run(() => service.RefreshIfStaleAsync());
+        return warning is not null;
     }
 
     /// <summary>

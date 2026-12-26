@@ -22,8 +22,13 @@ public static class StartupUpdateNotifier
     /// pre-release users see both stable and pre-release.
     /// Returns <see langword="null"/> if no update is available or the result is null.
     /// </summary>
-    public static string? FormatNotification(UpdateCheckResult? result)
+    /// <param name="result">The last known check.</param>
+    /// <param name="install">How the CLI is installed, which decides what the notice tells the user to do; null for a global tool.</param>
+    public static string? FormatNotification(UpdateCheckResult? result, InstallLocation? install = null)
     {
+        install ??= new InstallLocation(InstallLocation.CliPackageId, InstallKind.GlobalTool);
+        string HowTo(string version, string? option = null) => install.HowToUpdate(version, option);
+
         if (result is null || !result.UpdateAvailable)
             return null;
 
@@ -38,8 +43,8 @@ public static class StartupUpdateNotifier
             && result.UpdateCommand is not null
             && result.PreReleaseUpdateCommand is not null)
         {
-            return $"Update available: {result.LatestStableVersion} (run: {result.UpdateCommand})\n"
-                 + $"Pre-release available: {result.LatestPreReleaseVersion} (run: {result.PreReleaseUpdateCommand})";
+            return $"Update available: {result.LatestStableVersion} ({HowTo(result.LatestStableVersion)})\n"
+                 + $"Pre-release available: {result.LatestPreReleaseVersion} ({HowTo(result.LatestPreReleaseVersion, "--prerelease")})";
         }
 
         // Stable track user: only show stable update (even if pre-release exists in data model).
@@ -48,7 +53,7 @@ public static class StartupUpdateNotifier
         {
             return result.StableUpdateAvailable
                 && result.LatestStableVersion is not null && result.UpdateCommand is not null
-                ? $"Update available: {result.LatestStableVersion} (run: {result.UpdateCommand})"
+                ? $"Update available: {result.LatestStableVersion} ({HowTo(result.LatestStableVersion)})"
                 : null;
         }
 
@@ -56,14 +61,12 @@ public static class StartupUpdateNotifier
         if (result.StableUpdateAvailable && result.LatestStableVersion is not null
             && result.UpdateCommand is not null)
         {
-            return $"Update available: {result.LatestStableVersion} (run: {result.UpdateCommand})";
+            return $"Update available: {result.LatestStableVersion} ({HowTo(result.LatestStableVersion)})";
         }
 
         if (result.PreReleaseUpdateAvailable && result.LatestPreReleaseVersion is not null)
         {
-            var cmd = result.PreReleaseUpdateCommand ?? result.UpdateCommand;
-            if (cmd is not null)
-                return $"Update available: {result.LatestPreReleaseVersion} (run: {cmd})";
+            return $"Update available: {result.LatestPreReleaseVersion} ({HowTo(result.LatestPreReleaseVersion, "--prerelease")})";
         }
 
         return null;

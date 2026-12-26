@@ -33,6 +33,8 @@ ppds --version
 dotnet tool update --global PPDS.Cli
 ```
 
+When nuget.org has a warning for the version you have, such as a known vulnerability, every command shows it on stderr until you update, also with `--quiet`. To ask at once, run `ppds version --check`.
+
 ### Uninstall
 
 ```bash

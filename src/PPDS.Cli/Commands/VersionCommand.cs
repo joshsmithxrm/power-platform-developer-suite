@@ -100,8 +100,26 @@ public static class VersionCommand
 
         await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
         var service = localProvider.GetRequiredService<IUpdateCheckService>();
+        var warningService = localProvider.GetRequiredService<IVersionWarningService>();
+        var install = InstallLocation.Current(InstallLocation.CliPackageId);
+
+        var warningCheck = warningService.CheckAsync(cancellationToken);
         var result = await service.CheckAsync(ErrorOutput.Version, cancellationToken)
             .ConfigureAwait(false);
+        var (warningsChecked, warning) = await warningCheck.ConfigureAwait(false);
+
+        // Without an answer now, the last known warning still counts
+        warning ??= warningsChecked ? null : warningService.GetLastKnown();
+        if (warning is not null)
+        {
+            Console.Error.WriteLine();
+            VersionWarningNotice.Write(warning, install);
+            Console.Error.WriteLine();
+        }
+        else if (!warningsChecked)
+        {
+            Console.Error.WriteLine("Unable to check whether nuget.org has a warning for this version.");
+        }
 
         if (result is null)
         {
@@ -118,11 +136,12 @@ public static class VersionCommand
         if (result.UpdateAvailable && result.UpdateCommand is not null)
         {
             Console.Error.WriteLine();
-            Console.Error.WriteLine($"Update available! Run: {result.UpdateCommand}");
-            if (result.PreReleaseUpdateCommand is not null && result.PreReleaseUpdateCommand != result.UpdateCommand)
-                Console.Error.WriteLine($"Pre-release available! Run: {result.PreReleaseUpdateCommand}");
+            if (result.StableUpdateAvailable)
+                Console.Error.WriteLine($"Update available: {result.LatestStableVersion} ({install.HowToUpdate(result.LatestStableVersion!)})");
+            if (result.PreReleaseUpdateAvailable)
+                Console.Error.WriteLine($"Pre-release available: {result.LatestPreReleaseVersion} ({install.HowToUpdate(result.LatestPreReleaseVersion!, "--prerelease")})");
         }
-        else
+        else if (warning is null)
         {
             Console.Error.WriteLine();
             Console.Error.WriteLine("You are up to date.");

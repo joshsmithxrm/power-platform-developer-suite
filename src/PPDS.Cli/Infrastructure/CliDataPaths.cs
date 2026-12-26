@@ -67,6 +67,9 @@ internal static class CliDataPaths
     /// <summary>Full path of the update-check cache.</summary>
     public static string UpdateCheckFile => Path.Combine(DataDirectory, UpdateCheckFileName);
 
+    /// <summary>Folder holding the last known warning on nuget.org for each installed version.</summary>
+    public static string VersionWarningsDirectory => Path.Combine(DataDirectory, "version-warnings");
+
     /// <summary>Full path of the post-update status file.</summary>
     public static string UpdateStatusFile => Path.Combine(DataDirectory, UpdateStatusFileName);
 

@@ -31,6 +31,7 @@ Thanks to [@jklosinski](https://github.com/jklosinski), who reported #2229.
 
 - PPDS for VS Code has the same version as the CLI from now on and is released together with it, so extension 2.1.0 contains CLI 2.1.0. PPDS.Plugins keeps its own version. (#2541)
 - `ppds serve`: the daemon protocol goes to version 5 for the new Plugin Traces screen of PPDS for VS Code (#2577). An extension with another version refuses it, so update both together if the extension uses the `ppds` on your PATH.
+- The notice about a newer version stays when the last check is more than a day old, and names the right way to update for a local tool, a tool in its own folder, a downloaded file and the CLI in PPDS for VS Code. It always gave the command for a global tool.
 - `forms` commands that write a form no longer refuse it because its Timeline has a setting that PPDS does not know, for example one that Microsoft added later. The form is sent with that setting as it is, and a warning names the setting: on stderr, and in `warnings` of the JSON result. Dataverse has a list of its own and refuses the form if the setting is not on it, for example because of a typo; the form then stays as it was. If the name is a letter or two off a known one, the warning says which. PPDS itself still refuses other errors, such as a wrong value for a known setting. Seven more settings are known now, for example `UClientEnableSearch` and `UClientNotesConfigurationJSON`. (#2639)
 
 #### Added
@@ -38,6 +39,7 @@ Thanks to [@jklosinski](https://github.com/jklosinski), who reported #2229.
 - The JSON output of `data import`, `data copy` and `data export` has the `code` of each warning, such as `COLUMN_SKIPPED`, so that a script need not read the text. (#2605)
 - `data create` creates one record from the command line: `ppds data create --entity account --set "name=Contoso"`. It takes the same `--set` values, asks the same questions and has the same exit codes as `data update`, and `--dry-run` shows the record without creating it. The new record's ID goes to stdout, and is `recordId` in the JSON output. (#2645)
 - `data update` writes lookups that can point to several tables, such as a customer, an owner or a regarding column. In `--set`, put the table before the GUID: `customerid=account:<GUID>`. With `--file`, name the table in the mapping file's `lookup.entity`, as for `data load`. Without a table such a GUID is still refused, and the message says how to name it. For these columns the preview shows the table too, in JSON as `currentTable` and `newTable`. (#2640)
+- The CLI tells you when nuget.org has a warning for the version you have: a deprecation or a known vulnerability. The warning is on stderr with every command, also with `--quiet`, until you update, and says how to update the way you installed the CLI. The last known warning is kept, so it also shows without a network. `ppds version --check` asks for it at once. Nothing is blocked or updated by itself.
 - `plugins register assembly --output-format json` has `pluginTypesRegistered`, `pluginTypesNotRegistered` and `unclassifiedTypes`. (#2627)
 
 #### Fixed: sign-in, profiles and environments
@@ -137,6 +139,10 @@ Thanks to [@jklosinski](https://github.com/jklosinski), who reported #2229.
 - `ppds_query_fetch` reports more rows on the page that reaches row 50,000 of a FetchXML query that is sorted by a column of a linked table, and fails on the empty page after it, saying that rows may be missing. Both looked like the end of a complete result.
 - `ppds_query_fetch` says why PPDS did not read a page of a FetchXML query, and what to change: the empty page after row 50,000, a later page that Dataverse refused when it was asked for by its number, and a page that was not sent because Dataverse did not describe a linked table. The answer was "The request failed (Query.ExecutionFailed). See server logs for details." Record ids and stack traces in Dataverse's part of the text are left out. The error code is unchanged.
 - `ppds_solutions_components` returns every component of a solution with more than 5,000, and the names of forms, global choices and field security profiles.
+
+#### Added
+
+- The server tells you when nuget.org has a warning for the version you have: on stderr when it starts, and through the instructions it gives your agent, which is asked to tell you once. The last known warning is kept, so it also shows without a network.
 
 ### PPDS.Dataverse
 
