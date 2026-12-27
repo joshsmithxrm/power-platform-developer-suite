@@ -17,7 +17,7 @@ agent, asks for it once. The request names:
 - the GitHub releases that go with them, and that failed publishing jobs may be run again, if an agent is to do that too
 
 The approval covers only what the request names. No tag is pushed before the approval and before Full verification has
-passed on the commit.
+passed on the commit. A `v*` tag also waits for the [data round trip](#data-round-trip).
 
 With the approval, an agent may push those tags on that commit, and do the last point if the request named it. It uses the
 maintainer's account only to push the tags, and `ppds-agent` for everything else. It checks the result of each step before
@@ -113,6 +113,26 @@ gh workflow run full-verification.yml --ref verify-<short-sha>
 
 The run contains a rehearsal of the release: every NuGet package is built, checked and installed, and the extension is
 packaged and checked with a made-up version. It cannot rehearse signing in to nuget.org and the Marketplace.
+
+### Data round trip
+
+Full verification has no Dataverse, so it cannot see that `data export`, `data import` or `data load` changes data. Before
+every `v*` tag, also of a patch, build the CLI of the release commit and run this against the development environment set
+aside for testing:
+
+```bash
+dotnet build src/PPDS.Cli/PPDS.Cli.csproj -c Release -f net10.0 -v q
+python tests/live/data_round_trip.py --environment <url> --ppds src/PPDS.Cli/bin/Release/net10.0/ppds
+```
+
+It makes its own tables and more than 5,000 rows, compares every column after an export, two imports and a load, and
+deletes everything it made. The start of the file says what it needs, and what it does not cover. It uses the sign-in
+variables that `ppds` reads, so an agent whose cloud environment has them needs nothing from the maintainer. Exit code 0
+means that nothing differs. With 1, do not release: a value that comes back different is wrong data. Name the result in the
+request for the approval. If a run was interrupted, the same command with `--clean-up` deletes what it left.
+
+No workflow runs it, because GitHub has no sign-in to Dataverse. Run it also for a pull request that changes how data is
+exported, imported or loaded.
 
 ## 4. Push the tags
 
