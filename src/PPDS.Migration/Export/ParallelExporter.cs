@@ -246,10 +246,17 @@ namespace PPDS.Migration.Export
                     Message = "Writing output file..."
                 });
 
+                // The JSON format is for reading only.
+                var emptyColumns = options.Format == ExportDataFormat.Cmt
+                    ? await new EmptyColumnFinder(_connectionPool, _logger).FindAsync(
+                        schema, entityData, options.DegreeOfParallelism, cancellationToken).ConfigureAwait(false)
+                    : new Dictionary<Entity, IReadOnlyList<string>>();
+
                 var migrationData = new MigrationData
                 {
                     Schema = schema,
                     EntityData = entityData,
+                    EmptyColumns = emptyColumns,
                     RelationshipData = relationshipData,
                     FileData = fileData,
                     ExportedAt = DateTime.UtcNow

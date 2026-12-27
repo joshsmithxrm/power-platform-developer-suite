@@ -22,6 +22,13 @@ namespace PPDS.Migration.Models
             = new Dictionary<string, IReadOnlyList<Entity>>();
 
         /// <summary>
+        /// Gets or sets, by record, the choice and yes/no columns that are known to be empty in the source. A record that is
+        /// not in it, such as each record of a file from another tool, only lacks a value.
+        /// </summary>
+        internal IReadOnlyDictionary<Entity, IReadOnlyList<string>> EmptyColumns { get; set; }
+            = new Dictionary<Entity, IReadOnlyList<string>>();
+
+        /// <summary>
         /// Gets or sets the many-to-many relationship data.
         /// Key is entity logical name (source entity), value is list of grouped associations.
         /// </summary>

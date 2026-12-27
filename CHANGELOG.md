@@ -23,6 +23,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `version --update` updates only the global .NET tool. A copy in another folder could update the global tool instead of itself; now it leaves the global tool alone and says how to update itself. The advice also fits a copy from `--tool-path`, a downloaded file and the one in PPDS for VS Code.
 - After `version --update`, PPDS says "Successfully updated" only if the global tool really has the new version. It said so whenever `dotnet tool update` ended without an error.
+- `data import` and `data copy` keep a choice or yes/no column empty in a record they create. Such a record got the column's default. A record that already exists keeps its values, as before. `data export` now notes in the file which of these columns are empty, so export again with this version to get the fix. Files from Microsoft's Configuration Migration Tool or an earlier PPDS import as before, with the warning `DEFAULT_ON_CREATE`, and both can read the new files. If a record with such an empty column exists in the target but the user can't see it, the import now reports it as a duplicate, and stops there without `--continue-on-error`; before, it was sent as an update. `data load` has not changed: a new record still gets the default for an empty cell, with a warning. (#2649)
+- The warning `DEFAULT_ON_CREATE` no longer counts records that existed before the import, if the file says that the column is empty. (#2649)
+
+### PPDS.Migration
+
+#### Fixed
+
+- The import keeps a choice or yes/no column empty in a record it creates, if the export was made with this version. It sends an explicit empty value, and only for columns that have a default in the target. In Upsert mode it first asks the target which of these records exist, and sends the new ones as creates, so that an existing record is never cleared. If the user of the import can't see such a record in the target, Dataverse now refuses it as a duplicate, where it was sent as an upsert before; without the option to continue on errors, the import stops there. Columns with column security are left out and still give the warning `DEFAULT_ON_CREATE`. (#2649)
 
 ## [2.1.0] - 2026-12-26
 

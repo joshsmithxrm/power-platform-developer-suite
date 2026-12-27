@@ -12,5 +12,8 @@ namespace PPDS.Migration.Import
 
         // Dataverse fills the column in a new record that is sent without it (a choice or yes/no column with a default).
         internal bool HasCreateDefault { get; init; }
+
+        // Column security: a write that names the column needs a permission of its own.
+        internal bool IsSecured { get; init; }
     }
 }

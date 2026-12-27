@@ -936,6 +936,28 @@ namespace PPDS.Migration.Import
                         try
                         {
                             var groups = context.Lookups!.OrderedGroups(entityName, records);
+                            // New records with empty columns are sent as creates, after the others of their level.
+                            IReadOnlySet<Entity> newRecords = new HashSet<Entity>();
+                            if (effectiveMode == ImportMode.Upsert)
+                            {
+                                try
+                                {
+                                    newRecords = await EmptyOnCreate.FindNewAsync(entityName, records, entityFieldMetadata, context,
+                                        _connectionPool, _logger, ct).ConfigureAwait(false);
+                                }
+                                catch (OperationCanceledException)
+                                {
+                                    // Nothing was sent: the table is reported with those that were never started.
+                                    reached.TryRemove(entityName, out _);
+                                    throw;
+                                }
+                            }
+                            if (newRecords.Count > 0)
+                            {
+                                groups = (groups ?? [records])
+                                    .SelectMany(level => level.GroupBy(newRecords.Contains).OrderBy(part => part.Key))
+                                    .Select(part => (IReadOnlyList<Entity>)part.ToArray()).ToArray();
+                            }
                             if (groups == null)
                             {
                                 await ImportEntityAsync(result, records, deferredFields, entityFieldMetadata, context,
@@ -946,8 +968,9 @@ namespace PPDS.Migration.Import
                                 // Each level is confirmed before the records that need it are prepared.
                                 // Keep a single table result and report errors against the original input order.
                                 var rowsAfter = records.Count;
-                                var positions = records.Select((row, index) => (row.Id, index))
-                                    .ToDictionary(pair => pair.Id, pair => pair.index);
+                                var positions = new Dictionary<Guid, int>();
+                                for (var index = 0; index < records.Count; index++)
+                                    positions.TryAdd(records[index].Id, index);
                                 void RestorePosition(MigrationError error)
                                 {
                                     if (error.RecordId is Guid id && positions.TryGetValue(id, out var index))
@@ -961,7 +984,8 @@ namespace PPDS.Migration.Import
                                     try
                                     {
                                         await ImportEntityAsync(part, groups[level], deferredFields, entityFieldMetadata, context,
-                                            effectiveMode, warnings, teamReferences, ct, level > 0, rowsAfter).ConfigureAwait(false);
+                                            effectiveMode, warnings, teamReferences, ct, level > 0, rowsAfter,
+                                            allNew: newRecords.Contains(groups[level][0])).ConfigureAwait(false);
                                         returned = true;
                                     }
                                     catch (ImportFailureException failure)
@@ -1611,7 +1635,8 @@ namespace PPDS.Migration.Import
             ConcurrentBag<TeamReferenceTally> teamReferences,
             CancellationToken cancellationToken,
             bool earlierRowsSent = false,
-            int rowsAfter = 0)
+            int rowsAfter = 0,
+            bool allNew = false)
         {
             var entityName = result.EntityLogicalName;
             var tierNumber = result.TierNumber;
@@ -1779,6 +1804,13 @@ namespace PPDS.Migration.Import
                         if (required.Length > 0 && prepared.Id != Guid.Empty)
                             result.RequiredUsersLeftOut[prepared.Id] = required;
                     }
+                    if (allNew || effectiveMode == ImportMode.Create)
+                    {
+                        foreach (var column in EmptyOnCreate.Columns(context, source, fieldMetadata))
+                        {
+                            if (!prepared.Contains(column)) prepared[column] = null;
+                        }
+                    }
                     // A row refused above is not sent, so its team references are not counted.
                     foreach (var (field, team) in teams)
                         teamsNotImported.Add(preparedRecords.Count, field, team);
@@ -1811,6 +1843,9 @@ namespace PPDS.Migration.Import
             {
                 return;
             }
+
+            // The records were prepared by the rules of the table's mode. The write must not change one that exists.
+            if (allNew) effectiveMode = ImportMode.Create;
 
             // Convert to array for ExecuteWithOwnerGroupingAsync
             var ownerMapping = ownerMappingList?.ToArray();
@@ -2598,7 +2633,7 @@ namespace PPDS.Migration.Import
             IWarningCollector warnings,
             bool unwinding = false)
         {
-            foreach (var tally in teamReferences
+            foreach (var tally in TeamReferenceTally.Merge(teamReferences)
                 .OrderBy(t => t.TierNumber)
                 .ThenBy(t => t.EntityName, StringComparer.Ordinal))
             {
@@ -2688,6 +2723,25 @@ namespace PPDS.Migration.Import
                 TierNumber = tierNumber;
             }
 
+            // The rows of a table can come in several parts, each with ordinals of its own.
+            public static IEnumerable<TeamReferenceTally> Merge(IEnumerable<TeamReferenceTally> parts) =>
+                parts.GroupBy(part => (part.EntityName, part.TierNumber)).Select(table =>
+                {
+                    var merged = new TeamReferenceTally(table.Key.EntityName, table.Key.TierNumber);
+                    var first = 0;
+                    foreach (var part in table)
+                    {
+                        foreach (var (id, entry) in part._teams)
+                        {
+                            foreach (var field in entry.Fields)
+                                merged.Add(null, field, new EntityReference(EntityNames.Team, id) { Name = entry.Name });
+                            merged._teams[id].Records.UnionWith(entry.Records.Select(record => first + record));
+                        }
+                        first += part._teams.Values.SelectMany(entry => entry.Records).DefaultIfEmpty(-1).Max() + 1;
+                    }
+                    return merged;
+                });
+
             public string EntityName { get; }
 
             public int TierNumber { get; }
@@ -2712,7 +2766,7 @@ namespace PPDS.Migration.Import
             // A record that references several of the teams counts once.
             public int CountRecords() => _teams.Values.SelectMany(t => t.Records).Distinct().Count();
 
-            public void Add(int recordOrdinal, string fieldName, EntityReference team)
+            public void Add(int? recordOrdinal, string fieldName, EntityReference team)
             {
                 if (!_teams.TryGetValue(team.Id, out var entry))
                 {
@@ -2726,7 +2780,7 @@ namespace PPDS.Migration.Import
                 }
 
                 entry.Fields.Add(fieldName);
-                entry.Records.Add(recordOrdinal);
+                if (recordOrdinal is int ordinal) entry.Records.Add(ordinal);
             }
 
             public sealed class TeamEntry
