@@ -1,6 +1,7 @@
 """Behavior tests for the check that wakes Claude when someone outside the project writes."""
 from __future__ import annotations
 
+import http.client
 import io
 import subprocess
 import sys
@@ -276,6 +277,36 @@ def test_wakes_once_and_never_prints_the_token(monkeypatch, capsys, codes, expec
     assert len(seen) == calls
     assert seen[0].get_header("Authorization") == "Bearer TOKEN"
     assert "TOKEN" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("token,sent", [("TOKEN\n", True), ("TO\nKEN", False)])
+def test_a_line_break_in_a_token_never_ends_in_a_traceback(monkeypatch, token, sent):
+    seen = []
+
+    class Connection(http.client.HTTPConnection):
+        def connect(self):
+            seen.append("connected")
+            raise ConnectionRefusedError
+
+    # The real urlopen up to the network, because http.client is what refuses the token.
+    monkeypatch.setattr(http.client, "HTTPConnection", Connection)
+    monkeypatch.setattr(check.urllib.request, "urlopen", check.urllib.request.build_opener(
+        check.urllib.request.ProxyHandler({})).open)
+    monkeypatch.setenv("CLAUDE_PRIVATE_WAKE_URL", "http://example.invalid/fire")
+    monkeypatch.setenv("CLAUDE_PRIVATE_WAKE_TOKEN", token)
+    problem = check.wake_claude(check.PRIVATE_REPORT_TASK)
+    assert bool(seen) is sent
+    assert problem == f"{check.PRIVATE_REPORT_TASK}: {'URLError' if sent else 'ValueError'}"
+
+
+def test_a_malformed_answer_is_a_failed_start(monkeypatch):
+    def urlopen(request, timeout):
+        raise http.client.BadStatusLine("odd")
+
+    monkeypatch.setattr(check.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("CLAUDE_WAKE_URL", "https://example.invalid/fire")
+    monkeypatch.setenv("CLAUDE_WAKE_TOKEN", "TOKEN")
+    assert check.wake_claude(check.NEWS_TASK) == f"{check.NEWS_TASK}: BadStatusLine"
 
 
 def test_a_test_start_names_the_task_that_failed(monkeypatch, capsys):

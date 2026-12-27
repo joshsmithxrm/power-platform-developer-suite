@@ -13,6 +13,7 @@ incomplete, and the exit code is then 1, so a broken check never reads as "nothi
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import subprocess
@@ -159,7 +160,7 @@ def check_repository(repository: str, since: datetime, now: datetime) -> list[st
 
 def has_private_report(since: datetime) -> bool:
     """Whether someone privately reported a vulnerability in PPDS since then."""
-    token = os.environ.get("PRIVATE_REPORTS_TOKEN")
+    token = os.environ.get("PRIVATE_REPORTS_TOKEN", "").strip()
     if not token:
         raise CheckError("PRIVATE_REPORTS_TOKEN is not set")
     # This list has cursors instead of page numbers. The newest reports come first, so one page is enough.
@@ -189,7 +190,8 @@ def quiet_notice_due(since: datetime, now: datetime) -> bool:
 
 def wake_claude(task: str) -> str | None:
     """Start a scheduled task. Return what went wrong, for a caller that may show it."""
-    url, token = os.environ.get(f"{task}_URL"), os.environ.get(f"{task}_TOKEN")
+    # A pasted token can end in a line break.
+    url, token = (os.environ.get(f"{task}_{name}", "").strip() for name in ("URL", "TOKEN"))
     if not url or not token:
         return f"{task}_URL or {task}_TOKEN is not set"
     request = urllib.request.Request(
@@ -204,8 +206,9 @@ def wake_claude(task: str) -> str | None:
             # Every accepted call starts a thread, so retry only when the call was surely refused.
             if error.code not in (429, 503) or delay is None:
                 return f"{task}: HTTP {error.code}"
-        except OSError:
-            return f"{task}: no answer"
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            # ValueError: a token that can't be sent. Its text can hold the token, so give the kind only.
+            return f"{task}: {type(error).__name__}"
         time.sleep(delay)
     return f"{task}: no answer"
 
