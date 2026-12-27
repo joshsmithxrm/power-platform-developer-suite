@@ -99,6 +99,22 @@ public sealed class SystemProgramsTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_current, "dotnet.ran")));
     }
 
+    /// <summary>Starts a script the way an update does. It writes the folder that dotnet would start in.</summary>
+    [Fact]
+    public async Task TheUpdateDoesNotStartInTheCurrentFolder()
+    {
+        var seen = Path.Combine(_installed, "folder.txt");
+        var script = Path.Combine(_installed, OperatingSystem.IsWindows() ? "update.cmd" : "update.sh");
+        File.WriteAllText(script, OperatingSystem.IsWindows() ? $"@cd > \"{seen}\"" : $"#!/bin/sh\npwd > \"{seen}\"\n");
+
+        using var process = Process.Start(UpdateCheckService.UpdateStartInfo(script))!;
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
+
+        var folder = File.ReadAllText(seen).Trim();
+        Assert.True(Path.IsPathFullyQualified(folder));
+        Assert.False(folder.EndsWith(Path.GetFileName(_root) + Path.DirectorySeparatorChar + "current", StringComparison.OrdinalIgnoreCase), folder);
+    }
+
     [Fact]
     public void TheBrowserIsOpenedByTheInstalledProgram()
     {

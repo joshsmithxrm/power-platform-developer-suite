@@ -282,7 +282,7 @@ public static class Program
             }
             else
             {
-                Console.Error.WriteLine("Update failed. Run manually: dotnet tool update PPDS.Cli -g");
+                Console.Error.WriteLine("Update failed. Run in your home folder: dotnet tool update PPDS.Cli -g");
             }
         }
         catch

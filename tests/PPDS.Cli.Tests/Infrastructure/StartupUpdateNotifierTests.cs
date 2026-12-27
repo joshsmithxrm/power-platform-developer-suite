@@ -123,13 +123,13 @@ public sealed class StartupUpdateNotifierTests
 
     [Theory]
     // Stable odd minor with a newer stable and a higher rc: stable line only (old rule: two lines).
-    [InlineData("1.3.0", "1.3.0,1.4.0,2.0.0-rc.1", "Update available: 1.4.0 (run: dotnet tool update PPDS.Cli -g)")]
+    [InlineData("1.3.0", "1.3.0,1.4.0,2.0.0-rc.1", "Update available: 1.4.0 (run in your home folder: dotnet tool update PPDS.Cli -g)")]
     // Stable odd minor, only an rc is newer: no notice (old rule: offers the rc).
     [InlineData("1.3.0", "1.3.0,2.0.0-rc.1", null)]
     // Stable even minor, only an rc is newer: no notice (old code fell through and offered the rc).
     [InlineData("1.4.0", "1.4.0,2.0.0-rc.1", null)]
     // Stable even minor with a newer stable and an rc: stable line only (control: same under both rules).
-    [InlineData("1.4.0", "1.4.0,1.6.0,2.0.0-rc.1", "Update available: 1.6.0 (run: dotnet tool update PPDS.Cli -g)")]
+    [InlineData("1.4.0", "1.4.0,1.6.0,2.0.0-rc.1", "Update available: 1.6.0 (run in your home folder: dotnet tool update PPDS.Cli -g)")]
     // Unknown installed version: stable-track fallback, the rc is not offered.
     [InlineData("not-a-version", "2.0.0-rc.1", null)]
     public async Task FormatNotification_StableInstall_NeverOffersPreRelease(
@@ -153,8 +153,8 @@ public sealed class StartupUpdateNotifierTests
         var message = StartupUpdateNotifier.FormatNotification(result);
 
         Assert.Equal(
-            $"Update available: {stable} (run: dotnet tool update PPDS.Cli -g)\n"
-            + $"Pre-release available: {preRelease} (run: dotnet tool update PPDS.Cli -g --prerelease)",
+            $"Update available: {stable} (run in your home folder: dotnet tool update PPDS.Cli -g)\n"
+            + $"Pre-release available: {preRelease} (run in your home folder: dotnet tool update PPDS.Cli -g --prerelease)",
             message);
     }
 
@@ -167,7 +167,7 @@ public sealed class StartupUpdateNotifierTests
         var result = await CheckFromFeedAsync(installed, feed);
 
         Assert.Equal(
-            $"Update available: {preRelease} (run: dotnet tool update PPDS.Cli -g --prerelease)",
+            $"Update available: {preRelease} (run in your home folder: dotnet tool update PPDS.Cli -g --prerelease)",
             StartupUpdateNotifier.FormatNotification(result));
     }
 
