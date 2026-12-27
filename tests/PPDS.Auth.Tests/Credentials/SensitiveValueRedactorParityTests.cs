@@ -28,6 +28,8 @@ public class SensitiveValueRedactorParityTests
     [InlineData("nothing-sensitive-here")]
     [InlineData("")]
     [InlineData("Secret=onlyone")]
+    [InlineData("{\"client_secret\":\"abc\",\"primaryKey\":\"accountid\"} Bearer abcdefghijklmnopqrstuvwxyz")]
+    [InlineData("eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.signature")]
     public void Auth_And_Dataverse_Redactors_Produce_Identical_Output(string input)
     {
         var authResult = SensitiveValueRedactor.Redact(input);

@@ -461,6 +461,307 @@ public class WebResourceSyncServiceTests : IDisposable
         }
     }
 
+    /// <summary>Pull writes nothing through a link out of the folder, or to the files of a tool in it. The rest is pulled.</summary>
+    [Theory]
+    [InlineData("folder", false)]
+    [InlineData("new file", false)]
+    [InlineData("tracked file", false)]
+    [InlineData("tracked file", true)]
+    [InlineData("tool folder", false)]
+    public async Task PullWritesNothingThroughALinkThatLeadsAway(string kind, bool force)
+    {
+        const string name = "new_/scripts/app.js";
+        _fake.AddText(name, "original");
+        _fake.AddText("new_/other.js", "original");
+        var scripts = Path.Combine(_folder, "new_", "scripts");
+        var file = Path.Combine(scripts, "app.js");
+        // A sibling whose name starts with the folder's name: a comparison without the separator would accept it.
+        var outside = Directory.CreateDirectory(_folder + "-outside").FullName;
+        var target = Path.Combine(outside, "app.js");
+        try
+        {
+            switch (kind)
+            {
+                case "folder":
+                    Directory.CreateDirectory(Path.Combine(_folder, "new_"));
+                    if (!TryLink(() => Directory.CreateSymbolicLink(scripts, outside))) return;
+                    break;
+                case "new file":
+                    Directory.CreateDirectory(scripts);
+                    if (!TryLink(() => File.CreateSymbolicLink(file, target))) return;
+                    break;
+                case "tracked file":
+                    // The recorded hash is that of the outside file, so it doesn't count as edited.
+                    await _service.PullAsync(PullOpts(), null);
+                    File.Move(file, target);
+                    if (!TryLink(() => File.CreateSymbolicLink(file, target))) return;
+                    _fake.AddText(name, "changed");
+                    break;
+                case "tool folder":
+                    target = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, ".tool")).FullName, "app.js");
+                    Directory.CreateDirectory(Path.Combine(_folder, "new_"));
+                    if (!TryLink(() => Directory.CreateSymbolicLink(scripts, Path.Combine("..", ".tool")))) return;
+                    break;
+            }
+
+            var result = await _service.PullAsync(PullOpts() with { Force = force }, null);
+
+            result.Errors.Should().ContainSingle(e => e.Name == name && e.Error.Contains("a link leads"));
+            File.ReadAllText(Path.Combine(_folder, "new_", "other.js")).Should().Be("original");
+            if (kind == "tracked file")
+                File.ReadAllText(target).Should().Be("original");
+            else
+                File.Exists(target).Should().BeFalse();
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    /// <summary>The folder itself may be a link, and so may a folder in it that stays in it.</summary>
+    [Fact]
+    public async Task PullWritesThroughLinksThatStayInTheFolder()
+    {
+        _fake.AddText("new_/scripts/app.js", "original");
+        Directory.CreateDirectory(Path.Combine(_folder, "src"));
+        Directory.CreateDirectory(Path.Combine(_folder, "new_"));
+        var alias = _folder + "-alias";
+        if (!TryLink(() => Directory.CreateSymbolicLink(alias, _folder))) return;
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(_folder, "new_", "scripts"), Path.Combine("..", "src"));
+
+            var result = await _service.PullAsync(PullOpts() with { Folder = alias }, null);
+
+            result.Errors.Should().BeEmpty();
+            File.ReadAllText(Path.Combine(_folder, "src", "app.js")).Should().Be("original");
+        }
+        finally
+        {
+            Directory.Delete(alias);
+        }
+    }
+
+    /// <summary>The same for a junction, which needs no special rights on Windows.</summary>
+    [WindowsOnlyFact]
+    public async Task PullWritesNothingThroughAJunctionOutOfTheFolder()
+    {
+        const string name = "new_/scripts/app.js";
+        _fake.AddText(name, "original");
+        var scripts = Path.Combine(_folder, "new_", "scripts");
+        Directory.CreateDirectory(Path.Combine(_folder, "new_"));
+        var outside = Directory.CreateDirectory(_folder + "-outside").FullName;
+        try
+        {
+            using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(System.Environment.SystemDirectory, "cmd.exe"), $"/c mklink /J \"{scripts}\" \"{outside}\"") { UseShellExecute = false })!)
+            {
+                await mklink.WaitForExitAsync();
+                mklink.ExitCode.Should().Be(0);
+            }
+
+            var result = await _service.PullAsync(PullOpts(), null);
+
+            result.Errors.Should().ContainSingle(e => e.Name == name && e.Error.Contains("a link leads"));
+            Directory.GetFiles(outside).Should().BeEmpty();
+        }
+        finally
+        {
+            if (Directory.Exists(scripts)) Directory.Delete(scripts);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    /// <summary>PPDS's own files are not written through a link either.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheTrackingFileIsNotWrittenThroughALink(bool wholeFolder)
+    {
+        _fake.AddText("new_/app.js", "original");
+        var outside = Directory.CreateDirectory(_folder + "-outside").FullName;
+        var target = Path.Combine(outside, "webresources.json.tmp");
+        await File.WriteAllTextAsync(target, "keep");
+        var own = Path.Combine(_folder, ".ppds");
+        try
+        {
+            if (wholeFolder)
+            {
+                Directory.CreateDirectory(_folder);
+                if (!TryLink(() => Directory.CreateSymbolicLink(own, outside))) return;
+
+                var refusals = new[]
+                {
+                    await Assert.ThrowsAsync<PpdsException>(() => _service.PullAsync(PullOpts(), null)),
+                    await Assert.ThrowsAsync<PpdsException>(() => _service.PushAsync(PushOpts(), null))
+                };
+                refusals.Should().OnlyContain(r => r.ErrorCode == ErrorCodes.Validation.PathOutsideWorkspace);
+                Directory.GetFiles(outside).Should().Equal(target);
+            }
+            else
+            {
+                Directory.CreateDirectory(own);
+                if (!TryLink(() => File.CreateSymbolicLink(Path.Combine(own, "webresources.json.tmp"), target))) return;
+
+                await _service.PullAsync(PullOpts(), null);
+
+                (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources.Should().ContainKey("new_/app.js");
+            }
+
+            File.ReadAllText(target).Should().Be("keep");
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    /// <summary>A changed tracking file, or a link, must not make push send a file of Git or another tool.</summary>
+    [Theory]
+    [InlineData(".git/config", false)]
+    [InlineData("sub/.env", false)]
+    [InlineData(".git/config", true)]
+    public async Task PushRefusesAToolFileThatTheWebResourceIsNotNamedAfter(string toolFile, bool byLink)
+    {
+        const string name = "new_/app.js";
+        _fake.AddText(name, "original");
+        await _service.PullAsync(PullOpts(), null);
+        var path = Path.Combine(_folder, toolFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "not for upload");
+        if (byLink)
+        {
+            var file = Path.Combine(_folder, "new_", "app.js");
+            File.Delete(file);
+            if (!TryLink(() => File.CreateSymbolicLink(file, path))) return;
+        }
+        else
+        {
+            var tracking = (await WebResourceTrackingFile.ReadAsync(_folder))!;
+            await WebResourceTrackingFile.WriteAsync(_folder, tracking with
+            {
+                Resources = new Dictionary<string, TrackedResource> { [name] = tracking.Resources[name] with { LocalPath = toolFile } }
+            });
+        }
+
+        var refused = await Assert.ThrowsAsync<PpdsException>(() => _service.PushAsync(PushOpts(), null));
+
+        refused.ErrorCode.Should().Be(ErrorCodes.Validation.SchemaInvalid);
+        refused.UserMessage.Should().Contain(name).And.Contain("Nothing was pushed");
+        _fake.UpdateContentCallCount.Should().Be(0);
+    }
+
+    /// <summary>The tracking file must not make a dot file its own by naming the web resource after it.</summary>
+    [Fact]
+    public async Task PushRefusesADotFileThatDataverseKnowsByAnotherName()
+    {
+        const string name = "new_/app.js";
+        _fake.AddText(name, "original");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, ".env"), "not for upload");
+        var tracking = (await WebResourceTrackingFile.ReadAsync(_folder))!;
+        await WebResourceTrackingFile.WriteAsync(_folder, tracking with
+        {
+            Resources = new Dictionary<string, TrackedResource> { [".env"] = tracking.Resources[name] with { LocalPath = ".env" } }
+        });
+
+        var refused = await Assert.ThrowsAsync<PpdsException>(() => _service.PushAsync(PushOpts(overwriteConflicts: true), null));
+
+        refused.UserMessage.Should().Contain("Nothing was pushed").And.Contain(name);
+        _fake.UpdateContentCallCount.Should().Be(0);
+    }
+
+    /// <summary>When Dataverse can't say the name, nothing is sent and the error says why.</summary>
+    [Fact]
+    public async Task PushSendsNoDotFileWhenItsNameCannotBeRead()
+    {
+        const string name = "new_/lib/.config/app.js";
+        _fake.AddText(name, "original");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "lib", ".config", "app.js"), "edited");
+        _fake.GetFault = new TimeoutException("raw text");
+
+        var refused = await Assert.ThrowsAsync<PpdsException>(() => _service.PushAsync(PushOpts(overwriteConflicts: true), null));
+
+        refused.ErrorCode.Should().Be(ErrorCodes.Connection.Timeout);
+        _fake.UpdateContentCallCount.Should().Be(0);
+    }
+
+    /// <summary>Windows opens .git also as GIT~1.</summary>
+    [Theory]
+    [InlineData(".git", false, true)]
+    [InlineData("GIT~1", true, true)]
+    [InlineData("ENV~12.X", true, true)]
+    [InlineData("GIT~1", false, false)]
+    [InlineData("backup~", true, false)]
+    [InlineData("app.js", true, false)]
+    public void AShortWindowsNameCountsAsADotName(string part, bool windows, bool expected)
+        => WebResourceSyncService.IsDotName(part, windows).Should().Be(expected);
+
+    /// <summary>A link that stays in the folder does not hide that the dot name is the web resource's own.</summary>
+    [Fact]
+    public async Task PushSendsADotPathBelowALinkThatStaysInTheFolder()
+    {
+        const string name = "new_/lib/.config/app.js";
+        _fake.AddText(name, "original");
+        Directory.CreateDirectory(Path.Combine(_folder, "shared"));
+        Directory.CreateDirectory(Path.Combine(_folder, "new_"));
+        if (!TryLink(() => Directory.CreateSymbolicLink(Path.Combine(_folder, "new_", "lib"), Path.Combine("..", "shared")))) return;
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "shared", ".config", "app.js"), "edited");
+
+        var result = await _service.PushAsync(PushOpts(dryRun: true), null);
+
+        result.Pushed.Should().ContainSingle(p => p.Name == name);
+    }
+
+    /// <summary>A link that appears while the text is downloaded is not followed either.</summary>
+    [Fact]
+    public async Task PullDoesNotFollowALinkPutThereDuringTheDownload()
+    {
+        const string name = "new_/scripts/app.js";
+        _fake.AddText(name, "original");
+        var scripts = Path.Combine(_folder, "new_", "scripts");
+        var outside = Directory.CreateDirectory(_folder + "-outside").FullName;
+        try
+        {
+            var linked = true;
+            _fake.ContentReadFault = _ =>
+            {
+                Directory.CreateDirectory(Path.Combine(_folder, "new_"));
+                linked = TryLink(() => Directory.CreateSymbolicLink(scripts, outside));
+                return null;
+            };
+
+            var result = await _service.PullAsync(PullOpts(), null);
+
+            if (!linked) return;
+            result.Errors.Should().ContainSingle(e => e.Name == name && e.Error.Contains("a link leads"));
+            Directory.GetFiles(outside).Should().BeEmpty();
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    /// <summary>A web resource that is itself named with a dot is still pushed, with and without its prefix.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PushSendsADotPathThatIsTheWebResourcesOwn(bool stripPrefix)
+    {
+        const string name = "new_/lib/.config/app.js";
+        _fake.AddText(name, "original");
+        await _service.PullAsync(PullOpts(stripPrefix), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, stripPrefix ? "" : "new_", "lib", ".config", "app.js"), "edited");
+
+        var result = await _service.PushAsync(PushOpts(dryRun: true), null);
+
+        result.Pushed.Should().ContainSingle(p => p.Name == name);
+    }
+
     private sealed class WindowsOnlyFactAttribute : FactAttribute
     {
         public WindowsOnlyFactAttribute()
@@ -1772,6 +2073,7 @@ internal sealed class FakeWebResourceService : IWebResourceService
     public int ListCallCount;
     /// <summary>When it returns an exception for a resource name, the content read of that resource throws it.</summary>
     public Func<string, Exception?>? ContentReadFault;
+    public Exception? GetFault;
     /// <summary>When it returns an exception for a resource name, the update throws it before anything is written.</summary>
     public string? RowVersion { get; set; } = "412";
     public string? LastExpectedVersion { get; private set; }
@@ -1874,6 +2176,7 @@ internal sealed class FakeWebResourceService : IWebResourceService
 
     public Task<WebResourceInfo?> GetAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        if (GetFault is not null) throw GetFault;
         if (!_idToName.TryGetValue(id, out var name)) return Task.FromResult<WebResourceInfo?>(null);
         var s = _byName[name];
         return Task.FromResult<WebResourceInfo?>(new WebResourceInfo(s.Id, s.Name, null, s.Type, false, null, DateTime.UtcNow, null, s.ModifiedOn));
