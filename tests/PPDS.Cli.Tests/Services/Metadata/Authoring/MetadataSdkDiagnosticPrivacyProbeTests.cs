@@ -44,14 +44,16 @@ public sealed class MetadataSdkDiagnosticPrivacyProbeTests
     }
 
     [Fact]
-    public void TheErrorMapper_RedactsAKnownSecretKey_ButNotABearerToken()
+    public void TheErrorMapper_RedactsKnownForms_ButNotASecretInASentence()
     {
         // Why the service must not copy the raw text: the mapper alone does not remove every secret from it.
         var key = ExceptionMapper.Map(new PpdsException("Synthetic.Code", Payload("ClientSecret")));
         Assert.DoesNotContain(SecretSentinel, key.Message);
         Assert.Contains("***REDACTED***", key.Message);
         var bearer = ExceptionMapper.Map(new PpdsException("Synthetic.Code", Payload("Bearer")));
-        Assert.Contains(BearerSentinel, bearer.Message);
+        Assert.DoesNotContain(BearerSentinel, bearer.Message);
+        var sentence = ExceptionMapper.Map(new PpdsException("Synthetic.Code", "The value " + SecretSentinel + " was refused."));
+        Assert.Contains(SecretSentinel, sentence.Message);
     }
 
     private static Task<int> InvokeAsync(SdkProbe sdk, CancellationToken token) => sdk.Service.AddOptionValueAsync(new AddOptionValueRequest

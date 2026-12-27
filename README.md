@@ -25,6 +25,9 @@
 > **Did you ever use an environment address that starts with `http://`?** Before 2.0.2, this could expose the access token or the client secret. Update, create a new secret and delete the old one: [read the notice](website/docs/reference/releases/http-addresses.md). **Did you ever run `ppds webresources push` on a folder that someone else prepared?** It could upload a text file from outside that folder: [read the notice](website/docs/reference/releases/webresources-push-outside-folder.md).
 
 > [!WARNING]
+> **Did you ever run `ppds webresources pull` in a folder that someone else prepared?** Before 2.1.1, it could overwrite a file elsewhere on your computer, and so run code. Update to 2.1.1 from your home folder and [read the notice](website/docs/reference/releases/webresources-pull-outside-folder.md).
+
+> [!WARNING]
 > **Did you ever run `ppds version --update` or `ppds logs dump` in a folder that someone else prepared?** Before 2.1.0, code from that folder could run. Update to 2.1.0 from your home folder and [read the notice](website/docs/reference/releases/dotnet-current-folder.md).
 
 ## Choose your starting point

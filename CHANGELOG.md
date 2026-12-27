@@ -23,7 +23,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `plugins diff`, `plugins deploy`, `plugins register step` and `plugins update step` accept filtering attributes on steps for `Create`, `CreateMultiple` and `OnExternalUpdated` again, not only `Update` and `UpdateMultiple`. Since 2.0.0 they refused the whole registration file with "filteringAttributes requires Update or UpdateMultiple". Dataverse applies such a filter: the step runs only if the new record is sent with at least one of the columns. If you removed the filter from your file to get past the error, put it back and deploy again. Steps created meanwhile have none, and a deploy with a version 2.0 file also cleared the filters already stored in Dataverse, so these steps run on every create. A file with version 1.0, or without a version, kept the stored ones. On other messages, such as `Delete`, PPDS still refuses a filter, because Dataverse ignores it there. (#2687)
 
-## [2.1.1] - Unreleased
+## [2.1.1] - 2026-12-27
+
+This is a small release with fixes. The main one is for `data import` and `data copy`: a choice or yes/no column that is empty in the source now stays empty in a record they create. Such a record got the column's default. Export again with 2.1.1 to get this: older files don't say which columns are empty.
+
+**If you ran `ppds webresources pull` in a folder that someone else prepared, read the notice.** In CLI 1.1.0 to 2.1.0 a link in that folder could make it overwrite a file elsewhere on your computer, and so run code. [The notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/webresources-pull-outside-folder.md) says what to check. Update from your home folder with `dotnet tool update --global PPDS.Cli`. It is also in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
+
+**Check your scripts before you update** if they run `webresources pull` or `webresources push` in a folder with links. Some links are now refused: see the entry that starts with "Breaking".
+
+PPDS for VS Code 2.1.1 contains CLI 2.1.1; nothing else in it changed. PPDS.Plugins has not changed and stays at 3.1.2.
 
 ### PPDS.Cli
 
@@ -34,11 +42,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `data import` and `data copy` keep a choice or yes/no column empty in a record they create. Such a record got the column's default. A record that already exists keeps its values, as before. `data export` now notes in the file which of these columns are empty, so export again with this version to get the fix. Files from Microsoft's Configuration Migration Tool or an earlier PPDS import as before, with the warning `DEFAULT_ON_CREATE`, and both can read the new files. If a record with such an empty column exists in the target but the user can't see it, the import now reports it as a duplicate, and stops there without `--continue-on-error`; before, it was sent as an update. `data load` has not changed: a new record still gets the default for an empty cell, with a warning. (#2649)
 - The warning `DEFAULT_ON_CREATE` no longer counts records that existed before the import, if the file says that the column is empty. (#2649)
 
+#### Security
+
+- **Breaking: `webresources pull` and `webresources push` follow links only inside the folder, and not into the dot files or dot folders of other tools.** Pull reports such a web resource as an error, writes nothing for it and ends with exit code 1. If `.ppds` itself is a link out of the folder, both commands stop with exit code 3. Push has refused links out of the folder since 2.0.2. It now also refuses a file such as `.env` that is recorded for a web resource of another name. A build that is linked in from a folder such as `.build` is refused too: replace the link with a copy. This is a refusal under docs/VERSIONING.md 3.4.
+- Error messages and logs also hide secrets under common names, such as `password` or `client_secret`, in JSON, and bearer tokens.
+
+### PPDS.Mcp
+
+#### Security
+
+- Error messages also hide secrets under common names, such as `password` or `client_secret`, in JSON, and bearer tokens.
+
+### PPDS.Dataverse
+
+#### Security
+
+- Error messages also hide secrets under common names, such as `password` or `client_secret`, in JSON, and bearer tokens.
+
 ### PPDS.Migration
 
 #### Fixed
 
 - The import keeps a choice or yes/no column empty in a record it creates, if the export was made with this version. It sends an explicit empty value, and only for columns that have a default in the target. In Upsert mode it first asks the target which of these records exist, and sends the new ones as creates, so that an existing record is never cleared. If the user of the import can't see such a record in the target, Dataverse now refuses it as a duplicate, where it was sent as an upsert before; without the option to continue on errors, the import stops there. Columns with column security are left out and still give the warning `DEFAULT_ON_CREATE`. (#2649)
+
+#### Security
+
+- Error messages also hide secrets under common names, such as `password` or `client_secret`, in JSON, and bearer tokens.
 
 ## [2.1.0] - 2026-12-26
 
