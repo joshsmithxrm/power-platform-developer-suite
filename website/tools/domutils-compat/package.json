@@ -1,0 +1,9 @@
+{
+  "name": "domutils",
+  "version": "4.1.2",
+  "private": true,
+  "main": "index.js",
+  "dependencies": {
+    "domutils-current": "npm:domutils@4.1.2"
+  }
+}
