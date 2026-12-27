@@ -15,7 +15,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.2.0] - Unreleased
 
-## [2.1.2] - Unreleased
+## [2.1.2] - 2026-12-28
+
+This is a small release with one fix: PPDS accepts filtering attributes on `Create`, `CreateMultiple` and `OnExternalUpdated` steps again. If you removed them from your registration file to get past the error, put them back and deploy again: a step without them runs on every create.
+
+PPDS for VS Code has the same fix in its step form. PPDS.Plugins has not changed and stays at 3.1.2.
+
+Thanks to [@jklosinski](https://github.com/jklosinski), who reported #2687.
 
 ### PPDS.Cli
 
