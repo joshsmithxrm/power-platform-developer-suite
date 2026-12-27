@@ -13,13 +13,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [2.1.0] - Unreleased
+## [2.1.0] - 2026-12-26
 
 This release is about reliability. It fixes faults that were found by using PPDS 2.0 for daily work. It also has one new command, `data create`, and gives Plugin Traces in PPDS for VS Code a new design.
 
 **Check your data if you used an earlier version.** Some of these faults changed something other than what you chose, or wrote or copied wrong data, and still reported success. Look at the notice first if you used `data import`, `data copy` or `data load`, deployed plug-in classes with several similar steps, or marked an environment as `Production` with an address without `https://`. [The notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/data-correctness-2.0.md) lists each fault with the affected versions, what to check and what to do until you update.
 
 **Check your scripts before you update.** Some commands now refuse an input that they accepted before, or end with another exit code, because the old result was wrong. These entries start with "Breaking". They are data-safety fixes, which [docs/VERSIONING.md 3.4](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/VERSIONING.md) allows in a minor release, and the notice lists them all under "What is refused from 2.1.0".
+
+This release contains a security fix. Its description follows in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
 
 PPDS for VS Code now has the same version and is part of this release. PPDS.Plugins has not changed and stays at 3.1.2.
 
