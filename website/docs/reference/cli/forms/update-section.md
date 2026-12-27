@@ -15,7 +15,7 @@ ppds forms update-section [options]
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--available-on-phone` |  | `bool?` |  | Whether the section is available on phone |
-| `--columns` |  | `int?` |  | Number of columns |
+| `--columns` |  | `int?` |  | Number of columns (1 to 4) |
 | `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |

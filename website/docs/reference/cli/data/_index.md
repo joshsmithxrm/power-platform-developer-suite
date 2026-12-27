@@ -6,6 +6,7 @@
 | --- | --- |
 | `analyze` | Analyze schema and display dependency graph |
 | `copy` | Copy data from source to target Dataverse environment |
+| `create` | Create one record in a Dataverse entity and return its ID (for many records, use load) |
 | `delete` | Delete records from a Dataverse entity |
 | `export` | Export data from Dataverse to a ZIP file |
 | `import` | Import data from a ZIP file into Dataverse |

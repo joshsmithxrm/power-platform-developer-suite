@@ -2,7 +2,7 @@
 
 # get
 
-Get detailed view configuration including columns, sort, and filter
+Get detailed view configuration including columns, sort, and every filter
 
 ## Usage
 

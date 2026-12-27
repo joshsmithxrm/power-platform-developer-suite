@@ -13,13 +13,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [2.1.0] - Unreleased
+## [2.2.0] - Unreleased
+
+## [2.1.0] - 2026-12-26
 
 This release is about reliability. It fixes faults that were found by using PPDS 2.0 for daily work. It also has one new command, `data create`, and gives Plugin Traces in PPDS for VS Code a new design.
 
 **Check your data if you used an earlier version.** Some of these faults changed something other than what you chose, or wrote or copied wrong data, and still reported success. Look at the notice first if you used `data import`, `data copy` or `data load`, deployed plug-in classes with several similar steps, or marked an environment as `Production` with an address without `https://`. [The notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/data-correctness-2.0.md) lists each fault with the affected versions, what to check and what to do until you update.
 
 **Check your scripts before you update.** Some commands now refuse an input that they accepted before, or end with another exit code, because the old result was wrong. These entries start with "Breaking". They are data-safety fixes, which [docs/VERSIONING.md 3.4](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/VERSIONING.md) allows in a minor release, and the notice lists them all under "What is refused from 2.1.0".
+
+**If you ever ran `ppds version --update` or `ppds logs dump` in a folder that someone else prepared, read the notice.** In CLI 1.0.0 to 2.0.2, these two commands could run code from that folder. 2.1.0 fixes it. Update from your home folder with `dotnet tool update --global PPDS.Cli`. [The notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/dotnet-current-folder.md) says what to check. It is also in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
 
 PPDS for VS Code now has the same version and is part of this release. PPDS.Plugins has not changed and stays at 3.1.2.
 
@@ -128,6 +132,10 @@ Thanks to [@jklosinski](https://github.com/jklosinski), who reported #2229.
 - `ppds serve`: `env/config/set` has an optional `clearColor`, which removes the saved color. A field that is left out still stays as it is.
 - `webresources pull` wrote its summary twice, once on the line of the progress, and the progress of `webresources push` never reached the total when a file failed. (#2622)
 - `roles assign`, `roles remove` and the other commands that take a role, a business unit or a user by name read the matching records page by page in the order of their ids. The lookups named no order, and Dataverse promises none then; with more than 250 matches, as for a role that has a copy in each of more than 250 business units, a page could repeat one record and leave out another, which could hide a second role of that name or report a false "ambiguous". This was read in the code and not seen to happen.
+
+#### Security
+
+- `version --update` and `logs dump` start `dotnet` in your home folder, whatever the current folder is. If you keep the package source for PPDS in a `nuget.config` of a project folder, add it to your own NuGet settings. For a global tool, or one installed with `--tool-path`, the update notice says to run the command in your home folder too, because `dotnet` follows the files in the current folder. In CLI 1.0.0 to 2.0.2, the two commands could run code from a folder that someone else prepared: [read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/dotnet-current-folder.md), which says what to check.
 
 ### PPDS.Mcp
 

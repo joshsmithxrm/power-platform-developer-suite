@@ -77,8 +77,8 @@ public sealed record InstallLocation(string PackageId, InstallKind Kind, string?
         var suffix = option is null ? "" : $" {option}";
         return Kind switch
         {
-            InstallKind.GlobalTool => $"run: dotnet tool update {PackageId} -g{suffix}",
-            InstallKind.ToolPath => $"run: dotnet tool update {PackageId} --tool-path \"{ToolFolder}\"{suffix}",
+            InstallKind.GlobalTool => $"run in your home folder: dotnet tool update {PackageId} -g{suffix}",
+            InstallKind.ToolPath => $"run in your home folder: dotnet tool update {PackageId} --tool-path \"{ToolFolder}\"{suffix}",
             InstallKind.LocalTool => $"run in the folder of your tool manifest: dotnet tool update {PackageId}{suffix}, or with dnx, start {PackageId}@{version}",
             InstallKind.VsCodeExtension => "update the extension PPDS for VS Code",
             // Only the CLI is offered as a file, on the release page of its tag.

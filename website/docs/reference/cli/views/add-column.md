@@ -24,6 +24,7 @@ ppds views add-column [options]
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--publish` |  | `bool` |  | Publish the entity after the operation |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
+| `--related-entity` |  | `string` |  | Table that has the columns, when the --via-relationship lookup can point to several |
 | `--solution` |  | `string` |  | Add the view to this solution after the operation |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 | `--via-relationship` |  | `string` |  | Lookup/relationship attribute to use for related-entity columns |
