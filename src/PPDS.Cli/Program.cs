@@ -256,10 +256,15 @@ public static class Program
 
     /// <summary>
     /// Reads the post-update status file written by the detached wrapper script,
-    /// displays the result to the user, and deletes the file.
+    /// displays the result to the user, and deletes the file. Only the global tool does, because it is the one that was
+    /// updated. Any other copy leaves the file for it.
     /// </summary>
-    internal static void ReadAndDeleteUpdateStatus()
+    /// <param name="install">How the running CLI is installed; null to look.</param>
+    internal static void ReadAndDeleteUpdateStatus(InstallLocation? install = null)
     {
+        if ((install ?? InstallLocation.Current(InstallLocation.CliPackageId)).Kind != InstallKind.GlobalTool)
+            return;
+
         try
         {
             var statusPath = CliDataPaths.UpdateStatusFile;
@@ -276,14 +281,7 @@ public static class Program
             var success = root.TryGetProperty("success", out var s) && s.GetBoolean();
             var version = root.TryGetProperty("targetVersion", out var v) ? v.GetString() : null;
 
-            if (success && version is not null)
-            {
-                Console.Error.WriteLine($"Successfully updated to {version}.");
-            }
-            else
-            {
-                Console.Error.WriteLine("Update failed. Run in your home folder: dotnet tool update PPDS.Cli -g");
-            }
+            Console.Error.WriteLine(StartupUpdateNotifier.FormatUpdateStatus(success, version, ErrorOutput.Version));
         }
         catch
         {

@@ -18,9 +18,6 @@ public sealed record UpdateResult
     /// <summary>Error message for non-fatal failures.</summary>
     public string? ErrorMessage { get; init; }
 
-    /// <summary>True when PPDS is installed as a local tool (not global).</summary>
+    /// <summary>True when PPDS is not the global .NET tool. <see cref="ErrorMessage"/> then says how to update it.</summary>
     public bool IsNonGlobalInstall { get; init; }
-
-    /// <summary>Manual update command to show when automation isn't possible.</summary>
-    public string? ManualCommand { get; init; }
 }

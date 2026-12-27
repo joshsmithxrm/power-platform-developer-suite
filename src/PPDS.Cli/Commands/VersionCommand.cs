@@ -225,8 +225,6 @@ public static class VersionCommand
             if (result.IsNonGlobalInstall)
             {
                 Console.Error.WriteLine(result.ErrorMessage);
-                if (result.ManualCommand is not null)
-                    Console.Error.WriteLine($"  Run: {result.ManualCommand}");
                 return ExitCodes.Success;
             }
 

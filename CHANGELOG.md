@@ -15,6 +15,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.2.0] - Unreleased
 
+## [2.1.1] - Unreleased
+
+### PPDS.Cli
+
+#### Fixed
+
+- `version --update` updates only the global .NET tool. A copy in another folder could update the global tool instead of itself; now it leaves the global tool alone and says how to update itself. The advice also fits a copy from `--tool-path`, a downloaded file and the one in PPDS for VS Code.
+- After `version --update`, PPDS says "Successfully updated" only if the global tool really has the new version. It said so whenever `dotnet tool update` ended without an error.
+
 ## [2.1.0] - 2026-12-26
 
 This release is about reliability. It fixes faults that were found by using PPDS 2.0 for daily work. It also has one new command, `data create`, and gives Plugin Traces in PPDS for VS Code a new design.

@@ -73,6 +73,29 @@ public static class StartupUpdateNotifier
     }
 
     /// <summary>
+    /// Says how the update that ran in the background ended. <c>dotnet tool update</c> also ends without an error when it
+    /// installed nothing, so the version that runs now is compared with the expected one.
+    /// </summary>
+    /// <param name="success">Whether <c>dotnet tool update</c> ended without an error.</param>
+    /// <param name="targetVersion">The version the update was started for.</param>
+    /// <param name="runningVersion">The version of the global tool, which is running now.</param>
+    internal static string FormatUpdateStatus(bool success, string? targetVersion, string runningVersion)
+    {
+        const string update = "Run in your home folder: dotnet tool update PPDS.Cli -g";
+        if (!success || targetVersion is null)
+            return $"Update failed. {update}";
+
+        if (NuGetVersion.TryParse(runningVersion, out var running)
+            && NuGetVersion.TryParse(targetVersion, out var target)
+            && running!.CompareTo(target) < 0)
+        {
+            return $"The update to {targetVersion} ended without an error, but this is still {running}. {update}";
+        }
+
+        return $"Successfully updated to {targetVersion}.";
+    }
+
+    /// <summary>
     /// Returns <see langword="true"/> when the update notification should be shown.
     /// Returns <see langword="false"/> when <c>--quiet</c> or <c>-q</c> is present.
     /// Other suppression (--help, --version, version subcommand) is handled by
