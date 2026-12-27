@@ -42,7 +42,7 @@ Properties (verified against the released attribute source):
 | `SecondaryEntityLogicalName` | string? | for messages with a secondary entity |
 | `Stage` | `PluginStage.PreValidation` / `PreOperation` / `PostOperation` | pipeline stage |
 | `Mode` | `PluginMode.Synchronous` (default) / `Asynchronous` | |
-| `FilteringAttributes` | string? | comma-separated; Update-class messages |
+| `FilteringAttributes` | string? | comma-separated; for `Create`, `CreateMultiple`, `Update`, `UpdateMultiple` or `OnExternalUpdated` (CLI 2.0.0 to 2.1.x accept it only for `Update` and `UpdateMultiple`) |
 | `ExecutionOrder` | int (default 1) | rank within stage |
 | `Name`, `Description` | string? | step display name / description |
 | `UnsecureConfiguration` | string? | step unsecure config |

@@ -352,7 +352,7 @@ public sealed class PluginStepConfig : PluginConfigurationPresence
     public int ExecutionOrder { get => _executionOrder; set => Set(ref _executionOrder, value); }
 
     /// <summary>
-    /// Comma-separated list of attributes that trigger this step (Update message only).
+    /// Comma-separated list of attributes that trigger this step (for Create, CreateMultiple, Update, UpdateMultiple or OnExternalUpdated).
     /// </summary>
     [JsonPropertyName("filteringAttributes")]
     public string? FilteringAttributes { get => _filteringAttributes; set => Set(ref _filteringAttributes, value); }
