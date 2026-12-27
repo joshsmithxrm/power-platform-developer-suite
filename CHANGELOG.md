@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 This is a small release with fixes. The main one is for `data import` and `data copy`: a choice or yes/no column that is empty in the source now stays empty in a record they create. Such a record got the column's default. Export again with 2.1.1 to get this: older files don't say which columns are empty.
 
-This release contains a security fix. Its description follows in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
+**If you ran `ppds webresources pull` in a folder that someone else prepared, read the notice.** In CLI 1.1.0 to 2.1.0 a link in that folder could make it overwrite a file elsewhere on your computer, and so run code. [The notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/webresources-pull-outside-folder.md) says what to check. Update from your home folder with `dotnet tool update --global PPDS.Cli`. It is also in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
 
 **Check your scripts before you update** if they run `webresources pull` or `webresources push` in a folder with links. Some links are now refused: see the entry that starts with "Breaking".
 

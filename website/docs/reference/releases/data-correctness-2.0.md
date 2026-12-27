@@ -6,7 +6,7 @@ sidebar_position: 7
 
 # Notice: wrong targets and wrong data
 
-> **Fixed in 2.1.0.** Update PPDS CLI, PPDS for VS Code, the MCP server, PPDS.Dataverse and PPDS.Migration to 2.1.0 or later. If you stay on an earlier version, follow [the steps at the end](#what-to-do-until-you-update). For the faults in 20, 21, 23, 24 and 29, 2.1.0 adds a warning but does the same as before.
+> **Fixed in 2.1.0.** Update PPDS CLI, PPDS for VS Code, the MCP server, PPDS.Dataverse and PPDS.Migration to 2.1.0 or later. If you stay on an earlier version, follow [the steps at the end](#what-to-do-until-you-update). For the faults in 20, 21, 23, 24 and 29, 2.1.0 adds a warning but does the same as before. 2.1.1 fixes 29 for `data import` and `data copy`.
 
 In these versions, commands and panels could leave an environment unprotected (1), change or read something other than what you chose (2 to 6, 8, 9, 17, 25 and 27), write or copy wrong data (10 to 16, 18, 20 to 24, 26 and 29), or show a result that is not true (7, 19, 28, 30 and 31). In most cases they reported success, so check your own data even if you saw no error.
 
@@ -61,7 +61,7 @@ In these versions, commands and panels could leave an environment unprotected (1
 | 26 | Editing a text environment variable joins its lines | VS Code 0.7.0 to 2.0.2, perhaps earlier |
 | 27 | "Open in Notebook" doesn't keep the Data Explorer's environment | VS Code 0.7.0 to 2.0.2, perhaps earlier |
 | 28 | Lists that were incomplete or wrong, such as `solutions components` | CLI 1.0.0-beta.7 to 2.0.2 and VS Code 0.7.0 to 2.0.2; the section names the first version for each list |
-| 29 | A created record gets a column's default where the source has no value | `data import`, `data copy`: CLI and PPDS.Migration 1.0.0-beta.1 to 2.0.2; `data load`: CLI 1.0.0-beta.7 to 2.0.2; **2.1.0 only warns** |
+| 29 | A created record gets a column's default where the source has no value | `data import`, `data copy`: CLI and PPDS.Migration 1.0.0-beta.1 to 2.0.2; `data load`: CLI 1.0.0-beta.7 to 2.0.2; **2.1.0 only warns; 2.1.1 fixes import and copy** |
 | 30 | A FetchXML query sorted by a choice column loses rows after the first page | CLI 1.0.0-beta.7 to 2.0.2; VS Code up to 2.0.2; PPDS.Mcp and PPDS.Dataverse up to 2.0.2 |
 | 31 | A FetchXML query from a table to its many side loses rows after the first page | as 30 |
 | – | [A failed `auth create` removes a secret that other profiles use](#also-fixed-a-failed-auth-create-removes-a-secret-that-other-profiles-use) | CLI 1.0.0-beta.6 to 2.0.2; VS Code 0.7.0 to 2.0.2, perhaps earlier |
@@ -483,7 +483,9 @@ A choice or yes/no column that is empty in the source arrives with the column's 
 
 **What to check:** compare such columns between source and target for the records you migrated, for example with `ppds query sql` on both sides, counting records per value. Clear a value that should be empty with `ppds data update --set "<column>=null"`, together with `--id` or `--filter` for the records to clear.
 
-**In 2.1.0,** this is **not fixed**. Import, copy and load warn, one line per table with the number of records and the names of the columns (`DEFAULT_ON_CREATE` in the JSON output of import and copy). What is written is the same as before. The fix is planned ([#2649](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2649)).
+**In 2.1.0,** this is **not fixed**. Import, copy and load warn, one line per table with the number of records and the names of the columns (`DEFAULT_ON_CREATE` in the JSON output of import and copy). What is written is the same as before.
+
+**From 2.1.1,** `data import` and `data copy` keep such a column empty in a record they create ([#2649](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2649)). For `data import`, export again with 2.1.1 or later: only such a file says which columns are empty. Files from an earlier version or from Microsoft's Configuration Migration Tool import as in 2.1.0, with the warning, and so do columns with column security. `data load` still gives a new record the default for an empty cell, with a warning. Records that an earlier version created stay as they are, so check them as described above.
 
 ### 30. A FetchXML query sorted by a choice column loses rows after the first page
 
