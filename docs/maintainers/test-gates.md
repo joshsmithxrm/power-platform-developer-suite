@@ -44,4 +44,5 @@ Record the commit, operation, expected and actual results, independent check and
 Review an outside contributor's code before running it. Never give code that has not been reviewed any credentials.
 Check writes with a separate SDK read-back, and reads against data whose content you know independently.
 Keep secrets, environment addresses, private identities and personal paths out of public evidence.
+For a change to `data export`, `data import` or `data load`, run the [data round trip](runbooks/release.md#data-round-trip).
 See the [live test design guide](runbooks/verification.md#live-test-design).

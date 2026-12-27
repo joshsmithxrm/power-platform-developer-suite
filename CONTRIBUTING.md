@@ -107,6 +107,7 @@ credentials.
 | CLI commands and MCP tools | Unit, mocked services | `Unit` | Handlers are thin; test the service, plus parameter validation |
 | Extension panels | Vitest | n/a | Message contracts and handler behaviour |
 | Live Dataverse | Integration | `Integration` | In `tests/PPDS.LiveTests` |
+| Data export, import and load | Live script | n/a | `tests/live/data_round_trip.py`, run [before every release](docs/maintainers/runbooks/release.md#data-round-trip) |
 
 Tests mirror the source path under `tests/`, and test classes are named
 `{ClassUnderTest}Tests`:
