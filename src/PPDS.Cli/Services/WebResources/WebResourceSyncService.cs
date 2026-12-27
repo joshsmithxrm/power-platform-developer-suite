@@ -57,6 +57,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         // Always read existing tracking — Force only governs the local-hash check below.
         // Skipping the read would erase out-of-scope entries on a partial pull.
         // Read before any server call: a folder tracked for another environment is refused untouched.
+        RefuseLinkedTrackingFolder(rootAbsolute);
         var existingTracking = await ReadPullTrackingAsync(options.Folder, options.EnvironmentUrl, cancellationToken);
 
         progress?.ReportStatus("Listing web resources...");
@@ -115,6 +116,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         // skip downloads for invalid entries without occupying a download slot.
         var processable = new List<(WebResourceInfo Resource, string LocalPath, string AbsolutePath)>();
         var pathClaims = new Dictionary<string, string>(PathComparer);
+        var realRoot = RealPath.Resolve(rootAbsolute);
         foreach (var resource in filtered)
         {
             if (IsUnsafeResourceName(resource.Name))
@@ -139,6 +141,14 @@ public class WebResourceSyncService : IWebResourceSyncService
                 errors.Add(new ErrorResource(resource.Name, options.StripPrefix
                     ? "local path would start with a dot, as the folders of Git and other tools do (omit --strip-prefix)"
                     : "local path would start with a dot, as the folders of Git and other tools do"));
+                continue;
+            }
+
+            // Writing follows links, so the file must really be in the folder, and a link must not lead to the files of
+            // a tool either. The folder itself may be a link.
+            if (resource.IsTextType && LinkProblem(absolutePath, rootAbsolute, realRoot) is { } problem)
+            {
+                errors.Add(new ErrorResource(resource.Name, problem));
                 continue;
             }
 
@@ -235,6 +245,16 @@ public class WebResourceSyncService : IWebResourceSyncService
                     lock (pulledLock)
                     {
                         skipped.Add(new SkippedResource(resource.Name, "locally modified"));
+                    }
+                    return;
+                }
+
+                // Looked at again, because a link can have been put there during the download.
+                if (LinkProblem(absolutePath, rootAbsolute, realRoot) is { } problem)
+                {
+                    lock (pulledLock)
+                    {
+                        errors.Add(new ErrorResource(resource.Name, problem));
                     }
                     return;
                 }
@@ -363,6 +383,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                 $"Folder '{options.Folder}' does not exist. Run 'ppds webresources pull {options.Folder}' first.");
         }
 
+        RefuseLinkedTrackingFolder(rootAbsolute);
         var tracking = await WebResourceTrackingFile.ReadAsync(rootAbsolute, cancellationToken)
             ?? throw new PpdsException(
                 ErrorCodes.Validation.FileNotFound,
@@ -432,6 +453,19 @@ public class WebResourceSyncService : IWebResourceSyncService
                 $"Nothing was pushed, because {linkedOut.Count} web resource(s) have a local file that is not really in the folder: {string.Join(", ", linkedOut)}. " +
                 "The file, or a folder above it, is a link to a place outside, or a link that cannot be followed. " +
                 "Replace the link with a copy of the files, or have your build write into the folder.");
+        }
+
+        // A path with a dot name (.git/config, .env) belongs to a tool. Pull records one only for a web resource of that name.
+        var toolFiles = tracking.Resources
+            .Where(r => IsTextType(r.Value.WebResourceType) && LeadsToAToolFile(r.Key, r.Value, rootAbsolute, realRoot!))
+            .Select(r => r.Key)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (toolFiles.Count > 0)
+        {
+            throw new PpdsException(ErrorCodes.Validation.SchemaInvalid,
+                $"Nothing was pushed, because {toolFiles.Count} web resource(s) have a local file with a name that starts with a dot, or in a folder with such a name, and the web resource is not named so: {string.Join(", ", toolFiles)}. " +
+                "Such files belong to Git and other tools. If a link leads there, replace it with a real file or folder. Otherwise pull into a new folder and make your changes there.");
         }
 
         // The entries as they will be written back. Only used for a push to the recorded environment.
@@ -631,6 +665,29 @@ public class WebResourceSyncService : IWebResourceSyncService
                     ? "Not uploaded: the file contains the replacement character (U+FFFD) where an earlier pull lost special characters, and Dataverse still holds the original. " +
                       "Put the right characters back into the file and push again."
                     : $"Not uploaded: the file contains the replacement character (U+FFFD), and the draft could not be read to check whether an earlier pull lost characters. {failure.Message}"));
+            }
+        }
+
+        // The names in the tracking file are only as good as the file. For a dot path, Dataverse must know the web resource
+        // by that name, or a changed tracking file could still name .env as one.
+        foreach (var item in candidates.Where(u => DotNames(u.Tracked.LocalPath).Any()))
+        {
+            WebResourceInfo? known;
+            try
+            {
+                known = await _webResourceService.GetAsync(item.Tracked.Id, cancellationToken);
+            }
+            catch (Exception ex) when (WebResourceReadFailure.Translate(ex, "the name of the web resource", cancellationToken) is { } failure)
+            {
+                throw failure;
+            }
+
+            // One that no longer exists is reported below, and is never created.
+            if (known is not null && !string.Equals(known.Name, item.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new PpdsException(ErrorCodes.Validation.SchemaInvalid,
+                    $"Nothing was pushed, because the tracking file '{WebResourceTrackingFile.TrackingFileRelativePath}' names '{item.Name}' for the web resource '{known.Name}'. " +
+                    "Pull into a new folder and make your changes there.");
             }
         }
 
@@ -1069,6 +1126,61 @@ public class WebResourceSyncService : IWebResourceSyncService
             && tracking.Resources.TryGetValue(name, out var tracked)
             && !IsDescendantOf(absolutePath, Path.Combine(rootAbsolute, ".ppds"))
             && string.Equals(Path.GetFullPath(Path.Combine(rootAbsolute, tracked.LocalPath)), absolutePath, PathComparison);
+
+    /// <summary>PPDS writes its tracking file into <c>.ppds</c>, so that folder must not be a link to a place outside.</summary>
+    private static void RefuseLinkedTrackingFolder(string rootAbsolute)
+    {
+        var folder = Path.GetDirectoryName(Path.Combine(rootAbsolute, WebResourceTrackingFile.TrackingFileRelativePath))!;
+        if (RealPath.Resolve(rootAbsolute) is { } realRoot
+            && RealPath.Resolve(folder) is { } real
+            && IsDescendantOf(real, realRoot))
+        {
+            return;
+        }
+
+        throw new PpdsException(ErrorCodes.Validation.PathOutsideWorkspace,
+            $"The folder '{folder}' is a link to a place outside, or a link that cannot be followed. Nothing was read or changed. Remove the link, or use a new folder.");
+    }
+
+    /// <summary>
+    /// Whether the file, as recorded or where its links lead, has a dot name on its path that the web resource's own name
+    /// does not have.
+    /// </summary>
+    private static bool LeadsToAToolFile(string name, TrackedResource entry, string rootAbsolute, string realRoot)
+    {
+        var recorded = Path.GetRelativePath(rootAbsolute, Path.GetFullPath(Path.Combine(rootAbsolute, entry.LocalPath)));
+        var real = Path.GetRelativePath(realRoot, RealPath.Resolve(Path.Combine(rootAbsolute, entry.LocalPath))!);
+        return (DotNames(recorded).Any() && !IsPathOf(name, recorded)) || DotNames(real).Except(DotNames(recorded)).Any();
+
+        // An extension is only added to a name without one, so it is taken from the path.
+        static bool IsPathOf(string name, string path)
+            => new[] { false, true }.Any(strip => string.Equals(
+                Path.GetFullPath(Path.Combine(Path.GetTempPath(), ComputeLocalPath(name, strip, Path.GetExtension(path).TrimStart('.')))),
+                Path.GetFullPath(Path.Combine(Path.GetTempPath(), path)),
+                PathComparison));
+    }
+
+    /// <summary>Why a pull must not write to the path, because of a link on it; null when it may.</summary>
+    private static string? LinkProblem(string absolutePath, string rootAbsolute, string? realRoot)
+    {
+        var realPath = RealPath.Resolve(absolutePath);
+        if (realRoot is null || realPath is null || !IsDescendantOf(realPath, realRoot))
+            return "a link leads out of the folder or cannot be followed (replace the link with a real file or folder)";
+
+        return DotNames(Path.GetRelativePath(realRoot, realPath)).Except(DotNames(Path.GetRelativePath(rootAbsolute, absolutePath))).Any()
+            ? "a link leads to a path with a name that starts with a dot, as the folders of Git and other tools do"
+            : null;
+    }
+
+    private static IEnumerable<string> DotNames(string path)
+        => path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Where(part => IsDotName(part, OperatingSystem.IsWindows()));
+
+    /// <summary>
+    /// Whether a file or folder name starts with a dot. On Windows also a short name such as <c>GIT~1</c>, which can stand
+    /// for one.
+    /// </summary>
+    internal static bool IsDotName(string name, bool windows)
+        => name.StartsWith('.') || (windows && name.IndexOf('~') is var tilde and >= 0 && tilde + 1 < name.Length && char.IsAsciiDigit(name[tilde + 1]));
 
     private static bool IsDescendantOf(string candidate, string root)
     {

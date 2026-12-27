@@ -5,6 +5,30 @@ namespace PPDS.Dataverse.Tests.Security;
 
 public class ConnectionStringRedactorTests
 {
+    [Theory]
+    [InlineData("{\"client_secret\":\"hidden-1\",\"scope\":\"x\"}", "{\"client_secret\":\"***REDACTED***\",\"scope\":\"x\"}")]
+    [InlineData("{\"Password\" : \"hid\\\"den\", \"a\":1}", "{\"Password\" : \"***REDACTED***\", \"a\":1}")]
+    [InlineData("body: {\\\"access_token\\\":\\\"hidden\\\",\\\"b\\\":2}", "body: {\\\"access_token\\\":\\\"***REDACTED***\\\",\\\"b\\\":2}")]
+    [InlineData("Authorization: Bearer abcdefghijklmnopqrstuvwxyz was refused", "Authorization: Bearer ***REDACTED*** was refused")]
+    [InlineData("got eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.c2ln, expired", "got ***REDACTED***, expired")]
+    [InlineData(@"{""m"":""{\u0022client_secret\u0022:\u0022hidden\u0022,\u0022b\u0022:2}""}", @"{""m"":""{\u0022client_secret\u0022:\u0022***REDACTED***\u0022,\u0022b\u0022:2}""}")]
+    [InlineData(@"{\""password\"":\""hid\\\""den\"",\""b\"":2}", @"{\""password\"":\""***REDACTED***\"",\""b\"":2}")]
+    [InlineData(@"failed\nBearer abcdefghijklmnopqrstuvwxyz", @"failed\nBearer ***REDACTED***")]
+    [InlineData(@"got \u0022eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.c2ln\u0022", @"got \u0022***REDACTED***\u0022")]
+    public void Redact_HidesSecretsInJsonAndTokens(string message, string expected)
+    {
+        Assert.Equal(expected, ConnectionStringRedactor.RedactExceptionMessage(message));
+        Assert.Equal(expected, ConnectionStringRedactor.Redact(message));
+        Assert.True(ConnectionStringRedactor.ContainsSensitiveData(message));
+    }
+
+    [Theory]
+    [InlineData("{\"primaryKey\":\"accountid\",\"PublicKeyToken\":\"31bf3856ad364e35\",\"nextPageToken\":\"p2\"}")]
+    [InlineData("Bearer authentication is required")]
+    [InlineData("Bearer authorization_uri=https://login.microsoftonline.com/t/oauth2/authorize, resource_id=https://org.crm.dynamics.com/")]
+    public void Redact_KeepsJsonAndTextThatHoldNoSecret(string message)
+        => Assert.Equal(message, ConnectionStringRedactor.RedactExceptionMessage(message));
+
     [Fact]
     public void Redact_WithClientSecret_RedactsValue()
     {

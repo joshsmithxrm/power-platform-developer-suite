@@ -115,7 +115,9 @@ public sealed record WebResourceTrackingFile(
         var tempPath = path + ".tmp";
         try
         {
-            await using (var stream = File.Create(tempPath))
+            // CreateNew never writes through a link that is already there. Delete removes the link, not its target.
+            File.Delete(tempPath);
+            await using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 await JsonSerializer.SerializeAsync(stream, toWrite, SerializerOptions, cancellationToken);
             }
