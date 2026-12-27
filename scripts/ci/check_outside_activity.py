@@ -5,7 +5,8 @@
     check_outside_activity.py --scheduled                    the workflow: window from the last good run, then wake
 
 The output holds kinds, links and times but no text that outsiders wrote: the workflow's log is
-public, and such text could hold workflow commands. A list that does not end in COMPLETE is
+public, and such text could hold workflow commands. For the same reason it never says whether there is
+a private report. A list that does not end in COMPLETE is
 incomplete, and the exit code is then 1, so a broken check never reads as "nothing new".
 """
 from __future__ import annotations
@@ -50,9 +51,11 @@ def format_time(value: datetime) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _get(endpoint: str):
+def _get(endpoint: str, token: str | None = None):
+    environment = {**os.environ, "GH_TOKEN": token} if token else None
     for delay in (*RETRY_DELAYS, None):
-        result = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True, encoding="utf-8")
+        result = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True, encoding="utf-8",
+                                env=environment)
         if result.returncode == 0:
             try:
                 return json.loads(result.stdout)
@@ -149,6 +152,17 @@ def check_repository(repository: str, since: datetime, now: datetime) -> list[st
     return news
 
 
+def has_private_report(repository: str, since: datetime, token: str) -> bool:
+    """Whether someone privately reported a vulnerability since then. Say nothing about it in the log."""
+    # This list has cursors instead of page numbers. The newest reports come first, so one page is enough.
+    endpoint = f"repos/{repository}/security-advisories?per_page=100&state="
+    # A token without the permission gets an empty list, not an error. A closed advisory that was never
+    # published is kept in each repository so that a token that can't see it is noticed.
+    if not _get(endpoint + "closed", token):
+        raise CheckError(f"the token can't see private reports in {repository}")
+    return any(parse_time(report["created_at"]) >= since for report in _get(endpoint + "triage", token))
+
+
 def last_good_start(now: datetime) -> datetime:
     """When the last successful scheduled run started. A failed run leaves the window open."""
     answer = _get(f"repos/{SUITE}/actions/workflows/{WORKFLOW}/runs"
@@ -165,8 +179,8 @@ def quiet_notice_due(since: datetime, now: datetime) -> bool:
     return any(since <= last + age < now for age in QUIET_NOTICES)
 
 
-def wake_claude(reason: str) -> bool:
-    """Start the scheduled task, which looks for itself what is new. Never prints the token or the answer."""
+def wake_claude() -> bool:
+    """Start the scheduled task. Print failures only: a start with nothing listed would give away a private report."""
     url, token = os.environ.get("CLAUDE_WAKE_URL"), os.environ.get("CLAUDE_WAKE_TOKEN")
     if not url or not token:
         print("Claude was not woken: CLAUDE_WAKE_TOKEN is not set.")
@@ -178,7 +192,6 @@ def wake_claude(reason: str) -> bool:
     for delay in (*RETRY_DELAYS, None):
         try:
             with urllib.request.urlopen(request, timeout=60):
-                print(f"Claude was woken: {reason}")
                 return True
         except urllib.error.HTTPError as error:
             print(f"Waking Claude failed: HTTP {error.code}")
@@ -208,18 +221,24 @@ def main(argv: list[str] | None = None) -> int:
     options = parser.parse_args(argv)
 
     if options.test_wake:
-        return 0 if wake_claude("test") else 1
+        return 0 if wake_claude() else 1
 
     now = datetime.now(timezone.utc)
     since = options.since
     news: list[str] = []
-    quiet = failed = False
+    private = quiet = failed = False
     try:
         since = since or last_good_start(now)
         print(f"Since {format_time(since)}")
         for repository in REPOSITORIES:
             news += check_repository(repository, since, now)
         quiet = quiet_notice_due(since, now)
+        if options.scheduled:
+            token = os.environ.get("PRIVATE_REPORTS_TOKEN")
+            if not token:
+                raise CheckError("PRIVATE_REPORTS_TOKEN is not set")
+            # A list, so that a problem in one repository shows whatever the other one holds.
+            private = any([has_private_report(repository, since, token) for repository in REPOSITORIES])
     except CheckError as error:
         failed = True
         print(f"INCOMPLETE: {error}")
@@ -235,9 +254,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"COMPLETE: {len(news)} new")
 
     if options.scheduled:
-        reasons = [name for name, due in (("incomplete check", failed), ("news", news), ("quiet main", quiet)) if due]
-        # One start covers every reason: the task runs this check itself.
-        woken = not reasons or wake_claude(", ".join(reasons))
+        # One start covers every reason: the task looks for itself.
+        woken = not (failed or news or private or quiet) or wake_claude()
         _set_output("reported", "true" if woken else "false")
         if not woken:
             return 1

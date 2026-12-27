@@ -34,22 +34,26 @@ def github(monkeypatch):
                f"{SUITE}/commits": [{"commit": {"committer": {"date": IN_WINDOW}}}],
                f"{SUITE}/actions/workflows/{check.WORKFLOW}/runs": {"workflow_runs": []}}
 
-    def get(endpoint):
+    for repository in check.REPOSITORIES:
+        answers[(f"repos/{repository}/security-advisories", "closed")] = [{"created_at": BEFORE}]
+
+    def get(endpoint, token=None):
         path, _, query = endpoint.partition("?")
-        state = "open" if "state=open" in query else "all"
+        state = query.partition("state=")[2].partition("&")[0]
         answer = answers.get((path, state), answers.get(path, []))
         if isinstance(answer, Exception):
             raise answer
         return answer
 
     monkeypatch.setattr(check, "_get", get)
+    monkeypatch.setenv("PRIVATE_REPORTS_TOKEN", "PRIVATE-TOKEN")
     return answers
 
 
 @pytest.fixture
 def wakes(monkeypatch):
     calls = []
-    monkeypatch.setattr(check, "wake_claude", lambda reason: calls.append(reason) or True)
+    monkeypatch.setattr(check, "wake_claude", lambda: calls.append("wake") or True)
     return calls
 
 
@@ -130,7 +134,7 @@ def test_news_wakes_claude_and_keeps_outside_text_out_of_the_log(github, wakes, 
     now = check.format_time(datetime.now(timezone.utc))
     github[(f"{SUITE}/issues", "all")] = [item(created=now)]
     assert check.main(["--scheduled"]) == 0
-    assert wakes == ["news"]
+    assert wakes == ["wake"]
     assert "SECRET" not in capsys.readouterr().out
 
 
@@ -143,9 +147,43 @@ def test_news_wakes_claude_and_keeps_outside_text_out_of_the_log(github, wakes, 
 def test_an_incomplete_check_never_looks_like_nothing_new(github, wakes, capsys, path, answer):
     github[path] = answer
     assert check.main(["--scheduled"]) == 1
-    assert wakes == ["incomplete check"]
+    assert wakes == ["wake"]
     output = capsys.readouterr().out
     assert "INCOMPLETE" in output and "\nCOMPLETE" not in output
+
+
+def test_a_private_report_wakes_claude_and_leaves_no_trace_in_the_log(github, wakes, capsys):
+    assert check.main(["--scheduled"]) == 0
+    without = capsys.readouterr().out.splitlines()[1:]
+    now = check.format_time(datetime.now(timezone.utc))
+    github[("repos/joshsmithxrm/ppds-demo/security-advisories", "triage")] = [{"created_at": now}]
+    assert check.main(["--scheduled"]) == 0
+    assert wakes == ["wake"]
+    assert capsys.readouterr().out.splitlines()[1:] == without
+
+
+def test_an_old_private_report_wakes_nobody(github, wakes):
+    github[(f"{SUITE}/security-advisories", "triage")] = [{"created_at": "2020-01-01T00:00:00Z"}]
+    assert check.main(["--scheduled"]) == 0
+    assert wakes == []
+
+
+def test_a_token_that_cannot_see_private_reports_is_noticed(github, wakes, monkeypatch, capsys):
+    github[("repos/joshsmithxrm/ppds-demo/security-advisories", "closed")] = []
+    assert check.main(["--scheduled"]) == 1
+    monkeypatch.delenv("PRIVATE_REPORTS_TOKEN")
+    assert check.main(["--scheduled"]) == 1
+    assert wakes == ["wake", "wake"]
+    assert "\nCOMPLETE" not in capsys.readouterr().out
+
+
+def test_the_private_token_reaches_only_its_own_requests(monkeypatch):
+    seen = []
+    monkeypatch.setattr(check.subprocess, "run", lambda command, env=None, **_: (
+        seen.append((command[2], env and env["GH_TOKEN"])) or subprocess.CompletedProcess(command, 0, "[1]")))
+    check._get("public")
+    check._get("private", "PRIVATE-TOKEN")
+    assert seen == [("public", None), ("private", "PRIVATE-TOKEN")]
 
 
 def test_a_failed_wake_up_fails_the_run_so_the_news_stays_in_the_window(github, monkeypatch, tmp_path):
@@ -196,14 +234,14 @@ def test_wakes_once_and_never_prints_the_token(monkeypatch, capsys, codes, expec
     monkeypatch.setattr(check.time, "sleep", lambda _: None)
     monkeypatch.setenv("CLAUDE_WAKE_URL", "https://example.invalid/fire")
     monkeypatch.setenv("CLAUDE_WAKE_TOKEN", "TOKEN")
-    assert check.wake_claude("news") is expected
+    assert check.wake_claude() is expected
     assert len(seen) == calls
     assert seen[0].get_header("Authorization") == "Bearer TOKEN"
     assert "TOKEN" not in capsys.readouterr().out
 
 
-def test_pull_requests_never_get_the_token():
+def test_pull_requests_never_get_the_tokens():
     text = (REPO_ROOT / ".github" / "workflows" / check.WORKFLOW).read_text(encoding="utf-8")
     steps = yaml.safe_load(text)["jobs"]["check"]["steps"]
-    holders = [step for step in steps if "CLAUDE_WAKE_TOKEN" in str(step)]
+    holders = [step for step in steps if "secrets." in str(step)]
     assert [step["if"] for step in holders] == ["github.event_name != 'pull_request'"]
