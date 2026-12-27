@@ -53,6 +53,10 @@ public sealed class UpdateCheckService : IUpdateCheckService
 
     /// <summary>The version a stored check is compared with: the running one, whichever version stored the check.</summary>
     internal string RunningVersion { get; init; } = ErrorOutput.Version;
+
+    /// <summary>How the running CLI is installed. Only a global tool can update itself.</summary>
+    internal InstallLocation Install { get; init; } = InstallLocation.Current(InstallLocation.CliPackageId);
+
     internal Task BackgroundRefreshTask { get; private set; } = Task.CompletedTask;
 
     /// <summary>
@@ -291,13 +295,13 @@ public sealed class UpdateCheckService : IUpdateCheckService
         }
 
         // Step 2: Detect install type
-        if (!IsGlobalToolInstall())
+        if (Install.Kind != InstallKind.GlobalTool)
         {
+            var howTo = Install.HowToUpdate(target.Version ?? cached.CurrentVersion, target.UsePreRelease ? "--prerelease" : null);
             return new UpdateResult
             {
                 IsNonGlobalInstall = true,
-                ManualCommand = "dotnet tool update PPDS.Cli",
-                ErrorMessage = "PPDS is installed as a local tool. Update your tool manifest manually."
+                ErrorMessage = $"This PPDS is not the global .NET tool, so it can't update itself. To update, {howTo}"
             };
         }
 
@@ -415,19 +419,6 @@ public sealed class UpdateCheckService : IUpdateCheckService
     {
         NuGetVersion.TryParse(v, out var parsed);
         return parsed;
-    }
-
-    /// <summary>
-    /// Determines whether the CLI is running as a global dotnet tool by checking
-    /// if <see cref="AppContext.BaseDirectory"/> resides under <c>~/.dotnet/tools</c>.
-    /// </summary>
-    internal static bool IsGlobalToolInstall()
-    {
-        var baseDir = AppContext.BaseDirectory;
-        var dotnetToolsDir = Path.Combine(
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile),
-            ".dotnet", "tools");
-        return baseDir.StartsWith(dotnetToolsDir, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
